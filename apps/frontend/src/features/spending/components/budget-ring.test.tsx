@@ -9,9 +9,12 @@ const ring = {
   name: "Groceries",
   color: null,
   icon: null,
-  target: 1234567.5,
+  available: 1234567.5,
   spent: 1000000,
+  remaining: 234567.5,
   pct: 0.81,
+  status: "on_track" as const,
+  dueDay: null,
 };
 
 function renderRing() {

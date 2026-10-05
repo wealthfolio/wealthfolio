@@ -58,8 +58,22 @@ function review(destinationId?: string): CategoryMergeReview {
     ],
     budgetChanges: destinationId
       ? [
-          { periodKey: "default", currentAmount: "200", movedAmount: "100", newAmount: "300" },
-          { periodKey: "2026-03", currentAmount: "200", movedAmount: "50", newAmount: "250" },
+          {
+            periodKey: "default",
+            currentAmount: "200",
+            movedAmount: "100",
+            newAmount: "300",
+            pacing: "monthly_on_day",
+            dueDay: 5,
+          },
+          {
+            periodKey: "2026-03",
+            currentAmount: "200",
+            movedAmount: "50",
+            newAmount: "250",
+            pacing: "linear",
+            dueDay: null,
+          },
         ]
       : [],
     targets: destinationId
@@ -131,6 +145,9 @@ it.each(["ltr", "rtl"] as const)(
     expect(screen.queryByRole("option", { name: "Excluded category" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("option", { name: "Destination" }));
     await screen.findByText("250");
+    // The schedule the merged target gets is shown before confirming.
+    expect(screen.getByText("due day 5")).toBeInTheDocument();
+    expect(screen.getAllByText(/due day/)).toHaveLength(1);
     await waitFor(() => expect(confirm).toBeEnabled());
     await user.click(confirm);
     expect(mocks.merge).toHaveBeenCalledWith(
@@ -231,7 +248,7 @@ it.each(["ltr", "rtl"] as const)(
       within(rows[0])
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
-    ).toEqual(["200", "+100", "300"]);
+    ).toEqual(["200", "+100", "300due day 5"]);
     expect(within(rows[1]).getByRole("rowheader")).toHaveTextContent(/Mar.*2026/);
     expect(
       within(rows[1])

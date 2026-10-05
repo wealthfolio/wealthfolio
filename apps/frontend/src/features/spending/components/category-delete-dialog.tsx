@@ -217,6 +217,12 @@ export function CategoryDeleteDialog({ category, onClose }: CategoryDeleteDialog
                           </td>
                           <td className="py-2 ps-1 text-end font-semibold whitespace-nowrap">
                             {formatting.formatDecimal(change.newAmount)}
+                            {/* The schedule the merged target keeps, which may not be the source's. */}
+                            {change.pacing === "monthly_on_day" && change.dueDay !== null && (
+                              <span className="text-muted-foreground text-2xs block font-normal">
+                                {t("spending:budgetChart.dueOn", { day: change.dueDay })}
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}

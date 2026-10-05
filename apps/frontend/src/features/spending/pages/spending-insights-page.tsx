@@ -795,6 +795,7 @@ export default function SpendingInsightsPage({
             incomeCategories={incomeTaxonomy.data?.categories ?? EMPTY_TAXONOMY}
             savingsCategories={savingsTaxonomy.data?.categories ?? EMPTY_TAXONOMY}
             budget={insightProjection?.budget}
+            hasPlan={insightProjection?.hasPlan}
             currency={insight?.currency ?? baseCurrency}
             isLoading={isInsightLoading}
             reconciledPace={insight?.headline.pace}

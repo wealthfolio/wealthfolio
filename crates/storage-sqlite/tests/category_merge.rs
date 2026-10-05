@@ -10,7 +10,7 @@ use wealthfolio_core::{
     taxonomies::{NewCategory, TaxonomyRepositoryTrait, TaxonomyService, TaxonomyServiceTrait},
 };
 use wealthfolio_spending::{
-    budget::{BudgetRepositoryTrait, BudgetTargetType, NewBudgetTarget},
+    budget::{BudgetPacing, BudgetRepositoryTrait, BudgetTargetType, NewBudgetTarget},
     category_merge::{CategoryMergeCommit, CategoryMergeRequest, CategoryMergeService},
 };
 use wealthfolio_storage_sqlite::{
@@ -158,6 +158,8 @@ impl Fixture {
                 category_id: Some(category.into()),
                 group_id: None,
                 amount: amount.into(),
+                pacing: None,
+                due_day: None,
             })
             .await
             .unwrap();
@@ -292,6 +294,57 @@ async fn merge_moves_all_history_and_splits_rules_budgets_atomically() {
         .delete_category(TAXONOMY, DESTINATION)
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn the_review_shows_the_schedule_the_merged_target_gets() {
+    // (destination has its own target, expected pacing and due day)
+    for (destination_budgeted, pacing, due_day) in [
+        (false, BudgetPacing::MonthlyOnDay, Some(5)),
+        (true, BudgetPacing::Linear, None),
+    ] {
+        let f = Fixture::new().await;
+        f.budget
+            .upsert_target(NewBudgetTarget {
+                id: None,
+                period_key: "default".into(),
+                target_type: BudgetTargetType::Category,
+                taxonomy_id: Some(TAXONOMY.into()),
+                category_id: Some(SOURCE.into()),
+                group_id: None,
+                amount: "100".into(),
+                pacing: Some(BudgetPacing::MonthlyOnDay),
+                due_day: Some(5),
+            })
+            .await
+            .unwrap();
+        if destination_budgeted {
+            f.target(DESTINATION, "default", "200").await;
+        }
+        let reviewed = f
+            .service
+            .review(CategoryMergeRequest {
+                taxonomy_id: TAXONOMY.into(),
+                category_id: SOURCE.into(),
+                destination_id: Some(DESTINATION.into()),
+            })
+            .await
+            .unwrap();
+        let change = &reviewed.budget_changes[0];
+        assert_eq!((change.pacing, change.due_day), (pacing, due_day));
+
+        // The merge writes the schedule the review showed.
+        f.service.commit(f.prepared().await).await.unwrap();
+        let merged = f
+            .budget
+            .list_targets()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|t| t.category_id.as_deref() == Some(DESTINATION) && t.period_key == "default")
+            .unwrap();
+        assert_eq!((merged.pacing, merged.due_day), (pacing, due_day));
+    }
 }
 
 #[tokio::test]
@@ -1003,6 +1056,8 @@ async fn income_targets_merge_without_touching_same_id_expense_records_or_exclus
                 category_id: Some(id.into()),
                 group_id: None,
                 amount: amount.into(),
+                pacing: None,
+                due_day: None,
             })
             .await
             .unwrap();

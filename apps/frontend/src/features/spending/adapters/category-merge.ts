@@ -46,6 +46,9 @@ export interface CategoryMergeReview {
     currentAmount: string;
     movedAmount: string;
     newAmount: string;
+    /** The schedule the merged target will have. */
+    pacing: "linear" | "monthly_on_day";
+    dueDay: number | null;
   }[];
 }
 
