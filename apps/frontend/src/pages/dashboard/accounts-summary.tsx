@@ -19,6 +19,7 @@ import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
+import { accountInAggregateScope } from "@/lib/account-meta";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
 import { useReturnMethod } from "@/hooks/use-return-method";
@@ -196,6 +197,7 @@ function getDashboardAccountPerformanceScopes(
   { groups, standalone }: GroupedAccounts,
   expandedGroups: Record<string, boolean>,
   baseCurrency: string,
+  performanceExcludedIds: ReadonlySet<string> = new Set(),
 ): PerformanceSummaryScope[] {
   const scopes: PerformanceSummaryScope[] = [];
   const seenScopeKeys = new Set<string>();
@@ -208,11 +210,14 @@ function getDashboardAccountPerformanceScopes(
     );
 
   for (const { group, accounts } of groups) {
-    addPerformanceScope(
-      scopes,
-      seenScopeKeys,
-      accounts.map((account) => account.id),
-    );
+    // A group's performance leaves out accounts the user excluded from performance;
+    // each account's own row still gets its single-account scope when expanded.
+    const groupPerformanceIds = accounts
+      .map((account) => account.id)
+      .filter((id) => !performanceExcludedIds.has(id));
+    if (groupPerformanceIds.length > 0) {
+      addPerformanceScope(scopes, seenScopeKeys, groupPerformanceIds);
+    }
 
     if (expandedGroups[group.key]) {
       accounts.filter((account) => account.isActive).forEach(addAccountScope);
@@ -598,12 +603,24 @@ export const AccountsSummary = React.memo(
       error: errorAccounts,
     } = useAccounts({ accountPurpose: AccountPurpose.PERFORMANCE, filterActive: false });
 
+    // Accounts left out of net worth are not part of the dashboard (their value is also
+    // missing from the portfolio-wide valuation these rows are matched against).
     const accounts = useMemo(
       () =>
-        selectedAccountIds === undefined
+        (selectedAccountIds === undefined
           ? allAccounts
-          : allAccounts.filter((account) => selectedAccountIds.includes(account.id)),
+          : allAccounts.filter((account) => selectedAccountIds.includes(account.id))
+        ).filter((account) => accountInAggregateScope(account, AccountPurpose.NET_WORTH)),
       [allAccounts, selectedAccountIds],
+    );
+    const performanceExcludedIds = useMemo(
+      () =>
+        new Set(
+          accounts
+            .filter((account) => !accountInAggregateScope(account, AccountPurpose.PERFORMANCE))
+            .map((account) => account.id),
+        ),
+      [accounts],
     );
 
     const groupedAccounts = useMemo(
@@ -637,8 +654,9 @@ export const AccountsSummary = React.memo(
         groupedAccounts,
         expandedGroups,
         reportingBaseCurrency,
+        performanceExcludedIds,
       );
-    }, [groupedAccounts, expandedGroups, reportingBaseCurrency]);
+    }, [groupedAccounts, expandedGroups, reportingBaseCurrency, performanceExcludedIds]);
     const shouldFetchPerformance = datesReady && performanceScopes.length > 0;
 
     const {
@@ -831,9 +849,13 @@ export const AccountsSummary = React.memo(
           const visibleAccounts = memberViews.filter((account) => account.isActive);
           const baseCurrency = memberViews[0]?.baseCurrency ?? settings?.baseCurrency ?? "USD";
           // Totals span every group member, hidden included, so value and gain are computed
-          // over the same set — and match the scope key emitted for this group.
+          // over the same set — and match the scope key emitted for this group. Gain leaves
+          // out accounts excluded from performance, as that scope key does.
+          const groupAccountIds = members
+            .map(({ id }) => id)
+            .filter((id) => !performanceExcludedIds.has(id));
           const groupPerformance =
-            performanceSummaries?.[performanceSummaryScopeKey(members.map(({ id }) => id))];
+            performanceSummaries?.[performanceSummaryScopeKey(groupAccountIds)];
 
           const totalValueBaseCurrency = memberViews.reduce(
             (sum, acc) => sum + Number(acc.totalValueBaseCurrency),
@@ -950,6 +972,7 @@ export const AccountsSummary = React.memo(
       isLoadingPerformanceQueries,
       performanceSummaries,
       returnView,
+      performanceExcludedIds,
       isErrorAccounts,
       errorAccounts,
       settings?.baseCurrency,
