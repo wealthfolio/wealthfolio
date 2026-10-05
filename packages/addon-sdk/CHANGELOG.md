@@ -8,6 +8,10 @@ and this project adheres to
 
 ### Added
 
+- `BudgetTarget.pacing` and `dueDay`, and the same optional fields on
+  `NewBudgetTarget` (`BudgetPacing`): a category target is paced `linear`
+  (spread over the month, the default) or `monthly_on_day` with a `dueDay`.
+  `spending.upsertBudgetTarget` without a `pacing` keeps the stored one.
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or
@@ -25,6 +29,10 @@ and this project adheres to
   still the price return.
 
 ### Breaking
+
+- `BudgetTarget.pacing` and `dueDay` are required, so code that builds a
+  `BudgetTarget` literal (a test mock, for example) must set them:
+  `pacing: 'linear'` and `dueDay: null` describe a target spread over the month.
 
 - `PerformanceResult.returns` holds one view per return method, each with its
   own meaning for every kind of account: `twr` (time-weighted), `moneyWeighted`

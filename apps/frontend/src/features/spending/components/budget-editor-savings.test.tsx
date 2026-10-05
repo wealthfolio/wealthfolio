@@ -90,6 +90,11 @@ function budgetSnapshot(
               hasDefaultTarget: false,
               hasMonthOverride: false,
               rolloverEnabled: false,
+              pacing: "linear",
+              dueDay: null,
+              expectedToDate: null,
+              projected: null,
+              paceStatus: null,
             },
           ],
         },
@@ -109,6 +114,7 @@ function budgetSnapshot(
         rolloverOut: 0,
         overspentCount: 0,
       },
+      pace: null,
     },
   };
 }
@@ -204,6 +210,13 @@ it("draws a savings row past its goal as ahead, not over budget", async () => {
   await openSavingsGroup();
 
   expect(container.querySelector('[style*="--destructive"]')).toBeNull();
+});
+
+it("offers no pacing control on a savings goal, which has no pace", async () => {
+  renderEditor(budgetSnapshot([], { target: 400, actual: 350 }));
+  const { section } = await openSavingsGroup();
+
+  expect(within(section).queryByRole("button", { name: /^Pacing for / })).toBeNull();
 });
 
 it("moves a savings category by its taxonomy and id", async () => {
