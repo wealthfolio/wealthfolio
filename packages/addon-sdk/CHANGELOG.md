@@ -8,6 +8,13 @@ and this project adheres to
 
 ### Added
 
+- `SpendingAPI.listExclusions()` and
+  `SpendingAPI.setExclusion(activityId, excluded)` to read and set the
+  per-activity "Exclude from Spending" switch (`spending` permission), plus
+  `CashActivity.excludedFromSpending`, the `'excluded'` status filter and the
+  `SpendingExclusion` type. An excluded activity counts in no Spending total but
+  stays in the ledger and the account balance; a linked transfer is excluded as
+  a pair.
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or

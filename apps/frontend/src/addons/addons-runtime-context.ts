@@ -50,12 +50,15 @@ import {
   upsertCategorizationRule,
 } from "@/adapters";
 import {
+  listSpendingActivityExclusions,
   searchCashActivities,
+  setActivitySpendingExclusion,
   assignActivityCategory,
   unassignActivityCategory,
   setActivityEvent,
 } from "@/features/spending/adapters/cash-activities";
 import { getSpendingContext } from "@/features/spending/adapters/settings";
+import { invalidateSpendingCaches } from "@/features/spending/lib/invalidation";
 import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
 import { getSpendingReport } from "@/features/spending/adapters/reports";
@@ -508,6 +511,13 @@ export function createAddonHostAPI(
       upsertCategorizationRule,
       deleteCategorizationRuleById: deleteCategorizationRule,
       rerunCategorizationRulesForAddon: rerunCategorizationRules,
+      listSpendingActivityExclusions,
+      // An exclusion changes every Spending total, so open Spending views
+      // refetch, as they do after the host's own toggle.
+      setActivitySpendingExclusion: async (activityId: string, excluded: boolean) => {
+        await setActivitySpendingExclusion(activityId, excluded);
+        if (hostQueryClient) invalidateSpendingCaches(hostQueryClient);
+      },
 
       getContributionLimit,
       createContributionLimit,

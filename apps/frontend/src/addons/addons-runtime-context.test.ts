@@ -1,11 +1,20 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setActivitySpendingExclusion } from "@/features/spending/adapters/cash-activities";
+import { QueryKeys } from "@/lib/query-keys";
 import {
   clearAddonRegistrations,
+  createAddonHostAPI,
   getDynamicRoutes,
   registerAddonNavItem,
   registerAddonRoute,
+  setAddonQueryClient,
   setInstalledAddonIds,
 } from "./addons-runtime-context";
+
+vi.mock("@/features/spending/adapters/cash-activities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/spending/adapters/cash-activities")>()),
+  setActivitySpendingExclusion: vi.fn(),
+}));
 
 describe("addons runtime route policy", () => {
   afterEach(() => {
@@ -164,5 +173,43 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon spending exclusion writes", () => {
+  const permissions = [
+    {
+      category: "spending",
+      purpose: "Exclude transfers from Spending",
+      functions: [{ name: "setExclusion", isDeclared: true, isDetected: false }],
+    },
+  ];
+
+  function hostClient() {
+    const client = { invalidateQueries: vi.fn(), refetchQueries: vi.fn() };
+    setAddonQueryClient(client);
+    return client;
+  }
+
+  it("refreshes the host's Spending views after the write succeeds", async () => {
+    vi.mocked(setActivitySpendingExclusion).mockResolvedValueOnce(undefined);
+    const client = hostClient();
+    const api = createAddonHostAPI("test-addon", permissions);
+
+    await api.spending.setExclusion("activity-1", true);
+
+    expect(setActivitySpendingExclusion).toHaveBeenCalledWith("activity-1", true);
+    expect(client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.SPENDING_REPORT],
+    });
+  });
+
+  it("leaves the caches alone when the write fails", async () => {
+    vi.mocked(setActivitySpendingExclusion).mockRejectedValueOnce(new Error("not found"));
+    const client = hostClient();
+    const api = createAddonHostAPI("test-addon", permissions);
+
+    await expect(api.spending.setExclusion("missing", true)).rejects.toThrow("not found");
+    expect(client.invalidateQueries).not.toHaveBeenCalled();
   });
 });
