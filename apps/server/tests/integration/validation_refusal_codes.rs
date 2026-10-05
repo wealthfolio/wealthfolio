@@ -166,3 +166,21 @@ async fn a_trade_without_a_quote_currency_names_the_missing_currency() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(error_code(&body), "QUOTE_CURRENCY_REQUIRED", "{body}");
 }
+
+#[tokio::test]
+async fn current_valuation_of_an_unknown_portfolio_is_not_found() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    // An unknown portfolio has no members, which must not pass for an empty one.
+    let (status, body) = post(
+        &app,
+        "/api/v1/valuations/current/query",
+        serde_json::json!({ "filter": { "type": "portfolio", "portfolioId": "missing" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
