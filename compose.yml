@@ -82,6 +82,8 @@ services:
       WF_CORS_ALLOW_ORIGINS: "${WF_CORS_ALLOW_ORIGINS:-}"
       # Empty uses the shared timeout matrix; overrides apply to routine routes.
       WF_REQUEST_TIMEOUT_MS: "${WF_REQUEST_TIMEOUT_MS:-}"
+      # Comma-separated hostnames whose addon requests may reach private (LAN) addresses.
+      WF_ADDON_NETWORK_PRIVATE_HOSTS: "${WF_ADDON_NETWORK_PRIVATE_HOSTS:-}"
     healthcheck:
       test:
         ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8088/api/v1/healthz"]

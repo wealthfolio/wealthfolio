@@ -749,11 +749,18 @@ async fn build_context(
     // Durable per-addon key-value storage repository
     let addon_storage_repository: Arc<dyn wealthfolio_core::addons::AddonStorageRepositoryTrait> =
         Arc::new(AddonStorageRepository::new(pool.clone(), writer.clone()));
-    let addon_service = Arc::new(AddonService::new(
-        app_data_dir,
-        rating_instance_id.as_str(),
-        addon_storage_repository.clone(),
-    ));
+    let addon_network_private_hosts =
+        std::env::var(wealthfolio_core::addons::network::ADDON_NETWORK_PRIVATE_HOSTS_ENV)
+            .map(|raw| wealthfolio_core::addons::network::parse_addon_network_private_hosts(&raw))
+            .unwrap_or_default();
+    let addon_service = Arc::new(
+        AddonService::new(
+            app_data_dir,
+            rating_instance_id.as_str(),
+            addon_storage_repository.clone(),
+        )
+        .with_network_private_hosts(addon_network_private_hosts),
+    );
 
     // Device enroll service for E2EE sync
     let cloud_api_url = crate::services::cloud_api_base_url().unwrap_or_default();
