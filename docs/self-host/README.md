@@ -598,6 +598,65 @@ Keep a secure copy of the master key alongside your recovery plan. Restoring
 `secrets.json` or an encrypted database backup requires the key that protected
 that backup. Do not discard keys still needed by retained backups.
 
+## Addon access to LAN services
+
+Addon network requests (`ctx.api.network.request`) are blocked from private
+addresses by default. The check applies to the addresses Wealthfolio resolves
+and connects to; when a request goes through a configured HTTP proxy, the proxy
+resolves the name and chooses the address, with HTTPS certificate validation
+still applied. To let addons reach a service on your LAN or VPN, list its
+hostname:
+
+| Variable                         | Purpose                                                                                                                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WF_ADDON_NETWORK_PRIVATE_HOSTS` | Comma-separated exact hostnames, e.g. `bank-broker.home.example`, whose addon requests may resolve to private addresses. Unset or empty keeps every private address blocked for direct connections. |
+
+Entries are trimmed, lowercased and stripped of a trailing dot, and an
+internationalised name is matched in its `xn--` form. Wildcards, IP literals and
+entries with a port, user or path are ignored; list the name the service is
+reached by. The variable is read at startup, so restart after changing it. The
+desktop app reads the same variable from its environment.
+
+A listed host may resolve to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`100.64.0.0/10` (shared address space, used by carrier NAT and overlay VPNs),
+`fc00::/7` and the deprecated `fec0::/10`. IPv6 forms that carry an IPv4 address
+(IPv4-mapped, IPv4-compatible, IPv4-translated `::ffff:0:0/96`, NAT64
+`64:ff9b::/96` and 6to4 `2002::/16`) follow the rules of the IPv4 address they
+carry. Loopback, link-local (including the `169.254.169.254` metadata address),
+the `fd00:ec2::254` and `100.100.100.200` metadata addresses, unspecified,
+broadcast, documentation, `0.0.0.0/8`, benchmarking (`198.18.0.0/15`) and
+reserved (`240.0.0.0/4`) addresses stay blocked, as do `localhost`,
+`*.localhost` and `*.local` names. HTTPS and manifest declaration are still
+required, and an installed addon still needs the user's approval of the host. An
+addon loaded from a dev server into a debug build counts its declared hosts as
+approved, as described in the addon API reference. A request to a listed host
+that resolves to a private address connects directly to its checked private
+addresses only, bypassing any configured HTTP proxy.
+
+> **Upgrading:** earlier versions let addon requests reach `100.64.0.0/10`
+> (including `100.100.100.200`), `fec0::/10`, `0.0.0.0/8`, `198.18.0.0/15` and
+> `240.0.0.0/4`, and checked every IPv6 form that carries an IPv4 address
+> (IPv4-mapped included) as plain IPv6. Answers in those IPv4 ranges and
+> `fec0::/10` are now refused with the variable unset, and one such answer
+> refuses the whole request. An IPv6 form is now judged by the IPv4 address it
+> carries: one carrying a public address is still allowed, one carrying a
+> private address is refused unless the name is listed, and one carrying a
+> blocked address is refused for every host. Listing the name restores
+> `100.64.0.0/10` (except `100.100.100.200`) and `fec0::/10` answers too. A
+> listed name's private answers are reached only by a direct connection, so a
+> service reachable only through a proxy can't be restored this way. The other
+> ranges stay blocked for every host.
+
+With Docker Compose, the shipped `compose.yml` passes the variable through from
+`.env.docker`; after changing it, recreate the container with the Compose
+command you deploy with, keeping its `-f` overlays (such as the key-file overlay
+above), e.g. `docker compose --env-file .env.docker up -d`.
+
+> **Security note:** listing a host lets any approved addon that declares it in
+> `network.allowedHosts` reach that LAN service. Anyone who controls DNS for the
+> listed name can point it at another private address. List only names you
+> trust.
+
 ## Platform pointers
 
 - [**Docker / Docker Compose**](https://wealthfolio.app/docs/guide/self-hosting):
