@@ -1,6 +1,4 @@
-#[cfg(not(target_os = "linux"))]
-use tauri::menu::PredefinedMenuItem;
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
@@ -52,10 +50,9 @@ pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Err
         )
         .separator();
     // Only macOS gets the predefined Hide, Hide Others and Show All. On Windows,
-    // muda 0.20 shows Hide Others and Show All disabled, and Hide hides the
-    // window with nothing to show it again. On GTK 3 it shows all three
-    // disabled, along with Quit, Undo and Redo, which Linux handles in
-    // handle_menu_event.
+    // muda shows Hide Others and Show All disabled, and Hide hides the window
+    // with nothing to show it again. On GTK 3 it shows all three disabled,
+    // along with Quit, which Linux handles in handle_menu_event.
     #[cfg(target_os = "macos")]
     let app_menu = app_menu
         .item(&PredefinedMenuItem::hide(app, None)?)
@@ -68,39 +65,15 @@ pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Err
     let app_menu = app_menu.item(&PredefinedMenuItem::quit(app, None)?);
     let app_menu = app_menu.build()?;
 
-    let edit_menu = SubmenuBuilder::new(app, "Edit");
-    // On GTK 3, muda 0.20's predefined Cut, Copy, Paste and Select All only work
-    // through libxdo, which isn't enabled, so Linux handles them in
-    // handle_menu_event too. They get no accelerators: WebKitGTK and the data
-    // grid's keydown handler already handle those keys, and an accelerator
-    // would take them first.
-    #[cfg(target_os = "linux")]
-    let edit_menu = edit_menu
-        .item(
-            &MenuItemBuilder::with_id("Undo", "Undo")
-                .accelerator("Ctrl+Z")
-                .build(app)?,
-        )
-        .item(
-            &MenuItemBuilder::with_id("Redo", "Redo")
-                .accelerator("Ctrl+Shift+Z")
-                .build(app)?,
-        )
-        .separator()
-        .item(&MenuItemBuilder::with_id("Cut", "Cut").build(app)?)
-        .item(&MenuItemBuilder::with_id("Copy", "Copy").build(app)?)
-        .item(&MenuItemBuilder::with_id("Paste", "Paste").build(app)?)
-        .item(&MenuItemBuilder::with_id("SelectAll", "Select All").build(app)?);
-    #[cfg(not(target_os = "linux"))]
-    let edit_menu = edit_menu
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
         .item(&PredefinedMenuItem::undo(app, None)?)
         .item(&PredefinedMenuItem::redo(app, None)?)
         .separator()
         .item(&PredefinedMenuItem::cut(app, None)?)
         .item(&PredefinedMenuItem::copy(app, None)?)
         .item(&PredefinedMenuItem::paste(app, None)?)
-        .item(&PredefinedMenuItem::select_all(app, None)?);
-    let edit_menu = edit_menu.build()?;
+        .item(&PredefinedMenuItem::select_all(app, None)?)
+        .build()?;
 
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(
@@ -174,18 +147,6 @@ pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
         // cleanup in lib.rs.
         #[cfg(target_os = "linux")]
         "quit" => app.exit(0),
-        // On Linux the Edit menu's IDs are WebKitGTK editing commands, which,
-        // unlike document.execCommand run through eval, can also paste.
-        #[cfg(target_os = "linux")]
-        "Undo" | "Redo" | "Cut" | "Copy" | "Paste" | "SelectAll" => {
-            if let Some(window) = app.get_webview_window("main") {
-                let command = event_id.to_owned();
-                let _ = window.with_webview(move |webview| {
-                    use webkit2gtk::WebViewExt;
-                    webview.inner().execute_editing_command(&command);
-                });
-            }
-        }
         "report_issue" => {
             app.dialog()
                 .message("If you encounter any issues, please email us at support@wealthfolio.app")
