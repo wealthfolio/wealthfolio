@@ -6,6 +6,7 @@ import {
   PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_EXPIRED,
 } from "@/lib/backend-error";
+import { isMfaRequiredError } from "@/features/wealthfolio-connect/lib/mfa";
 import { SyncError } from "../types";
 
 export function rawSyncErrorMessage(error: unknown): string {
@@ -56,12 +57,14 @@ function isTechnicalSyncError(message: string): boolean {
   );
 }
 
+/** Cloud denials that pause sync until the user acts (subscription, plan, 2FA code). */
 export function cloudSubscriptionErrorMessage(error: unknown): string | null {
   // Commands answer with the reviewed code; event payloads still carry text.
   const code = backendError(error)?.errorCode;
   if (code === "SUBSCRIPTION_REQUIRED") return i18n.t("connect:subscription.syncPausedDescription");
   if (code === "PLAN_UPGRADE_REQUIRED") return i18n.t("connect:upgrade.title");
   const message = rawSyncErrorMessage(error);
+  if (isMfaRequiredError(message)) return i18n.t("connect:mfaSyncPaused.description");
   if (/\b(?:SUBSCRIPTION_[A-Z_]+|BACKUP_SUBSCRIPTION_REQUIRED)\b/.test(message)) {
     return i18n.t("connect:subscription.syncPausedDescription");
   }

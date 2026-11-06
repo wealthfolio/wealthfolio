@@ -29,6 +29,7 @@ import {
   newAccountsNotice,
   REVIEW_ACCOUNTS_URL,
 } from "@/features/wealthfolio-connect/lib/account-review";
+import { isMfaRequiredError } from "@/features/wealthfolio-connect/lib/mfa";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
@@ -459,7 +460,9 @@ const useGlobalEventListener = () => {
       // Dismiss the loading toast
       toast.dismiss(TOAST_IDS.brokerSyncStart);
       toast.error(translationRef.current("common:globalEvents.brokerSyncFailed"), {
-        description: translationRef.current("common:globalEvents.brokerSyncFailedDescription"),
+        description: isMfaRequiredError(error)
+          ? translationRef.current("connect:mfaSyncPaused.description")
+          : translationRef.current("common:globalEvents.brokerSyncFailedDescription"),
         duration: 10000,
       });
       logger.error("Broker sync error: " + error);

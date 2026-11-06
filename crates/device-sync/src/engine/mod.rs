@@ -349,6 +349,9 @@ where
 
     let runtime_state = match ports.get_sync_state_for_cycle().await {
         Ok(value) => value,
+        Err(err) if crate::error::is_mfa_required_message(&err) => {
+            return ctx.fail("mfa_required", err, Some(300)).await;
+        }
         Err(err) => {
             return ctx
                 .fail(
@@ -398,11 +401,9 @@ where
     {
         Ok(response) => response,
         Err(err) => {
-            if err.is_subscription_blocked() {
+            if let Some(status) = err.pause_status() {
                 let wait = err.retry_after_seconds().unwrap_or(300).max(300);
-                return ctx
-                    .fail("subscription_required", err.to_string(), Some(wait))
-                    .await;
+                return ctx.fail(status, err.to_string(), Some(wait)).await;
             }
             if err.is_update_required() {
                 return ctx
@@ -730,11 +731,9 @@ where
                 server_cursor = server_cursor.max(push_response.server_cursor);
             }
             Err(err) => {
-                if err.is_subscription_blocked() {
+                if let Some(status) = err.pause_status() {
                     let wait = err.retry_after_seconds().unwrap_or(300).max(300);
-                    return ctx
-                        .fail("subscription_required", err.to_string(), Some(wait))
-                        .await;
+                    return ctx.fail(status, err.to_string(), Some(wait)).await;
                 }
                 if err.is_update_required() {
                     return ctx
@@ -901,11 +900,9 @@ where
             {
                 Ok(value) => value,
                 Err(err) => {
-                    if err.is_subscription_blocked() {
+                    if let Some(status) = err.pause_status() {
                         let wait = err.retry_after_seconds().unwrap_or(300).max(300);
-                        return ctx
-                            .fail("subscription_required", err.to_string(), Some(wait))
-                            .await;
+                        return ctx.fail(status, err.to_string(), Some(wait)).await;
                     }
                     if err.is_device_revoked() {
                         ports.persist_device_config(&identity, "untrusted").await;
@@ -1324,6 +1321,7 @@ where
             Some(
                 "subscription_required"
                     | "subscription_check_error"
+                    | "mfa_required"
                     | "update_required"
                     | "key_version_mismatch"
                     | "not_ready"
@@ -2038,6 +2036,54 @@ mod tests {
         let resumed = run_sync_cycle(&ports, false).await.unwrap();
         assert_eq!(resumed.status, "ok");
         assert_eq!(ports.push_batches.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mfa_denial_pauses_sync_and_keeps_pending_changes() {
+        let mfa_error = || TransportError {
+            message: "API error (403): MFA_REQUIRED: Enter a code".into(),
+            retry_class: ApiRetryClass::ReauthRequired,
+            error_code: Some(crate::error::MFA_REQUIRED.into()),
+            details: None,
+        };
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.push_error = Some(mfa_error());
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "event-1",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        assert_eq!(
+            run_sync_cycle(&ports, false).await.unwrap().status,
+            "mfa_required"
+        );
+        assert_eq!(ports.pending_outbox.lock().await.len(), 1);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert!((299_000..=300_000).contains(&compute_cycle_delay_ms(&ports, 0).await));
+
+        ports.push_error = None;
+        ports.reconcile_error = Some(mfa_error());
+        assert_eq!(
+            run_sync_cycle(&ports, false).await.unwrap().status,
+            "mfa_required"
+        );
+
+        // The device lookup comes first in each cycle and reports errors as text.
+        let ports = TestPorts::new(
+            Some(ready_identity()),
+            Err("Failed to get device: API error (403): MFA_REQUIRED: Enter a code".into()),
+        );
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "event-1",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        assert_eq!(
+            run_sync_cycle(&ports, false).await.unwrap().status,
+            "mfa_required"
+        );
+        assert!((299_000..=300_000).contains(&compute_cycle_delay_ms(&ports, 0).await));
+        assert_eq!(ports.pending_outbox.lock().await.len(), 1);
     }
 
     #[tokio::test]

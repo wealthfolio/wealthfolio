@@ -125,6 +125,7 @@ export const QueryKeys = {
   SUBSCRIPTION_PLANS: "subscriptionPlans",
   SUBSCRIPTION_PLANS_PUBLIC: "subscriptionPlansPublic",
   USER_INFO: "userInfo",
+  CONNECT_TWO_FACTOR: "connectTwoFactor",
   BROKER_SYNC_STATES: "brokerSyncStates",
   IMPORT_RUNS: "importRuns",
 

@@ -95,6 +95,21 @@ impl TransportError {
             .and_then(|v| v.as_u64())
             .map(|secs| secs as i64)
     }
+
+    pub fn is_mfa_required(&self) -> bool {
+        self.error_code.as_deref() == Some(crate::error::MFA_REQUIRED)
+    }
+
+    /// Denials that pause sync until the user acts, keeping pending changes.
+    pub fn pause_status(&self) -> Option<&'static str> {
+        if self.is_subscription_blocked() {
+            Some("subscription_required")
+        } else if self.is_mfa_required() {
+            Some("mfa_required")
+        } else {
+            None
+        }
+    }
 }
 
 impl std::fmt::Display for TransportError {
