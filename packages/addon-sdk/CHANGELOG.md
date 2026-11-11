@@ -58,6 +58,10 @@ and this project adheres to
   `NO_LOSSES`, as without a rate. `Settings.riskFreeRatePercent` is the rate as
   saved, in percent with up to two decimals (`"6.5"`); updating it to `""`
   removes it.
+- `@wealthfolio/ui`: `HistoryChartMarkerShape`, `HistoryChartActiveDot` and
+  `lineColorAt`, the markers and hover dot of the host's account and asset
+  charts as Recharts shapes, so an addon chart can draw the same snapshot,
+  trade, split and activity markers.
 
 ### Breaking
 
