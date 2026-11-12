@@ -1,6 +1,6 @@
 import englishActivity from "@/i18n/locales/en/activity.json";
 import type { LocalDraftErrorMessages } from "./draft-validation-messages";
-import { ACTIVITY_SUBTYPES, AccountType, ActivityType } from "@/lib/constants";
+import { ACTIVITY_SUBTYPES, AccountType, ActivityType, ImportFormat } from "@/lib/constants";
 import { canonicalizeActivitySubtype } from "@/lib/activity-utils";
 import type { ActivityImport } from "@/lib/types";
 import { isValid, parseISO } from "date-fns";
@@ -33,6 +33,25 @@ export function isFieldMapped(value: string | string[] | undefined, headers: str
   if (!value) return false;
   if (Array.isArray(value)) return value.some((h) => headers.includes(h));
   return headers.includes(value);
+}
+
+/**
+ * The fields that can read each CSV header, in `fields` order: every header a field lists,
+ * fallback headers included, since any of them can supply its value.
+ */
+export function getHeaderFields(
+  fieldMappings: Record<string, string | string[]>,
+  fields: readonly ImportFormat[],
+): Map<string, ImportFormat[]> {
+  const headerFields = new Map<string, ImportFormat[]>();
+  for (const field of fields) {
+    const value = fieldMappings[field];
+    if (!value) continue;
+    for (const header of new Set(Array.isArray(value) ? value : [value])) {
+      headerFields.set(header, [...(headerFields.get(header) ?? []), field]);
+    }
+  }
+  return headerFields;
 }
 
 export function mergeIssueMaps(
