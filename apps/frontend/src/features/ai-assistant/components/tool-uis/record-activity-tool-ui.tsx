@@ -59,6 +59,8 @@ interface RecordActivityArgs {
   fee?: number;
   tax?: number;
   account?: string;
+  /** Set when the AI stated the activity's currency. */
+  currency?: string;
   subtype?: string;
   notes?: string;
 }
@@ -900,6 +902,8 @@ interface DraftFormProps {
   mark: (resultPatch: Record<string, unknown>) => Promise<boolean>;
   /** The card's message is still streaming: nothing can be saved yet. */
   isStreaming: boolean;
+  /** Whether the AI passed a currency, rather than the draft taking a default. */
+  currencyStated: boolean;
   onSuccess: (createdActivityId: string) => void;
 }
 
@@ -910,6 +914,7 @@ function DraftForm({
   resolvedAsset,
   mark,
   isStreaming,
+  currencyStated,
   onSuccess,
 }: DraftFormProps) {
   const { t } = useTranslation();
@@ -923,12 +928,22 @@ function DraftForm({
   const accountChoices =
     !aiDraft.accountId && availableAccounts.length > 0 ? availableAccounts : undefined;
   const pickedAccount = accountChoices?.find((account) => account.id === pickedAccountId);
+  // Without an account, a cash draft took the base currency. It follows the
+  // picked account unless the AI stated a currency; trades keep the asset's.
+  const currencyFollowsAccount = !currencyStated && !aiDraft.symbol && !resolvedAsset;
   const draft = useMemo(
     () =>
       pickedAccount
-        ? { ...aiDraft, accountId: pickedAccount.id, accountName: pickedAccount.name }
+        ? {
+            ...aiDraft,
+            accountId: pickedAccount.id,
+            accountName: pickedAccount.name,
+            ...(currencyFollowsAccount && pickedAccount.currency !== aiDraft.currency
+              ? { currency: pickedAccount.currency, fxRate: undefined }
+              : {}),
+          }
         : aiDraft,
-    [aiDraft, pickedAccount],
+    [aiDraft, pickedAccount, currencyFollowsAccount],
   );
   const validation = useMemo(
     () => (pickedAccount ? withAccountPicked(aiValidation) : aiValidation),
@@ -1125,6 +1140,7 @@ type RecordActivityToolUIContentProps = ToolCallMessagePartProps<
 >;
 
 function RecordActivityToolUIContentImpl({
+  args,
   result,
   status,
   toolCallId,
@@ -1191,6 +1207,7 @@ function RecordActivityToolUIContentImpl({
       resolvedAsset={parsed.resolvedAsset}
       mark={mark}
       isStreaming={isStreaming}
+      currencyStated={Boolean(args?.currency?.trim())}
       onSuccess={(createdActivityId) => {
         setSuccessState({ submitted: true, createdActivityId });
       }}
