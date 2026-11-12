@@ -1766,6 +1766,8 @@ pub struct MockEnvironment {
     pub taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
     pub cash_activity_service: Arc<dyn CashActivityServiceTrait>,
     pub categorization_rules_service: Arc<dyn CategorizationRulesServiceTrait>,
+    /// The device's built-in model; none unless a test supplies one.
+    pub on_device_model: Option<Arc<dyn crate::on_device::OnDeviceModel>>,
     /// None leaves the insight unmocked.
     pub spending_insight_service:
         Option<Arc<dyn wealthfolio_spending::insight::InsightServiceTrait>>,
@@ -1795,7 +1797,8 @@ impl wealthfolio_spending::insight::InsightServiceTrait for MockInsightService {
 }
 
 /// Mock cash-activity service for testing. Seed `items` to control both
-/// `search` results and `get_by_activity_ids` lookups.
+/// `search` results and `get_by_activity_ids` lookups, and `context` for
+/// Spending's enrollment (disabled by default).
 #[derive(Default)]
 pub struct MockCashActivityService {
     pub items: Vec<wealthfolio_spending::cash_activities::CashActivity>,
@@ -1978,6 +1981,7 @@ impl MockEnvironment {
             taxonomy_service: Arc::new(MockTaxonomyService::default()),
             cash_activity_service: Arc::new(MockCashActivityService::default()),
             categorization_rules_service: Arc::new(MockCategorizationRulesService::default()),
+            on_device_model: None,
             spending_insight_service: None,
         }
     }
@@ -2108,6 +2112,10 @@ impl AiEnvironment for MockEnvironment {
         &self,
     ) -> Arc<wealthfolio_spending::activity_assignments::ActivityTaxonomyAssignmentService> {
         unimplemented!("activity_taxonomy_assignment_service not used in AI mock environment")
+    }
+
+    fn on_device_model(&self) -> Option<Arc<dyn crate::on_device::OnDeviceModel>> {
+        self.on_device_model.clone()
     }
 }
 
