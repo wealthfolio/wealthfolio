@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ACTIVITY_SUBTYPES, AccountType, ActivityType, ImportFormat } from "@/lib/constants";
 import type { InterpretedActivity } from "@/lib/types";
-import { draftToActivityImport, reconcileExpenseReversalBoundary } from "./draft-utils";
+import {
+  draftToActivityImport,
+  getHeaderFields,
+  reconcileExpenseReversalBoundary,
+} from "./draft-utils";
 import { applyAssetResolution, buildImportAssetCandidateFromDraft } from "./asset-review-utils";
 import { draftsFromStatement, type StatementDraftContext } from "./statement-drafts";
 import type { DraftActivity } from "../context";
@@ -677,4 +681,34 @@ describe("drafts from interpreted rows: ISIN fallback for a name in Symbol", () 
       }
     },
   );
+});
+
+describe("getHeaderFields", () => {
+  it("lists every field reading a header, fallback headers included", () => {
+    const headerFields = getHeaderFields(
+      {
+        [ImportFormat.SYMBOL]: "symbol",
+        [ImportFormat.ISIN]: "symbol",
+        [ImportFormat.COMMENT]: ["trade_id", "order_id", "trade_id"],
+        [ImportFormat.FEE]: "",
+      },
+      [ImportFormat.SYMBOL, ImportFormat.ISIN, ImportFormat.COMMENT, ImportFormat.FEE],
+    );
+
+    expect(Object.fromEntries(headerFields)).toEqual({
+      symbol: [ImportFormat.SYMBOL, ImportFormat.ISIN],
+      trade_id: [ImportFormat.COMMENT],
+      order_id: [ImportFormat.COMMENT],
+    });
+  });
+
+  it("leaves out fields the import does not read", () => {
+    const headerFields = getHeaderFields(
+      { [ImportFormat.AMOUNT]: "amount", [ImportFormat.SYMBOL]: "symbol" },
+      [ImportFormat.AMOUNT],
+    );
+
+    expect(headerFields.has("symbol")).toBe(false);
+    expect(headerFields.get("amount")).toEqual([ImportFormat.AMOUNT]);
+  });
 });
