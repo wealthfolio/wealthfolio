@@ -8,7 +8,7 @@ import {
   mergeActivityMappingsForImportProfile,
   type ActivityImportProfile,
 } from "./activity-import-profile";
-import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./draft-utils";
+import { ACTIVITY_SKIP, isFieldMapped } from "./draft-utils";
 import { importerForTemplate } from "./statement-importers";
 import {
   findMappedActivityType,
@@ -100,19 +100,21 @@ export function getMappingBlockers({
     blockers.accountMissing = true;
   }
   if (accountMapping) {
-    const accountColumn = primaryHeader(accountMapping);
-    const accountHeaderIndex = accountColumn ? headers.lastIndexOf(accountColumn) : -1;
-    if (accountHeaderIndex === -1) {
+    const accountIndexes = columnIndexes(accountMapping, headers);
+    if (accountIndexes.length === 0) {
       blockers.accountColumnNotInFile = true;
     } else {
       const unmapped = new Set<string>();
       for (const row of keptRows) {
-        const rawAccount = row[accountHeaderIndex]?.trim();
+        const rawAccount = firstValue(row, accountIndexes);
         if (!rawAccount) {
           if (!accountId && !mapping.accountMappings?.[""]) blockers.blankAccountRows += 1;
           continue;
         }
-        if (!accountIds.has(rawAccount) && !mapping.accountMappings?.[rawAccount]) {
+        const mappedAccount =
+          mapping.accountMappings?.[rawAccount] ??
+          mapping.accountMappings?.[rawAccount.toLowerCase()];
+        if (!accountIds.has(rawAccount) && !mappedAccount) {
           unmapped.add(rawAccount);
         }
       }
@@ -160,15 +162,14 @@ export function getMappingBlockers({
 
   // Every symbol that resolves to an asset needs a valid one (only for non-cash activities)
   if (!importProfile.assetResolutionEnabled) return blockers;
-  const symbolColumn = primaryHeader(mapping.fieldMappings[ImportFormat.SYMBOL]);
-  const symbolHeaderIndex = symbolColumn ? headers.lastIndexOf(symbolColumn) : -1;
-  if (symbolHeaderIndex === -1) return blockers;
+  const symbolIndexes = columnIndexes(mapping.fieldMappings[ImportFormat.SYMBOL], headers);
+  if (symbolIndexes.length === 0) return blockers;
 
   const subtypeIndexes = columnIndexes(mapping.fieldMappings[ImportFormat.SUBTYPE], headers);
   const isinIndexes = columnIndexes(mapping.fieldMappings[ImportFormat.ISIN], headers);
   const symbolsNeedingResolution = new Set<string>();
   keptRows.forEach((row) => {
-    const symbol = row[symbolHeaderIndex]?.trim();
+    const symbol = firstValue(row, symbolIndexes);
     if (!symbol) return;
 
     // Resolve activity type using explicit mappings only

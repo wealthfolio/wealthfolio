@@ -29,7 +29,17 @@ vi.mock("@/adapters", async (importOriginal) => ({
 const profile = getActivityImportProfileForAccountType(AccountType.SECURITIES);
 const accounts = [{ id: "account-1" }] as Account[];
 
-const headers = ["date", "type", "symbol", "quantity", "price", "account", "isin"];
+const headers = [
+  "date",
+  "type",
+  "symbol",
+  "quantity",
+  "price",
+  "account",
+  "isin",
+  "fallbackAccount",
+  "fallbackSymbol",
+];
 const fieldMappings = {
   [ImportFormat.DATE]: "date",
   [ImportFormat.ACTIVITY_TYPE]: "type",
@@ -56,7 +66,7 @@ const row = (overrides: Partial<Record<string, string>> = {}) =>
 interface Case {
   name: string;
   rows: string[][];
-  fieldMappings?: Partial<Record<ImportFormat, string>>;
+  fieldMappings?: Partial<Record<ImportFormat, string | string[]>>;
   symbolMappings?: Record<string, string>;
   accountMappings?: Record<string, string>;
   skippedRows?: number[];
@@ -120,6 +130,32 @@ async function check(testCase: Case) {
 
 const cases: Case[] = [
   { name: "a fully mapped file", rows: [row()], expected: {} },
+  ...["account", "missingAccount"].map((primary): Case => ({
+    name: `a fallback account when the primary column is ${primary === "account" ? "blank" : "missing"}`,
+    rows: [row({ fallbackAccount: "account-1" })],
+    fieldMappings: { [ImportFormat.ACCOUNT]: [primary, "fallbackAccount"] },
+    accountId: "",
+    expected: {},
+  })),
+  ...["symbol", "missingSymbol"].map((primary): Case => ({
+    name: `an invalid fallback symbol when the primary column is ${primary === "symbol" ? "blank" : "missing"}`,
+    rows: [row({ symbol: "", fallbackSymbol: "NOT A TICKER" })],
+    fieldMappings: { [ImportFormat.SYMBOL]: [primary, "fallbackSymbol"] },
+    expected: { unresolvedSymbols: ["NOT A TICKER"] },
+  })),
+  {
+    name: "a valid fallback ticker",
+    rows: [row({ symbol: "", fallbackSymbol: "AAPL" })],
+    fieldMappings: { [ImportFormat.SYMBOL]: ["symbol", "fallbackSymbol"] },
+    expected: {},
+  },
+  {
+    name: "a fallback account assigned by a saved lowercase alias",
+    rows: [row({ fallbackAccount: "BROKER ALIAS" })],
+    fieldMappings: { [ImportFormat.ACCOUNT]: ["account", "fallbackAccount"] },
+    accountMappings: { "broker alias": "account-1" },
+    expected: {},
+  },
   {
     name: "a required field without a column",
     rows: [row()],
