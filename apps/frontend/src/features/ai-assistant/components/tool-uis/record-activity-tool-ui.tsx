@@ -139,6 +139,15 @@ interface RecordActivityOutput {
   submitted?: boolean;
   createdActivityId?: string;
   createdAt?: string;
+  /** What was saved where it differs from the AI's draft. */
+  recorded?: RecordedActivity;
+}
+
+/** The account and currency the user confirmed, which the draft may lack. */
+interface RecordedActivity {
+  accountId: string;
+  accountName?: string;
+  currency: string;
 }
 
 // ============================================================================
@@ -379,7 +388,17 @@ function normalizeResult(result: unknown, fallbackCurrency: string): RecordActiv
       (candidate.created_activity_id as string) ??
       undefined,
     createdAt: (candidate.createdAt as string) ?? (candidate.created_at as string) ?? undefined,
+    recorded: recordedActivity(candidate.recorded),
   };
+}
+
+function recordedActivity(value: unknown): RecordedActivity | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  const accountId = stringValue(raw.accountId);
+  const currency = stringValue(raw.currency);
+  if (!accountId || !currency) return undefined;
+  return { accountId, accountName: stringValue(raw.accountName), currency };
 }
 
 // ============================================================================
@@ -904,7 +923,7 @@ interface DraftFormProps {
   isStreaming: boolean;
   /** Whether the AI passed a currency, rather than the draft taking a default. */
   currencyStated: boolean;
-  onSuccess: (createdActivityId: string) => void;
+  onSuccess: (createdActivityId: string, recorded: RecordedActivity) => void;
 }
 
 function DraftForm({
@@ -1015,9 +1034,16 @@ function DraftForm({
         } as unknown as NewActivityFormValues;
 
         const created = await addActivityMutation.mutateAsync(submitData);
+        // The account picked or edited in the card, which the AI's draft lacks.
+        const accountId = created.accountId ?? submitData.accountId;
+        const recorded: RecordedActivity = {
+          accountId,
+          accountName: availableAccounts.find((account) => account.id === accountId)?.name,
+          currency: created.currency ?? submitData.currency ?? draft.currency,
+        };
         // Saved: show it now, so the draft can't be confirmed again while
         // the chat is updated.
-        onSuccess(created.id);
+        onSuccess(created.id, recorded);
 
         // Persist that this draft was acted on so the tool card flips to
         // "submitted" state next time the thread is loaded.
@@ -1025,12 +1051,22 @@ function DraftForm({
           submitted: true,
           createdActivityId: created.id,
           createdAt: new Date().toISOString(),
+          recorded,
         });
       } catch {
         // Error already surfaced via the mutation hook's toast handler.
       }
     },
-    [config, pickerType, draft.fxRate, mark, onSuccess, addActivityMutation],
+    [
+      config,
+      pickerType,
+      draft.fxRate,
+      draft.currency,
+      mark,
+      onSuccess,
+      addActivityMutation,
+      availableAccounts,
+    ],
   );
 
   const handleConfirm = useCallback(() => {
@@ -1153,6 +1189,7 @@ function RecordActivityToolUIContentImpl({
   const [successState, setSuccessState] = useState<{
     submitted: boolean;
     createdActivityId?: string;
+    recorded?: RecordedActivity;
   }>({ submitted: false });
 
   const isLoading = status?.type === "running";
@@ -1186,11 +1223,21 @@ function RecordActivityToolUIContentImpl({
   }
 
   if (wasSubmitted) {
+    const recorded = successState.recorded ?? parsed.recorded;
+    const draft = recorded
+      ? {
+          ...parsed.draft,
+          ...recorded,
+          accountName:
+            recorded.accountName ??
+            (recorded.accountId === parsed.draft.accountId ? parsed.draft.accountName : undefined),
+        }
+      : parsed.draft;
     return (
       <SuccessState
-        draft={parsed.draft}
+        draft={draft}
         createdActivityId={parsed.createdActivityId ?? successState.createdActivityId}
-        currency={parsed.draft.currency}
+        currency={draft.currency}
       >
         {markFailed ? (
           <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
@@ -1208,8 +1255,8 @@ function RecordActivityToolUIContentImpl({
       mark={mark}
       isStreaming={isStreaming}
       currencyStated={Boolean(args?.currency?.trim())}
-      onSuccess={(createdActivityId) => {
-        setSuccessState({ submitted: true, createdActivityId });
+      onSuccess={(createdActivityId, recorded) => {
+        setSuccessState({ submitted: true, createdActivityId, recorded });
       }}
     />
   );
