@@ -3,7 +3,9 @@ import type { LocalDraftErrorMessages } from "./draft-validation-messages";
 import { ACTIVITY_SUBTYPES, AccountType, ActivityType, ImportFormat } from "@/lib/constants";
 import { canonicalizeActivitySubtype } from "@/lib/activity-utils";
 import type { ActivityImport } from "@/lib/types";
-import { isValid, parseISO } from "date-fns";
+// By subpath: the date-fns index loads every function, and many tests reach this file.
+import { isValid } from "date-fns/isValid";
+import { parseISO } from "date-fns/parseISO";
 import { hasPositiveValue, hasNonZeroValue } from "./review-draft-utils";
 import type { DraftActivity, DraftActivityStatus } from "../context";
 import { getAllowedActivityTypesForAccountType } from "./activity-import-profile";
