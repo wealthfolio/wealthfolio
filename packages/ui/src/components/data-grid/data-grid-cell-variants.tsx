@@ -33,16 +33,14 @@ import {
   toCalendarDateTime,
 } from "@internationalized/date";
 import { NumberParser } from "@internationalized/number";
-import {
-  Button as RacButton,
-  DateInput as DateInputRac,
-  DatePicker as RacDatePicker,
-  Dialog as RacDialog,
-  Group as RacGroup,
-  I18nProvider,
-  Popover as RacPopover,
-  useLocale,
-} from "react-aria-components";
+// Per-component entry points: the react-aria-components index loads every component.
+import { Button as RacButton } from "react-aria-components/Button";
+import { DateInput as DateInputRac } from "react-aria-components/DateField";
+import { DatePicker as RacDatePicker } from "react-aria-components/DatePicker";
+import { Dialog as RacDialog } from "react-aria-components/Dialog";
+import { Group as RacGroup } from "react-aria-components/Group";
+import { I18nProvider, useLocale } from "react-aria-components/I18nProvider";
+import { Popover as RacPopover } from "react-aria-components/Popover";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";

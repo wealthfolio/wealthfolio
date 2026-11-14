@@ -26,8 +26,9 @@ import {
 import { useDateFormatter, useLocale } from "@react-aria/i18n";
 import { useTranslation } from "react-i18next";
 import { Icons } from "./icons";
+// Per-component entry points: the react-aria-components index loads every component.
+import { Button } from "react-aria-components/Button";
 import {
-  Button,
   CalendarCell as CalendarCellRac,
   CalendarGridBody as CalendarGridBodyRac,
   CalendarGridHeader as CalendarGridHeaderRac,
@@ -35,12 +36,12 @@ import {
   CalendarHeaderCell as CalendarHeaderCellRac,
   Calendar as CalendarRac,
   CalendarStateContext,
-  composeRenderProps,
-  Heading as HeadingRac,
-  RangeCalendar as RangeCalendarRac,
   type CalendarProps as CalendarRacProps,
   type DateValue,
-} from "react-aria-components";
+} from "react-aria-components/Calendar";
+import { composeRenderProps } from "react-aria-components/composeRenderProps";
+import { Heading as HeadingRac } from "react-aria-components/Heading";
+import { RangeCalendar as RangeCalendarRac } from "react-aria-components/RangeCalendar";
 
 import { cn } from "../../lib/utils";
 
