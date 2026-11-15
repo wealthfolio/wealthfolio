@@ -23,6 +23,9 @@ and this project adheres to
   scope could not be resolved to any account) leaves its `moneyWeighted` view
   empty with the reason code `BENCHMARK_REPLAY_UNAVAILABLE`; its `twr` view is
   still the price return.
+- Sidebar `icon` also accepts an SVG data URL (`data:image/svg+xml,...`) of up
+  to 8 KB. The host draws its shape as a single-color mask in the sidebar text
+  color. New types: `AddonIcon`, `AddonSvgIconUrl`.
 
 ### Breaking
 
