@@ -6,6 +6,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Sidebar `icon` also accepts an SVG data URL (`data:image/svg+xml,...`) of up
+  to 8 KB. The host draws its shape as a single-color mask in the sidebar text
+  color. New types: `AddonIcon`, `AddonSvgIconUrl`.
+
 ### Changed
 
 - Saving an activity or a holdings snapshot no longer changes how a stored asset
