@@ -29,7 +29,7 @@ export const FileDropzone = ({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerAccept = useFilePickerAccept(accept);
-  const formatHint = t("activity:import.upload.csvOnly");
+  const formatHint = t("activity:import.upload.csvOrExcel");
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();

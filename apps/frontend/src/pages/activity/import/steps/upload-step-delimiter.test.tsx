@@ -133,7 +133,7 @@ describe("UploadStep file picker", () => {
 
     const incompatible = new File(["not CSV"], "statement.pdf", { type: "application/pdf" });
     fireEvent.change(input, { target: { files: [incompatible] } });
-    expect(toast.error).toHaveBeenCalledWith("CSV only");
+    expect(toast.error).toHaveBeenCalledWith("CSV or Excel (.xlsx)");
     expect(parseCsv).not.toHaveBeenCalled();
 
     const csv = new File([commaFile()], "statement.CSV", { type: "application/octet-stream" });
@@ -142,14 +142,24 @@ describe("UploadStep file picker", () => {
     expect(parseCsv).toHaveBeenCalledWith(csv, expect.anything());
   });
 
+  it("passes an Excel workbook with a generic MIME type to the parser on Android", async () => {
+    Object.assign(platform, { isMobile: true, isAndroid: true, isTauri: true });
+    const { input } = renderUploadStep();
+
+    const workbook = new File(["PK"], "statement.XLSX", { type: "application/octet-stream" });
+    fireEvent.change(input, { target: { files: [workbook] } });
+    expect(toast.error).not.toHaveBeenCalled();
+    await waitFor(() => expect(parseCsv).toHaveBeenCalledWith(workbook, expect.anything()));
+  });
+
   it.each([
     { name: "Android browser", isMobile: true, isAndroid: true, isTauri: false },
     { name: "iOS app", isMobile: true, isAndroid: false, isTauri: true },
     { name: "desktop app", isMobile: false, isAndroid: false, isTauri: true },
-  ])("keeps the CSV picker filter in the $name", (runtime) => {
+  ])("keeps the CSV and Excel picker filter in the $name", (runtime) => {
     Object.assign(platform, runtime);
     const { input } = renderUploadStep();
-    expect(input).toHaveAttribute("accept", ".csv,text/csv");
+    expect(input).toHaveAttribute("accept", ".csv,text/csv,.xlsx");
   });
 
   it("previews a dropped tab-separated file, whatever its name", async () => {
