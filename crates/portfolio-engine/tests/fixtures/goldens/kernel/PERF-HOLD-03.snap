@@ -50,12 +50,43 @@ baseline:
           period_start: 2025-01-02
           quality: partial
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: "0.15714286"
+            money_weighted:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: HOLDINGS_MONEY_WEIGHTED_NOT_APPLICABLE
+            return_on_cost:
+              annualized: ~
+              period: "0.15714286"
+              series:
+                - date: 2025-01-02
+                  value: "0.07142857"
+                - date: 2025-01-03
+                  value: "0.07142857"
+                - date: 2025-01-04
+                  value: "0.07142857"
+                - date: 2025-01-05
+                  value: "0.07142857"
+                - date: 2025-01-06
+                  value: "0.07142857"
+                - date: 2025-01-07
+                  value: "0.07142857"
+                - date: 2025-01-08
+                  value: "0.1"
+                - date: 2025-01-09
+                  value: "0.1"
+                - date: 2025-01-10
+                  value: "0.1"
+                - date: 2025-01-11
+                  value: "0.1"
+                - date: 2025-01-12
+                  value: "0.15714286"
+              unavailable_reason: ~
+            twr:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: HOLDINGS_TWR_NOT_APPLICABLE
           risk:
             drawdown_duration_days: 1
             max_drawdown: "0"
@@ -63,37 +94,11 @@ baseline:
             recovery_date: ~
             trough_date: 2025-01-03
             volatility: "0.32887408"
-          series:
-            - date: 2025-01-02
-              value: "0"
-            - date: 2025-01-03
-              value: "0"
-            - date: 2025-01-04
-              value: "0"
-            - date: 2025-01-05
-              value: "0"
-            - date: 2025-01-06
-              value: "0"
-            - date: 2025-01-07
-              value: "0"
-            - date: 2025-01-08
-              value: "0.02666667"
-            - date: 2025-01-09
-              value: "0.02666667"
-            - date: 2025-01-10
-              value: "0.02666667"
-            - date: 2025-01-11
-              value: "0.02666667"
-            - date: 2025-01-12
-              value: "0.08"
           summary:
             amount: "220"
             amount_status: complete
             basis: bookBasis
             basis_status: complete
-            method: valueReturn
-            percent: "0.15714286"
-            percent_status: complete
             quality: partial
         dated:
           attribution:
@@ -112,14 +117,59 @@ baseline:
           method: valueReturn
           period_end: 2025-01-12
           period_start: 2025-01-04
-          quality: partial
+          quality: ok
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: "0.08"
+            money_weighted:
+              annualized: ~
+              period: "0.08"
+              series:
+                - date: 2025-01-04
+                  value: "0"
+                - date: 2025-01-05
+                  value: "0"
+                - date: 2025-01-06
+                  value: "0"
+                - date: 2025-01-07
+                  value: "0"
+                - date: 2025-01-08
+                  value: "0.02666667"
+                - date: 2025-01-09
+                  value: "0.02666667"
+                - date: 2025-01-10
+                  value: "0.02666667"
+                - date: 2025-01-11
+                  value: "0.02666667"
+                - date: 2025-01-12
+                  value: "0.08"
+              unavailable_reason: ~
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+            twr:
+              annualized: ~
+              period: "0.08"
+              series:
+                - date: 2025-01-04
+                  value: "0"
+                - date: 2025-01-05
+                  value: "0"
+                - date: 2025-01-06
+                  value: "0"
+                - date: 2025-01-07
+                  value: "0"
+                - date: 2025-01-08
+                  value: "0.02666667"
+                - date: 2025-01-09
+                  value: "0.02666667"
+                - date: 2025-01-10
+                  value: "0.02666667"
+                - date: 2025-01-11
+                  value: "0.02666667"
+                - date: 2025-01-12
+                  value: "0.08"
+              unavailable_reason: ~
           risk:
             drawdown_duration_days: 1
             max_drawdown: "0"
@@ -127,34 +177,12 @@ baseline:
             recovery_date: ~
             trough_date: 2025-01-05
             volatility: "0.36240054"
-          series:
-            - date: 2025-01-04
-              value: "0"
-            - date: 2025-01-05
-              value: "0"
-            - date: 2025-01-06
-              value: "0"
-            - date: 2025-01-07
-              value: "0"
-            - date: 2025-01-08
-              value: "0.02666667"
-            - date: 2025-01-09
-              value: "0.02666667"
-            - date: 2025-01-10
-              value: "0.02666667"
-            - date: 2025-01-11
-              value: "0.02666667"
-            - date: 2025-01-12
-              value: "0.08"
           summary:
             amount: "120"
             amount_status: complete
             basis: bookBasis
             basis_status: complete
-            method: valueReturn
-            percent: "0.08"
-            percent_status: complete
-            quality: partial
+            quality: ok
       tracking_mode: HOLDINGS
       valuations:
         - basis_status: complete
@@ -399,12 +427,43 @@ baseline:
       period_start: 2025-01-02
       quality: partial
       returns:
-        annualized_irr: ~
-        annualized_twr: ~
-        annualized_value_return: ~
-        irr: ~
-        twr: ~
-        value_return: "0.15714286"
+        money_weighted:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: HOLDINGS_MONEY_WEIGHTED_NOT_APPLICABLE
+        return_on_cost:
+          annualized: ~
+          period: "0.15714286"
+          series:
+            - date: 2025-01-02
+              value: "0.07142857"
+            - date: 2025-01-03
+              value: "0.07142857"
+            - date: 2025-01-04
+              value: "0.07142857"
+            - date: 2025-01-05
+              value: "0.07142857"
+            - date: 2025-01-06
+              value: "0.07142857"
+            - date: 2025-01-07
+              value: "0.07142857"
+            - date: 2025-01-08
+              value: "0.1"
+            - date: 2025-01-09
+              value: "0.1"
+            - date: 2025-01-10
+              value: "0.1"
+            - date: 2025-01-11
+              value: "0.1"
+            - date: 2025-01-12
+              value: "0.15714286"
+          unavailable_reason: ~
+        twr:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: HOLDINGS_TWR_NOT_APPLICABLE
       risk:
         drawdown_duration_days: 1
         max_drawdown: "0"
@@ -412,37 +471,11 @@ baseline:
         recovery_date: ~
         trough_date: 2025-01-03
         volatility: "0.32887408"
-      series:
-        - date: 2025-01-02
-          value: "0"
-        - date: 2025-01-03
-          value: "0"
-        - date: 2025-01-04
-          value: "0"
-        - date: 2025-01-05
-          value: "0"
-        - date: 2025-01-06
-          value: "0"
-        - date: 2025-01-07
-          value: "0"
-        - date: 2025-01-08
-          value: "0.02666667"
-        - date: 2025-01-09
-          value: "0.02666667"
-        - date: 2025-01-10
-          value: "0.02666667"
-        - date: 2025-01-11
-          value: "0.02666667"
-        - date: 2025-01-12
-          value: "0.08"
       summary:
         amount: "120"
         amount_status: complete
         basis: bookBasis
         basis_status: complete
-        method: valueReturn
-        percent: "0.15714286"
-        percent_status: complete
         quality: partial
     dated:
       attribution:
@@ -461,14 +494,59 @@ baseline:
       method: valueReturn
       period_end: 2025-01-12
       period_start: 2025-01-04
-      quality: partial
+      quality: ok
       returns:
-        annualized_irr: ~
-        annualized_twr: ~
-        annualized_value_return: ~
-        irr: ~
-        twr: ~
-        value_return: "0.08"
+        money_weighted:
+          annualized: ~
+          period: "0.08"
+          series:
+            - date: 2025-01-04
+              value: "0"
+            - date: 2025-01-05
+              value: "0"
+            - date: 2025-01-06
+              value: "0"
+            - date: 2025-01-07
+              value: "0"
+            - date: 2025-01-08
+              value: "0.02666667"
+            - date: 2025-01-09
+              value: "0.02666667"
+            - date: 2025-01-10
+              value: "0.02666667"
+            - date: 2025-01-11
+              value: "0.02666667"
+            - date: 2025-01-12
+              value: "0.08"
+          unavailable_reason: ~
+        return_on_cost:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+        twr:
+          annualized: ~
+          period: "0.08"
+          series:
+            - date: 2025-01-04
+              value: "0"
+            - date: 2025-01-05
+              value: "0"
+            - date: 2025-01-06
+              value: "0"
+            - date: 2025-01-07
+              value: "0"
+            - date: 2025-01-08
+              value: "0.02666667"
+            - date: 2025-01-09
+              value: "0.02666667"
+            - date: 2025-01-10
+              value: "0.02666667"
+            - date: 2025-01-11
+              value: "0.02666667"
+            - date: 2025-01-12
+              value: "0.08"
+          unavailable_reason: ~
       risk:
         drawdown_duration_days: 1
         max_drawdown: "0"
@@ -476,33 +554,11 @@ baseline:
         recovery_date: ~
         trough_date: 2025-01-05
         volatility: "0.36240054"
-      series:
-        - date: 2025-01-04
-          value: "0"
-        - date: 2025-01-05
-          value: "0"
-        - date: 2025-01-06
-          value: "0"
-        - date: 2025-01-07
-          value: "0"
-        - date: 2025-01-08
-          value: "0.02666667"
-        - date: 2025-01-09
-          value: "0.02666667"
-        - date: 2025-01-10
-          value: "0.02666667"
-        - date: 2025-01-11
-          value: "0.02666667"
-        - date: 2025-01-12
-          value: "0.08"
       summary:
         amount: "120"
         amount_status: complete
         basis: bookBasis
         basis_status: complete
-        method: valueReturn
-        percent: "0.08"
-        percent_status: complete
-        quality: partial
+        quality: ok
   portfolio_flows: []
 scenario: PERF-HOLD-03
