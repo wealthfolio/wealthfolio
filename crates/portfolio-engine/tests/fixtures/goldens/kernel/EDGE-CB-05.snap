@@ -141,7 +141,7 @@ baseline:
           returns:
             money_weighted:
               annualized: ~
-              period: "0.08754477"
+              period: "0.08693103"
               series:
                 - date: 2025-01-02
                   value: "0"
@@ -158,9 +158,9 @@ baseline:
                 - date: 2025-01-08
                   value: "0.08333333"
                 - date: 2025-01-09
-                  value: "0.08568885"
+                  value: "0.08531262"
                 - date: 2025-01-10
-                  value: "0.08754477"
+                  value: "0.08693103"
               unavailable_reason: ~
             return_on_cost:
               annualized: ~
@@ -502,7 +502,7 @@ baseline:
           returns:
             money_weighted:
               annualized: ~
-              period: "0.30322442"
+              period: "0.35088968"
               series:
                 - date: 2025-01-02
                   value: "0"
@@ -517,11 +517,11 @@ baseline:
                 - date: 2025-01-07
                   value: "0.09090909"
                 - date: 2025-01-08
-                  value: "0.16216216"
+                  value: "0.18003476"
                 - date: 2025-01-09
-                  value: "0.36221569"
+                  value: "0.42509041"
                 - date: 2025-01-10
-                  value: "0.30322442"
+                  value: "0.35088968"
               unavailable_reason: ~
             return_on_cost:
               annualized: ~
