@@ -350,11 +350,11 @@ function presentMoneyWeightedWarning(
   t: TFunction,
   formatting: Pick<FormattingApi, "formatDecimal">,
 ): string {
-  // The engine's reason for a holdings account's full history, the one MWR
-  // reason the app translates.
+  // The engine's reason for a holdings account (`HoldingsMoneyWeightedNotApplicable`),
+  // translated when it arrives without its code.
   if (
     text ===
-    "Money-weighted return unavailable over the full history of a holdings account because deposits and withdrawals are not tracked."
+    "Money-weighted return unavailable for a holdings account because its deposits and withdrawals are not recorded."
   ) {
     return t("performance:exclusion.holdings_not_mwr");
   }

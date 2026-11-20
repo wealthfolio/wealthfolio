@@ -954,7 +954,7 @@ describe("PerformancePage built-in display labels", () => {
 
   it.each([
     {
-      raw: "Money-weighted return unavailable over the full history of a holdings account because deposits and withdrawals are not tracked.",
+      raw: "Money-weighted return unavailable for a holdings account because its deposits and withdrawals are not recorded.",
       known: true,
     },
     { raw: "MWR provider detail: keep this wording.", known: false },
