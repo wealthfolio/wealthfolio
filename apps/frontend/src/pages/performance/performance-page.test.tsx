@@ -275,6 +275,107 @@ describe("PerformancePage shared scope", () => {
     expect(screen.queryByText(enPerformance.metric.benchmark_money_weighted_short)).toBeNull();
   });
 
+  it("says why a benchmark could not replay the selected scope's deposits", async () => {
+    // Money-weighted chosen, but the portfolio has no money-weighted return
+    // to replay: the benchmark shows its price return and says why the
+    // figure with your deposits is missing.
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      defaultReturnMetric: "irr",
+    } as unknown as typeof mocks.settings;
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    localStorage.setItem(
+      "performance:selectedItems",
+      JSON.stringify([ALL_PORTFOLIO_ITEM, benchmark]),
+    );
+    localStorage.setItem("performance:selectedItemId", JSON.stringify("SPY"));
+    const curve = [
+      { date: "2026-01-01", value: 0 },
+      { date: "2026-03-01", value: 0.05 },
+    ];
+    mocks.performance.mockReturnValue({
+      data: [
+        resultWithWarning,
+        {
+          ...resultWithWarning,
+          id: "SPY",
+          type: "symbol",
+          name: "SPY",
+          scope: { id: "SPY", currency: "USD" },
+          returns: {
+            twr: { period: 0.05, series: curve },
+            moneyWeighted: { unavailableReasonCode: "BENCHMARK_REPLAY_UNAVAILABLE" },
+            returnOnCost: {},
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage();
+
+    expect(await screen.findByText(enPerformance.metric.price_return_short)).toBeVisible();
+    const note = screen.getByRole("button", {
+      name: `Calculation note for ${enPerformance.metric.benchmark_money_weighted}`,
+    });
+    await userEvent.click(note);
+    expect(
+      await screen.findByText(enPerformance.return_view.reason.benchmark_replay),
+    ).toBeInTheDocument();
+  });
+
+  it("lists the selected item as not plotted when only a benchmark has a line", async () => {
+    // A mixed portfolio over its full history has a return but no curve: the
+    // benchmark is still drawn, and the portfolio is named as not plotted
+    // rather than left out without a word.
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    localStorage.setItem(
+      "performance:selectedItems",
+      JSON.stringify([ALL_PORTFOLIO_ITEM, benchmark]),
+    );
+    localStorage.setItem("performance:selectedItemId", JSON.stringify(ALL_PORTFOLIO_ITEM.id));
+    const curve = [
+      { date: "2026-01-01", value: 0 },
+      { date: "2026-03-01", value: 0.05 },
+    ];
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          returns: {
+            twr: { unavailableReasonCode: "MIXED_TWR_NOT_APPLICABLE" },
+            moneyWeighted: { unavailableReasonCode: "MIXED_MONEY_WEIGHTED_NOT_APPLICABLE" },
+            returnOnCost: { period: 0.2, series: [] },
+          },
+        },
+        {
+          ...resultWithWarning,
+          id: "SPY",
+          type: "symbol",
+          name: "SPY",
+          scope: { id: "SPY", currency: "USD" },
+          returns: {
+            twr: { period: 0.05, series: curve },
+            moneyWeighted: { period: 0.05, series: curve },
+            returnOnCost: {},
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        enPerformance.comparison_notice.not_plotted_count_one.replace("{{count}}", "1"),
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByText(enPerformance.empty.no_curve).length).toBeGreaterThan(0);
+  });
+
   it("asks benchmarks to replay deposits only when money-weighted is chosen", async () => {
     const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
     localStorage.setItem(
@@ -572,6 +673,28 @@ describe("PerformancePage shared scope", () => {
     expect(await screen.findByText(TWR_WARNING)).toBeInTheDocument();
   });
 
+  it("shows the dates the figures cover when the history starts inside the range", async () => {
+    const response = (formattedStartDate: string) => ({
+      data: [resultWithWarning],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "Requested range",
+      formattedStartDate,
+    });
+    // The range asked for starts five years back; the history starts in 2026.
+    mocks.performance.mockReturnValue(response("2021-03-01"));
+    const { unmount } = renderPage();
+    expect(await screen.findByText(/^Jan 1 – Mar 1, 2026 · /)).toBeVisible();
+    expect(screen.queryByText(/Requested range/)).toBeNull();
+    unmount();
+
+    // History covering the whole range keeps the range's own label.
+    mocks.performance.mockReturnValue(response("2026-01-01"));
+    renderPage();
+    expect(await screen.findByText(/^Requested range · /)).toBeVisible();
+  });
+
   it.each([false, true])(
     "shows partial P&L and its cash-FX reason in the attribution panel (mobile=%s)",
     async (mobile) => {
@@ -700,11 +823,11 @@ describe("PerformancePage shared scope", () => {
         data: [
           {
             ...resultWithWarning,
-            // A mixed portfolio has no TWR; its money-weighted return stands in, labelled.
+            // A mixed portfolio has neither method; its ROI stands in, labelled.
             returns: {
               twr: { unavailableReason: reasons[0] },
-              moneyWeighted: { period: 0 },
-              returnOnCost: {},
+              moneyWeighted: { unavailableReason: reasons[1] },
+              returnOnCost: { period: 0 },
             },
             isMixedTrackingMode: true,
             dataQuality: {
@@ -745,7 +868,7 @@ describe("PerformancePage shared scope", () => {
       await userEvent.click(within(dialog).getByRole("button", { name: "Close attribution" }));
       await userEvent.click(
         screen.getByRole("button", {
-          name: /calculation notes? for money-weighted(?: return)?$/i,
+          name: /calculation notes? for (?:ROI|return on investment \(ROI\))$/i,
         }),
       );
       expect(await screen.findByText(seriesWarning)).toBeVisible();

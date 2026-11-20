@@ -69,6 +69,7 @@
     "twr": "Pondéré dans le temps",
     "money_weighted": "Pondéré par l'argent",
     "return_on_cost": "Retour sur investissement (ROI)",
+    "yearly_rate": "{{value}} par an",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -86,9 +87,26 @@
       "unknown_flow": "Un dépôt ou un retrait de cette période n'a pas de montant connu.",
       "no_capital": "Aucun montant n'a été investi en moyenne sur cette période.",
       "no_solution": "Aucun taux de rendement ne correspond aux dépôts, retraits et valeurs de cette période.",
+      "benchmark_replay": "Vos dépôts et retraits ne peuvent pas être appliqués à cet indice de référence, car le compte ou le portefeuille sélectionné n'a pas de rendement pondéré par l'argent pour cette période.",
       "coverage": "Certaines positions n'ont pas de prix au début ou à la fin de cette période.",
       "not_enough_history": "Historique insuffisant sur cette période.",
       "mixed_coverage": "Certains comptes de ce portefeuille n'ont pas de gain ou de montant investi à additionner."
+    },
+    "amounts": {
+      "start_value": "Valeur de départ",
+      "money_in": "Argent versé",
+      "money_out": "Argent retiré",
+      "capital": "Capital investi",
+      "gain": "Gain",
+      "end_value": "Valeur finale",
+      "unknown": "Inconnu",
+      "estimated": "Les versements et retraits sont estimés, non enregistrés.",
+      "by_tracking": "Comptes suivis par",
+      "part_transactions": "Transactions",
+      "part_holdings": "Positions"
+    },
+    "unclassified_transfers": {
+      "intro": "Transferts de cette période qui ne sont ni associés à un autre compte ni marqués comme externes :"
     }
   },
   "metric": {

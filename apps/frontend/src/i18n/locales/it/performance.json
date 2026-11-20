@@ -69,6 +69,7 @@
     "twr": "Ponderato nel tempo",
     "money_weighted": "Ponderato per il capitale",
     "return_on_cost": "Ritorno sull'investimento (ROI)",
+    "yearly_rate": "{{value}} all'anno",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -86,9 +87,26 @@
       "unknown_flow": "Un versamento o prelievo in questo periodo non ha un importo noto.",
       "no_capital": "In media non è stato investito denaro in questo periodo.",
       "no_solution": "Nessun tasso di rendimento corrisponde a versamenti, prelievi e valori di questo periodo.",
+      "benchmark_replay": "I tuoi versamenti e prelievi non possono essere applicati a questo benchmark, perché il conto o il portafoglio selezionato non ha un rendimento ponderato per il capitale in questo periodo.",
       "coverage": "Alcune posizioni non hanno un prezzo all'inizio o alla fine di questo periodo.",
       "not_enough_history": "Storico insufficiente in questo periodo.",
       "mixed_coverage": "Alcuni conti di questo portafoglio non hanno guadagno o importo investito da sommare."
+    },
+    "amounts": {
+      "start_value": "Valore iniziale",
+      "money_in": "Denaro versato",
+      "money_out": "Denaro prelevato",
+      "capital": "Capitale investito",
+      "gain": "Guadagno",
+      "end_value": "Valore finale",
+      "unknown": "Sconosciuto",
+      "estimated": "Versamenti e prelievi sono stimati, non registrati.",
+      "by_tracking": "Conti seguiti per",
+      "part_transactions": "Transazioni",
+      "part_holdings": "Posizioni"
+    },
+    "unclassified_transfers": {
+      "intro": "Trasferimenti in questo periodo che non sono abbinati a un altro conto né contrassegnati come esterni:"
     }
   },
   "metric": {

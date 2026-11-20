@@ -97,6 +97,10 @@ pub trait PerformanceServiceTrait: Send + Sync {
 
 pub const PERFORMANCE_SUMMARY_BATCH_PARALLELISM: usize = 4;
 
+/// How far before a replayed window the benchmark's prices are read, to find
+/// the close before the scope's first day across weekends and holidays.
+const REPLAY_LOOKBACK_DAYS: i64 = 10;
+
 struct PerformanceSummaryBatchScopeResult {
     key: String,
     result: PerformanceResult,
@@ -667,6 +671,35 @@ fn summary_status(status: engine::model::SummaryStatus) -> PerformanceSummarySta
     }
 }
 
+fn amounts(amounts: engine::model::Amounts) -> PerformanceAmounts {
+    PerformanceAmounts {
+        start_date: amounts.start_date,
+        start_value: amounts.start_value,
+        money_in: amounts.money_in,
+        money_out: amounts.money_out,
+        gain: amounts.gain,
+        end_value: amounts.end_value,
+        capital: amounts.capital,
+        flows: match amounts.flows {
+            engine::model::FlowKnowledge::Confirmed => PerformanceFlowKnowledge::Confirmed,
+            engine::model::FlowKnowledge::Inferred => PerformanceFlowKnowledge::Inferred,
+            engine::model::FlowKnowledge::Missing => PerformanceFlowKnowledge::Missing,
+        },
+        parts: amounts
+            .parts
+            .into_iter()
+            .map(|part| PerformanceAmountsPart {
+                tracking: match part.tracking {
+                    engine::model::TrackingMode::Holdings => TrackingMode::Holdings,
+                    _ => TrackingMode::Transactions,
+                },
+                gain: part.gain,
+                capital: part.capital,
+            })
+            .collect(),
+    }
+}
+
 /// The kernel result in the API contract shape.
 pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResult {
     PerformanceResult {
@@ -718,6 +751,19 @@ pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResul
         },
         is_holdings_mode: result.is_holdings_mode,
         is_mixed_tracking_mode: result.is_mixed_tracking_mode,
+        amounts: amounts(result.amounts),
+        unclassified_transfers: result
+            .unclassified_transfers
+            .into_iter()
+            .map(|transfer| PerformanceUnclassifiedTransfer {
+                activity_id: transfer.activity.as_str().to_string(),
+                account_id: transfer.account.as_str().to_string(),
+                date: transfer.date,
+                amount: transfer.amount,
+                currency: transfer.currency.as_str().to_string(),
+                outflow: transfer.outflow,
+            })
+            .collect(),
     }
 }
 
@@ -735,31 +781,61 @@ impl PerformanceServiceTrait for PerformanceService {
             if account_ids.is_empty() {
                 return None;
             }
-            // The replay only adds a view: a failure to read the scope leaves
-            // the benchmark's price return, as before it replayed anything.
+            // A scope that cannot be read has nothing to replay: the benchmark
+            // keeps its price return and withholds its money-weighted view.
             match self
                 .scope_cash_flows(account_ids.to_vec(), start_date, end_date)
                 .await
             {
                 Ok(cash) => cash,
-                Err(error) => {
-                    warn!("Benchmark '{}': deposits not replayed: {}", symbol, error);
+                // The error text can carry account data: it stays out of the log.
+                Err(_) => {
+                    warn!("Benchmark '{}': deposits not replayed", symbol);
                     None
                 }
             }
         };
+        // Money put in on the scope's first day is invested from the close
+        // before, so the read reaches back for it; the price return keeps the
+        // asked window.
+        let read_start = start_date.map(|start| start - Duration::days(REPLAY_LOOKBACK_DAYS));
         let (prices, cash) = futures::join!(
-            self.symbol_price_points(symbol, start_date, end_date),
+            self.symbol_price_points(symbol, read_start, end_date),
             cash_flows
         );
-        let (currency, points) = match prices? {
+        let (currency, read) = match prices? {
             Ok(prices) => prices,
-            Err(unavailable) => return Ok(unavailable),
+            Err(mut unavailable) => {
+                if start_date.is_some() {
+                    unavailable.period.start_date = start_date;
+                }
+                return Ok(unavailable);
+            }
         };
-        Ok(from_kernel(match cash {
-            Some(cash) => engine::measure_price_series_replayed(symbol, &currency, &points, &cash),
-            None => engine::measure_price_series(symbol, &currency, &points),
-        }))
+        let (before, points): (Vec<_>, Vec<_>) = read
+            .into_iter()
+            .partition(|(date, _)| start_date.is_some_and(|start| *date < start));
+        let earlier = before.last().copied();
+        match cash {
+            // The replay solves a rate at every close, so it grows with the
+            // history: off the async workers, like the scope's own measure.
+            Some(cash) => {
+                let symbol = symbol.to_string();
+                blocking(move || {
+                    Ok(from_kernel(engine::measure_price_series_replayed(
+                        &symbol, &currency, &points, earlier, &cash,
+                    )))
+                })
+                .await
+            }
+            // Asked for a replay that cannot be made, including for a scope
+            // that could not be resolved or holds no performance account:
+            // say so, rather than show the price return as what the scope's
+            // money would earn.
+            None => Ok(from_kernel(engine::measure_price_series_unreplayed(
+                symbol, &currency, &points,
+            ))),
+        }
     }
 
     async fn calculate_performance_history(

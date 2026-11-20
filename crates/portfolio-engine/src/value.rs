@@ -1733,9 +1733,16 @@ fn priced_events(
                     } => valuer.transfer_units(event, *direction, *quantity),
                     _ => Decimal::ZERO,
                 };
+                let unclassified = match &event.flow.value {
+                    FlowValue::Cash(gross) if priced_as == ScopeBoundary::Unknown => {
+                        Some(*gross).filter(|gross| !gross.is_zero())
+                    }
+                    _ => None,
+                };
                 Some(PricedFlow {
                     amount,
                     source,
+                    unclassified,
                     outflow: match security_outflow {
                         Some(outflow) => outflow,
                         None => {
@@ -1916,6 +1923,23 @@ fn scope_flows(
         stored.source = stored.source.combine(flow.source);
     }
     flows
+}
+
+/// The money that crossed into `scope` on `date`: each account's
+/// activities that day priced as flows, less transfers between the scope's
+/// accounts. A history's first row opens it and carries no flow, so a
+/// measure opening on that row reads the day's deposits and withdrawals
+/// here.
+pub(crate) fn day_flow(
+    effects: &Effects,
+    scope: &[AccountId],
+    date: NaiveDate,
+) -> Option<DailyFlow> {
+    let day = Window {
+        start: Some(date),
+        end: Some(date),
+    };
+    scope_flows(effects, scope, day).remove(&date)
 }
 
 /// Legacy `internal_transfer_adjustments_from_scoped_inputs`: both legs of

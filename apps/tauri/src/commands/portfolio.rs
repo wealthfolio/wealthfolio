@@ -712,8 +712,9 @@ pub async fn calculate_performance_history(
         Ok(filter) => filter,
         Err(filter) => {
             let base_currency = context.get_base_currency();
-            // The replay only adds a view: a scope that cannot be resolved
-            // leaves the benchmark's price return.
+            // A scope that cannot be resolved has nothing to replay: the
+            // benchmark keeps its price return and withholds its
+            // money-weighted view.
             let account_ids = match filter.into_account_filter().and_then(|account_filter| {
                 let resolved = context
                     .portfolio_service()
@@ -727,8 +728,9 @@ pub async fn calculate_performance_history(
                 ))
             }) {
                 Ok(account_ids) => account_ids,
-                Err(error) => {
-                    warn!("Benchmark scope not resolved; deposits not replayed: {error}");
+                // The error text can carry account data: it stays out of the log.
+                Err(_) => {
+                    warn!("Benchmark scope not resolved; deposits not replayed");
                     Vec::new()
                 }
             };

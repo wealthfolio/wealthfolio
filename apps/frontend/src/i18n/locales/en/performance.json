@@ -68,6 +68,7 @@
     "twr": "Time-weighted",
     "money_weighted": "Money-weighted",
     "return_on_cost": "Return on investment (ROI)",
+    "yearly_rate": "{{value}} a year",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -85,9 +86,26 @@
       "unknown_flow": "A deposit or withdrawal in this period has no known amount.",
       "no_capital": "No money was invested on average over this period.",
       "no_solution": "No rate of return fits the deposits, withdrawals and values in this period.",
+      "benchmark_replay": "Your deposits and withdrawals can't be replayed into this benchmark, because the selected account or portfolio has no money-weighted return for this period.",
       "coverage": "Some holdings have no price at the start or end of this period.",
       "not_enough_history": "Not enough history in this period.",
       "mixed_coverage": "Some accounts in this portfolio have no gain or invested amount to add up."
+    },
+    "amounts": {
+      "start_value": "Start value",
+      "money_in": "Money in",
+      "money_out": "Money out",
+      "capital": "Capital invested",
+      "gain": "Gain",
+      "end_value": "End value",
+      "unknown": "Unknown",
+      "estimated": "Money in and out are estimated, not recorded.",
+      "by_tracking": "Accounts tracked by",
+      "part_transactions": "Transactions",
+      "part_holdings": "Holdings"
+    },
+    "unclassified_transfers": {
+      "intro": "Transfers in this period that are neither matched to another account nor marked external:"
     }
   },
   "metric": {
