@@ -68,6 +68,7 @@
     "twr": "Zeitgewichtet",
     "money_weighted": "Geldgewichtet",
     "return_on_cost": "Kapitalrendite (ROI)",
+    "yearly_rate": "{{value}} pro Jahr",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -85,9 +86,26 @@
       "unknown_flow": "Eine Ein- oder Auszahlung in diesem Zeitraum hat keinen bekannten Betrag.",
       "no_capital": "In diesem Zeitraum war im Durchschnitt kein Kapital investiert.",
       "no_solution": "Keine Rendite passt zu den Ein- und Auszahlungen und Werten in diesem Zeitraum.",
+      "benchmark_replay": "Ihre Ein- und Auszahlungen lassen sich nicht auf diese Benchmark übertragen, weil das gewählte Konto oder Portfolio für diesen Zeitraum keine geldgewichtete Rendite hat.",
       "coverage": "Für einige Positionen fehlt am Anfang oder Ende dieses Zeitraums ein Kurs.",
       "not_enough_history": "Nicht genug Historie in diesem Zeitraum.",
       "mixed_coverage": "Einige Konten in diesem Portfolio haben keinen Gewinn oder investierten Betrag zum Zusammenrechnen."
+    },
+    "amounts": {
+      "start_value": "Anfangswert",
+      "money_in": "Zuflüsse",
+      "money_out": "Abflüsse",
+      "capital": "Investiertes Kapital",
+      "gain": "Gewinn",
+      "end_value": "Endwert",
+      "unknown": "Unbekannt",
+      "estimated": "Zu- und Abflüsse sind geschätzt, nicht erfasst.",
+      "by_tracking": "Konten nach Erfassung",
+      "part_transactions": "Transaktionen",
+      "part_holdings": "Bestände"
+    },
+    "unclassified_transfers": {
+      "intro": "Überweisungen in diesem Zeitraum, die weder einem anderen Konto zugeordnet noch als extern markiert sind:"
     }
   },
   "metric": {

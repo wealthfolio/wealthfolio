@@ -8,7 +8,8 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use support::*;
 use wealthfolio_portfolio_engine::model::{
-    AccountId, PerformanceResult, QualityNote, SummaryStatus, ValueStatus,
+    AccountId, ActivityId, Amounts, AmountsPart, Currency, FlowKnowledge, PerformanceResult,
+    QualityNote, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
 };
 use wealthfolio_portfolio_engine::{
     measure_account, measure_scope, scope_cash_flows, MeasureProfile, Window,
@@ -406,7 +407,7 @@ fn dashboard_counts_the_first_days_gain_like_the_account_page() {
 
 #[test]
 fn scope_cash_flows_follow_the_money_weighted_opening() {
-    let p = pipeline(
+    let mut p = pipeline(
         r#"
 id: PERFORMANCE-WINDOW-REPLAY
 policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
@@ -443,4 +444,500 @@ quotes:
     assert_eq!(later.opening_date, day("2026-02-15"));
     assert_eq!(later.opening_capital, dec!(1095.45));
     assert_eq!(later.flows, all.flows);
+
+    // An unvalued opening close is not capital to replay: the scope's own
+    // money-weighted return is unavailable there too.
+    let days = &mut p.series.get_mut(&ids[0]).unwrap().days;
+    let opening = days
+        .iter()
+        .position(|d| d.date == day("2026-02-15"))
+        .unwrap();
+    days[opening].value_status = ValueStatus::Unavailable;
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let window = window(Some("2026-02-15"));
+    assert_eq!(scope_cash_flows(&inputs, &ids, window).unwrap(), None);
+    assert_eq!(
+        measure_scope(&inputs, "acc", &ids, window, MeasureProfile::Full, false)
+            .unwrap()
+            .returns
+            .money_weighted
+            .period,
+        None
+    );
+}
+
+#[test]
+fn a_scope_with_a_holdings_account_has_no_money_to_replay() {
+    // Neither a holdings account nor a scope that includes one has a
+    // money-weighted return: their flows are estimated from snapshots. A
+    // benchmark has nothing of theirs to replay either.
+    let p = pipeline(MIXED);
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    for ids in [vec!["holdings"], vec!["acc", "holdings"]] {
+        let ids: Vec<AccountId> = ids.into_iter().map(AccountId::new).collect();
+        for window in [window(None), window(Some("2026-02-01"))] {
+            assert_eq!(scope_cash_flows(&inputs, &ids, window).unwrap(), None);
+            let own =
+                measure_scope(&inputs, "s", &ids, window, MeasureProfile::Full, false).unwrap();
+            assert_eq!(own.returns.money_weighted.period, None);
+        }
+    }
+    // The transactions account alone still has its money to replay.
+    let alone = [AccountId::new("acc")];
+    assert!(scope_cash_flows(&inputs, &alone, window(None))
+        .unwrap()
+        .is_some());
+}
+
+const MIXED: &str = r#"
+id: PERFORMANCE-AMOUNTS-MIXED
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: acc, currency: USD }
+  - { id: holdings, currency: USD, tracking_mode: HOLDINGS }
+assets:
+  - { id: vt, quote_ccy: USD }
+  - { id: held, quote_ccy: USD }
+activities:
+  - { id: dep, account: acc, type: DEPOSIT, date: 2026-01-30T07:00:00Z, amount: 1000 }
+  - { id: buy, account: acc, type: BUY, date: 2026-01-30T08:00:00Z, asset: vt, quantity: 1, unit_price: 50, amount: 50 }
+quotes:
+  - { asset: vt, day: 2026-01-30, close: 145.45 }
+  - { asset: vt, day: 2026-10-30, close: 157.97 }
+  - { asset: held, day: 2026-01-01, close: 200 }
+  - { asset: held, day: 2026-10-30, close: 220 }
+observed_snapshots:
+  - { account: holdings, date: 2026-01-01, positions: [{ asset: held, quantity: 1, average_cost: 100 }], cash: {} }
+"#;
+
+#[test]
+fn the_amounts_behind_a_return_add_up_for_each_kind_of_scope() {
+    let p = pipeline(MIXED);
+    // A transactions account from inception: it opens empty, and the deposit
+    // is the money in.
+    assert_eq!(
+        account(&p, "acc", window(None)).amounts,
+        Amounts {
+            start_date: None,
+            start_value: Some(dec!(0)),
+            money_in: Some(dec!(1000)),
+            money_out: Some(dec!(0)),
+            gain: Some(dec!(107.97)),
+            end_value: Some(dec!(1107.97)),
+            capital: None,
+            flows: FlowKnowledge::Confirmed,
+            parts: vec![],
+        }
+    );
+    // A later window opens on what the account held: 950 cash and one share.
+    assert_eq!(
+        account(&p, "acc", window(Some("2026-02-01"))).amounts,
+        Amounts {
+            start_date: None,
+            start_value: Some(dec!(1095.45)),
+            money_in: Some(dec!(0)),
+            money_out: Some(dec!(0)),
+            gain: Some(dec!(12.52)),
+            end_value: Some(dec!(1107.97)),
+            capital: None,
+            flows: FlowKnowledge::Confirmed,
+            parts: vec![],
+        }
+    );
+    // A holdings account over its full history: gain on what the position
+    // cost, with no opening value and no dated flows.
+    assert_eq!(
+        account(&p, "holdings", window(None)).amounts,
+        Amounts {
+            gain: Some(dec!(120)),
+            end_value: Some(dec!(220)),
+            capital: Some(dec!(100)),
+            flows: FlowKnowledge::Inferred,
+            ..Amounts::default()
+        }
+    );
+    // Over a window its flows are read from the snapshots: inferred.
+    assert_eq!(
+        account(&p, "holdings", window(Some("2026-02-01"))).amounts,
+        Amounts {
+            start_date: None,
+            start_value: Some(dec!(200)),
+            money_in: Some(dec!(0)),
+            money_out: Some(dec!(0)),
+            gain: Some(dec!(20)),
+            end_value: Some(dec!(220)),
+            capital: None,
+            flows: FlowKnowledge::Inferred,
+            parts: vec![],
+        }
+    );
+}
+
+#[test]
+fn a_mixed_scope_shows_the_gain_and_capital_of_its_two_halves() {
+    let p = pipeline(MIXED);
+    let part = |tracking, gain, capital| AmountsPart {
+        tracking,
+        gain,
+        capital,
+    };
+    let within = scope(&p, &["acc", "holdings"], window(Some("2026-02-01")));
+    assert_eq!(
+        within.amounts,
+        Amounts {
+            start_date: None,
+            start_value: Some(dec!(1295.45)),
+            money_in: Some(dec!(0)),
+            money_out: Some(dec!(0)),
+            gain: Some(dec!(32.52)),
+            end_value: Some(dec!(1327.97)),
+            capital: Some(dec!(1295.45)),
+            flows: FlowKnowledge::Inferred,
+            parts: vec![
+                part(TrackingMode::Transactions, dec!(12.52), dec!(1095.45)),
+                part(TrackingMode::Holdings, dec!(20), dec!(200)),
+            ],
+        }
+    );
+    // The ROI is the two halves added up.
+    assert_eq!(
+        within.returns.return_on_cost.period,
+        Some((dec!(32.52) / dec!(1295.45)).round_dp(8))
+    );
+    // Over the full history the holdings half has no opening value or flows,
+    // so the scope has none either: gain and capital only.
+    let all = scope(&p, &["acc", "holdings"], window(None));
+    assert_eq!(
+        all.amounts,
+        Amounts {
+            gain: Some(dec!(227.97)),
+            end_value: Some(dec!(1327.97)),
+            capital: Some(dec!(1100)),
+            flows: FlowKnowledge::Inferred,
+            parts: vec![
+                part(TrackingMode::Transactions, dec!(107.97), dec!(1000)),
+                part(TrackingMode::Holdings, dec!(120), dec!(100)),
+            ],
+            ..Amounts::default()
+        }
+    );
+}
+
+#[test]
+fn a_mixed_scope_curve_ends_on_its_headline() {
+    // The transactions account doubles and is emptied a day into the window,
+    // so its average capital is negative (100 − 200 × 9/10 = −80). The curve
+    // counts it as the headline does: 100 over 1,000 − 80.
+    let p = pipeline(
+        r#"
+id: PERFORMANCE-MIXED-CURVE
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-02-11 }
+accounts:
+  - { id: acc, currency: USD }
+  - { id: holdings, currency: USD, tracking_mode: HOLDINGS }
+assets:
+  - { id: vt, quote_ccy: USD }
+  - { id: held, quote_ccy: USD }
+activities:
+  - { id: dep, account: acc, type: DEPOSIT, date: 2026-01-20T07:00:00Z, amount: 100 }
+  - { id: buy, account: acc, type: BUY, date: 2026-01-20T08:00:00Z, asset: vt, quantity: 1, unit_price: 100, amount: 100 }
+  - { id: sell, account: acc, type: SELL, date: 2026-02-02T08:00:00Z, asset: vt, quantity: 1, unit_price: 200, amount: 200 }
+  - { id: wd, account: acc, type: WITHDRAWAL, date: 2026-02-02T09:00:00Z, amount: 200 }
+quotes:
+  - { asset: vt, day: 2026-01-20, close: 100 }
+  - { asset: vt, day: 2026-02-01, close: 100 }
+  - { asset: vt, day: 2026-02-02, close: 200 }
+  - { asset: held, day: 2026-01-01, close: 1000 }
+  - { asset: held, day: 2026-02-11, close: 1000 }
+observed_snapshots:
+  - { account: holdings, date: 2026-01-01, positions: [{ asset: held, quantity: 1, average_cost: 1000 }], cash: {} }
+"#,
+    );
+    let emptied = scope(
+        &p,
+        &["acc", "holdings"],
+        Window {
+            start: Some("2026-02-01".parse().unwrap()),
+            end: Some("2026-02-11".parse().unwrap()),
+        },
+    );
+    assert_eq!(emptied.amounts.capital, Some(dec!(920)));
+    assert_eq!(
+        emptied.returns.return_on_cost.period,
+        Some((dec!(100) / dec!(920)).round_dp(8))
+    );
+    let steady = scope(
+        &pipeline(MIXED),
+        &["acc", "holdings"],
+        window(Some("2026-02-01")),
+    );
+    for result in [emptied, steady] {
+        let roi = &result.returns.return_on_cost;
+        assert!(roi.period.is_some());
+        assert_eq!(roi.series.last().map(|point| point.value), roi.period);
+    }
+}
+
+#[test]
+fn income_before_the_first_deposit_is_not_a_gain_on_it() {
+    // A savings account is credited interest for months before any money is
+    // put in. Neither method has capital to measure on until the deposit:
+    // over the full history both open on the close before it, on the 508.50
+    // the account holds then, exactly as a period dated from that close.
+    let p = pipeline(
+        r#"
+id: PERFORMANCE-INCOME-BEFORE-FUNDING
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-11-20 }
+accounts:
+  - { id: savings, currency: USD }
+activities:
+  - { id: int-1, account: savings, type: INTEREST, date: 2023-06-30T10:00:00Z, amount: 85.50 }
+  - { id: int-2, account: savings, type: INTEREST, date: 2024-06-30T10:00:00Z, amount: 423 }
+  - { id: dep, account: savings, type: DEPOSIT, date: 2025-02-04T10:00:00Z, amount: 20000 }
+  - { id: int-3, account: savings, type: INTEREST, date: 2026-02-04T10:00:00Z, amount: 700 }
+"#,
+    );
+    let window = |start: Option<&str>| Window {
+        start: start.map(|date| date.parse().unwrap()),
+        end: Some("2026-11-20".parse().unwrap()),
+    };
+    let funded = "2025-02-03".parse::<chrono::NaiveDate>().unwrap();
+    let all = account(&p, "savings", window(None));
+    let dated = account(&p, "savings", window(Some("2025-02-03")));
+
+    // 700 earned on 20,508.50: about 3.4 %, by either method.
+    let earned = (dec!(700) / dec!(20508.50)).round_dp(8);
+    assert_eq!(all.returns.twr.period, Some(earned));
+    assert_eq!(all.returns.money_weighted.period, Some(earned));
+    assert_eq!(
+        all.returns.money_weighted.period,
+        dated.returns.money_weighted.period
+    );
+    assert_eq!(
+        all.returns.money_weighted.annualized,
+        dated.returns.money_weighted.annualized
+    );
+    // The time-weighted yearly rate also counts from the funded close.
+    assert!(all.returns.twr.annualized.is_some());
+    assert_eq!(all.returns.twr.annualized, dated.returns.twr.annualized);
+    // No point of the curve leaves that range: before the deposit it is 0.
+    assert!(all
+        .returns
+        .money_weighted
+        .series
+        .iter()
+        .all(|point| point.value >= dec!(0) && point.value <= earned));
+    // The amounts open on the same close, and add up to the end value.
+    assert_eq!(
+        all.amounts,
+        Amounts {
+            start_date: Some(funded),
+            start_value: Some(dec!(508.50)),
+            money_in: Some(dec!(20000)),
+            money_out: Some(dec!(0)),
+            gain: Some(dec!(700)),
+            end_value: Some(dec!(21208.50)),
+            capital: None,
+            flows: FlowKnowledge::Confirmed,
+            parts: vec![],
+        }
+    );
+    assert_eq!(
+        dated.amounts,
+        Amounts {
+            start_date: None,
+            ..all.amounts.clone()
+        }
+    );
+    // The period, and the gain shown for it, still cover the whole history.
+    assert_eq!(all.period_start, Some("2023-06-30".parse().unwrap()));
+    assert_gain(&all, dec!(1208.50));
+
+    // A benchmark replays the same money from the same close.
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let ids = [AccountId::new("savings")];
+    let replay = scope_cash_flows(&inputs, &ids, window(None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.opening_date, funded);
+    assert_eq!(replay.opening_capital, dec!(508.50));
+    assert_eq!(
+        replay.flows,
+        vec![("2025-02-04".parse().unwrap(), dec!(20000), dec!(0))]
+    );
+}
+
+#[test]
+fn money_in_and_out_on_the_first_day_are_counted_apart() {
+    // 1,000 goes in and 800 comes out on the day the account opens; 130 of
+    // interest the next day leaves 330. As on any later day, the deposit is
+    // invested from the close before and the withdrawal leaves at the close:
+    // 1000·g² − 800·g = 330 with g = √(1 + R), so R = 1.1² − 1 = 21 %. Netted
+    // into 200 put in, the same history would read 65 %.
+    let p = pipeline(
+        r#"
+id: PERFORMANCE-FIRST-DAY-GROSS
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-01-02 }
+accounts:
+  - { id: acc, currency: USD }
+  - { id: other, currency: USD }
+  - { id: round, currency: USD }
+activities:
+  - { id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 1000 }
+  - { id: wd, account: acc, type: WITHDRAWAL, date: 2026-01-01T15:00:00Z, amount: 800 }
+  - { id: int, account: acc, type: INTEREST, date: 2026-01-02T10:00:00Z, amount: 130 }
+  - { id: dep-other, account: other, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 500 }
+  - { id: dep-round, account: round, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 1000 }
+  - { id: wd-round, account: round, type: WITHDRAWAL, date: 2026-01-01T15:00:00Z, amount: 1000 }
+"#,
+    );
+    let window = Window {
+        start: None,
+        end: Some("2026-01-02".parse().unwrap()),
+    };
+    let alone = account(&p, "acc", window);
+    assert_eq!(alone.returns.money_weighted.period, Some(dec!(0.21)));
+    assert_eq!(
+        alone.amounts,
+        Amounts {
+            start_date: None,
+            start_value: Some(dec!(0)),
+            money_in: Some(dec!(1000)),
+            money_out: Some(dec!(800)),
+            gain: Some(dec!(130)),
+            end_value: Some(dec!(330)),
+            capital: None,
+            flows: FlowKnowledge::Confirmed,
+            parts: vec![],
+        }
+    );
+    assert_eq!(alone.attribution.contributions, dec!(1000));
+    assert_eq!(alone.attribution.distributions, dec!(800));
+    assert_gain(&alone, dec!(130));
+
+    // A scope of that account alone reads the same.
+    let one = scope(&p, &["acc"], window);
+    assert_eq!(one.returns.money_weighted, alone.returns.money_weighted);
+    assert_eq!(one.amounts, alone.amounts);
+
+    // With a second account opened the same day, the scope's first day
+    // brings 1,500 in and 800 out: 1500·g² − 800·g = 830.
+    let both = scope(&p, &["acc", "other"], window);
+    let g = (800.0 + (800.0_f64.powi(2) + 4.0 * 1500.0 * 830.0).sqrt()) / 3000.0;
+    let expected = g * g - 1.0;
+    let period = both.returns.money_weighted.period.unwrap();
+    assert!(
+        (period.to_string().parse::<f64>().unwrap() - expected).abs() < 1e-8,
+        "{period} against {expected}"
+    );
+    assert_eq!(both.amounts.money_in, Some(dec!(1500)));
+    assert_eq!(both.amounts.money_out, Some(dec!(800)));
+    assert_eq!(both.amounts.gain, Some(dec!(130)));
+
+    // Everything put in on the first day taken out the same day: nothing
+    // earned on it, and the popover shows both movements.
+    let round = account(&p, "round", window);
+    assert_eq!(round.returns.money_weighted.period, Some(dec!(0)));
+    assert_eq!(round.amounts.money_in, Some(dec!(1000)));
+    assert_eq!(round.amounts.money_out, Some(dec!(1000)));
+    assert_eq!(round.amounts.gain, Some(dec!(0)));
+
+    // A benchmark replays the first day's money the same way: the deposits
+    // invested from the close before, the withdrawals apart.
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    for (ids, money_in, money_out) in [
+        (vec!["acc"], dec!(1000), dec!(800)),
+        (vec!["acc", "other"], dec!(1500), dec!(800)),
+        (vec!["round"], dec!(1000), dec!(1000)),
+    ] {
+        let ids: Vec<AccountId> = ids.into_iter().map(AccountId::new).collect();
+        let cash = scope_cash_flows(&inputs, &ids, window).unwrap().unwrap();
+        assert_eq!(cash.opening_capital, money_in, "{ids:?}");
+        assert_eq!(cash.opening_outflow, money_out, "{ids:?}");
+        assert!(cash.invested_before_opening);
+    }
+}
+
+#[test]
+fn an_unvalued_day_in_one_account_puts_no_dip_in_a_mixed_curve() {
+    // The transactions account cannot be valued on one day in the middle
+    // (its row carries zero): it holds its last gain and capital that day.
+    let mut p = pipeline(MIXED);
+    let gap = "2026-06-15".parse::<chrono::NaiveDate>().unwrap();
+    let day = p
+        .series
+        .get_mut(&AccountId::new("acc"))
+        .unwrap()
+        .days
+        .iter_mut()
+        .find(|day| day.date == gap)
+        .unwrap();
+    day.value_status = ValueStatus::Unavailable;
+    day.total_value_base = dec!(0);
+    let roi = scope(&p, &["acc", "holdings"], window(Some("2026-02-01")))
+        .returns
+        .return_on_cost;
+    let at = |date| {
+        roi.series
+            .iter()
+            .find(|point| point.date == date)
+            .map(|point| point.value)
+    };
+    assert!(at(gap).is_some());
+    assert_eq!(at(gap), at(gap.pred_opt().unwrap()));
+    assert_eq!(roi.series.last().map(|point| point.value), roi.period);
+}
+
+#[test]
+fn a_transfer_with_no_known_boundary_is_named_where_it_withholds_a_return() {
+    let p = pipeline(
+        r#"
+id: PERFORMANCE-UNCLASSIFIED-TRANSFER
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-08 }
+accounts:
+  - { id: acc-a, currency: USD }
+  - { id: acc-b, currency: USD }
+activities:
+  - { id: dep-a, account: acc-a, type: DEPOSIT, date: 2025-01-02T10:00:00Z, amount: 1000 }
+  - { id: tin-a, account: acc-a, type: TRANSFER_IN, date: 2025-01-04T10:00:00Z, amount: 200 }
+  - { id: dep-b, account: acc-b, type: DEPOSIT, date: 2025-01-02T11:00:00Z, amount: 1000 }
+"#,
+    );
+    let window = |start: Option<&str>| Window {
+        start: start.map(|date| date.parse().unwrap()),
+        end: Some("2025-01-08".parse().unwrap()),
+    };
+    let transfer = UnclassifiedTransfer {
+        activity: ActivityId::new("tin-a"),
+        account: AccountId::new("acc-a"),
+        date: "2025-01-04".parse().unwrap(),
+        amount: Some(dec!(200)),
+        currency: Currency::parse("USD").unwrap(),
+        outflow: false,
+    };
+    for (result, end_value) in [
+        (account(&p, "acc-a", window(None)), dec!(1200)),
+        (scope(&p, &["acc-a", "acc-b"], window(None)), dec!(2200)),
+    ] {
+        assert_eq!(result.unclassified_transfers, vec![transfer.clone()]);
+        assert_eq!(result.returns.twr.period, None);
+        assert_eq!(result.returns.money_weighted.period, None);
+        // The money in cannot be totalled, so neither can the gain.
+        assert_eq!(result.amounts.flows, FlowKnowledge::Missing);
+        assert_eq!(result.amounts.money_in, None);
+        assert_eq!(result.amounts.gain, None);
+        assert_eq!(result.amounts.end_value, Some(end_value));
+    }
+    // The other account is untouched, and so is a window that opens after it.
+    assert!(account(&p, "acc-b", window(None))
+        .unclassified_transfers
+        .is_empty());
+    let after = account(&p, "acc-a", window(Some("2025-01-04")));
+    assert!(after.unclassified_transfers.is_empty());
+    assert_eq!(after.returns.twr.period, Some(dec!(0)));
+    assert_eq!(after.amounts.flows, FlowKnowledge::Confirmed);
 }

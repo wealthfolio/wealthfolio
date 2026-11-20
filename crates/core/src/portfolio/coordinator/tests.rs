@@ -1570,6 +1570,115 @@ async fn scope_reads(
     (history, performance)
 }
 
+/// A benchmark asked to replay an account's money withholds its
+/// money-weighted view, with its reason, when the account has none to
+/// replay (here an unmatched transfer, or a scope that resolved to no
+/// account): it is not the price return presented as what the account's
+/// money would have earned.
+#[tokio::test]
+async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
+    use crate::portfolio::performance::{
+        PerformanceResult, PerformanceService, PerformanceServiceTrait,
+    };
+    use chrono::TimeZone;
+    let replay = |facts: ScenarioFacts, accounts: Vec<String>| async move {
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+        PerformanceService::new(
+            h.base_currency.clone(),
+            h.timezone.clone(),
+            h.sources.clone(),
+            h.valuation_repo.clone(),
+            h.lot_repo.clone(),
+        )
+        .calculate_symbol_performance_replayed("msft", day(2), day(16), &accounts)
+        .await
+        .unwrap()
+    };
+    let account = || vec!["acc-1".to_string()];
+    let withheld_code = |result: &PerformanceResult| {
+        result
+            .returns
+            .money_weighted
+            .unavailable_reason_code
+            .clone()
+    };
+    let facts = scenario("NOM-TRADE-01").facts();
+    let replayed = replay(facts.clone(), account()).await;
+    assert!(replayed.returns.money_weighted.period.is_some());
+
+    // The account's first deposit is invested from the benchmark's close
+    // before it, read from before the asked window; the price return keeps
+    // the window.
+    let mut earlier = facts.clone();
+    let mut quote = earlier.quotes[0].clone();
+    quote.id = "msft-before-the-window".to_string();
+    quote.timestamp = chrono::Utc
+        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .single()
+        .expect("valid date");
+    earlier.quotes.push(quote);
+    let from_the_close_before = replay(earlier, account()).await;
+    let opens = |result: &PerformanceResult, view: &str| {
+        let series = match view {
+            "twr" => &result.returns.twr.series,
+            _ => &result.returns.money_weighted.series,
+        };
+        series.first().map(|point| point.date.to_string())
+    };
+    assert_eq!(
+        opens(&from_the_close_before, "moneyWeighted").as_deref(),
+        Some("2025-01-01")
+    );
+    assert_eq!(
+        opens(&from_the_close_before, "twr"),
+        opens(&replayed, "twr")
+    );
+    assert_eq!(
+        opens(&replayed, "moneyWeighted").as_deref(),
+        Some("2025-01-03")
+    );
+
+    // A scope that resolved to no account has nothing to replay either.
+    let unresolved = replay(facts.clone(), Vec::new()).await;
+    assert!(unresolved.returns.twr.period.is_some());
+    assert_eq!(unresolved.returns.money_weighted.period, None);
+    assert_eq!(
+        withheld_code(&unresolved).as_deref(),
+        Some("BENCHMARK_REPLAY_UNAVAILABLE")
+    );
+
+    let mut unmatched = facts;
+    let mut transfer = unmatched
+        .activities
+        .iter()
+        .find(|a| a.activity_type == "DEPOSIT")
+        .expect("deposit")
+        .clone();
+    transfer.id = "unmatched-transfer".to_string();
+    transfer.activity_type = "TRANSFER_IN".to_string();
+    transfer.activity_date += chrono::Duration::days(5);
+    unmatched.activities.push(transfer);
+    let withheld = replay(unmatched, account()).await;
+    assert!(
+        withheld.returns.twr.period.is_some(),
+        "the price return stays"
+    );
+    assert_eq!(withheld.returns.money_weighted.period, None);
+    assert_eq!(
+        withheld
+            .returns
+            .money_weighted
+            .unavailable_reason_code
+            .as_deref(),
+        Some("BENCHMARK_REPLAY_UNAVAILABLE")
+    );
+}
+
 /// A holdings account without a snapshot has not started: the portfolio
 /// reads as it does without it, with no history gap and no mix of tracking
 /// modes.

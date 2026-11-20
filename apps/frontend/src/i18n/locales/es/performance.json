@@ -69,6 +69,7 @@
     "twr": "Ponderada por tiempo",
     "money_weighted": "Ponderada por dinero",
     "return_on_cost": "Retorno de la inversión (ROI)",
+    "yearly_rate": "{{value}} al año",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -86,9 +87,26 @@
       "unknown_flow": "Un depósito o retirada de este periodo no tiene importe conocido.",
       "no_capital": "No hubo dinero invertido de media en este periodo.",
       "no_solution": "Ninguna tasa de rentabilidad encaja con los depósitos, retiradas y valores de este periodo.",
+      "benchmark_replay": "Tus depósitos y retiradas no se pueden aplicar a este índice de referencia, porque la cuenta o cartera seleccionada no tiene rentabilidad ponderada por dinero en este periodo.",
       "coverage": "Algunas posiciones no tienen precio al inicio o al final de este periodo.",
       "not_enough_history": "No hay suficiente historial en este periodo.",
       "mixed_coverage": "Algunas cuentas de esta cartera no tienen ganancia ni importe invertido que sumar."
+    },
+    "amounts": {
+      "start_value": "Valor inicial",
+      "money_in": "Dinero aportado",
+      "money_out": "Dinero retirado",
+      "capital": "Capital invertido",
+      "gain": "Ganancia",
+      "end_value": "Valor final",
+      "unknown": "Desconocido",
+      "estimated": "El dinero aportado y retirado es una estimación, no un registro.",
+      "by_tracking": "Cuentas seguidas por",
+      "part_transactions": "Transacciones",
+      "part_holdings": "Posiciones"
+    },
+    "unclassified_transfers": {
+      "intro": "Transferencias de este periodo que no están emparejadas con otra cuenta ni marcadas como externas:"
     }
   },
   "metric": {

@@ -152,8 +152,8 @@ async fn calculate_performance_history(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        // The replay only adds a view: a scope that cannot be resolved leaves
-        // the benchmark's price return.
+        // A scope that cannot be resolved has nothing to replay: the benchmark
+        // keeps its price return and withholds its money-weighted view.
         let account_ids = match state
             .portfolio_service
             .resolve_account_scope(filter, &base)
@@ -166,8 +166,9 @@ async fn calculate_performance_history(
                 ))
             }) {
             Ok(account_ids) => account_ids,
-            Err(error) => {
-                tracing::warn!("Benchmark scope not resolved; deposits not replayed: {error}");
+            // The error text can carry account data: it stays out of the log.
+            Err(_) => {
+                tracing::warn!("Benchmark scope not resolved; deposits not replayed");
                 Vec::new()
             }
         };

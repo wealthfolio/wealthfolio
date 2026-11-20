@@ -272,8 +272,8 @@ baseline:
       performance:
         all_time:
           attribution:
-            contributions: "300"
-            distributions: "0"
+            contributions: "600"
+            distributions: "300"
             fees: "0"
             fx_effect: "0"
             income: "0"

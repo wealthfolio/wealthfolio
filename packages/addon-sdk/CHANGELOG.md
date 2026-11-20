@@ -6,6 +6,24 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
+  `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
+  `flows` saying whether the money in and out is `confirmed`, `inferred` or
+  `missing`, and `parts` for the two halves of a mixed scope. `startDate` is set
+  when the amounts open later than `period.startDate`: an account that earned
+  income before any money was put in is measured, by both return methods, from
+  the close before its first deposit.
+- `PerformanceResult.unclassifiedTransfers`: the transfers in the period that
+  are neither matched to another account nor marked external, which withhold the
+  time- and money-weighted returns.
+- A benchmark asked to replay an account's deposits and withdrawals that has
+  none to replay (the account's own money-weighted return is unavailable, or the
+  scope could not be resolved to any account) leaves its `moneyWeighted` view
+  empty with the reason code `BENCHMARK_REPLAY_UNAVAILABLE`; its `twr` view is
+  still the price return.
+
 ### Breaking
 
 - `PerformanceResult.returns` holds one view per return method, each with its

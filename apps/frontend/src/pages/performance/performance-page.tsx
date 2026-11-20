@@ -147,7 +147,7 @@ function trackingModeBadge(
   return null;
 }
 
-type ChartExclusionKind = "missingData" | "dateOverlap";
+type ChartExclusionKind = "missingData" | "dateOverlap" | "noCurve";
 
 interface ChartExclusion {
   kind: ChartExclusionKind;
@@ -188,6 +188,9 @@ function chartExclusion(
 function comparisonNoticeMessage(kinds: ChartExclusionKind[], t: TFunction): string {
   if (kinds.includes("missingData")) {
     return t("performance:comparison_notice.missing_return");
+  }
+  if (kinds.every((kind) => kind === "noCurve")) {
+    return t("performance:empty.no_curve");
   }
   return t("performance:comparison_notice.not_enough_overlap");
 }
@@ -1342,6 +1345,7 @@ export default function PerformancePage() {
     hasErrors,
     errorMessages,
     displayDateRange,
+    formattedStartDate: requestedStartDate,
   } = useCalculatePerformanceHistory({
     selectedItems: isAccountsLoading || isAccountsError ? [] : selectedItems,
     dateRange: getPerformanceDateRangeForRequest(dateRange),
@@ -1409,10 +1413,20 @@ export default function PerformancePage() {
     return new Map(
       selectedItems.map((item) => {
         const isAnchor = item.id === activeChartAnchorId;
-        const isPlotted = isLoadingPerformance || hasErrors || isAnchor || chartedIds.has(item.id);
-        const exclusion = isPlotted
+        // A selected item without a line, beside lines that are drawn (a
+        // mixed portfolio over its full history, with a benchmark), is
+        // listed as not plotted; an empty chart says why on its own.
+        const isPlotted =
+          isLoadingPerformance ||
+          hasErrors ||
+          chartedIds.has(item.id) ||
+          (isAnchor && chartData.length === 0);
+        const result = resultById.get(item.id);
+        const exclusion: ChartExclusion | undefined = isPlotted
           ? undefined
-          : chartExclusion(resultById.get(item.id), selectedChartMetric, t);
+          : isAnchor && result && presentedReturn(result, returnView)
+            ? { kind: "noCurve", message: t("performance:empty.no_curve") }
+            : chartExclusion(result, selectedChartMetric, t);
         const plotState: SelectedItemPlotState = {
           isPlotted,
           reason: exclusion?.message,
@@ -1427,6 +1441,7 @@ export default function PerformancePage() {
     hasErrors,
     isLoadingPerformance,
     performanceData,
+    returnView,
     selectedChartMetric,
     selectedItems,
     t,
@@ -1724,6 +1739,18 @@ export default function PerformancePage() {
     }
     return values.size ? values : null;
   }, [isMobile, scrubDate, visibleChartData]);
+  // The selected item's history can start inside the range asked for: its
+  // figures then cover these dates, not the range.
+  const measuredDateRange = useMemo(() => {
+    const selected = selectedPerformanceData;
+    const period = selected?.result.period;
+    if (!requestedStartDate || selected?.isSymbol || !period?.startDate || !period.endDate) {
+      return null;
+    }
+    return period.startDate > requestedStartDate
+      ? dateFormatting.formatCalendarDateRange(period.startDate, period.endDate)
+      : null;
+  }, [dateFormatting, requestedStartDate, selectedPerformanceData]);
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
@@ -1917,7 +1944,7 @@ export default function PerformancePage() {
                   {t("performance:performance")}
                 </CardTitle>
                 <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
-                  {[scrubDateLabel ?? displayDateRange, selectedItemData?.name]
+                  {[scrubDateLabel ?? measuredDateRange ?? displayDateRange, selectedItemData?.name]
                     .filter(Boolean)
                     .join(" · ")}
                 </CardDescription>

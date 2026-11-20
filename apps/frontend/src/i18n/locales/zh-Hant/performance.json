@@ -68,6 +68,7 @@
     "twr": "時間加權",
     "money_weighted": "金額加權",
     "return_on_cost": "投資報酬率（ROI）",
+    "yearly_rate": "年化 {{value}}",
     "twr_short": "TWR",
     "money_weighted_short": "MWR",
     "return_on_cost_short": "ROI",
@@ -85,9 +86,26 @@
       "unknown_flow": "此期間內有存入或提領的金額不明。",
       "no_capital": "此期間內平均沒有投入資金。",
       "no_solution": "沒有任何報酬率能符合此期間的存入、提領與價值。",
+      "benchmark_replay": "所選帳戶或投資組合在此期間沒有金額加權報酬率，因此無法將你的存入與提領套用到此基準。",
       "coverage": "部分持倉在此期間開始或結束時沒有價格。",
       "not_enough_history": "此期間的歷史資料不足。",
       "mixed_coverage": "此投資組合中部分帳戶沒有可加總的收益或投入金額。"
+    },
+    "amounts": {
+      "start_value": "期初價值",
+      "money_in": "投入資金",
+      "money_out": "提領資金",
+      "capital": "投入本金",
+      "gain": "收益",
+      "end_value": "期末價值",
+      "unknown": "不明",
+      "estimated": "投入與提領的資金為估算值，並非記錄值。",
+      "by_tracking": "依帳戶追蹤方式",
+      "part_transactions": "交易",
+      "part_holdings": "持倉"
+    },
+    "unclassified_transfers": {
+      "intro": "此期間內既未與其他帳戶配對、也未標記為外部的轉帳："
     }
   },
   "metric": {

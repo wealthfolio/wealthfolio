@@ -16,7 +16,7 @@ use rust_decimal_macros::dec;
 use crate::arith;
 use crate::error::EngineError;
 use crate::model::*;
-use crate::value::{aggregate_scope, has_started, Window};
+use crate::value::{aggregate_scope, day_flow, has_started, Window};
 
 const DAYS_PER_YEAR: Decimal = dec!(365.25);
 /// A yearly rate needs a year of measured history: a shorter period
@@ -25,6 +25,9 @@ const DAYS_PER_YEAR: Decimal = dec!(365.25);
 const MIN_ANNUALIZATION_DAYS: i64 = 365;
 const MIN_RETURN_BASE: Decimal = Decimal::ONE;
 const RESIDUAL_TOLERANCE_RATE: Decimal = dec!(0.002);
+/// How far the opening day's activities may be from its row's net
+/// contribution and still be read as its gross money: storage rounding.
+const OPENING_FLOW_TOLERANCE: Decimal = dec!(0.01);
 
 /// Inputs of the read path, all plain data: the priced events
 /// (`value::effects`) plus valuation series, lots and disposals, computed or
@@ -67,6 +70,55 @@ impl MeasureInputs<'_> {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Stored rows of one account inside `window`; a transactions account's
+    /// first row carries its opening day's money when the window starts at
+    /// inception ([`Self::stamp_opening_flow`]).
+    fn measured_history(&self, account: &AccountId, window: Window) -> Vec<DailyValuation> {
+        let mut history = self.history(account, window);
+        if self.tracking(account) != TrackingMode::Holdings {
+            let scope = std::slice::from_ref(account);
+            let baseline = self.attribution_baseline(false, window.start, scope);
+            self.stamp_opening_flow(scope, baseline, &mut history);
+        }
+        history
+    }
+
+    /// A transactions history measured from inception opens with the money
+    /// its first day brought, which the first row holds only as a net
+    /// contribution: 1,000 in and 800 out reads as 200 in. The day's
+    /// deposits and withdrawals come from its activities, as every later
+    /// day's do, and are kept when they add up to that net amount (to within
+    /// a cent of rounding, the withdrawals as priced). A day with a flow of
+    /// unknown amount keeps the net contribution.
+    fn stamp_opening_flow(
+        &self,
+        scope: &[AccountId],
+        baseline: Baseline,
+        history: &mut [DailyValuation],
+    ) {
+        if baseline != Baseline::Inception {
+            return;
+        }
+        let Some(first) = history.first_mut() else {
+            return;
+        };
+        let Some(flow) = day_flow(&self.effects, scope, first.date) else {
+            return;
+        };
+        if flow.source.is_unavailable_for_returns() || flow.outflow_base.is_zero() {
+            return;
+        }
+        let inflow = first.net_contribution_base + flow.outflow_base;
+        if inflow.is_sign_negative() || (flow.inflow_base - inflow).abs() > OPENING_FLOW_TOLERANCE {
+            return;
+        }
+        first.flow = DailyFlow {
+            inflow_base: inflow,
+            outflow_base: flow.outflow_base,
+            source: flow.source,
+        };
     }
 
     /// Use the full stored history, not the first row left by the window:
@@ -156,6 +208,10 @@ struct RiskSample {
 }
 
 struct TwrComputation {
+    /// The close the chain starts on: the period's first close, or, for a
+    /// history measured from inception that starts with income only, the
+    /// close it is funded on. The yearly rate counts from it.
+    start: Option<NaiveDate>,
     cumulative: Option<Decimal>,
     samples: Vec<(NaiveDate, ReturnSample)>,
     warnings: Vec<QualityNote>,
@@ -276,7 +332,7 @@ pub fn measure_account(
     check_window(window)?;
     check_not_archived(inputs, std::slice::from_ref(account))?;
     check_cash_fx_prepared(inputs, std::slice::from_ref(account), window, profile)?;
-    let history = inputs.history(account, window);
+    let history = inputs.measured_history(account, window);
     if history.len() < 2 {
         return Ok(empty_response(
             account.as_str(),
@@ -300,6 +356,8 @@ pub fn measure_account(
         inputs.base(),
     );
     result.scope = account.as_str().to_string();
+    result.unclassified_transfers =
+        unclassified_transfers(inputs, std::slice::from_ref(account), &result);
     if profile == MeasureProfile::Dashboard {
         apply_dashboard_amount(&mut result, &history, holdings, baseline);
         return Ok(result);
@@ -356,10 +414,11 @@ pub fn measure_scope(
     if has_holdings && has_transactions {
         let mut result = mixed_scope_performance(inputs, scope, window, profile, include_series);
         result.scope = scope_id.to_string();
+        result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
         return Ok(result);
     }
 
-    let history = match aggregate_scope(&inputs.effects, inputs.series, scope, window) {
+    let mut history = match aggregate_scope(&inputs.effects, inputs.series, scope, window) {
         Ok(scoped) => scoped
             .days
             .iter()
@@ -388,6 +447,9 @@ pub fn measure_scope(
     }
 
     let baseline = inputs.attribution_baseline(has_holdings, window.start, scope);
+    if !has_holdings {
+        inputs.stamp_opening_flow(scope, baseline, &mut history);
+    }
     let mut result = performance_core(
         &history,
         has_holdings,
@@ -399,6 +461,7 @@ pub fn measure_scope(
         base,
     );
     result.scope = scope_id.to_string();
+    result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
     if profile == MeasureProfile::Dashboard {
         apply_dashboard_amount(&mut result, &history, has_holdings, baseline);
         return Ok(result);
@@ -452,6 +515,7 @@ fn performance_core(
     // full history it has none.
     let twr = if holdings {
         TwrComputation {
+            start: None,
             cumulative: None,
             samples: Vec::new(),
             warnings: Vec::new(),
@@ -713,7 +777,8 @@ fn performance_core(
             twr: ReturnView {
                 period: twr_period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: if full {
-                    annualize(actual_start, actual_end, twr_period)
+                    // Over the days the chain covers, as money-weighted does.
+                    annualize(twr.start.unwrap_or(actual_start), actual_end, twr_period)
                 } else {
                     None
                 },
@@ -759,6 +824,7 @@ fn performance_core(
         false,
     );
     result.coverage_unavailable = coverage_unavailable;
+    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), baseline);
     if holdings {
         result.basis_status = end_point.basis_status;
         result.holdings_flows_unavailable = holdings_flows_unavailable;
@@ -828,6 +894,28 @@ fn flow_quality_warnings(flows: &[PeriodFlow]) -> Vec<QualityNote> {
     warnings
 }
 
+/// Money has come in by this close: a contribution, in either currency (a
+/// conversion can round the base amount away).
+fn contributed(day: &DailyValuation) -> bool {
+    day.net_contribution_base > Decimal::ZERO || day.net_contribution > Decimal::ZERO
+}
+
+/// The close a history measured from inception is funded on: the first one
+/// with money contributed, or the close before the first money comes in
+/// (a deposit, or any inflow such as a transfer from another account).
+/// Income earned before it has no capital behind it, so both return methods
+/// start here. `None` when no money ever comes in.
+fn funded_index(history: &[DailyValuation], flows: &[PeriodFlow]) -> Option<usize> {
+    (0..history.len()).find(|&index| {
+        let day = &history[index];
+        contributed(day)
+            || (index == 0 && day.flow.inflow_base > Decimal::ZERO)
+            || flows
+                .get(index)
+                .is_some_and(|flow| flow.inflow > Decimal::ZERO)
+    })
+}
+
 /// `from_inception`: the period starts when the scope does, so the chain
 /// waits for money to come in; a later period starts already funded.
 fn time_weighted_returns(
@@ -840,17 +928,15 @@ fn time_weighted_returns(
     let mut warnings = Vec::new();
     let mut reasons = Vec::new();
     let mut chain_started = false;
+    let mut chain_start = None;
     let mut warned_partial = false;
-    // Money has come in: a contribution (in either currency: a conversion can
-    // round the base amount away), or any inflow such as a transfer from
-    // another account, from the first close on.
-    let contributed = |day: &DailyValuation| {
-        day.net_contribution_base > Decimal::ZERO || day.net_contribution > Decimal::ZERO
+    // From inception the chain waits for money to come in; a later period
+    // starts already funded.
+    let funded_from = if from_inception {
+        funded_index(history, flows)
+    } else {
+        Some(0)
     };
-    let mut funded = !from_inception
-        || history
-            .first()
-            .is_some_and(|first| contributed(first) || first.flow.inflow_base > Decimal::ZERO);
 
     let excluded = |factor: Decimal| ReturnSample {
         twr: Decimal::ZERO,
@@ -858,7 +944,7 @@ fn time_weighted_returns(
         excluded: true,
     };
 
-    for (pair, flow) in history.windows(2).zip(flows) {
+    for (index, (pair, flow)) in history.windows(2).zip(flows).enumerate() {
         let (prev, curr) = (&pair[0], &pair[1]);
         let prev_value = prev.total_value_base;
         let curr_value = curr.total_value_base;
@@ -901,7 +987,7 @@ fn time_weighted_returns(
         // The chain starts once money has come in: closes funded only by
         // income before the first deposit are too small a base to compound
         // (a few dollars of dividends would multiply into thousands of percent).
-        funded |= contributed(prev) || flow.inflow > Decimal::ZERO;
+        let funded = funded_from.is_some_and(|from| index >= from);
         if !chain_started && (prev_value <= Decimal::ZERO || benign_low_base || !funded) {
             samples.push((
                 curr.date,
@@ -912,6 +998,9 @@ fn time_weighted_returns(
                 },
             ));
             continue;
+        }
+        if !chain_started {
+            chain_start = Some(prev.date);
         }
         chain_started = true;
 
@@ -951,6 +1040,7 @@ fn time_weighted_returns(
         Some(factor - Decimal::ONE)
     };
     TwrComputation {
+        start: chain_start,
         cumulative,
         samples,
         warnings,
@@ -1263,20 +1353,76 @@ impl Opening {
     }
 }
 
-/// Index of the close a money-weighted period opens on: a period opening on
-/// a negative close (pre-funding history) starts from the first close with
-/// at least one base unit; opening with the contribution needs no rebase.
-/// `None` when no close qualifies.
-fn opening_index(history: &[DailyValuation], opening: Opening) -> Option<usize> {
-    match history.first() {
-        Some(first) if opening == Opening::Close && first.total_value_base.is_sign_negative() => {
-            history
-                .iter()
-                .position(|d| d.total_value_base >= MIN_RETURN_BASE)
-        }
-        Some(_) => Some(0),
-        None => None,
+/// Where a period measured from inception opens, and with what. A history
+/// whose first close has money contributed opens there with that money. One
+/// that starts with income and nothing put in has no capital to earn on yet:
+/// it opens on the close [`funded_index`] gives, with what the scope holds
+/// then, as the time-weighted chain does. A history no money ever comes
+/// into keeps its inception opening: there is nothing later to open on.
+fn funded_opening(
+    history: &[DailyValuation],
+    flows: &[PeriodFlow],
+    opening: Opening,
+) -> (usize, Opening) {
+    let unfunded = opening == Opening::Contribution
+        && !history
+            .first()
+            .is_some_and(|first| contributed(first) || first.flow.inflow_base > Decimal::ZERO);
+    match funded_index(history, flows) {
+        Some(index) if unfunded => (index, Opening::Close),
+        _ => (0, opening),
     }
+}
+
+/// The money a period measured from inception opens with, in and out: the
+/// first day's deposits and withdrawals when its row carries them
+/// ([`MeasureInputs::stamp_opening_flow`]), otherwise its net contribution.
+fn opening_money(first: &DailyValuation) -> (Decimal, Decimal) {
+    let flow = first.flow;
+    let gross = !flow.outflow_base.is_zero()
+        && flow.inflow_base - flow.outflow_base == first.net_contribution_base;
+    if gross {
+        (flow.inflow_base, flow.outflow_base)
+    } else if first.net_contribution_base.is_sign_negative() {
+        (Decimal::ZERO, -first.net_contribution_base)
+    } else {
+        (first.net_contribution_base, Decimal::ZERO)
+    }
+}
+
+/// The close a money-weighted period opens on, and with what: the funded
+/// opening, moved on from a negative close (pre-funding history) to the
+/// first valued close with at least one base unit; opening with the
+/// contribution needs no such rebase. The reason instead when no close
+/// qualifies, or when the close it opens on could not be valued.
+fn opening_index(
+    history: &[DailyValuation],
+    flows: &[PeriodFlow],
+    opening: Opening,
+) -> Result<(usize, Opening), QualityNote> {
+    let (start, opening) = funded_opening(history, flows, opening);
+    let first = history
+        .get(start)
+        .ok_or(QualityNote::MoneyWeightedNoCapital)?;
+    if opening == Opening::Close && first.total_value_base.is_sign_negative() {
+        // An unvalued close carries a partial value: not one to open on.
+        return history[start..]
+            .iter()
+            .position(|d| {
+                d.total_value_base >= MIN_RETURN_BASE
+                    && !d.value_status.is_unavailable_for_returns()
+            })
+            .map(|index| (start + index, opening))
+            .ok_or(QualityNote::MoneyWeightedNoCapital);
+    }
+    // What the scope held on an unvalued close is not known, so neither is
+    // the capital the period opens with.
+    if opening == Opening::Close && first.value_status.is_unavailable_for_returns() {
+        return Err(QualityNote::CoverageUnavailable {
+            metric: Metric::MoneyWeighted,
+        });
+    }
+    Ok((start, opening))
 }
 
 /// Gain and average capital at each close (the first one only when the
@@ -1295,7 +1441,7 @@ fn dietz_points(
     if !known_only && flows.iter().any(|f| f.source.is_unavailable_for_returns()) {
         return Err(QualityNote::MoneyWeightedUnknownFlow);
     }
-    let start_index = opening_index(history, opening).ok_or(QualityNote::MoneyWeightedNoCapital)?;
+    let (start_index, opening) = opening_index(history, flows, opening)?;
     let scoped = &history[start_index..];
     let scoped_flows = &flows[start_index..];
     let first = &scoped[0];
@@ -1368,21 +1514,27 @@ fn money_weighted_return(
     if points.is_empty() {
         return MoneyWeighted::unavailable(QualityNote::TwoValuationPointsRequired);
     }
-    let Some(start_index) = opening_index(history, opening) else {
-        return MoneyWeighted::unavailable(QualityNote::MoneyWeightedNoCapital);
+    let (start_index, opening) = match opening_index(history, flows, opening) {
+        Ok(opened) => opened,
+        Err(reason) => return MoneyWeighted::unavailable(reason),
     };
     let scoped = &history[start_index..];
     let scoped_flows = &flows[start_index..];
     let first = &scoped[0];
-    // Money contributed on the first day was invested for that day, as a
-    // later deposit is from the close before it: the period opens a day
-    // before the first close. A period opening on a close starts there.
-    let (origin, opening_capital) = match opening {
-        Opening::Close => (first.date, first.total_value_base),
-        Opening::Contribution => (
-            first.date.pred_opt().unwrap_or(first.date),
-            first.net_contribution_base,
-        ),
+    // Money put in on the first day was invested for that day, as a later
+    // deposit is from the close before it: the period opens a day before
+    // the first close. Money taken out that day leaves at the close, as a
+    // later withdrawal does. A period opening on a close starts there.
+    let (origin, opening_capital, opening_outflow) = match opening {
+        Opening::Close => (first.date, first.total_value_base, Decimal::ZERO),
+        Opening::Contribution => {
+            let (money_in, money_out) = opening_money(first);
+            (
+                first.date.pred_opt().unwrap_or(first.date),
+                money_in,
+                money_out,
+            )
+        }
     };
     let day_of = |date: NaiveDate| (date - origin).num_days() as f64;
     let seeds: HashMap<NaiveDate, f64> = points
@@ -1407,10 +1559,11 @@ fn money_weighted_return(
         }
     };
     push(&mut terms, 0.0, opening_capital);
+    push(&mut terms, day_of(first.date), -opening_outflow);
 
     // One point per close, so the curve lines up with the time-weighted
-    // one. A close before any capital is invested holds the last value; a
-    // close the solve cannot answer has no point.
+    // one. A close before any capital is invested, or without a value,
+    // holds the last value; a close the solve cannot answer has no point.
     let mut series = Vec::new();
     let mut current = Decimal::ZERO;
     let mut plot =
@@ -1445,7 +1598,15 @@ fn money_weighted_return(
         push(&mut terms, day_of(prev.date), flow.inflow);
         push(&mut terms, day_of(curr.date), -flow.outflow);
         let is_last = curr.date == scoped[scoped.len() - 1].date;
-        if include_series || is_last {
+        if !is_last && curr.value_status.is_unavailable_for_returns() {
+            // An unvalued close carries a partial value, not one to solve
+            // on: its point holds the last one.
+            plot(
+                &mut series,
+                curr.date,
+                &Err(QualityNote::MoneyWeightedNoCapital),
+            );
+        } else if include_series || is_last {
             last = solve_at(&terms, curr);
             plot(&mut series, curr.date, &last);
         }
@@ -1517,12 +1678,9 @@ fn flows_for_attribution(
 ) -> (Decimal, Decimal) {
     let (mut contributions, mut distributions) = total_flows(flows);
     if baseline == Baseline::Inception {
-        let opening = start_point.net_contribution_base;
-        if opening.is_sign_negative() {
-            distributions += -opening;
-        } else {
-            contributions += opening;
-        }
+        let (money_in, money_out) = opening_money(start_point);
+        contributions += money_in;
+        distributions += money_out;
     }
     (contributions, distributions)
 }
@@ -1627,14 +1785,19 @@ fn holdings_all_time_unavailable_reason(
 }
 
 /// Gain over book cost at each close, for a holdings account over its full
-/// history; a close without a complete book cost holds the previous value.
-/// The last point is the period's return on cost.
+/// history; a close without a value or a complete book cost holds the
+/// previous value. The last point is the period's return on cost.
 fn return_on_cost_series(history: &[DailyValuation]) -> Vec<SeriesPoint> {
     let mut current = Decimal::ZERO;
     history
         .iter()
         .map(|day| {
-            if holdings_basis_is_complete(day) && day.book_basis_base >= MIN_RETURN_BASE {
+            // The same book cost the headline accepts, so the last point
+            // is the period's return.
+            if !day.value_status.is_unavailable_for_returns()
+                && holdings_basis_is_complete(day)
+                && day.book_basis_base > Decimal::ZERO
+            {
                 if let Some(value) = arith::div(
                     day.total_value_base - day.book_basis_base,
                     day.book_basis_base,
@@ -1677,6 +1840,117 @@ fn holdings_return(
         .then(|| arith::div(change, start_value))
         .flatten();
     (Some(change), value_return)
+}
+
+/// The amounts behind a period's return, from the same rows and flows the
+/// percentages use: what the scope opened with, what went in and out, what
+/// it closed with, and the gain left once the flows are taken out.
+fn period_amounts(
+    history: &[DailyValuation],
+    flows: &[PeriodFlow],
+    holdings: bool,
+    is_all_time: bool,
+    baseline: Baseline,
+) -> Amounts {
+    let (Some(first), Some(end)) = (history.first(), history.last()) else {
+        return Amounts::default();
+    };
+    let valued = |day: &DailyValuation| !day.value_status.is_unavailable_for_returns();
+    let stored = |value: Decimal| value.round_dp(STORED_PRECISION);
+    let end_value = valued(end).then_some(end.total_value_base);
+    // Over its full history a holdings account has no opening value and no
+    // dated flows: its gain is measured on what its positions cost.
+    if holdings && is_all_time {
+        let capital = Some(end.book_basis_base)
+            .filter(|book| *book > Decimal::ZERO && holdings_basis_is_complete(end));
+        return Amounts {
+            gain: end_value
+                .zip(capital)
+                .map(|(value, book)| stored(value - book)),
+            end_value: end_value.map(stored),
+            capital: capital.map(stored),
+            flows: FlowKnowledge::Inferred,
+            ..Amounts::default()
+        };
+    }
+    // The amounts open where the returns do: a history that starts with
+    // income and no money put in opens on its funded close.
+    let (start_index, opening) =
+        funded_opening(history, flows, Opening::for_baseline(holdings, baseline));
+    let start = &history[start_index];
+    let start_value = if opening == Opening::Contribution {
+        Some(Decimal::ZERO)
+    } else {
+        valued(start).then_some(start.total_value_base)
+    };
+    let knowledge = if flows.iter().any(|f| f.source.is_unavailable_for_returns()) {
+        FlowKnowledge::Missing
+    } else if holdings || flows.iter().any(|f| f.source.is_degraded()) {
+        FlowKnowledge::Inferred
+    } else {
+        FlowKnowledge::Confirmed
+    };
+    let measured_flows = flows.get(start_index..).unwrap_or_default();
+    let (money_in, money_out) = if knowledge == FlowKnowledge::Missing {
+        (None, None)
+    } else if opening == Opening::Contribution {
+        let (money_in, money_out) =
+            flows_for_attribution(measured_flows, first, Baseline::Inception);
+        (Some(money_in), Some(money_out))
+    } else {
+        let (money_in, money_out) = total_flows(measured_flows);
+        (Some(money_in), Some(money_out))
+    };
+    let gain = match (start_value, money_in, money_out, end_value) {
+        (Some(start), Some(money_in), Some(money_out), Some(end)) => {
+            Some(end - start - money_in + money_out)
+        }
+        _ => None,
+    };
+    Amounts {
+        start_date: (start_index > 0).then_some(start.date),
+        start_value: start_value.map(stored),
+        money_in: money_in.map(stored),
+        money_out: money_out.map(stored),
+        gain: gain.map(stored),
+        end_value: end_value.map(stored),
+        capital: None,
+        flows: knowledge,
+        parts: Vec::new(),
+    }
+}
+
+/// The transfers of `scope` inside the measured period that are neither
+/// matched nor marked external, oldest first. The first row of a period only
+/// opens it, so a transfer on that day is outside.
+fn unclassified_transfers(
+    inputs: &MeasureInputs<'_>,
+    scope: &[AccountId],
+    result: &PerformanceResult,
+) -> Vec<UnclassifiedTransfer> {
+    let (Some(start), Some(end)) = (result.period_start, result.period_end) else {
+        return Vec::new();
+    };
+    let mut transfers: Vec<UnclassifiedTransfer> = inputs
+        .effects
+        .events
+        .iter()
+        .filter(|event| event.date > start && event.date <= end && scope.contains(&event.account))
+        .filter_map(|event| {
+            let flow = event.flow.as_ref()?;
+            (flow.source == FlowSource::UnknownBoundaryTransfer).then(|| UnclassifiedTransfer {
+                activity: event.source.clone(),
+                account: event.account.clone(),
+                date: event.date,
+                amount: flow.unclassified,
+                currency: event.currency.clone(),
+                outflow: flow.leg_outflow,
+            })
+        })
+        .collect();
+    transfers.sort_by(|a, b| (a.date, &a.activity).cmp(&(b.date, &b.activity)));
+    transfers.dedup_by(|a, b| a.activity == b.activity);
+    transfers
 }
 
 fn has_estimated_holdings_flows(flows: &[PeriodFlow]) -> bool {
@@ -1757,6 +2031,8 @@ fn build_result(
         },
         is_holdings_mode,
         is_mixed_tracking_mode,
+        amounts: Amounts::default(),
+        unclassified_transfers: Vec::new(),
         holdings_flows_unavailable: false,
         coverage_unavailable: false,
     };
@@ -2756,17 +3032,13 @@ struct ComponentMetrics {
     /// book cost, over book cost).
     gain: Option<Decimal>,
     capital: Option<Decimal>,
+    holdings: bool,
+    amounts: Amounts,
     contributes_to_scope: bool,
     basis_status: BasisStatus,
     attribution: Attribution,
     warnings: Vec<QualityNote>,
     reasons: Vec<QualityNote>,
-}
-
-struct MixedSeriesPoint {
-    date: NaiveDate,
-    amount: Decimal,
-    denominator: Option<Decimal>,
 }
 
 /// A component's gain and the capital it was earned on, for the scope's
@@ -2831,7 +3103,7 @@ fn mixed_scope_performance(
         .map(|account| MixedComponent {
             account: account.clone(),
             tracking: inputs.tracking(account),
-            history: inputs.history(account, window),
+            history: inputs.measured_history(account, window),
         })
         .collect();
 
@@ -2939,18 +3211,20 @@ fn mixed_scope_performance(
             )
         };
 
+        let holdings = component.tracking == TrackingMode::Holdings;
+        let flows = period_flows(history);
+        let baseline = inputs.attribution_baseline(
+            holdings,
+            window.start,
+            std::slice::from_ref(&component.account),
+        );
         let (gain, capital) = if amount.is_some() {
-            let holdings = component.tracking == TrackingMode::Holdings;
             component_gain_and_capital(
                 history,
-                &period_flows(history),
+                &flows,
                 component.tracking,
                 is_all_time,
-                inputs.attribution_baseline(
-                    holdings,
-                    window.start,
-                    std::slice::from_ref(&component.account),
-                ),
+                baseline,
                 amount,
             )
         } else {
@@ -2963,6 +3237,8 @@ fn mixed_scope_performance(
             amount,
             gain,
             capital,
+            holdings,
+            amounts: period_amounts(history, &flows, holdings, is_all_time, baseline),
             contributes_to_scope,
             basis_status,
             attribution,
@@ -3001,6 +3277,16 @@ fn build_mixed_result(
         QualityNote::MixedMoneyWeightedNotApplicable,
     ];
     let mut coverage_complete = true;
+    // Gain and capital of the transactions accounts, then of the holdings
+    // accounts; the amounts of the accounts the ROI is measured on.
+    let mut parts = [(Decimal::ZERO, Decimal::ZERO); 2];
+    let mut amounts = Amounts {
+        start_value: Some(Decimal::ZERO),
+        money_in: Some(Decimal::ZERO),
+        money_out: Some(Decimal::ZERO),
+        end_value: Some(Decimal::ZERO),
+        ..Amounts::default()
+    };
 
     if metrics.is_empty() {
         reasons.push(QualityNote::TwoValuationPointsRequired);
@@ -3037,6 +3323,10 @@ fn build_mixed_result(
             (Some(value), Some(component_gain)) => {
                 capital += value;
                 gain += component_gain;
+                let part = &mut parts[usize::from(component.holdings)];
+                part.0 += component_gain;
+                part.1 += value;
+                add_amounts(&mut amounts, &component.amounts);
             }
             _ if component.amount.is_none() && component.contributes_to_scope => {
                 coverage_complete = false;
@@ -3114,6 +3404,22 @@ fn build_mixed_result(
         false,
         true,
     );
+    // The amounts stand behind the ROI: without it there is nothing to show.
+    if value_return.is_some() {
+        let stored = |value: Decimal| value.round_dp(STORED_PRECISION);
+        amounts.gain = Some(stored(gain));
+        amounts.capital = Some(stored(capital));
+        amounts.parts = [TrackingMode::Transactions, TrackingMode::Holdings]
+            .into_iter()
+            .zip(parts)
+            .map(|(tracking, (gain, capital))| AmountsPart {
+                tracking,
+                gain: stored(gain),
+                capital: stored(capital),
+            })
+            .collect();
+        result.amounts = amounts;
+    }
     result.basis_status = metrics
         .iter()
         .map(|m| m.basis_status)
@@ -3128,6 +3434,19 @@ fn build_mixed_result(
     result
 }
 
+/// Adds one account's amounts to a scope's: an amount one account lacks is
+/// lacking for the scope, and the weakest knowledge of the flows marks it.
+fn add_amounts(total: &mut Amounts, part: &Amounts) {
+    let add = |total: &mut Option<Decimal>, part: Option<Decimal>| {
+        *total = total.zip(part).map(|(total, part)| total + part);
+    };
+    add(&mut total.start_value, part.start_value);
+    add(&mut total.money_in, part.money_in);
+    add(&mut total.money_out, part.money_out);
+    add(&mut total.end_value, part.end_value);
+    total.flows = total.flows.combine(part.flows);
+}
+
 fn add_attribution(target: &mut Attribution, source: &Attribution) {
     target.contributions += source.contributions;
     target.distributions += source.distributions;
@@ -3139,7 +3458,9 @@ fn add_attribution(target: &mut Attribution, source: &Attribution) {
     target.taxes += source.taxes;
 }
 
-fn mixed_component_series(component: &MixedComponent) -> Vec<MixedSeriesPoint> {
+/// A component's gain and capital at each close, signed as the headline
+/// counts them: the scope adds them up before judging the capital.
+fn mixed_component_series(component: &MixedComponent) -> Vec<DietzPoint> {
     let history = &component.history;
     if history.len() < 2
         || history
@@ -3154,23 +3475,23 @@ fn mixed_component_series(component: &MixedComponent) -> Vec<MixedSeriesPoint> {
         return Vec::new();
     }
     // The bounded series only exists when no component starts at its
-    // inception, so every component opens on its first close.
-    dietz_points(history, &flows, holdings, Opening::Close)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|point| MixedSeriesPoint {
-            date: point.date,
-            amount: point.gain,
-            denominator: (point.capital >= MIN_RETURN_BASE).then_some(point.capital),
-        })
-        .collect()
+    // inception, so every component opens on its first close. An unvalued
+    // close carries a partial value: the component holds its last point.
+    let unvalued: HashSet<NaiveDate> = history
+        .iter()
+        .filter(|day| day.value_status.is_unavailable_for_returns())
+        .map(|day| day.date)
+        .collect();
+    let mut points = dietz_points(history, &flows, holdings, Opening::Close).unwrap_or_default();
+    points.retain(|point| !unvalued.contains(&point.date));
+    points
 }
 
 fn mixed_bounded_series(
     components: &[MixedComponent],
     actual_start: NaiveDate,
 ) -> Vec<SeriesPoint> {
-    let component_series: Vec<Vec<MixedSeriesPoint>> =
+    let component_series: Vec<Vec<DietzPoint>> =
         components.iter().map(mixed_component_series).collect();
     let mut dates: Vec<NaiveDate> = component_series
         .iter()
@@ -3191,8 +3512,8 @@ fn mixed_bounded_series(
             });
             continue;
         }
-        let mut amount = Decimal::ZERO;
-        let mut denominator = Decimal::ZERO;
+        let mut gain = Decimal::ZERO;
+        let mut capital = Decimal::ZERO;
         for (index, points) in component_series.iter().enumerate() {
             let mut next = cursors[index].map_or(0, |i| i + 1);
             while next < points.len() && points[next].date <= date {
@@ -3200,14 +3521,12 @@ fn mixed_bounded_series(
                 next += 1;
             }
             if let Some(point) = cursors[index].map(|i| &points[i]) {
-                amount += point.amount;
-                if let Some(value) = point.denominator {
-                    denominator += value;
-                }
+                gain += point.gain;
+                capital += point.capital;
             }
         }
-        if let Some(value) = (denominator > Decimal::ZERO)
-            .then(|| arith::div(amount, denominator))
+        if let Some(value) = (capital >= MIN_RETURN_BASE)
+            .then(|| arith::div(gain, capital))
             .flatten()
         {
             series.push(SeriesPoint {
@@ -3342,15 +3661,24 @@ pub fn measure_price_series(
 pub struct ScopeCashFlows {
     pub opening_date: NaiveDate,
     pub opening_capital: Decimal,
+    /// Money taken out on the opening day, which leaves at its close.
+    pub opening_outflow: Decimal,
+    /// The opening capital is the opening day's deposits, invested from the
+    /// close before it as any later deposit is; otherwise it is what the
+    /// scope held at the opening close.
+    pub invested_before_opening: bool,
     /// `(date, inflow, outflow)`, both legs non-negative.
     pub flows: Vec<(NaiveDate, Decimal, Decimal)>,
 }
 
 /// The scope's opening capital and dated flows over `window`, on the same
 /// terms as its money-weighted return: from inception the capital is the
-/// money contributed by the first close, otherwise the first close. Flows
-/// without a known amount are left out, as holdings snapshots do. `None`
-/// when the scope has fewer than two closes in the window.
+/// money put in on the first day, with the money taken out that day apart
+/// (or, for a history that starts with income only, what it holds on its
+/// funded close), otherwise the first close. `None` when the scope has no money-weighted return to replay: it
+/// includes a holdings account (whose deposits and withdrawals are not
+/// recorded), has fewer than two closes in the window, an unvalued first or
+/// last close, or a flow of unknown amount.
 pub fn scope_cash_flows(
     inputs: &MeasureInputs<'_>,
     scope: &[AccountId],
@@ -3362,28 +3690,44 @@ pub fn scope_cash_flows(
         .filter(|a| has_started(&inputs.effects, a))
         .cloned()
         .collect();
+    // A scope with a holdings account has no money-weighted return: its
+    // flows are estimated from snapshots, so there is no record to replay.
+    if started
+        .iter()
+        .any(|a| inputs.tracking(a) == TrackingMode::Holdings)
+    {
+        return Ok(None);
+    }
     let Ok(scoped) = aggregate_scope(&inputs.effects, inputs.series, &started, window) else {
         return Ok(None);
     };
-    let history: Vec<DailyValuation> = scoped.days.iter().map(DailyValuation::stored).collect();
+    let mut history: Vec<DailyValuation> = scoped.days.iter().map(DailyValuation::stored).collect();
     if history.len() < 2 {
         return Ok(None);
     }
-    let has_holdings = started
-        .iter()
-        .any(|a| inputs.tracking(a) == TrackingMode::Holdings);
-    let baseline = inputs.attribution_baseline(has_holdings, window.start, &started);
-    let opening = Opening::for_baseline(has_holdings, baseline);
+    let baseline = inputs.attribution_baseline(false, window.start, &started);
+    inputs.stamp_opening_flow(&started, baseline, &mut history);
+    // An unvalued endpoint leaves the scope's own money-weighted return
+    // unavailable: its partial value is not capital to replay.
+    if [history.first(), history.last()]
+        .into_iter()
+        .flatten()
+        .any(|day| day.value_status.is_unavailable_for_returns())
+    {
+        return Ok(None);
+    }
+    let all_flows = period_flows(&history);
     // The replay opens where the scope's own money-weighted return does.
-    let Some(start_index) = opening_index(&history, opening) else {
+    let Ok((start_index, opening)) =
+        opening_index(&history, &all_flows, Opening::for_baseline(false, baseline))
+    else {
         return Ok(None);
     };
     let first = &history[start_index];
-    let opening_capital = match opening {
-        Opening::Contribution => first.net_contribution_base,
-        Opening::Close => first.total_value_base,
+    let (opening_capital, opening_outflow) = match opening {
+        Opening::Contribution => opening_money(first),
+        Opening::Close => (first.total_value_base, Decimal::ZERO),
     };
-    let all_flows = period_flows(&history);
     // A flow without a known amount leaves the scope's own money-weighted
     // return unavailable: replaying the rest would compare different money.
     if all_flows
@@ -3401,6 +3745,8 @@ pub fn scope_cash_flows(
     Ok(Some(ScopeCashFlows {
         opening_date: first.date,
         opening_capital,
+        opening_outflow,
+        invested_before_opening: opening == Opening::Contribution,
         flows,
     }))
 }
@@ -3440,17 +3786,27 @@ fn replay_day(
 /// return counts them. The time-weighted view stays the price return; the
 /// money-weighted view is the simulated account's. Prices only, without FX:
 /// the same basis as the price return.
+///
+/// `earlier` is the benchmark's last close before `points`, when known: money
+/// a scope put in on its first day is invested from the close before, as the
+/// scope's own return counts it.
 pub fn measure_price_series_replayed(
     scope: &str,
     currency: &Currency,
     points: &[(NaiveDate, Decimal)],
+    earlier: Option<(NaiveDate, Decimal)>,
     cash: &ScopeCashFlows,
 ) -> PerformanceResult {
     let mut result = measure_price_series(scope, currency, points);
     if result.returns.twr.period.is_none() {
         return result;
     }
-    result.returns.money_weighted = match replay_history(points, cash) {
+    let replayable: Vec<(NaiveDate, Decimal)> = earlier
+        .filter(|(date, _)| points.first().is_none_or(|(first, _)| date < first))
+        .into_iter()
+        .chain(points.iter().copied())
+        .collect();
+    result.returns.money_weighted = match replay_history(&replayable, cash) {
         Ok(history) => {
             let flows = period_flows(&history);
             let replayed = money_weighted_return(&history, &flows, true, Opening::Close);
@@ -3470,14 +3826,39 @@ pub fn measure_price_series_replayed(
     result
 }
 
+/// A benchmark asked to replay a scope's money when the scope has none to
+/// replay ([`scope_cash_flows`] gave nothing, or its read failed): the price
+/// return, with the money-weighted view withheld and its reason, rather than
+/// the price return presented as what the scope's money would have earned.
+pub fn measure_price_series_unreplayed(
+    scope: &str,
+    currency: &Currency,
+    points: &[(NaiveDate, Decimal)],
+) -> PerformanceResult {
+    let mut result = measure_price_series(scope, currency, points);
+    if result.returns.twr.period.is_some() {
+        result.returns.money_weighted =
+            ReturnView::unavailable(QualityNote::BenchmarkReplayUnavailable);
+    }
+    result
+}
+
 fn replay_history(
     points: &[(NaiveDate, Decimal)],
     cash: &ScopeCashFlows,
 ) -> Result<Vec<DailyValuation>, QualityNote> {
+    // The opening day's deposits are bought at the close before it, when
+    // the benchmark has one; otherwise, and for a period opening on a close,
+    // at the first close from the opening day on.
+    let invest_from = points
+        .iter()
+        .rfind(|(date, price)| *date < cash.opening_date && *price > Decimal::ZERO)
+        .filter(|_| cash.invested_before_opening)
+        .map_or(cash.opening_date, |(date, _)| *date);
     let priced: Vec<(NaiveDate, Decimal)> = points
         .iter()
         .copied()
-        .filter(|(date, price)| *date >= cash.opening_date && *price > Decimal::ZERO)
+        .filter(|(date, price)| *date >= invest_from && *price > Decimal::ZERO)
         .collect();
     let Some(&(first_date, first_price)) = priced.first() else {
         return Err(QualityNote::TwoQuotePointsRequired);
@@ -3485,12 +3866,20 @@ fn replay_history(
     if priced.len() < 2 {
         return Err(QualityNote::TwoQuotePointsRequired);
     }
-    // Flows up to the first quoted close join the opening capital.
-    let mut flows = cash.flows.iter().peekable();
+    // The opening day's withdrawals leave at its close, as later ones do.
+    let opening_outflow = (!cash.opening_outflow.is_zero()).then_some((
+        cash.opening_date,
+        Decimal::ZERO,
+        cash.opening_outflow,
+    ));
+    let mut flows = opening_outflow.iter().chain(cash.flows.iter()).peekable();
+    // Flows up to the first quoted close join the opening capital, which
+    // cannot go below nothing: the replay sells at most what it holds.
     let mut contributed = cash.opening_capital;
     while let Some(&(_, inflow, outflow)) = flows.next_if(|(date, _, _)| *date <= first_date) {
         contributed += inflow - outflow;
     }
+    contributed = contributed.max(Decimal::ZERO);
     let out_of_range = QualityNote::MoneyWeightedOutOfRange;
     let mut units = arith::div(contributed, first_price).ok_or(out_of_range.clone())?;
     let mut history = vec![replay_day(
@@ -4126,6 +4515,8 @@ mod tests {
         ScopeCashFlows {
             opening_date: opening.parse().unwrap(),
             opening_capital: capital,
+            opening_outflow: Decimal::ZERO,
+            invested_before_opening: false,
             flows: flows
                 .iter()
                 .map(|(date, inflow, outflow)| (date.parse().unwrap(), *inflow, *outflow))
@@ -4173,7 +4564,7 @@ mod tests {
             ),
         ];
         for (name, flows, expected) in cases {
-            let result = measure_price_series_replayed("SPY", &currency, &rally, &flows);
+            let result = measure_price_series_replayed("SPY", &currency, &rally, None, &flows);
             assert_eq!(
                 result.returns.twr.period,
                 Some(dec!(1)),
@@ -4197,6 +4588,7 @@ mod tests {
             "SPY",
             &currency,
             &before,
+            None,
             &cash("2026-02-01", dec!(1000), &[]),
         );
         assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
@@ -4205,6 +4597,101 @@ mod tests {
             result.returns.money_weighted.unavailable_reason,
             Some(QualityNote::TwoQuotePointsRequired)
         );
+    }
+
+    #[test]
+    fn a_replay_with_no_money_to_replay_withholds_the_money_weighted_view() {
+        let currency = Currency::parse("USD").unwrap();
+        let prices = quotes(&[("2026-01-01", dec!(100)), ("2026-01-02", dec!(110))]);
+        let result = measure_price_series_unreplayed("SPY", &currency, &prices);
+        // The price return stays; it is not presented as the scope's money.
+        assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
+        assert_eq!(result.returns.money_weighted.period, None);
+        assert!(result.returns.money_weighted.series.is_empty());
+        assert_eq!(
+            result.returns.money_weighted.unavailable_reason,
+            Some(QualityNote::BenchmarkReplayUnavailable)
+        );
+        // Without a scope to replay, a benchmark is one sum invested at the
+        // first close: both views are its price return.
+        let plain = measure_price_series("SPY", &currency, &prices);
+        assert_eq!(plain.returns.money_weighted.period, Some(dec!(0.1)));
+    }
+
+    /// The opening day's money, replayed as the scope's own return counts
+    /// it: the deposits bought at the close before, the withdrawals sold at
+    /// the day's close.
+    #[test]
+    fn a_replay_counts_the_first_days_money_in_and_out_apart() {
+        let currency = Currency::parse("USD").unwrap();
+        let earlier = ("2026-01-01".parse().unwrap(), dec!(100));
+        let prices = quotes(&[("2026-01-02", dec!(110)), ("2026-01-03", dec!(121))]);
+        let opening = |money_in: Decimal, money_out: Decimal| ScopeCashFlows {
+            opening_date: "2026-01-02".parse().unwrap(),
+            opening_capital: money_in,
+            opening_outflow: money_out,
+            invested_before_opening: true,
+            flows: vec![],
+        };
+        // 1000 buys 10 units at 100; 800 sells 7.27 at 110, leaving 300,
+        // worth 330 a day later: 1000·g² − 800·g = 330 with g = √(1 + R),
+        // so R = 1.1² − 1, the price's own 21 %.
+        for (money_in, money_out) in [(dec!(1000), dec!(800)), (dec!(1000), dec!(1000))] {
+            let result = measure_price_series_replayed(
+                "SPY",
+                &currency,
+                &prices,
+                Some(earlier),
+                &opening(money_in, money_out),
+            );
+            // The price return keeps its own window.
+            assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
+            assert_eq!(
+                result.returns.money_weighted.period,
+                Some(dec!(0.21)),
+                "{money_in} in, {money_out} out"
+            );
+        }
+        // Without a close before the opening day, the day's money is netted
+        // at its close: 200 bought at 110 earns the 10 % that follows.
+        let netted = measure_price_series_replayed(
+            "SPY",
+            &currency,
+            &prices,
+            None,
+            &opening(dec!(1000), dec!(800)),
+        );
+        assert_eq!(netted.returns.money_weighted.period, Some(dec!(0.1)));
+    }
+
+    #[test]
+    fn a_replay_never_opens_short() {
+        // The scope took out more before the benchmark's first quote than it
+        // had put in: the replay opens with nothing, not a short position,
+        // and the later deposit is what it measures.
+        let currency = Currency::parse("USD").unwrap();
+        let prices = quotes(&[
+            ("2026-01-01", dec!(100)),
+            ("2026-01-02", dec!(110)),
+            ("2026-01-03", dec!(121)),
+        ]);
+        let flows = cash(
+            "2025-12-01",
+            dec!(1000),
+            &[
+                ("2025-12-15", Decimal::ZERO, dec!(1500)),
+                ("2026-01-02", dec!(1000), Decimal::ZERO),
+            ],
+        );
+        let history = replay_history(&prices, &flows).unwrap();
+        assert_eq!(history[0].total_value_base, Decimal::ZERO);
+        assert!(history
+            .iter()
+            .all(|day| !day.total_value_base.is_sign_negative()));
+        let result = measure_price_series_replayed("SPY", &currency, &prices, None, &flows);
+        // 1000 bought at the Jan 1 close (100), worth 1210 on Jan 3.
+        assert_eq!(history[2].total_value_base, dec!(1210));
+        assert!(result.returns.money_weighted.period.is_some());
     }
 
     #[test]
@@ -4292,7 +4779,7 @@ mod tests {
             dec!(1000),
             &[("2026-01-02", Decimal::ZERO, dec!(900))],
         );
-        let result = measure_price_series_replayed("SPY", &currency, &prices, &flows);
+        let result = measure_price_series_replayed("SPY", &currency, &prices, None, &flows);
         assert_eq!(result.returns.twr.period, Some(Decimal::ZERO));
         // 1000 in, 500 out halfway, nothing left: 1000 (1+R) = 500 (1+R)^(1/2),
         // so (1+R)^(1/2) = 1/2. A zero close after a withdrawal still solves.
@@ -4310,9 +4797,99 @@ mod tests {
             dated("2026-01-01", dec!(-5), z, z),
             dated("2026-01-02", dec!(995), dec!(1000), z),
         ];
-        assert_eq!(opening_index(&history, Opening::Close), Some(1));
-        assert_eq!(opening_index(&history, Opening::Contribution), Some(0));
-        assert_eq!(opening_index(&history[..1], Opening::Close), None);
+        let flows = period_flows(&history);
+        assert_eq!(
+            opening_index(&history, &flows, Opening::Close),
+            Ok((1, Opening::Close))
+        );
+        assert_eq!(
+            opening_index(&history, &flows, Opening::Contribution),
+            Ok((0, Opening::Contribution))
+        );
+        assert_eq!(
+            opening_index(&history[..1], &[], Opening::Close),
+            Err(QualityNote::MoneyWeightedNoCapital)
+        );
+    }
+
+    #[test]
+    fn a_period_opening_on_a_negative_close_skips_an_unvalued_one() {
+        // The second close carries a partial 100: the period opens on the
+        // valued 200 and returns 10 %, not 120 % from the partial value.
+        let z = Decimal::ZERO;
+        let mut history = vec![
+            dated("2026-01-01", dec!(-100), z, z),
+            dated("2026-01-02", dec!(100), z, z),
+            dated("2026-01-03", dec!(200), z, z),
+            dated("2026-01-04", dec!(220), z, z),
+        ];
+        history[1].value_status = ValueStatus::Unavailable;
+        assert_eq!(
+            opening_index(&history, &period_flows(&history), Opening::Close),
+            Ok((2, Opening::Close))
+        );
+        let money_weighted = measured(&history, MeasureProfile::Full)
+            .returns
+            .money_weighted;
+        assert_eq!(money_weighted.period, Some(dec!(0.1)));
+    }
+
+    /// A close with nothing contributed yet, or with 1000 contributed.
+    fn unfunded(date: &str, total: Decimal) -> DailyValuation {
+        let mut day = row(date, total);
+        day.net_contribution = Decimal::ZERO;
+        day.net_contribution_base = Decimal::ZERO;
+        day
+    }
+
+    fn funded(date: &str, total: Decimal, inflow: Decimal) -> DailyValuation {
+        let mut day = dated(date, total, inflow, Decimal::ZERO);
+        day.net_contribution = dec!(1000);
+        day.net_contribution_base = dec!(1000);
+        day
+    }
+
+    #[test]
+    fn income_before_funding_does_not_lengthen_the_yearly_rate() {
+        // A year of income before the first deposit, then six months funded:
+        // neither method has a year of history to give a yearly rate for.
+        let z = Decimal::ZERO;
+        let history = vec![
+            unfunded("2024-06-01", dec!(10)),
+            unfunded("2025-06-01", dec!(10)),
+            funded("2025-06-02", dec!(1010), dec!(1000)),
+            funded("2025-12-01", dec!(1110), z),
+        ];
+        let returns = measured_from(&history, MeasureProfile::Full, Baseline::Inception).returns;
+        assert!(returns.twr.period.is_some());
+        assert_eq!(returns.twr.annualized, None);
+        assert!(returns.money_weighted.period.is_some());
+        assert_eq!(returns.money_weighted.annualized, None);
+    }
+
+    #[test]
+    fn a_funded_opening_that_could_not_be_valued_withholds_money_weighted() {
+        // The close before the first deposit carries a partial zero: what the
+        // account held when the money came in is not known.
+        let z = Decimal::ZERO;
+        let mut history = vec![
+            unfunded("2026-01-01", dec!(10)),
+            unfunded("2026-01-02", z),
+            funded("2026-01-03", dec!(1000), dec!(1000)),
+            funded("2026-01-04", dec!(1111), z),
+        ];
+        history[1].value_status = ValueStatus::Unavailable;
+        let unvalued = QualityNote::CoverageUnavailable {
+            metric: Metric::MoneyWeighted,
+        };
+        assert_eq!(
+            opening_index(&history, &period_flows(&history), Opening::Contribution),
+            Err(unvalued.clone())
+        );
+        let returns = measured_from(&history, MeasureProfile::Full, Baseline::Inception).returns;
+        assert_eq!(returns.money_weighted.period, None);
+        assert_eq!(returns.money_weighted.unavailable_reason, Some(unvalued));
+        assert_eq!(returns.twr.period, None);
     }
 
     #[test]
@@ -4370,6 +4947,52 @@ mod tests {
             roi.series.iter().map(|p| p.value).collect::<Vec<_>>(),
             vec![dec!(0), dec!(0.1), dec!(0.2)]
         );
+    }
+
+    #[test]
+    fn an_unvalued_close_in_the_middle_puts_no_dip_in_a_curve() {
+        let z = Decimal::ZERO;
+        // An unvalued close carries no value (here zero): its point holds the
+        // last one, and the return between the valued endpoints stands.
+        let mut history = vec![
+            dated("2026-01-01", dec!(1000), z, z),
+            dated("2026-01-02", dec!(1050), z, z),
+            dated("2026-01-03", z, z, z),
+            dated("2026-01-04", dec!(1100), z, z),
+        ];
+        history[2].value_status = ValueStatus::Unavailable;
+        let values = |series: &[SeriesPoint]| series.iter().map(|p| p.value).collect::<Vec<_>>();
+        let held = vec![dec!(0), dec!(0.05), dec!(0.05), dec!(0.1)];
+
+        let money_weighted = measured(&history, MeasureProfile::Full)
+            .returns
+            .money_weighted;
+        assert_eq!(money_weighted.period, Some(dec!(0.1)));
+        assert_eq!(values(&money_weighted.series), held);
+
+        for day in &mut history {
+            day.book_basis_base = dec!(1000);
+            day.basis_status = BasisStatus::Complete;
+        }
+        let roi = holdings_measured(&history, None).returns.return_on_cost;
+        assert_eq!(roi.period, Some(dec!(0.1)));
+        assert_eq!(values(&roi.series), held);
+    }
+
+    #[test]
+    fn a_return_on_cost_curve_ends_on_its_headline_for_a_small_book_cost() {
+        let z = Decimal::ZERO;
+        let mut history = vec![
+            dated("2026-01-01", dec!(0.5), z, z),
+            dated("2026-01-02", dec!(0.75), z, z),
+        ];
+        for day in &mut history {
+            day.book_basis_base = dec!(0.5);
+            day.basis_status = BasisStatus::Complete;
+        }
+        let roi = holdings_measured(&history, None).returns.return_on_cost;
+        assert_eq!(roi.period, Some(dec!(0.5)));
+        assert_eq!(roi.series.last().map(|p| p.value), roi.period);
     }
 
     #[test]
