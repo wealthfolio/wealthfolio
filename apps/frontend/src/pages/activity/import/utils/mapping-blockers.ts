@@ -95,6 +95,15 @@ export function getMappingBlockers({
   const keptRows = parsedRows.filter((_, rowIndex) => !skippedRows.has(rowIndex));
   blockers.noRowsIncluded = keptRows.length === 0;
 
+  const importer = importerForTemplate(selectedTemplateId);
+  const activityTypeIndexes = importer
+    ? []
+    : columnIndexes(mapping.fieldMappings[ImportFormat.ACTIVITY_TYPE], headers);
+  const activityMappings =
+    !importer && isTransactionImportProfile(importProfile)
+      ? mergeActivityMappingsForImportProfile(mapping.activityMappings, importProfile)
+      : mapping.activityMappings || {};
+
   const accountMapping = mapping.fieldMappings[ImportFormat.ACCOUNT];
   if (!accountId && !accountMapping) {
     blockers.accountMissing = true;
@@ -107,16 +116,21 @@ export function getMappingBlockers({
       const unmapped = new Set<string>();
       for (const row of keptRows) {
         const rawAccount = firstValue(row, accountIndexes);
-        if (!rawAccount) {
-          if (!accountId && !mapping.accountMappings?.[""]) blockers.blankAccountRows += 1;
-          continue;
-        }
-        const mappedAccount =
-          mapping.accountMappings?.[rawAccount] ??
-          mapping.accountMappings?.[rawAccount.toLowerCase()];
-        if (!accountIds.has(rawAccount) && !mappedAccount) {
-          unmapped.add(rawAccount);
-        }
+        const mappedAccount = rawAccount
+          ? (mapping.accountMappings?.[rawAccount] ??
+            mapping.accountMappings?.[rawAccount.toLowerCase()])
+          : mapping.accountMappings?.[""] || accountId;
+        if (mappedAccount || (rawAccount && accountIds.has(rawAccount))) continue;
+
+        // The generic importer drops rows mapped to Skip before resolving their account.
+        const rawActivityType = firstValue(row, activityTypeIndexes);
+        const mappedType = rawActivityType
+          ? (findMappedActivityType(rawActivityType, activityMappings) as string | null)
+          : null;
+        if (mappedType === ACTIVITY_SKIP) continue;
+
+        if (rawAccount) unmapped.add(rawAccount);
+        else blockers.blankAccountRows += 1;
       }
       blockers.unmappedAccounts = Array.from(unmapped);
     }
@@ -124,7 +138,6 @@ export function getMappingBlockers({
 
   // A built-in importer reads the columns and types itself: it needs only
   // accounts, and a file it recognizes.
-  const importer = importerForTemplate(selectedTemplateId);
   if (importer) {
     blockers.importerNotRecognized = !detectedImporters.includes(importer);
     return blockers;
@@ -135,14 +148,7 @@ export function getMappingBlockers({
   );
 
   // Every activity type value needs a type
-  const activityTypeIndexes = columnIndexes(
-    mapping.fieldMappings[ImportFormat.ACTIVITY_TYPE],
-    headers,
-  );
   if (activityTypeIndexes.length > 0) {
-    const activityMappings = isTransactionImportProfile(importProfile)
-      ? mergeActivityMappingsForImportProfile(mapping.activityMappings, importProfile)
-      : mapping.activityMappings || {};
     const uniqueValues = new Set<string>();
     keptRows.forEach((row) => {
       const value = firstValue(row, activityTypeIndexes);

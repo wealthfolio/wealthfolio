@@ -16,6 +16,7 @@ import {
 } from "../context";
 import { getActivityImportProfileForAccountType } from "./activity-import-profile";
 import { createDefaultActivityMapping } from "./default-activity-template";
+import { ACTIVITY_SKIP } from "./draft-utils";
 import { getMappingBlockers, hasMappingBlockers, type MappingBlockers } from "./mapping-blockers";
 
 // The page module pulls in the adapters; nothing here calls them
@@ -83,7 +84,11 @@ function Harness({ testCase }: { testCase: Case }) {
       setMapping({
         ...createDefaultActivityMapping("account-1"),
         fieldMappings: { ...fieldMappings, ...testCase.fieldMappings },
-        activityMappings: { [ActivityType.BUY]: ["buy"], [ActivityType.DEPOSIT]: ["deposit"] },
+        activityMappings: {
+          [ActivityType.BUY]: ["buy"],
+          [ActivityType.DEPOSIT]: ["deposit"],
+          [ACTIVITY_SKIP]: ["note"],
+        },
         symbolMappings: testCase.symbolMappings ?? {},
         accountMappings: testCase.accountMappings ?? {},
       }),
@@ -192,6 +197,12 @@ const cases: Case[] = [
   {
     name: "a symbol on a cash row",
     rows: [row({ type: "deposit", symbol: "NOT A SYMBOL" })],
+    expected: {},
+  },
+  {
+    name: "an invalid fallback account on an activity mapped to Skip",
+    rows: [row(), row({ type: "note", fallbackAccount: "unknown" })],
+    fieldMappings: { [ImportFormat.ACCOUNT]: ["account", "fallbackAccount"] },
     expected: {},
   },
   {
