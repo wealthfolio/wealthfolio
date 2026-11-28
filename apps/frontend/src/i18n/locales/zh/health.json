@@ -91,8 +91,8 @@
       "message": "部分持仓快照日期没有生成的估值记录。请在修复缺失的价格、手动估值或汇率后重建账户历史记录。"
     },
     "data_incomplete_valuation_value": {
-      "title_one": "估值覆盖不完整",
-      "title_other": "{{count}} 行估值记录的市场价值不完整",
+      "title_one": "价格或估值需要检查",
+      "title_other": "{{count}} 个价格或估值需要检查",
       "message": "部分持仓在持有期间的某些日期没有市场价格。在获得价格之前，该持仓按成本计价；期权合约或没有成本的持仓不计入估值，受影响的收益会被标记为不可用或已降级。请检查缺失的价格或手动估值。"
     },
     "data_incomplete_valuation_basis": {

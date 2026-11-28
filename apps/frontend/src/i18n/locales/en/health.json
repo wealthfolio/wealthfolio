@@ -91,8 +91,8 @@
       "message": "Some holdings snapshot dates do not have generated valuation rows. Rebuild account history after fixing missing prices, manual valuations, or exchange rates."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "Valuation coverage is incomplete",
-      "title_other": "{{count}} valuation rows have incomplete market value",
+      "title_one": "A price or value needs review",
+      "title_other": "{{count}} prices or values need review",
       "message": "Some holdings had no market price on days they were held. Until a price is available, a holding is valued at its cost; an option contract, or a holding without a cost, is left out and affected returns are marked unavailable or degraded. Review missing prices or manual valuations."
     },
     "data_incomplete_valuation_basis": {

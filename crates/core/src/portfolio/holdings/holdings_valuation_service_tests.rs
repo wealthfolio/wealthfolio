@@ -1,7 +1,7 @@
 // Test cases for HoldingsValuationService will go here.
 #[cfg(test)]
 mod tests {
-    use crate::assets::{Asset, ProviderProfile};
+    use crate::assets::{Asset, InstrumentType, ProviderProfile};
     use crate::errors::{Error, Result};
     use crate::fx::{ExchangeRate, FxServiceTrait, NewExchangeRate};
     use crate::portfolio::holdings::holdings_model::{
@@ -1871,25 +1871,28 @@ mod tests {
             "h1 Day Change (Missing Test)",
         );
 
-        // Check the holding with missing data has zero/None values
+        // The holding without a quote is worth its cost, with no price, no
+        // gain and no day change (architecture §4.5)
         let h_missing = holdings.iter().find(|h| h.id == "h_missing").unwrap();
-        assert_eq!(
-            h_missing.market_value,
-            MonetaryValue::unavailable(),
-            "Missing quotes must leave market value unavailable"
+        assert_monetary_value_approx(
+            Some(&h_missing.market_value),
+            dec!(5000.0),
+            dec!(6500.0),
+            TOLERANCE,
+            "Missing holding market value at cost",
         );
         assert!(
             h_missing.price.is_none(),
             "Missing holding price should be None"
         );
-        assert!(
-            h_missing.unrealized_gain.is_none(),
-            "Missing holding unrealized gain should be None"
+        assert_monetary_value_approx(
+            h_missing.unrealized_gain.as_ref(),
+            dec!(0),
+            dec!(0),
+            TOLERANCE,
+            "Missing holding unrealized gain",
         );
-        assert!(
-            h_missing.unrealized_gain_pct.is_none(),
-            "Missing holding unrealized gain pct should be None"
-        );
+        assert_eq!(h_missing.unrealized_gain_pct, Some(Decimal::ZERO));
         assert!(
             h_missing.day_change.is_none(),
             "Missing holding day change should be None"
@@ -1917,6 +1920,64 @@ mod tests {
             TOLERANCE,
             "Missing holding FX rate",
         );
+    }
+
+    #[tokio::test]
+    async fn missing_quote_leaves_costless_holdings_and_options_unpriced() {
+        let (_fx_service, _market_data_service, valuation_service) = setup_test_env();
+
+        let mut option = create_holding(
+            "h_option",
+            HoldingType::Security,
+            "AAPL991231C00200000",
+            dec!(1),
+            "USD",
+            "CAD",
+            Some(dec!(300.0)),
+            None,
+        );
+        if let Some(instrument) = option.instrument.as_mut() {
+            instrument.instrument_type = Some(InstrumentType::Option);
+        }
+        let mut holdings = vec![
+            create_holding(
+                "h_no_cost",
+                HoldingType::Security,
+                "NOCOST",
+                dec!(10),
+                "USD",
+                "CAD",
+                None,
+                None,
+            ),
+            create_holding(
+                "h_zero_cost",
+                HoldingType::Security,
+                "ZEROCOST",
+                dec!(10),
+                "USD",
+                "CAD",
+                Some(Decimal::ZERO),
+                None,
+            ),
+            option,
+        ];
+
+        valuation_service
+            .calculate_holdings_live_valuation(&mut holdings)
+            .await
+            .unwrap();
+
+        for holding in &holdings {
+            assert_eq!(
+                holding.market_value,
+                MonetaryValue::unavailable(),
+                "{}: no quote and no cost to stand in",
+                holding.id
+            );
+            assert!(holding.unrealized_gain.is_none(), "{}", holding.id);
+            assert!(holding.unrealized_gain_pct.is_none(), "{}", holding.id);
+        }
     }
 
     #[tokio::test]

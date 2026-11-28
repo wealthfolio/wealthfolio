@@ -766,21 +766,35 @@ impl<'a> Valuer<'a> {
                     .assets
                     .get(asset)
                     .is_some_and(|a| a.instrument == InstrumentClass::Option);
-                let at_cost = (!option)
-                    .then(|| {
-                        position_book_cost(
-                            &self.fx,
-                            false,
-                            position.currency.as_str(),
-                            position.total_cost_basis,
-                            position.cost_basis_account,
-                            &account_currency,
-                            day,
-                        )
-                        .ok()
-                    })
-                    .flatten()
-                    .filter(|cost| !cost.is_zero());
+                // A cost outside the kernel range makes the day unavailable,
+                // as a quoted value outside it does.
+                let at_cost = if option {
+                    None
+                } else {
+                    match position_book_cost(
+                        &self.fx,
+                        false,
+                        position.currency.as_str(),
+                        position.total_cost_basis,
+                        position.cost_basis_account,
+                        &account_currency,
+                        day,
+                    ) {
+                        Ok(cost) => Some(cost),
+                        Err((DiagnosticCode::ValueOutOfRange, reason)) => {
+                            unpriced += 1;
+                            unavailable = true;
+                            self.report(
+                                DiagnosticCode::ValueOutOfRange,
+                                format!("{}:value:{asset}", self.account),
+                                format!("{reason}; {asset} unpriced"),
+                            );
+                            continue;
+                        }
+                        Err(_) => None,
+                    }
+                }
+                .filter(|cost| !cost.is_zero());
                 let Some(at_cost) = at_cost else {
                     unpriced += 1;
                     self.report(
