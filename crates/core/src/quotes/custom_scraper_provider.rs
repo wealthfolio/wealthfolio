@@ -843,7 +843,6 @@ const COMMON_DATE_FORMATS: &[&str] = &[
     "%a, %b %d, %Y",
     "%d %b %Y",
     "%d %B %Y",
-    "%Y%m%d",
 ];
 
 const COMMON_DATETIME_FORMATS: &[&str] = &[
@@ -861,6 +860,12 @@ pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
     }
     if let Some(fmt) = explicit_format {
         return NaiveDate::parse_from_str(s, fmt).ok();
+    }
+    // Try compact calendar dates before interpreting eight digits as Unix seconds.
+    if s.len() == 8 && s.bytes().all(|byte| byte.is_ascii_digit()) {
+        if let Ok(date) = NaiveDate::parse_from_str(s, "%Y%m%d") {
+            return Some(date);
+        }
     }
     if let Ok(n) = s.parse::<i64>() {
         return parse_numeric_date(n);
@@ -1353,11 +1358,17 @@ mod tests {
         }
     }
 
-    async fn fetch_html_fixture(date_selector: Option<&str>, date_format: &str) -> MarketQuote {
+    async fn fetch_html_fixture(
+        date: &str,
+        date_selector: Option<&str>,
+        date_format: Option<&str>,
+    ) -> MarketQuote {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let body = r#"<div>as of <span class="nav-date">Nov 27, 2026</span></div>
-                      <span class="nav-price">$129.32</span>"#;
+        let body = format!(
+            r#"<div>as of <span class="nav-date">{date}</span></div>
+               <span class="nav-price">$129.32</span>"#
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -1387,7 +1398,7 @@ mod tests {
         source.format = "html".into();
         source.price_path = "span.nav-price".into();
         source.date_path = date_selector.map(str::to_owned);
-        source.date_format = Some(date_format.into());
+        source.date_format = date_format.map(str::to_owned);
         source.date_timezone = Some("America/Toronto".into());
 
         let quote = provider
@@ -1400,7 +1411,8 @@ mod tests {
 
     #[tokio::test]
     async fn html_source_uses_configured_quote_date() {
-        let quote = fetch_html_fixture(Some("span.nav-date"), "%b %d, %Y").await;
+        let quote =
+            fetch_html_fixture("Nov 27, 2026", Some("span.nav-date"), Some("%b %d, %Y")).await;
 
         assert_eq!(
             quote.timestamp,
@@ -1412,6 +1424,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn html_source_recognizes_compact_quote_date_without_explicit_format() {
+        let quote = fetch_html_fixture("20261127", Some("span.nav-date"), None).await;
+
+        assert_eq!(
+            quote.timestamp,
+            Utc.with_ymd_and_hms(2026, 11, 27, 17, 0, 0).unwrap()
+        );
+    }
+
+    #[tokio::test]
     async fn html_source_falls_back_to_fetch_time_without_a_parseable_date() {
         for (selector, format) in [
             (None, "%b %d, %Y"),
@@ -1420,7 +1442,7 @@ mod tests {
             (Some("span.nav-date"), "%Y-%m-%d"),
         ] {
             let before = Utc::now();
-            let quote = fetch_html_fixture(selector, format).await;
+            let quote = fetch_html_fixture("Nov 27, 2026", selector, Some(format)).await;
             assert!((before..=Utc::now()).contains(&quote.timestamp));
             assert_eq!(quote.close, Decimal::new(12932, 2));
         }
@@ -1880,6 +1902,11 @@ mod tests {
     fn parse_date_unix_seconds() {
         // 2024-04-01 00:00:00 UTC
         assert_eq!(parse_date("1711929600", None), Some(ymd(2024, 4, 1)));
+    }
+
+    #[test]
+    fn parse_date_eight_digit_unix_seconds_when_not_a_valid_calendar_date() {
+        assert_eq!(parse_date("20261301", None), Some(ymd(1970, 8, 23)));
     }
 
     #[test]
