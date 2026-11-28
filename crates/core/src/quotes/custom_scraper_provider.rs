@@ -9,8 +9,9 @@ use log::debug;
 use rust_decimal::Decimal;
 
 use crate::custom_provider::model::{
-    expand_template, extract_html_value, prepare_custom_provider_request, validate_url,
-    PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT, MAX_RESPONSE_BYTES,
+    expand_template, extract_html_text, extract_html_value, prepare_custom_provider_request,
+    validate_url, PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT,
+    MAX_RESPONSE_BYTES,
 };
 use crate::custom_provider::service::{
     detect_html_locale, parse_csv_records, parse_number_string, resolve_csv_column,
@@ -420,8 +421,15 @@ impl CustomScraperProvider {
                     .as_ref()
                     .and_then(|p| extract_html_value(&body, p, locale_ref));
 
+                let timestamp = source
+                    .date_path
+                    .as_deref()
+                    .and_then(|selector| extract_html_text(&body, selector))
+                    .and_then(|date| parse_date(&date, source.date_format.as_deref()))
+                    .and_then(|date| parse_date_to_utc(date, source.date_timezone.as_deref()))
+                    .unwrap_or_else(Utc::now);
                 let src = format!("{}:{}", DATA_SOURCE_CUSTOM_SCRAPER, source.provider_id);
-                let mut quote = MarketQuote::new(Utc::now(), to_decimal(close), currency, src);
+                let mut quote = MarketQuote::new(timestamp, to_decimal(close), currency, src);
                 quote.high = high.map(to_decimal);
                 quote.low = low.map(to_decimal);
                 quote.volume = volume.map(to_decimal);
@@ -1342,6 +1350,74 @@ mod tests {
 
         fn delete_secret(&self, _service: &str) -> crate::errors::Result<()> {
             Ok(())
+        }
+    }
+
+    async fn fetch_html_fixture(date_selector: Option<&str>, date_format: &str) -> MarketQuote {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let body = r#"<div>as of <span class="nav-date">Nov 27, 2026</span></div>
+                      <span class="nav-price">$129.32</span>"#;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 512];
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0, "expected complete request headers");
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let repo = Arc::new(MockCustomProviderRepository { providers: vec![] });
+        let provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        let mut source = source_with_url("test", "latest", &format!("http://{address}/quote"));
+        source.format = "html".into();
+        source.price_path = "span.nav-price".into();
+        source.date_path = date_selector.map(str::to_owned);
+        source.date_format = Some(date_format.into());
+        source.date_timezone = Some("America/Toronto".into());
+
+        let quote = provider
+            .fetch_from_source(&source, "FUND", Some("USD"), None)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        quote
+    }
+
+    #[tokio::test]
+    async fn html_source_uses_configured_quote_date() {
+        let quote = fetch_html_fixture(Some("span.nav-date"), "%b %d, %Y").await;
+
+        assert_eq!(
+            quote.timestamp,
+            Utc.with_ymd_and_hms(2026, 11, 27, 17, 0, 0).unwrap()
+        );
+        assert_eq!(quote.close, Decimal::new(12932, 2));
+        assert_eq!(quote.currency, "USD");
+        assert_eq!(quote.source, "CUSTOM_SCRAPER:test");
+    }
+
+    #[tokio::test]
+    async fn html_source_falls_back_to_fetch_time_without_a_parseable_date() {
+        for (selector, format) in [
+            (None, "%b %d, %Y"),
+            (Some(".missing"), "%b %d, %Y"),
+            (Some("["), "%b %d, %Y"),
+            (Some("span.nav-date"), "%Y-%m-%d"),
+        ] {
+            let before = Utc::now();
+            let quote = fetch_html_fixture(selector, format).await;
+            assert!((before..=Utc::now()).contains(&quote.timestamp));
+            assert_eq!(quote.close, Decimal::new(12932, 2));
         }
     }
 
