@@ -109,9 +109,9 @@
       "message": "Certaines dates de capture de positions n'ont pas de lignes de valorisation générées. Reconstruisez l'historique du compte après avoir corrigé les cours manquants, les valorisations manuelles ou les taux de change."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La couverture de valorisation est incomplète",
-      "title_other": "{{count}} lignes de valorisation ont une valeur de marché incomplète",
-      "title_many": "{{count}} lignes de valorisation ont une valeur de marché incomplète",
+      "title_one": "Un prix ou une valeur à vérifier",
+      "title_other": "{{count}} prix ou valeurs à vérifier",
+      "title_many": "{{count}} prix ou valeurs à vérifier",
       "message": "Certaines positions n'avaient pas de cours de marché certains jours où elles étaient détenues. Tant qu'aucun cours n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option ou une position sans coût de revient est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
     },
     "data_incomplete_valuation_basis": {

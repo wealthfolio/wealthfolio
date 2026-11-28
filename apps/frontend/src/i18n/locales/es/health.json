@@ -109,9 +109,9 @@
       "message": "Algunas fechas de instantánea de posiciones no tienen filas de valoración generadas. Reconstruye el historial de la cuenta tras corregir precios faltantes, valoraciones manuales o tipos de cambio."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La cobertura de valoración está incompleta",
-      "title_other": "{{count}} filas de valoración tienen un valor de mercado incompleto",
-      "title_many": "{{count}} filas de valoración tienen un valor de mercado incompleto",
+      "title_one": "Un precio o valor requiere revisión",
+      "title_other": "{{count}} precios o valores requieren revisión",
+      "title_many": "{{count}} precios o valores requieren revisión",
       "message": "Algunas posiciones no tenían precio de mercado en días en que se mantuvieron. Hasta que haya un precio disponible, la posición se valora a su coste; un contrato de opción o una posición sin coste se excluye, y las rentabilidades afectadas se marcan como no disponibles o degradadas. Revisa los precios faltantes o las valoraciones manuales."
     },
     "data_incomplete_valuation_basis": {

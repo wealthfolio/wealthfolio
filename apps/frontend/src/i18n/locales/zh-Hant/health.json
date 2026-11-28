@@ -91,8 +91,8 @@
       "message": "部分持有部位快照日期沒有系統產生的估值紀錄。請在修正缺少的價格、手動估值或匯率後重建帳戶歷史紀錄。"
     },
     "data_incomplete_valuation_value": {
-      "title_one": "估值市值資料不完整",
-      "title_other": "{{count}} 筆估值紀錄的市值不完整",
+      "title_one": "價格或估值需要檢查",
+      "title_other": "{{count}} 筆價格或估值需要檢查",
       "message": "部分部位在持有期間的某些日期沒有市場價格。在取得價格之前，該部位會以成本計價；選擇權合約或沒有成本的部位不計入估值，受影響的報酬率會標示為不可用或可信度降低。請檢查缺少的價格或手動估值。"
     },
     "data_incomplete_valuation_basis": {
