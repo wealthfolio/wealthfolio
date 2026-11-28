@@ -1360,7 +1360,12 @@ mod tests {
         });
 
         let repo = Arc::new(MockCustomProviderRepository { providers: vec![] });
-        let provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        let mut provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        provider.client = wealthfolio_http::client_builder()
+            .timeout(Duration::from_secs(15))
+            .no_proxy()
+            .build()
+            .expect("local fixture client");
         let mut source = source_with_url("test", "latest", &format!("http://{address}/quote"));
         source.format = "html".into();
         source.price_path = "span.nav-price".into();
