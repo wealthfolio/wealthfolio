@@ -109,9 +109,9 @@
       "message": "Algumas datas de instantâneo de posições não possuem linhas de valoração geradas. Reconstrua o histórico da conta após corrigir preços ausentes, valorações manuais ou taxas de câmbio."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "A cobertura de valoração está incompleta",
-      "title_other": "{{count}} linhas de valoração têm valor de mercado incompleto",
-      "title_many": "{{count}} linhas de valoração têm valor de mercado incompleto",
+      "title_one": "Um preço ou valor precisa de revisão",
+      "title_other": "{{count}} preços ou valores precisam de revisão",
+      "title_many": "{{count}} preços ou valores precisam de revisão",
       "message": "Algumas posições não tinham preço de mercado em dias em que foram mantidas. Até que haja um preço disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção ou uma posição sem custo de aquisição é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
     },
     "data_incomplete_valuation_basis": {

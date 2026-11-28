@@ -898,16 +898,28 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                             .get(*asset)
                             .is_some_and(|a| a.instrument == InstrumentClass::Option);
                         assert!(
-                            !cost.is_zero() && !option,
-                            "{}: {account} {}: a COMPLETE day holds {asset} without a quote or a cost to stand in",
+                            !option,
+                            "{}: {account} {}: a COMPLETE day holds the option {asset} without a quote",
                             scenario.id,
                             day.date
                         );
-                        investment += book_cost.unwrap_or_else(|| {
+                        // The engine's rule: the stored book cost first, else
+                        // the cost at the day's rate (none without a cost).
+                        let at_cost = book_cost.unwrap_or_else(|| {
+                            if cost.is_zero() {
+                                return Decimal::ZERO;
+                            }
                             *cost
                                 * fx.rate(cost_currency.as_str(), account_currency, day.date)
                                     .expect("a COMPLETE day converts every cost it values")
                         });
+                        assert!(
+                            !at_cost.is_zero(),
+                            "{}: {account} {}: a COMPLETE day holds {asset} without a quote or a cost to stand in",
+                            scenario.id,
+                            day.date
+                        );
+                        investment += at_cost;
                         continue;
                     };
                     let (quote_major, unit) = policy.normalize_currency(quote.currency.as_str());
