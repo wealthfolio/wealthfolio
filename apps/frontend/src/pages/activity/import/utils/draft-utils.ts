@@ -747,6 +747,17 @@ export function createDraftActivities(
   const getColumnValue = (row: string[], field: ImportFormat): string | undefined => {
     return getMappedColumnValue(row, headerIndex, fieldMappings[field]);
   };
+  // The statement's text as the file gives it: the first nonblank cell of its
+  // columns, untrimmed. A mapped column with a blank cell gives "", which the
+  // import tells apart from no column: its key once hashed no text.
+  const descriptionHeaders = [fieldMappings[ImportFormat.DESCRIPTION] ?? []].flat();
+  const getDescription = (row: string[]): string | undefined => {
+    if (descriptionHeaders.length === 0) return undefined;
+    const cell = descriptionHeaders
+      .map((header) => row[headerIndex[header]])
+      .find((v) => v?.trim());
+    return cell ?? "";
+  };
   const numericColumns = analyzeMappedNumericColumns(
     headers,
     parsedRows.filter(
@@ -793,7 +804,7 @@ export function createDraftActivities(
     const rawCurrency = getColumnValue(row, ImportFormat.CURRENCY);
     const rawFee = getColumnValue(row, ImportFormat.FEE);
     const rawTax = getColumnValue(row, ImportFormat.TAX);
-    const rawDescription = getColumnValue(row, ImportFormat.DESCRIPTION);
+    const description = getDescription(row);
     const rawNotes = getColumnValue(row, ImportFormat.NOTES);
     const rawAccount = getColumnValue(row, ImportFormat.ACCOUNT);
     const rawFxRate = getColumnValue(row, ImportFormat.FX_RATE);
@@ -893,8 +904,6 @@ export function createDraftActivities(
     let tax = parseNumericValue(rawTax, decimalFor(ImportFormat.TAX), thousandsSeparator);
     // The statement's text and the user's notes are kept apart; neither seeds
     // the other.
-    // Stored as the source gave it; a blank cell means none.
-    const description = rawDescription?.trim() ? rawDescription : undefined;
     const comment = rawNotes?.trim();
     const fxRate = parseNumericValue(
       rawFxRate,

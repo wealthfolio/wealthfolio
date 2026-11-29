@@ -25407,4 +25407,26 @@ pub(crate) mod tests {
         );
         assert_eq!(stored[0].notes.as_deref(), Some("Weekly shop"));
     }
+
+    /// A file with Description before Notes: the old mapper hashed the
+    /// description column, blank on this row, while the row now keys on its
+    /// note. It matches through a key with no text.
+    #[tokio::test]
+    async fn a_blank_description_before_a_note_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some(""))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(1, Some(""), Some("Weekly shop"))],
+        )
+        .await;
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+    }
 }

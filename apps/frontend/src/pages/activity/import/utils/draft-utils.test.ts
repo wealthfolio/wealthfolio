@@ -1391,9 +1391,35 @@ describe("createDraftActivities statement text and notes", () => {
     });
   });
 
-  it("leaves the description out when its cell is blank", () => {
+  it("sends a blank description cell as empty, and no description column as none", () => {
     const draft = draftFor(["2024-03-15", "WITHDRAWAL", "12.40", "USD", "  ", "Weekly shop"]);
+    expect(draftToActivityImport(draft).description).toBe("");
 
-    expect(draftToActivityImport(draft).description).toBeUndefined();
+    const [noColumn] = createDraftActivities(
+      [["2024-03-15", "WITHDRAWAL", "12.40", "USD"]],
+      headers,
+      baseMapping,
+      parseConfig,
+      "a-1",
+    );
+    expect(draftToActivityImport(noColumn).description).toBeUndefined();
+  });
+
+  it("keeps the statement text as given, also from a fallback column", () => {
+    const fallbackHeaders = [...headers, "Memo", "Details"];
+    const [draft] = createDraftActivities(
+      [["2024-03-15", "WITHDRAWAL", "12.40", "USD", "", "  CARD TESCO  3021 "]],
+      fallbackHeaders,
+      {
+        ...baseMapping,
+        fieldMappings: {
+          ...baseMapping.fieldMappings,
+          [ImportFormat.DESCRIPTION]: ["Memo", "Details"],
+        },
+      },
+      parseConfig,
+      "a-1",
+    );
+    expect(draft.description).toBe("  CARD TESCO  3021 ");
   });
 });

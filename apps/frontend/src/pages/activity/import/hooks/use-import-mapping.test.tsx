@@ -95,10 +95,15 @@ describe("CSV column auto-mapping", () => {
     });
 
     it("keeps fields a saved template set to Ignore", () => {
-      const saved = { date: "Transaction Date", amount: "", comment: "" };
+      const saved = { date: "Transaction Date", amount: "", description: "" };
       const once = computeFieldMappings([...bankHeaders, ...canonicalHeaders], saved, profile);
 
       expect(once).toMatchObject(saved);
+      // A template saved before the description had its own field.
+      const legacy = { date: "Transaction Date", amount: "", comment: "" };
+      expect(
+        computeFieldMappings([...bankHeaders, ...canonicalHeaders], legacy, profile),
+      ).toMatchObject(saved);
       expect(
         computeFieldMappings([...bankHeaders, ...canonicalHeaders], once, profile),
       ).toMatchObject(saved);
@@ -371,6 +376,26 @@ describe("CSV statement text and notes mapping", () => {
         CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
       ),
     ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+  });
+
+  it("keeps unclaimed amount columns when a saved mapping claims one", () => {
+    const mappings = computeFieldMappings(
+      ["Date", "Debit Amount", "Credit Amount", "Fee"],
+      { fee: "Debit Amount" },
+      CASH_TRANSACTION_IMPORT_PROFILE,
+    );
+    expect(mappings[ImportFormat.FEE]).toBe("Debit Amount");
+    expect(mappings[ImportFormat.AMOUNT]).toBe("Credit Amount");
+  });
+
+  it("maps another notes header when a saved mapping claims Comment", () => {
+    const mappings = computeFieldMappings(
+      ["Date", "Amount", "Comment", "Notes"],
+      { comment: "Comment" },
+      DEFAULT_ACTIVITY_IMPORT_PROFILE,
+    );
+    expect(mappings[ImportFormat.DESCRIPTION]).toBe("Comment");
+    expect(mappings[ImportFormat.NOTES]).toBe("Notes");
   });
 
   it("does not also map a header a saved mapping claims", () => {
