@@ -112,7 +112,7 @@
       "title_one": "Un prix ou une valeur à vérifier",
       "title_other": "{{count}} prix ou valeurs à vérifier",
       "title_many": "{{count}} prix ou valeurs à vérifier",
-      "message": "Certaines positions n'avaient pas de cours de marché certains jours où elles étaient détenues. Tant qu'aucun cours n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option ou une position sans coût de revient est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
+      "message": "Certaines positions n'avaient pas de cours de marché certains jours où elles étaient détenues. Tant qu'aucun cours n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option, une position sans coût de revient ou une position dont le coût n'a pas de taux de change est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La couverture du coût de revient est incomplète",

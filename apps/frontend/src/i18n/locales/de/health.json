@@ -93,7 +93,7 @@
     "data_incomplete_valuation_value": {
       "title_one": "Ein Preis oder Wert muss geprüft werden",
       "title_other": "{{count}} Preise oder Werte müssen geprüft werden",
-      "message": "Für einige Positionen gab es an Tagen, an denen sie gehalten wurden, keinen Marktkurs. Bis ein Kurs verfügbar ist, wird eine Position zu ihren Anschaffungskosten bewertet; ein Optionskontrakt oder eine Position ohne Anschaffungskosten wird ausgelassen, und betroffene Renditen werden als nicht verfügbar oder eingeschränkt markiert. Überprüfen Sie fehlende Kurse oder manuelle Bewertungen."
+      "message": "Für einige Positionen gab es an Tagen, an denen sie gehalten wurden, keinen Marktkurs. Bis ein Kurs verfügbar ist, wird eine Position zu ihren Anschaffungskosten bewertet; ein Optionskontrakt, eine Position ohne Anschaffungskosten oder eine, deren Anschaffungskosten kein Wechselkurs umrechnet, wird ausgelassen, und betroffene Renditen werden als nicht verfügbar oder eingeschränkt markiert. Überprüfen Sie fehlende Kurse oder manuelle Bewertungen."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Kostenbasisabdeckung ist unvollständig",
