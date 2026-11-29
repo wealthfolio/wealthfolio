@@ -203,7 +203,11 @@ export interface Activity {
 
   // Metadata
   notes?: string;
-  /** The source's statement text. Set when the activity is created; not editable. */
+  /**
+   * The statement's text, such as a bank's transaction description. Set by
+   * whoever creates the activity (an import, an add-on's `activities.create`)
+   * and never changed afterwards; `notes` is the user's own text.
+   */
   description?: string | null;
   metadata?: Record<string, unknown>;
 
@@ -318,6 +322,13 @@ export interface ActivityCreate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /**
+   * The statement's text for the activity, such as a bank's transaction
+   * description. Any creator may set it when the activity is created; nothing
+   * can change it afterwards: updates leave it out, so `comment` is the field
+   * the user and add-ons edit.
+   */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>;
 }
