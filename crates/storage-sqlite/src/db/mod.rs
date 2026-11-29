@@ -1369,11 +1369,14 @@ mod migration_tests {
                 op TEXT, payload TEXT, status TEXT);
              INSERT INTO sync_outbox VALUES
                 ('e-pending', 'activity', 'csv', 'create',
-                 '{\"id\":\"csv\",\"notes\":\"CARD TESCO STORES 3021\"}', 'pending'),
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'pending'),
                 ('e-sent', 'activity', 'csv', 'create',
-                 '{\"id\":\"csv\",\"notes\":\"CARD TESCO STORES 3021\"}', 'sent'),
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'sent'),
                 ('e-manual', 'activity', 'manual', 'create',
-                 '{\"id\":\"manual\",\"notes\":\"My own note\"}', 'pending'),
+                 '{\"id\":\"manual\",\"source_system\":\"MANUAL\",\"notes\":\"My own note\"}',
+                 'pending'),
                 ('e-delete', 'activity', 'csv', 'delete', '{\"id\":\"csv\"}', 'pending');
              CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
              INSERT INTO activities VALUES

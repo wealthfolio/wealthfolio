@@ -2842,7 +2842,15 @@ fn apply_remote_event_lww_tx(
                         .iter()
                         .map(|(k, _)| {
                             let quoted = quote_identifier(k);
-                            format!("{quoted}=excluded.{quoted}")
+                            // An activity's description is written once: a
+                            // stored one is kept, whatever a replayed event
+                            // carries (two devices may each have copied it
+                            // from a note one of them had edited).
+                            if table_name == "activities" && k == "description" {
+                                format!("{quoted}=COALESCE({quoted}, excluded.{quoted})")
+                            } else {
+                                format!("{quoted}=excluded.{quoted}")
+                            }
                         })
                         .collect::<Vec<_>>()
                         .join(", ");
@@ -8268,6 +8276,102 @@ mod tests {
             .order(activities::id)
             .load(conn)
             .expect("load overrides")
+    }
+
+    /// Replay never replaces a stored description, and fills one only where
+    /// the row has none.
+    #[tokio::test]
+    async fn replay_keeps_a_stored_activity_description() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-replay-description").expect("insert account");
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let payload = |id: &str, notes: &str, description: Option<&str>| {
+            let mut payload = serde_json::json!({
+                "id": id,
+                "account_id": "acc-replay-description",
+                "activity_type": "WITHDRAWAL",
+                "status": "POSTED",
+                "activity_date": "2026-01-15T00:00:00Z",
+                "amount": "10",
+                "currency": "USD",
+                "notes": notes,
+                "source_system": "CSV",
+                "is_user_modified": 0,
+                "needs_review": 0,
+                "created_at": "2026-01-15T00:00:00Z",
+                "updated_at": "2026-01-15T00:00:00Z"
+            });
+            if let Some(description) = description {
+                payload["description"] = serde_json::json!(description);
+            }
+            payload
+        };
+        let stored = |conn: &mut SqliteConnection, id: &str| {
+            activities::table
+                .find(id)
+                .select((activities::notes, activities::description))
+                .first::<(Option<String>, Option<String>)>(conn)
+                .expect("activity")
+        };
+        let apply = |id: &str, op, seq: i64, body: serde_json::Value| {
+            let repo = &repo;
+            let id = id.to_string();
+            async move {
+                repo.apply_remote_event_lww(
+                    SyncEntity::Activity,
+                    id.clone(),
+                    op,
+                    format!("evt-{id}-{seq}"),
+                    format!("2026-02-0{seq}T00:00:00Z"),
+                    seq,
+                    body,
+                )
+                .await
+                .expect("apply")
+            }
+        };
+
+        apply(
+            "kept",
+            SyncOperation::Create,
+            1,
+            payload("kept", "CARD TESCO 3021", Some("CARD TESCO 3021")),
+        )
+        .await;
+        // Another device copied a note it had edited before upgrading.
+        apply(
+            "kept",
+            SyncOperation::Update,
+            2,
+            payload("kept", "Weekly shop", Some("Weekly shop")),
+        )
+        .await;
+        assert_eq!(
+            stored(&mut conn, "kept"),
+            (
+                Some("Weekly shop".to_string()),
+                Some("CARD TESCO 3021".to_string())
+            )
+        );
+
+        // A row that arrived without one takes the first it is given.
+        apply(
+            "filled",
+            SyncOperation::Create,
+            3,
+            payload("filled", "DD GAS", None),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "filled").1, None);
+        apply(
+            "filled",
+            SyncOperation::Update,
+            4,
+            payload("filled", "DD GAS", Some("DD GAS")),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "filled").1.as_deref(), Some("DD GAS"));
     }
 
     #[tokio::test]
