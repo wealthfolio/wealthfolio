@@ -1,4 +1,5 @@
 import type { SpendingDateRange } from "../../lib/date-range-params";
+import { activityTexts } from "@/lib/activity-utils";
 import type { TFunction } from "i18next";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -256,6 +257,17 @@ export function HeatmapCellSheet({
                                 </span>
                               )}
                             </div>
+                            {(() => {
+                              const texts = activityTexts(it.description, it.notes);
+                              return texts.description && texts.note ? (
+                                <div
+                                  dir="auto"
+                                  className="text-muted-foreground text-2xs mt-0.5 truncate"
+                                >
+                                  {texts.note}
+                                </div>
+                              ) : null;
+                            })()}
                             <div className="text-muted-foreground/80 text-2xs mt-0.5 flex items-center gap-1 leading-tight">
                               <span className="tabular-nums">
                                 {formatZonedTime(it.activityDate, zonedFormatting)}
