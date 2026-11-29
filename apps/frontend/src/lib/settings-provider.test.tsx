@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   platform: vi.fn(),
   setTheme: vi.fn(),
   windowTheme: vi.fn(),
+  // The window's theme-change listener, so a test can report a desktop change.
+  themeChanged: null as null | ((event: { payload: string }) => void),
 }));
 vi.mock("@/adapters", () => ({
   isTauri: true,
@@ -18,7 +20,10 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     setTheme: (theme: string | null) => mocks.setTheme(theme),
     theme: () => mocks.windowTheme(),
-    onThemeChanged: async () => () => {},
+    onThemeChanged: async (handler: (event: { payload: string }) => void) => {
+      mocks.themeChanged = handler;
+      return () => {};
+    },
   }),
 }));
 vi.mock("@/features/profiles/profile-context", () => ({ useProfile: () => null }));
@@ -83,6 +88,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   );
   mocks.windowTheme.mockResolvedValue("light");
+  mocks.themeChanged = null;
 });
 
 it("keeps the system media query theme on mobile instead of the native window theme", async () => {
@@ -141,7 +147,8 @@ it("sets an explicit window theme again on every save", async () => {
 it("leaves the window theme alone when a save keeps following the system", async () => {
   mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
   const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
-  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.themeChanged).not.toBeNull());
+  expect(document.documentElement).toHaveClass("light");
 
   loaded = { ...settings, timezone: "Europe/Paris" };
   rerender(<SettingsProvider>content</SettingsProvider>);
@@ -149,6 +156,9 @@ it("leaves the window theme alone when a save keeps following the system", async
 
   expect(mocks.setTheme).toHaveBeenCalledTimes(1);
   expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
+  // The listener still follows the desktop after the save.
+  act(() => mocks.themeChanged?.({ payload: "dark" }));
+  expect(document.documentElement).toHaveClass("dark");
 });
 
 it("sets the window theme again when the theme mode changes", async () => {
