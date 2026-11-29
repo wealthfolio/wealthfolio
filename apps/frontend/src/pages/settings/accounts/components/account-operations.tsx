@@ -24,6 +24,10 @@ import type { Account } from "@/lib/types";
 
 export interface AccountOperationsProps {
   account: Account;
+  /** Opens the upload dialog for the account's logo or its platform's. */
+  onChangeImage?: (owner: "account" | "platform") => void;
+  /** Whether the account belongs to a platform whose logo can be set. */
+  hasPlatform?: boolean;
   onEdit: (account: Account) => void | undefined;
   onDelete: (account: Account) => void | undefined;
   onArchive: (account: Account, archive: boolean) => void | undefined;
@@ -36,6 +40,8 @@ export function AccountOperations({
   onDelete,
   onArchive,
   onHide,
+  onChangeImage,
+  hasPlatform = false,
 }: AccountOperationsProps) {
   const { t } = useTranslation();
   const [showDeleteAlert, setShowDeleteAlert] = useState(false);
@@ -76,6 +82,21 @@ export function AccountOperations({
               ? t("settings:accounts.operations_hide")
               : t("settings:accounts.operations_show")}
           </DropdownMenuItem>
+          {onChangeImage && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => onChangeImage("account")}>
+                <Icons.ImageUp className="me-2 h-4 w-4" />
+                {t("common:image.title_account")}
+              </DropdownMenuItem>
+              {hasPlatform && (
+                <DropdownMenuItem onClick={() => onChangeImage("platform")}>
+                  <Icons.ImageUp className="me-2 h-4 w-4" />
+                  {t("common:image.title_platform")}
+                </DropdownMenuItem>
+              )}
+            </>
+          )}
           <DropdownMenuSeparator />
           {account.isArchived ? (
             <DropdownMenuItem onClick={handleRestore}>

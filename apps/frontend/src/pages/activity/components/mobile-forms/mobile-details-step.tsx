@@ -1483,7 +1483,10 @@ function MobileAccountSheet({
                   onSelect={() => onSelect(account.value)}
                   className="flex items-center gap-2"
                 >
-                  <AccountTypeIconTile accountType={account.accountType} />
+                  <AccountTypeIconTile
+                    accountType={account.accountType}
+                    accountId={account.value}
+                  />
                   <span className="min-w-0 flex-1 truncate">{account.label}</span>
                   <span className="text-muted-foreground shrink-0 text-sm">{account.currency}</span>
                   {account.value === value ? (
