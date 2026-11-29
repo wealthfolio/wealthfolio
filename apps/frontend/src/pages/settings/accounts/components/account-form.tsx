@@ -50,6 +50,9 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 
+import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { useAccountImage } from "@/lib/entity-image-registry";
+import { InstitutionField } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
 const CASH_ALLOCATION_DEFAULT_VALUE = "__default__";
@@ -192,6 +195,8 @@ export function AccountForm({
       trackingMode: needsSetup ? undefined : defaultValues?.trackingMode,
       // A synced account's number is never sent, so the backend keeps the broker's.
       accountNumber: isSynced ? undefined : defaultValues?.accountNumber,
+      // Nor is its institution: the broker sets it.
+      platformId: isSynced ? undefined : defaultValues?.platformId,
     },
   });
 
@@ -338,6 +343,22 @@ export function AccountForm({
     ? t("settings:accounts_form_update_description")
     : t("settings:accounts_form_add_description");
   const AccountTypeIcon = accountTypeIcons[currentAccountType] ?? Icons.Wallet;
+  const accountId = defaultValues?.id;
+  const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
+  const accountImage = useAccountImage(accountId, currentPlatformId);
+  const [accountLogoOpen, setAccountLogoOpen] = useState(false);
+  const renderAccountLogo = (className: string, src?: string) => {
+    const image = src ?? accountImage;
+    return image ? (
+      <span className={cn("flex items-center justify-center overflow-hidden bg-white", className)}>
+        <img src={image} alt="" className="size-full object-contain p-1" />
+      </span>
+    ) : (
+      <span className={cn("bg-muted flex items-center justify-center", className)}>
+        <AccountTypeIcon className="text-muted-foreground h-5 w-5" />
+      </span>
+    );
+  };
 
   return (
     <Form {...form}>
@@ -348,9 +369,24 @@ export function AccountForm({
       >
         <DialogHeader className="pe-10 text-start">
           <div className="flex items-start gap-3">
-            <div className="bg-muted flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
-              <AccountTypeIcon className="text-muted-foreground h-5 w-5" />
-            </div>
+            {accountId ? (
+              // An existing account's logo opens its upload; a new one has no owner yet.
+              <button
+                type="button"
+                className="group focus-visible:ring-ring relative h-11 w-11 shrink-0 rounded-xl focus-visible:ring-2 focus-visible:outline-none"
+                aria-label={t("common:image.title_account")}
+                title={t("common:image.title_account")}
+                data-testid="account-logo-button"
+                onClick={() => setAccountLogoOpen(true)}
+              >
+                {renderAccountLogo("h-11 w-11 rounded-xl")}
+                <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <Icons.ImageUp className="size-4" />
+                </span>
+              </button>
+            ) : (
+              renderAccountLogo("h-11 w-11 shrink-0 rounded-xl")
+            )}
             <div className="min-w-0 space-y-1">
               <DialogTitle>{formTitle}</DialogTitle>
               <DialogDescription>{formDescription}</DialogDescription>
@@ -403,6 +439,23 @@ export function AccountForm({
                     </FormItem>
                   )}
                 />
+                {isSynced ? (
+                  <InstitutionField
+                    value={defaultValues?.platformId}
+                    onChange={() => undefined}
+                    readOnly
+                  />
+                ) : (
+                  <FormField
+                    control={form.control}
+                    name="platformId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <InstitutionField value={field.value} onChange={field.onChange} />
+                      </FormItem>
+                    )}
+                  />
+                )}
                 {isSynced ? (
                   <div className="grid gap-2">
                     <Label htmlFor="account-number-synced">
@@ -841,6 +894,20 @@ export function AccountForm({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {accountId && accountLogoOpen ? (
+        <EntityImageDialog
+          open
+          onOpenChange={setAccountLogoOpen}
+          entityType="account"
+          entityId={accountId}
+          role="logo"
+          description={defaultValues?.name}
+          renderCurrent={(className) => renderAccountLogo(cn("rounded-full", className))}
+          renderCandidate={(src, className) =>
+            renderAccountLogo(cn("rounded-full", className), src)
+          }
+        />
+      ) : null}
     </Form>
   );
 }

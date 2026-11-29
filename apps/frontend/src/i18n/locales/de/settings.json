@@ -535,7 +535,13 @@
     "mode_switch_checklist_accurate": "Daten, Mengen & Preise sind korrekt",
     "mode_switch_checklist_gaps": "Lücken im Verlauf führen zu falschen Salden & Renditen",
     "mode_switch_keep_holdings": "Bestände behalten",
-    "mode_switch_confirm": "Zu Transaktionen wechseln"
+    "mode_switch_confirm": "Zu Transaktionen wechseln",
+    "form_institution_none": "Kein Institut",
+    "form_institution_new": "Neues Institut…",
+    "form_institution_add": "Hinzufügen",
+    "form_institution_synced": "Vom verbundenen Broker festgelegt.",
+    "form_institution_create_failed": "Das Institut konnte nicht angelegt werden.",
+    "form_institution_hint": "Sein Logo erscheint für dieses Konto, wenn das Konto kein eigenes hat."
   },
   "limits": {
     "day_left": "Noch {{days}} T"

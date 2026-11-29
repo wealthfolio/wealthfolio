@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render";
 import { Dialog, DialogContent } from "@wealthfolio/ui/components/ui/dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +6,18 @@ import { AccountForm } from "./account-form";
 import enCommon from "@/i18n/locales/en/common.json";
 
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock("@/adapters", () => ({ openUrlInBrowser: openUrl }));
+const platformAdapters = vi.hoisted(() => ({
+  getPlatforms: vi.fn(),
+  createPlatform: vi.fn(),
+}));
+vi.mock("@/adapters", () => ({
+  openUrlInBrowser: openUrl,
+  getEntityImage: vi.fn().mockResolvedValue(null),
+  ...platformAdapters,
+}));
+
+const BANK = { id: "bank-1", name: "Credit Union", url: "", kind: "INSTITUTION" };
+const BROKER = { id: "QUESTRADE", name: "Questrade", url: "", kind: "BROKERAGE" };
 
 const mutations = vi.hoisted(() => ({
   create: vi.fn(),
@@ -76,12 +88,15 @@ function renderForm(
     trackingMode: "TRANSACTIONS" as const,
     ...overrides,
   };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <Dialog open>
-      <DialogContent>
-        <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
-      </DialogContent>
-    </Dialog>,
+    <QueryClientProvider client={client}>
+      <Dialog open>
+        <DialogContent>
+          <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
+        </DialogContent>
+      </Dialog>
+    </QueryClientProvider>,
   );
 }
 
@@ -245,6 +260,78 @@ describe("AccountForm group", () => {
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ group: null });
+  });
+});
+
+describe("AccountForm institution", () => {
+  const INSTITUTION = "account:institution";
+  const institutionSelect = () => screen.getByLabelText(INSTITUTION, { selector: "select" });
+  const submit = () => fireEvent.click(screen.getByTestId("account-submit-button"));
+
+  beforeEach(() => {
+    mutations.create.mockClear();
+    mutations.update.mockClear();
+    platformAdapters.getPlatforms.mockReset().mockResolvedValue([BANK, BROKER]);
+    platformAdapters.createPlatform.mockReset();
+  });
+
+  it("links a manual account to a chosen institution, Connect ones included", async () => {
+    renderForm();
+    await waitFor(() =>
+      expect(within(institutionSelect()).getByRole("option", { name: "Questrade" })).toBeTruthy(),
+    );
+    fireEvent.change(institutionSelect(), { target: { value: "QUESTRADE" } });
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "QUESTRADE" });
+  });
+
+  it("sends null when the institution is removed", async () => {
+    renderForm({ platformId: "bank-1" });
+    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+    fireEvent.change(institutionSelect(), { target: { value: "__none__" } });
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: null });
+  });
+
+  it("creates a new institution inline and links it", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    platformAdapters.createPlatform.mockResolvedValue(created);
+    renderForm();
+    await waitFor(() => expect(platformAdapters.getPlatforms).toHaveBeenCalled());
+
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), {
+      target: { value: "My Bank" },
+    });
+    // The refetch after creating lists the new institution.
+    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(platformAdapters.createPlatform).toHaveBeenCalledWith("My Bank"));
+    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+
+    submit();
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("shows a synced account's institution read-only and never sends it", async () => {
+    renderForm({ platformId: "QUESTRADE" }, { isSynced: true });
+    await waitFor(() => expect(screen.getByDisplayValue("Questrade")).toHaveAttribute("readonly"));
+    expect(screen.queryByLabelText(INSTITUTION, { selector: "select" })).toBeNull();
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    // Undefined is left out of the request, so the backend keeps the broker's.
+    expect(mutations.update.mock.calls[0][0].platformId).toBeUndefined();
+  });
+
+  it("offers the account logo upload for a saved account only", () => {
+    renderForm();
+    expect(screen.getByTestId("account-logo-button")).toBeTruthy();
   });
 });
 

@@ -351,6 +351,7 @@ export const COMMANDS: CommandMap = {
   // Local data queries (from local database)
   get_synced_accounts: { method: "GET", path: "/connect/synced-accounts" },
   get_platforms: { method: "GET", path: "/connect/platforms" },
+  create_platform: { method: "POST", path: "/connect/platforms" },
   get_broker_sync_states: { method: "GET", path: "/connect/sync-states" },
   get_broker_ingest_states: { method: "GET", path: "/connect/sync-states" },
   get_import_runs: { method: "GET", path: "/connect/import-runs" },
@@ -1992,6 +1993,9 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "preview_loan_terms":
+      body = JSON.stringify(payload);
+      break;
+    case "create_platform":
       body = JSON.stringify(payload);
       break;
     case "recalculate_loan":

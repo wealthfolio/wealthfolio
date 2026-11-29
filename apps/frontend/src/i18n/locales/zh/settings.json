@@ -569,7 +569,13 @@
     "mode_switch_checklist_accurate": "日期、数量和价格均准确无误",
     "mode_switch_checklist_gaps": "历史记录的空缺将导致余额和收益不正确",
     "mode_switch_keep_holdings": "保留持仓",
-    "mode_switch_confirm": "切换到交易"
+    "mode_switch_confirm": "切换到交易",
+    "form_institution_none": "无机构",
+    "form_institution_new": "新建机构…",
+    "form_institution_add": "添加",
+    "form_institution_synced": "由已连接的券商设置。",
+    "form_institution_create_failed": "无法创建机构。",
+    "form_institution_hint": "账户没有自己的 Logo 时，将显示机构的 Logo。"
   },
   "limits": {
     "day_left": "剩余 {{days}} 天"

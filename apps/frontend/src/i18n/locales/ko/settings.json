@@ -569,7 +569,13 @@
     "mode_switch_checklist_accurate": "날짜, 수량, 가격이 정확합니다",
     "mode_switch_checklist_gaps": "기록에 공백이 있으면 잔액과 수익률이 잘못될 수 있습니다",
     "mode_switch_keep_holdings": "보유 종목 유지",
-    "mode_switch_confirm": "거래 모드로 전환"
+    "mode_switch_confirm": "거래 모드로 전환",
+    "form_institution_none": "금융기관 없음",
+    "form_institution_new": "새 금융기관…",
+    "form_institution_add": "추가",
+    "form_institution_synced": "연결된 브로커가 설정합니다.",
+    "form_institution_create_failed": "금융기관을 만들 수 없습니다.",
+    "form_institution_hint": "이 계좌에 자체 로고가 없으면 금융기관 로고가 표시됩니다."
   },
   "limits": {
     "day_left": "{{days}}일 남음"

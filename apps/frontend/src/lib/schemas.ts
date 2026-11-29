@@ -117,6 +117,8 @@ export const newAccountSchema = z
     isDefault: z.boolean().optional(),
     isActive: z.boolean().optional(),
     isArchived: z.boolean().optional().default(false),
+    // The linked institution; null clears it. A synced account's is never sent.
+    platformId: z.string().nullable().optional(),
     accountType: accountTypeSchema,
     currency: z.string({
       error: requiredError("common:validation.accountCurrency"),
