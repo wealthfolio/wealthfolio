@@ -4092,9 +4092,11 @@ impl ActivityService {
     /// picked, which could be a notes column: one before the description
     /// column in the file, or one named exactly "comment". The same file
     /// imported now keys on its description, so without this every such row
-    /// would import again as a duplicate. For a row with a description and a
-    /// mapped notes column, the key built with its notes is tried as a lookup
-    /// hint, also when the note is blank (the old key then hashed no text):
+    /// would import again as a duplicate. For a row with both a description and
+    /// a notes column, the key built with the other text is tried as a lookup
+    /// hint: with its notes, also when the note is blank (the old key then
+    /// hashed no text); and, when the description cell is blank (sent as ""),
+    /// with no text, as the old key hashed the blank description:
     ///
     /// - only stored rows that `imported_before_description` names are
     ///   eligible, so a row imported since is never matched this way;
@@ -4121,13 +4123,11 @@ impl ActivityService {
         }
         let mut hints = Vec::new();
         for (position, activity, asset_id) in rows {
-            let has_description = activity
-                .description
-                .as_deref()
-                .is_some_and(|v| !v.trim().is_empty());
-            if !has_description || activity.comment.is_none() {
+            let (Some(description), Some(_)) = (activity.description.as_deref(), &activity.comment)
+            else {
                 continue;
-            }
+            };
+            let description_is_blank = description.trim().is_empty();
             let Some(account_id) = activity.account_id.as_deref() else {
                 continue;
             };
@@ -4136,6 +4136,9 @@ impl ActivityService {
             let mut legacy = activity.clone();
             legacy.description = None;
             legacy.source_record_id = None;
+            if description_is_blank {
+                legacy.comment = None;
+            }
             let asset_id = asset_id.filter(|id| !id.trim().is_empty());
             let mut forms = vec![legacy.clone()];
             if let Some(asset_id) = asset_id {
