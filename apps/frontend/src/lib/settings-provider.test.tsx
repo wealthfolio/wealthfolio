@@ -1,6 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { applyCachedThemeMode, SettingsProvider } from "@/lib/settings-provider";
+import { SettingsProvider } from "@/lib/settings-provider";
 import type { Settings } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
@@ -8,11 +8,6 @@ const mocks = vi.hoisted(() => ({
   platform: vi.fn(),
   setTheme: vi.fn(),
   windowTheme: vi.fn(),
-  // What the native window resolves "follow the system" to.
-  nativeSystemTheme: "light",
-  // Linux reports the theme a setter resolves; macOS reports only system switches.
-  setterReportsChange: true,
-  themeChanged: null as null | ((event: { payload: string }) => void),
 }));
 vi.mock("@/adapters", () => ({
   isTauri: true,
@@ -20,21 +15,10 @@ vi.mock("@/adapters", () => ({
 }));
 vi.mock("@/hooks/use-platform", () => ({ getPlatform: () => mocks.platform() }));
 vi.mock("@tauri-apps/api/window", () => ({
-  // As tao 0.37.3 does on Linux, setting a theme reports the resolved one as a change.
   getCurrentWindow: () => ({
-    setTheme: async (theme: string | null) => {
-      mocks.setTheme(theme);
-      if (mocks.setterReportsChange) {
-        mocks.themeChanged?.({ payload: theme ?? mocks.nativeSystemTheme });
-      }
-    },
+    setTheme: (theme: string | null) => mocks.setTheme(theme),
     theme: () => mocks.windowTheme(),
-    onThemeChanged: async (handler: (event: { payload: string }) => void) => {
-      mocks.themeChanged = handler;
-      return () => {
-        if (mocks.themeChanged === handler) mocks.themeChanged = null;
-      };
-    },
+    onThemeChanged: async () => () => {},
   }),
 }));
 vi.mock("@/features/profiles/profile-context", () => ({ useProfile: () => null }));
@@ -99,9 +83,6 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   );
   mocks.windowTheme.mockResolvedValue("light");
-  mocks.nativeSystemTheme = "light";
-  mocks.setterReportsChange = true;
-  mocks.themeChanged = null;
 });
 
 it("keeps the system media query theme on mobile instead of the native window theme", async () => {
@@ -121,20 +102,7 @@ it("follows the native window theme for system mode on desktop", async () => {
   render(<SettingsProvider>content</SettingsProvider>);
 
   await waitFor(() => expect(document.documentElement).toHaveClass("light"));
-  expect(mocks.setTheme).toHaveBeenCalledWith(null);
-  // The change setTheme(null) reports is enough; theme() would read the portal again.
-  expect(mocks.windowTheme).not.toHaveBeenCalled();
-});
-
-it("reads the window theme for system mode on macOS, which reports no change", async () => {
-  mocks.platform.mockResolvedValue({ os: "macos", is_mobile: false, is_desktop: true });
-  mocks.setterReportsChange = false;
-
-  render(<SettingsProvider>content</SettingsProvider>);
-
-  await waitFor(() => expect(document.documentElement).toHaveClass("light"));
-  expect(mocks.setTheme).toHaveBeenCalledWith(null);
-  expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
+  expect(mocks.windowTheme).toHaveBeenCalled();
 });
 
 it("leaves the window theme alone for explicit modes on mobile", async () => {
@@ -157,100 +125,32 @@ it("sets the window theme for explicit modes on desktop", async () => {
   await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
 });
 
-it("puts an explicit window theme back when the desktop theme changes it", async () => {
-  settings.theme = "dark";
-  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
-  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(1));
-
-  // tao #1382: a desktop switch to light reaches the dark window.
-  act(() => mocks.themeChanged?.({ payload: "light" }));
-  await settle();
-  expect(mocks.setTheme.mock.calls).toEqual([["dark"], ["dark"]]);
-  expect(document.documentElement).toHaveClass("dark");
-
-  // A save that keeps the mode still sets nothing.
-  loaded = { ...settings, timezone: "Europe/Paris" };
-  rerender(<SettingsProvider>content</SettingsProvider>);
-  await settle();
-  expect(mocks.setTheme).toHaveBeenCalledTimes(2);
-});
-
 it("leaves the window theme alone when a save keeps the theme mode", async () => {
   mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
   const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
 
   loaded = { ...settings, timezone: "Europe/Paris" };
   rerender(<SettingsProvider>content</SettingsProvider>);
   await settle();
 
   expect(mocks.setTheme).toHaveBeenCalledTimes(1);
-  expect(mocks.windowTheme).not.toHaveBeenCalled();
+  expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
 });
 
 it("sets the window theme again when the theme mode changes", async () => {
   mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
   const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith(null));
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
 
   loaded = { ...settings, theme: "dark" };
   rerender(<SettingsProvider>content</SettingsProvider>);
   await waitFor(() => expect(mocks.setTheme).toHaveBeenLastCalledWith("dark"));
-  expect(document.documentElement).toHaveClass("dark");
 
   loaded = { ...settings, theme: "system" };
   rerender(<SettingsProvider>content</SettingsProvider>);
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(2));
   expect(mocks.setTheme.mock.calls).toEqual([[null], ["dark"], [null]]);
-  expect(document.documentElement).toHaveClass("light");
-});
-
-it("follows the system with one window call before any settings load", async () => {
-  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
-  mocks.nativeSystemTheme = "dark";
-  localStorage.setItem("wealthfolio-theme", "system");
-
-  applyCachedThemeMode();
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith(null));
-  await settle();
-  expect(document.documentElement).toHaveClass("dark");
-  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
-  expect(mocks.windowTheme).not.toHaveBeenCalled();
-
-  // Loading System from the settings sets nothing again.
-  render(<SettingsProvider>content</SettingsProvider>);
-  await settle();
-  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
-});
-
-it("gives the window the cached theme before any settings load", async () => {
-  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
-  localStorage.setItem("wealthfolio-theme", "dark");
-
-  applyCachedThemeMode();
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
-  expect(document.documentElement).toHaveClass("dark");
-
-  // The saved settings match it, so loading them sets nothing again.
-  settings.theme = "dark";
-  render(<SettingsProvider>content</SettingsProvider>);
-  await settle();
-  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
-});
-
-it("gives the window light before any settings load when nothing is cached", async () => {
-  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
-
-  applyCachedThemeMode();
-  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("light"));
-  expect(document.documentElement).toHaveClass("light");
-
-  // A new profile starts light, so loading its settings sets nothing again.
-  settings.theme = "light";
-  render(<SettingsProvider>content</SettingsProvider>);
-  await settle();
-  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
 });
 
 it("applies the saved theme and caches it for the next start", async () => {

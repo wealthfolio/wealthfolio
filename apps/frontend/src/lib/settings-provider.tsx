@@ -136,7 +136,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       try {
         appearanceGeneration += 1;
         themeGeneration += 1;
-        activeThemeMode = null;
+        appliedThemeMode = null;
         cleanupSystemThemeListeners();
       } catch {
         // noop
@@ -244,16 +244,11 @@ export function useSettingsContext() {
   }
   return context;
 }
-// The cached theme mode, which index.html also reads before the app loads.
-const THEME_STORAGE_KEY = "wealthfolio-theme";
-
-type ThemeMode = "system" | "light" | "dark";
-
 // Keep references to system theme listeners so we can clean up when switching modes
 let appearanceGeneration = 0;
-// The mode the page and window follow now; `themeGeneration` retires the
-// listeners and window calls of the modes before it.
-let activeThemeMode: ThemeMode | null = null;
+// The theme mode the page and window follow, and the generation that retires
+// the listeners and window calls of earlier modes.
+let appliedThemeMode: Settings["theme"] | null = null;
 let themeGeneration = 0;
 let tauriThemeUnlisten: (() => void) | null = null;
 let mediaQueryList: MediaQueryList | null = null;
@@ -352,7 +347,7 @@ const applySettingsToDocument = async (newSettings: Settings) => {
   // Cache pre-auth presentation settings so bootstrap UI does not flash defaults.
   // index.html reads these keys before the app loads.
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, newSettings.theme);
+    localStorage.setItem("wealthfolio-theme", newSettings.theme);
     localStorage.setItem("wealthfolio-theme-id", themeId);
     localStorage.setItem("wealthfolio-gain-colors", gainColors);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
@@ -360,37 +355,15 @@ const applySettingsToDocument = async (newSettings: Settings) => {
     // noop – localStorage may be unavailable
   }
 
-  applyThemeMode(resolveThemeMode(newSettings.theme));
-};
-
-// As index.html resolves it: anything but system or dark shows light.
-function resolveThemeMode(theme: string | null | undefined): ThemeMode {
-  return theme === "system" || theme === "dark" ? theme : "light";
-}
-
-// Before a profile is unlocked no settings load, so the window would keep its
-// startup theme on the unlock screen. Apply the mode index.html painted from
-// the cache; the saved settings then find it already set.
-export function applyCachedThemeMode() {
-  let cached: string | null = null;
-  try {
-    cached = localStorage.getItem(THEME_STORAGE_KEY);
-  } catch {
-    // noop – localStorage may be unavailable
-  }
-  applyThemeMode(resolveThemeMode(cached));
-}
-
-// Follows a theme mode on the page and the desktop window. Every settings save
-// reapplies the settings, so the same mode again leaves both alone: on Linux each
-// native window theme call can wait on the desktop portal, which blocks the UI.
-function applyThemeMode(mode: ThemeMode) {
-  if (mode === activeThemeMode) return;
-  activeThemeMode = mode;
-  const generation = ++themeGeneration;
+  // Every settings save reapplies the settings. Leave the theme alone unless its
+  // mode changed: on Linux each window theme call waits on the desktop portal.
+  if (newSettings.theme === appliedThemeMode) return;
+  appliedThemeMode = newSettings.theme;
+  const themeApplication = ++themeGeneration;
   cleanupSystemThemeListeners();
 
-  if (mode === "system") {
+  // Handle theme mode
+  if (newSettings.theme === "system") {
     // Resolve initial theme from media query (immediate), fallback to light
     let initial: "light" | "dark" = "dark";
     if (typeof window !== "undefined" && window.matchMedia) {
@@ -412,47 +385,50 @@ function applyThemeMode(mode: ThemeMode) {
         };
       }
     }
+
+    // On desktop, also sync with the window theme + listen to OS changes
+    (async () => {
+      try {
+        const currentWindow = await getDesktopWindow();
+        if (!currentWindow || themeApplication !== themeGeneration) return;
+        await currentWindow.setTheme(null);
+        const current = await currentWindow.theme();
+        if (themeApplication !== themeGeneration) return;
+        if (current === "dark" || current === "light") {
+          applyResolvedTheme(current);
+        }
+        const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
+          if (themeApplication !== themeGeneration) return;
+          const next = payload === "dark" ? "dark" : "light";
+          applyResolvedTheme(next);
+        });
+        if (themeApplication !== themeGeneration) unlisten();
+        else tauriThemeUnlisten = unlisten;
+      } catch {
+        // Let the next save try again.
+        if (themeApplication === themeGeneration) appliedThemeMode = null;
+        logger.error("Error setting window theme.");
+      }
+    })();
+
     applyResolvedTheme(initial);
-  } else {
-    applyResolvedTheme(mode);
+    return;
   }
 
-  // On desktop, match the window theme
+  // Explicit light/dark mode
+  const explicit = newSettings.theme === "dark" ? "dark" : "light";
+  applyResolvedTheme(explicit);
+
+  // On desktop, match the window theme to the explicit mode
   (async () => {
     try {
       const currentWindow = await getDesktopWindow();
-      if (!currentWindow || generation !== themeGeneration) return;
-      // Listen before setting: on Linux, setTheme(null) reports the system theme
-      // it resolves as a change, so system mode needs no separate theme() read.
-      const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
-        if (generation !== themeGeneration) return;
-        const next = payload === "dark" ? "dark" : "light";
-        if (mode === "system") {
-          applyResolvedTheme(next);
-        } else if (next !== mode) {
-          // On Linux a desktop theme change still overrides an explicit window
-          // theme (tao #1382); put the explicit one back.
-          currentWindow.setTheme(mode).catch(() => logger.error("Error setting window theme."));
-        }
-      });
-      if (generation !== themeGeneration) {
-        unlisten();
-        return;
-      }
-      tauriThemeUnlisten = unlisten;
-      await currentWindow.setTheme(mode === "system" ? null : mode);
-      // macOS reports only the system's own switches, not the theme setTheme(null)
-      // resolves, so read it there; outside Linux that costs no portal read.
-      if (mode === "system" && (await getPlatform()).os !== "linux") {
-        const current = await currentWindow.theme();
-        if (generation === themeGeneration && (current === "dark" || current === "light")) {
-          applyResolvedTheme(current);
-        }
-      }
+      if (!currentWindow || themeApplication !== themeGeneration) return;
+      await currentWindow.setTheme(explicit);
     } catch {
-      // Let the next settings apply try again.
-      if (generation === themeGeneration) activeThemeMode = null;
+      // Let the next save try again.
+      if (themeApplication === themeGeneration) appliedThemeMode = null;
       logger.error("Error setting window theme.");
     }
   })();
-}
+};
