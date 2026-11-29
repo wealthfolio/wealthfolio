@@ -569,7 +569,13 @@
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",
     "mode_switch_checklist_gaps": "履歴に欠損があると残高やリターンが正しく計算されません",
     "mode_switch_keep_holdings": "残高ベースのままにする",
-    "mode_switch_confirm": "取引ベースに切り替え"
+    "mode_switch_confirm": "取引ベースに切り替え",
+    "form_institution_none": "金融機関なし",
+    "form_institution_new": "新しい金融機関…",
+    "form_institution_add": "追加",
+    "form_institution_synced": "接続中のブローカーによって設定されます。",
+    "form_institution_create_failed": "金融機関を作成できませんでした。",
+    "form_institution_hint": "この口座に独自のロゴがない場合、金融機関のロゴが表示されます。"
   },
   "limits": {
     "day_left": "残り{{days}}日"
