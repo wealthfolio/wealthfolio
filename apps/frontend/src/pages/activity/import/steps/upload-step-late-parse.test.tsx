@@ -324,7 +324,10 @@ describe("UploadStep with an earlier parse that finishes last", () => {
     );
 
     drop(rightFile());
-    (await nextParse("right-export.csv", 1))();
+    const releaseRight = await nextParse("right-export.csv", 1);
+    // The refusal was for the previous file, so it goes before the new file is parsed.
+    expect(screen.queryByRole("alert")).toBeNull();
+    releaseRight();
     await screen.findByText("1 row");
     expect(screen.queryByRole("alert")).toBeNull();
   });
