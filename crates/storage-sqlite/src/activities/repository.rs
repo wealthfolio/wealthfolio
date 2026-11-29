@@ -8134,6 +8134,201 @@ mod tests {
         assert_eq!(rows[0].3.as_deref(), Some("txn-1"));
         assert_eq!(rows[0].4.as_deref(), Some("idemp-2"));
     }
+    fn described_deposit(id: &str, description: Option<&str>) -> NewActivity {
+        let mut activity = qa_floor_new_activity("DEPOSIT");
+        activity.id = Some(id.to_string());
+        activity.quantity = None;
+        activity.unit_price = None;
+        activity.amount = Some(Decimal::new(1240, 2));
+        activity.source_system = Some("CSV".to_string());
+        activity.notes = Some("My note".to_string());
+        activity.description = description.map(str::to_string);
+        activity
+    }
+
+    fn stored_description(conn: &mut SqliteConnection, id: &str) -> Option<String> {
+        activities::table
+            .find(id)
+            .select(activities::description)
+            .first::<Option<String>>(conn)
+            .expect("activity description")
+    }
+
+    /// The description is stored by every create path, and nothing written
+    /// after creation changes it: not an edit, a bulk edit or a broker upsert.
+    #[tokio::test]
+    async fn every_create_path_stores_the_description_and_later_writes_keep_it() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        // Each path assigns its own ids.
+        let single = repo
+            .create_activity(described_deposit("single", Some("CARD TESCO 3021")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(
+                vec![described_deposit("bulk", Some("DD BRITISH GAS"))],
+                Vec::new(),
+                Vec::new(),
+            )
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                described_deposit("import", Some("FPI SALARY ACME")),
+                described_deposit("blank", Some("  ")),
+            ])
+            .await
+            .expect("import create");
+        let (import, blank) = (imported[0].id.clone(), imported[1].id.clone());
+
+        assert_eq!(
+            stored_description(&mut conn, &single).as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &blank),
+            None,
+            "blank means none"
+        );
+
+        let edit = |id: &str| ActivityUpdate {
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some("Edited note".to_string()),
+            fx_rate: None,
+            metadata: None,
+        };
+        let updated = repo.update_activity(edit(&single)).await.expect("edit");
+        assert_eq!(updated.notes.as_deref(), Some("Edited note"));
+        assert_eq!(updated.description.as_deref(), Some("CARD TESCO 3021"));
+        repo.bulk_mutate_activities(Vec::new(), vec![edit(&bulk)], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+
+        // Reads carry it, and the edit's sync payload carries the stored text.
+        let found = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(vec![single.clone()]),
+            )
+            .expect("search");
+        assert_eq!(
+            found.data[0].description.as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(found.data[0].comment.as_deref(), Some("Edited note"));
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&single))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert!(payloads.iter().all(|payload| {
+            let payload: serde_json::Value = serde_json::from_str(payload).expect("outbox JSON");
+            payload
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                == Some("CARD TESCO 3021")
+        }));
+        assert!(!payloads.is_empty());
+    }
+
+    /// A manual activity has no description, and its sync payload leaves the
+    /// field out, so a device on an older version still accepts it.
+    #[tokio::test]
+    async fn a_manual_activity_payload_leaves_the_description_out() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut manual = described_deposit("manual", None);
+        manual.source_system = None;
+        let manual = repo.create_activity(manual).await.expect("create").id;
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&manual))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert_eq!(payloads.len(), 1);
+        let payload: serde_json::Value = serde_json::from_str(&payloads[0]).expect("outbox JSON");
+        assert!(payload.get("description").is_none());
+        assert!(payload.get("notes").is_some());
+    }
+
     fn qa_floor_new_activity(activity_type: &str) -> NewActivity {
         NewActivity {
             description: None,
