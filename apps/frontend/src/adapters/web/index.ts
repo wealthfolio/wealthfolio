@@ -308,6 +308,14 @@ export {
   upsertAssetLogo,
 } from "../shared/asset-logos";
 
+// Entity Image Commands
+export {
+  deleteEntityImage,
+  getEntityImage,
+  listEntityImages,
+  setEntityImage,
+} from "../shared/entity-images";
+
 // Connect Commands (Broker + Device Sync + Auth)
 export {
   approveDeviceSyncRestore,
