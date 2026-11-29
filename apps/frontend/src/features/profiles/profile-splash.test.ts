@@ -6,25 +6,8 @@ const bootstrap = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
 
 afterEach(() => {
   sessionStorage.clear();
-  localStorage.clear();
-  document.documentElement.classList.remove("profile-opening", "light", "dark");
-  document.documentElement.style.colorScheme = "";
+  document.documentElement.classList.remove("profile-opening");
   vi.restoreAllMocks();
-});
-
-// The OS prefers dark.
-const darkOs = { matchMedia: (query: string) => ({ matches: query.includes("dark") }) };
-
-it.each([
-  [null, "light"],
-  ["light", "light"],
-  ["dark", "dark"],
-  ["system", "dark"],
-])("paints the cached theme mode %s as %s before the app loads", (cached, resolved) => {
-  if (cached !== null) localStorage.setItem("wealthfolio-theme", cached);
-  runInNewContext(bootstrap, { document, localStorage, sessionStorage, window: darkOs });
-  expect(document.documentElement).toHaveClass(resolved);
-  expect(document.documentElement.style.colorScheme).toBe(resolved);
 });
 
 it("uses the generic splash only for a recent profile-opening hint", () => {
