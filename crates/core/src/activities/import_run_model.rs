@@ -120,6 +120,12 @@ pub struct ImportRunSummary {
     pub removed: u32,
     /// Number of assets created during import
     pub assets_created: u32,
+    /// Whether the run keyed its rows by the source's description, as every
+    /// import does since activities have one. Runs written before carry
+    /// none: their rows may be keyed by a notes column. Travels with the run
+    /// through sync and snapshots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub description_keys: bool,
 }
 
 impl ImportRun {

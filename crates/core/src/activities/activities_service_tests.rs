@@ -14307,6 +14307,15 @@ pub(crate) mod tests {
             .expect("import run lookup should succeed")
             .expect("import run should be stored");
         assert_eq!(import_run.status, ImportRunStatus::Applied);
+        // Its rows are keyed by their description: never taken for imports
+        // keyed by their notes, on this device or any other.
+        assert!(import_run.summary.expect("run summary").description_keys);
+        let run_json =
+            serde_json::to_value(&import_run_repository.runs.lock().unwrap()[0]).expect("run JSON");
+        assert_eq!(
+            run_json["summary"]["descriptionKeys"],
+            serde_json::json!(true)
+        );
     }
 
     #[tokio::test]
@@ -25304,5 +25313,98 @@ pub(crate) mod tests {
             let result = service.import_activities(vec![import]).await.unwrap();
             assert_eq!(result.summary.imported, u32::from(edited));
         }
+    }
+
+    /// A blank cell in a mapped notes column: the old import keyed the row
+    /// with no text at all.
+    #[tokio::test]
+    async fn a_blank_note_before_the_description_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some(""))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(1, Some("CARD TESCO STORES 3021"), Some(""))],
+        )
+        .await;
+    }
+
+    /// A trade file without an amount column: the old key had no cash, while
+    /// the stored trade holds the cash derived at import. It is found while
+    /// the stored values are unchanged, and not once its price was edited.
+    #[tokio::test]
+    async fn the_notes_hint_finds_an_old_trade_imported_without_an_amount() {
+        for edited in [false, true] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                );
+                stored[0].amount = Some(dec!(105));
+                if edited {
+                    stored[0].unit_price = Some(dec!(16));
+                }
+            }
+            repository.apply_description_migration();
+            import.amount = None;
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                (!edited).then_some("legacy-trade"),
+                "edited {edited}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(
+                result.summary.imported,
+                u32::from(edited),
+                "edited {edited}"
+            );
+        }
+    }
+
+    /// Wealthfolio's export carries the description and the current note in
+    /// their own columns. After the user edits the note, importing the export
+    /// again finds every row and changes no text.
+    #[tokio::test]
+    async fn reimporting_an_export_after_a_note_edit_adds_no_duplicate() {
+        let (service, repository) = statement_service();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("first import");
+        repository.activities.lock().unwrap()[0].notes = Some("Weekly shop".to_string());
+
+        // The export's description and comment columns, mapped back.
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(
+                1,
+                Some("CARD TESCO STORES 3021"),
+                Some("Weekly shop"),
+            )],
+        )
+        .await;
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(stored[0].notes.as_deref(), Some("Weekly shop"));
     }
 }
