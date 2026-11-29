@@ -572,7 +572,13 @@
     "mode_switch_checklist_accurate": "Las fechas, cantidades y precios son correctos",
     "mode_switch_checklist_gaps": "Los huecos en el historial provocarán saldos y rentabilidades incorrectos",
     "mode_switch_keep_holdings": "Conservar posiciones",
-    "mode_switch_confirm": "Cambiar a Transacciones"
+    "mode_switch_confirm": "Cambiar a Transacciones",
+    "form_institution_none": "Sin institución",
+    "form_institution_new": "Nueva institución…",
+    "form_institution_add": "Añadir",
+    "form_institution_synced": "Lo establece el bróker conectado.",
+    "form_institution_create_failed": "No se pudo crear la institución.",
+    "form_institution_hint": "Su logo se muestra en esta cuenta cuando la cuenta no tiene uno propio."
   },
   "limits": {
     "day_left": "{{days}} d restantes"

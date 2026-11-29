@@ -573,6 +573,10 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
         self.platform_repository.list()
     }
 
+    async fn create_platform(&self, name: &str) -> Result<Platform> {
+        crate::platform::create_user_platform(self.platform_repository.as_ref(), name).await
+    }
+
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>> {
         self.brokers_sync_state_repository
             .get_by_account_id(account_id)

@@ -574,7 +574,13 @@
     "mode_switch_checklist_accurate": "Les dates, quantités et prix sont exacts",
     "mode_switch_checklist_gaps": "Les lacunes dans l'historique entraîneront des soldes et rendements incorrects",
     "mode_switch_keep_holdings": "Conserver les positions",
-    "mode_switch_confirm": "Passer aux transactions"
+    "mode_switch_confirm": "Passer aux transactions",
+    "form_institution_none": "Aucune institution",
+    "form_institution_new": "Nouvelle institution…",
+    "form_institution_add": "Ajouter",
+    "form_institution_synced": "Définie par le courtier connecté.",
+    "form_institution_create_failed": "L'institution n'a pas pu être créée.",
+    "form_institution_hint": "Son logo s'affiche pour ce compte lorsque le compte n'en a pas."
   },
   "limits": {
     "day_left": "{{days}}j restants"

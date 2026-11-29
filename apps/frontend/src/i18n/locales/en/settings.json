@@ -528,7 +528,13 @@
     "mode_switch_checklist_accurate": "Dates, quantities & prices are accurate",
     "mode_switch_checklist_gaps": "Gaps in history will lead to incorrect balances & returns",
     "mode_switch_keep_holdings": "Keep Holdings",
-    "mode_switch_confirm": "Switch to Transactions"
+    "mode_switch_confirm": "Switch to Transactions",
+    "form_institution_none": "No institution",
+    "form_institution_new": "New institution…",
+    "form_institution_add": "Add",
+    "form_institution_synced": "Set by the connected broker.",
+    "form_institution_create_failed": "The institution could not be created.",
+    "form_institution_hint": "Its logo shows for this account when the account has none of its own."
   },
   "limits": {
     "day_left": "{{days}}d left"
