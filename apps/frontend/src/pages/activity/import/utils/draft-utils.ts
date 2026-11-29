@@ -793,7 +793,8 @@ export function createDraftActivities(
     const rawCurrency = getColumnValue(row, ImportFormat.CURRENCY);
     const rawFee = getColumnValue(row, ImportFormat.FEE);
     const rawTax = getColumnValue(row, ImportFormat.TAX);
-    const rawComment = getColumnValue(row, ImportFormat.COMMENT);
+    const rawDescription = getColumnValue(row, ImportFormat.DESCRIPTION);
+    const rawNotes = getColumnValue(row, ImportFormat.NOTES);
     const rawAccount = getColumnValue(row, ImportFormat.ACCOUNT);
     const rawFxRate = getColumnValue(row, ImportFormat.FX_RATE);
     const rawSubtype = getColumnValue(row, ImportFormat.SUBTYPE);
@@ -883,7 +884,10 @@ export function createDraftActivities(
     const assetResolutionCurrency = rawCurrencyValue || undefined;
     const fee = parseNumericValue(rawFee, decimalFor(ImportFormat.FEE), thousandsSeparator);
     let tax = parseNumericValue(rawTax, decimalFor(ImportFormat.TAX), thousandsSeparator);
-    const comment = rawComment?.trim();
+    // The statement's text and the user's notes are kept apart; neither seeds
+    // the other.
+    const description = rawDescription?.trim() || undefined;
+    const comment = rawNotes?.trim();
     const fxRate = parseNumericValue(
       rawFxRate,
       decimalFor(ImportFormat.FX_RATE),
@@ -997,6 +1001,7 @@ export function createDraftActivities(
       isExternal,
       boundaryInference,
       accountId,
+      description,
       comment,
       isEdited: false,
     };
@@ -1053,6 +1058,7 @@ export function draftToActivityImport(draft: DraftActivity): ActivityImport {
     lineNumber: draft.rowIndex + 1,
     isDraft: false,
     comment: draft.comment,
+    description: draft.description,
     forceImport: draft.forceImport ?? false,
     isExternal: isTransfer || isCredit ? draft.isExternal : undefined,
   };

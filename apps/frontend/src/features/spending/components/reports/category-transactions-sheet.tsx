@@ -406,8 +406,8 @@ export function CategoryTransactionsSheet({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-foreground text-sm leading-tight font-medium">
-                          {it.notes != null ? (
-                            <TruncatedText text={it.notes} />
+                          {it.description || it.notes != null ? (
+                            <TruncatedText text={it.description || it.notes || ""} />
                           ) : (
                             <span className="text-muted-foreground italic">
                               {it.activityType.toLowerCase()}

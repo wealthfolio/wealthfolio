@@ -316,3 +316,32 @@ describe("conversion defaults", () => {
     expect(defaults.activityDate.toISOString()).toBe(new Date(first).toISOString());
   });
 });
+
+describe("the statement's text is not editable", () => {
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "the %s form keeps the note and sends no description",
+    (type) => {
+      const config = ACTIVITY_FORM_CONFIG[type];
+      const defaults = config.getDefaults(
+        {
+          id: "activity-1",
+          accountId: "account-1",
+          activityType: config.activityType as ActivityType,
+          date: new Date("2024-03-15T00:00:00Z"),
+          currency: "USD",
+          amount: "12.40",
+          quantity: "1",
+          unitPrice: "12.40",
+          comment: "Weekly shop",
+          description: "CARD TESCO 3021",
+        },
+        [],
+      ) as Record<string, unknown>;
+
+      expect(defaults).not.toHaveProperty("description");
+      expect(defaults.comment).toBe("Weekly shop");
+      const payload = config.toPayload(defaults as never) as Record<string, unknown>;
+      expect(payload).not.toHaveProperty("description");
+    },
+  );
+});

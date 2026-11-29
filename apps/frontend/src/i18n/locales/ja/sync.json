@@ -246,6 +246,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "制限時間内に最新のコピーを取得できませんでした",
       "SNAPSHOT_UNAVAILABLE": "もう一方のデバイスのコピーは利用できなくなりました",
       "SNAPSHOT_SCHEMA_NEWER": "セットアップを完了するにはアプリを更新してください",
+      "SNAPSHOT_SCHEMA_OLDER": "セットアップを完了するには、もう一方のデバイスのアプリを更新してください",
       "SNAPSHOT_INVALID": "転送されたデータを検証できませんでした",
       "TRANSFER_FAILED": "転送が完了しませんでした",
       "BACKUP_FAILED": "バックアップが完了しませんでした",
