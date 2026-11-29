@@ -23,6 +23,7 @@ export function AccountEditModal({ account, open, onClose }: AccountEditModalPro
       | "CRYPTOCURRENCY",
     group: account?.group ?? undefined,
     accountNumber: account?.accountNumber ?? "",
+    platformId: account?.platformId ?? null,
     currency: account?.currency ?? settings?.baseCurrency ?? "USD",
     isDefault: account?.isDefault ?? false,
     isActive: account?.id ? account?.isActive : true,

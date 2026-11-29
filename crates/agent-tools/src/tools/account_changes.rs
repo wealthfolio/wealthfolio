@@ -517,7 +517,8 @@ fn plan_update(args: &AccountChangeArgs, accounts: &[Account], id: &str) -> Acco
             group: args.group.as_ref().map(|_| group),
             is_default: stored.is_default,
             is_active: !hidden,
-            platform_id: stored.platform_id.clone(),
+            // Left out, storage keeps the stored institution.
+            platform_id: None,
             // Left out, storage keeps the stored number; blank clears it.
             account_number: args
                 .account_number

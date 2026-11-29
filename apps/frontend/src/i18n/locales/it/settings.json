@@ -572,7 +572,13 @@
     "mode_switch_checklist_accurate": "Date, quantità e prezzi sono corretti",
     "mode_switch_checklist_gaps": "Le lacune nella cronologia porteranno a saldi e rendimenti errati",
     "mode_switch_keep_holdings": "Mantieni posizioni",
-    "mode_switch_confirm": "Passa a Transazioni"
+    "mode_switch_confirm": "Passa a Transazioni",
+    "form_institution_none": "Nessuna istituzione",
+    "form_institution_new": "Nuova istituzione…",
+    "form_institution_add": "Aggiungi",
+    "form_institution_synced": "Impostata dal broker collegato.",
+    "form_institution_create_failed": "Impossibile creare l'istituzione.",
+    "form_institution_hint": "Il suo logo appare per questo conto quando il conto non ne ha uno proprio."
   },
   "limits": {
     "day_left": "{{days}}g rimanenti"

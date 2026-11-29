@@ -622,6 +622,7 @@ pub fn run() {
             commands::brokers_sync::get_synced_accounts,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_platforms,
+            commands::brokers_sync::create_platform,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_connections,
             #[cfg(feature = "connect-sync")]

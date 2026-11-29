@@ -572,7 +572,13 @@
     "mode_switch_checklist_accurate": "As datas, quantidades e preços estão corretos",
     "mode_switch_checklist_gaps": "Lacunas no histórico causarão saldos e rentabilidades incorretos",
     "mode_switch_keep_holdings": "Manter posições",
-    "mode_switch_confirm": "Mudar para Transações"
+    "mode_switch_confirm": "Mudar para Transações",
+    "form_institution_none": "Sem instituição",
+    "form_institution_new": "Nova instituição…",
+    "form_institution_add": "Adicionar",
+    "form_institution_synced": "Definida pela corretora conectada.",
+    "form_institution_create_failed": "Não foi possível criar a instituição.",
+    "form_institution_hint": "O logotipo dela aparece nesta conta quando a conta não tem um próprio."
   },
   "limits": {
     "day_left": "{{days}} d restantes"
