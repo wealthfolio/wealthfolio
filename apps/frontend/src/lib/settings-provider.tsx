@@ -136,7 +136,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       try {
         appearanceGeneration += 1;
         themeGeneration += 1;
-        appliedThemeMode = null;
+        followingSystemTheme = false;
         cleanupSystemThemeListeners();
       } catch {
         // noop
@@ -246,9 +246,9 @@ export function useSettingsContext() {
 }
 // Keep references to system theme listeners so we can clean up when switching modes
 let appearanceGeneration = 0;
-// The theme mode the page and window follow, and the generation that retires
-// the listeners and window calls of earlier modes.
-let appliedThemeMode: Settings["theme"] | null = null;
+// Whether the page and window already follow the system theme, and the
+// generation that retires the listeners and window calls of earlier modes.
+let followingSystemTheme = false;
 let themeGeneration = 0;
 let tauriThemeUnlisten: (() => void) | null = null;
 let mediaQueryList: MediaQueryList | null = null;
@@ -355,10 +355,13 @@ const applySettingsToDocument = async (newSettings: Settings) => {
     // noop – localStorage may be unavailable
   }
 
-  // Every settings save reapplies the settings. Leave the theme alone unless its
-  // mode changed: on Linux each window theme call waits on the desktop portal.
-  if (newSettings.theme === appliedThemeMode) return;
-  appliedThemeMode = newSettings.theme;
+  // Every settings save reapplies the settings. Once the window follows the
+  // system, leave it: on Linux each of those window calls waits on the desktop
+  // portal. An explicit theme costs no portal read and is set again, since on
+  // Linux a desktop theme change can override it (tao #1382).
+  const followSystem = newSettings.theme === "system";
+  if (followSystem && followingSystemTheme) return;
+  followingSystemTheme = followSystem;
   const themeApplication = ++themeGeneration;
   cleanupSystemThemeListeners();
 
@@ -406,7 +409,7 @@ const applySettingsToDocument = async (newSettings: Settings) => {
         else tauriThemeUnlisten = unlisten;
       } catch {
         // Let the next save try again.
-        if (themeApplication === themeGeneration) appliedThemeMode = null;
+        if (themeApplication === themeGeneration) followingSystemTheme = false;
         logger.error("Error setting window theme.");
       }
     })();
@@ -426,8 +429,6 @@ const applySettingsToDocument = async (newSettings: Settings) => {
       if (!currentWindow || themeApplication !== themeGeneration) return;
       await currentWindow.setTheme(explicit);
     } catch {
-      // Let the next save try again.
-      if (themeApplication === themeGeneration) appliedThemeMode = null;
       logger.error("Error setting window theme.");
     }
   })();

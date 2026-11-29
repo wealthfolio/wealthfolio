@@ -125,7 +125,20 @@ it("sets the window theme for explicit modes on desktop", async () => {
   await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
 });
 
-it("leaves the window theme alone when a save keeps the theme mode", async () => {
+it("sets an explicit window theme again on every save", async () => {
+  settings.theme = "dark";
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(1));
+
+  // On Linux a desktop theme change can override it (tao #1382); a save restores it.
+  loaded = { ...settings, timezone: "Europe/Paris" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(2));
+  expect(mocks.setTheme).toHaveBeenLastCalledWith("dark");
+});
+
+it("leaves the window theme alone when a save keeps following the system", async () => {
   mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
   const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
   await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
