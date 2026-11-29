@@ -1059,7 +1059,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings had no value entered on days they were held. Until a value is entered, a holding is valued at its cost; a holding without a cost is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
+            message: "Some manual holdings had no value entered on days they were held. Until a value is entered, a holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
         };
     }
 
@@ -1539,7 +1539,7 @@ fn valuation_diagnostic(
         ),
         ValuationIssueReason::MissingManualValuation => (
             "No value entered",
-            "This manual holding has no value entered on or before the affected dates. Until one is entered it is valued at its cost, or left out if it has no cost. Add a value dated on or before those dates to keep daily returns accurate.",
+            "This manual holding has no value entered on or before the affected dates. Until one is entered the holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
         ),
         ValuationIssueReason::MissingFxRate => (
             "No exchange rate",
