@@ -894,6 +894,8 @@ export function UploadStep() {
     (file: File | null) => {
       // Taking a ticket also discards parses still running for a removed file.
       const isLatestParse = startParse();
+      // A refusal belongs to the file it was for, not to the next one.
+      setParseError(null);
       if (file) {
         dispatch(setFile(file));
         parseFile({ file, isLatestParse });
