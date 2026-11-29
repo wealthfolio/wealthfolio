@@ -5,12 +5,13 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Spinner, useNumberFormatting } from "@wealthfolio/ui";
+import { matchesAccept, useFilePickerAccept } from "@/lib/file-accept";
 
 interface FileDropzoneProps {
   file: File | null;
   onFileChange: (file: File | null) => void;
   isLoading?: boolean;
-  unfilteredPicker?: boolean;
+  accept: string;
   isValid?: boolean;
   error?: string | null;
 }
@@ -19,7 +20,7 @@ export const FileDropzone = ({
   file,
   onFileChange,
   isLoading = false,
-  unfilteredPicker = false,
+  accept,
   isValid = true,
   error = null,
 }: FileDropzoneProps) => {
@@ -27,6 +28,8 @@ export const FileDropzone = ({
   const numbers = useNumberFormatting();
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerAccept = useFilePickerAccept(accept);
+  const formatHint = t("activity:import.upload.csvOnly");
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -54,10 +57,10 @@ export const FileDropzone = ({
     const pickedFile = e.target.files?.[0];
     if (!pickedFile) return;
 
-    // Android document providers can report a generic MIME type for a valid CSV.
-    if (unfilteredPicker && !pickedFile.name.toLowerCase().endsWith(".csv")) {
+    // A picker shown without its filter lets any file through.
+    if (pickerAccept === undefined && !matchesAccept(pickedFile, accept)) {
       e.target.value = "";
-      toast.error(t("activity:import.upload.csvOnly"));
+      toast.error(formatHint);
       return;
     }
 
@@ -148,7 +151,7 @@ export const FileDropzone = ({
         ref={fileInputRef}
         onChange={handleFileInputChange}
         className="hidden"
-        accept={unfilteredPicker ? undefined : ".csv"}
+        accept={pickerAccept}
         disabled={isLoading}
       />
 
@@ -288,9 +291,7 @@ export const FileDropzone = ({
                   <span className="text-primary">{t("activity:import.upload.clickToUpload")}</span>{" "}
                   {t("activity:import.upload.orDrop")}
                 </p>
-                <p className="text-muted-foreground text-xs">
-                  {t("activity:import.upload.csvOnly")}
-                </p>
+                <p className="text-muted-foreground text-xs">{formatHint}</p>
               </motion.div>
             )}
           </AnimatePresence>
