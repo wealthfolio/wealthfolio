@@ -14,6 +14,7 @@ import {
   isSecuritiesTransfer,
   isSplitActivity,
   localizeActivitySubtypeName,
+  activityTexts,
 } from "@/lib/activity-utils";
 import { ActivityType, getExchangeDisplayName } from "@/lib/constants";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
@@ -254,9 +255,10 @@ export const ActivityTable = ({
           const isOptionActivity = instrumentType === "OPTION";
           const parsedOption = isOptionActivity ? parseOccSymbol(symbol) : null;
 
-          // For cash activities, surface the payee/merchant from notes when available
-          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash").
-          const cashPayee = isCash ? (row.original.comment ?? "").trim() : "";
+          // For cash activities, surface the statement's text when available
+          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash"), else the note.
+          const texts = activityTexts(row.original.description, row.original.comment);
+          const cashPayee = isCash ? (texts.description ?? texts.note ?? "") : "";
           const displaySymbol = isCash
             ? cashPayee || t("activity:table.cash")
             : parsedOption

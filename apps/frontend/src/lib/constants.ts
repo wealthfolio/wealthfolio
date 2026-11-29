@@ -244,13 +244,22 @@ export const ImportFormat = {
   CURRENCY: "currency",
   FEE: "fee",
   TAX: "tax",
-  COMMENT: "comment",
+  /** The source's statement text. */
+  DESCRIPTION: "description",
+  /** The user's own notes. */
+  NOTES: "notes",
   FX_RATE: "fxRate",
   SUBTYPE: "subtype",
   INSTRUMENT_TYPE: "instrumentType",
 } as const;
 
 export type ImportFormat = (typeof ImportFormat)[keyof typeof ImportFormat];
+
+/**
+ * The field saved mappings used for the statement's text before notes had a
+ * field of their own. A saved mapping that names it fills the description.
+ */
+export const LEGACY_COMMENT_IMPORT_FIELD = "comment";
 
 export const importFormatSchema = z.enum([
   ImportFormat.DATE,
@@ -264,7 +273,8 @@ export const importFormatSchema = z.enum([
   ImportFormat.CURRENCY,
   ImportFormat.FEE,
   ImportFormat.TAX,
-  ImportFormat.COMMENT,
+  ImportFormat.DESCRIPTION,
+  ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,
   ImportFormat.INSTRUMENT_TYPE,

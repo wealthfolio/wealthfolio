@@ -250,6 +250,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "未能在規定時間內取得最新副本",
       "SNAPSHOT_UNAVAILABLE": "另一部裝置的副本已無法使用",
       "SNAPSHOT_SCHEMA_NEWER": "請更新應用程式以完成設定",
+      "SNAPSHOT_SCHEMA_OLDER": "請更新另一台裝置上的應用程式以完成設定",
       "SNAPSHOT_INVALID": "無法驗證傳輸的資料",
       "TRANSFER_FAILED": "傳輸未完成",
       "BACKUP_FAILED": "備份未完成",

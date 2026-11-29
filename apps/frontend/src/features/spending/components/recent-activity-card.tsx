@@ -1,4 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
+import { activityTexts } from "@/lib/activity-utils";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -144,7 +145,8 @@ export function RecentActivityCard({
               {dayLabel(dateKey)}
             </div>
             {items.map((a) => {
-              const payee = (a.notes ?? "").trim();
+              const texts = activityTexts(a.description, a.notes);
+              const payee = texts.description ?? texts.note ?? "";
               const spendingAmount = getActivitySpendingAmount(
                 a,
                 accountTypeById?.get(a.accountId),

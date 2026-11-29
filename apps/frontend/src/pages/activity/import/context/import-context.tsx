@@ -112,6 +112,9 @@ export interface DraftActivity {
   fee?: string | null;
   tax?: string | null;
   accountId: string;
+  /** The source's statement text, stored as the activity's description. */
+  description?: string;
+  /** The user's notes. */
   comment?: string;
   subtype?: string;
   fxRate?: string | null;
@@ -798,6 +801,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
                 isValid: draft.status === "valid" || draft.status === "warning",
                 lineNumber: draft.rowIndex + 1,
                 comment: draft.comment,
+                description: draft.description,
                 fxRate: draft.fxRate,
                 subtype: draft.subtype,
                 sourceRecordId: draft.sourceRecordId,

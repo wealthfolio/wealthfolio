@@ -712,3 +712,53 @@ describe("getHeaderFields", () => {
     expect(headerFields.get("amount")).toEqual([ImportFormat.AMOUNT]);
   });
 });
+
+describe("createDraftActivities statement text and notes", () => {
+  const textHeaders = [...headers, ImportFormat.DESCRIPTION, ImportFormat.NOTES];
+  const textMapping = {
+    ...baseMapping,
+    fieldMappings: {
+      ...baseMapping.fieldMappings,
+      [ImportFormat.DESCRIPTION]: ImportFormat.DESCRIPTION,
+      [ImportFormat.NOTES]: ImportFormat.NOTES,
+    },
+  };
+
+  function draftFor(row: string[]) {
+    const [draft] = createDraftActivities([row], textHeaders, textMapping, parseConfig, "a-1");
+    expect(draft).toBeDefined();
+    return draft;
+  }
+
+  it("keeps a description-only row's text out of the notes", () => {
+    const draft = draftFor(["2024-03-15", "WITHDRAWAL", "12.40", "USD", "CARD TESCO 3021", ""]);
+
+    expect(draft.description).toBe("CARD TESCO 3021");
+    expect(draft.comment).toBe("");
+    const row = draftToActivityImport(draft);
+    expect(row.description).toBe("CARD TESCO 3021");
+    expect(row.comment).toBe("");
+  });
+
+  it("fills a notes column apart from the description", () => {
+    const draft = draftFor([
+      "2024-03-15",
+      "WITHDRAWAL",
+      "12.40",
+      "USD",
+      "CARD TESCO 3021",
+      "Weekly shop",
+    ]);
+
+    expect(draftToActivityImport(draft)).toMatchObject({
+      description: "CARD TESCO 3021",
+      comment: "Weekly shop",
+    });
+  });
+
+  it("leaves the description out when its cell is blank", () => {
+    const draft = draftFor(["2024-03-15", "WITHDRAWAL", "12.40", "USD", "  ", "Weekly shop"]);
+
+    expect(draftToActivityImport(draft).description).toBeUndefined();
+  });
+});

@@ -3,6 +3,7 @@ import { memo, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
+import { activityTexts } from "@/lib/activity-utils";
 import { TruncatedText } from "@/components/truncated-text";
 import { HOVER_SLOT, SELECTION_SLOT } from "@/lib/hover-slot";
 import { isRowBodyClick } from "@/lib/row-click";
@@ -89,6 +90,7 @@ function TransactionRowImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
+  const texts = activityTexts(a.description, a.notes);
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -131,10 +133,13 @@ function TransactionRowImpl({
       <TableCell className="max-w-0! px-3 py-2">
         <div className="flex items-center gap-2">
           {row.needsReview && <NeedsReviewIcon label={t("spending:transactions.review")} />}
-          {a.notes?.trim() ? (
-            <TruncatedText text={a.notes} className="text-sm" />
+          {texts.description || texts.note ? (
+            <TruncatedText text={texts.description ?? texts.note ?? ""} className="text-sm" />
           ) : (
             <span className="text-muted-foreground text-sm italic">—</span>
+          )}
+          {texts.description && texts.note && (
+            <TruncatedText text={texts.note} className="text-muted-foreground text-xs" />
           )}
           {showAccount && (
             <span className="text-muted-foreground max-w-[8rem] shrink-0 truncate text-xs">
