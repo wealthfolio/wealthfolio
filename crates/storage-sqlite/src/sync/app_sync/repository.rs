@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use wealthfolio_core::activities::stored_type_override;
 use wealthfolio_core::constants::DECIMAL_PRECISION;
+use wealthfolio_core::entity_images::{entity_image_id, EntityImageOwner};
 use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::portfolio::snapshot::Position;
 use wealthfolio_core::sync::{
@@ -1228,8 +1229,48 @@ fn entity_storage_mapping(entity: &SyncEntity) -> Option<(&'static str, &'static
         SyncEntity::BudgetRolloverSetting => Some(("budget_rollover_settings", "id")),
         // Composite primary key; handled by custom branch in apply_remote_event_lww_tx.
         SyncEntity::AddonStorage => None,
-        SyncEntity::AssetLogo => Some(("asset_logos", "asset_id")),
+        // Translated to `EntityImage` before it is applied.
+        SyncEntity::AssetLogo | SyncEntity::EntityImage => Some(("entity_images", "id")),
     }
+}
+
+/// Asset logos synced as `asset_logo` until they moved into `entity_images`.
+/// An event written then can still be waiting in the cloud for a device that
+/// has not caught up: it becomes the matching `entity_image` event before the
+/// last-writer-wins check, so it meets the moved row and its rekeyed clock.
+fn translate_legacy_asset_logo_event(
+    asset_id: &str,
+    payload: serde_json::Value,
+) -> Result<(String, serde_json::Value)> {
+    let serde_json::Value::Object(mut fields) = payload else {
+        return Err(Error::Database(DatabaseError::Internal(
+            "Sync payload must be a JSON object".to_string(),
+        )));
+    };
+    if let Some(payload_asset_id) = fields.remove("asset_id") {
+        if !payload_value_matches_entity_id(&payload_asset_id, asset_id) {
+            return Err(Error::Database(DatabaseError::Internal(format!(
+                "Sync payload PK 'asset_id' does not match entity_id '{asset_id}'"
+            ))));
+        }
+    }
+    let owner = EntityImageOwner::Asset;
+    let role = owner.role();
+    let id = entity_image_id(owner.as_str(), asset_id, role.as_str());
+    fields.insert("id".to_string(), serde_json::Value::String(id.clone()));
+    fields.insert(
+        "entity_type".to_string(),
+        serde_json::Value::String(owner.as_str().to_string()),
+    );
+    fields.insert(
+        "entity_id".to_string(),
+        serde_json::Value::String(asset_id.to_string()),
+    );
+    fields.insert(
+        "role".to_string(),
+        serde_json::Value::String(role.as_str().to_string()),
+    );
+    Ok((id, serde_json::Value::Object(fields)))
 }
 
 fn replay_apply_error(
@@ -2521,8 +2562,14 @@ fn apply_remote_event_lww_tx(
     event_id_value: String,
     client_timestamp_value: String,
     seq_value: i64,
-    mut payload_json: serde_json::Value,
+    payload_json: serde_json::Value,
 ) -> Result<bool> {
+    let (entity, entity_id_value, mut payload_json) = if entity == SyncEntity::AssetLogo {
+        let (id, payload) = translate_legacy_asset_logo_event(&entity_id_value, payload_json)?;
+        (SyncEntity::EntityImage, id, payload)
+    } else {
+        (entity, entity_id_value, payload_json)
+    };
     let wire_entity = entity;
     let entity = entity.conflict_entity();
     let already_applied = sync_applied_events::table
@@ -4158,20 +4205,7 @@ impl AppSyncRepository {
                         });
                     }
 
-                    // A snapshot from a client predating `asset_logos` lacks the table, so
-                    // it is skipped above — but `DELETE FROM assets` still cascades through
-                    // `asset_logos.asset_id ON DELETE CASCADE`. Stash local logos and put
-                    // back the ones whose asset survived the restore.
                     let has_plan = |name: &str| restore_plans.iter().any(|plan| plan.table == name);
-                    let keep_asset_logos = has_plan("assets") && !has_plan("asset_logos");
-                    if keep_asset_logos {
-                        diesel::sql_query(
-                            "CREATE TEMP TABLE _keep_asset_logos AS SELECT * FROM asset_logos",
-                        )
-                        .execute(conn)
-                        .map_err(|err| restore_sql_error("clear", "asset_logos", err))?;
-                    }
-
                     for plan in restore_plans.iter().rev() {
                         diesel::sql_query(&plan.clear_sql)
                             .execute(conn)
@@ -4209,17 +4243,6 @@ impl AppSyncRepository {
                             .execute(conn)
                             .map_err(StorageError::from)?;
                     }
-                    if keep_asset_logos {
-                        diesel::sql_query(
-                            "INSERT OR IGNORE INTO asset_logos SELECT * FROM _keep_asset_logos WHERE asset_id IN (SELECT id FROM assets)",
-                        )
-                        .execute(conn)
-                        .map_err(|err| restore_sql_error("copy", "asset_logos", err))?;
-                        diesel::sql_query("DROP TABLE _keep_asset_logos")
-                            .execute(conn)
-                            .map_err(|err| restore_sql_error("copy", "asset_logos", err))?;
-                    }
-
                     if has_plan("contribution_limits") && !load_table_columns(
                         conn, &snapshot_alias, "sync_entity_metadata"
                     )?.is_empty() {
@@ -4333,7 +4356,7 @@ mod tests {
     };
     use crate::goals::GoalRepository;
     use crate::schema::{
-        accounts, activities, app_settings, asset_logos, assets, goals, goals_allocation,
+        accounts, activities, app_settings, assets, entity_images, goals, goals_allocation,
         import_account_templates, import_templates, platforms, spending_preset_rule_deletions,
         sync_applied_events, sync_device_config, sync_entity_metadata, sync_outbox, taxonomies,
         taxonomy_categories,
@@ -6854,76 +6877,6 @@ mod tests {
 
         assert_eq!(repo.get_cursor().expect("cursor"), 88);
         assert_eq!(count_account_rows(&pool, "acc-from-snapshot"), 1);
-    }
-
-    #[tokio::test]
-    async fn snapshot_restore_of_assets_keeps_local_asset_logos_when_snapshot_lacks_table() {
-        #[derive(diesel::QueryableByName)]
-        struct CountRow {
-            #[diesel(sql_type = diesel::sql_types::BigInt)]
-            c: i64,
-        }
-
-        let (pool, writer, _dir) = setup_db();
-        let repo = AppSyncRepository::new(pool.clone(), writer);
-        let kept_asset_id = "asset-logo-kept";
-        let dropped_asset_id = "asset-logo-dropped";
-
-        // v1 snapshot: has the kept asset but no asset_logos table at all.
-        let snapshot_dir = TestDir::new();
-        let snapshot_path = {
-            let app_data = snapshot_dir.path().to_string_lossy().to_string();
-            let db_path = init(&app_data).expect("init db");
-            run_migrations(&db_path).expect("migrate db");
-            let pool = create_pool(&db_path).expect("create pool");
-            let mut conn = get_connection(&pool).expect("conn");
-            insert_asset_kind_for_test(&mut conn, kept_asset_id, "INVESTMENT")
-                .expect("insert asset");
-            diesel::sql_query("DROP TABLE asset_logos")
-                .execute(&mut conn)
-                .expect("drop asset_logos");
-            db_path
-        };
-
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            for asset_id in [kept_asset_id, dropped_asset_id] {
-                insert_asset_kind_for_test(&mut conn, asset_id, "INVESTMENT")
-                    .expect("insert local asset");
-                diesel::sql_query(format!(
-                    "INSERT INTO asset_logos (asset_id, mime_type, data, sha256, width, height, created_at, updated_at)
-                     VALUES ('{}', 'image/png', 'AAAA', 'abc', 1, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    escape_sqlite_str(asset_id)
-                ))
-                .execute(&mut conn)
-                .expect("insert local logo");
-            }
-        }
-
-        repo.restore_snapshot_tables_from_file(
-            snapshot_path,
-            vec!["assets".to_string()],
-            92,
-            "device-logo-keep".to_string(),
-            Some(1),
-        )
-        .await
-        .expect("restore snapshot");
-
-        assert_eq!(count_asset_rows(&pool, kept_asset_id), 1);
-        assert_eq!(count_asset_rows(&pool, dropped_asset_id), 0);
-        let mut conn = get_connection(&pool).expect("conn");
-        let count_logo = |conn: &mut SqliteConnection, asset_id: &str| -> i64 {
-            let row: CountRow = diesel::sql_query(format!(
-                "SELECT COUNT(*) AS c FROM asset_logos WHERE asset_id = '{}'",
-                escape_sqlite_str(asset_id)
-            ))
-            .get_result(conn)
-            .expect("count logos");
-            row.c
-        };
-        assert_eq!(count_logo(&mut conn, kept_asset_id), 1);
-        assert_eq!(count_logo(&mut conn, dropped_asset_id), 0);
     }
 
     #[tokio::test]
@@ -11076,6 +11029,7 @@ mod tests {
         );
     }
 
+    /// An `asset_logo` row as apps before the move to `entity_images` sent it.
     fn asset_logo_payload(asset_id: &str, data: &str, updated_at: &str) -> serde_json::Value {
         serde_json::json!({
             "asset_id": asset_id,
@@ -11089,21 +11043,79 @@ mod tests {
         })
     }
 
+    /// An `entity_image` row as the outbox sends it.
+    fn entity_image_payload(
+        entity_type: &str,
+        entity_id: &str,
+        role: &str,
+        data: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("{entity_type}:{entity_id}:{role}"),
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "role": role,
+            "mime_type": "image/png",
+            "data": data,
+            "sha256": format!("sha-{data}"),
+            "width": 1,
+            "height": 1,
+            "created_at": "2026-11-29T00:00:00+00:00",
+            "updated_at": "2026-11-29T00:00:00+00:00",
+        })
+    }
+
+    fn image_data(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        image_id: &str,
+    ) -> Option<String> {
+        let mut conn = get_connection(pool).expect("conn");
+        entity_images::table
+            .find(image_id)
+            .select(entity_images::data)
+            .first::<String>(&mut conn)
+            .optional()
+            .expect("query entity image")
+    }
+
     fn asset_logo_data(
         pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
         asset_id: &str,
     ) -> Option<String> {
-        let mut conn = get_connection(pool).expect("conn");
-        asset_logos::table
-            .find(asset_id)
-            .select(asset_logos::data)
-            .first::<String>(&mut conn)
-            .optional()
-            .expect("query asset logo")
+        image_data(pool, &format!("asset:{asset_id}:logo"))
     }
 
+    fn image_clock(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        image_id: &str,
+    ) -> Option<(String, String)> {
+        let mut conn = get_connection(pool).expect("conn");
+        sync_entity_metadata::table
+            .filter(sync_entity_metadata::entity.eq("entity_image"))
+            .filter(sync_entity_metadata::entity_id.eq(image_id))
+            .select((
+                sync_entity_metadata::last_client_timestamp,
+                sync_entity_metadata::last_op,
+            ))
+            .first::<(String, String)>(&mut conn)
+            .optional()
+            .expect("query image clock")
+    }
+
+    fn insert_platform_for_test(conn: &mut SqliteConnection, platform_id: &str) {
+        diesel::sql_query(format!(
+            "INSERT INTO platforms (id, name, url, kind) VALUES ('{}', 'Broker', 'https://broker.example', 'BROKERAGE')",
+            escape_sqlite_str(platform_id)
+        ))
+        .execute(conn)
+        .expect("insert platform");
+    }
+
+    /// A legacy `asset_logo` create, update and delete are translated and
+    /// applied to the `entity_images` row, with the clock kept under the new
+    /// entity and id.
     #[tokio::test]
-    async fn replay_asset_logo_upserts_and_deletes() {
+    async fn replay_translates_legacy_asset_logo_events() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -11127,6 +11139,29 @@ mod tests {
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
             Some("AAAA")
+        );
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            let row: (String, String, String) = entity_images::table
+                .find("asset:asset-logo-a:logo")
+                .select((
+                    entity_images::entity_type,
+                    entity_images::entity_id,
+                    entity_images::role,
+                ))
+                .first(&mut conn)
+                .expect("moved row");
+            assert_eq!(row, ("asset".into(), "asset-logo-a".into(), "logo".into()));
+            let legacy_clocks: i64 = sync_entity_metadata::table
+                .filter(sync_entity_metadata::entity.eq("asset_logo"))
+                .count()
+                .get_result(&mut conn)
+                .expect("legacy clocks");
+            assert_eq!(legacy_clocks, 0, "clocks are kept under entity_image only");
+        }
+        assert_eq!(
+            image_clock(&pool, "asset:asset-logo-a:logo"),
+            Some(("2026-09-02T00:00:00Z".into(), "create".into()))
         );
 
         let applied = repo
@@ -11163,107 +11198,116 @@ mod tests {
         assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
     }
 
+    /// A moved logo carries the clock its `asset_logo` row had, rekeyed by the
+    /// migration. A legacy event older than that clock is rejected, a newer
+    /// one applied, and a re-upload after a delete applied.
     #[tokio::test]
-    async fn replay_asset_logo_reupload_after_delete_applies() {
-        // asset_id is a reusable key: delete = reset, a later re-upload must win.
+    async fn replay_checks_legacy_asset_logo_events_against_the_moved_clock() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
             insert_asset_kind_for_test(&mut conn, "asset-logo-a", "INVESTMENT").expect("asset");
+            // The state the migration leaves for a logo last written at :05.
+            conn.batch_execute(
+                "INSERT INTO entity_images VALUES ('asset:asset-logo-a:logo', 'asset', 'asset-logo-a', 'logo', 'image/png', 'MOVED', 'sha-MOVED', 1, 1, 't', 't');
+                 INSERT INTO sync_entity_metadata (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq)
+                 VALUES ('entity_image', 'asset:asset-logo-a:logo', 'evt-before-move', '2026-09-02T00:00:05Z', 'update', 5)",
+            )
+            .expect("moved row and clock");
         }
         let repo = AppSyncRepository::new(pool.clone(), writer);
+        let legacy = |op, event: &str, at: &str, data: &str| {
+            let payload = if op == SyncOperation::Delete {
+                serde_json::json!({ "asset_id": "asset-logo-a" })
+            } else {
+                asset_logo_payload("asset-logo-a", data, at)
+            };
+            repo.apply_remote_event_lww(
+                SyncEntity::AssetLogo,
+                "asset-logo-a".to_string(),
+                op,
+                event.to_string(),
+                at.to_string(),
+                9,
+                payload,
+            )
+        };
 
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Create,
-                "evt-logo-create".to_string(),
-                "2026-09-02T00:00:00Z".to_string(),
-                1,
-                asset_logo_payload("asset-logo-a", "AAAA", "2026-09-02T00:00:00+00:00"),
-            )
-            .await
-            .expect("create"));
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Delete,
-                "evt-logo-delete".to_string(),
-                "2026-09-02T00:00:01Z".to_string(),
-                2,
-                serde_json::json!({ "asset_id": "asset-logo-a" }),
-            )
-            .await
-            .expect("delete"));
-        assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
-
-        let applied = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Create,
-                "evt-logo-recreate".to_string(),
-                "2026-09-02T00:00:02Z".to_string(),
-                3,
-                asset_logo_payload("asset-logo-a", "CCCC", "2026-09-02T00:00:02+00:00"),
-            )
-            .await
-            .expect("re-upload after delete");
-        assert!(
-            applied,
-            "re-upload after delete must apply (pure LWW, no tombstone)"
-        );
+        let stale = legacy(
+            SyncOperation::Update,
+            "evt-stale",
+            "2026-09-02T00:00:03Z",
+            "STALE",
+        )
+        .await
+        .expect("stale event");
+        assert!(!stale, "an event older than the moved clock is rejected");
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
-            Some("CCCC")
+            Some("MOVED")
         );
-    }
 
-    #[tokio::test]
-    async fn replay_asset_logo_stale_delete_does_not_clobber_newer_upload() {
-        let (pool, writer, _dir) = setup_db();
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            insert_asset_kind_for_test(&mut conn, "asset-logo-a", "INVESTMENT").expect("asset");
-        }
-        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let stale_delete = legacy(
+            SyncOperation::Delete,
+            "evt-stale-delete",
+            "2026-09-02T00:00:04Z",
+            "",
+        )
+        .await
+        .expect("stale delete");
+        assert!(!stale_delete);
+        assert_eq!(
+            asset_logo_data(&pool, "asset-logo-a").as_deref(),
+            Some("MOVED")
+        );
 
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Update,
-                "evt-logo-newer".to_string(),
-                "2026-09-02T00:00:05Z".to_string(),
-                1,
-                asset_logo_payload("asset-logo-a", "NEWER", "2026-09-02T00:00:05+00:00"),
-            )
-            .await
-            .expect("newer upload"));
-
-        let applied = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Delete,
-                "evt-logo-stale-delete".to_string(),
-                "2026-09-02T00:00:01Z".to_string(),
-                2,
-                serde_json::json!({ "asset_id": "asset-logo-a" }),
-            )
-            .await
-            .expect("stale delete");
-        assert!(!applied, "a stale delete must not be applied");
+        let newer = legacy(
+            SyncOperation::Update,
+            "evt-newer",
+            "2026-09-02T00:00:06Z",
+            "NEWER",
+        )
+        .await
+        .expect("newer event");
+        assert!(newer);
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
             Some("NEWER")
         );
+
+        legacy(
+            SyncOperation::Delete,
+            "evt-delete",
+            "2026-09-02T00:00:07Z",
+            "",
+        )
+        .await
+        .expect("delete");
+        assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
+        let reupload = legacy(
+            SyncOperation::Create,
+            "evt-reupload",
+            "2026-09-02T00:00:08Z",
+            "AGAIN",
+        )
+        .await
+        .expect("re-upload");
+        assert!(
+            reupload,
+            "image ids are reusable: a re-upload after delete wins"
+        );
+        assert_eq!(
+            asset_logo_data(&pool, "asset-logo-a").as_deref(),
+            Some("AGAIN")
+        );
+        assert_eq!(
+            image_clock(&pool, "asset:asset-logo-a:logo"),
+            Some(("2026-09-02T00:00:08Z".into(), "create".into()))
+        );
     }
 
     #[tokio::test]
-    async fn replay_asset_logo_rejects_pk_mismatch() {
+    async fn replay_legacy_asset_logo_rejects_pk_mismatch() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -11292,31 +11336,193 @@ mod tests {
         assert_eq!(asset_logo_data(&pool, "asset-logo-b"), None);
     }
 
+    /// `entity_id` has no foreign key: an image that arrives after its owner
+    /// was deleted is stored, not dead-lettered, and no read returns it.
     #[tokio::test]
-    async fn replay_asset_logo_for_missing_asset_is_foreign_key_violation() {
-        let (pool, writer, _dir) = setup_db();
-        let repo = AppSyncRepository::new(pool.clone(), writer);
+    async fn late_image_after_owner_delete_is_stored_but_invisible() {
+        use crate::entity_images::EntityImageRepository;
+        use wealthfolio_core::entity_images::{
+            EntityImageKey, EntityImageOwner, EntityImageRepositoryTrait,
+        };
 
-        let err = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "ghost-asset".to_string(),
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let images = EntityImageRepository::new(pool.clone(), writer);
+
+        for (entity, id) in [
+            (SyncEntity::AssetLogo, "ghost-asset"),
+            (SyncEntity::EntityImage, "account:ghost-account:logo"),
+        ] {
+            let payload = if entity == SyncEntity::AssetLogo {
+                asset_logo_payload("ghost-asset", "LATE", "2026-09-02T00:00:00+00:00")
+            } else {
+                entity_image_payload("account", "ghost-account", "logo", "LATE")
+            };
+            let applied = repo
+                .apply_remote_events_lww_batch(vec![(
+                    entity,
+                    id.to_string(),
+                    SyncOperation::Create,
+                    format!("evt-late-{id}"),
+                    "2026-11-29T00:00:00Z".to_string(),
+                    1,
+                    payload,
+                )])
+                .await
+                .expect("late image");
+            assert_eq!(applied, 1, "{id} is applied, not dead-lettered");
+        }
+
+        assert_eq!(
+            asset_logo_data(&pool, "ghost-asset").as_deref(),
+            Some("LATE")
+        );
+        assert_eq!(
+            image_data(&pool, "account:ghost-account:logo").as_deref(),
+            Some("LATE")
+        );
+        assert!(images.list_summaries().expect("list").is_empty());
+        let key = EntityImageKey::new(
+            EntityImageOwner::Account,
+            "ghost-account",
+            EntityImageOwner::Account.role(),
+        )
+        .expect("key");
+        assert_eq!(images.get(&key).expect("get"), None);
+    }
+
+    /// Applying a synced owner delete removes that owner's image through the
+    /// owner table's trigger, for every owner table.
+    #[tokio::test]
+    async fn replayed_owner_delete_removes_its_image() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_asset_kind_for_test(&mut conn, "owner-asset", "INVESTMENT").expect("asset");
+            insert_platform_for_test(&mut conn, "OWNER_PLATFORM");
+            insert_account_for_test(&mut conn, "owner-account").expect("account");
+            insert_goal_for_test(&mut conn, "owner-goal").expect("goal");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let owners = [
+            (SyncEntity::Asset, "asset", "owner-asset", "logo"),
+            (SyncEntity::Platform, "platform", "OWNER_PLATFORM", "logo"),
+            (SyncEntity::Account, "account", "owner-account", "logo"),
+            (SyncEntity::Goal, "goal", "owner-goal", "cover"),
+        ];
+        for (_, entity_type, entity_id, role) in owners {
+            let image_id = format!("{entity_type}:{entity_id}:{role}");
+            repo.apply_remote_event_lww(
+                SyncEntity::EntityImage,
+                image_id.clone(),
                 SyncOperation::Create,
-                "evt-logo-orphan".to_string(),
-                "2026-09-02T00:00:00Z".to_string(),
+                format!("evt-image-{image_id}"),
+                "2026-11-29T00:00:00Z".to_string(),
                 1,
-                asset_logo_payload("ghost-asset", "AAAA", "2026-09-02T00:00:00+00:00"),
+                entity_image_payload(entity_type, entity_id, role, "AAAA"),
             )
             .await
-            .expect_err("missing asset should fail");
-        let message = err.to_string();
-        assert!(message.contains("entity=AssetLogo"), "{message}");
-        assert!(message.contains("table=asset_logos"), "{message}");
-        assert!(
-            message.to_ascii_lowercase().contains("foreign key"),
-            "{message}"
-        );
-        assert_eq!(asset_logo_data(&pool, "ghost-asset"), None);
+            .expect("image create");
+            assert_eq!(image_data(&pool, &image_id).as_deref(), Some("AAAA"));
+        }
+
+        for (entity, entity_type, entity_id, role) in owners {
+            let applied = repo
+                .apply_remote_event_lww(
+                    entity,
+                    entity_id.to_string(),
+                    SyncOperation::Delete,
+                    format!("evt-owner-delete-{entity_id}"),
+                    "2026-11-29T00:00:01Z".to_string(),
+                    2,
+                    serde_json::json!({ "id": entity_id }),
+                )
+                .await
+                .expect("owner delete");
+            assert!(applied, "{entity_type} delete applied");
+            assert_eq!(
+                image_data(&pool, &format!("{entity_type}:{entity_id}:{role}")),
+                None,
+                "{entity_type} image removed"
+            );
+        }
+    }
+
+    /// An `asset_logo` event queued before the move stays in the outbox and is
+    /// still read, so it is pushed under its old name and peers translate it.
+    #[tokio::test]
+    async fn pending_legacy_asset_logo_outbox_event_is_still_sent() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(format!(
+                "INSERT INTO sync_outbox (event_id, entity, entity_id, op, client_timestamp, payload, payload_key_version, sent, status, retry_count, created_at)
+                 VALUES ('evt-queued-logo', 'asset_logo', 'asset-a', 'update', '2026-11-28T00:00:00Z', '{}', 1, 0, 'pending', 0, '2026-11-28T00:00:00Z')",
+                escape_sqlite_str(&asset_logo_payload("asset-a", "QUEUED", "2026-11-28T00:00:00+00:00").to_string())
+            ))
+            .execute(&mut conn)
+            .expect("queued legacy event");
+        }
+        let repo = AppSyncRepository::new(pool, writer);
+        let pending = repo.list_pending_outbox(10).expect("pending outbox");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].entity, SyncEntity::AssetLogo);
+        assert_eq!(pending[0].entity_id, "asset-a");
+    }
+
+    /// A snapshot taken and restored at the same schema version keeps every
+    /// owner's image, after the owners' delete triggers ran during the clear.
+    #[tokio::test]
+    async fn snapshot_round_trip_keeps_entity_images() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let image_rows = [
+            ("asset", "snap-asset", "logo"),
+            ("platform", "SNAP_PLATFORM", "logo"),
+            ("account", "snap-account", "logo"),
+            ("goal", "snap-goal", "cover"),
+        ];
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_asset_kind_for_test(&mut conn, "snap-asset", "INVESTMENT").expect("asset");
+            insert_platform_for_test(&mut conn, "SNAP_PLATFORM");
+            insert_account_for_test(&mut conn, "snap-account").expect("account");
+            insert_goal_for_test(&mut conn, "snap-goal").expect("goal");
+            for (entity_type, entity_id, role) in image_rows {
+                diesel::sql_query(format!(
+                    "INSERT INTO entity_images VALUES ('{entity_type}:{entity_id}:{role}', '{entity_type}', '{entity_id}', '{role}', 'image/png', 'DATA-{entity_id}', 'sha', 1, 1, 't', 't')"
+                ))
+                .execute(&mut conn)
+                .expect("insert image");
+            }
+        }
+
+        let payload = repo
+            .export_snapshot_sqlite_image(Vec::new())
+            .await
+            .expect("export snapshot");
+        let exported_dir = tempdir().expect("tempdir");
+        let exported_path = exported_dir.path().join("images-snapshot.db");
+        std::fs::write(&exported_path, payload).expect("write snapshot db");
+
+        // Restore over the same device: every owner and image is cleared first.
+        repo.restore_snapshot_tables_from_file(
+            exported_path.to_string_lossy().to_string(),
+            Vec::new(),
+            1,
+            "device-restored".to_string(),
+            Some(1),
+        )
+        .await
+        .expect("restore snapshot");
+
+        for (entity_type, entity_id, role) in image_rows {
+            assert_eq!(
+                image_data(&pool, &format!("{entity_type}:{entity_id}:{role}")),
+                Some(format!("DATA-{entity_id}")),
+                "{entity_type} image kept"
+            );
+        }
     }
 
     #[tokio::test]

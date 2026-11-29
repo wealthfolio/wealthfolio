@@ -168,8 +168,8 @@ pub fn default_adapter_descriptors() -> Vec<EntityAdapterDescriptor> {
             table_name: "addon_storage",
         },
         EntityAdapterDescriptor {
-            entity: SyncEntity::AssetLogo,
-            table_name: "asset_logos",
+            entity: SyncEntity::EntityImage,
+            table_name: "entity_images",
         },
     ]
 }
