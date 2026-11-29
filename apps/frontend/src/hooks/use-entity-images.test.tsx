@@ -3,19 +3,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AssetLogoRegistrySync } from "@/components/asset-logo-registry-sync";
-import { assetLogoRegistry } from "@/lib/asset-logo-registry";
+import { EntityImageRegistrySync } from "@/components/entity-image-registry-sync";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
-import type { AssetLogo, AssetLogoSummary } from "@/lib/types";
+import type { EntityImage, EntityImageSummary } from "@/lib/types";
 import { render } from "@/test/render";
-import { useAssetLogoMutations } from "./use-asset-logos";
+import { useEntityImageMutations } from "./use-entity-images";
 
 const { adapters, toastMock } = vi.hoisted(() => ({
   adapters: {
-    listAssetLogos: vi.fn(),
-    getAssetLogo: vi.fn(),
-    upsertAssetLogo: vi.fn(),
-    deleteAssetLogo: vi.fn(),
+    listEntityImages: vi.fn(),
+    getEntityImage: vi.fn(),
+    setEntityImage: vi.fn(),
+    deleteEntityImage: vi.fn(),
     logger: { error: vi.fn() },
   },
   toastMock: vi.fn(),
@@ -24,10 +24,13 @@ const { adapters, toastMock } = vi.hoisted(() => ({
 vi.mock("@/adapters", () => adapters);
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({ toast: toastMock }));
 
-const INDEX_KEY = [QueryKeys.ASSET_LOGO_INDEX];
+const INDEX_KEY = [QueryKeys.ENTITY_IMAGE_INDEX];
 
-const savedLogo: AssetLogo = {
-  assetId: "a1",
+const savedLogo: EntityImage = {
+  id: "asset:a1:logo",
+  entityType: "asset",
+  entityId: "a1",
+  role: "logo",
   mimeType: "image/png",
   dataBase64: "AAAA",
   sha256: "sha-new",
@@ -47,40 +50,46 @@ function createWrapper() {
   return { queryClient, wrapper };
 }
 
-describe("useAssetLogoMutations", () => {
+describe("useEntityImageMutations", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    assetLogoRegistry.reset();
-    adapters.listAssetLogos.mockResolvedValue([]);
+    entityImageRegistry.reset();
+    adapters.listEntityImages.mockResolvedValue([]);
   });
 
   it("primes the registry, updates the index and toasts on save", async () => {
-    adapters.upsertAssetLogo.mockResolvedValue(savedLogo);
+    adapters.setEntityImage.mockResolvedValue(savedLogo);
     const { queryClient, wrapper } = createWrapper();
-    queryClient.setQueryData<AssetLogoSummary[]>(INDEX_KEY, [
+    queryClient.setQueryData<EntityImageSummary[]>(INDEX_KEY, [
       {
-        assetId: "other",
+        entityType: "asset",
+        entityId: "other",
+        role: "logo",
         displayCode: "MSFT",
         sha256: "sha-other",
         updatedAt: "2026-01-01T00:00:00Z",
       },
     ]);
-    const { result } = renderHook(() => useAssetLogoMutations(), { wrapper });
+    const { result } = renderHook(() => useEntityImageMutations(), { wrapper });
 
     await act(async () => {
-      await result.current.setLogo.mutateAsync({
-        assetId: "a1",
+      await result.current.setImage.mutateAsync({
+        entityType: "asset",
+        entityId: "a1",
+        role: "logo",
         dataBase64: "AAAA",
         displayCode: "AAPL",
       });
     });
 
-    expect(adapters.upsertAssetLogo).toHaveBeenCalledWith("a1", { dataBase64: "AAAA" });
-    expect(assetLogoRegistry.getDataUri("sha-new")).toBe("data:image/png;base64,AAAA");
-    const index = queryClient.getQueryData<AssetLogoSummary[]>(INDEX_KEY);
+    expect(adapters.setEntityImage).toHaveBeenCalledWith("asset", "a1", "logo", "AAAA");
+    expect(entityImageRegistry.getDataUri("sha-new")).toBe("data:image/png;base64,AAAA");
+    const index = queryClient.getQueryData<EntityImageSummary[]>(INDEX_KEY);
     expect(index).toHaveLength(2);
     expect(index).toContainEqual({
-      assetId: "a1",
+      entityType: "asset",
+      entityId: "a1",
+      role: "logo",
       displayCode: "AAPL",
       sha256: "sha-new",
       updatedAt: savedLogo.updatedAt,
@@ -89,36 +98,44 @@ describe("useAssetLogoMutations", () => {
   });
 
   it("drops the index entry and toasts on reset", async () => {
-    adapters.deleteAssetLogo.mockResolvedValue(undefined);
+    adapters.deleteEntityImage.mockResolvedValue(undefined);
     const { queryClient, wrapper } = createWrapper();
-    queryClient.setQueryData<AssetLogoSummary[]>(INDEX_KEY, [
+    queryClient.setQueryData<EntityImageSummary[]>(INDEX_KEY, [
       {
-        assetId: "a1",
+        entityType: "asset",
+        entityId: "a1",
+        role: "logo",
         displayCode: "AAPL",
         sha256: "sha-a1",
         updatedAt: "2026-01-01T00:00:00Z",
       },
     ]);
-    const { result } = renderHook(() => useAssetLogoMutations(), { wrapper });
+    const { result } = renderHook(() => useEntityImageMutations(), { wrapper });
 
     await act(async () => {
-      await result.current.resetLogo.mutateAsync("a1");
+      await result.current.resetImage.mutateAsync({
+        entityType: "asset",
+        entityId: "a1",
+        role: "logo",
+      });
     });
 
-    expect(adapters.deleteAssetLogo).toHaveBeenCalledWith("a1");
-    expect(queryClient.getQueryData<AssetLogoSummary[]>(INDEX_KEY)).toEqual([]);
+    expect(adapters.deleteEntityImage).toHaveBeenCalledWith("asset", "a1", "logo");
+    expect(queryClient.getQueryData<EntityImageSummary[]>(INDEX_KEY)).toEqual([]);
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 
   it("logs and shows a destructive toast when the backend rejects the upload", async () => {
-    adapters.upsertAssetLogo.mockRejectedValue(new Error("image exceeds 150 KB"));
+    adapters.setEntityImage.mockRejectedValue(new Error("image exceeds 150 KB"));
     const { wrapper } = createWrapper();
-    const { result } = renderHook(() => useAssetLogoMutations(), { wrapper });
+    const { result } = renderHook(() => useEntityImageMutations(), { wrapper });
 
     await act(async () => {
-      await result.current.setLogo.mutateAsync({ assetId: "a1", dataBase64: "AAAA" }).catch(() => {
-        // expected
-      });
+      await result.current.setImage
+        .mutateAsync({ entityType: "goal", entityId: "g1", role: "cover", dataBase64: "AAAA" })
+        .catch(() => {
+          // expected
+        });
     });
 
     expect(adapters.logger.error).toHaveBeenCalled();
@@ -128,28 +145,30 @@ describe("useAssetLogoMutations", () => {
   });
 });
 
-describe("AssetLogoRegistrySync", () => {
+describe("EntityImageRegistrySync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    assetLogoRegistry.reset();
+    entityImageRegistry.reset();
   });
 
   it("feeds the fetched index into the registry and resets on unmount", async () => {
-    adapters.listAssetLogos.mockResolvedValue([
+    adapters.listEntityImages.mockResolvedValue([
       {
-        assetId: "a1",
+        entityType: "asset",
+        entityId: "a1",
+        role: "logo",
         displayCode: "AAPL",
         sha256: "sha-a1",
         updatedAt: "2026-01-01T00:00:00Z",
       },
-    ] satisfies AssetLogoSummary[]);
+    ] satisfies EntityImageSummary[]);
     const { wrapper } = createWrapper();
 
-    const view = render(<AssetLogoRegistrySync />, { wrapper });
+    const view = render(<EntityImageRegistrySync />, { wrapper });
 
-    await waitFor(() => expect(assetLogoRegistry.resolve({ assetId: "a1" })).toBeDefined());
+    await waitFor(() => expect(entityImageRegistry.resolve({ assetId: "a1" })).toBeDefined());
 
     view.unmount();
-    expect(assetLogoRegistry.resolve({ assetId: "a1" })).toBeUndefined();
+    expect(entityImageRegistry.resolve({ assetId: "a1" })).toBeUndefined();
   });
 });

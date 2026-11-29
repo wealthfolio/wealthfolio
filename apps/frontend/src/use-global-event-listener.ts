@@ -17,7 +17,7 @@ import {
 } from "@/adapters";
 import { usePortfolioSyncOptional } from "@/context/portfolio-sync-context";
 import { useIsMobileViewport } from "@/hooks/use-platform";
-import { assetLogoRegistry } from "@/lib/asset-logo-registry";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
 import {
   invalidateAfterAssetClassificationsChanged,
@@ -243,7 +243,7 @@ const useGlobalEventListener = () => {
     };
 
     const handleDatabaseRestored = () => {
-      assetLogoRegistry.reset();
+      entityImageRegistry.reset();
       queryClientRef.current.invalidateQueries();
       toast.success(translationRef.current("common:globalEvents.databaseRestored"), {
         description: translationRef.current("common:globalEvents.databaseRestoredDescription"),

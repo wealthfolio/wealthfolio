@@ -116,6 +116,9 @@ export * from "../shared/exports";
 // Asset Logo Commands
 export * from "../shared/asset-logos";
 
+// Entity Image Commands
+export * from "../shared/entity-images";
+
 // Contribution Limits Commands
 export * from "../shared/contribution-limits";
 

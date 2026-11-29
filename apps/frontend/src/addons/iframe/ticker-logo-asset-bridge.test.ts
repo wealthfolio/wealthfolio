@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { AssetLogoRegistry } from "@/lib/asset-logo-registry";
-import type { AssetLogo } from "@/lib/types";
+import { EntityImageRegistry } from "@/lib/entity-image-registry";
+import type { EntityImage } from "@/lib/types";
 import {
   normalizeTickerLogoSymbol,
   resolveTickerLogoFilename,
@@ -9,11 +9,14 @@ import {
   TickerLogoAssetBridge,
 } from "./ticker-logo-asset-bridge";
 
-vi.mock("@/adapters", () => ({ getAssetLogo: vi.fn() }));
+vi.mock("@/adapters", () => ({ getEntityImage: vi.fn() }));
 
-function customLogo(assetId: string, bytes: string): AssetLogo {
+function customLogo(assetId: string, bytes: string): EntityImage {
   return {
-    assetId,
+    id: `asset:${assetId}:logo`,
+    entityType: "asset",
+    entityId: assetId,
+    role: "logo",
     mimeType: "image/png",
     dataBase64: btoa(bytes),
     sha256: `sha-${assetId}-${bytes}`,
@@ -26,10 +29,12 @@ function customLogo(assetId: string, bytes: string): AssetLogo {
 
 function registryWith(assetId: string, displayCode: string, bytes: string) {
   const logo = customLogo(assetId, bytes);
-  const registry = new AssetLogoRegistry(vi.fn().mockResolvedValue(logo));
+  const registry = new EntityImageRegistry(vi.fn().mockResolvedValue(logo));
   registry.setIndex([
     {
-      assetId,
+      entityType: "asset",
+      role: "logo",
+      entityId: assetId,
       displayCode,
       sha256: logo.sha256,
       updatedAt: logo.updatedAt,
@@ -190,7 +195,9 @@ describe("TickerLogoAssetBridge", () => {
 
   it("shows a new override without evicting the bundled cache", async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(pngResponse("bundled")));
-    const registry = new AssetLogoRegistry(vi.fn().mockResolvedValue(customLogo("a1", "override")));
+    const registry = new EntityImageRegistry(
+      vi.fn().mockResolvedValue(customLogo("a1", "override")),
+    );
     const bridge = new TickerLogoAssetBridge(fetchMock as unknown as typeof fetch, 2, registry);
 
     const bundled = await bridge.load("AAPL");
@@ -199,7 +206,9 @@ describe("TickerLogoAssetBridge", () => {
 
     registry.setIndex([
       {
-        assetId: "a1",
+        entityType: "asset",
+        role: "logo",
+        entityId: "a1",
         displayCode: "AAPL",
         sha256: "sha-a1-override",
         updatedAt: "2026-09-02T00:00:00Z",

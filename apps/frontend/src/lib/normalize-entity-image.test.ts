@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   computeContainRect,
+  computeCoverRect,
   LOGO_MAX_INPUT_BYTES,
   LOGO_MAX_OUTPUT_BYTES,
   LogoImageError,
+  normalizeCoverImage,
   normalizeLogoImage,
   sniffImageType,
-} from "./normalize-logo-image";
+} from "./normalize-entity-image";
 
 const PNG_1X1_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -28,8 +30,11 @@ function blobWithSize(size: number, type = "image/png"): Blob {
 
 /** Controls what the stubbed `Image` reports and whether it loads. */
 const imageStub = { width: 100, height: 100, fail: false };
-/** Byte size returned by `toBlob` for a given canvas size. */
+/** Byte size returned by `toBlob` for a given canvas width. */
 const blobSizeBySize = new Map<number, number>();
+/** Byte size returned by `toBlob` for a given canvas width and JPEG quality. */
+const blobSizeByQuality = new Map<string, number>();
+const toBlobCalls: { width: number; height: number; type?: string; quality?: number }[] = [];
 
 class FakeImage {
   naturalWidth = 0;
@@ -59,8 +64,10 @@ async function expectCode(promise: Promise<unknown>, code: LogoImageError["code"
   await expect(promise).rejects.toBeInstanceOf(LogoImageError);
 }
 
-describe("normalize-logo-image", () => {
+describe("normalize-entity-image", () => {
   beforeEach(() => {
+    blobSizeByQuality.clear();
+    toBlobCalls.length = 0;
     imageStub.width = 100;
     imageStub.height = 100;
     imageStub.fail = false;
@@ -77,6 +84,8 @@ describe("normalize-logo-image", () => {
         ({
           drawImage,
           clearRect: vi.fn(),
+          fillRect: vi.fn(),
+          fillStyle: "",
           imageSmoothingEnabled: false,
           imageSmoothingQuality: "low",
         }) as unknown as CanvasRenderingContext2D,
@@ -84,9 +93,13 @@ describe("normalize-logo-image", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
       this: HTMLCanvasElement,
       callback: BlobCallback,
+      type?: string,
+      quality?: number,
     ) {
-      const size = blobSizeBySize.get(this.width) ?? 1024;
-      callback(size < 0 ? null : blobWithSize(size));
+      toBlobCalls.push({ width: this.width, height: this.height, type, quality });
+      const size =
+        blobSizeByQuality.get(`${this.width}:${quality}`) ?? blobSizeBySize.get(this.width) ?? 1024;
+      callback(size < 0 ? null : blobWithSize(size, type));
     });
   });
 
@@ -222,6 +235,67 @@ describe("normalize-logo-image", () => {
       blobSizeBySize.set(256, -1);
 
       await expectCode(normalizeLogoImage(new Blob(["x"], { type: "image/png" })), "encode_failed");
+    });
+  });
+
+  describe("computeCoverRect", () => {
+    it("crops wide sources to the frame height", () => {
+      expect(computeCoverRect(2000, 500, 1400, 580)).toEqual({
+        x: -460,
+        y: 0,
+        width: 2320,
+        height: 580,
+      });
+    });
+
+    it("crops tall sources to the frame width", () => {
+      expect(computeCoverRect(100, 200, 1400, 580)).toEqual({
+        x: 0,
+        y: -1110,
+        width: 1400,
+        height: 2800,
+      });
+    });
+  });
+
+  describe("normalizeCoverImage", () => {
+    it("returns a 1400x580 JPEG cropped to fill the frame", async () => {
+      imageStub.width = 1400;
+      imageStub.height = 1400;
+
+      const result = await normalizeCoverImage(new Blob(["x"], { type: "image/png" }));
+
+      expect(result).toMatchObject({ mimeType: "image/jpeg", width: 1400, height: 580 });
+      expect(result.dataUri.startsWith("data:image/jpeg;base64,")).toBe(true);
+      expect(toBlobCalls).toEqual([
+        { width: 1400, height: 580, type: "image/jpeg", quality: 0.85 },
+      ]);
+      expect(drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, -410, 1400, 1400);
+    });
+
+    it("lowers the quality, then the size, until the JPEG fits the cap", async () => {
+      blobSizeByQuality.set("1400:0.85", LOGO_MAX_OUTPUT_BYTES + 1);
+      blobSizeByQuality.set("1400:0.7", LOGO_MAX_OUTPUT_BYTES + 1);
+      blobSizeByQuality.set("700:0.85", 90_000);
+
+      const result = await normalizeCoverImage(new Blob(["x"], { type: "image/jpeg" }));
+
+      expect(result).toMatchObject({ width: 700, height: 290 });
+      expect(toBlobCalls.map((call) => `${call.width}:${call.quality}`)).toEqual([
+        "1400:0.85",
+        "1400:0.7",
+        "700:0.85",
+      ]);
+    });
+
+    it("fails with too_large_output when every attempt exceeds the cap", async () => {
+      blobSizeBySize.set(1400, LOGO_MAX_OUTPUT_BYTES + 1);
+      blobSizeBySize.set(700, LOGO_MAX_OUTPUT_BYTES + 1);
+
+      await expectCode(
+        normalizeCoverImage(new Blob(["x"], { type: "image/png" })),
+        "too_large_output",
+      );
     });
   });
 });
