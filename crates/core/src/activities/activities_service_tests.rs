@@ -1681,7 +1681,9 @@ pub(crate) mod tests {
                 .unwrap_or(existing.needs_review);
             existing.currency = activity_update.currency;
             existing.fx_rate = activity_update.fx_rate.unwrap_or(existing.fx_rate);
-            existing.notes = activity_update.notes;
+            if let Some(notes) = activity_update.notes {
+                existing.notes = notes;
+            }
             // Mirror the storage repository: a patch without metadata keeps
             // the stored blob; a supplied blob replaces it.
             existing.metadata = match activity_update.metadata {
@@ -4769,7 +4771,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(25))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected note".to_string()),
+                notes: Some(Some("corrected note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -6662,7 +6664,7 @@ pub(crate) mod tests {
         update.quantity = None;
         update.unit_price = None;
         update.amount = None;
-        update.notes = Some("Updated note".to_string());
+        update.notes = Some(Some("Updated note".to_string()));
 
         let result = activity_service.update_activity(update).await;
 
@@ -17364,7 +17366,7 @@ pub(crate) mod tests {
         outgoing.unit_price = None;
         outgoing.fee = None;
         outgoing.amount = None;
-        outgoing.notes = Some("notes only".into());
+        outgoing.notes = Some(Some("notes only".into()));
         service.update_activity(outgoing.clone()).await.unwrap();
         let incoming = repository.get_activity(&created.transfer_in.id).unwrap();
         assert_eq!(incoming.amount, Some(dec!(920)));
@@ -19566,7 +19568,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(750))),
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("moved funds".to_string()),
+            notes: Some(Some("moved funds".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -19655,7 +19657,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(150))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected".to_string()),
+                notes: Some(Some("corrected".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -19724,7 +19726,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(600))),
                 status: Some(ActivityStatus::Posted),
                 needs_review: None,
-                notes: Some("just a note".to_string()),
+                notes: Some(Some("just a note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -21400,20 +21402,20 @@ pub(crate) mod tests {
                     amount: Some(Some(dec!(125))),
                     status: None,
                     needs_review: Some(false),
-                    notes: primary.notes.clone(),
+                    notes: None,
                     fx_rate: None,
                     metadata: None,
                 };
                 // Explicit date/note corrections also belong to one record.
                 if bulk {
                     update.activity_date = "2026-01-19T00:00:00Z".into();
-                    update.notes = None;
+                    update.notes = Some(None);
                 }
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 let linked = preview.linked.unwrap();
                 assert_eq!(linked.activity_date, counterpart.activity_date);
-                assert_eq!(linked.update.notes, counterpart.notes);
+                assert_eq!(linked.update.notes, Some(counterpart.notes.clone()));
                 assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                 assert_eq!(linked.update.needs_review, Some(false));
                 assert_eq!(
@@ -21437,7 +21439,13 @@ pub(crate) mod tests {
                 }
                 let edited = repository.get_activity(primary_id).unwrap();
                 assert_eq!(edited.activity_date, utc(&update.activity_date));
-                assert_eq!(edited.notes, update.notes);
+                assert_eq!(
+                    edited.notes,
+                    update
+                        .notes
+                        .clone()
+                        .unwrap_or_else(|| primary.notes.clone())
+                );
                 let stored = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(stored.activity_date, counterpart.activity_date);
                 assert_eq!(stored.notes, counterpart.notes);
@@ -21520,20 +21528,20 @@ pub(crate) mod tests {
                         amount: Some(Some(dec!(125))),
                         status: None,
                         needs_review: Some(false),
-                        notes: edited_notes.clone(),
+                        notes: Some(edited_notes.clone()),
                         fx_rate: None,
                         metadata: None,
                     }).unwrap();
                     let linked = preview.linked.unwrap();
                     proptest::prop_assert_eq!(preview.activity.activity_date, utc("2026-01-22T00:00:00Z"));
-                    proptest::prop_assert_eq!(&preview.activity.update.notes, &edited_notes);
+                    proptest::prop_assert_eq!(&preview.activity.update.notes, &Some(edited_notes.clone()));
                     let (expected_date, expected_notes) = if sourced {
                         (counterpart.activity_date, &counterpart.notes)
                     } else {
                         (utc("2026-01-22T00:00:00Z"), &edited_notes)
                     };
                     proptest::prop_assert_eq!(linked.activity_date, expected_date);
-                    proptest::prop_assert_eq!(&linked.update.notes, expected_notes);
+                    proptest::prop_assert_eq!(&linked.update.notes, &Some(expected_notes.clone()));
                     proptest::prop_assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                     proptest::prop_assert_eq!(linked.update.needs_review, Some(false));
                     proptest::prop_assert_eq!(stored_snapshot(&repository), before);
@@ -21886,14 +21894,17 @@ pub(crate) mod tests {
                 update.amount = None;
                 update.activity_type = primary.activity_type.clone();
                 update.activity_date = "2026-01-19T00:00:00Z".into();
-                update.notes = Some("Corrected description".into());
+                update.notes = Some(Some("Corrected description".into()));
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 assert_eq!(
                     preview.linked.as_ref().unwrap().activity_date,
                     utc(&update.activity_date)
                 );
-                assert_eq!(preview.linked.unwrap().update.notes, counterpart.notes);
+                assert_eq!(
+                    preview.linked.unwrap().update.notes,
+                    Some(counterpart.notes.clone())
+                );
                 assert_eq!(stored_snapshot(&repository), before);
                 if bulk {
                     let saved = service
@@ -21910,7 +21921,7 @@ pub(crate) mod tests {
                 }
                 assert_eq!(
                     repository.get_activity(selected).unwrap().notes,
-                    update.notes
+                    update.notes.flatten()
                 );
                 let saved = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(saved.activity_date, utc(&update.activity_date));
@@ -21944,7 +21955,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(150))),
             status: None,
             needs_review: None,
-            notes: Some("rent".to_string()),
+            notes: Some(Some("rent".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -21957,7 +21968,14 @@ pub(crate) mod tests {
         assert_eq!(linked.update.account_id, "acc-b");
         assert_eq!(linked.activity_date, utc("2024-02-01T00:00:00Z"));
         assert_eq!(linked.update.amount, Some(Some(dec!(150))));
-        assert_eq!(linked.update.notes.as_deref(), Some("rent"));
+        assert_eq!(
+            linked
+                .update
+                .notes
+                .as_ref()
+                .and_then(|notes| notes.as_deref()),
+            Some("rent")
+        );
         assert_eq!(stored_snapshot(&activity_repository), before);
     }
 
@@ -22646,7 +22664,7 @@ pub(crate) mod tests {
         let mut edit = conversion_update("out", "acc-2");
         edit.activity_date = "2026-02-05".into();
         edit.quantity = Some(Some(dec!(20)));
-        edit.notes = Some("switch".into());
+        edit.notes = Some(Some("switch".into()));
         service.update_activity(edit).await.unwrap();
         let leaving = repository.get_activity("out").unwrap();
         let arriving = repository.get_activity("in").unwrap();
@@ -23477,7 +23495,7 @@ pub(crate) mod tests {
         // A sale at 11:00 would read the conversion as folded at 10:00.
         let mut notes = conversion_update("in", "acc-1");
         notes.activity_date = "2026-02-03T12:00:00Z".into();
-        notes.notes = Some("switch".into());
+        notes.notes = Some(Some("switch".into()));
         service.update_activity(notes).await.unwrap();
         assert_eq!(at("out"), "2026-02-03T10:00:00+00:00");
         assert_eq!(at("in"), "2026-02-03T12:00:00+00:00");

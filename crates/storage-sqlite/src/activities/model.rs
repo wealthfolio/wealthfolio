@@ -728,7 +728,7 @@ impl From<ActivityUpdate> for ActivityDB {
             fx_rate: domain.fx_rate.flatten().map(|d| d.to_string()),
 
             // Metadata
-            notes: domain.notes,
+            notes: domain.notes.flatten(),
             metadata: domain.metadata,
 
             // Source identity - these will be preserved from existing record in repository
