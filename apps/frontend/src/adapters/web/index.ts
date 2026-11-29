@@ -347,6 +347,7 @@ export {
   getPairing,
   getPairingMessages,
   getPlatforms,
+  createPlatform,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,
   getSyncedAccounts,

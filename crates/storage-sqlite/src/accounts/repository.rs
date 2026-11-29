@@ -156,6 +156,7 @@ impl AccountRepositoryTrait for AccountRepository {
         let tracking_mode_provided = account_update.tracking_mode.is_some();
         let group_provided = account_update.group.is_some();
         let clear_pending_review = account_update.clear_pending_review;
+        let platform_provided = account_update.platform_id.is_some();
 
         self.writer
             .exec_tx(move |tx| {
@@ -176,8 +177,12 @@ impl AccountRepositoryTrait for AccountRepository {
                 }
 
                 // Preserve broker-managed fields (only set by broker sync, not user form)
+                // A manual account takes a provided institution; a broker-synced
+                // one keeps its broker's.
+                if !platform_provided || existing.provider_account_id.is_some() {
+                    account_db.platform_id = existing.platform_id;
+                }
                 account_db.provider_account_id = existing.provider_account_id;
-                account_db.platform_id = existing.platform_id;
                 account_db.provider = existing.provider;
                 // A manual account takes a changed number (blank clears it).
                 // A broker-synced account keeps its broker's number. An update
@@ -353,7 +358,7 @@ mod tests {
             group: Some(account.group.clone()),
             is_default: account.is_default,
             is_active: account.is_active,
-            platform_id: account.platform_id.clone(),
+            platform_id: None,
             account_number: number.map(str::to_string),
             meta: account.meta.clone(),
             provider: account.provider.clone(),
@@ -447,6 +452,64 @@ mod tests {
         let updated = repo.update(update).await.unwrap();
         assert_eq!(updated.group, None);
         assert_eq!(repo.get_by_id(&account.id).unwrap().group, None);
+    }
+
+    fn insert_platform(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        platform: &str,
+    ) {
+        let mut conn = get_connection(pool).unwrap();
+        diesel::sql_query(format!(
+            "INSERT INTO platforms (id, name, url, kind) VALUES ('{platform}', 'Bank', '', 'INSTITUTION')"
+        ))
+        .execute(&mut conn)
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_account_institution_is_set_kept_when_omitted_and_cleared_by_null() {
+        let (repo, pool, _dir) = setup().await;
+        insert_platform(&pool, "bank-a");
+        insert_platform(&pool, "bank-b");
+        let mut input = new_account("Checking");
+        input.platform_id = Some("bank-a".to_string());
+        let account = repo.create(input).await.unwrap();
+        assert_eq!(account.platform_id.as_deref(), Some("bank-a"));
+
+        let mut update = update_with_number(&account, None);
+        update.platform_id = None;
+        let updated = repo.update(update).await.unwrap();
+        assert_eq!(updated.platform_id.as_deref(), Some("bank-a"));
+
+        let mut update = update_with_number(&account, None);
+        update.platform_id = Some(Some("bank-b".to_string()));
+        let updated = repo.update(update).await.unwrap();
+        assert_eq!(updated.platform_id.as_deref(), Some("bank-b"));
+
+        let mut update = update_with_number(&account, None);
+        update.platform_id = Some(None);
+        let updated = repo.update(update).await.unwrap();
+        assert_eq!(updated.platform_id, None);
+        assert_eq!(repo.get_by_id(&account.id).unwrap().platform_id, None);
+    }
+
+    #[tokio::test]
+    async fn synced_account_keeps_its_broker_institution() {
+        let (repo, pool, _dir) = setup().await;
+        insert_platform(&pool, "QUESTRADE");
+        insert_platform(&pool, "bank-b");
+        let mut input = new_account("Brokerage");
+        input.provider = Some("SNAPTRADE".to_string());
+        input.provider_account_id = Some("broker-acc-1".to_string());
+        input.platform_id = Some("QUESTRADE".to_string());
+        let account = repo.create(input).await.unwrap();
+
+        for sent in [Some("bank-b".to_string()), None] {
+            let mut update = update_with_number(&account, None);
+            update.platform_id = Some(sent);
+            let updated = repo.update(update).await.unwrap();
+            assert_eq!(updated.platform_id.as_deref(), Some("QUESTRADE"));
+        }
     }
 
     #[tokio::test]

@@ -1437,6 +1437,15 @@ fn apply_replay_attempt_tx(
         }
     }
 
+    let written_accounts = events
+        .iter()
+        .zip(&wrote)
+        .filter(|((entity, ..), wrote)| **wrote && *entity == SyncEntity::Account)
+        .map(|((_, entity_id, ..), _)| entity_id.as_str())
+        .collect::<Vec<_>>();
+    clear_missing_account_platforms_tx(conn, &written_accounts)
+        .map_err(ReplayAttemptError::Failed)?;
+
     let violations = collect_foreign_key_violations_tx(conn, fk_check_tables.iter().copied())
         .map_err(ReplayAttemptError::Failed)?;
     if violations.is_empty() {
@@ -1460,6 +1469,35 @@ fn apply_replay_attempt_tx(
             &violations,
         ))),
     }
+}
+
+/// A synced account can name an institution this device does not have:
+/// Connect platforms are created per device and never synced. Such an account
+/// keeps its row and loses only the link, instead of being dead-lettered.
+/// Runs after the whole page, so an institution created later in the same page
+/// still links. Nothing is sent: a later edit of the account on this device
+/// sends it without an institution, which clears the link on other devices too
+/// (accepted).
+fn clear_missing_account_platforms_tx(
+    conn: &mut SqliteConnection,
+    account_ids: &[&str],
+) -> Result<()> {
+    for chunk in account_ids.chunks(500) {
+        let ids = chunk
+            .iter()
+            .map(|id| format!("'{}'", escape_sqlite_str(id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diesel::sql_query(format!(
+            "UPDATE accounts SET platform_id = NULL
+             WHERE id IN ({ids})
+               AND platform_id IS NOT NULL
+               AND platform_id NOT IN (SELECT id FROM platforms)"
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    }
+    Ok(())
 }
 
 /// Maps each violating row to the last event in the page that wrote it in this
@@ -3535,6 +3573,12 @@ impl AppSyncRepository {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
+                if entity == SyncEntity::Account {
+                    // Checked at commit, after a missing institution is cleared.
+                    diesel::sql_query("PRAGMA defer_foreign_keys = ON")
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                }
                 apply_remote_event_lww_tx(
                     conn,
                     &sync_state.broker_activity_patches,
@@ -3546,6 +3590,12 @@ impl AppSyncRepository {
                     seq_value,
                     payload_json,
                 )
+                .and_then(|applied| {
+                    if applied && entity == SyncEntity::Account {
+                        clear_missing_account_platforms_tx(conn, &[entity_id_value.as_str()])?;
+                    }
+                    Ok(applied)
+                })
                 .map_err(|err| {
                     replay_apply_error(
                         entity,
@@ -9446,6 +9496,107 @@ mod tests {
         assert_eq!(template_id, "tmpl-import-b");
     }
 
+    fn account_payload_with_platform(account_id: &str, platform_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": account_id,
+            "name": "Linked Account",
+            "account_type": "cash",
+            "group": serde_json::Value::Null,
+            "currency": "USD",
+            "is_default": false,
+            "is_active": true,
+            "platform_id": platform_id,
+            "account_number": serde_json::Value::Null,
+            "meta": serde_json::Value::Null,
+            "provider": serde_json::Value::Null,
+            "provider_account_id": serde_json::Value::Null,
+            "is_archived": false,
+            "tracking_mode": "portfolio"
+        })
+    }
+
+    fn stored_platform_id(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> Option<String> {
+        let mut conn = get_connection(pool).expect("conn");
+        accounts::table
+            .filter(accounts::id.eq(account_id))
+            .select(accounts::platform_id)
+            .first(&mut conn)
+            .expect("account row")
+    }
+
+    /// A manual account linked to a Connect platform syncs to a device that
+    /// lacks that platform: the account is kept without the link instead of
+    /// being dead-lettered, in a page and in the per-event fallback.
+    #[tokio::test]
+    async fn replay_keeps_an_account_whose_institution_is_missing_without_the_link() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Account,
+                "acc-connect-link".to_string(),
+                SyncOperation::Create,
+                "evt-account-connect-link".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                account_payload_with_platform("acc-connect-link", "QUESTRADE"),
+            )])
+            .await
+            .expect("apply batch");
+        assert_eq!(applied, 1, "applied, not dead-lettered");
+        assert_eq!(count_account_rows(&pool, "acc-connect-link"), 1);
+        assert_eq!(stored_platform_id(&pool, "acc-connect-link"), None);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-connect-single".to_string(),
+                SyncOperation::Create,
+                "evt-account-connect-single".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                account_payload_with_platform("acc-connect-single", "QUESTRADE"),
+            )
+            .await
+            .expect("apply single event");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-connect-single"), None);
+    }
+
+    /// The link is kept when this device has the institution.
+    #[tokio::test]
+    async fn replay_keeps_the_link_to_an_institution_this_device_has() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "INSERT INTO platforms (id, name, url, kind) VALUES ('QUESTRADE', 'Questrade', '', 'BROKERAGE')",
+            )
+            .execute(&mut conn)
+            .expect("platform");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        repo.apply_remote_event_lww(
+            SyncEntity::Account,
+            "acc-connect-present".to_string(),
+            SyncOperation::Create,
+            "evt-account-connect-present".to_string(),
+            "2026-11-29T00:00:00Z".to_string(),
+            1,
+            account_payload_with_platform("acc-connect-present", "QUESTRADE"),
+        )
+        .await
+        .expect("apply");
+        assert_eq!(
+            stored_platform_id(&pool, "acc-connect-present").as_deref(),
+            Some("QUESTRADE")
+        );
+    }
+
     #[tokio::test]
     async fn replay_batch_applies_out_of_order_account_and_platform_events() {
         let (pool, writer, _dir) = setup_db();
@@ -12641,23 +12792,48 @@ mod tests {
         .expect("broker identity");
         let patch_entity_id = broker_activity_user_patch_entity_id(&identity);
 
-        // The account update moves the account to another provider id and points
-        // at a missing platform, so it is the attempt's FK culprit. While it is
-        // applied, the patch finds no target and is queued.
+        // The activity update moves the activity to a missing account, so it is
+        // the attempt's FK culprit. While it is applied, the patch finds no
+        // target and is queued. (An account naming a missing institution is no
+        // longer a culprit: replay keeps it without the link.)
         let applied = repo
             .apply_remote_events_lww_batch(vec![
                 (
-                    SyncEntity::Account,
-                    "acc-broker-iso".to_string(),
+                    SyncEntity::Activity,
+                    "act-broker-iso".to_string(),
                     SyncOperation::Update,
-                    "evt-broker-iso-account".to_string(),
+                    "evt-broker-iso-activity".to_string(),
                     "2026-02-01T00:00:00Z".to_string(),
                     1,
-                    account_payload(
-                        "acc-broker-iso",
-                        "platform-missing-iso",
-                        Some("provider-iso-2"),
-                    ),
+                    serde_json::json!({
+                        "id": "act-broker-iso",
+                        "account_id": "acc-missing-iso",
+                        "asset_id": serde_json::Value::Null,
+                        "activity_type": "BUY",
+                        "activity_type_override": serde_json::Value::Null,
+                        "source_type": serde_json::Value::Null,
+                        "subtype": serde_json::Value::Null,
+                        "status": "POSTED",
+                        "activity_date": "2026-01-01T00:00:00Z",
+                        "settlement_date": serde_json::Value::Null,
+                        "quantity": "10",
+                        "unit_price": "5",
+                        "amount": "50",
+                        "fee": "1",
+                        "currency": "USD",
+                        "fx_rate": serde_json::Value::Null,
+                        "notes": "Broker note",
+                        "metadata": serde_json::Value::Null,
+                        "source_system": "SNAPTRADE",
+                        "source_record_id": "record-iso-1",
+                        "source_group_id": serde_json::Value::Null,
+                        "idempotency_key": serde_json::Value::Null,
+                        "import_run_id": serde_json::Value::Null,
+                        "is_user_modified": 0,
+                        "needs_review": 1,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-02-01T00:00:00Z"
+                    }),
                 ),
                 (
                     SyncEntity::BrokerActivityUserPatch,
@@ -12680,7 +12856,7 @@ mod tests {
                 ),
             ])
             .await
-            .expect("the batch isolates the account update");
+            .expect("the batch isolates the activity update");
         assert_eq!(applied, 1, "the patch applies once the culprit is skipped");
 
         let mut conn = get_connection(&pool).expect("conn");
@@ -12781,49 +12957,59 @@ mod tests {
         {
             let mut conn = get_connection(&pool).expect("conn");
             insert_account_for_test(&mut conn, "acc-blame").expect("insert account");
+            insert_goal_for_test(&mut conn, "goal-blame").expect("insert goal");
         }
-        let account_update =
-            |event_id: &str, timestamp: &str, seq: i64, name: &str, platform: &str| {
-                let mut payload = account_payload("acc-blame", platform, None);
-                payload["name"] = serde_json::json!(name);
-                if platform.is_empty() {
-                    payload["platform_id"] = serde_json::Value::Null;
-                }
+        let allocation_update =
+            |event_id: &str, timestamp: &str, seq: i64, share: f64, account: &str| {
                 (
-                    SyncEntity::Account,
-                    "acc-blame".to_string(),
+                    SyncEntity::GoalsAllocation,
+                    "alloc-blame".to_string(),
                     SyncOperation::Update,
                     event_id.to_string(),
                     timestamp.to_string(),
                     seq,
-                    payload,
+                    serde_json::json!({
+                        "id": "alloc-blame",
+                        "goal_id": "goal-blame",
+                        "account_id": account,
+                        "share_percent": share,
+                        "tax_bucket": serde_json::Value::Null,
+                        "created_at": "2026-02-17T00:00:00Z",
+                        "updated_at": timestamp,
+                    }),
                 )
             };
 
-        // The newer update points at a missing platform; the older one, which
+        // The newer update points at a missing account; the older one, which
         // last-writer-wins skips while the newer one is applied, is valid.
         let applied = repo
             .apply_remote_events_lww_batch(vec![
-                account_update(
+                allocation_update(
                     "evt-blame-newer",
                     "2026-02-17T00:00:20Z",
                     1,
-                    "Newer",
-                    "platform-missing-blame",
+                    80.0,
+                    "acc-missing-blame",
                 ),
-                account_update("evt-blame-older", "2026-02-17T00:00:10Z", 2, "Older", ""),
+                allocation_update(
+                    "evt-blame-older",
+                    "2026-02-17T00:00:10Z",
+                    2,
+                    40.0,
+                    "acc-blame",
+                ),
             ])
             .await
             .expect("the batch isolates the invalid update");
 
         assert_eq!(applied, 1, "only the valid update applies");
         let mut conn = get_connection(&pool).expect("conn");
-        let name: String = accounts::table
-            .find("acc-blame")
-            .select(accounts::name)
+        let share: f64 = goals_allocation::table
+            .find("alloc-blame")
+            .select(goals_allocation::share_percent)
             .first(&mut conn)
-            .expect("account");
-        assert_eq!(name, "Older");
+            .expect("allocation");
+        assert_eq!(share, 40.0);
         assert!(repo.has_applied_event("evt-blame-older").expect("applied"));
         assert!(!repo.has_applied_event("evt-blame-newer").expect("applied"));
     }

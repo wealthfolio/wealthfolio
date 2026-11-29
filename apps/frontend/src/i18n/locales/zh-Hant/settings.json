@@ -570,7 +570,13 @@
     "mode_switch_checklist_accurate": "日期、數量與價格都正確無誤",
     "mode_switch_checklist_gaps": "歷史紀錄若有缺漏，餘額與報酬可能不正確",
     "mode_switch_keep_holdings": "保留持有部位",
-    "mode_switch_confirm": "切換到交易"
+    "mode_switch_confirm": "切換到交易",
+    "form_institution_none": "無機構",
+    "form_institution_new": "新增機構…",
+    "form_institution_add": "新增",
+    "form_institution_synced": "由已連線的券商設定。",
+    "form_institution_create_failed": "無法建立機構。",
+    "form_institution_hint": "帳戶沒有自己的 Logo 時，會顯示機構的 Logo。"
   },
   "limits": {
     "day_left": "剩餘 {{days}} 天"

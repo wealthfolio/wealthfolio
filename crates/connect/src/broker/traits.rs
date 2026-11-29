@@ -157,6 +157,11 @@ pub trait BrokerSyncServiceTrait: Send + Sync {
     /// Get all platforms
     fn get_platforms(&self) -> Result<Vec<Platform>>;
 
+    /// Creates an institution of the user's own, or returns the one they
+    /// already have with that name. It has a UUID id and no broker id, so
+    /// device sync carries it; Connect platforms stay per device.
+    async fn create_platform(&self, name: &str) -> Result<Platform>;
+
     /// Get the stored activity sync state for an account, if any.
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>>;
 

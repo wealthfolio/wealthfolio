@@ -486,7 +486,14 @@ pub struct AccountUpdate {
     pub group: Option<Option<String>>,
     pub is_default: bool,
     pub is_active: bool,
-    pub platform_id: Option<String>,
+    /// The institution of a manual account: left out keeps the stored one,
+    /// null clears it. A broker-synced account always keeps its broker's.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_account_group",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub platform_id: Option<Option<String>>,
     pub account_number: Option<String>,
     pub meta: Option<String>,
     pub provider: Option<String>,

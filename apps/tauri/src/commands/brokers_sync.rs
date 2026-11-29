@@ -266,6 +266,18 @@ pub async fn get_platforms(state: ConnectAccess) -> Result<Vec<Platform>, String
         .map_err(|e| format!("Failed to get platforms: {}", e))
 }
 
+/// Create an institution of the user's own (synced to other devices), or
+/// return the one with that name.
+#[tauri::command]
+pub async fn create_platform(name: String, state: ConnectAccess) -> Result<Platform, String> {
+    let context = state.context()?;
+    context
+        .sync_service()
+        .create_platform(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Broker Connection Management Commands
 // ─────────────────────────────────────────────────────────────────────────────
