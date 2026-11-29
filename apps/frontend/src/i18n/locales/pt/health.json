@@ -112,7 +112,7 @@
       "title_one": "Um preço ou valor precisa de revisão",
       "title_other": "{{count}} preços ou valores precisam de revisão",
       "title_many": "{{count}} preços ou valores precisam de revisão",
-      "message": "Algumas posições não tinham preço de mercado em dias em que foram mantidas. Até que haja um preço disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção ou uma posição sem custo de aquisição é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
+      "message": "Algumas posições não tinham preço de mercado em dias em que foram mantidas. Até que haja um preço disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção, uma posição sem custo de aquisição ou uma cujo custo não tem taxa de câmbio é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "A cobertura do custo de aquisição está incompleta",

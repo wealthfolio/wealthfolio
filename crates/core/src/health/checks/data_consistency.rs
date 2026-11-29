@@ -1051,7 +1051,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Price date needs review",
             plural_title: "price dates need review",
-            message: "Some holdings had no market price on days they were held. Until a price is available, a holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
+            message: "Some holdings had no market price on days they were held. Until a price is available, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
         };
     }
 
@@ -1059,7 +1059,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings had no value entered on days they were held. Until a value is entered, a holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
+            message: "Some manual holdings had no value entered on days they were held. Until a value is entered, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
         };
     }
 
@@ -1534,12 +1534,12 @@ fn valuation_diagnostic(
         ValuationIssueReason::MissingMarketQuote => (
             "No price found",
             "Wealthfolio has no market price for this holding on or before the affected dates. \
-             Until one is available the holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. \
+             Until one is available the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. \
              Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
         ),
         ValuationIssueReason::MissingManualValuation => (
             "No value entered",
-            "This manual holding has no value entered on or before the affected dates. Until one is entered the holding is valued at its cost; an option contract, or a holding without a cost, is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
+            "This manual holding has no value entered on or before the affected dates. Until one is entered the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
         ),
         ValuationIssueReason::MissingFxRate => (
             "No exchange rate",

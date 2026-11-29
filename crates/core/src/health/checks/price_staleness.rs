@@ -265,9 +265,9 @@ impl PriceStalenessCheck {
                     "MISSING_MARKET_QUOTE",
                     "No market price",
                     "These holdings have no market price on record. Until one is available a \
-                     holding is valued at its cost; an option contract, or a holding without a \
-                     cost, is left out. The symbol may be unresolved or the data provider has \
-                     no data.",
+                     holding is valued at its cost; an option contract, a holding without a \
+                     cost, or one whose cost has no exchange rate is left out. The symbol may be \
+                     unresolved or the data provider has no data.",
                 ));
             }
             if !stale_assets.is_empty() {
