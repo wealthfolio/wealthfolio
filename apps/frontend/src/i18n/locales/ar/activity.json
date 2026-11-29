@@ -92,6 +92,7 @@
     "column": {
       "account": "الحساب",
       "amount": "المبلغ",
+      "description": "الوصف",
       "comment": "التعليق",
       "currency": "العملة",
       "date_time": "التاريخ والوقت",

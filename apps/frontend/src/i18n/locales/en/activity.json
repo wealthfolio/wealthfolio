@@ -852,6 +852,7 @@
       "account": "Account",
       "currency": "Currency",
       "instrument": "Instrument",
+      "description": "Description",
       "comment": "Comment",
       "external": "External"
     },
