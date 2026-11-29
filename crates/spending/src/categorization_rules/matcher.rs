@@ -20,6 +20,36 @@ pub struct CompiledRule<'r> {
     regex: Option<Regex>,
 }
 
+/// One text field of an activity that rules test, uppercased once for the
+/// non-regex match types.
+pub struct RuleText<'a> {
+    raw: &'a str,
+    upper: String,
+}
+
+impl<'a> RuleText<'a> {
+    pub fn new(raw: &'a str) -> Self {
+        Self {
+            raw,
+            upper: raw.to_uppercase(),
+        }
+    }
+}
+
+/// The text fields rules test, each matched on its own: the notes, always,
+/// with a missing note read as an empty string, as rules have always seen it
+/// (so a `^$` regex still matches a row without a note); and the source's
+/// description, only when the row has one. A description equal to the notes
+/// adds nothing and is left out.
+pub fn rule_texts<'a>(notes: Option<&'a str>, description: Option<&'a str>) -> Vec<RuleText<'a>> {
+    let notes = notes.unwrap_or("");
+    let mut texts = vec![RuleText::new(notes)];
+    if let Some(description) = description.filter(|d| !d.trim().is_empty() && *d != notes) {
+        texts.push(RuleText::new(description));
+    }
+    texts
+}
+
 pub const MAX_REGEX_PATTERN_LEN: usize = 512;
 const REGEX_SIZE_LIMIT_BYTES: usize = 64 * 1024;
 
@@ -57,17 +87,16 @@ pub fn compile_rules(rules: &[CategorizationRule]) -> Vec<CompiledRule<'_>> {
         .collect()
 }
 
-/// Highest-priority match against a precompiled rule set. Callers that loop
-/// over many activities should normalize each activity's notes to uppercase
-/// once and pass it as `notes_upper`; `notes_raw` is needed for regex
-/// matching (regex matches against the original casing, same as today).
+/// Highest-priority match against a precompiled rule set. A rule's text
+/// condition holds when it holds for any of `texts` ([`rule_texts`]); each
+/// field is tested on its own, so Exact and StartsWith keep their meaning.
+/// Regex matches against the original casing.
 /// `amount` must be the activity's unsigned amount (callers pass
 /// `activity.amount.map(|d| d.abs())`); an activity without an amount never
 /// matches a rule that has an amount condition.
 pub fn match_compiled<'c, 'r: 'c>(
     compiled: impl IntoIterator<Item = &'c CompiledRule<'r>>,
-    notes_upper: &str,
-    notes_raw: &str,
+    texts: &[RuleText<'_>],
     activity_type: &str,
     account_id: &str,
     amount: Option<Decimal>,
@@ -109,12 +138,12 @@ pub fn match_compiled<'c, 'r: 'c>(
             }
         }
 
-        let matched = match rule.match_type {
-            RuleMatchType::Contains => notes_upper.contains(&c.pattern_upper),
-            RuleMatchType::StartsWith => notes_upper.starts_with(&c.pattern_upper),
-            RuleMatchType::Exact => notes_upper == c.pattern_upper,
-            RuleMatchType::Regex => c.regex.as_ref().is_some_and(|re| re.is_match(notes_raw)),
-        };
+        let matched = texts.iter().any(|text| match rule.match_type {
+            RuleMatchType::Contains => text.upper.contains(&c.pattern_upper),
+            RuleMatchType::StartsWith => text.upper.starts_with(&c.pattern_upper),
+            RuleMatchType::Exact => text.upper == c.pattern_upper,
+            RuleMatchType::Regex => c.regex.as_ref().is_some_and(|re| re.is_match(text.raw)),
+        });
 
         if !matched {
             continue;
@@ -136,8 +165,7 @@ pub fn match_compiled<'c, 'r: 'c>(
 pub fn match_compiled_for_taxonomy<'r>(
     compiled: &[CompiledRule<'r>],
     taxonomy_id: Option<&str>,
-    notes_upper: &str,
-    notes_raw: &str,
+    texts: &[RuleText<'_>],
     activity_type: &str,
     account_id: &str,
     amount: Option<Decimal>,
@@ -148,8 +176,7 @@ pub fn match_compiled_for_taxonomy<'r>(
                 || candidate.rule.taxonomy_id.is_none()
                 || candidate.rule.taxonomy_id.as_deref() == taxonomy_id
         }),
-        notes_upper,
-        notes_raw,
+        texts,
         activity_type,
         account_id,
         amount,
@@ -167,11 +194,9 @@ pub fn match_rules<'r>(
     amount: Option<Decimal>,
 ) -> Option<RuleMatch<'r>> {
     let compiled = compile_rules(rules);
-    let notes_upper = notes.to_uppercase();
     match_compiled(
         &compiled,
-        &notes_upper,
-        notes,
+        &[RuleText::new(notes)],
         activity_type,
         account_id,
         amount.map(|d| d.abs()),
@@ -260,10 +285,93 @@ mod tests {
         ];
         let compiled = compile_rules(&rules);
 
-        let m = match_compiled(&compiled, "FOO X", "FOO X", "WITHDRAWAL", "acct1", None).unwrap();
+        let texts = [RuleText::new("FOO X")];
+        let m = match_compiled(&compiled, &texts, "WITHDRAWAL", "acct1", None).unwrap();
         assert_eq!(m.rule.id, "a");
-        let m = match_compiled(&compiled, "BARABC", "barabc", "WITHDRAWAL", "acct1", None).unwrap();
+        let texts = [RuleText::new("barabc")];
+        let m = match_compiled(&compiled, &texts, "WITHDRAWAL", "acct1", None).unwrap();
         assert_eq!(m.rule.id, "re");
+    }
+
+    fn match_fields<'r>(
+        rules: &'r [CategorizationRule],
+        notes: Option<&str>,
+        description: Option<&str>,
+    ) -> Option<&'r str> {
+        let compiled = compile_rules(rules);
+        match_compiled(
+            &compiled,
+            &rule_texts(notes, description),
+            "WITHDRAWAL",
+            "acct1",
+            None,
+        )
+        .map(|m| m.rule.id.as_str())
+    }
+
+    #[test]
+    fn a_rule_on_the_statement_text_matches_the_description_after_the_note_changes() {
+        let rules = vec![rule("tesco", "TESCO", RuleMatchType::Contains, 1)];
+
+        // Before the change the text was the note; now it is the description.
+        assert_eq!(
+            match_fields(&rules, Some("CARD TESCO 3021"), None),
+            Some("tesco")
+        );
+        assert_eq!(
+            match_fields(&rules, None, Some("CARD TESCO 3021")),
+            Some("tesco")
+        );
+        assert_eq!(
+            match_fields(&rules, Some("Weekly shop"), Some("CARD TESCO 3021")),
+            Some("tesco")
+        );
+    }
+
+    #[test]
+    fn each_field_is_matched_on_its_own() {
+        let exact = vec![rule(
+            "exact",
+            "WEEKLY SHOP CARD TESCO",
+            RuleMatchType::Exact,
+            1,
+        )];
+        assert_eq!(
+            match_fields(&exact, Some("Weekly shop"), Some("CARD TESCO")),
+            None,
+            "fields are never joined"
+        );
+        let starts = vec![rule("starts", "CARD", RuleMatchType::StartsWith, 1)];
+        assert_eq!(
+            match_fields(&starts, Some("Weekly shop"), Some("CARD TESCO")),
+            Some("starts")
+        );
+    }
+
+    #[test]
+    fn a_row_without_a_note_still_matches_an_empty_note_rule() {
+        let empty = vec![rule("empty", "^$", RuleMatchType::Regex, 1)];
+        assert_eq!(match_fields(&empty, None, None), Some("empty"));
+        assert_eq!(
+            match_fields(&empty, None, Some("CARD TESCO")),
+            Some("empty")
+        );
+
+        // A missing description is not tested as an empty string.
+        let exact_empty = vec![rule("exact-empty", "", RuleMatchType::Exact, 1)];
+        assert_eq!(match_fields(&exact_empty, Some("note"), None), None);
+    }
+
+    #[test]
+    fn the_best_priority_wins_across_fields() {
+        let rules = vec![
+            rule("note-rule", "SHOP", RuleMatchType::Contains, 1),
+            rule("description-rule", "TESCO", RuleMatchType::Contains, 5),
+        ];
+        assert_eq!(
+            match_fields(&rules, Some("Weekly shop"), Some("CARD TESCO")),
+            Some("description-rule")
+        );
     }
 
     #[test]
@@ -280,8 +388,7 @@ mod tests {
         let compiled = compile_rules(&rules);
         let m = match_compiled(
             &compiled,
-            "ANYTHING",
-            "anything",
+            &[RuleText::new("anything")],
             "WITHDRAWAL",
             "acct1",
             None,
