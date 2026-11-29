@@ -133,6 +133,11 @@
       "title_other": "Synchronisierungsprobleme für {{count}} Anlagen",
       "message": "Einige Anlagen haben Schwierigkeiten, ihre Kurse zu synchronisieren. Dies kann sich automatisch beheben."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} ist für {{symbol}} ausgeschaltet",
+      "title_other": "{{provider}} ist für {{count}} Anlagen ausgeschaltet",
+      "message": "Die Kurssynchronisierung ist fehlgeschlagen. Der bevorzugte Anbieter {{provider}} ist derzeit ausgeschaltet. Schalten Sie ihn in den Marktdaten-Einstellungen unter „Anbieter hinzufügen“ ein und versuchen Sie es dann erneut."
+    },
     "transfer_incomplete": {
       "title_one": "Unvollständiger Transfer erkannt",
       "title_other": "{{count}} unvollständige Transfers erkannt",

@@ -133,6 +133,11 @@
       "title_other": "{{count}} 项资产存在同步问题",
       "message": "部分资产在同步价格时遇到问题。这可能会自动解决。"
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{symbol}} 的首选提供商 {{provider}} 已关闭",
+      "title_other": "{{count}} 项资产的首选提供商 {{provider}} 已关闭",
+      "message": "价格同步失败。首选提供商 {{provider}} 当前已关闭。请在市场数据设置中通过“添加提供商”将其开启，然后重试。"
+    },
     "transfer_incomplete": {
       "title_one": "检测到不完整的转账",
       "title_other": "检测到 {{count}} 笔不完整的转账",

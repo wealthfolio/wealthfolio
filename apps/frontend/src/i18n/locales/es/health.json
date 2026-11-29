@@ -158,6 +158,12 @@
       "title_many": "Problemas de sincronización con {{count}} activos",
       "message": "Algunos activos tienen problemas para sincronizar los precios. Esto puede resolverse automáticamente."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} está desactivado para {{symbol}}",
+      "title_other": "{{provider}} está desactivado para {{count}} activos",
+      "title_many": "{{provider}} está desactivado para {{count}} activos",
+      "message": "La sincronización de precios falló. El proveedor preferido, {{provider}}, está desactivado. Actívalo en «Añadir proveedor» en los ajustes de Datos de mercado y vuelve a intentarlo."
+    },
     "transfer_incomplete": {
       "title_one": "Se detectó una transferencia incompleta",
       "title_other": "Se detectaron {{count}} transferencias incompletas",

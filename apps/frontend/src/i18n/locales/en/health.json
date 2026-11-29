@@ -133,6 +133,11 @@
       "title_other": "Sync issues for {{count}} assets",
       "message": "Some assets are having trouble syncing prices. This may resolve automatically."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} is turned off for {{symbol}}",
+      "title_other": "{{provider}} is turned off for {{count}} assets",
+      "message": "Price sync failed. The preferred provider, {{provider}}, is currently turned off. Turn it on under Add provider in Market data settings, then retry."
+    },
     "transfer_incomplete": {
       "title_one": "Incomplete transfer detected",
       "title_other": "{{count}} incomplete transfers detected",
