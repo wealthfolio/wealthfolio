@@ -417,28 +417,30 @@ function applyThemeMode(mode: ThemeMode) {
     applyResolvedTheme(mode);
   }
 
-  // On desktop, match the window theme; in system mode also follow OS changes
+  // On desktop, match the window theme
   (async () => {
     try {
       const currentWindow = await getDesktopWindow();
       if (!currentWindow || generation !== themeGeneration) return;
-      if (mode !== "system") {
-        await currentWindow.setTheme(mode);
-        return;
-      }
-      await currentWindow.setTheme(null);
-      const current = await currentWindow.theme();
-      if (generation !== themeGeneration) return;
-      if (current === "dark" || current === "light") {
-        applyResolvedTheme(current);
-      }
+      // Listen before setting: on Linux, setTheme(null) reports the system theme
+      // it resolves as a change, so system mode needs no separate theme() read.
       const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
         if (generation !== themeGeneration) return;
         const next = payload === "dark" ? "dark" : "light";
-        applyResolvedTheme(next);
+        if (mode === "system") {
+          applyResolvedTheme(next);
+        } else if (next !== mode) {
+          // On Linux a desktop theme change still overrides an explicit window
+          // theme (tao #1382); put the explicit one back.
+          currentWindow.setTheme(mode).catch(() => logger.error("Error setting window theme."));
+        }
       });
-      if (generation !== themeGeneration) unlisten();
-      else tauriThemeUnlisten = unlisten;
+      if (generation !== themeGeneration) {
+        unlisten();
+        return;
+      }
+      tauriThemeUnlisten = unlisten;
+      await currentWindow.setTheme(mode === "system" ? null : mode);
     } catch {
       // Let the next settings apply try again.
       if (generation === themeGeneration) activeThemeMode = null;
