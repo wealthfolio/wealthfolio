@@ -1,4 +1,5 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
+import { activityTexts } from "@/lib/activity-utils";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -414,6 +415,17 @@ export function CategoryTransactionsSheet({
                             </span>
                           )}
                         </div>
+                        {(() => {
+                          const texts = activityTexts(it.description, it.notes);
+                          return texts.description && texts.note ? (
+                            <div
+                              dir="auto"
+                              className="text-muted-foreground text-2xs mt-0.5 truncate"
+                            >
+                              {texts.note}
+                            </div>
+                          ) : null;
+                        })()}
                         <div className="text-muted-foreground/80 text-2xs mt-0.5 flex items-center gap-1 leading-tight">
                           <span>{formatDate(it.activityDate, dateFormatting)}</span>
                           <span aria-hidden>·</span>
