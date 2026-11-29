@@ -756,8 +756,11 @@ export function createDraftActivities(
     const cell = descriptionHeaders
       .map((header) => row[headerIndex[header]])
       .find((v) => v?.trim());
-    return cell ?? "";
+    // The parser ends records at "\n", so a CRLF file leaves its "\r" on the
+    // last column: a line ending, not part of the text.
+    return cell?.replace(/\r$/, "") ?? "";
   };
+  const notesMapped = [fieldMappings[ImportFormat.NOTES] ?? []].flat().length > 0;
   const numericColumns = analyzeMappedNumericColumns(
     headers,
     parsedRows.filter(
@@ -904,7 +907,9 @@ export function createDraftActivities(
     let tax = parseNumericValue(rawTax, decimalFor(ImportFormat.TAX), thousandsSeparator);
     // The statement's text and the user's notes are kept apart; neither seeds
     // the other.
-    const comment = rawNotes?.trim();
+    // A mapped notes column gives "" when blank, also as a fallback list, so
+    // the import tells it apart from no column (its old key hashed no text).
+    const comment = notesMapped ? (rawNotes?.trim() ?? "") : undefined;
     const fxRate = parseNumericValue(
       rawFxRate,
       decimalFor(ImportFormat.FX_RATE),
