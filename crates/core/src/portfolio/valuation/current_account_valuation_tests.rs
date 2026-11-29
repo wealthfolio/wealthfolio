@@ -1084,6 +1084,36 @@ fn unquoted_position_uses_its_stored_book_cost_before_any_rate() {
 }
 
 #[test]
+fn unquoted_position_ignores_a_stored_book_cost_in_another_currency() {
+    // The account moved from USD to CAD and its snapshot is not recalculated
+    // yet: the stored 150 is USD, so the cost is taken at today's rate instead.
+    let mut position = costed_position("cad", "unquoted", dec!(4), "EUR", dec!(100));
+    position.cost_basis_account = Some(dec!(150));
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("cad", "CAD")],
+        &HashMap::from([(
+            "cad".into(),
+            snapshot(
+                "cad",
+                "USD",
+                HashMap::from([("unquoted".into(), position)]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        latest_rate,
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.accounts[0].total_value, dec!(137.5));
+    assert_eq!(result.summary.total_value_base, dec!(110));
+}
+
+#[test]
 fn unquoted_position_at_cost_still_needs_the_account_rate_to_base() {
     let result = calculate_current_valuation_response_from_snapshots(
         "all",
