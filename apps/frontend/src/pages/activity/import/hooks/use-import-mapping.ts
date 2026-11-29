@@ -330,11 +330,13 @@ function headerMatchesCanonicalField(header: string, field: ImportFormat): boole
 export function initializeColumnMapping(
   headerRow: string[],
   profile: ActivityImportProfile = DEFAULT_ACTIVITY_IMPORT_PROFILE,
+  /** Fields and headers a saved mapping already holds; detection skips them. */
+  saved: { fields?: ReadonlySet<string>; headers?: ReadonlySet<string> } = {},
 ): Partial<Record<ImportFormat, string>> {
   const initialMapping: Partial<Record<ImportFormat, string>> = {};
-  const usedHeaders = new Set<string>();
+  const usedHeaders = new Set<string>(saved.headers);
 
-  const fields = profile.visibleMappingFields;
+  const fields = profile.visibleMappingFields.filter((field) => !saved.fields?.has(field));
 
   // Pass 1: Reserve canonical field names before considering any aliases.
   // Not for the description: it takes the first text header in file order,
@@ -428,8 +430,31 @@ export function computeFieldMappings(
   savedFieldMappings?: Record<string, string | string[]>,
   profile: ActivityImportProfile = DEFAULT_ACTIVITY_IMPORT_PROFILE,
 ): Record<string, string | string[]> {
-  const autoDetected = initializeColumnMapping(headers, profile);
   const headerSet = new Set(headers);
+
+  // Saved mappings that still point at headers in the file. They win, and
+  // detection skips the headers they claim: a saved comment mapping to
+  // "Comment" fills the description and must not also fill the notes.
+  const saved: Record<string, string | string[]> = {};
+  const claimedHeaders = new Set<string>();
+  for (const [field, header] of Object.entries(
+    sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
+  )) {
+    if (!header) continue;
+    // Keep a fallback array if at least one of its headers exists in the CSV.
+    const present = Array.isArray(header)
+      ? header.some((h) => headerSet.has(h))
+      : headerSet.has(header);
+    if (!present) continue;
+    saved[field] = header;
+    [header].flat().forEach((h) => claimedHeaders.add(h));
+  }
+  const savedFields = new Set(Object.keys(saved));
+
+  const autoDetected = initializeColumnMapping(headers, profile, {
+    fields: savedFields,
+    headers: claimedHeaders,
+  });
 
   // Start with auto-detected (all values are defined)
   const result: Record<string, string | string[]> = {};
@@ -441,11 +466,13 @@ export function computeFieldMappings(
   const amountHeader = autoDetected[ImportFormat.AMOUNT];
   if (
     isTransactionImportProfile(profile) &&
+    !savedFields.has(ImportFormat.AMOUNT) &&
     (!amountHeader || !headerMatchesCanonicalField(amountHeader, ImportFormat.AMOUNT))
   ) {
     const amountAliases = aliasesForField(ImportFormat.AMOUNT, profile);
     const amountHeaders = headers.filter(
       (header) =>
+        !claimedHeaders.has(header) &&
         !headerIsBlockedForField(header, ImportFormat.AMOUNT) &&
         headerMatchesAliases(header, amountAliases),
     );
@@ -454,37 +481,7 @@ export function computeFieldMappings(
     }
   }
 
-  // Merge saved mappings on top (only entries pointing to headers that still exist)
-  if (savedFieldMappings) {
-    const savedFields = new Set<string>();
-    const claimedHeaders = new Set<string>();
-    for (const [field, header] of Object.entries(
-      sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
-    )) {
-      if (!header) continue;
-      if (Array.isArray(header)) {
-        // Keep fallback array if at least one header exists in the CSV
-        if (header.some((h) => headerSet.has(h))) {
-          result[field] = header;
-          savedFields.add(field);
-          header.forEach((h) => claimedHeaders.add(h));
-        }
-      } else if (headerSet.has(header)) {
-        result[field] = header;
-        savedFields.add(field);
-        claimedHeaders.add(header);
-      }
-    }
-    // Auto-detection skips headers a saved mapping claims: a saved comment
-    // mapping to "Comment" fills the description, and must not also fill the
-    // notes the auto-detected "Comment" column would.
-    for (const [field, header] of Object.entries(result)) {
-      if (savedFields.has(field)) continue;
-      const headers = Array.isArray(header) ? header : [header];
-      if (headers.some((h) => claimedHeaders.has(h))) delete result[field];
-    }
-  }
-
+  Object.assign(result, saved);
   return sanitizeFieldMappingsForImportProfile(result, profile);
 }
 
