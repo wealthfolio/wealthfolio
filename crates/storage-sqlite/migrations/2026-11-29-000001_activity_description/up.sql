@@ -15,20 +15,15 @@ WHERE description IS NULL
   AND TRIM(notes) <> '';
 
 -- Activity events still waiting to be sent were written before this column
--- existed. Give them the copied text, so a peer that has already upgraded
--- stores it too instead of a row with notes only.
+-- existed. Give those of CSV rows the same copy, from the note the event itself
+-- carries (for a create, the note as imported), so a peer that has already
+-- upgraded stores it too. Replay never replaces a stored description.
 UPDATE sync_outbox
-SET payload = json_set(
-    payload,
-    '$.description',
-    (SELECT a.description FROM activities a WHERE a.id = sync_outbox.entity_id)
-)
+SET payload = json_set(payload, '$.description', json_extract(payload, '$.notes'))
 WHERE entity = 'activity'
   AND op IN ('create', 'update')
   AND status = 'pending'
   AND json_valid(payload)
   AND json_type(payload, '$.description') IS NULL
-  AND EXISTS (
-    SELECT 1 FROM activities a
-    WHERE a.id = sync_outbox.entity_id AND a.description IS NOT NULL
-  );
+  AND json_extract(payload, '$.source_system') = 'CSV'
+  AND TRIM(COALESCE(json_extract(payload, '$.notes'), '')) <> '';
