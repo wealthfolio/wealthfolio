@@ -441,6 +441,14 @@ function applyThemeMode(mode: ThemeMode) {
       }
       tauriThemeUnlisten = unlisten;
       await currentWindow.setTheme(mode === "system" ? null : mode);
+      // macOS reports only the system's own switches, not the theme setTheme(null)
+      // resolves, so read it there; outside Linux that costs no portal read.
+      if (mode === "system" && (await getPlatform()).os !== "linux") {
+        const current = await currentWindow.theme();
+        if (generation === themeGeneration && (current === "dark" || current === "light")) {
+          applyResolvedTheme(current);
+        }
+      }
     } catch {
       // Let the next settings apply try again.
       if (generation === themeGeneration) activeThemeMode = null;
