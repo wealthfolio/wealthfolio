@@ -658,6 +658,7 @@ pub fn map_broker_activity(
         };
 
     Some(NewActivity {
+        description: None,
         id: Some(activity_id),
         account_id: account_id.to_string(),
         asset: asset_resolution_input,

@@ -147,6 +147,18 @@ fn normalize_description(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The text an activity's idempotency key hashes: the source's description
+/// when it has one, else the notes. Imports used to carry the description as
+/// the comment, which became the notes, so a row keeps the key it had then.
+pub fn idempotency_text<'a>(
+    description: Option<&'a str>,
+    notes: Option<&'a str>,
+) -> Option<&'a str> {
+    description
+        .filter(|value| !value.trim().is_empty())
+        .or(notes)
+}
+
 /// Compute idempotency key from an Activity struct
 pub fn compute_activity_idempotency_key(activity: &crate::activities::Activity) -> String {
     compute_idempotency_key(
@@ -164,7 +176,7 @@ pub fn compute_activity_idempotency_key(activity: &crate::activities::Activity) 
         activity.fee,
         &activity.currency,
         activity.source_record_id.as_deref(),
-        activity.notes.as_deref(),
+        idempotency_text(activity.description.as_deref(), activity.notes.as_deref()),
     )
 }
 
