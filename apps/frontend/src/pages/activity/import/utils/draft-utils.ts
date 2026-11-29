@@ -886,7 +886,8 @@ export function createDraftActivities(
     let tax = parseNumericValue(rawTax, decimalFor(ImportFormat.TAX), thousandsSeparator);
     // The statement's text and the user's notes are kept apart; neither seeds
     // the other.
-    const description = rawDescription?.trim() || undefined;
+    // Stored as the source gave it; a blank cell means none.
+    const description = rawDescription?.trim() ? rawDescription : undefined;
     const comment = rawNotes?.trim();
     const fxRate = parseNumericValue(
       rawFxRate,

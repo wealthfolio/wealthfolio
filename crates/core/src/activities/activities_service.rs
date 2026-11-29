@@ -4003,8 +4003,9 @@ impl ActivityService {
     /// picked, which could be a notes column: one before the description
     /// column in the file, or one named exactly "comment". The same file
     /// imported now keys on its description, so without this every such row
-    /// would import again as a duplicate. For a row with both a description
-    /// and notes, the key built with its notes is tried as a lookup hint:
+    /// would import again as a duplicate. For a row with a description and a
+    /// mapped notes column, the key built with its notes is tried as a lookup
+    /// hint, also when the note is blank (the old key then hashed no text):
     ///
     /// - only stored rows that `imported_before_description` names are
     ///   eligible, so a row imported since is never matched this way;
@@ -4014,7 +4015,10 @@ impl ActivityService {
     ///   already matched, are skipped, and each stored row absorbs at most one
     ///   row, the first in file order (`rows` must be in file order);
     /// - each hint is also tried without its source record ID, in the other
-    ///   asset form and, for trades, without final cash, as those variants are.
+    ///   asset form and, for trades, without final cash, as those variants are;
+    /// - a row without an amount (a file with no amount column) was keyed
+    ///   without one, while its stored row holds the cash derived at import,
+    ///   so its current values are compared without the amount.
     fn find_legacy_text_key_duplicates<'a>(
         &self,
         rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
@@ -4024,12 +4028,15 @@ impl ActivityService {
             position: usize,
             current_key: String,
             lookup_keys: Vec<String>,
+            without_amount: bool,
         }
         let mut hints = Vec::new();
         for (position, activity, asset_id) in rows {
-            let has_text = |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty());
-            if !has_text(activity.description.as_deref()) || !has_text(activity.comment.as_deref())
-            {
+            let has_description = activity
+                .description
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty());
+            if !has_description || activity.comment.is_none() {
                 continue;
             }
             let Some(account_id) = activity.account_id.as_deref() else {
@@ -4087,6 +4094,7 @@ impl ActivityService {
                 position,
                 current_key,
                 lookup_keys,
+                without_amount: activity.amount.is_none(),
             });
         }
         if hints.is_empty() {
@@ -4113,13 +4121,22 @@ impl ActivityService {
         let eligible = self
             .activity_repository
             .imported_before_description(&candidate_ids)?;
-        let current_keys: HashMap<String, String> = self
+        let stored_rows: HashMap<String, Activity> = self
             .activity_repository
             .get_activities_by_ids(&candidate_ids)?
             .into_iter()
             .filter(|stored| eligible.contains(&stored.id))
-            .map(|stored| (stored.id.clone(), compute_activity_idempotency_key(&stored)))
+            .map(|stored| (stored.id.clone(), stored))
             .collect();
+        let current_key = |stored: &Activity, without_amount: bool| {
+            if without_amount {
+                let mut stored = stored.clone();
+                stored.amount = None;
+                compute_activity_idempotency_key(&stored)
+            } else {
+                compute_activity_idempotency_key(stored)
+            }
+        };
 
         hints.sort_by_key(|hint| hint.position);
         let mut taken: HashSet<String> = HashSet::new();
@@ -4127,9 +4144,10 @@ impl ActivityService {
         for hint in hints {
             let found = hint.lookup_keys.iter().find_map(|key| {
                 let stored_id = candidates.get(key)?;
-                (current_keys.get(stored_id) == Some(&hint.current_key)
-                    && !taken.contains(stored_id))
-                .then(|| stored_id.clone())
+                let stored = stored_rows.get(stored_id)?;
+                (!taken.contains(stored_id)
+                    && current_key(stored, hint.without_amount) == hint.current_key)
+                    .then(|| stored_id.clone())
             });
             if let Some(stored_id) = found {
                 taken.insert(stored_id.clone());
@@ -9195,13 +9213,19 @@ impl ActivityServiceTrait for ActivityService {
             .unwrap_or("")
             .to_string();
 
-        let import_run = ImportRun::new(
+        let mut import_run = ImportRun::new(
             first_account_id,
             "csv".to_string(),
             ImportRunType::Import,
             ImportRunMode::Incremental,
             ReviewMode::Never,
         );
+        // Recorded before any row is stored, so its rows are never taken for
+        // imports keyed by their notes.
+        import_run.summary = Some(ImportRunSummary {
+            description_keys: true,
+            ..ImportRunSummary::default()
+        });
         let import_run_id = import_run.id.clone();
 
         let import_run_created = if let Some(ref repo) = self.import_run_repository {
@@ -9302,6 +9326,7 @@ impl ActivityServiceTrait for ActivityService {
                 errors: policy_failed_positions.len() as u32,
                 removed: 0,
                 assets_created: assets_created_count,
+                description_keys: true,
             });
             if let Err(e) = repo.update(completed_run).await {
                 warn!("Failed to update import run with success status: {}", e);
