@@ -1428,11 +1428,27 @@ pub(crate) mod tests {
         /// Writes fail as SQLite does when another writer stored the same
         /// idempotency key after the service's duplicate check.
         idempotency_conflict_on_write: Arc<std::sync::atomic::AtomicBool>,
+        /// When this "device" applied the description migration, as storage
+        /// reads it from Diesel's migration table.
+        description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
     }
 
     impl MockActivityRepository {
         fn new() -> Self {
             Self::default()
+        }
+
+        fn apply_description_migration(&self) {
+            // Rows stored so far come strictly before this point.
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            *self.description_migrated_at.lock().unwrap() = Some(Utc::now());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            // The migration copies the notes of CSV rows into the description.
+            for row in self.activities.lock().unwrap().iter_mut() {
+                if row.source_system.as_deref() == Some("CSV") && row.description.is_none() {
+                    row.description = row.notes.clone();
+                }
+            }
         }
 
         fn add_activity(&self, activity: Activity) {
@@ -1521,6 +1537,24 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepository {
+        fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+            let Some(migrated_at) = *self.description_migrated_at.lock().unwrap() else {
+                return Ok(HashSet::new());
+            };
+            Ok(self
+                .activities
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|row| {
+                    activity_ids.contains(&row.id)
+                        && row.source_system.as_deref() == Some("CSV")
+                        && row.created_at < migrated_at
+                })
+                .map(|row| row.id.clone())
+                .collect())
+        }
+
         fn preview_split_effect(&self, update: &ActivityUpdate) -> Result<ActivitySplitEffect> {
             self.get_activity(&update.id)?;
             Ok(ActivitySplitEffect {
@@ -1872,7 +1906,9 @@ pub(crate) mod tests {
                 let activity_date = parse_test_activity_datetime(&new_activity.activity_date);
                 let row = Activity {
                     description: crate::activities::stored_description(new_activity.description),
-                    id: new_activity.id.unwrap_or_else(|| "test-id".to_string()),
+                    id: new_activity
+                        .id
+                        .unwrap_or_else(|| format!("test-id-{}", stored.len() + 1)),
                     account_id: new_activity.account_id,
                     asset_id,
                     activity_type: new_activity.activity_type,
@@ -25927,5 +25963,242 @@ pub(crate) mod tests {
             Some(crate::activities::compute_activity_idempotency_key(&stored)),
             key
         );
+    }
+
+    // ── Imports keyed by their notes before descriptions existed ──────────
+
+    /// Imports a file the way the app did before descriptions: the mapper
+    /// sent the first text column it picked as the comment.
+    async fn import_before_description(
+        service: &ActivityService,
+        repository: &MockActivityRepository,
+        rows: Vec<ActivityImport>,
+    ) {
+        let result = service.import_activities(rows).await.expect("old import");
+        assert!(result.summary.success);
+        repository.apply_description_migration();
+    }
+
+    async fn reimport_finds_no_new_rows(service: &ActivityService, rows: Vec<ActivityImport>) {
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        for row in &checked {
+            assert!(
+                row.duplicate_of_id.is_some(),
+                "line {:?} should match its earlier import",
+                row.line_number
+            );
+        }
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 0);
+    }
+
+    /// A file with its notes column before its description column: the old
+    /// mapper picked the notes column and hashed it. Imported again now, the
+    /// rows key on the description, and match through their notes.
+    #[tokio::test]
+    async fn a_notes_column_before_the_description_column_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        // Old mapping: Notes was the comment, Description was not mapped.
+        import_before_description(
+            &service,
+            &repository,
+            vec![
+                statement_row(1, None, Some("Weekly shop")),
+                statement_row(2, None, Some("Gas bill")),
+            ],
+        )
+        .await;
+
+        let mut gas = statement_row(2, Some("DD BRITISH GAS"), Some("Gas bill"));
+        gas.amount = Some(dec!(12.40));
+        reimport_finds_no_new_rows(
+            &service,
+            vec![
+                statement_row(1, Some("CARD TESCO STORES 3021"), Some("Weekly shop")),
+                gas,
+            ],
+        )
+        .await;
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// A column named exactly "Comment" was reserved for the comment field
+    /// whatever its place; now it is the notes and Description the text.
+    #[tokio::test]
+    async fn a_column_named_comment_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("reimbursable"))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(
+                1,
+                Some("FPI ACME LTD SALARY"),
+                Some("reimbursable"),
+            )],
+        )
+        .await;
+    }
+
+    /// One stored row absorbs one incoming row, the first in file order; a
+    /// second row on the same day with the same amount and notes imports.
+    #[tokio::test]
+    async fn a_legacy_row_absorbs_only_the_first_matching_row() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+
+        let rows = vec![
+            statement_row(1, Some("CARD PRET 1001"), Some("Coffee")),
+            statement_row(2, Some("CARD PRET 1002"), Some("Coffee")),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(
+            checked[0].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+        assert_eq!(checked[1].duplicate_of_id, None);
+        assert_eq!(checked[1].duplicate_of_line_number, None);
+
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 1);
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[1].description.as_deref(), Some("CARD PRET 1002"));
+    }
+
+    /// An exact match reserves its stored row before any hint is tried, even
+    /// when the hinted row comes first in the file.
+    #[tokio::test]
+    async fn an_exact_match_reserves_its_row_before_a_hint() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+
+        let rows = vec![
+            // Would match through its notes.
+            statement_row(1, Some("CARD PRET 1001"), Some("Coffee")),
+            // Matches exactly: its description is the old key's text.
+            statement_row(2, Some("Coffee"), None),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+        assert_eq!(
+            checked[1].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A row imported since descriptions exist is never matched through
+    /// notes, even when another row's notes equal its description.
+    #[tokio::test]
+    async fn a_row_imported_after_the_change_is_never_treated_as_legacy() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("Coffee"), None)])
+            .await
+            .expect("new import");
+
+        let rows = vec![statement_row(1, Some("CARD PRET 1001"), Some("Coffee"))];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+        let result = service
+            .import_activities(rows)
+            .await
+            .expect("second import");
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A manual activity with the same values and note is not an import, so
+    /// it is never matched through notes.
+    #[tokio::test]
+    async fn a_manual_activity_is_never_treated_as_legacy() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        for row in repository.activities.lock().unwrap().iter_mut() {
+            row.source_system = Some("MANUAL".to_string());
+        }
+
+        let rows = vec![statement_row(1, Some("CARD PRET 1001"), Some("Coffee"))];
+        let checked = service.check_activities_import(rows).await.expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+    }
+
+    /// The notes hint composes with the other variants: an old trade keyed
+    /// with its note and without final cash is found, also by a row that
+    /// now carries a source ID its earlier import did not have, and only
+    /// while the stored row still holds the same values.
+    #[tokio::test]
+    async fn the_notes_hint_composes_with_final_cash_and_source_id_variants() {
+        for (with_source_id, edited) in [(false, false), (true, false), (false, true)] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                );
+                stored[0].amount = Some(dec!(105));
+                if edited {
+                    stored[0].unit_price = Some(dec!(16));
+                }
+            }
+            repository.apply_description_migration();
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+            if with_source_id {
+                import.source_record_id = Some("statement-ref-1".to_string());
+            }
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            let expected = (!edited).then_some("legacy-trade");
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                expected,
+                "source id {with_source_id}, edited {edited}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(edited));
+        }
     }
 }

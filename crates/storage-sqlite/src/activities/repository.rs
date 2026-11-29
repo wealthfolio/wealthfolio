@@ -3062,6 +3062,32 @@ impl ActivityRepositoryTrait for ActivityRepository {
         Ok(result_map)
     }
 
+    fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+        if activity_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // Diesel records when this device applied each migration; with no
+        // record the comparison is NULL and nothing is legacy. `created_at` is
+        // set on insert and kept by every later write.
+        let created_before_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "julianday(activities.created_at) < julianday((SELECT run_on \
+             FROM __diesel_schema_migrations WHERE version = '20261129000001'))",
+        );
+        let mut conn = get_connection(&self.pool)?;
+        let mut legacy = HashSet::new();
+        for chunk in chunk_for_sqlite(activity_ids) {
+            let ids = activities::table
+                .filter(activities::id.eq_any(chunk))
+                .filter(activities::source_system.eq("CSV"))
+                .filter(created_before_description.clone())
+                .select(activities::id)
+                .load::<String>(&mut conn)
+                .map_err(StorageError::from)?;
+            legacy.extend(ids);
+        }
+        Ok(legacy)
+    }
+
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
     /// Respects is_user_modified flag - skips updates to user-modified activities.
     ///
@@ -8512,6 +8538,67 @@ mod tests {
                 == Some("CARD TESCO 3021")
         }));
         assert!(!payloads.is_empty());
+    }
+
+    /// Only CSV rows created before this device applied the description
+    /// migration are eligible for the notes hint, and an edit keeps them so.
+    #[tokio::test]
+    async fn only_csv_rows_created_before_the_description_migration_are_legacy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        let mut ids = Vec::new();
+        for source in ["CSV", "MANUAL", "CSV"] {
+            let mut row = described_deposit("x", None);
+            row.source_system = Some(source.to_string());
+            ids.push(repo.create_activity(row).await.expect("create").id);
+        }
+        let (old_csv, old_manual, new_csv) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+        // The first two were stored before the migration ran here.
+        for id in [&old_csv, &old_manual] {
+            diesel::update(activities::table.find(id))
+                .set(activities::created_at.eq("2025-06-01T08:00:00.123456+00:00"))
+                .execute(&mut conn)
+                .expect("backdate");
+        }
+
+        let legacy = repo
+            .imported_before_description(&ids)
+            .expect("legacy lookup");
+        assert_eq!(legacy, HashSet::from([old_csv.clone()]));
+
+        // An edit does not move a row out of, or into, the legacy set.
+        let mut edit = ActivityUpdate {
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: old_csv.clone(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some("Edited".to_string()),
+            fx_rate: None,
+            metadata: None,
+        };
+        repo.update_activity(edit.clone()).await.expect("edit old");
+        edit.id = new_csv.clone();
+        repo.update_activity(edit).await.expect("edit new");
+        assert_eq!(
+            repo.imported_before_description(&ids)
+                .expect("legacy lookup"),
+            HashSet::from([old_csv])
+        );
     }
 
     /// A manual activity has no description, and its sync payload leaves the
