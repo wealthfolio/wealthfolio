@@ -462,9 +462,14 @@ where
             let book_cost = if asset.instrument_type == Some(InstrumentType::Option) {
                 None
             } else {
-                position.cost_basis_account.or_else(|| {
-                    cost_at_latest_rate(cost, cost_currency, &account.currency, latest_rate)
-                })
+                // The stored book cost is in the snapshot's currency, which
+                // trails a change to the account's until it is recalculated.
+                position
+                    .cost_basis_account
+                    .filter(|_| snapshot.currency == account.currency)
+                    .or_else(|| {
+                        cost_at_latest_rate(cost, cost_currency, &account.currency, latest_rate)
+                    })
             };
             let Some(book_cost) = book_cost.filter(|cost| !cost.is_zero()) else {
                 warn!(
