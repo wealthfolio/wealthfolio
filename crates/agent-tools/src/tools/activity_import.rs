@@ -75,8 +75,12 @@ pub struct ActivityImportRow {
     pub subtype: Option<String>,
     #[serde(default)]
     pub account_id: Option<String>,
+    /// The user's note, stored as the activity's notes.
     #[serde(default)]
     pub comment: Option<String>,
+    /// The statement's text for the row, stored as the activity's description.
+    #[serde(default)]
+    pub description: Option<String>,
     /// Explicit external marker for a transfer or credit.
     #[serde(default)]
     pub is_external: Option<bool>,
@@ -683,7 +687,8 @@ fn activity_row_schema() -> serde_json::Value {
             "fxRate": { "type": "number", "description": "Rate from the statement converting the activity currency into the account currency. Omit to use the market rate." },
             "subtype": { "type": "string", "description": "Variation of the activity type, e.g. DRIP for DIVIDEND or STAKING_REWARD for INTEREST." },
             "accountId": { "type": "string" },
-            "comment": { "type": "string" },
+            "comment": { "type": "string", "description": "The user's own note for the row. Leave out text from the statement." },
+            "description": { "type": "string", "description": "The statement's text for the row, such as a bank's transaction description, memo or merchant." },
             "isExternal": { "type": "boolean", "description": "Mark a transfer or credit as external with true. False follows the core import semantics; an unpaired transfer without an external marker has an unknown boundary." },
             "lineNumber": { "type": "integer", "description": "1-based source row, for duplicate messages." },
             "forceImport": { "type": "boolean", "description": "Import despite a detected duplicate." }
@@ -720,6 +725,7 @@ mod tests {
             subtype: None,
             account_id: Some("acct-1".to_string()),
             comment: None,
+            description: None,
             is_external: None,
             line_number: None,
             force_import: force,
