@@ -194,6 +194,21 @@ describe("SpendingActivityDataGrid", () => {
     expect(JSON.parse(update?.metadata as string)).toEqual({ flow: { is_external: true } });
   });
 
+  it("shows the description in a column no edit can change", () => {
+    renderGrid([activity({ notes: "Weekly shop", description: "CARD TESCO 3021" })]);
+    const column = harness.options.columns.find((c) => c.id === "description");
+    const cell = column?.meta?.cell;
+
+    expect(rows()[0].description).toBe("CARD TESCO 3021");
+    expect(cell?.variant).toBe("select");
+    expect(cell?.variant === "select" && cell.isDisabled?.(rows()[0])).toBe(true);
+
+    // A paste or fill reaches the grid as a data change; it is dropped.
+    edit("a1", { description: "Rewritten" });
+    expect(rows()[0].description).toBe("CARD TESCO 3021");
+    expect(harness.toolbar.hasUnsavedChanges).toBe(false);
+  });
+
   it("refuses a category edit on a split row and leaves the row unchanged", () => {
     renderGrid([activity({ splits: [{ id: "s1" }] as CashActivity["splits"] })]);
     edit("a1", { categoryId: "rent" });
