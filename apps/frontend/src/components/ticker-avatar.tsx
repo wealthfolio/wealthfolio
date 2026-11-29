@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useAssetLogoOverride } from "@/lib/asset-logo-registry";
+import { useAssetLogoOverride } from "@/lib/entity-image-registry";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import { cn } from "@/lib/utils";
 import {

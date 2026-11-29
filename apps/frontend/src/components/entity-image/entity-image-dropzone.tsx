@@ -2,25 +2,29 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LOGO_ACCEPT } from "@/lib/normalize-logo-image";
+import { LOGO_ACCEPT } from "@/lib/normalize-entity-image";
 import { cn } from "@/lib/utils";
 
-interface AssetLogoDropzoneProps {
+interface EntityImageDropzoneProps {
   onFile: (file: File) => void;
   disabled?: boolean;
-  /** Rendered inside the circle once an image is chosen (the candidate avatar). */
+  /** `logo` is a circle like an avatar; `cover` a wide rectangle like a goal card. */
+  shape?: "logo" | "cover";
+  /** Rendered inside the target once an image is chosen (the candidate). */
   children?: ReactNode;
   className?: string;
 }
 
-/** Circular file picker + HTML5 drop target, sized like the avatar it will replace. */
-export function AssetLogoDropzone({
+/** File picker + HTML5 drop target, shaped like the image it will replace. */
+export function EntityImageDropzone({
   onFile,
   disabled = false,
+  shape = "logo",
   children,
   className,
-}: AssetLogoDropzoneProps) {
-  const { t } = useTranslation("asset");
+}: EntityImageDropzoneProps) {
+  const { t } = useTranslation("common");
+  const rounded = shape === "logo" ? "rounded-full" : "rounded-lg";
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const hasImage = !!children;
@@ -50,8 +54,8 @@ export function AssetLogoDropzone({
       role="button"
       tabIndex={disabled ? -1 : 0}
       aria-disabled={disabled}
-      aria-label={t("logo.dropzone_cta")}
-      data-testid="asset-logo-dropzone"
+      aria-label={t("image.dropzone_cta")}
+      data-testid="entity-image-dropzone"
       onClick={openPicker}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -71,7 +75,9 @@ export function AssetLogoDropzone({
       }}
       onDrop={handleDrop}
       className={cn(
-        "focus-visible:ring-ring group relative flex size-20 shrink-0 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        "focus-visible:ring-ring group relative flex shrink-0 items-center justify-center overflow-hidden transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        rounded,
+        shape === "logo" ? "size-20" : "h-[66px] w-40",
         hasImage
           ? "ring-primary ring-offset-background ring-2 ring-offset-2"
           : "border-2 border-dotted",
@@ -90,7 +96,7 @@ export function AssetLogoDropzone({
         accept={LOGO_ACCEPT}
         className="hidden"
         disabled={disabled}
-        data-testid="asset-logo-file-input"
+        data-testid="entity-image-file-input"
         onChange={handleInputChange}
       />
       {hasImage ? (
@@ -99,7 +105,10 @@ export function AssetLogoDropzone({
           {/* Hover affordance: the circle stays the way to swap the image. */}
           <span
             aria-hidden
-            className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            className={cn(
+              "absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+              rounded,
+            )}
           >
             <Icons.ImageUp className="size-5" />
           </span>

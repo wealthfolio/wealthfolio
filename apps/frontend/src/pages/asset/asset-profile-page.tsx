@@ -1535,7 +1535,7 @@ export const AssetProfilePage = () => {
                             },
                             {
                               icon: Icons.ImageUp,
-                              label: t("asset:logo.change"),
+                              label: t("common:image.change_logo"),
                               onClick: () => setLogoDialogOpen(true),
                             },
                           ],

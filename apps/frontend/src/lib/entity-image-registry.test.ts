@@ -2,23 +2,33 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AssetLogo, AssetLogoSummary } from "@/lib/types";
-import { AssetLogoRegistry, useAssetLogoOverride } from "./asset-logo-registry";
+import type { EntityImage, EntityImageSummary } from "@/lib/types";
+import { EntityImageRegistry, useAssetLogoOverride, useEntityImage } from "./entity-image-registry";
 
-vi.mock("@/adapters", () => ({ getAssetLogo: vi.fn() }));
+vi.mock("@/adapters", () => ({ getEntityImage: vi.fn() }));
 
-function summary(overrides: Partial<AssetLogoSummary> & { assetId: string }): AssetLogoSummary {
+/** An asset logo's index entry. */
+function summary({
+  assetId,
+  ...overrides
+}: Partial<EntityImageSummary> & { assetId: string }): EntityImageSummary {
   return {
+    entityType: "asset",
+    entityId: assetId,
+    role: "logo",
     displayCode: null,
-    sha256: `sha-${overrides.assetId}`,
+    sha256: `sha-${assetId}`,
     updatedAt: "2026-09-02T00:00:00Z",
     ...overrides,
   };
 }
 
-function logo(assetId: string, sha256 = `sha-${assetId}`): AssetLogo {
+function logo(assetId: string, sha256 = `sha-${assetId}`): EntityImage {
   return {
-    assetId,
+    id: `asset:${assetId}:logo`,
+    entityType: "asset",
+    entityId: assetId,
+    role: "logo",
     mimeType: "image/png",
     dataBase64: `bytes-${assetId}`,
     sha256,
@@ -37,9 +47,9 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-describe("AssetLogoRegistry", () => {
+describe("EntityImageRegistry", () => {
   it("treats asset ids as authoritative and ignores ambiguous symbols", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     registry.setIndex([
       summary({ assetId: "a1", displayCode: "AAPL" }),
       summary({ assetId: "d1", displayCode: "DUP" }),
@@ -47,15 +57,15 @@ describe("AssetLogoRegistry", () => {
     ]);
 
     expect(registry.resolve({ assetId: "a1" })?.sha256).toBe("sha-a1");
-    expect(registry.resolve({ symbol: "aapl" })?.assetId).toBe("a1");
+    expect(registry.resolve({ symbol: "aapl" })?.entityId).toBe("a1");
     expect(registry.resolve({ assetId: "missing", symbol: "AAPL" })).toBeUndefined();
-    expect(registry.resolve({ assetId: "a1", symbol: "DUP" })?.assetId).toBe("a1");
+    expect(registry.resolve({ assetId: "a1", symbol: "DUP" })?.entityId).toBe("a1");
     expect(registry.resolve({ symbol: "DUP" })).toBeUndefined();
-    expect(registry.resolve({ assetId: "d2" })?.assetId).toBe("d2");
+    expect(registry.resolve({ assetId: "d2" })?.entityId).toBe("d2");
   });
 
   it("does not fall back to the base symbol for overrides", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     registry.setIndex([summary({ assetId: "a1", displayCode: "SHOP" })]);
 
     expect(registry.resolve({ symbol: "SHOP.TO" })).toBeUndefined();
@@ -63,16 +73,18 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("fetches bytes once per hash even under concurrency", async () => {
-    const pending = deferred<AssetLogo | null>();
+    const pending = deferred<EntityImage | null>();
     const fetchLogo = vi.fn().mockReturnValue(pending.promise);
-    const registry = new AssetLogoRegistry(fetchLogo);
+    const registry = new EntityImageRegistry(fetchLogo);
     registry.setIndex([summary({ assetId: "a1" })]);
     const ref = registry.resolve({ assetId: "a1" })!;
 
     const first = registry.ensureLoaded(ref);
     const second = registry.ensureLoaded(ref);
     expect(fetchLogo).toHaveBeenCalledTimes(1);
-    expect(fetchLogo).toHaveBeenCalledWith("a1");
+    expect(fetchLogo).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: "asset", entityId: "a1", role: "logo" }),
+    );
 
     pending.resolve(logo("a1"));
     await expect(first).resolves.toBe("data:image/png;base64,bytes-a1");
@@ -88,7 +100,7 @@ describe("AssetLogoRegistry", () => {
       .fn()
       .mockRejectedValueOnce(new Error("boom"))
       .mockResolvedValue(logo("a1"));
-    const registry = new AssetLogoRegistry(fetchLogo);
+    const registry = new EntityImageRegistry(fetchLogo);
     registry.setIndex([summary({ assetId: "a1" })]);
     const ref = registry.resolve({ assetId: "a1" })!;
 
@@ -98,7 +110,7 @@ describe("AssetLogoRegistry", () => {
 
   it("primes bytes without fetching and notifies subscribers", () => {
     const fetchLogo = vi.fn();
-    const registry = new AssetLogoRegistry(fetchLogo);
+    const registry = new EntityImageRegistry(fetchLogo);
     const listener = vi.fn();
     registry.subscribe(listener);
     registry.setIndex([summary({ assetId: "a1" })]);
@@ -113,7 +125,7 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("prunes cached bytes that are no longer referenced by the index", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     registry.setIndex([summary({ assetId: "a1", sha256: "sha-old" })]);
     registry.prime("sha-old", "data:image/png;base64,old");
     registry.prime("sha-new", "data:image/png;base64,new");
@@ -128,7 +140,7 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("skips notifications when the index is unchanged", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     const listener = vi.fn();
     registry.subscribe(listener);
 
@@ -139,12 +151,12 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("applies a refetched index whose display code or timestamp changed", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     registry.setIndex([summary({ assetId: "a1", displayCode: "OLD" })]);
 
     registry.setIndex([summary({ assetId: "a1", displayCode: "NEW" })]);
     expect(registry.resolve({ symbol: "OLD" })).toBeUndefined();
-    expect(registry.resolve({ symbol: "NEW" })?.assetId).toBe("a1");
+    expect(registry.resolve({ symbol: "NEW" })?.entityId).toBe("a1");
 
     registry.setIndex([
       summary({ assetId: "a1", displayCode: "NEW", updatedAt: "2026-09-03T00:00:00Z" }),
@@ -153,7 +165,7 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("load resolves then fetches for the bridge", async () => {
-    const registry = new AssetLogoRegistry(vi.fn().mockResolvedValue(logo("a1")));
+    const registry = new EntityImageRegistry(vi.fn().mockResolvedValue(logo("a1")));
     registry.setIndex([summary({ assetId: "a1", displayCode: "AAPL" })]);
 
     await expect(registry.load({ symbol: "AAPL" })).resolves.toBe("data:image/png;base64,bytes-a1");
@@ -161,9 +173,9 @@ describe("AssetLogoRegistry", () => {
   });
 
   it("reset clears index, bytes and in-flight requests", () => {
-    const pending = deferred<AssetLogo | null>();
+    const pending = deferred<EntityImage | null>();
     const fetchLogo = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(logo("a1"));
-    const registry = new AssetLogoRegistry(fetchLogo);
+    const registry = new EntityImageRegistry(fetchLogo);
     registry.setIndex([summary({ assetId: "a1", displayCode: "AAPL" })]);
     const ref = registry.resolve({ assetId: "a1" })!;
     void registry.ensureLoaded(ref);
@@ -183,23 +195,23 @@ describe("AssetLogoRegistry", () => {
 
 describe("useAssetLogoOverride", () => {
   it("returns nothing with an empty registry and no provider", () => {
-    const registry = new AssetLogoRegistry(vi.fn());
+    const registry = new EntityImageRegistry(vi.fn());
     const { result } = renderHook(() => useAssetLogoOverride({ symbol: "AAPL" }, registry));
 
     expect(result.current).toEqual({});
   });
 
   it("kicks off one load and re-renders when the bytes arrive", async () => {
-    const pending = deferred<AssetLogo | null>();
+    const pending = deferred<EntityImage | null>();
     const fetchLogo = vi.fn().mockReturnValue(pending.promise);
-    const registry = new AssetLogoRegistry(fetchLogo);
+    const registry = new EntityImageRegistry(fetchLogo);
     registry.setIndex([summary({ assetId: "a1", displayCode: "AAPL" })]);
 
     const { result } = renderHook(() =>
       useAssetLogoOverride({ assetId: "a1", symbol: "AAPL" }, registry),
     );
 
-    expect(result.current.ref?.assetId).toBe("a1");
+    expect(result.current.ref?.entityId).toBe("a1");
     expect(result.current.dataUri).toBeUndefined();
     expect(fetchLogo).toHaveBeenCalledTimes(1);
 
@@ -213,7 +225,7 @@ describe("useAssetLogoOverride", () => {
   });
 
   it("does not re-render when an unrelated logo is primed", () => {
-    const registry = new AssetLogoRegistry(vi.fn().mockResolvedValue(null));
+    const registry = new EntityImageRegistry(vi.fn().mockResolvedValue(null));
     registry.setIndex([summary({ assetId: "a1", displayCode: "AAPL" })]);
     let renders = 0;
     renderHook(() => {
@@ -227,5 +239,87 @@ describe("useAssetLogoOverride", () => {
 
     act(() => registry.prime("sha-a1", "data:image/png;base64,mine"));
     expect(renders).toBe(before + 1);
+  });
+});
+
+describe("entity image slots", () => {
+  const cover: EntityImageSummary = {
+    entityType: "goal",
+    entityId: "g1",
+    role: "cover",
+    displayCode: null,
+    sha256: "sha-cover-1",
+    updatedAt: "2026-11-29T00:00:00Z",
+  };
+
+  it("keeps each owner type apart and indexes display codes of asset logos only", () => {
+    const registry = new EntityImageRegistry(vi.fn());
+    registry.setIndex([
+      summary({ assetId: "x1", displayCode: "AAPL" }),
+      { ...cover, entityType: "account", entityId: "x1", role: "logo", sha256: "sha-acc" },
+      { ...cover, entityType: "platform", entityId: "IBKR", role: "logo", displayCode: "MSFT" },
+    ]);
+
+    expect(registry.resolve({ assetId: "x1" })?.sha256).toBe("sha-x1");
+    expect(
+      registry.resolveSlot({ entityType: "account", entityId: "x1", role: "logo" })?.sha256,
+    ).toBe("sha-acc");
+    expect(registry.resolveSlot({ entityType: "goal", entityId: "x1", role: "cover" })).toBe(
+      undefined,
+    );
+    expect(registry.resolve({ symbol: "AAPL" })?.entityId).toBe("x1");
+    expect(registry.resolve({ symbol: "MSFT" })).toBeUndefined();
+  });
+
+  it("fetches a slot's bytes with its type, id and role", async () => {
+    const fetchImage = vi.fn().mockResolvedValue({
+      ...logo("g1", "sha-cover-1"),
+      entityType: "goal",
+      role: "cover",
+      mimeType: "image/jpeg",
+    });
+    const registry = new EntityImageRegistry(fetchImage);
+    registry.setIndex([cover]);
+
+    const { result } = renderHook(() =>
+      useEntityImage({ entityType: "goal", entityId: "g1", role: "cover" }, registry),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fetchImage).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: "goal", entityId: "g1", role: "cover" }),
+    );
+    expect(result.current.dataUri).toBe("data:image/jpeg;base64,bytes-g1");
+  });
+
+  it("returns nothing for a slot without an owner id", () => {
+    const registry = new EntityImageRegistry(vi.fn());
+    registry.setIndex([cover]);
+    const { result } = renderHook(() =>
+      useEntityImage({ entityType: "goal", entityId: null, role: "cover" }, registry),
+    );
+    expect(result.current).toEqual({});
+  });
+
+  it("follows a refetched index after a remote edit or delete", () => {
+    const registry = new EntityImageRegistry(vi.fn().mockResolvedValue(null));
+    registry.setIndex([cover]);
+    registry.prime("sha-cover-1", "data:image/jpeg;base64,first");
+    const { result } = renderHook(() =>
+      useEntityImage({ entityType: "goal", entityId: "g1", role: "cover" }, registry),
+    );
+    expect(result.current.dataUri).toBe("data:image/jpeg;base64,first");
+
+    // Another device replaced the cover: the refetched index names a new hash.
+    act(() => registry.setIndex([{ ...cover, sha256: "sha-cover-2" }]));
+    expect(result.current.ref?.sha256).toBe("sha-cover-2");
+    expect(result.current.dataUri).toBeUndefined();
+    expect(registry.getDataUri("sha-cover-1")).toBeUndefined();
+
+    // Another device removed it, or deleted the goal.
+    act(() => registry.setIndex([]));
+    expect(result.current).toEqual({});
   });
 });

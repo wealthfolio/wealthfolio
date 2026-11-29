@@ -4,7 +4,7 @@ import { NativeDatabaseGate } from "@/features/database-recovery/native-database
 import { isWeb } from "@/adapters";
 import { AddonRuntimeLoader } from "@/addons/addon-runtime-loader";
 import { setAddonQueryClient } from "@/addons/addons-runtime-context";
-import { AssetLogoRegistrySync } from "@/components/asset-logo-registry-sync";
+import { EntityImageRegistrySync } from "@/components/entity-image-registry-sync";
 import { Toaster } from "@/components/sonner";
 import { AuthGate, AuthProvider } from "@/context/auth-context";
 import { EventDialogProvider } from "@/features/spending/components/event-dialog-provider";
@@ -51,7 +51,7 @@ function App() {
             <AddonRuntimeLoader />
             <ActivitySplitReviewProvider>
               <EventDialogProvider>
-                <AssetLogoRegistrySync />
+                <EntityImageRegistrySync />
                 <AppRoutes />
               </EventDialogProvider>
             </ActivitySplitReviewProvider>
