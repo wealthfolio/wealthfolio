@@ -125,8 +125,21 @@ function FlowNodeShape({
     }
   };
 
-  const labelWidth = ctx.isMobile ? 68 : 92;
-  const labelX = rightAligned ? x - LABEL_GAP - labelWidth : x + width + LABEL_GAP;
+  // At the 320px chart minimum, put the total labels over their markers
+  // to give each label its own space while keeping the full ribbon width.
+  let labelWidth = 92;
+  let labelOffset = rightAligned ? -LABEL_GAP : width + LABEL_GAP;
+  if (ctx.isMobile) {
+    labelWidth = 76;
+    if (node.kind === "assets") {
+      labelWidth = 48;
+      labelOffset = 0;
+    } else if (rightAligned) {
+      labelWidth = 60;
+      labelOffset = width + 4;
+    }
+  }
+  const labelX = x + labelOffset - (rightAligned ? labelWidth : 0);
   const fill = node.kind === "bucket" ? `url(#${ctx.uid}-stripe-${categoryKey})` : node.color;
 
   return (

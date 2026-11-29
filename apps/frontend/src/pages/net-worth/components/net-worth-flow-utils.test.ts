@@ -158,6 +158,34 @@ describe("buildNetWorthFlowGraph", () => {
     expect(unattributed!.value).toBeCloseTo(30, 6);
   });
 
+  it("keeps Cash flat when an overdraft offsets a positive balance", () => {
+    const data = netWorth({
+      netWorth: 80,
+      assets: {
+        total: 80,
+        breakdown: [
+          {
+            category: "cash",
+            name: "Cash",
+            value: 80,
+            children: [
+              { category: "cash", name: "Checking", value: 100 },
+              { category: "cash", name: "Overdrawn account", value: -20 },
+            ],
+          },
+        ],
+      },
+    });
+
+    const graph = buildNetWorthFlowGraph(data, labels)!;
+    expect(graph.nodes.map(({ name, amount }) => ({ name, amount }))).toEqual([
+      { name: "Cash", amount: 80 },
+      { name: "Assets", amount: 80 },
+      { name: "Net Worth", amount: 80 },
+    ]);
+    expect(graph.links.map(({ value }) => value)).toEqual([80, 80]);
+  });
+
   it("adds a Debts branch off Assets, sized to the liabilities total", () => {
     const data = netWorth({
       netWorth: 700,
