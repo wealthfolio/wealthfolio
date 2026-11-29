@@ -179,6 +179,8 @@ export interface Activity {
 
   // Metadata
   notes?: string;
+  /** The source's statement text. Set when the activity is created; not editable. */
+  description?: string | null;
   metadata?: Record<string, unknown>;
 
   /**
@@ -270,6 +272,8 @@ export interface ActivityDetails {
   currency: string;
   needsReview: boolean;
   comment?: string;
+  /** The source's statement text; `comment` is the user's note. */
+  description?: string | null;
   fxRate?: string | null;
   createdAt: Date;
   assetId: string;

@@ -243,11 +243,12 @@ export function HeatmapCellSheet({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="text-foreground truncate text-sm leading-tight font-medium">
-                                {it.notes ?? (
-                                  <span className="text-muted-foreground italic">
-                                    {it.activityType.toLowerCase()}
-                                  </span>
-                                )}
+                                {it.description ||
+                                  (it.notes ?? (
+                                    <span className="text-muted-foreground italic">
+                                      {it.activityType.toLowerCase()}
+                                    </span>
+                                  ))}
                               </span>
                               {isOutlier && (
                                 <span className="text-2xs bg-warning-subtle text-warning-subtle-foreground rounded-full px-1.5 py-px font-semibold tracking-wide uppercase">

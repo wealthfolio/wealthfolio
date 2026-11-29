@@ -215,11 +215,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "account_number",
     "acct",
   ],
-  [ImportFormat.COMMENT]: [
-    "comment",
-    "comments",
-    "note",
-    "notes",
+  [ImportFormat.DESCRIPTION]: [
     "description",
     "transaction description",
     "transactiondescription",
@@ -227,6 +223,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "remarks",
     "details",
   ],
+  [ImportFormat.NOTES]: ["notes", "note", "comment", "comments"],
   [ImportFormat.FX_RATE]: [
     "fxrate",
     "fx rate",
@@ -266,7 +263,7 @@ const TRANSACTION_COLUMN_ALIASES: Partial<Record<ImportFormat, string[]>> = {
     "paid out",
     "paid in",
   ],
-  [ImportFormat.COMMENT]: [
+  [ImportFormat.DESCRIPTION]: [
     "merchant",
     "merchant name",
     "payee",

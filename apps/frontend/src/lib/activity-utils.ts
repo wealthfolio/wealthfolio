@@ -479,3 +479,24 @@ export const isNegativeValueActivity = (activityType: string): boolean => {
     activityType === ActivityType.TAX
   );
 };
+
+export interface ActivityTexts {
+  /** The source's statement text. */
+  description?: string;
+  /** The user's note, left out when it repeats the description. */
+  note?: string;
+}
+
+/**
+ * An activity's text as lists and details show it: the source's description,
+ * and the user's note only when it differs from the description. Imports used
+ * to put the description in the note, so older rows often hold it twice.
+ */
+export const activityTexts = (description?: string | null, note?: string | null): ActivityTexts => {
+  const shownDescription = description?.trim() || undefined;
+  const shownNote = note?.trim() || undefined;
+  return {
+    description: shownDescription,
+    note: shownNote === shownDescription ? undefined : shownNote,
+  };
+};
