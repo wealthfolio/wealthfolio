@@ -1359,6 +1359,87 @@ mod migration_tests {
         );
     }
 
+    #[test]
+    fn activity_description_migration_copies_notes_of_imported_rows_only() {
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
+             INSERT INTO activities VALUES
+                ('csv', 'CSV', 'CARD TESCO STORES 3021'),
+                ('csv-blank', 'CSV', '   '),
+                ('csv-none', 'CSV', NULL),
+                ('manual', 'MANUAL', 'My own note'),
+                ('legacy', NULL, 'Before source tracking'),
+                ('broker', 'SNAPTRADE', 'Dividend AAPL'),
+                ('split', 'yahoo', 'Auto-imported split (4:1)');",
+        )
+        .unwrap();
+        let rows = |conn: &RusqliteConnection| -> Vec<(String, Option<String>, Option<String>)> {
+            conn.prepare("SELECT id, notes, description FROM activities ORDER BY id")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        };
+        let before: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT id, notes FROM activities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+
+        conn.execute_batch(UP).unwrap();
+
+        let after = rows(&conn);
+        let described: Vec<_> = after
+            .iter()
+            .filter(|(_, _, description)| description.is_some())
+            .map(|(id, _, description)| (id.as_str(), description.as_deref()))
+            .collect();
+        assert_eq!(described, [("csv", Some("CARD TESCO STORES 3021"))]);
+        // Notes are left as they were on every row.
+        let notes_after: Vec<_> = after
+            .iter()
+            .map(|(id, notes, _)| (id.clone(), notes.clone()))
+            .collect();
+        assert_eq!(notes_after, before);
+
+        // Running the copy again changes nothing, and a description already
+        // set is never replaced.
+        conn.execute(
+            "UPDATE activities SET description = 'From the import' WHERE id = 'csv-none'",
+            [],
+        )
+        .unwrap();
+        let copy = &UP[UP.find("UPDATE activities").unwrap()..];
+        conn.execute_batch(copy).unwrap();
+        let again = rows(&conn);
+        assert_eq!(again.iter().filter(|row| row.2.is_some()).count(), 2);
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv-none" && row.2.as_deref() == Some("From the import")));
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv" && row.2.as_deref() == Some("CARD TESCO STORES 3021")));
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-11-29-000001_activity_description/down.sql"
+        ))
+        .unwrap();
+        let columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('activities')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(columns, ["id", "source_system", "notes"]);
+    }
+
     #[derive(QueryableByName)]
     struct CountRow {
         #[diesel(sql_type = BigInt)]

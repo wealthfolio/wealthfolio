@@ -1624,7 +1624,7 @@ pub(crate) mod tests {
                 format!("test-id-{}", self.activities.lock().unwrap().len() + 1)
             });
             let activity = Activity {
-                description: None,
+                description: crate::activities::stored_description(new_activity.description),
                 id: generated_id,
                 account_id: new_activity.account_id,
                 asset_id,
@@ -1871,7 +1871,7 @@ pub(crate) mod tests {
                     .and_then(|metadata| serde_json::from_str(metadata).ok());
                 let activity_date = parse_test_activity_datetime(&new_activity.activity_date);
                 let row = Activity {
-                    description: None,
+                    description: crate::activities::stored_description(new_activity.description),
                     id: new_activity.id.unwrap_or_else(|| "test-id".to_string()),
                     account_id: new_activity.account_id,
                     asset_id,
@@ -25732,5 +25732,200 @@ pub(crate) mod tests {
         async fn reimport_and_overlap_berlin() {
             reimports_nothing_already_imported("Europe/Berlin").await;
         }
+    }
+
+    // ── The source's statement text (activities.description) ──────────────
+
+    fn statement_row(
+        line: i32,
+        description: Option<&str>,
+        comment: Option<&str>,
+    ) -> ActivityImport {
+        ActivityImport {
+            description: description.map(str::to_string),
+            id: None,
+            date: "2024-03-02".to_string(),
+            symbol: String::new(),
+            activity_type: "WITHDRAWAL".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "GBP".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(dec!(12.40)),
+            comment: comment.map(str::to_string),
+            account_id: Some("acc-1".to_string()),
+            account_name: None,
+            symbol_name: None,
+            exchange_mic: None,
+            quote_ccy: None,
+            instrument_type: None,
+            quote_mode: None,
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(line),
+            fx_rate: None,
+            subtype: None,
+            asset_id: None,
+            isin: None,
+            force_import: false,
+            is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        }
+    }
+
+    fn statement_service() -> (ActivityService, Arc<MockActivityRepository>) {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-1", "GBP"));
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, activity_repository)
+    }
+
+    fn stored_rows(repository: &MockActivityRepository) -> Vec<Activity> {
+        repository.activities.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn a_description_only_import_stores_the_text_as_the_description() {
+        let (service, repository) = statement_service();
+
+        let result = service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("import");
+
+        assert_eq!(result.summary.imported, 1);
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(
+            stored[0].notes, None,
+            "the description is not copied into notes"
+        );
+        assert_eq!(stored[0].source_system.as_deref(), Some("CSV"));
+    }
+
+    #[tokio::test]
+    async fn a_notes_column_fills_notes_apart_from_the_description() {
+        let (service, repository) = statement_service();
+
+        service
+            .import_activities(vec![statement_row(
+                1,
+                Some("CARD TESCO STORES 3021"),
+                Some("Weekly shop"),
+            )])
+            .await
+            .expect("import");
+
+        let stored = stored_rows(&repository);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(stored[0].notes.as_deref(), Some("Weekly shop"));
+    }
+
+    #[tokio::test]
+    async fn a_blank_description_is_stored_as_none() {
+        let (service, repository) = statement_service();
+
+        service
+            .import_activities(vec![statement_row(1, Some("   "), Some("Weekly shop"))])
+            .await
+            .expect("import");
+
+        assert_eq!(stored_rows(&repository)[0].description, None);
+    }
+
+    /// Before the description had its own field, CSV imports sent the
+    /// statement text as the comment and hashed it into the key. The same
+    /// text sent as the description must hash to the same key, so a statement
+    /// imported before the change is a duplicate when imported again.
+    #[tokio::test]
+    async fn reimporting_a_statement_imported_before_the_change_finds_duplicates() {
+        let (service, repository) = statement_service();
+        // The import as it ran before: the statement text arrived as the comment.
+        service
+            .import_activities(vec![
+                statement_row(1, None, Some("CARD TESCO STORES 3021")),
+                statement_row(2, None, Some("DD  BRITISH   GAS")),
+            ])
+            .await
+            .expect("first import");
+        let before = stored_rows(&repository);
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(|row| row.description.is_none()));
+
+        // The same file now maps that column to the description.
+        let rows = vec![
+            statement_row(1, Some("CARD TESCO STORES 3021"), None),
+            // Whitespace is normalized before hashing, as before.
+            statement_row(2, Some("DD BRITISH GAS"), None),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        for row in &checked {
+            assert!(
+                row.duplicate_of_id.is_some(),
+                "line {:?} should be a duplicate",
+                row.line_number
+            );
+        }
+        let result = service
+            .import_activities(rows)
+            .await
+            .expect("second import");
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 2, "nothing imported twice");
+
+        // After the migration copies the notes into the description, the
+        // stored row's own key is unchanged.
+        for mut row in before {
+            let key = row.idempotency_key.clone();
+            row.description = row.notes.clone();
+            assert_eq!(
+                Some(crate::activities::compute_activity_idempotency_key(&row)),
+                key
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_description_row_keeps_its_key_when_the_note_differs() {
+        let (service, repository) = statement_service();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("first import");
+        let mut stored = stored_rows(&repository).remove(0);
+        let key = stored.idempotency_key.clone();
+        stored.notes = Some("Weekly shop".to_string());
+
+        assert_eq!(
+            Some(crate::activities::compute_activity_idempotency_key(&stored)),
+            key
+        );
     }
 }

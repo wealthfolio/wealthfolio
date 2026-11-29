@@ -56,11 +56,22 @@ where
     }))
 }
 
+/// A `comment` mapping, written before notes had a field of their own, fills
+/// the description.
+fn with_legacy_comment_as_description(
+    mut map: HashMap<String, FieldMappingValue>,
+) -> HashMap<String, FieldMappingValue> {
+    if let Some(value) = map.remove(LEGACY_FIELD_COMMENT) {
+        map.entry(FIELD_DESCRIPTION.to_string()).or_insert(value);
+    }
+    map
+}
+
 /// Drops blank columns, and mappings left with none.
 fn clean_field_mappings(
     map: Option<HashMap<String, FieldMappingValue>>,
 ) -> HashMap<String, FieldMappingValue> {
-    map.unwrap_or_default()
+    with_legacy_comment_as_description(map.unwrap_or_default())
         .into_iter()
         .filter_map(|(field, value)| match value {
             FieldMappingValue::Single(column) => {
@@ -269,7 +280,11 @@ const FIELD_AMOUNT: &str = "amount";
 const FIELD_FEE: &str = "fee";
 const FIELD_CURRENCY: &str = "currency";
 const FIELD_ACCOUNT: &str = "account";
-const FIELD_COMMENT: &str = "comment";
+const FIELD_DESCRIPTION: &str = "description";
+const FIELD_NOTES: &str = "notes";
+/// The field the statement's text was mapped to before it had its own; a
+/// mapping that names it fills the description.
+const LEGACY_FIELD_COMMENT: &str = "comment";
 const FIELD_FX_RATE: &str = "fxRate";
 const FIELD_SUBTYPE: &str = "subtype";
 
@@ -390,11 +405,7 @@ const ACCOUNT_PATTERNS: &[&str] = &[
     "account number",
 ];
 
-const COMMENT_PATTERNS: &[&str] = &[
-    "comment",
-    "comments",
-    "note",
-    "notes",
+const DESCRIPTION_PATTERNS: &[&str] = &[
     "description",
     "transaction description",
     "memo",
@@ -402,7 +413,9 @@ const COMMENT_PATTERNS: &[&str] = &[
     "details",
 ];
 
-const TRANSACTION_COMMENT_PATTERNS: &[&str] = &[
+const NOTES_PATTERNS: &[&str] = &["comment", "comments", "note", "notes"];
+
+const TRANSACTION_DESCRIPTION_PATTERNS: &[&str] = &[
     "merchant",
     "merchant name",
     "payee",
@@ -479,7 +492,8 @@ fn auto_detect_field_mapping_values(
         (FIELD_CURRENCY, CURRENCY_PATTERNS),
         (FIELD_FEE, FEE_PATTERNS),
         (FIELD_ACCOUNT, ACCOUNT_PATTERNS),
-        (FIELD_COMMENT, COMMENT_PATTERNS),
+        (FIELD_DESCRIPTION, DESCRIPTION_PATTERNS),
+        (FIELD_NOTES, NOTES_PATTERNS),
         (FIELD_FX_RATE, FX_RATE_PATTERNS),
         (FIELD_SUBTYPE, SUBTYPE_PATTERNS),
     ];
@@ -490,7 +504,8 @@ fn auto_detect_field_mapping_values(
         (FIELD_CURRENCY, CURRENCY_PATTERNS),
         (FIELD_FEE, FEE_PATTERNS),
         (FIELD_ACCOUNT, ACCOUNT_PATTERNS),
-        (FIELD_COMMENT, COMMENT_PATTERNS),
+        (FIELD_DESCRIPTION, DESCRIPTION_PATTERNS),
+        (FIELD_NOTES, NOTES_PATTERNS),
         (FIELD_FX_RATE, FX_RATE_PATTERNS),
         (FIELD_SUBTYPE, SUBTYPE_PATTERNS),
     ];
@@ -507,14 +522,14 @@ fn auto_detect_field_mapping_values(
                 continue;
             }
             let matches_base = header_matches_patterns(header, patterns);
-            let matches_transaction_comment = is_transaction_account
-                && *field == FIELD_COMMENT
-                && header_matches_patterns(header, TRANSACTION_COMMENT_PATTERNS);
+            let matches_transaction_description = is_transaction_account
+                && *field == FIELD_DESCRIPTION
+                && header_matches_patterns(header, TRANSACTION_DESCRIPTION_PATTERNS);
             let matches_transaction_amount = is_transaction_account
                 && *field == FIELD_AMOUNT
                 && header_matches_patterns(header, TRANSACTION_AMOUNT_PATTERNS);
 
-            if matches_base || matches_transaction_comment || matches_transaction_amount {
+            if matches_base || matches_transaction_description || matches_transaction_amount {
                 mappings.insert(field.to_string(), FieldMappingValue::Single(header.clone()));
                 used_headers.insert(header.clone());
                 break;
@@ -833,6 +848,7 @@ fn sanitize_field_mappings_for_account(
     field_mappings: HashMap<String, FieldMappingValue>,
     is_transaction_account: bool,
 ) -> HashMap<String, FieldMappingValue> {
+    let field_mappings = with_legacy_comment_as_description(field_mappings);
     if !is_transaction_account {
         return field_mappings;
     }
@@ -844,7 +860,8 @@ fn sanitize_field_mappings_for_account(
         FIELD_CURRENCY,
         FIELD_FEE,
         FIELD_ACCOUNT,
-        FIELD_COMMENT,
+        FIELD_DESCRIPTION,
+        FIELD_NOTES,
         FIELD_FX_RATE,
         FIELD_SUBTYPE,
     ]
@@ -1091,8 +1108,9 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 \"Apple Inc\": \"AAPL\", \"Tesla Inc.\": \"TSLA\"}. For values you are unsure about, leave them \
                 out — the user will resolve them in the chat review step. \
                 For CASH and CREDIT_CARD account statement CSVs, do NOT map merchant/payee/description values to \
-                symbols or tickers. Map merchant/payee/description columns to `comment`; the app treats those rows \
-                as cash/card transactions, not investment asset activity. \
+                symbols or tickers. Map merchant/payee/description columns to `description`; the app treats those rows \
+                as cash/card transactions, not investment asset activity. Map a column of the user's own \
+                notes or comments to `notes`. \
                 \n\nFor `parseConfig` fields (delimiter, skipTopRows, skipBottomRows, dateFormat, decimalSeparator, \
                 thousandsSeparator, defaultCurrency): detect non-defaults from the sample rows. European brokers \
                 often use `;` delimiter, `,` decimal, `.` thousands, and DD/MM/YYYY dates. Many broker exports have \
@@ -1114,7 +1132,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "fieldMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, comment. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, comment. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
+                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, description, notes. description is the statement's text for the row; notes is a column of the user's own notes. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, description, notes. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
                     "additionalProperties": { "type": ["string", "array"], "items": { "type": "string" } }
                 },
                 "activityMappings": {
@@ -1127,7 +1145,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "symbolMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to comment instead.",
+                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to description instead.",
                     "additionalProperties": { "type": "string" }
                 },
                 "accountMappings": {
@@ -1531,6 +1549,47 @@ mod tests {
     }
 
     #[test]
+    fn test_auto_detect_maps_statement_text_and_notes_apart() {
+        let headers = vec![
+            "Date".to_string(),
+            "Notes".to_string(),
+            "Description".to_string(),
+            "Amount".to_string(),
+        ];
+
+        let mappings = auto_detect_field_mappings(&headers);
+
+        assert_eq!(
+            mappings.get(FIELD_DESCRIPTION),
+            Some(&"Description".to_string())
+        );
+        assert_eq!(mappings.get(FIELD_NOTES), Some(&"Notes".to_string()));
+    }
+
+    #[test]
+    fn test_a_comment_mapping_fills_the_description() {
+        let mut saved = HashMap::new();
+        saved.insert(
+            LEGACY_FIELD_COMMENT.to_string(),
+            FieldMappingValue::Single("Memo".to_string()),
+        );
+
+        let cleaned = clean_field_mappings(Some(saved.clone()));
+        assert_eq!(
+            cleaned.get(FIELD_DESCRIPTION),
+            Some(&FieldMappingValue::Single("Memo".to_string()))
+        );
+        assert!(!cleaned.contains_key(LEGACY_FIELD_COMMENT));
+
+        // A saved template for a card account keeps it too.
+        let sanitized = sanitize_field_mappings_for_account(saved, true);
+        assert_eq!(
+            sanitized.get(FIELD_DESCRIPTION),
+            Some(&FieldMappingValue::Single("Memo".to_string()))
+        );
+    }
+
+    #[test]
     fn test_transaction_auto_detect_hides_asset_fields() {
         let headers = vec![
             "Transaction Date".to_string(),
@@ -1547,7 +1606,7 @@ mod tests {
             Some(&FieldMappingValue::Single("Transaction Date".to_string()))
         );
         assert_eq!(
-            mappings.get(FIELD_COMMENT),
+            mappings.get(FIELD_DESCRIPTION),
             Some(&FieldMappingValue::Single("Merchant".to_string()))
         );
         assert_eq!(
@@ -1646,7 +1705,7 @@ mod tests {
         let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
         let fields = &result.applied_mapping.field_mappings;
         assert!(fields.contains_key(FIELD_DATE));
-        assert!(fields.contains_key(FIELD_COMMENT));
+        assert!(fields.contains_key(FIELD_DESCRIPTION));
         assert!(fields.contains_key(FIELD_AMOUNT));
         assert!(!fields.contains_key(FIELD_SYMBOL));
         assert!(result.applied_mapping.symbol_mappings.is_empty());
