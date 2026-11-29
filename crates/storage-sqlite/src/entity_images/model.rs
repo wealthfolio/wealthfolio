@@ -1,4 +1,4 @@
-//! Database model for custom asset logos.
+//! Database model for entity images.
 //!
 //! Field names equal column names with no serde renames: the row is serialized
 //! verbatim into the sync outbox payload and the generic sync apply path
@@ -7,7 +7,7 @@
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use wealthfolio_core::assets::AssetLogo;
+use wealthfolio_core::entity_images::EntityImage;
 
 #[derive(
     Queryable,
@@ -21,11 +21,13 @@ use wealthfolio_core::assets::AssetLogo;
     Debug,
     Clone,
 )]
-#[diesel(table_name = crate::schema::asset_logos)]
-#[diesel(primary_key(asset_id))]
+#[diesel(table_name = crate::schema::entity_images)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub struct AssetLogoDB {
-    pub asset_id: String,
+pub struct EntityImageDB {
+    pub id: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    pub role: String,
     pub mime_type: String,
     pub data: String,
     pub sha256: String,
@@ -35,10 +37,13 @@ pub struct AssetLogoDB {
     pub updated_at: String,
 }
 
-impl From<AssetLogoDB> for AssetLogo {
-    fn from(db: AssetLogoDB) -> Self {
+impl From<EntityImageDB> for EntityImage {
+    fn from(db: EntityImageDB) -> Self {
         Self {
-            asset_id: db.asset_id,
+            id: db.id,
+            entity_type: db.entity_type,
+            entity_id: db.entity_id,
+            role: db.role,
             mime_type: db.mime_type,
             data_base64: db.data,
             sha256: db.sha256,
@@ -50,17 +55,20 @@ impl From<AssetLogoDB> for AssetLogo {
     }
 }
 
-impl From<AssetLogo> for AssetLogoDB {
-    fn from(logo: AssetLogo) -> Self {
+impl From<EntityImage> for EntityImageDB {
+    fn from(image: EntityImage) -> Self {
         Self {
-            asset_id: logo.asset_id,
-            mime_type: logo.mime_type,
-            data: logo.data_base64,
-            sha256: logo.sha256,
-            width: logo.width,
-            height: logo.height,
-            created_at: logo.created_at,
-            updated_at: logo.updated_at,
+            id: image.id,
+            entity_type: image.entity_type,
+            entity_id: image.entity_id,
+            role: image.role,
+            mime_type: image.mime_type,
+            data: image.data_base64,
+            sha256: image.sha256,
+            width: image.width,
+            height: image.height,
+            created_at: image.created_at,
+            updated_at: image.updated_at,
         }
     }
 }

@@ -18,7 +18,8 @@ use wealthfolio_core::{
     accounts::AccountService,
     activities::{rebuild_pending_final_cash_accounts, run_final_cash_migration, ActivityService},
     addons::AddonService,
-    assets::{AlternativeAssetService, AssetClassificationService, AssetLogoService, AssetService},
+    assets::{AlternativeAssetService, AssetClassificationService, AssetService},
+    entity_images::EntityImageService,
     events::DomainEvent,
     fx::{FxService, FxServiceTrait},
     goals::GoalService,
@@ -47,8 +48,9 @@ use wealthfolio_storage_sqlite::{
     addons::AddonStorageRepository,
     agent::{McpAuditRepository, PatRepository},
     ai_chat::AiChatRepository,
-    assets::{AlternativeAssetRepository, AssetLogoRepository, AssetRepository},
+    assets::{AlternativeAssetRepository, AssetRepository},
     db::{self, write_actor, WriteHandle, WriterTask},
+    entity_images::EntityImageRepository,
     fx::FxRepository,
     goals::GoalRepository,
     health::HealthDismissalRepository,
@@ -650,11 +652,9 @@ async fn build_context(
         .with_fx_registration(fx_service.clone(), base_currency.clone()),
     );
 
-    let asset_logo_repository = Arc::new(AssetLogoRepository::new(pool.clone(), writer.clone()));
-    let asset_logo_service = Arc::new(AssetLogoService::new(
-        asset_logo_repository,
-        asset_repository.clone(),
-    ));
+    let entity_image_service = Arc::new(EntityImageService::new(Arc::new(
+        EntityImageRepository::new(pool.clone(), writer.clone()),
+    )));
 
     let sync_service = Arc::new(
         BrokerSyncService::new(
@@ -853,7 +853,7 @@ async fn build_context(
             net_worth_service,
             sync_service,
             alternative_asset_service,
-            asset_logo_service,
+            entity_image_service,
             taxonomy_service,
             connect_service,
             ai_provider_service,
