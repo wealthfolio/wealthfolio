@@ -305,6 +305,18 @@ pub struct GetImportMappingArgs {
     pub context_kind: Option<String>,
 }
 
+/// A mapping saved before notes had a field of their own sent the statement's
+/// text to `comment`; it now fills the description, as the app reads it.
+fn with_legacy_comment_as_description<V>(
+    field_mappings: &mut std::collections::HashMap<String, V>,
+) {
+    if let Some(value) = field_mappings.remove("comment") {
+        field_mappings
+            .entry("description".to_string())
+            .or_insert(value);
+    }
+}
+
 /// Fetch an account's saved import mapping/template so the agent can map a
 /// CSV consistently with prior imports.
 pub struct GetImportMapping;
@@ -316,7 +328,7 @@ impl AgentTool for GetImportMapping {
     }
 
     fn description(&self) -> &'static str {
-        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. Returns an empty mapping when none is saved."
+        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. A `description` mapping is the statement's text and feeds a row's `description`; a `notes` mapping is the user's own notes and feeds a row's `comment`. Returns an empty mapping when none is saved."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -355,10 +367,11 @@ impl AgentTool for GetImportMapping {
             .filter(|k| !k.trim().is_empty())
             .unwrap_or_else(|| "CSV_ACTIVITY".to_string());
 
-        let mapping = env
+        let mut mapping = env
             .activity_service()
             .get_import_mapping(account_id.to_string(), context_kind)
             .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        with_legacy_comment_as_description(&mut mapping.field_mappings);
 
         Ok(AgentToolResult {
             content: serde_json::to_value(mapping)?,
@@ -705,6 +718,24 @@ mod tests {
             line_number: None,
             force_import: force,
         }
+    }
+
+    #[test]
+    fn a_saved_comment_mapping_is_returned_as_the_description() {
+        let mut saved = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("date".to_string(), "Date"),
+        ]);
+        with_legacy_comment_as_description(&mut saved);
+        assert_eq!(saved.get("description"), Some(&"Memo"));
+        assert!(!saved.contains_key("comment"));
+
+        let mut both = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("description".to_string(), "Details"),
+        ]);
+        with_legacy_comment_as_description(&mut both);
+        assert_eq!(both.get("description"), Some(&"Details"));
     }
 
     #[test]
