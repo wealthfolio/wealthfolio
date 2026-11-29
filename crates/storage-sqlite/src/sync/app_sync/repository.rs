@@ -9101,6 +9101,65 @@ mod tests {
         assert_eq!(orphan_count.c, 0);
     }
 
+    /// A snapshot taken and restored at the same schema version keeps the
+    /// source's description beside the user's note.
+    #[tokio::test]
+    async fn snapshot_round_trip_keeps_activity_descriptions() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-description").expect("insert account");
+        insert_activity_for_snapshot_filter_test(
+            &mut conn,
+            "csv-description",
+            "acc-description",
+            "CSV",
+            None,
+            None,
+            0,
+        )
+        .expect("insert activity");
+        diesel::update(activities::table.find("csv-description"))
+            .set((
+                activities::description.eq("CARD TESCO STORES 3021"),
+                activities::notes.eq("Weekly shop"),
+            ))
+            .execute(&mut conn)
+            .expect("describe activity");
+        drop(conn);
+
+        let tables = vec!["accounts".to_string(), "activities".to_string()];
+        let payload = repo
+            .export_snapshot_sqlite_image(tables.clone())
+            .await
+            .expect("export snapshot");
+        let exported_dir = tempdir().expect("tempdir");
+        let exported_path = exported_dir.path().join("description-snapshot.db");
+        std::fs::write(&exported_path, payload).expect("write snapshot db");
+
+        let (restored_pool, restored_writer, _restored_dir) = setup_db();
+        let restored_repo = AppSyncRepository::new(restored_pool.clone(), restored_writer);
+        restored_repo
+            .restore_snapshot_tables_from_file(
+                exported_path.to_string_lossy().to_string(),
+                tables,
+                1,
+                "device-restored".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore snapshot");
+
+        let mut restored_conn = get_connection(&restored_pool).expect("conn");
+        let (notes, description) = activities::table
+            .find("csv-description")
+            .select((activities::notes, activities::description))
+            .first::<(Option<String>, Option<String>)>(&mut restored_conn)
+            .expect("restored activity");
+        assert_eq!(notes.as_deref(), Some("Weekly shop"));
+        assert_eq!(description.as_deref(), Some("CARD TESCO STORES 3021"));
+    }
+
     #[tokio::test]
     async fn snapshot_export_preserves_broker_activity_sidecars() {
         #[derive(diesel::QueryableByName)]

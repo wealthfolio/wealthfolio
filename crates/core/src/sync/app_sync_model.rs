@@ -88,7 +88,10 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 7;
+/// Version 8 adds `activities.description`. From version 8 a snapshot is
+/// restored only at the app's own version: an older one would drop what
+/// it lacks.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
 /// A remote snapshot is reusable only when it covers the required event cursor
 /// and contains at least the schema required by the local client.
