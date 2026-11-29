@@ -1,6 +1,7 @@
 import type { Icon } from "@wealthfolio/ui/components/ui/icons";
 
 import { getAccountTypeIcon } from "@/lib/account-type-icons";
+import { useAccountImage } from "@/lib/entity-image-registry";
 import { cn } from "@/lib/utils";
 
 /**
@@ -22,13 +23,35 @@ export function IconTile({ icon: TileIcon, className }: { icon: Icon; className?
   );
 }
 
-/** An account's type icon on a muted tile. */
+/**
+ * An account's uploaded logo, else its platform's uploaded logo, else its type
+ * icon, on a muted tile.
+ */
 export function AccountTypeIconTile({
   accountType,
+  accountId,
+  platformId,
   className,
 }: {
   accountType: string | null | undefined;
+  accountId?: string | null;
+  platformId?: string | null;
   className?: string;
 }) {
+  const image = useAccountImage(accountId, platformId);
+  if (image) {
+    return (
+      <span
+        data-slot="icon-tile"
+        className={cn(
+          "flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-white",
+          className,
+        )}
+        aria-hidden="true"
+      >
+        <img src={image} alt="" className="size-full object-contain" />
+      </span>
+    );
+  }
   return <IconTile icon={getAccountTypeIcon(accountType)} className={className} />;
 }
