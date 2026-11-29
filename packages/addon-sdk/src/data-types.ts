@@ -203,6 +203,8 @@ export interface Activity {
 
   // Metadata
   notes?: string;
+  /** The source's statement text. Set when the activity is created; not editable. */
+  description?: string | null;
   metadata?: Record<string, unknown>;
 
   // Source identity
@@ -251,6 +253,8 @@ export interface ActivityDetails {
   currency: string;
   needsReview: boolean;
   comment?: string;
+  /** The source's statement text; `comment` is the user's note. */
+  description?: string | null;
   fxRate?: string | null;
   createdAt: Date;
   assetId: string;
@@ -473,7 +477,15 @@ export interface ActivityImport {
    * it; an import links a transfer's two legs itself.
    */
   sourceGroupId?: string;
+  /** The user's own note, stored as the activity's notes. */
   comment?: string;
+  /**
+   * The statement's text for the row, such as a bank's transaction
+   * description, stored as the activity's description. It is set once, when
+   * the activity is created. Duplicate detection keys on it when present, else
+   * on `comment`, so send the same text in every import.
+   */
+  description?: string;
   /**
    * Labelled lines that make up `fee` and `tax`, such as commission and stamp
    * duty. Lines must add up to both totals or the row is rejected; they are

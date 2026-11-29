@@ -246,6 +246,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "未能在规定时间内获取最新副本",
       "SNAPSHOT_UNAVAILABLE": "另一台设备的副本已不可用",
       "SNAPSHOT_SCHEMA_NEWER": "请更新应用以完成设置",
+      "SNAPSHOT_SCHEMA_OLDER": "请更新另一台设备上的应用以完成设置",
       "SNAPSHOT_INVALID": "无法验证传输的数据",
       "TRANSFER_FAILED": "传输未完成",
       "BACKUP_FAILED": "备份未完成",

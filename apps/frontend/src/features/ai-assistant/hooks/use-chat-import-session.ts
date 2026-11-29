@@ -477,6 +477,7 @@ function buildActivitiesToValidate(
             (draft.status === "duplicate" && !!draft.forceImport),
           lineNumber: draft.rowIndex + 1,
           comment: draft.comment,
+          description: draft.description,
           fxRate: draft.fxRate,
           subtype: draft.subtype,
           forceImport: draft.forceImport ?? false,
