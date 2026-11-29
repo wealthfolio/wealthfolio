@@ -190,6 +190,11 @@ export function RecentActivityCard({
                         </span>
                       )}
                     </ItemTitle>
+                    {texts.description && texts.note && (
+                      <span dir="auto" className="text-muted-foreground text-2xs block truncate">
+                        {texts.note}
+                      </span>
+                    )}
                   </ItemContent>
                   <ItemActions className="shrink-0 gap-2.5">
                     {badge ? (
