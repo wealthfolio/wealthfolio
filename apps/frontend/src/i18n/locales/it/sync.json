@@ -255,6 +255,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "Una copia aggiornata non è stata disponibile in tempo",
       "SNAPSHOT_UNAVAILABLE": "La copia dell'altro dispositivo non è più disponibile",
       "SNAPSHOT_SCHEMA_NEWER": "Aggiorna l'app per completare la configurazione",
+      "SNAPSHOT_SCHEMA_OLDER": "Aggiorna l'app sull'altro dispositivo per completare la configurazione",
       "SNAPSHOT_INVALID": "Impossibile verificare i dati trasferiti",
       "TRANSFER_FAILED": "Il trasferimento non è stato completato",
       "BACKUP_FAILED": "Il backup non è stato completato",

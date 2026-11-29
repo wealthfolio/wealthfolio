@@ -6,6 +6,7 @@ import {
   ActivityTypeNames,
   IMPORT_REQUIRED_FIELDS,
   ImportFormat,
+  LEGACY_COMMENT_IMPORT_FIELD,
 } from "@/lib/constants";
 import type { Account, ImportMappingData } from "@/lib/types";
 
@@ -28,6 +29,7 @@ export type ImportReviewColumnId =
   | "fee"
   | "tax"
   | "fxRate"
+  | "description"
   | "comment";
 
 export interface ActivityImportProfile {
@@ -77,7 +79,8 @@ const TRANSACTION_MAPPING_FIELDS = [
   ImportFormat.CURRENCY,
   ImportFormat.FEE,
   ImportFormat.TAX,
-  ImportFormat.COMMENT,
+  ImportFormat.DESCRIPTION,
+  ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,
 ] as const;
@@ -97,6 +100,7 @@ const INVESTMENT_REVIEW_COLUMNS = [
   "fee",
   "tax",
   "fxRate",
+  "description",
   "comment",
 ] as const satisfies readonly ImportReviewColumnId[];
 
@@ -111,6 +115,7 @@ const TRANSACTION_REVIEW_COLUMNS = [
   "fee",
   "tax",
   "fxRate",
+  "description",
   "comment",
 ] as const satisfies readonly ImportReviewColumnId[];
 
@@ -377,13 +382,22 @@ export function getDefaultActivityMappingsForImportProfile(
   return mappings;
 }
 
+/**
+ * Saved mappings limited to the profile's fields. A mapping saved for the
+ * old comment field fills the description, as that column held the
+ * statement's text before notes had a field of their own.
+ */
 export function sanitizeFieldMappingsForImportProfile(
   fieldMappings: Record<string, string | string[]> | undefined,
   profile = DEFAULT_ACTIVITY_IMPORT_PROFILE,
 ): Record<string, string | string[]> {
   const allowed = new Set(profile.visibleMappingFields);
+  const { [LEGACY_COMMENT_IMPORT_FIELD]: legacyComment, ...mappings } = fieldMappings ?? {};
+  if (legacyComment !== undefined && mappings[ImportFormat.DESCRIPTION] === undefined) {
+    mappings[ImportFormat.DESCRIPTION] = legacyComment;
+  }
   return Object.fromEntries(
-    Object.entries(fieldMappings ?? {}).filter(([field]) => allowed.has(field as ImportFormat)),
+    Object.entries(mappings).filter(([field]) => allowed.has(field as ImportFormat)),
   );
 }
 

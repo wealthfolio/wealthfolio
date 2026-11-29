@@ -3,6 +3,7 @@ import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
+import { activityTexts } from "@/lib/activity-utils";
 import { AccountType } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Card, Icons, PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
@@ -88,6 +89,7 @@ function TransactionCardImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
+  const texts = activityTexts(a.description, a.notes);
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -139,7 +141,9 @@ function TransactionCardImpl({
             {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
             <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
               {/* The form saves no notes as "", which must not leave a blank title. */}
-              {a.notes?.trim() ? a.notes : <span className="text-muted-foreground italic">—</span>}
+              {(texts.description ?? texts.note) || (
+                <span className="text-muted-foreground italic">—</span>
+              )}
             </span>
             <span
               className={cn(

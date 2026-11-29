@@ -36,7 +36,15 @@ describe("CSV column auto-mapping", () => {
     "Credit Amount",
     "Balance",
   ];
-  const canonicalHeaders = ["date", "account", "amount", "activityType", "subtype", "comment"];
+  const canonicalHeaders = [
+    "date",
+    "account",
+    "amount",
+    "activityType",
+    "subtype",
+    "description",
+    "comment",
+  ];
 
   const profiles = [
     { name: "investment", profile: DEFAULT_ACTIVITY_IMPORT_PROFILE },
@@ -59,7 +67,9 @@ describe("CSV column auto-mapping", () => {
           amount: "amount",
           activityType: "activityType",
           subtype: "subtype",
-          comment: "comment",
+          // Wealthfolio's export names the note column "comment".
+          description: "description",
+          notes: "comment",
         });
       },
     );
@@ -67,7 +77,7 @@ describe("CSV column auto-mapping", () => {
     it("matches canonical names ignoring case and surrounding whitespace", () => {
       expect(
         computeFieldMappings(
-          [...bankHeaders, " DATE ", " ACTIVITYTYPE ", " Amount ", " COMMENT "],
+          [...bankHeaders, " DATE ", " ACTIVITYTYPE ", " Amount ", " DESCRIPTION "],
           undefined,
           profile,
         ),
@@ -75,7 +85,7 @@ describe("CSV column auto-mapping", () => {
         date: " DATE ",
         activityType: " ACTIVITYTYPE ",
         amount: " Amount ",
-        comment: " COMMENT ",
+        description: " DESCRIPTION ",
       });
     });
 
@@ -84,7 +94,7 @@ describe("CSV column auto-mapping", () => {
         date: "Transaction Date",
         account: "Account Number",
         activityType: "Transaction Type",
-        comment: "Transaction Description",
+        description: "Transaction Description",
         amount: ["Debit Amount", "Credit Amount"],
       };
 
@@ -124,7 +134,7 @@ describe("CSV column auto-mapping", () => {
       activityType: "Transaction Type",
       currency: "Trade Currency (ISO)",
       amount: "Net Amount",
-      comment: "Memo",
+      description: "Memo",
     });
   });
 
@@ -281,5 +291,49 @@ describe("useImportMapping activity type mappings", () => {
       providerId: "YAHOO",
       providerSymbol: "SHOP.TO",
     });
+  });
+});
+
+describe("CSV statement text and notes mapping", () => {
+  it("maps description headers and note headers to separate fields", () => {
+    expect(
+      initializeColumnMapping(
+        ["Date", "Notes", "Description", "Amount"],
+        DEFAULT_ACTIVITY_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({
+      [ImportFormat.DESCRIPTION]: "Description",
+      [ImportFormat.NOTES]: "Notes",
+    });
+    expect(
+      initializeColumnMapping(
+        ["Date", "Memo", "Comment", "Amount"],
+        CASH_TRANSACTION_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({
+      [ImportFormat.DESCRIPTION]: "Memo",
+      [ImportFormat.NOTES]: "Comment",
+    });
+  });
+
+  it("keeps mapping merchant headers to the description for card statements", () => {
+    expect(
+      initializeColumnMapping(
+        ["Transaction Date", "Merchant", "Amount"],
+        CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+  });
+
+  it("reads a saved mapping for the old comment field as the description", () => {
+    const headers = ["Date", "Amount", "Narrative", "Notes"];
+    const saved = { comment: "Narrative" };
+
+    for (const profile of [DEFAULT_ACTIVITY_IMPORT_PROFILE, CASH_TRANSACTION_IMPORT_PROFILE]) {
+      const mappings = computeFieldMappings(headers, saved, profile);
+      expect(mappings[ImportFormat.DESCRIPTION]).toBe("Narrative");
+      expect(mappings[ImportFormat.NOTES]).toBe("Notes");
+      expect(mappings).not.toHaveProperty("comment");
+    }
   });
 });
