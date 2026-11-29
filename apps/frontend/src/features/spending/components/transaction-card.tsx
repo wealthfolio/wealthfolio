@@ -161,6 +161,12 @@ function TransactionCardImpl({
               <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
             </span>
           </div>
+          {/* The user's note, under the statement's text when it differs. */}
+          {texts.description && texts.note && (
+            <p dir="auto" className="text-muted-foreground mt-0.5 truncate text-xs">
+              {texts.note}
+            </p>
+          )}
 
           {/* Everything secondary shares one line: the day heading above owns
               the date, and the category sits inline the way the table row shows
