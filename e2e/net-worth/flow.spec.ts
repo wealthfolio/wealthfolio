@@ -15,11 +15,39 @@ async function labelBoxes(page: Page) {
         top: rect.top,
         bottom: rect.bottom,
       }));
+    const markers = [...svg.querySelectorAll(".nwf-node > rect")];
+    const rightmostMarker = Math.max(...markers.map((rect) => rect.getBoundingClientRect().right));
     return {
       bounds: { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom },
       labels,
+      rightGutter: bounds.right - rightmostMarker,
     };
   });
+}
+
+async function expectLabelsToFit(page: Page, minimumLabels: number) {
+  await page.evaluate(() => document.fonts.ready);
+  const { bounds, labels, rightGutter } = await labelBoxes(page);
+  expect(labels.length).toBeGreaterThanOrEqual(minimumLabels);
+
+  for (const label of labels) {
+    expect(label.left, `${label.text} clipped at left`).toBeGreaterThanOrEqual(bounds.left - 1);
+    expect(label.right, `${label.text} clipped at right`).toBeLessThanOrEqual(bounds.right + 1);
+    expect(label.top, `${label.text} clipped at top`).toBeGreaterThanOrEqual(bounds.top - 1);
+    expect(label.bottom, `${label.text} clipped at bottom`).toBeLessThanOrEqual(bounds.bottom + 1);
+  }
+
+  for (const [index, a] of labels.entries()) {
+    for (const b of labels.slice(index + 1)) {
+      const overlaps =
+        a.left < b.right - 1 &&
+        b.left < a.right - 1 &&
+        a.top < b.bottom - 1 &&
+        b.top < a.bottom - 1;
+      expect(overlaps, `"${a.text}" overlaps "${b.text}"`).toBe(false);
+    }
+  }
+  return rightGutter;
 }
 
 for (const dir of ["ltr", "rtl"] as const) {
@@ -35,26 +63,24 @@ for (const dir of ["ltr", "rtl"] as const) {
       await expect(card.getByRole("button", { name: /^3 kleinere Positionen — / })).toBeVisible();
       await expect(card.getByText("Schulden", { exact: true })).toBeVisible();
 
-      const { bounds, labels } = await labelBoxes(page);
-      expect(labels.length).toBeGreaterThan(8);
-      for (const label of labels) {
-        expect(label.top, `${label.text} clipped at top`).toBeGreaterThanOrEqual(bounds.top - 1);
-        expect(label.bottom, `${label.text} clipped at bottom`).toBeLessThanOrEqual(
-          bounds.bottom + 1,
-        );
-      }
-      for (const [index, a] of labels.entries()) {
-        for (const b of labels.slice(index + 1)) {
-          const overlaps =
-            a.left < b.right - 1 &&
-            b.left < a.right - 1 &&
-            a.top < b.bottom - 1 &&
-            b.top < a.bottom - 1;
-          expect(overlaps, `"${a.text}" overlaps "${b.text}"`).toBe(false);
-        }
-      }
+      await expectLabelsToFit(page, 9);
     });
   }
+
+  test(`phone flow labels fit across the full plot, ${dir}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 1100 });
+    await page.goto(`/e2e/net-worth/?scenario=showcase&language=en&locale=en-US&dir=${dir}`);
+    await expect(page.locator("html")).toHaveAttribute("dir", dir);
+    const card = page.getByRole("main", { name: "Net worth card" });
+    await card.getByRole("button", { name: "Show flow" }).click();
+
+    const chart = card.locator("svg.recharts-surface");
+    await expect(chart.getByRole("button", { name: /^401\(k\) — / })).toBeVisible();
+    await expect(chart.getByText("Net Worth", { exact: true })).toBeVisible();
+
+    const rightGutter = await expectLabelsToFit(page, 10);
+    expect(rightGutter).toBeCloseTo(8);
+  });
 }
 
 test("flow stays expanded across reloads and collapses back to the bar", async ({ page }) => {

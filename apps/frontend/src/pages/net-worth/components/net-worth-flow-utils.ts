@@ -170,9 +170,13 @@ export function buildNetWorthFlowGraph(
       }
     }
     const children = rawChildren.filter((child) => child.value > EPSILON);
+    const childrenTotal = children.reduce((sum, child) => sum + child.value, 0);
+    const remainder = category.value - childrenTotal;
 
+    // Signed balances can make the positive children exceed the net category total.
+    // In that case the category stays flat because a Sankey link cannot be negative.
     const leafIndices: number[] = [];
-    if (children.length > 0) {
+    if (children.length > 0 && remainder >= -EPSILON) {
       const sorted = [...children].sort((a, b) => b.value - a.value);
       const visibleCount =
         children.length > MAX_VISIBLE_LEAVES ? MAX_VISIBLE_LEAVES - 1 : children.length;
@@ -210,9 +214,7 @@ export function buildNetWorthFlowGraph(
       // Children rarely sum to exactly the category total (e.g. a rounding
       // remainder). Never let the diagram silently drop that difference —
       // surface it as an explicit unattributed leaf.
-      const childrenTotal = children.reduce((sum, child) => sum + child.value, 0);
-      const remainder = category.value - childrenTotal;
-      if (Math.abs(remainder) > EPSILON) {
+      if (remainder > EPSILON) {
         leafIndices.push(
           push({
             kind: "leaf",
