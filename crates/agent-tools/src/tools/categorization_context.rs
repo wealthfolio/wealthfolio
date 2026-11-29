@@ -46,6 +46,16 @@ pub fn truncate_notes(s: &str) -> String {
     }
 }
 
+/// The text a row's payee history is keyed by: the source's description
+/// when the row has one, else its notes.
+fn history_text(activity: &wealthfolio_core::activities::Activity) -> Option<&str> {
+    activity
+        .description
+        .as_deref()
+        .filter(|description| !description.trim().is_empty())
+        .or(activity.notes.as_deref())
+}
+
 /// Normalize a notes string to a payee key: lowercase, drop numeric/symbol
 /// tokens, keep the first three tokens.
 pub fn normalize_payee(notes: &str) -> String {
@@ -87,6 +97,9 @@ pub struct CategoryExample {
     pub category_id: String,
     pub category_path: String,
     pub notes: String,
+    /// The source's statement text, when the row has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +110,8 @@ pub struct Proposal {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub taxonomy_id: String,
     pub category_id: String,
     pub category_path: String,
@@ -114,6 +129,8 @@ pub struct UnproposedActivity {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub reason: String,
     /// Only this taxonomy is compatible with the current cash-flow bucket.
     #[serde(default)]
@@ -246,10 +263,10 @@ pub async fn compute_categorization_state(
 
     let mut payee_map: HashMap<(String, String), HashMap<(String, String), usize>> = HashMap::new();
     for item in &history_response.items {
-        let Some(notes) = item.activity.notes.as_deref() else {
+        let Some(text) = history_text(&item.activity) else {
             continue;
         };
-        let payee_key = normalize_payee(notes);
+        let payee_key = normalize_payee(text);
         if payee_key.is_empty() {
             continue;
         }
@@ -270,9 +287,10 @@ pub async fn compute_categorization_state(
         if examples.len() >= MAX_TOTAL_EXAMPLES {
             break;
         }
-        let Some(notes) = item.activity.notes.as_deref() else {
+        if history_text(&item.activity).is_none() {
             continue;
-        };
+        }
+        let notes = item.activity.notes.as_deref().unwrap_or("");
         for asg in &item.assignments {
             let count = per_cat_count.entry(asg.category_id.clone()).or_insert(0);
             if *count >= EXAMPLES_PER_CATEGORY {
@@ -287,6 +305,7 @@ pub async fn compute_categorization_state(
                 category_id: asg.category_id.clone(),
                 category_path: path.clone(),
                 notes: truncate_notes(notes),
+                description: item.activity.description.as_deref().map(truncate_notes),
             });
             *count += 1;
             break;
@@ -312,15 +331,17 @@ pub async fn compute_categorization_state(
         let amount = act.amount.and_then(|d| d.to_f64()).unwrap_or(0.0);
         let date = act.activity_date.format("%Y-%m-%d").to_string();
         let notes_trimmed = act.notes.as_deref().map(truncate_notes);
+        let description_trimmed = act.description.as_deref().map(truncate_notes);
 
-        let notes = act.notes.as_deref().unwrap_or("");
-        let notes_upper = notes.to_uppercase();
+        let texts = wealthfolio_spending::categorization_rules::matcher::rule_texts(
+            act.notes.as_deref(),
+            act.description.as_deref(),
+        );
         let rule_match =
             wealthfolio_spending::categorization_rules::matcher::match_compiled_for_taxonomy(
                 &compiled_rules,
                 Some(expected_taxonomy),
-                &notes_upper,
-                notes,
+                &texts,
                 act.effective_type(),
                 &act.account_id,
                 act.amount.map(|d| d.abs()),
@@ -339,6 +360,7 @@ pub async fn compute_categorization_state(
                         amount,
                         currency: act.currency.clone(),
                         notes: notes_trimmed.clone(),
+                        description: description_trimmed.clone(),
                         taxonomy_id: tax_id,
                         category_id: cat_id,
                         category_path: path.clone(),
@@ -351,9 +373,7 @@ pub async fn compute_categorization_state(
             }
         }
 
-        let history_match = act
-            .notes
-            .as_deref()
+        let history_match = history_text(act)
             .map(normalize_payee)
             .filter(|k| !k.is_empty())
             .and_then(|key| {
@@ -386,6 +406,7 @@ pub async fn compute_categorization_state(
                     amount,
                     currency: act.currency.clone(),
                     notes: notes_trimmed,
+                    description: description_trimmed,
                     taxonomy_id: tax_id,
                     category_id: cat_id,
                     category_path: path.clone(),
@@ -403,6 +424,7 @@ pub async fn compute_categorization_state(
             amount,
             currency: act.currency.clone(),
             notes: notes_trimmed,
+            description: description_trimmed,
             reason: "No rule or history match — needs AI or manual judgement.".to_string(),
             allowed_taxonomy_id: Some(expected_taxonomy.to_string()),
         });

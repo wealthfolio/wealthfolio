@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use rust_decimal::Decimal;
 
 use super::matcher::{
-    compile_regex_pattern, compile_rules, match_compiled, match_compiled_for_taxonomy,
+    compile_regex_pattern, compile_rules, match_compiled, match_compiled_for_taxonomy, rule_texts,
     MAX_REGEX_PATTERN_LEN,
 };
 use super::model::{
@@ -259,21 +259,18 @@ impl CategorizationRulesService {
         let mut writes: Vec<NewActivityTaxonomyAssignment> = Vec::with_capacity(activities.len());
         for row in &activities {
             let a = &row.activity;
-            let notes_raw = a.notes.as_deref().unwrap_or("");
-            let notes_upper = notes_raw.to_uppercase();
+            let texts = rule_texts(a.notes.as_deref(), a.description.as_deref());
             let Some(m) = match_compiled_for_taxonomy(
                 &compiled,
                 row.cash_flow_bucket.taxonomy_id(),
-                &notes_upper,
-                notes_raw,
+                &texts,
                 a.effective_type(),
                 &a.account_id,
                 a.amount.map(|d| d.abs()),
             ) else {
                 if match_compiled(
                     &compiled,
-                    &notes_upper,
-                    notes_raw,
+                    &texts,
                     a.effective_type(),
                     &a.account_id,
                     a.amount.map(|d| d.abs()),
@@ -2108,5 +2105,48 @@ mod tests {
         let mut written: Vec<&str> = writes.iter().map(|w| w.activity_id.as_str()).collect();
         written.sort();
         assert_eq!(written, vec!["large", "negative"]);
+    }
+
+    /// After the change, an import puts the statement text in the description
+    /// and leaves notes empty. A rule written against that text when it was
+    /// the note still categorizes the row. Preview plans with the same
+    /// `plan_rerun`.
+    #[tokio::test]
+    async fn a_rule_on_the_old_note_text_matches_a_newly_imported_row() {
+        let rule = mk_rule("r1", "TESCO", "spending_categories", "cat_food", 5);
+        let mut imported = mk_activity("imported", "acct1", "");
+        imported.notes = None;
+        imported.description = Some("CARD TESCO STORES 3021".to_string());
+        let mut edited = mk_activity("edited", "acct1", "Weekly shop");
+        edited.description = Some("CARD TESCO STORES 3021".to_string());
+        let (svc, _, assignment_repo) = mk_svc(
+            vec![rule],
+            vec![imported, edited, mk_activity("other", "acct1", "RENT")],
+        );
+
+        let matched = svc.rerun_all(&["acct1".to_string()], false).await.unwrap();
+        assert_eq!(matched, 2);
+
+        let writes = assignment_repo.writes.lock().unwrap();
+        let mut written: Vec<&str> = writes.iter().map(|w| w.activity_id.as_str()).collect();
+        written.sort();
+        assert_eq!(written, vec!["edited", "imported"]);
+    }
+
+    /// A row with no note still matches a rule for an empty note, with or
+    /// without a description.
+    #[tokio::test]
+    async fn a_row_without_a_note_still_matches_an_empty_note_regex() {
+        let mut rule = mk_rule("r1", "^$", "spending_categories", "cat_misc", 5);
+        rule.match_type = RuleMatchType::Regex;
+        let mut bare = mk_activity("bare", "acct1", "");
+        bare.notes = None;
+        let mut described = mk_activity("described", "acct1", "");
+        described.notes = None;
+        described.description = Some("CARD TESCO".to_string());
+        let (svc, _, _) = mk_svc(vec![rule], vec![bare, described]);
+
+        let matched = svc.rerun_all(&["acct1".to_string()], false).await.unwrap();
+        assert_eq!(matched, 2);
     }
 }

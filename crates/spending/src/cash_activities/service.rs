@@ -524,9 +524,12 @@ impl CashActivityService {
         if let Some(needle) = req.search.as_deref() {
             let needle = needle.trim().to_lowercase();
             if !needle.is_empty() {
+                // The note and the source's description are searched alike.
                 activities.retain(|a| {
-                    let notes = a.notes.as_deref().unwrap_or("").to_lowercase();
-                    notes.contains(&needle)
+                    [a.notes.as_deref(), a.description.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .any(|text| text.to_lowercase().contains(&needle))
                 });
             }
         }
@@ -2771,6 +2774,38 @@ mod tests {
             currency: currency.to_string(),
             ..activity(activity_type)
         }
+    }
+
+    #[tokio::test]
+    async fn keyword_search_reads_the_note_and_the_description() {
+        let mut described = cash_row("described", "WITHDRAWAL", 12, "USD");
+        described.notes = None;
+        described.description = Some("CARD TESCO STORES".to_string());
+        let mut noted = cash_row("noted", "WITHDRAWAL", 30, "USD");
+        noted.notes = Some("Tesco click and collect".to_string());
+        let other = cash_row("other", "WITHDRAWAL", 5, "USD");
+        let (service, _, _) = make_service_with(vec![described, noted, other]);
+
+        let response = service
+            .search(
+                CashActivitySearchRequest {
+                    limit: 50,
+                    search: Some("tesco".to_string()),
+                    ..Default::default()
+                },
+                None,
+                "UTC",
+            )
+            .await
+            .unwrap();
+
+        let mut ids: Vec<&str> = response
+            .items
+            .iter()
+            .map(|item| item.activity.id.as_str())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["described", "noted"]);
     }
 
     #[tokio::test]
