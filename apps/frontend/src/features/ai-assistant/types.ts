@@ -715,6 +715,8 @@ export interface ProposeCategoryProposal {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -730,6 +732,8 @@ export interface ProposeCategoryUnproposed {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   reason: string;
 }
 
