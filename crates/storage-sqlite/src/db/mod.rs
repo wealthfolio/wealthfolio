@@ -1070,7 +1070,17 @@ mod migration_tests {
             include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
         let conn = RusqliteConnection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
+            "CREATE TABLE sync_outbox (event_id TEXT PRIMARY KEY, entity TEXT, entity_id TEXT,
+                op TEXT, payload TEXT, status TEXT);
+             INSERT INTO sync_outbox VALUES
+                ('e-pending', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"notes\":\"CARD TESCO STORES 3021\"}', 'pending'),
+                ('e-sent', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"notes\":\"CARD TESCO STORES 3021\"}', 'sent'),
+                ('e-manual', 'activity', 'manual', 'create',
+                 '{\"id\":\"manual\",\"notes\":\"My own note\"}', 'pending'),
+                ('e-delete', 'activity', 'csv', 'delete', '{\"id\":\"csv\"}', 'pending');
+             CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
              INSERT INTO activities VALUES
                 ('csv', 'CSV', 'CARD TESCO STORES 3021'),
                 ('csv-blank', 'CSV', '   '),
@@ -1106,6 +1116,30 @@ mod migration_tests {
             .map(|(id, _, description)| (id.as_str(), description.as_deref()))
             .collect();
         assert_eq!(described, [("csv", Some("CARD TESCO STORES 3021"))]);
+        // A pending create of a copied row now carries the text; sent events,
+        // deletes and rows without a description are left alone.
+        let payloads: Vec<(String, Option<String>)> = conn
+            .prepare(
+                "SELECT event_id, json_extract(payload, '$.description') FROM sync_outbox \
+                 ORDER BY event_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            payloads,
+            [
+                ("e-delete".to_string(), None),
+                ("e-manual".to_string(), None),
+                (
+                    "e-pending".to_string(),
+                    Some("CARD TESCO STORES 3021".to_string())
+                ),
+                ("e-sent".to_string(), None),
+            ]
+        );
         // Notes are left as they were on every row.
         let notes_after: Vec<_> = after
             .iter()
