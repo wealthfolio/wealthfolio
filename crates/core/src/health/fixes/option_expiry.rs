@@ -392,7 +392,7 @@ pub async fn match_option_expiry_contracts(
                 amount: None,
                 status: None,
                 needs_review: Some(false),
-                notes: activity.notes.clone(),
+                notes: Some(activity.notes.clone()),
                 fx_rate: None,
                 metadata: None,
             })

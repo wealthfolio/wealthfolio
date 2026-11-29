@@ -296,10 +296,10 @@ fn build_update(row: &UpdateRow, existing: &Activity) -> Result<ActivityUpdate, 
     let needs_review = (approve || attests_total || voids).then_some(false);
 
     let notes = match &row.notes {
-        None => existing.notes.clone(),
-        Some(None) => None,
-        Some(Some(notes)) if notes.trim().is_empty() => None,
-        Some(Some(notes)) => Some(notes.trim().to_string()),
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(notes)) if notes.trim().is_empty() => Some(None),
+        Some(Some(notes)) => Some(Some(notes.trim().to_string())),
     };
 
     Ok(ActivityUpdate {
@@ -424,7 +424,10 @@ fn proposed_fields(previewed: &PreviewedActivityUpdate) -> Vec<(&'static str, Va
         ("fee", decimal(update.fee, existing.fee)),
         ("tax", decimal(update.tax, existing.tax)),
         ("fxRate", decimal(update.fx_rate, existing.fx_rate)),
-        ("notes", text_value(update.notes.as_deref())),
+        (
+            "notes",
+            text_value(update.notes.as_ref().unwrap_or(&existing.notes).as_deref()),
+        ),
         (
             "status",
             json!(update.status.as_ref().unwrap_or(&existing.status)),
@@ -1126,7 +1129,7 @@ mod tests {
         assert_eq!(update.activity_type, "TRANSFER_IN");
         assert_eq!(update.activity_date, existing.activity_date.to_rfc3339());
         assert_eq!(update.currency, "EUR");
-        assert_eq!(update.notes.as_deref(), Some("StackinSat delivery"));
+        assert_eq!(update.notes, None);
         assert!(update.asset.is_none());
         assert_eq!(update.quantity, None);
         assert_eq!(update.unit_price, None);
@@ -1134,6 +1137,34 @@ mod tests {
         assert_eq!(update.fee, Some(Some(d("2.5"))));
         assert_eq!(update.status, None);
         assert_eq!(update.needs_review, None);
+    }
+
+    #[test]
+    fn notes_preview_resolves_patch_semantics() {
+        for (notes, expected) in [
+            (None, json!("StackinSat delivery")),
+            (Some(Value::Null), Value::Null),
+            (Some(json!("replacement")), json!("replacement")),
+            (Some(json!("  ")), Value::Null),
+        ] {
+            let existing = btc_transfer_in();
+            let mut input = json!({ "activityId": "btc-in", "fee": "2.5" });
+            if let Some(notes) = notes {
+                input["notes"] = notes;
+            }
+            let update = update_for(input, &existing).unwrap();
+            let preview = PreviewedActivityUpdate {
+                activity_date: existing.activity_date,
+                existing,
+                update,
+            };
+            let proposed = proposed_fields(&preview)
+                .into_iter()
+                .find(|(field, _)| *field == "notes")
+                .unwrap()
+                .1;
+            assert_eq!(proposed, expected);
+        }
     }
 
     #[test]
@@ -1164,13 +1195,13 @@ mod tests {
             &existing,
         )
         .unwrap();
-        assert_eq!(update.notes, None);
+        assert_eq!(update.notes, Some(None));
         assert_eq!(update.subtype.as_deref(), Some(""));
         assert!(update.asset.unwrap().is_empty());
         assert_eq!(update.fee, Some(None));
         let blank =
             update_for(json!({ "activityId": "btc-in", "notes": "  " }), &existing).unwrap();
-        assert_eq!(blank.notes, None);
+        assert_eq!(blank.notes, Some(None));
         assert!(update_for(json!({ "activityId": "btc-in", "assetId": " " }), &existing).is_err());
         for invalid in ["", "EURO", "E1R"] {
             assert!(
