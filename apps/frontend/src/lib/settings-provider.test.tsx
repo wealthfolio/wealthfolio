@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   windowTheme: vi.fn(),
   // What the native window resolves "follow the system" to.
   nativeSystemTheme: "light",
+  // Linux reports the theme a setter resolves; macOS reports only system switches.
+  setterReportsChange: true,
   themeChanged: null as null | ((event: { payload: string }) => void),
 }));
 vi.mock("@/adapters", () => ({
@@ -22,7 +24,9 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     setTheme: async (theme: string | null) => {
       mocks.setTheme(theme);
-      mocks.themeChanged?.({ payload: theme ?? mocks.nativeSystemTheme });
+      if (mocks.setterReportsChange) {
+        mocks.themeChanged?.({ payload: theme ?? mocks.nativeSystemTheme });
+      }
     },
     theme: () => mocks.windowTheme(),
     onThemeChanged: async (handler: (event: { payload: string }) => void) => {
@@ -96,6 +100,7 @@ beforeEach(() => {
   );
   mocks.windowTheme.mockResolvedValue("light");
   mocks.nativeSystemTheme = "light";
+  mocks.setterReportsChange = true;
   mocks.themeChanged = null;
 });
 
@@ -119,6 +124,17 @@ it("follows the native window theme for system mode on desktop", async () => {
   expect(mocks.setTheme).toHaveBeenCalledWith(null);
   // The change setTheme(null) reports is enough; theme() would read the portal again.
   expect(mocks.windowTheme).not.toHaveBeenCalled();
+});
+
+it("reads the window theme for system mode on macOS, which reports no change", async () => {
+  mocks.platform.mockResolvedValue({ os: "macos", is_mobile: false, is_desktop: true });
+  mocks.setterReportsChange = false;
+
+  render(<SettingsProvider>content</SettingsProvider>);
+
+  await waitFor(() => expect(document.documentElement).toHaveClass("light"));
+  expect(mocks.setTheme).toHaveBeenCalledWith(null);
+  expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
 });
 
 it("leaves the window theme alone for explicit modes on mobile", async () => {
