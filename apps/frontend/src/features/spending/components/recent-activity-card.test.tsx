@@ -50,4 +50,22 @@ describe("RecentActivityCard", () => {
     expect(row?.textContent).toContain("€");
     expect(row?.textContent).not.toContain("$");
   });
+
+  it("shows the statement text, a changed note under it, and a repeated note once", () => {
+    const base = {
+      accountId: "acc-1",
+      activityDate: new Date().toISOString().slice(0, 10),
+      activityType: "WITHDRAWAL",
+      amount: "10",
+      currency: "EUR",
+    };
+    renderRecentActivityCard([
+      { ...base, id: "1", description: "CARD TESCO 3021", notes: "Weekly shop" },
+      { ...base, id: "2", description: "CARD PRET 1001", notes: "CARD PRET 1001" },
+    ] as unknown as Activity[]);
+
+    expect(screen.getByText("CARD TESCO 3021")).toBeInTheDocument();
+    expect(screen.getByText("Weekly shop")).toBeInTheDocument();
+    expect(screen.getAllByText("CARD PRET 1001")).toHaveLength(1);
+  });
 });
