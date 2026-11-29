@@ -1381,6 +1381,28 @@ describe("createDraftActivities statement text and notes", () => {
     expect(draftToActivityImport(noColumn).description).toBeUndefined();
   });
 
+  it("sends blank notes as empty also from a fallback list, and drops a CRLF ending", () => {
+    const listHeaders = [...headers, "Notes", "Memo", "Description"];
+    const [draft] = createDraftActivities(
+      [["2024-03-15", "WITHDRAWAL", "12.40", "USD", " ", "", "CARD TESCO 3021\r"]],
+      listHeaders,
+      {
+        ...baseMapping,
+        fieldMappings: {
+          ...baseMapping.fieldMappings,
+          [ImportFormat.NOTES]: ["Notes", "Memo"],
+          [ImportFormat.DESCRIPTION]: "Description",
+        },
+      },
+      parseConfig,
+      "a-1",
+    );
+    expect(draftToActivityImport(draft)).toMatchObject({
+      comment: "",
+      description: "CARD TESCO 3021",
+    });
+  });
+
   it("keeps the statement text as given, also from a fallback column", () => {
     const fallbackHeaders = [...headers, "Memo", "Details"];
     const [draft] = createDraftActivities(
