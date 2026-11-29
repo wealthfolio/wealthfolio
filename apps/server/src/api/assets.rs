@@ -82,14 +82,14 @@ async fn delete_asset(
 async fn list_asset_logos(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<AssetLogoSummary>>> {
-    Ok(Json(state.asset_logo_service.list_asset_logos()?))
+    Ok(Json(state.entity_image_service.list_asset_logos()?))
 }
 
 async fn get_asset_logo(
     Path(id): Path<String>,
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<Option<AssetLogo>>> {
-    Ok(Json(state.asset_logo_service.get_asset_logo(&id)?))
+    Ok(Json(state.entity_image_service.get_asset_logo(&id)?))
 }
 
 async fn upsert_asset_logo(
@@ -98,7 +98,7 @@ async fn upsert_asset_logo(
     Json(payload): Json<UpsertAssetLogo>,
 ) -> ApiResult<Json<AssetLogo>> {
     let logo = state
-        .asset_logo_service
+        .entity_image_service
         .upsert_asset_logo(&id, payload)
         .await?;
     Ok(Json(logo))
@@ -108,7 +108,7 @@ async fn delete_asset_logo(
     Path(id): Path<String>,
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<StatusCode> {
-    state.asset_logo_service.delete_asset_logo(&id).await?;
+    state.entity_image_service.delete_asset_logo(&id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

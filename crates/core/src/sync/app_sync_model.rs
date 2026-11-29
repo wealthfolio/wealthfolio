@@ -8,8 +8,6 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     // Base tables (no FK deps)
     "platforms",
     "assets",
-    // Depends on: assets (PK asset_id). Custom logo overrides.
-    "asset_logos",
     // Per-addon key-value storage. Composite PK (addon_id, key), no FK deps.
     "addon_storage",
     // No FK deps
@@ -22,6 +20,9 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "contribution_limits",
     // Depends on: platforms
     "accounts",
+    // Images of assets, platforms, accounts and goals: no foreign keys, after
+    // its owners so a restore clears it before their delete triggers run.
+    "entity_images",
     // Depends on: accounts
     "import_runs",
     // Depends on: accounts, assets, import_runs
@@ -93,6 +94,20 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// it lacks.
 pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
+/// Longest entity id the sync relay accepts.
+pub const MAX_SYNC_ENTITY_ID_LEN: usize = 256;
+
+/// Whether an entity id can travel through device sync: non-empty, at most
+/// [`MAX_SYNC_ENTITY_ID_LEN`] bytes, only ASCII letters, digits and `_ . : -`.
+/// The push path dead-letters any other id.
+pub fn is_sync_entity_id(entity_id: &str) -> bool {
+    !entity_id.is_empty()
+        && entity_id.len() <= MAX_SYNC_ENTITY_ID_LEN
+        && entity_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+}
+
 /// A remote snapshot is reusable only when it covers the required event cursor
 /// and contains at least the schema required by the local client.
 pub fn snapshot_covers_cursor_and_schema(
@@ -155,8 +170,13 @@ pub enum SyncEntity {
     BudgetRolloverSetting,
     // Per-addon key-value storage (composite PK). Custom apply branch.
     AddonStorage,
-    // Custom asset logo override (PK asset_id). Pure LWW, generic apply.
+    /// Wire name of asset logos before they moved into `entity_images`. Never
+    /// written; replay translates it to the matching `EntityImage`. Remove once
+    /// a minimum sync version guarantees every device is past the move.
     AssetLogo,
+    /// Uploaded image of an asset, platform, account or goal (PK
+    /// `type:owner_id:role`). Pure LWW, generic apply.
+    EntityImage,
 }
 
 impl SyncEntity {
@@ -203,7 +223,8 @@ impl SyncEntity {
             | SyncEntity::BudgetTarget
             | SyncEntity::BudgetRolloverSetting
             | SyncEntity::AddonStorage
-            | SyncEntity::AssetLogo => true,
+            | SyncEntity::AssetLogo
+            | SyncEntity::EntityImage => true,
             SyncEntity::Account
             | SyncEntity::Asset
             | SyncEntity::AssetTaxonomyAssignment
@@ -499,6 +520,7 @@ mod tests {
             SyncEntity::BudgetRolloverSetting,
             SyncEntity::AddonStorage,
             SyncEntity::AssetLogo,
+            SyncEntity::EntityImage,
         ]
         .iter()
         .map(|entity| serde_json::to_string(entity).expect("serialize sync entity"))
@@ -545,6 +567,7 @@ mod tests {
             "\"budget_rollover_setting\"",
             "\"addon_storage\"",
             "\"asset_logo\"",
+            "\"entity_image\"",
         ];
 
         assert_eq!(actual, expected);
