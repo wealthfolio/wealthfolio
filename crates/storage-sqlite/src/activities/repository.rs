@@ -8637,13 +8637,46 @@ mod tests {
             metadata: None,
         };
         repo.update_activity(edit.clone()).await.expect("edit old");
-        edit.id = new_csv.clone();
+        edit.id = ids[2].clone();
         repo.update_activity(edit).await.expect("edit new");
         assert_eq!(
             repo.imported_before_description(&ids)
                 .expect("legacy lookup"),
-            HashSet::from([old_csv])
+            HashSet::from([ids[0].clone()])
         );
+    }
+
+    /// The migration's outbox statement matches the events the app writes: a
+    /// pending create written before the copy gains the description.
+    #[tokio::test]
+    async fn the_description_migration_updates_pending_activity_events() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("x", None);
+        row.notes = Some("CARD TESCO 3021".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        // As the migration's copy leaves an imported row.
+        diesel::update(activities::table.find(&id))
+            .set(activities::description.eq("CARD TESCO 3021"))
+            .execute(&mut conn)
+            .expect("copy");
+
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        diesel::sql_query(&UP[UP.find("UPDATE sync_outbox").expect("outbox update")..])
+            .execute(&mut conn)
+            .expect("outbox update");
+
+        let payload: String = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&id))
+            .select(sync_outbox::payload)
+            .first(&mut conn)
+            .expect("pending event");
+        let payload: serde_json::Value = serde_json::from_str(&payload).expect("JSON");
+        assert_eq!(payload["description"], "CARD TESCO 3021");
+        assert_eq!(payload["notes"], "CARD TESCO 3021");
     }
 
     /// A manual activity has no description, and its sync payload leaves the
