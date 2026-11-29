@@ -848,6 +848,7 @@
       "account": "账户",
       "currency": "货币",
       "instrument": "金融工具",
+      "description": "描述",
       "comment": "备注",
       "external": "外部"
     },

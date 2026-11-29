@@ -872,6 +872,7 @@
       "account": "Compte",
       "currency": "Devise",
       "instrument": "Instrument",
+      "description": "Description",
       "comment": "Commentaire",
       "external": "Externe"
     },

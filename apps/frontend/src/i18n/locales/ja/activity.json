@@ -848,6 +848,7 @@
       "account": "口座",
       "currency": "通貨",
       "instrument": "商品",
+      "description": "説明",
       "comment": "コメント",
       "external": "外部"
     },

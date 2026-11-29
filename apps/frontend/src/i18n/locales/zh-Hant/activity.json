@@ -852,6 +852,7 @@
       "account": "帳戶",
       "currency": "幣別",
       "instrument": "金融工具",
+      "description": "描述",
       "comment": "備註",
       "external": "外部"
     },

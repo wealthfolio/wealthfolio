@@ -872,6 +872,7 @@
       "account": "Conta",
       "currency": "Moeda",
       "instrument": "Instrumento",
+      "description": "Descrição",
       "comment": "Comentário",
       "external": "Externa"
     },

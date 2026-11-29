@@ -30,6 +30,7 @@ const TOGGLEABLE_COLUMNS = [
   "fxRate",
   "accountName",
   "currency",
+  "description",
   "comment",
 ];
 
@@ -126,6 +127,7 @@ export function ActivityDataGridToolbar<TRow extends LocalTransaction = LocalTra
     accountName: t("activity:datagrid.column.account"),
     currency: t("activity:datagrid.column.currency"),
     instrumentType: t("activity:datagrid.column.instrument"),
+    description: t("activity:datagrid.column.description"),
     comment: t("activity:datagrid.column.comment"),
     ...columnLabels,
   };
