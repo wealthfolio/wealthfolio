@@ -25114,4 +25114,49 @@ pub(crate) mod tests {
         let stored = stored_rows(&repository);
         assert_eq!(stored.len(), 1);
     }
+
+    /// An old trade keyed by its symbol, before its asset existed: the hint
+    /// finds it under the symbol key when the row resolves to the asset the
+    /// stored trade holds, and not when the stored trade holds another.
+    #[tokio::test]
+    async fn the_notes_hint_finds_a_symbol_keyed_trade_of_the_same_asset_only() {
+        for stored_asset in ["asset-custom", "asset-other"] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].asset_id = Some(stored_asset.to_string());
+                stored[0].idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    &crate::activities::idempotency_activity_type("BUY", None, None),
+                    &stored[0].activity_date,
+                    Some("CUSTOM"),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    Some(dec!(105)),
+                    None,
+                    "EUR",
+                    None,
+                    Some("Old note"),
+                ));
+            }
+            repository.apply_description_migration();
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            let same_asset = stored_asset == "asset-custom";
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                same_asset.then_some("legacy-trade"),
+                "stored asset {stored_asset}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!same_asset));
+        }
+    }
 }
