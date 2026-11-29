@@ -3996,6 +3996,149 @@ impl ActivityService {
         Ok(duplicates)
     }
 
+    /// Rows that match, through their notes, a CSV import stored before
+    /// activities had a description, by row position.
+    ///
+    /// Before that change an import hashed the first text column its mapping
+    /// picked, which could be a notes column: one before the description
+    /// column in the file, or one named exactly "comment". The same file
+    /// imported now keys on its description, so without this every such row
+    /// would import again as a duplicate. For a row with both a description
+    /// and notes, the key built with its notes is tried as a lookup hint:
+    ///
+    /// - only stored rows that `imported_before_description` names are
+    ///   eligible, so a row imported since is never matched this way;
+    /// - a hint counts only when the stored row's current key equals the key
+    ///   the row hashes with its notes, as the other variants require;
+    /// - stored rows in `claimed`, which exact keys and the other variants
+    ///   already matched, are skipped, and each stored row absorbs at most one
+    ///   row, the first in file order (`rows` must be in file order);
+    /// - each hint is also tried without its source record ID, in the other
+    ///   asset form and, for trades, without final cash, as those variants are.
+    fn find_legacy_text_key_duplicates<'a>(
+        &self,
+        rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
+        claimed: &HashSet<String>,
+    ) -> Result<HashMap<usize, String>> {
+        struct Hint {
+            position: usize,
+            current_key: String,
+            lookup_keys: Vec<String>,
+        }
+        let mut hints = Vec::new();
+        for (position, activity, asset_id) in rows {
+            let has_text = |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty());
+            if !has_text(activity.description.as_deref()) || !has_text(activity.comment.as_deref())
+            {
+                continue;
+            }
+            let Some(account_id) = activity.account_id.as_deref() else {
+                continue;
+            };
+            // The row as an import before the change keyed it: by its notes,
+            // and by its values, since those imports sent no source IDs.
+            let mut legacy = activity.clone();
+            legacy.description = None;
+            legacy.source_record_id = None;
+            let asset_id = asset_id.filter(|id| !id.trim().is_empty());
+            let mut forms = vec![legacy.clone()];
+            if let Some(asset_id) = asset_id {
+                let mut by_id = legacy.clone();
+                by_id.asset_id = Some(asset_id.to_string());
+                let mut by_symbol = legacy.clone();
+                if by_symbol.symbol.trim().is_empty() || by_symbol.exchange_mic.is_none() {
+                    by_symbol.asset_id = Some(asset_id.to_string());
+                    self.hydrate_import_activity_from_asset_id(&mut by_symbol);
+                }
+                by_symbol.asset_id = None;
+                forms.push(by_id);
+                if !by_symbol.symbol.trim().is_empty() {
+                    forms.push(by_symbol);
+                }
+            }
+            // A stored row's current key names its asset by ID.
+            let mut current = legacy.clone();
+            if let Some(asset_id) = asset_id {
+                current.asset_id = Some(asset_id.to_string());
+            }
+            let Some(current_key) = Self::build_import_idempotency_key(&current, account_id) else {
+                continue;
+            };
+            let is_trade_with_cash = matches!(
+                activity.activity_type.as_str(),
+                ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_SELL
+            ) && activity.amount.is_some()
+                && activity.quantity.is_some()
+                && activity.unit_price.is_some();
+            let mut lookup_keys = Vec::new();
+            for form in forms {
+                lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
+                if is_trade_with_cash {
+                    let mut without_cash = form;
+                    without_cash.amount = None;
+                    lookup_keys.extend(Self::build_import_idempotency_key(
+                        &without_cash,
+                        account_id,
+                    ));
+                }
+            }
+            lookup_keys.dedup();
+            hints.push(Hint {
+                position,
+                current_key,
+                lookup_keys,
+            });
+        }
+        if hints.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let all_keys: Vec<String> = hints
+            .iter()
+            .flat_map(|hint| hint.lookup_keys.iter().cloned())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let candidates = self.check_existing_duplicates(all_keys)?;
+        let candidate_ids: Vec<String> = candidates
+            .values()
+            .filter(|id| !claimed.contains(*id))
+            .cloned()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if candidate_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let eligible = self
+            .activity_repository
+            .imported_before_description(&candidate_ids)?;
+        let current_keys: HashMap<String, String> = self
+            .activity_repository
+            .get_activities_by_ids(&candidate_ids)?
+            .into_iter()
+            .filter(|stored| eligible.contains(&stored.id))
+            .map(|stored| (stored.id.clone(), compute_activity_idempotency_key(&stored)))
+            .collect();
+
+        hints.sort_by_key(|hint| hint.position);
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut duplicates = HashMap::new();
+        for hint in hints {
+            let found = hint.lookup_keys.iter().find_map(|key| {
+                let stored_id = candidates.get(key)?;
+                (current_keys.get(stored_id) == Some(&hint.current_key)
+                    && !taken.contains(stored_id))
+                .then(|| stored_id.clone())
+            });
+            if let Some(stored_id) = found {
+                taken.insert(stored_id.clone());
+                duplicates.insert(hint.position, stored_id);
+            }
+        }
+        Ok(duplicates)
+    }
+
     /// The stored activities that rows with a source record ID match by their
     /// values, by row position. An activity imported before its source sent
     /// IDs has no ID and is keyed by its values, so a row matches it the way
@@ -6758,6 +6901,24 @@ impl ActivityService {
         // activity imported before its source sent IDs.
         other_form_duplicates
             .extend(self.find_duplicates_imported_without_source_ids(rows_with_keys())?);
+        // Last, rows that match an import stored before descriptions, through
+        // their notes. Rows matched above, and batch copies, keep their match.
+        let matched = |idx: usize, key: &str| {
+            existing.contains_key(key)
+                || other_form_duplicates.contains_key(&idx)
+                || batch_dup_sources.contains_key(&idx)
+        };
+        let claimed: HashSet<String> = existing
+            .values()
+            .chain(other_form_duplicates.values())
+            .cloned()
+            .collect();
+        let legacy_text_duplicates = self.find_legacy_text_key_duplicates(
+            rows_with_keys()
+                .filter(|(idx, _, _)| keys[*idx].as_deref().is_some_and(|key| !matched(*idx, key))),
+            &claimed,
+        )?;
+        other_form_duplicates.extend(legacy_text_duplicates);
 
         for (idx, maybe_key) in keys.iter().enumerate() {
             let Some(key) = maybe_key else {
@@ -8830,6 +8991,26 @@ impl ActivityServiceTrait for ActivityService {
         // activity imported before its source sent IDs.
         other_form_duplicates
             .extend(self.find_duplicates_imported_without_source_ids(rows_to_check())?);
+        // Last, rows that match an import stored before descriptions, through
+        // their notes, in the same order as the check.
+        let matched = |position: usize| {
+            new_activities[position]
+                .idempotency_key
+                .as_ref()
+                .is_none_or(|key| existing_duplicates.contains_key(key))
+                || other_form_duplicates.contains_key(&position)
+                || batch_dup_sources.contains_key(&position)
+        };
+        let claimed: HashSet<String> = existing_duplicates
+            .values()
+            .chain(other_form_duplicates.values())
+            .cloned()
+            .collect();
+        let legacy_text_duplicates = self.find_legacy_text_key_duplicates(
+            rows_to_check().filter(|(position, _, _)| !matched(*position)),
+            &claimed,
+        )?;
+        other_form_duplicates.extend(legacy_text_duplicates);
 
         let mut duplicate_count = 0u32;
         let mut insertable_positions: Vec<usize> = Vec::with_capacity(new_activities.len());
