@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAccountImportMapping, listImportTemplates, parseCsv } from "@/adapters";
@@ -62,7 +63,11 @@ vi.mock("../components/template-picker", () => ({
     </>
   ),
 }));
-vi.mock("../components/csv-file-viewer", () => ({ CSVFileViewer: () => null }));
+vi.mock("../components/csv-file-viewer", () => ({
+  CSVFileViewer: ({ data }: { data: { content: string }[] }) => (
+    <pre data-testid="raw-file">{data.map((line) => line.content).join("\n")}</pre>
+  ),
+}));
 
 // Each parse waits until the test releases it, so the test picks the order the results arrive in.
 let pending: {
@@ -330,5 +335,23 @@ describe("UploadStep with an earlier parse that finishes last", () => {
     releaseRight();
     await screen.findByText("1 row");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("drops the raw text of a file replaced by another with the same name, size and date", async () => {
+    const drop = renderUploadStep();
+    const sameDetails = { type: "text/csv", lastModified: 1_700_000_000_000 };
+
+    drop(new File(["Date,Symbol\n2026-01-03,AAA\n"], "export.csv", sameDetails));
+    (await nextParse("export.csv", 0))();
+    await screen.findByText("1 row");
+    await userEvent.click(screen.getByRole("tab", { name: "Raw File" }));
+    expect(await screen.findByTestId("raw-file")).toHaveTextContent("2026-01-03,AAA");
+
+    drop(new File(["Date,Symbol\n2026-01-03,BBB\n"], "export.csv", sameDetails));
+    (await nextParse("export.csv", 1))();
+    await screen.findByRole("cell", { name: "BBB" });
+    expect(screen.queryByText(/2026-01-03,AAA/)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Parsed" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "Raw File" }));
+    expect(await screen.findByTestId("raw-file")).toHaveTextContent("2026-01-03,BBB");
   });
 });

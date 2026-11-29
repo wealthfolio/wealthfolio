@@ -146,6 +146,19 @@ function CsvPreviewTable({ headers, rows, maxRows = 50 }: CsvPreviewTableProps) 
   );
 }
 
+// Each picked file gets its own preview, even if it shares another file's name,
+// size and modification time.
+const previewKeys = new WeakMap<File, number>();
+let lastPreviewKey = 0;
+function previewKey(file: File): number {
+  let key = previewKeys.get(file);
+  if (key === undefined) {
+    key = ++lastPreviewKey;
+    previewKeys.set(file, key);
+  }
+  return key;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Preview Tabs Component
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1044,7 +1057,7 @@ export function UploadStep() {
       {state.file && state.headers.length > 0 && (
         <CsvPreviewTabs
           // A new file starts on its parsed rows, without the last file's raw text.
-          key={`${state.file.name}:${state.file.size}:${state.file.lastModified}`}
+          key={previewKey(state.file)}
           file={state.file}
           headers={state.headers}
           rows={state.parsedRows}
