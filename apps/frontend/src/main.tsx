@@ -6,6 +6,7 @@ import { StartupScreen } from "@/components/startup-screen";
 import ReactDOM from "react-dom/client";
 import { debugAddonState, isAddonDevModeEnabled } from "./addons/addons-loader";
 import App from "./App";
+import { applyCachedThemeMode } from "./lib/settings-provider";
 import "./globals.css";
 import { installLinuxUndoRedo } from "./linux-undo-redo";
 // Initialize i18next before the app renders. The active language is applied
@@ -29,6 +30,9 @@ if (isTauri) {
     if (platform.os === "linux") installLinuxUndoRedo();
   });
 }
+
+// The unlock screen shows before any settings load: give the window the cached theme.
+applyCachedThemeMode();
 
 if (import.meta.env.DEV) {
   Object.defineProperty(globalThis, "debugAddons", {
