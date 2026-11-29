@@ -1074,7 +1074,7 @@ fn check_schema_version(schema_version: i32) -> Result<(), Failure> {
             RestoreErrorCode::SnapshotSchemaOlder,
             RestoreRetry::NewAttempt,
             format!(
-                "Snapshot schema version {} is older than local version {}. Update the other device.",
+                "Snapshot schema version {} is older than local version {}. Open Wealthfolio on an updated device so it uploads a newer snapshot.",
                 schema_version, SNAPSHOT_SCHEMA_VERSION
             ),
         )),
