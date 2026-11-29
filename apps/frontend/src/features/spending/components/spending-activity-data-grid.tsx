@@ -30,6 +30,7 @@ import {
   withNewPairPartners,
 } from "@/pages/activity/components/activity-data-grid/activity-utils";
 import { isPendingReview } from "@/pages/activity/components/activity-data-grid/types";
+import { descriptionColumn } from "@/pages/activity/components/activity-data-grid/description-column";
 import { createSelectColumn } from "@/pages/activity/components/activity-data-grid/use-activity-columns";
 import { useActivityGridState } from "@/pages/activity/components/activity-data-grid/use-activity-grid-state";
 import {
@@ -79,6 +80,7 @@ const TOGGLEABLE_COLUMNS = [
   "amount",
   "currency",
   "fxRate",
+  "description",
   "comment",
 ] as const;
 /** Stands in for a split row's category, which lives in its lines. */
@@ -464,6 +466,7 @@ export function SpendingActivityDataGrid({
         enableSorting: false,
         meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
       },
+      descriptionColumn<SpendingGridRow>(t("activity:datagrid.column.description")),
       {
         accessorKey: "comment",
         header: t("activity:datagrid.column.comment"),
