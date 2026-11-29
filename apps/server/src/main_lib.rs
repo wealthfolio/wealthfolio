@@ -27,9 +27,9 @@ use wealthfolio_core::{
     },
     assets::{
         AlternativeAssetRepositoryTrait, AlternativeAssetService, AlternativeAssetServiceTrait,
-        AssetClassificationService, AssetLogoService, AssetLogoServiceTrait, AssetService,
-        AssetServiceTrait,
+        AssetClassificationService, AssetService, AssetServiceTrait,
     },
+    entity_images::{EntityImageService, EntityImageServiceTrait},
     events::DomainEventSink,
     fx::{FxService, FxServiceTrait},
     goals::{GoalService, GoalServiceTrait},
@@ -59,8 +59,9 @@ use wealthfolio_storage_sqlite::{
     addons::AddonStorageRepository,
     agent::{McpAuditRepository, PatRepository},
     ai_chat::AiChatRepository,
-    assets::{AlternativeAssetRepository, AssetLogoRepository, AssetRepository},
+    assets::{AlternativeAssetRepository, AssetRepository},
     db::{self, write_actor},
+    entity_images::EntityImageRepository,
     fx::FxRepository,
     goals::GoalRepository,
     health::HealthDismissalRepository,
@@ -119,7 +120,7 @@ pub struct AppState {
     pub taxonomy_service: Arc<dyn TaxonomyServiceTrait + Send + Sync>,
     pub net_worth_service: Arc<dyn NetWorthServiceTrait + Send + Sync>,
     pub alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait + Send + Sync>,
-    pub asset_logo_service: Arc<dyn AssetLogoServiceTrait + Send + Sync>,
+    pub entity_image_service: Arc<dyn EntityImageServiceTrait + Send + Sync>,
     pub addon_service: Arc<dyn AddonServiceTrait + Send + Sync>,
     pub connect_sync_service: Arc<dyn BrokerSyncServiceTrait + Send + Sync>,
     pub ai_provider_service: Arc<dyn AiProviderServiceTrait + Send + Sync>,
@@ -964,12 +965,12 @@ async fn initialize_profile_state(
         .with_fx_registration(fx_service.clone(), base_currency.clone()),
     );
 
-    // Custom asset logo overrides
-    let asset_logo_service: Arc<dyn AssetLogoServiceTrait + Send + Sync> =
-        Arc::new(AssetLogoService::new(
-            Arc::new(AssetLogoRepository::new(pool.clone(), writer.clone())),
-            asset_repository.clone(),
-        ));
+    // Uploaded images of assets, platforms, accounts and goals
+    let entity_image_service: Arc<dyn EntityImageServiceTrait + Send + Sync> =
+        Arc::new(EntityImageService::new(Arc::new(EntityImageRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ))));
 
     // Connect sync service for broker data synchronization
     let platform_repository = Arc::new(PlatformRepository::new(pool.clone(), writer.clone()));
@@ -1211,7 +1212,7 @@ async fn initialize_profile_state(
         taxonomy_service,
         net_worth_service,
         alternative_asset_service,
-        asset_logo_service,
+        entity_image_service,
         addon_service,
         connect_sync_service,
         ai_provider_service,

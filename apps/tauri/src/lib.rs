@@ -478,6 +478,11 @@ pub fn run() {
             commands::asset_logo::list_asset_logos,
             commands::asset_logo::upsert_asset_logo,
             commands::asset_logo::delete_asset_logo,
+            // Entity image commands
+            commands::entity_image::list_entity_images,
+            commands::entity_image::get_entity_image,
+            commands::entity_image::set_entity_image,
+            commands::entity_image::delete_entity_image,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,

@@ -4,7 +4,8 @@ use wealthfolio_connect::BrokerSyncServiceTrait;
 use wealthfolio_core::{
     self, accounts, activities,
     addons::AddonService,
-    assets::{self, AlternativeAssetServiceTrait, AssetLogoServiceTrait},
+    assets::{self, AlternativeAssetServiceTrait},
+    entity_images::EntityImageServiceTrait,
     events::DomainEventSink,
     fx, goals, health, limits,
     lots::LotRepositoryTrait,
@@ -74,7 +75,7 @@ pub struct ServiceContext {
     pub net_worth_service: Arc<dyn portfolio::net_worth::NetWorthServiceTrait>,
     pub sync_service: Arc<dyn BrokerSyncServiceTrait>,
     pub alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait>,
-    pub asset_logo_service: Arc<dyn AssetLogoServiceTrait>,
+    pub entity_image_service: Arc<dyn EntityImageServiceTrait>,
     pub taxonomy_service: Arc<dyn taxonomies::TaxonomyServiceTrait>,
     pub connect_service: Arc<ConnectService>,
     pub ai_provider_service: Arc<dyn AiProviderServiceTrait>,
@@ -257,8 +258,8 @@ impl ServiceContext {
         Arc::clone(&self.alternative_asset_service)
     }
 
-    pub fn asset_logo_service(&self) -> Arc<dyn AssetLogoServiceTrait> {
-        Arc::clone(&self.asset_logo_service)
+    pub fn entity_image_service(&self) -> Arc<dyn EntityImageServiceTrait> {
+        Arc::clone(&self.entity_image_service)
     }
 
     pub fn taxonomy_service(&self) -> Arc<dyn taxonomies::TaxonomyServiceTrait> {

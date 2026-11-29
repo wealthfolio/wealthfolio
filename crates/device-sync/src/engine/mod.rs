@@ -40,7 +40,6 @@ pub const DEVICE_SYNC_NOT_READY_BACKOFF_CAP_SECS: u64 = 60 * 60;
 pub const DEVICE_SYNC_OUTBOX_PRUNE_INTERVAL_SECS: u64 = 24 * 60 * 60;
 pub const DEVICE_SYNC_SENT_OUTBOX_RETENTION_DAYS: i64 = 7;
 pub const DEVICE_SYNC_DEAD_OUTBOX_RETENTION_DAYS: i64 = 30;
-const MAX_REMOTE_ENTITY_ID_LEN: usize = 256;
 /// Upper bound on the summed encrypted payload chars in one push request.
 /// The relay rejects batches over 8,000,000 chars with a 400 that dead-letters
 /// the whole batch; large rows (asset logos) can reach that within 500 events.
@@ -56,11 +55,7 @@ pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
 }
 
 fn remote_entity_id_is_valid(_entity: &SyncEntity, entity_id: &str) -> bool {
-    !entity_id.is_empty()
-        && entity_id.len() <= MAX_REMOTE_ENTITY_ID_LEN
-        && entity_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+    wealthfolio_core::sync::is_sync_entity_id(entity_id)
 }
 
 fn sync_entity_name(entity: &SyncEntity) -> &'static str {
@@ -106,6 +101,7 @@ fn sync_entity_name(entity: &SyncEntity) -> &'static str {
         SyncEntity::BudgetRolloverSetting => "budget_rollover_setting",
         SyncEntity::AddonStorage => "addon_storage",
         SyncEntity::AssetLogo => "asset_logo",
+        SyncEntity::EntityImage => "entity_image",
     }
 }
 
@@ -2120,7 +2116,7 @@ mod tests {
             "tab\tchar".to_string(),
             "emoji😀".to_string(),
         ];
-        rejected_ids.push("a".repeat(MAX_REMOTE_ENTITY_ID_LEN + 1));
+        rejected_ids.push("a".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN + 1));
 
         for entity_id in rejected_ids {
             assert!(
@@ -2235,7 +2231,7 @@ mod tests {
         payload_len: usize,
     ) -> wealthfolio_core::sync::SyncOutboxEvent {
         let mut event = outbox_event(event_id, "019cb093-06a8-7534-8677-546317b17957", 1);
-        event.entity = SyncEntity::AssetLogo;
+        event.entity = SyncEntity::EntityImage;
         event.payload = "x".repeat(payload_len);
         event
     }
@@ -2247,30 +2243,36 @@ mod tests {
         pending.retain(|event| !pushed.contains(&event.event_id));
     }
 
-    /// A max-size logo row (~205 KB base64) encrypts to exactly this many
-    /// base64 chars; pinned by `max_size_logo_event_fits_relay_per_event_cap`.
-    const MAX_LOGO_EVENT_CHARS: usize = 273_504;
+    /// A max-size image row (~205 KB base64) encrypts to exactly this many
+    /// base64 chars; pinned by `max_size_image_event_fits_relay_per_event_cap`.
+    const MAX_LOGO_EVENT_CHARS: usize = 274_188;
 
-    /// Worst-case `asset_logos` outbox row, serialized as the outbox does
-    /// (`AssetLogoDB`: snake_case column names, no renames), encrypted with
-    /// the real DEK path, must fit the relay per-event payload cap of 350,000
-    /// base64 chars (wealthfolio-cloud apps/api/src/schemas/sync.ts,
-    /// `payload: z.string().max(350000)`).
+    /// Worst-case `entity_images` outbox row (column names, no renames: a
+    /// goal cover with the longest id), encrypted with the real DEK path, must
+    /// fit the relay per-event payload cap of 350,000 base64 chars
+    /// (wealthfolio-cloud apps/api/src/schemas/sync.ts,
+    /// `payload: z.string().max(350000)`). The storage crate checks the same
+    /// cap with the real row type.
     #[test]
-    fn max_size_logo_event_fits_relay_per_event_cap() {
+    fn max_size_image_event_fits_relay_per_event_cap() {
         const RELAY_MAX_EVENT_PAYLOAD_CHARS: usize = 350_000;
-        // MAX_ASSET_LOGO_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
-        let data = "A".repeat(wealthfolio_core::assets::MAX_ASSET_LOGO_BYTES / 3 * 4);
+        // MAX_ENTITY_IMAGE_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
+        let data =
+            "A".repeat(wealthfolio_core::entity_images::MAX_ENTITY_IMAGE_BYTES.div_ceil(3) * 4);
         assert_eq!(data.len(), 204_800);
+        let entity_id = "g".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN - 11);
         let row = serde_json::json!({
-            "asset_id": "019cb093-06a8-7534-8677-546317b17957",
-            "mime_type": "image/png",
+            "id": format!("goal:{entity_id}:cover"),
+            "entity_type": "goal",
+            "entity_id": entity_id,
+            "role": "cover",
+            "mime_type": "image/jpeg",
             "data": data,
             "sha256": "0".repeat(64),
-            "width": 256,
-            "height": 256,
-            "created_at": "2026-09-02T21:56:26.440073123+00:00",
-            "updated_at": "2026-09-02T21:56:26.440073123+00:00",
+            "width": 1400,
+            "height": 580,
+            "created_at": "2026-11-29T21:56:26.440073123+00:00",
+            "updated_at": "2026-11-29T21:56:26.440073123+00:00",
         });
         let plaintext = serde_json::to_string(&row).expect("serialize row");
         let dek = crate::crypto::derive_dek(&crate::crypto::generate_root_key(), 1).expect("dek");

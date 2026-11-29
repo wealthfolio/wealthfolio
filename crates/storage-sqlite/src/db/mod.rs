@@ -2172,3 +2172,6 @@ mod account_delete_cleanup_tests;
 
 #[cfg(test)]
 mod signature_default_theme_tests;
+
+#[cfg(test)]
+mod entity_images_migration_tests;
