@@ -39,12 +39,17 @@ impl<'a> RuleText<'a> {
 /// The text fields rules test, each matched on its own: the notes, always,
 /// with a missing note read as an empty string, as rules have always seen it
 /// (so a `^$` regex still matches a row without a note); and the source's
-/// description, only when the row has one. A description equal to the notes
-/// adds nothing and is left out.
+/// description, only when the row has one. The description is stored as the
+/// source gave it; it is trimmed here, as imports trimmed the text when it
+/// was the note, so Exact and StartsWith rules keep matching. A description
+/// equal to the notes adds nothing and is left out.
 pub fn rule_texts<'a>(notes: Option<&'a str>, description: Option<&'a str>) -> Vec<RuleText<'a>> {
     let notes = notes.unwrap_or("");
     let mut texts = vec![RuleText::new(notes)];
-    if let Some(description) = description.filter(|d| !d.trim().is_empty() && *d != notes) {
+    if let Some(description) = description
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && *d != notes)
+    {
         texts.push(RuleText::new(description));
     }
     texts
@@ -325,6 +330,20 @@ mod tests {
         assert_eq!(
             match_fields(&rules, Some("Weekly shop"), Some("CARD TESCO 3021")),
             Some("tesco")
+        );
+    }
+
+    #[test]
+    fn a_padded_description_matches_as_the_trimmed_note_did() {
+        let exact = vec![rule("exact", "CARD TESCO", RuleMatchType::Exact, 1)];
+        assert_eq!(
+            match_fields(&exact, None, Some("  CARD TESCO \t")),
+            Some("exact")
+        );
+        let anchored = vec![rule("re", r"^CARD TESCO$", RuleMatchType::Regex, 1)];
+        assert_eq!(
+            match_fields(&anchored, None, Some(" CARD TESCO ")),
+            Some("re")
         );
     }
 
