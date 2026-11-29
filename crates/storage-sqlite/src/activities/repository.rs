@@ -902,7 +902,8 @@ impl ActivityRepository {
                         .or(assets::name.like(pattern.clone()))
                         .or(assets::display_code.like(pattern.clone()))
                         .or(activities::subtype.like(pattern.clone()))
-                        .or(activities::notes.like(pattern)),
+                        .or(activities::notes.like(pattern.clone()))
+                        .or(activities::description.like(pattern)),
                 );
             }
             if let Some(needs_review) = needs_review_filter {
@@ -8384,6 +8385,30 @@ mod tests {
             Some("CARD TESCO 3021")
         );
         assert_eq!(found.data[0].comment.as_deref(), Some("Edited note"));
+        // The keyword filter reads the description as well as the note.
+        let by_text = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                Some("TESCO".to_string()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("keyword search");
+        assert_eq!(
+            by_text
+                .data
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            [single.as_str()]
+        );
         let payloads = sync_outbox::table
             .filter(sync_outbox::entity_id.eq(&single))
             .select(sync_outbox::payload)
