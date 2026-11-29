@@ -82,6 +82,8 @@ async fn update_market_data_provider_settings(
         .quote_service
         .update_provider_settings(&body.provider_id, body.priority, body.enabled)
         .await?;
+    // Health names turned-off preferred providers.
+    state.health_service.clear_cache().await;
     Ok(StatusCode::NO_CONTENT)
 }
 

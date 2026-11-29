@@ -158,6 +158,12 @@
       "title_other": "Problemi di sincronizzazione per {{count}} asset",
       "message": "Alcuni asset hanno problemi nella sincronizzazione dei prezzi. Potrebbe risolversi automaticamente."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} è disattivato per {{symbol}}",
+      "title_many": "{{provider}} è disattivato per {{count}} asset",
+      "title_other": "{{provider}} è disattivato per {{count}} asset",
+      "message": "La sincronizzazione dei prezzi non è riuscita. Il provider preferito, {{provider}}, è attualmente disattivato. Attivalo da «Aggiungi provider» nelle impostazioni Dati di mercato, quindi riprova."
+    },
     "transfer_incomplete": {
       "title_one": "Rilevato un trasferimento incompleto",
       "title_many": "Rilevati {{count}} trasferimenti incompleti",
