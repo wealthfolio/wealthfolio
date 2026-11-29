@@ -119,6 +119,8 @@ interface NormalizedTransferActivity {
   assetId?: string;
   assetSymbol?: string;
   notes?: string;
+  /** The statement's text, searched beside the note. */
+  description?: string | null;
   sourceGroupId?: string;
   status?: string;
 }
@@ -225,6 +227,7 @@ function normalizeActivity(
     assetId: activity.assetId,
     assetSymbol: getActivityAssetSymbol(activity),
     notes: getActivityNotes(activity),
+    description: activity.description,
     sourceGroupId: activity.sourceGroupId,
     status: activity.status,
   };
@@ -299,7 +302,13 @@ function dateWindow(date: Date | string, windowDays: number): { from: string; to
 function activityMatchesText(activity: NormalizedTransferActivity, searchText: string): boolean {
   const needle = searchText.trim().toLowerCase();
   if (!needle) return true;
-  const haystack = [activity.notes, activity.assetSymbol, activity.assetId, activity.accountName]
+  const haystack = [
+    activity.notes,
+    activity.description,
+    activity.assetSymbol,
+    activity.assetId,
+    activity.accountName,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
