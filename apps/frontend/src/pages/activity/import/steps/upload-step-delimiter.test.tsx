@@ -149,7 +149,27 @@ describe("UploadStep file picker", () => {
   ])("keeps the CSV picker filter in the $name", (runtime) => {
     Object.assign(platform, runtime);
     const { input } = renderUploadStep();
-    expect(input).toHaveAttribute("accept", ".csv");
+    expect(input).toHaveAttribute("accept", ".csv,text/csv");
+  });
+
+  it("previews a dropped tab-separated file, whatever its name", async () => {
+    const { drop } = renderUploadStep();
+    const tsv = new File([await tabFile().text()], "statement.tsv", {
+      type: "text/tab-separated-values",
+    });
+    drop(tsv);
+    await screen.findByText("2 rows");
+    expect(previewHeaders()).toEqual(["Date", "Symbol", "Quantity"]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("previews a text/csv file without a .csv name in the Android app", async () => {
+    Object.assign(platform, { isMobile: true, isAndroid: true, isTauri: true });
+    const { input } = renderUploadStep();
+    const csv = new File([commaFile()], "statement", { type: "text/csv" });
+    fireEvent.change(input, { target: { files: [csv] } });
+    await screen.findByText("2 rows");
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });
 

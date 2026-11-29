@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QuoteImport } from "@/lib/types/quote-import";
@@ -14,6 +15,8 @@ const adapterMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/adapters", () => adapterMocks);
+const platform = vi.hoisted(() => ({ isTauri: false, isAndroid: false }));
+vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => platform }));
 
 const quote: QuoteImport = {
   symbol: "AAPL",
@@ -56,6 +59,67 @@ const findImportButton = () =>
 describe("MarketDataImportPage", { timeout: 15_000 }, () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.assign(platform, { isTauri: false, isAndroid: false });
+    vi.spyOn(toast, "error").mockImplementation(() => "");
+  });
+
+  it("shows every file in the Android app's picker and rejects a non-CSV pick", async () => {
+    Object.assign(platform, { isTauri: true, isAndroid: true });
+    const { container } = renderPage();
+    const input = await waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(input).not.toHaveAttribute("accept");
+
+    fireEvent.change(input, {
+      target: { files: [new File(["%PDF"], "quotes.pdf", { type: "application/pdf" })] },
+    });
+    expect(toast.error).toHaveBeenCalledWith("CSV only");
+    expect(screen.queryByText("quotes.pdf")).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["symbol,date,close\n"], "quotes.CSV", { type: "application/octet-stream" }),
+        ],
+      },
+    });
+    expect(await screen.findByText("quotes.CSV")).toBeInTheDocument();
+  });
+
+  it("keeps the CSV picker filter outside the Android app", async () => {
+    const { container } = renderPage();
+    await waitFor(() =>
+      expect(container.querySelector('input[type="file"]')).toHaveAttribute(
+        "accept",
+        ".csv,text/csv",
+      ),
+    );
+  });
+
+  it("takes a dropped CSV whatever MIME type it reports", async () => {
+    renderPage();
+    const dropTarget = await screen.findByText("CSV only");
+    fireEvent.drop(dropTarget, {
+      dataTransfer: {
+        files: [
+          new File(["symbol,date,close\n"], "quotes.csv", { type: "application/vnd.ms-excel" }),
+        ],
+      },
+    });
+    expect(await screen.findByText("quotes.csv")).toBeInTheDocument();
+  });
+
+  it("takes a dropped text/csv file without a .csv name", async () => {
+    renderPage();
+    fireEvent.drop(await screen.findByText("CSV only"), {
+      dataTransfer: {
+        files: [new File(["symbol,date,close\n"], "quotes", { type: "text/csv" })],
+      },
+    });
+    expect(await screen.findByText("quotes")).toBeInTheDocument();
   });
 
   it("disables Start over until validation finishes", async () => {

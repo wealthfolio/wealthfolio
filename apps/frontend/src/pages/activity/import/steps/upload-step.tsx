@@ -566,7 +566,7 @@ export function UploadStep() {
   const { t } = useTranslation();
   const [parseError, setParseError] = useState<string | null>(null);
   const { accounts } = useAccounts();
-  const { isMobile, isAndroid, isTauri } = usePlatform();
+  const { isMobile } = usePlatform();
 
   // Derive import type from the selected account's tracking mode
   const selectedAccount = useMemo(
@@ -997,7 +997,7 @@ export function UploadStep() {
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              unfilteredPicker={isTauri && isAndroid}
+              accept=".csv,text/csv"
               isValid={!hasParseErrors}
               error={parseError}
             />
