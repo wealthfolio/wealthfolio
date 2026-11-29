@@ -152,6 +152,34 @@ describe("UploadStep file picker", () => {
     await waitFor(() => expect(parseCsv).toHaveBeenCalledWith(workbook, expect.anything()));
   });
 
+  it("previews a workbook reported as Excel without an .xlsx name in the Android app", async () => {
+    Object.assign(platform, { isMobile: true, isAndroid: true, isTauri: true });
+    const { input } = renderUploadStep();
+    const workbook = new File([commaFile()], "statement", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    fireEvent.change(input, { target: { files: [workbook] } });
+    await screen.findByText("2 rows");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(parseCsv).toHaveBeenCalledWith(workbook, expect.anything());
+    // Its bytes aren't text, so only the parsed rows are offered.
+    expect(screen.queryByRole("tab", { name: "Raw File" })).toBeNull();
+  });
+
+  it.each([
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+  ])("keeps the Raw File tab for a .CSV reported as %s in the Android app", async (type) => {
+    Object.assign(platform, { isMobile: true, isAndroid: true, isTauri: true });
+    const { input } = renderUploadStep();
+    const csv = new File([commaFile()], "statement.CSV", { type });
+    fireEvent.change(input, { target: { files: [csv] } });
+    await screen.findByText("2 rows");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(parseCsv).toHaveBeenCalledWith(csv, expect.anything());
+    expect(screen.getByRole("tab", { name: "Raw File" })).toBeInTheDocument();
+  });
+
   it.each([
     { name: "Android browser", isMobile: true, isAndroid: true, isTauri: false },
     { name: "iOS app", isMobile: true, isAndroid: false, isTauri: true },
@@ -159,7 +187,10 @@ describe("UploadStep file picker", () => {
   ])("keeps the CSV and Excel picker filter in the $name", (runtime) => {
     Object.assign(platform, runtime);
     const { input } = renderUploadStep();
-    expect(input).toHaveAttribute("accept", ".csv,text/csv,.xlsx");
+    expect(input).toHaveAttribute(
+      "accept",
+      ".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
   });
 
   it("previews a dropped tab-separated file, whatever its name", async () => {

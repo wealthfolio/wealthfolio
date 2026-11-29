@@ -8,6 +8,7 @@ import { AccountSelector } from "@/components/account-selector";
 import { AccountSelectorMobile } from "@/components/account-selector-mobile";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePlatform } from "@/hooks/use-platform";
+import { matchesAccept } from "@/lib/file-accept";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, ImportTemplateData } from "@/lib/types";
 import { ImportType } from "@/lib/types";
@@ -159,6 +160,10 @@ function previewKey(file: File): number {
   return key;
 }
 
+// An Excel workbook, by its name or by the type the system reports for it.
+const XLSX_ACCEPT = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const FILE_ACCEPT = `.csv,text/csv,${XLSX_ACCEPT}`;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Preview Tabs Component
 // ─────────────────────────────────────────────────────────────────────────────
@@ -175,7 +180,8 @@ function CsvPreviewTabs({
   const { t } = useTranslation();
   const [csvLines, setCsvLines] = useState<CSVLine[] | null>(null);
   // An Excel file is binary, so only its parsed rows can be shown.
-  const hasRawText = !/\.xlsx$/i.test(file.name);
+  // A .csv name wins over a spreadsheet type the system may report for a CSV.
+  const hasRawText = matchesAccept(file, ".csv") || !matchesAccept(file, XLSX_ACCEPT);
 
   const handleTabChange = useCallback(
     (value: string) => {
@@ -1016,7 +1022,7 @@ export function UploadStep() {
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              accept=".csv,text/csv,.xlsx"
+              accept={FILE_ACCEPT}
               isValid={!hasParseErrors}
               error={parseError}
             />
