@@ -54,6 +54,8 @@ export interface WorksheetPosition {
   categoryExposures: PositionCategoryExposure[];
   accountHoldings: PositionAccountHolding[];
   isAdded: boolean;
+  /** Held without a market price, so its value is its cost, not a unit price to trade at. */
+  isUnpriced?: boolean;
 }
 
 type FormatAmount = ReturnType<typeof useAmountFormatting>["formatAmount"];
