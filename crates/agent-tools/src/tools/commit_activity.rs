@@ -154,6 +154,7 @@ fn draft_to_new_activity(draft: &ActivityDraft) -> Result<NewActivity, AgentTool
     }
 
     Ok(NewActivity {
+        description: None,
         id: None,
         account_id,
         asset,
