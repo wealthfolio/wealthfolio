@@ -170,6 +170,11 @@ export const COMMANDS: CommandMap = {
   get_asset_logo: { method: "GET", path: "/assets/logo" },
   upsert_asset_logo: { method: "PUT", path: "/assets/logo" },
   delete_asset_logo: { method: "DELETE", path: "/assets/logo" },
+  // Entity images
+  list_entity_images: { method: "GET", path: "/entity-images" },
+  get_entity_image: { method: "GET", path: "/entity-images" },
+  set_entity_image: { method: "PUT", path: "/entity-images" },
+  delete_entity_image: { method: "DELETE", path: "/entity-images" },
   // Market data
   search_symbol: { method: "GET", path: "/market-data/search" },
   resolve_symbol_quote: { method: "GET", path: "/market-data/resolve-currency" },
@@ -1111,6 +1116,32 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       };
       url += `/${encodeURIComponent(assetId)}`;
       body = JSON.stringify(logoPayload);
+      break;
+    }
+    case "get_entity_image":
+    case "delete_entity_image": {
+      const { entityType, entityId, role } = payload as {
+        entityType: string;
+        entityId: string;
+        role: string;
+      };
+      url += `/${encodeURIComponent(entityType)}/${encodeURIComponent(role)}/${encodeURIComponent(entityId)}`;
+      break;
+    }
+    case "set_entity_image": {
+      const {
+        entityType,
+        entityId,
+        role,
+        payload: imagePayload,
+      } = payload as {
+        entityType: string;
+        entityId: string;
+        role: string;
+        payload: Record<string, unknown>;
+      };
+      url += `/${encodeURIComponent(entityType)}/${encodeURIComponent(role)}/${encodeURIComponent(entityId)}`;
+      body = JSON.stringify(imagePayload);
       break;
     }
     case "update_quote_mode": {

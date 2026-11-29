@@ -1150,6 +1150,37 @@ export interface UpsertAssetLogoInput {
   dataBase64: string;
 }
 
+/** The kinds of record that can own an uploaded image. */
+export type EntityImageType = "asset" | "platform" | "account" | "goal";
+/** `logo` is a square PNG (assets, platforms, accounts); `cover` a wide JPEG (goals). */
+export type EntityImageRole = "logo" | "cover";
+
+/** Index entry for an uploaded image (no bytes). */
+export interface EntityImageSummary {
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
+  /** The asset's display code; assets only. */
+  displayCode: string | null;
+  sha256: string;
+  updatedAt: string;
+}
+
+/** An uploaded image with its bytes as base64. */
+export interface EntityImage {
+  id: string;
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
+  mimeType: string;
+  dataBase64: string;
+  sha256: string;
+  width: number;
+  height: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Quote {
   id: string;
   createdAt: string;
