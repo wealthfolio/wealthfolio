@@ -190,6 +190,10 @@ pub struct Activity {
 
     // Metadata
     pub notes: Option<String>,
+    /// The source's statement text, such as a bank's line for a card payment.
+    /// Set when the activity is created; nothing edits it afterwards.
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>, // JSON blob
@@ -212,6 +216,11 @@ pub struct Activity {
     pub created_at: DateTime<Utc>,
     #[serde(with = "timestamp_format")]
     pub updated_at: DateTime<Utc>,
+}
+
+/// A description as stored: as given, and none when blank.
+pub fn stored_description(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
 }
 
 /// An activity's type override, when it is not blank: a blank override is
@@ -415,6 +424,10 @@ pub struct NewActivity {
     pub status: Option<ActivityStatus>,
     #[serde(alias = "comment")]
     pub notes: Option<String>,
+    /// The source's statement text. Imports fill it; manual creates leave it
+    /// empty. Stored once, at creation.
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_option_decimal"
@@ -1243,6 +1256,9 @@ pub struct ActivityDetails {
     pub cash_balance: Option<String>,
     pub cash_balance_currency: Option<String>,
     pub cash_balance_scope: Option<CashBalanceScope>,
+    /// The source's statement text; `comment` is the user's note. After the
+    /// released fields so exports keep their column positions.
+    pub description: Option<String>,
 }
 
 impl ActivityDetails {
@@ -1345,7 +1361,12 @@ pub struct ActivityImport {
         deserialize_with = "decimal_input_format::deserialize_option_decimal"
     )]
     pub amount: Option<Decimal>,
+    /// The user's note, stored as the activity's notes.
     pub comment: Option<String>,
+    /// The source's statement text, stored as the activity's description.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub account_id: Option<String>,
     pub account_name: Option<String>,
     pub symbol_name: Option<String>,
@@ -2395,6 +2416,7 @@ impl From<ActivityImport> for NewActivity {
             amount: import.amount,
             status,
             notes: import.comment,
+            description: import.description,
             fx_rate: import.fx_rate,
             metadata,
             needs_review: None,
