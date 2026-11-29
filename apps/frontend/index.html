@@ -28,7 +28,8 @@
       // Apply cached theme before first paint to prevent flash on login screen
       (function () {
         try {
-          var theme = localStorage.getItem("wealthfolio-theme") || "system";
+          // Nothing cached yet (first start): light, the default for a new profile.
+          var theme = localStorage.getItem("wealthfolio-theme") || "light";
           var resolved =
             theme === "system"
               ? window.matchMedia("(prefers-color-scheme: dark)").matches

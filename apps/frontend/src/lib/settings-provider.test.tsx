@@ -1,6 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { SettingsProvider } from "@/lib/settings-provider";
+import { applyCachedThemeMode, SettingsProvider } from "@/lib/settings-provider";
 import type { Settings } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
@@ -32,7 +32,7 @@ vi.mock("@/hooks/use-settings-mutation", () => ({
 }));
 vi.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({
-    data: settings,
+    data: loaded,
     error: null,
     isLoading: false,
     isError: false,
@@ -52,12 +52,15 @@ const settings = {
   timezone: "UTC",
   onboardingCompleted: true,
 } as Settings;
+// What the settings query returns; a test replaces it to load a saved change.
+let loaded = settings;
 
 // Lets the async window theme sync finish before checking its outcome.
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loaded = settings;
   settings.theme = "system";
   settings.themeId = undefined;
   settings.textSize = undefined;
@@ -120,6 +123,65 @@ it("sets the window theme for explicit modes on desktop", async () => {
   render(<SettingsProvider>content</SettingsProvider>);
 
   await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
+});
+
+it("leaves the window theme alone when a save keeps the theme mode", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
+  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
+
+  loaded = { ...settings, timezone: "Europe/Paris" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await settle();
+
+  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
+  expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
+});
+
+it("sets the window theme again when the theme mode changes", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith(null));
+
+  loaded = { ...settings, theme: "dark" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenLastCalledWith("dark"));
+  expect(document.documentElement).toHaveClass("dark");
+
+  loaded = { ...settings, theme: "system" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(2));
+  expect(mocks.setTheme.mock.calls).toEqual([[null], ["dark"], [null]]);
+});
+
+it("gives the window the cached theme before any settings load", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  localStorage.setItem("wealthfolio-theme", "dark");
+
+  applyCachedThemeMode();
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
+  expect(document.documentElement).toHaveClass("dark");
+
+  // The saved settings match it, so loading them sets nothing again.
+  settings.theme = "dark";
+  render(<SettingsProvider>content</SettingsProvider>);
+  await settle();
+  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
+});
+
+it("gives the window light before any settings load when nothing is cached", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+
+  applyCachedThemeMode();
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("light"));
+  expect(document.documentElement).toHaveClass("light");
+
+  // A new profile starts light, so loading its settings sets nothing again.
+  settings.theme = "light";
+  render(<SettingsProvider>content</SettingsProvider>);
+  await settle();
+  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
 });
 
 it("applies the saved theme and caches it for the next start", async () => {

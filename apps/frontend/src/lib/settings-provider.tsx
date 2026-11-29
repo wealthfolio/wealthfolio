@@ -135,6 +135,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => {
       try {
         appearanceGeneration += 1;
+        themeGeneration += 1;
+        activeThemeMode = null;
         cleanupSystemThemeListeners();
       } catch {
         // noop
@@ -242,8 +244,17 @@ export function useSettingsContext() {
   }
   return context;
 }
+// The cached theme mode, which index.html also reads before the app loads.
+const THEME_STORAGE_KEY = "wealthfolio-theme";
+
+type ThemeMode = "system" | "light" | "dark";
+
 // Keep references to system theme listeners so we can clean up when switching modes
 let appearanceGeneration = 0;
+// The mode the page and window follow now; `themeGeneration` retires the
+// listeners and window calls of the modes before it.
+let activeThemeMode: ThemeMode | null = null;
+let themeGeneration = 0;
 let tauriThemeUnlisten: (() => void) | null = null;
 let mediaQueryList: MediaQueryList | null = null;
 let mediaQueryUnsubscribe: (() => void) | null = null;
@@ -341,7 +352,7 @@ const applySettingsToDocument = async (newSettings: Settings) => {
   // Cache pre-auth presentation settings so bootstrap UI does not flash defaults.
   // index.html reads these keys before the app loads.
   try {
-    localStorage.setItem("wealthfolio-theme", newSettings.theme);
+    localStorage.setItem(THEME_STORAGE_KEY, newSettings.theme);
     localStorage.setItem("wealthfolio-theme-id", themeId);
     localStorage.setItem("wealthfolio-gain-colors", gainColors);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
@@ -349,11 +360,37 @@ const applySettingsToDocument = async (newSettings: Settings) => {
     // noop – localStorage may be unavailable
   }
 
-  // Always clean up previous listeners before applying a new theme mode
+  applyThemeMode(resolveThemeMode(newSettings.theme));
+};
+
+// As index.html resolves it: anything but system or dark shows light.
+function resolveThemeMode(theme: string | null | undefined): ThemeMode {
+  return theme === "system" || theme === "dark" ? theme : "light";
+}
+
+// Before a profile is unlocked no settings load, so the window would keep its
+// startup theme on the unlock screen. Apply the mode index.html painted from
+// the cache; the saved settings then find it already set.
+export function applyCachedThemeMode() {
+  let cached: string | null = null;
+  try {
+    cached = localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    // noop – localStorage may be unavailable
+  }
+  applyThemeMode(resolveThemeMode(cached));
+}
+
+// Follows a theme mode on the page and the desktop window. Every settings save
+// reapplies the settings, so the same mode again leaves both alone: on Linux each
+// native window theme call can wait on the desktop portal, which blocks the UI.
+function applyThemeMode(mode: ThemeMode) {
+  if (mode === activeThemeMode) return;
+  activeThemeMode = mode;
+  const generation = ++themeGeneration;
   cleanupSystemThemeListeners();
 
-  // Handle theme mode
-  if (newSettings.theme === "system") {
+  if (mode === "system") {
     // Resolve initial theme from media query (immediate), fallback to light
     let initial: "light" | "dark" = "dark";
     if (typeof window !== "undefined" && window.matchMedia) {
@@ -375,46 +412,37 @@ const applySettingsToDocument = async (newSettings: Settings) => {
         };
       }
     }
-
-    // On desktop, also sync with the window theme + listen to OS changes
-    (async () => {
-      try {
-        const currentWindow = await getDesktopWindow();
-        if (!currentWindow || application !== appearanceGeneration) return;
-        await currentWindow.setTheme(null);
-        const current = await currentWindow.theme();
-        if (application !== appearanceGeneration) return;
-        if (current === "dark" || current === "light") {
-          applyResolvedTheme(current);
-        }
-        const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
-          if (application !== appearanceGeneration) return;
-          const next = payload === "dark" ? "dark" : "light";
-          applyResolvedTheme(next);
-        });
-        if (application !== appearanceGeneration) unlisten();
-        else tauriThemeUnlisten = unlisten;
-      } catch {
-        logger.error("Error setting window theme.");
-      }
-    })();
-
     applyResolvedTheme(initial);
-    return;
+  } else {
+    applyResolvedTheme(mode);
   }
 
-  // Explicit light/dark mode
-  const explicit = newSettings.theme === "dark" ? "dark" : "light";
-  applyResolvedTheme(explicit);
-
-  // On desktop, match the window theme to the explicit mode
+  // On desktop, match the window theme; in system mode also follow OS changes
   (async () => {
     try {
       const currentWindow = await getDesktopWindow();
-      if (!currentWindow || application !== appearanceGeneration) return;
-      await currentWindow.setTheme(explicit);
+      if (!currentWindow || generation !== themeGeneration) return;
+      if (mode !== "system") {
+        await currentWindow.setTheme(mode);
+        return;
+      }
+      await currentWindow.setTheme(null);
+      const current = await currentWindow.theme();
+      if (generation !== themeGeneration) return;
+      if (current === "dark" || current === "light") {
+        applyResolvedTheme(current);
+      }
+      const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
+        if (generation !== themeGeneration) return;
+        const next = payload === "dark" ? "dark" : "light";
+        applyResolvedTheme(next);
+      });
+      if (generation !== themeGeneration) unlisten();
+      else tauriThemeUnlisten = unlisten;
     } catch {
+      // Let the next settings apply try again.
+      if (generation === themeGeneration) activeThemeMode = null;
       logger.error("Error setting window theme.");
     }
   })();
-};
+}
