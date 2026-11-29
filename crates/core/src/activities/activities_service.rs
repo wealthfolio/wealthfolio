@@ -66,7 +66,7 @@ use crate::activities::charges::{
 use crate::activities::csv_parser::{self, ParseConfig, ParsedCsvResult};
 use crate::activities::idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
-    compute_source_record_idempotency_key, idempotency_activity_type,
+    compute_source_record_idempotency_key, idempotency_activity_type, idempotency_text,
 };
 use crate::activities::{
     is_conversion_row, ActivityRepositoryTrait, ActivityServiceTrait, ConversionPair,
@@ -2227,6 +2227,7 @@ impl ActivityService {
                         })?
                 };
                 creates.push(NewActivity {
+                    description: None,
                     id: None,
                     account_id: account.id.clone(),
                     asset: None,
@@ -3176,6 +3177,7 @@ impl ActivityService {
     fn prospective_new_activity(create: &NewActivity, index: usize, timezone: Tz) -> Activity {
         let activity_date = Self::prospective_activity_date(&create.activity_date, timezone);
         Activity {
+            description: None,
             id: create
                 .id
                 .clone()
@@ -3384,6 +3386,7 @@ impl ActivityService {
 
         vec![
             NewActivity {
+                description: None,
                 id: None,
                 account_id: request.from_account_id.clone(),
                 asset: None,
@@ -3408,6 +3411,7 @@ impl ActivityService {
                 import_run_id: None,
             },
             NewActivity {
+                description: None,
                 id: None,
                 account_id: request.to_account_id.clone(),
                 asset: None,
@@ -3840,7 +3844,7 @@ impl ActivityService {
             fee,
             currency,
             None,
-            activity.comment.as_deref(),
+            idempotency_text(activity.description.as_deref(), activity.comment.as_deref()),
         ))
     }
 
@@ -5310,7 +5314,7 @@ impl ActivityService {
                 activity.fee,
                 &activity.currency,
                 activity.source_record_id.as_deref(),
-                activity.notes.as_deref(),
+                idempotency_text(activity.description.as_deref(), activity.notes.as_deref()),
             );
             activity.idempotency_key = Some(key);
         }
@@ -10136,7 +10140,7 @@ impl ActivityService {
                     activity.fee,
                     &activity.currency,
                     activity.source_record_id.as_deref(),
-                    activity.notes.as_deref(),
+                    idempotency_text(activity.description.as_deref(), activity.notes.as_deref()),
                 );
                 activity.idempotency_key = Some(key);
             }
@@ -10238,6 +10242,10 @@ impl ActivityService {
 
         fn has_fx_import_provenance(activity: &ActivityImport) -> bool {
             activity.subtype.as_deref().is_some_and(is_fx_import_label)
+                || activity
+                    .description
+                    .as_deref()
+                    .is_some_and(is_fx_import_label)
                 || activity.comment.as_deref().is_some_and(is_fx_import_label)
         }
 
@@ -10481,6 +10489,7 @@ mod reviewed_import_metadata_tests {
         quote_mode: Option<&str>,
     ) -> ActivityImport {
         ActivityImport {
+            description: None,
             id: None,
             date: "2026-01-01".to_string(),
             symbol: symbol.to_string(),
