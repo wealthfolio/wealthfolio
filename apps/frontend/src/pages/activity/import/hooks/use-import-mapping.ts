@@ -337,7 +337,11 @@ export function initializeColumnMapping(
   const fields = profile.visibleMappingFields;
 
   // Pass 1: Reserve canonical field names before considering any aliases.
+  // Not for the description: it takes the first text header in file order,
+  // as the comment field it replaced did, so a file imported before keeps
+  // the text its duplicate keys hashed (a "Name" column before "Description").
   for (const field of fields) {
+    if (field === ImportFormat.DESCRIPTION) continue;
     const match = headerRow.find(
       (header) => !usedHeaders.has(header) && headerMatchesCanonicalField(header, field),
     );
@@ -452,6 +456,8 @@ export function computeFieldMappings(
 
   // Merge saved mappings on top (only entries pointing to headers that still exist)
   if (savedFieldMappings) {
+    const savedFields = new Set<string>();
+    const claimedHeaders = new Set<string>();
     for (const [field, header] of Object.entries(
       sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
     )) {
@@ -461,10 +467,22 @@ export function computeFieldMappings(
         // Keep fallback array if at least one header exists in the CSV
         if (header.some((h) => headerSet.has(h))) {
           result[field] = header;
+          savedFields.add(field);
+          header.forEach((h) => claimedHeaders.add(h));
         }
       } else if (headerSet.has(header)) {
         result[field] = header;
+        savedFields.add(field);
+        claimedHeaders.add(header);
       }
+    }
+    // Auto-detection skips headers a saved mapping claims: a saved comment
+    // mapping to "Comment" fills the description, and must not also fill the
+    // notes the auto-detected "Comment" column would.
+    for (const [field, header] of Object.entries(result)) {
+      if (savedFields.has(field)) continue;
+      const headers = Array.isArray(header) ? header : [header];
+      if (headers.some((h) => claimedHeaders.has(h))) delete result[field];
     }
   }
 

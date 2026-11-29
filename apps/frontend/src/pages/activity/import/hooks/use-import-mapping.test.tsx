@@ -36,15 +36,7 @@ describe("CSV column auto-mapping", () => {
     "Credit Amount",
     "Balance",
   ];
-  const canonicalHeaders = [
-    "date",
-    "account",
-    "amount",
-    "activityType",
-    "subtype",
-    "description",
-    "comment",
-  ];
+  const canonicalHeaders = ["date", "account", "amount", "activityType", "subtype", "notes"];
 
   const profiles = [
     { name: "investment", profile: DEFAULT_ACTIVITY_IMPORT_PROFILE },
@@ -67,9 +59,8 @@ describe("CSV column auto-mapping", () => {
           amount: "amount",
           activityType: "activityType",
           subtype: "subtype",
-          // Wealthfolio's export names the note column "comment".
-          description: "description",
-          notes: "comment",
+          notes: "notes",
+          description: "Transaction Description",
         });
       },
     );
@@ -77,7 +68,7 @@ describe("CSV column auto-mapping", () => {
     it("matches canonical names ignoring case and surrounding whitespace", () => {
       expect(
         computeFieldMappings(
-          [...bankHeaders, " DATE ", " ACTIVITYTYPE ", " Amount ", " DESCRIPTION "],
+          [...bankHeaders, " DATE ", " ACTIVITYTYPE ", " Amount ", " NOTES "],
           undefined,
           profile,
         ),
@@ -85,7 +76,7 @@ describe("CSV column auto-mapping", () => {
         date: " DATE ",
         activityType: " ACTIVITYTYPE ",
         amount: " Amount ",
-        description: " DESCRIPTION ",
+        notes: " NOTES ",
       });
     });
 
@@ -326,6 +317,53 @@ describe("CSV statement text and notes mapping", () => {
     });
   });
 
+  it("takes the first text header for the description, as the comment field did", () => {
+    // A Monzo-style export: "Name" comes before "Description".
+    expect(
+      initializeColumnMapping(
+        ["Date", "Type", "Name", "Category", "Amount", "Notes and #tags", "Description"],
+        CASH_TRANSACTION_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Name" });
+    expect(
+      initializeColumnMapping(
+        ["Date", "Merchant", "Description", "Amount"],
+        CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+    expect(
+      initializeColumnMapping(
+        ["Date", "Details", "Description", "Amount"],
+        CASH_TRANSACTION_IMPORT_PROFILE,
+      ),
+    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Details" });
+  });
+
+  it("maps Wealthfolio's own export: description and its comment column", () => {
+    const exported = [
+      "id",
+      "accountId",
+      "symbol",
+      "activityType",
+      "date",
+      "quantity",
+      "unitPrice",
+      "currency",
+      "fee",
+      "amount",
+      "comment",
+      "fxRate",
+      "subtype",
+      "description",
+    ];
+    expect(
+      computeFieldMappings(exported, undefined, DEFAULT_ACTIVITY_IMPORT_PROFILE),
+    ).toMatchObject({
+      [ImportFormat.DESCRIPTION]: "description",
+      [ImportFormat.NOTES]: "comment",
+    });
+  });
+
   it("keeps mapping merchant headers to the description for card statements", () => {
     expect(
       initializeColumnMapping(
@@ -333,6 +371,15 @@ describe("CSV statement text and notes mapping", () => {
         CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
       ),
     ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+  });
+
+  it("does not also map a header a saved mapping claims", () => {
+    const headers = ["Date", "Amount", "Comment"];
+    for (const profile of [DEFAULT_ACTIVITY_IMPORT_PROFILE, CASH_TRANSACTION_IMPORT_PROFILE]) {
+      const mappings = computeFieldMappings(headers, { comment: "Comment" }, profile);
+      expect(mappings[ImportFormat.DESCRIPTION]).toBe("Comment");
+      expect(mappings).not.toHaveProperty(ImportFormat.NOTES);
+    }
   });
 
   it("reads a saved mapping for the old comment field as the description", () => {

@@ -372,6 +372,7 @@ impl From<ImportRunSummary> for wealthfolio_core::activities::ImportRunSummary {
             errors: value.errors,
             removed: value.removed,
             assets_created: value.assets_created,
+            description_keys: false,
         }
     }
 }

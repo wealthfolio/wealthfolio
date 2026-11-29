@@ -3066,12 +3066,13 @@ impl ActivityRepositoryTrait for ActivityRepository {
         if activity_ids.is_empty() {
             return Ok(HashSet::new());
         }
-        // Diesel records when this device applied each migration; with no
-        // record the comparison is NULL and nothing is legacy. `created_at` is
-        // set on insert and kept by every later write.
-        let created_before_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
-            "julianday(activities.created_at) < julianday((SELECT run_on \
-             FROM __diesel_schema_migrations WHERE version = '20261129000001'))",
+        // A CSV row whose import run was written before runs recorded
+        // `descriptionKeys`. The run travels with the row through sync and
+        // snapshots, so every device answers alike, and no edit changes it.
+        // A row without a run is never legacy.
+        let run_predates_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
+             AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0)",
         );
         let mut conn = get_connection(&self.pool)?;
         let mut legacy = HashSet::new();
@@ -3079,7 +3080,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             let ids = activities::table
                 .filter(activities::id.eq_any(chunk))
                 .filter(activities::source_system.eq("CSV"))
-                .filter(created_before_description.clone())
+                .filter(run_predates_description.clone())
                 .select(activities::id)
                 .load::<String>(&mut conn)
                 .map_err(StorageError::from)?;
@@ -8540,40 +8541,59 @@ mod tests {
         assert!(!payloads.is_empty());
     }
 
-    /// Only CSV rows created before this device applied the description
-    /// migration are eligible for the notes hint, and an edit keeps them so.
+    fn insert_csv_import_run(conn: &mut SqliteConnection, id: &str, summary: Option<&str>) {
+        diesel::sql_query(
+            "INSERT INTO import_runs (id, account_id, source_system, run_type, mode, status, \
+             started_at, review_mode, summary, created_at, updated_at) \
+             VALUES (?, 'acc-floor', 'csv', 'IMPORT', 'INCREMENTAL', 'APPLIED', \
+             '2026-01-01T00:00:00Z', 'NEVER', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(summary)
+        .execute(conn)
+        .expect("insert import run");
+    }
+
+    /// Only CSV rows whose import run predates `descriptionKeys` are eligible
+    /// for the notes hint. The run travels with the row, so a device that
+    /// upgraded after the import answers the same way, and edits keep it.
     #[tokio::test]
-    async fn only_csv_rows_created_before_the_description_migration_are_legacy() {
+    async fn only_csv_rows_from_runs_without_description_keys_are_legacy() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-floor");
+        // An import by an older app, and one by this app on another device,
+        // synced here after this device upgraded.
+        insert_csv_import_run(&mut conn, "run-old", Some(r#"{"fetched":2,"inserted":2}"#));
+        insert_csv_import_run(
+            &mut conn,
+            "run-new",
+            Some(r#"{"fetched":1,"descriptionKeys":true}"#),
+        );
 
         let mut ids = Vec::new();
-        for source in ["CSV", "MANUAL", "CSV"] {
+        for (source, run) in [
+            ("CSV", Some("run-old")),
+            ("MANUAL", Some("run-old")),
+            ("CSV", Some("run-new")),
+            ("CSV", None),
+        ] {
             let mut row = described_deposit("x", None);
             row.source_system = Some(source.to_string());
+            row.import_run_id = run.map(str::to_string);
             ids.push(repo.create_activity(row).await.expect("create").id);
         }
-        let (old_csv, old_manual, new_csv) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
-        // The first two were stored before the migration ran here.
-        for id in [&old_csv, &old_manual] {
-            diesel::update(activities::table.find(id))
-                .set(activities::created_at.eq("2025-06-01T08:00:00.123456+00:00"))
-                .execute(&mut conn)
-                .expect("backdate");
-        }
-
         let legacy = repo
             .imported_before_description(&ids)
             .expect("legacy lookup");
-        assert_eq!(legacy, HashSet::from([old_csv.clone()]));
+        assert_eq!(legacy, HashSet::from([ids[0].clone()]));
 
-        // An edit does not move a row out of, or into, the legacy set.
+        // An edit changes neither answer.
         let mut edit = ActivityUpdate {
             unlink_transfer_pair_id: None,
             split_review: None,
-            id: old_csv.clone(),
+            id: ids[0].clone(),
             account_id: "acc-floor".to_string(),
             asset: None,
             activity_type: "DEPOSIT".to_string(),

@@ -392,11 +392,11 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         idempotency_keys: &[String],
     ) -> Result<HashMap<String, String>>;
 
-    /// Of the given activities, the CSV imports this device stored before it
-    /// gave activities a description (the `activity_description` migration):
-    /// their keys hashed the text column the import mapped first, which may
-    /// have been a notes column. Decided by the activity's `created_at`,
-    /// which no edit rewrites. A repository without that history has none.
+    /// Of the given activities, the CSV imports keyed before activities had a
+    /// description: their keys hashed the text column the import mapped
+    /// first, which may have been a notes column. Decided by the row's import
+    /// run, which records `description_keys` since then and travels with the
+    /// row; no edit changes it. A repository without that history has none.
     fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
         let _ = activity_ids;
         Ok(HashSet::new())
