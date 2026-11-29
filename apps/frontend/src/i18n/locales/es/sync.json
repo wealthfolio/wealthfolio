@@ -255,7 +255,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "No hubo una copia actualizada disponible a tiempo",
       "SNAPSHOT_UNAVAILABLE": "La copia de tu otro dispositivo ya no está disponible",
       "SNAPSHOT_SCHEMA_NEWER": "Actualiza la aplicación para terminar la configuración",
-      "SNAPSHOT_SCHEMA_OLDER": "Actualiza la aplicación en tu otro dispositivo para terminar la configuración",
+      "SNAPSHOT_SCHEMA_OLDER": "Este dispositivo necesita una copia más reciente. Abre Wealthfolio en un dispositivo actualizado para que suba una y vuelve a intentarlo",
       "SNAPSHOT_INVALID": "No se pudieron verificar los datos transferidos",
       "TRANSFER_FAILED": "La transferencia no terminó",
       "BACKUP_FAILED": "La copia de seguridad no terminó",
