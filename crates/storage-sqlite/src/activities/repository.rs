@@ -1024,15 +1024,21 @@ impl ActivityRepository {
                 ),
                 assets::metadata.nullable(),
                 assets::quote_ccy.nullable(),
+                activities::description,
             ))
             .limit(page_size)
             .offset(offset)
-            .load::<(ActivityDetailsDB, Option<String>, Option<String>)>(&mut conn)
+            .load::<(
+                ActivityDetailsDB,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut conn)
             .map_err(StorageError::from)?;
 
         let results: Vec<ActivityDetails> = results_db
             .into_iter()
-            .map(|(db, asset_metadata, asset_quote_ccy)| {
+            .map(|(db, asset_metadata, asset_quote_ccy, description)| {
                 let has_asset = db.asset_id.is_some();
                 let instrument_type = db
                     .instrument_type
@@ -1043,6 +1049,7 @@ impl ActivityRepository {
                     .and_then(|value| serde_json::from_str(value).ok());
                 let mut activity = ActivityDetails::from(db);
                 activity.asset_quote_ccy = asset_quote_ccy;
+                activity.description = description;
                 activity.asset_contract_multiplier = has_asset.then(|| {
                     contract_multiplier_from_asset_metadata(
                         instrument_type.as_ref(),
@@ -4078,6 +4085,7 @@ mod tests {
         currency: &str,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -5066,6 +5074,7 @@ mod tests {
         subtype: Option<&str>,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.map(str::to_string),
@@ -6775,6 +6784,7 @@ mod tests {
         );
 
         let new_leg = NewActivity {
+            description: None,
             id: None,
             account_id: "acc-c".to_string(),
             asset: None,
@@ -8192,6 +8202,7 @@ mod tests {
     }
     fn qa_floor_new_activity(activity_type: &str) -> NewActivity {
         NewActivity {
+            description: None,
             id: None,
             account_id: "acc-floor".to_string(),
             asset: None,
