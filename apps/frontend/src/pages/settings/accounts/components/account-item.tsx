@@ -35,7 +35,7 @@ export function AccountItem({
   const isSynced = !!account.providerAccountId;
   const IconComponent = getAccountTypeIcon(account.accountType);
   const maskedNumber = maskAccountNumber(account.accountNumber);
-  const uploaded = useAccountImage(account.id, platform?.id);
+  const uploaded = useAccountImage(account.id, account.platformId);
   // The Connect logo shows only here, where it showed before uploads existed.
   const remoteLogo = isSynced ? (platform?.logoUrl ?? undefined) : undefined;
   const platformName = platform?.name || t("settings:accounts.platform_alt");
