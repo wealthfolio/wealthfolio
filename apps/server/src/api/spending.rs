@@ -319,6 +319,24 @@ async fn bulk_assign_categories(
     Ok(Json(result))
 }
 
+/// Sets a category by hand on the transactions that still have none. Returns
+/// how many it set.
+async fn assign_uncategorized(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(items): Json<Vec<wealthfolio_spending::activity_assignments::BulkCategoryAssignment>>,
+) -> ApiResult<Json<usize>> {
+    if items.len() > MAX_BULK_CATEGORY_ASSIGNMENTS {
+        return Err(ApiError::BadRequest(format!(
+            "At most {MAX_BULK_CATEGORY_ASSIGNMENTS} category assignments can be submitted at once"
+        )));
+    }
+    let count = state
+        .cash_activity_service
+        .assign_uncategorized(&items)
+        .await?;
+    Ok(Json(count))
+}
+
 async fn list_categorization_rules(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<CategorizationRule>>> {
@@ -522,6 +540,38 @@ async fn set_activity_payees(
         .set_payee(&body.activity_ids, body.payee_id)
         .await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnresolvedPayeesBody {
+    activity_ids: Vec<String>,
+    payee_id: String,
+}
+
+/// Sets a payee by hand on the transactions that still have none. Returns how
+/// many it set.
+async fn set_unresolved_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<UnresolvedPayeesBody>,
+) -> ApiResult<Json<usize>> {
+    let count = state
+        .cash_activity_service
+        .set_unresolved_payees(&body.activity_ids, body.payee_id)
+        .await?;
+    Ok(Json(count))
+}
+
+/// The transactions similar to this one that have no payee yet.
+async fn list_similar_activities(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(activity_id): Path<String>,
+) -> ApiResult<Json<Vec<CashActivity>>> {
+    let activities = state
+        .cash_activity_service
+        .similar_without_payee(&activity_id)
+        .await?;
+    Ok(Json(activities))
 }
 
 /// Finds the payees of transactions again instead of the user's choice.
@@ -943,6 +993,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/spending/assignments/bulk", post(bulk_assign_categories))
         .route(
+            "/spending/assignments/uncategorized",
+            post(assign_uncategorized),
+        )
+        .route(
             "/spending/rules",
             get(list_categorization_rules).post(create_categorization_rule),
         )
@@ -974,6 +1028,14 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))
         .route("/spending/activity-payees", put(set_activity_payees))
+        .route(
+            "/spending/activity-payees/unresolved",
+            put(set_unresolved_payees),
+        )
+        .route(
+            "/spending/similar-activities/{activity_id}",
+            get(list_similar_activities),
+        )
         .route(
             "/spending/activity-payees/resume",
             post(resume_activity_payees),

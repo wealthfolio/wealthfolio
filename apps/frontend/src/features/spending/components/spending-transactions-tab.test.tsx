@@ -81,6 +81,8 @@ const mocks = vi.hoisted(() => {
     /** The page's query string. */
     search: "",
     setPayees: vi.fn(),
+    offerCategory: vi.fn(),
+    offerPayee: vi.fn(),
     resumePayees: vi.fn(),
     bulkProps: undefined as
       | undefined
@@ -227,6 +229,13 @@ vi.mock("../hooks/use-cash-activities", () => ({
   useClearActivitySplits: () => mocks.mutation,
   useSetActivityEvent: () => mocks.mutation,
 }));
+vi.mock("./transaction-follow-ups", () => ({
+  useTransactionFollowUps: () => ({
+    offerCategory: mocks.offerCategory,
+    offerPayee: mocks.offerPayee,
+    dialogs: null,
+  }),
+}));
 vi.mock("../hooks/use-payees", () => ({
   usePayees: () => ({ data: [{ id: "p-1", name: "Cafe", mergedIds: [] }] }),
   useSetActivityPayees: () => ({ mutateAsync: mocks.setPayees }),
@@ -294,6 +303,7 @@ vi.mock("./transaction-row", async () => {
         row: { activity: { id: string } };
         onEdit: (row: unknown) => void;
         onToggleSelect: (id: string) => void;
+        onSetPayee: (ids: string[], payee: { id: string } | null) => Promise<boolean>;
       },
       _ref: unknown,
     ) => (
@@ -312,6 +322,20 @@ vi.mock("./transaction-row", async () => {
             onClick={() => props.onToggleSelect(props.row.activity.id)}
           >
             select
+          </button>
+          <button
+            type="button"
+            data-testid={`payee-${props.row.activity.id}`}
+            onClick={() => void props.onSetPayee([props.row.activity.id], { id: "p-1" })}
+          >
+            payee
+          </button>
+          <button
+            type="button"
+            data-testid={`no-payee-${props.row.activity.id}`}
+            onClick={() => void props.onSetPayee([props.row.activity.id], null)}
+          >
+            no payee
           </button>
         </td>
       </tr>
@@ -827,6 +851,7 @@ describe("SpendingTransactionsTab payees", () => {
     mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
     mocks.setPayees.mockReset().mockResolvedValue(undefined);
     mocks.resumePayees.mockReset().mockResolvedValue(undefined);
+    mocks.offerPayee.mockReset();
     mocks.toastSuccess.mockReset();
     mocks.moreItems = ["w-1", "w-2"].map((id) => ({
       ...mocks.transferOut,
@@ -885,5 +910,19 @@ describe("SpendingTransactionsTab payees", () => {
     await select("w-2");
     await act(async () => mocks.bulkProps?.onResumePayee());
     expect(mocks.resumePayees).toHaveBeenCalledExactlyOnceWith(["w-2"]);
+    expect(mocks.offerPayee).not.toHaveBeenCalled();
+  });
+
+  it("offers similar rows after one row gets a payee, once it is saved", async () => {
+    render(<SpendingTransactionsTab />);
+    const click = async (id: string) =>
+      act(async () => void fireEvent.click(await screen.findByTestId(id)));
+    mocks.setPayees.mockRejectedValueOnce(new Error("offline"));
+    await click("payee-w-1");
+    await click("no-payee-w-1");
+    expect(mocks.setPayees).toHaveBeenCalledTimes(2);
+    expect(mocks.offerPayee).not.toHaveBeenCalled();
+    await click("payee-w-1");
+    expect(mocks.offerPayee).toHaveBeenCalledExactlyOnceWith("w-1");
   });
 });

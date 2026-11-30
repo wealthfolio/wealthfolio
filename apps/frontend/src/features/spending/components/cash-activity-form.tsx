@@ -221,6 +221,11 @@ interface CashActivityFormProps {
    * form saved the row first, `saved` is the row as it is now.
    */
   onLinkTransfer?: (counterpartId?: string, saved?: Activity) => void;
+  /** Called after a save with what the user chose: a category, or a payee. */
+  onSaved?: (
+    activityId: string,
+    changes: { category?: { taxonomyId: string; categoryId: string }; payee: boolean },
+  ) => void;
   /** A known creation action opens directly on its details. */
   intent?: "expense" | "income";
 }
@@ -231,6 +236,7 @@ export function CashActivityForm({
   activity,
   onTransferClick,
   onLinkTransfer,
+  onSaved,
   intent,
 }: CashActivityFormProps) {
   const { t } = useTranslation();
@@ -526,12 +532,14 @@ export function CashActivityForm({
       }
 
       // After the activity, so an automatic payee is found by its new text.
+      let payeeSet = false;
       if (payeeChange === "automatic") {
         await resumeActivityPayees([saved.id]);
       } else if (payeeChange !== undefined) {
         try {
           const payeeId = await resolvePayeeId(payeeChange, (name) => createPayee({ name }));
           await setActivityPayees([saved.id], payeeId);
+          payeeSet = !!payeeId;
         } catch (error) {
           // A new activity is saved by now, and saving again would create it
           // twice. Its payee can be set where it is listed.
@@ -540,12 +548,20 @@ export function CashActivityForm({
         }
       }
 
-      return saved;
+      return { saved, payeeSet };
     },
-    onSuccess: () => {
+    onSuccess: ({ saved, payeeSet }, { category }) => {
       invalidateSpendingCaches(qc);
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      const [taxonomyId, categoryId] = category?.split(":") ?? [];
+      onSaved?.(saved.id, {
+        category:
+          categoryId && category !== `${activity?.categoryTaxonomyId}:${activity?.categoryId}`
+            ? { taxonomyId, categoryId }
+            : undefined,
+        payee: payeeSet,
+      });
       toast.success(
         isEditing
           ? t("spending:cashForm.activityUpdated")
@@ -851,8 +867,8 @@ export function CashActivityForm({
   const startLink = (counterpartId?: string) => {
     if (linkSavesFirst) {
       void form.handleSubmit(async (values) => {
-        const saved = await saveMutation.mutateAsync(values).catch(() => null);
-        if (saved) onLinkTransfer?.(undefined, saved);
+        const result = await saveMutation.mutateAsync(values).catch(() => null);
+        if (result) onLinkTransfer?.(undefined, result.saved);
       })();
       return;
     }

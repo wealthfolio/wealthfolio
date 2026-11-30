@@ -20,6 +20,8 @@ interface RuleEditModalProps {
   open: boolean;
   onClose: () => void;
   rule?: CategorizationRule;
+  /** What a new rule starts with. */
+  initialValues?: Partial<RuleFormValues>;
   categoryOptions: RuleFormCategoryOption[];
   accountOptions: RuleFormAccountOption[];
   onSave: (values: RuleFormValues) => void;
@@ -30,6 +32,7 @@ export function RuleEditModal({
   open,
   onClose,
   rule,
+  initialValues,
   categoryOptions,
   accountOptions,
   onSave,
@@ -47,6 +50,7 @@ export function RuleEditModal({
         </DialogHeader>
         <RuleForm
           rule={rule}
+          initialValues={initialValues}
           categoryOptions={categoryOptions}
           accountOptions={accountOptions}
           onSubmit={onSave}

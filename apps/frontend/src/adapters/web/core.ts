@@ -242,6 +242,7 @@ export const COMMANDS: CommandMap = {
   replace_activity_splits: { method: "PUT", path: "/spending/activities" },
   clear_activity_splits: { method: "DELETE", path: "/spending/activities" },
   bulk_assign_categories: { method: "POST", path: "/spending/assignments/bulk" },
+  assign_uncategorized: { method: "POST", path: "/spending/assignments/uncategorized" },
   // Spending categorization rules
   list_categorization_rules: { method: "GET", path: "/spending/rules" },
   create_categorization_rule: { method: "POST", path: "/spending/rules" },
@@ -262,6 +263,8 @@ export const COMMANDS: CommandMap = {
   delete_payee: { method: "DELETE", path: "/spending/payees" },
   get_payee_usage: { method: "GET", path: "/spending/payee-usage" },
   set_activity_payees: { method: "PUT", path: "/spending/activity-payees" },
+  set_unresolved_payees: { method: "PUT", path: "/spending/activity-payees/unresolved" },
+  list_similar_activities: { method: "GET", path: "/spending/similar-activities" },
   resume_activity_payees: { method: "POST", path: "/spending/activity-payees/resume" },
   // Spending events + event types
   list_event_types: { method: "GET", path: "/spending/event-types" },
@@ -1552,7 +1555,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(activityId)}/splits`;
       break;
     }
-    case "bulk_assign_categories": {
+    case "bulk_assign_categories":
+    case "assign_uncategorized": {
       const { items } = payload as { items: unknown[] };
       body = JSON.stringify(items);
       break;
@@ -1603,7 +1607,13 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "list_payee_brands":
     case "get_payee_usage":
       break;
+    case "list_similar_activities": {
+      const { activityId } = payload as { activityId: string };
+      url += `/${encodeURIComponent(activityId)}`;
+      break;
+    }
     case "set_activity_payees":
+    case "set_unresolved_payees":
     case "resume_activity_payees":
       body = JSON.stringify(payload);
       break;

@@ -37,7 +37,7 @@ import {
 import { usePersistentState } from "@/hooks/use-persistent-state";
 
 import { useBudget } from "../hooks/use-budget";
-import { useCashActivities, useUncategorizedCount } from "../hooks/use-cash-activities";
+import { useCashActivities, useToReviewCount } from "../hooks/use-cash-activities";
 import { useCategorizationRules } from "../hooks/use-categorization-rules";
 import { useSpendingReport } from "../hooks/use-spending-report";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
@@ -72,7 +72,7 @@ import {
   monthRange,
   parseMonthKey,
 } from "../lib/month-period";
-import { spendingActivityHref } from "../lib/navigation";
+import { buildCashflowUrl, spendingActivityHref } from "../lib/navigation";
 import {
   INSIGHTS_PERIOD_STORAGE_KEY,
   SPENDING_INTERVAL_STORAGE_KEY,
@@ -522,10 +522,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
   const { accounts = [] } = useAccounts({ filterActive: false });
   const { data: categorizationRules = [], isLoading: categorizationRulesLoading } =
     useCategorizationRules();
-  const { data: uncategorizedCount = 0 } = useUncategorizedCount(
-    reportReq.startDate,
-    reportReq.endDate,
-  );
+  const { data: toReviewCount = 0 } = useToReviewCount(reportReq.startDate, reportReq.endDate);
   // Aggregated error state for the headline banner. Activities / budget
   // failures degrade more silently than report (their absence shows up as
   // a flat treemap or hidden chips), but the user deserves a signal.
@@ -606,6 +603,12 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
       }),
     [dateRange],
   );
+  // The same period as the count.
+  const toReviewHref = buildCashflowUrl({
+    status: "to_review",
+    startDate: dateRange?.from ? formatDateISO(dateRange.from) : undefined,
+    endDate: dateRange?.to ? formatDateISO(dateRange.to) : undefined,
+  });
   const accountTypeById = useMemo(
     () => new Map(accounts.map((account) => [account.id, account.accountType])),
     [accounts],
@@ -1495,7 +1498,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                   activities={activities}
                   accountTypeById={accountTypeById}
                   categoriesMeta={categoriesMeta}
-                  uncategorizedCount={uncategorizedCount}
+                  toReviewCount={toReviewCount}
+                  toReviewHref={toReviewHref}
                 />
               </div>
 

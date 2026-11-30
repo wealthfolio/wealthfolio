@@ -903,16 +903,18 @@ describe("CashActivityForm payee", () => {
 
   function renderPayeeForm(activity?: Activity) {
     const onOpenChange = vi.fn();
+    const onSaved = vi.fn();
     render(
       <CashActivityForm
         open
         onOpenChange={onOpenChange}
+        onSaved={onSaved}
         activity={activity}
         intent={activity ? undefined : "expense"}
       />,
       { wrapper },
     );
-    return { onOpenChange, user: userEvent.setup() };
+    return { onOpenChange, onSaved, user: userEvent.setup() };
   }
   const openPayees = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(screen.getByText("Payee").parentElement!.querySelector("button")!);
@@ -922,17 +924,18 @@ describe("CashActivityForm payee", () => {
     user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
 
   it("leaves the payee alone when something else is edited", async () => {
-    const { onOpenChange, user } = renderPayeeForm(charge);
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
     expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
     await save(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onSaved).toHaveBeenCalledWith("act-1", { category: undefined, payee: false });
     expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
     expect(payeeAdapters.resumeActivityPayees).not.toHaveBeenCalled();
   });
 
   it("saves the description, then a payee it adds", async () => {
-    const { onOpenChange, user } = renderPayeeForm(charge);
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
     await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
     await user.type(await openPayees(user), "New Cafe");
     await user.click(await screen.findByText('Add "New Cafe"'));
@@ -943,6 +946,7 @@ describe("CashActivityForm payee", () => {
     expect(updateActivity).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ description: "SQ *CORNER 3021 edited" }),
     );
+    expect(onSaved).toHaveBeenCalledWith("act-1", { category: undefined, payee: true });
     expect(payeeAdapters.createPayee).toHaveBeenCalledExactlyOnceWith({ name: "New Cafe" });
     expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"], "p-new");
     expect(vi.mocked(updateActivity).mock.invocationCallOrder[0]).toBeLessThan(
@@ -998,7 +1002,7 @@ describe("CashActivityForm payee", () => {
 
   it("does not offer to create a transaction again when only its payee failed", async () => {
     payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
-    const { onOpenChange, user } = renderPayeeForm();
+    const { onOpenChange, onSaved, user } = renderPayeeForm();
     await openPayees(user);
     await user.click(await screen.findByText("Corner Cafe"));
     await chooseAccount(user, /WS Chequing/);
@@ -1006,6 +1010,7 @@ describe("CashActivityForm payee", () => {
     await save(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(createActivity).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledWith("new-1", { category: undefined, payee: false });
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       "Couldn't update the payee. Please try again.",
     );
@@ -1013,11 +1018,12 @@ describe("CashActivityForm payee", () => {
 
   it("stays open when an edited transaction's payee failed", async () => {
     payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
-    const { onOpenChange, user } = renderPayeeForm(charge);
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
     await openPayees(user);
     await user.click(await screen.findByText("No payee"));
     await save(user);
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });

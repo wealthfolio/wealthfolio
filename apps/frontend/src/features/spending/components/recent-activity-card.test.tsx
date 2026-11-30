@@ -93,4 +93,26 @@ describe("RecentActivityCard", () => {
     );
     expect(screen.queryByText("TESCO*1")).not.toBeInTheDocument();
   });
+
+  it("links to what needs review only when something does", () => {
+    const href = "/activities?tab=spending&status=to_review&from=2026-11-01&to=2026-11-30";
+    const renderCard = (toReviewCount: number) =>
+      render(
+        <MemoryRouter>
+          <RecentActivityCard
+            activities={[]}
+            categoriesMeta={new Map()}
+            toReviewCount={toReviewCount}
+            toReviewHref={href}
+          />
+        </MemoryRouter>,
+      );
+    renderCard(2);
+    expect(screen.getByRole("link", { name: "2 to review →" })).toHaveAttribute("href", href);
+    renderCard(0);
+    expect(screen.getByRole("link", { name: "View all →" })).toHaveAttribute(
+      "href",
+      "/activities?tab=spending",
+    );
+  });
 });

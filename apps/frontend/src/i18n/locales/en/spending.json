@@ -234,17 +234,18 @@
     "yesterday": "Yesterday",
     "recentActivity": "Recent activity",
     "viewAll": "View all →",
-    "viewAllToTag": "View all · {{count}} to tag →",
     "noRecentActivity": "No recent activity.",
     "noPayee": "No payee",
     "uncategorized": "Uncategorized",
-    "viewAllToTag_one": "View all · {{count}} to tag →",
-    "viewAllToTag_other": "View all · {{count}} to tag →"
+    "reviewCount_one": "{{count}} to review →",
+    "reviewCount_other": "{{count}} to review →"
   },
   "filters": {
     "statusNeedsReview": "Needs review",
+    "statusToReview": "All to review",
     "statusUncategorized": "Uncategorized",
     "statusCategorized": "Categorized",
+    "statusNoPayee": "Payee not found",
     "countLabel": "{{visible}}/{{total}} transactions",
     "countLabel_one": "{{visible}}/{{total}} transaction",
     "countLabel_other": "{{visible}}/{{total}} transactions",
@@ -1205,5 +1206,22 @@
     "suggestionsTitle": "These may be the same payee",
     "suggestion": "{{name}} and {{target}}",
     "showMore": "Show more"
+  },
+  "followUp": {
+    "category": "Change more for {{name}}?",
+    "createRule": "Create a rule",
+    "applyToOthers_one": "Apply to {{count}} other",
+    "applyToOthers_other": "Apply to {{count}} others",
+    "payee_one": "{{count}} similar transaction has no payee.",
+    "payee_other": "{{count}} similar transactions have no payee.",
+    "review": "Review",
+    "categoryTitle": "Choose {{name}} for these transactions?",
+    "categoryDescription": "Uncategorized transactions of {{name}}.",
+    "payeeTitle": "Set {{name}} as the payee of these transactions?",
+    "payeeDescription": "Similar transactions without a payee.",
+    "apply_one": "Apply to {{count}}",
+    "apply_other": "Apply to {{count}}",
+    "skipped_one": "{{count}} changed in the meantime and was skipped.",
+    "skipped_other": "{{count}} changed in the meantime and were skipped."
   }
 }

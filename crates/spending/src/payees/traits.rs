@@ -29,6 +29,13 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// Sets the payee by hand, or clears it by hand when none is given. The
     /// imported name is kept.
     async fn set_manual(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()>;
+    /// [`Self::set_manual`] for the rows that are still unresolved when it
+    /// writes. Returns how many it set.
+    async fn set_manual_if_unresolved(
+        &self,
+        activity_ids: &[String],
+        payee_id: String,
+    ) -> Result<usize>;
     /// Makes the rows unresolved again, so the next pass can assign a payee.
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
 

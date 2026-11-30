@@ -2,6 +2,7 @@
 //! On activity create, the rule with the highest priority that matches `notes`
 //! (and optionally `activity_type`) wins; its category assignment is created.
 
+mod learning;
 pub mod matcher;
 pub mod model;
 pub mod presets;
