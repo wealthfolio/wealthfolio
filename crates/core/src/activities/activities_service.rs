@@ -2315,6 +2315,7 @@ impl ActivityService {
                         })?
                 };
                 creates.push(NewActivity {
+                    payee: None,
                     description: source.description.clone(),
                     id: None,
                     account_id: account.id.clone(),
@@ -3477,6 +3478,7 @@ impl ActivityService {
 
         vec![
             NewActivity {
+                payee: None,
                 description: request.description.clone(),
                 id: None,
                 account_id: request.from_account_id.clone(),
@@ -3502,6 +3504,7 @@ impl ActivityService {
                 import_run_id: None,
             },
             NewActivity {
+                payee: None,
                 description: request.description.clone(),
                 id: None,
                 account_id: request.to_account_id.clone(),
@@ -7009,6 +7012,9 @@ impl ActivityService {
             ) {
                 Self::add_activity_error(activity, "charges", &error.to_string());
             }
+            if let Err(error) = validate_payee_length(activity.payee.as_deref()) {
+                Self::add_activity_error(activity, "payee", &error.to_string());
+            }
         }
 
         let mut keys: Vec<Option<String>> = Vec::with_capacity(activities_with_status.len());
@@ -8991,6 +8997,12 @@ impl ActivityServiceTrait for ActivityService {
                 has_validation_errors = true;
                 continue;
             }
+            if let Err(error) = validate_payee_length(activity.payee.as_deref()) {
+                Self::add_activity_error(activity, "payee", &error.to_string());
+                activity.is_valid = false;
+                has_validation_errors = true;
+                continue;
+            }
             if let ImportSymbolDisposition::NeedsReview(message) = &symbol_disposition {
                 Self::add_activity_error(activity, "symbol", message);
                 activity.is_valid = false;
@@ -10897,6 +10909,7 @@ mod reviewed_import_metadata_tests {
         quote_mode: Option<&str>,
     ) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-01-01".to_string(),

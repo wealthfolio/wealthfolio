@@ -221,6 +221,16 @@ pub struct Activity {
 /// Longest name of a payee, as typed or as a source gives it, in characters.
 pub const MAX_PAYEE_NAME_CHARS: usize = 200;
 
+/// Rejects a payee name that is too long to store.
+pub fn validate_payee_length(name: Option<&str>) -> std::result::Result<(), ActivityError> {
+    if name.is_some_and(|name| name.trim().chars().count() > MAX_PAYEE_NAME_CHARS) {
+        return Err(ActivityError::InvalidData(format!(
+            "Payee must be {MAX_PAYEE_NAME_CHARS} characters or fewer"
+        )));
+    }
+    Ok(())
+}
+
 /// A description as stored: as given, and none when blank.
 pub fn stored_description(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.trim().is_empty())
@@ -430,6 +440,10 @@ pub struct NewActivity {
     /// The source's statement text. Imports fill it, and the user can.
     #[serde(default)]
     pub description: Option<String>,
+    /// The other party's name as the source gives it. Input only: it is stored
+    /// for the spending payee of the new activity, never on the activity.
+    #[serde(default)]
+    pub payee: Option<String>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_option_decimal"
@@ -600,6 +614,7 @@ impl NewActivity {
         }
 
         validate_activity_date(&self.activity_date)?;
+        validate_payee_length(self.payee.as_deref())?;
 
         let subtype =
             Self::canonicalize_subtype_for_activity(&self.activity_type, self.subtype.as_deref());
@@ -1392,6 +1407,11 @@ pub struct ActivityImport {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The other party's name as the source gives it, for the spending payee
+    /// of the imported activity.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
     pub account_id: Option<String>,
     pub account_name: Option<String>,
     pub symbol_name: Option<String>,
@@ -2459,6 +2479,7 @@ impl From<ActivityImport> for NewActivity {
             status,
             notes: import.comment,
             description: import.description,
+            payee: import.payee,
             fx_rate: import.fx_rate,
             metadata,
             needs_review: None,

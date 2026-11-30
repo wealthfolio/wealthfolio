@@ -17,7 +17,7 @@ use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary};
+use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary, MAX_PAYEE_NAME_CHARS};
 use wealthfolio_core::assets::{InstrumentType, QuoteMode};
 
 use crate::env::AgentEnvironment;
@@ -81,6 +81,9 @@ pub struct ActivityImportRow {
     /// The statement's text for the row, stored as the activity's description.
     #[serde(default)]
     pub description: Option<String>,
+    /// The other party's name as the statement gives it.
+    #[serde(default)]
+    pub payee: Option<String>,
     /// Explicit external marker for a transfer or credit.
     #[serde(default)]
     pub is_external: Option<bool>,
@@ -676,7 +679,8 @@ fn activity_row_schema() -> serde_json::Value {
             "subtype": { "type": "string", "description": "Variation of the activity type, e.g. DRIP for DIVIDEND or STAKING_REWARD for INTEREST." },
             "accountId": { "type": "string" },
             "comment": { "type": "string", "description": "The user's own note for the row. Leave out text from the statement." },
-            "description": { "type": "string", "description": "The statement's text for the row, such as a bank's transaction description, memo or merchant." },
+            "description": { "type": "string", "description": "The statement's text for the row, such as a bank's transaction description or memo." },
+            "payee": { "type": "string", "maxLength": MAX_PAYEE_NAME_CHARS, "description": "The other party's name, only when the statement gives it on its own, such as a merchant, payee or payer column. Copy it as given; never take it out of the description." },
             "isExternal": { "type": "boolean", "description": "Mark a transfer or credit as external with true. False follows the core import semantics; an unpaired transfer without an external marker has an unknown boundary." },
             "lineNumber": { "type": "integer", "description": "1-based source row, for duplicate messages." },
             "forceImport": { "type": "boolean", "description": "Import despite a detected duplicate." }
@@ -714,6 +718,7 @@ mod tests {
             account_id: Some("acct-1".to_string()),
             comment: None,
             description: None,
+            payee: None,
             is_external: None,
             line_number: None,
             force_import: force,
@@ -747,6 +752,20 @@ mod tests {
         assert_eq!(fields["description"], "description");
         assert_eq!(fields["notes"], "comment");
         assert_eq!(fields.get("comment"), None);
+    }
+
+    #[test]
+    fn the_payee_and_the_description_reach_the_import_apart() {
+        let mapped = to_import_rows(&[ActivityImportRow {
+            description: Some("CARD PAYMENT 3021".to_string()),
+            payee: Some("Café Nero".to_string()),
+            ..row(false)
+        }])
+        .unwrap();
+        assert_eq!(mapped[0].description.as_deref(), Some("CARD PAYMENT 3021"));
+        assert_eq!(mapped[0].payee.as_deref(), Some("Café Nero"));
+        assert!(mapped[0].comment.is_none());
+        assert!(activity_row_schema()["properties"]["payee"].is_object());
     }
 
     #[test]
