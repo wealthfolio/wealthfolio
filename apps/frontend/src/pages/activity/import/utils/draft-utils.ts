@@ -747,15 +747,17 @@ export function createDraftActivities(
   const getColumnValue = (row: string[], field: ImportFormat): string | undefined => {
     return getMappedColumnValue(row, headerIndex, fieldMappings[field]);
   };
-  // The statement's text as the file gives it: the first nonblank cell of its
-  // columns, untrimmed. A mapped column with a blank cell gives "", which the
-  // import tells apart from no column: its key once hashed no text.
-  const descriptionHeaders = [fieldMappings[ImportFormat.DESCRIPTION] ?? []].flat();
-  const getDescription = (row: string[]): string | undefined => {
-    if (descriptionHeaders.length === 0) return undefined;
-    const cell = descriptionHeaders
-      .map((header) => row[headerIndex[header]])
-      .find((v) => v?.trim());
+  // The statement's text and the payee's name as the file gives them: the
+  // first nonblank cell of their columns, untrimmed. A mapped column with a
+  // blank cell gives "", which the import tells apart from no column: its key
+  // once hashed no text.
+  const getSourceText = (
+    row: string[],
+    field: typeof ImportFormat.DESCRIPTION | typeof ImportFormat.PAYEE,
+  ): string | undefined => {
+    const textHeaders = [fieldMappings[field] ?? []].flat();
+    if (textHeaders.length === 0) return undefined;
+    const cell = textHeaders.map((header) => row[headerIndex[header]]).find((v) => v?.trim());
     // The parser ends records at "\n", so a CRLF file leaves its "\r" on the
     // last column: a line ending, not part of the text.
     return cell?.replace(/\r$/, "") ?? "";
@@ -807,7 +809,8 @@ export function createDraftActivities(
     const rawCurrency = getColumnValue(row, ImportFormat.CURRENCY);
     const rawFee = getColumnValue(row, ImportFormat.FEE);
     const rawTax = getColumnValue(row, ImportFormat.TAX);
-    const description = getDescription(row);
+    const description = getSourceText(row, ImportFormat.DESCRIPTION);
+    const payee = getSourceText(row, ImportFormat.PAYEE);
     const rawNotes = getColumnValue(row, ImportFormat.NOTES);
     const rawAccount = getColumnValue(row, ImportFormat.ACCOUNT);
     const rawFxRate = getColumnValue(row, ImportFormat.FX_RATE);
@@ -1023,6 +1026,7 @@ export function createDraftActivities(
       isExternal,
       boundaryInference,
       accountId,
+      payee,
       description,
       comment,
       isEdited: false,
@@ -1081,6 +1085,7 @@ export function draftToActivityImport(draft: DraftActivity): ActivityImport {
     isDraft: false,
     comment: draft.comment,
     description: draft.description,
+    payee: draft.payee,
     forceImport: draft.forceImport ?? false,
     isExternal: isTransfer || isCredit ? draft.isExternal : undefined,
   };

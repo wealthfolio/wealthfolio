@@ -1144,6 +1144,7 @@
       "fee": "Comisión",
       "tax": "Impuesto",
       "fxRate": "Tipo de cambio",
+      "payee": "Beneficiario",
       "description": "Descripción",
       "comment": "Comentario",
       "avgCost": "Coste medio",

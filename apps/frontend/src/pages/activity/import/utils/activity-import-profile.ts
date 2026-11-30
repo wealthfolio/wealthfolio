@@ -5,6 +5,7 @@ import {
   ActivityType,
   ActivityTypeNames,
   IMPORT_REQUIRED_FIELDS,
+  IMPORTED_PAYEE_HEADER,
   ImportFormat,
   LEGACY_COMMENT_IMPORT_FIELD,
 } from "@/lib/constants";
@@ -29,6 +30,7 @@ export type ImportReviewColumnId =
   | "fee"
   | "tax"
   | "fxRate"
+  | "payee"
   | "description"
   | "comment";
 
@@ -69,7 +71,9 @@ const CREDIT_CARD_ACTIVITY_TYPES = [
   ActivityType.INTEREST,
 ] as const;
 
-const ALL_MAPPING_FIELDS = Object.values(ImportFormat);
+const INVESTMENT_MAPPING_FIELDS = Object.values(ImportFormat).filter(
+  (field) => field !== ImportFormat.PAYEE,
+);
 
 const TRANSACTION_MAPPING_FIELDS = [
   ImportFormat.DATE,
@@ -80,6 +84,7 @@ const TRANSACTION_MAPPING_FIELDS = [
   ImportFormat.FEE,
   ImportFormat.TAX,
   ImportFormat.DESCRIPTION,
+  ImportFormat.PAYEE,
   ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,
@@ -115,6 +120,7 @@ const TRANSACTION_REVIEW_COLUMNS = [
   "fee",
   "tax",
   "fxRate",
+  "payee",
   "description",
   "comment",
 ] as const satisfies readonly ImportReviewColumnId[];
@@ -122,7 +128,7 @@ const TRANSACTION_REVIEW_COLUMNS = [
 export const DEFAULT_ACTIVITY_IMPORT_PROFILE: ActivityImportProfile = {
   kind: "investment",
   label: "Activity",
-  visibleMappingFields: ALL_MAPPING_FIELDS,
+  visibleMappingFields: INVESTMENT_MAPPING_FIELDS,
   requiredMappingFields: IMPORT_REQUIRED_FIELDS,
   assetResolutionEnabled: true,
   allowedActivityTypes: IMPORTABLE_ACTIVITY_TYPES,
@@ -382,10 +388,19 @@ export function getDefaultActivityMappingsForImportProfile(
   return mappings;
 }
 
+/** Whether the header is the source's payee name in Wealthfolio's own export. */
+export function isImportedPayeeHeader(header: string): boolean {
+  return header.trim().toLowerCase() === IMPORTED_PAYEE_HEADER.toLowerCase();
+}
+
 /**
  * Saved mappings limited to the profile's fields. A mapping saved for the
  * old comment field fills the description, as that column held the
  * statement's text before notes had a field of their own.
+ *
+ * Every profile keeps the source's payee name of Wealthfolio's own export,
+ * which can have cash rows among investments: the keys of those rows hash it,
+ * so without it they would import again.
  */
 export function sanitizeFieldMappingsForImportProfile(
   fieldMappings: Record<string, string | string[]> | undefined,
@@ -397,7 +412,11 @@ export function sanitizeFieldMappingsForImportProfile(
     mappings[ImportFormat.DESCRIPTION] = legacyComment;
   }
   return Object.fromEntries(
-    Object.entries(mappings).filter(([field]) => allowed.has(field as ImportFormat)),
+    Object.entries(mappings).filter(
+      ([field, header]) =>
+        allowed.has(field as ImportFormat) ||
+        (field === ImportFormat.PAYEE && [header].flat().every(isImportedPayeeHeader)),
+    ),
   );
 }
 

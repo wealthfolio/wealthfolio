@@ -308,6 +308,7 @@ const FIELD_FEE: &str = "fee";
 const FIELD_CURRENCY: &str = "currency";
 const FIELD_ACCOUNT: &str = "account";
 const FIELD_DESCRIPTION: &str = "description";
+const FIELD_PAYEE: &str = "payee";
 const FIELD_NOTES: &str = "notes";
 /// The field the statement's text was mapped to before it had its own; a
 /// mapping that names it fills the description.
@@ -442,7 +443,9 @@ const DESCRIPTION_PATTERNS: &[&str] = &[
 
 const NOTES_PATTERNS: &[&str] = &["comment", "comments", "note", "notes"];
 
-const TRANSACTION_DESCRIPTION_PATTERNS: &[&str] = &[
+const TRANSACTION_DESCRIPTION_PATTERNS: &[&str] = &["narrative"];
+
+const PAYEE_PATTERNS: &[&str] = &[
     "merchant",
     "merchant name",
     "payee",
@@ -450,8 +453,11 @@ const TRANSACTION_DESCRIPTION_PATTERNS: &[&str] = &[
     "vendor",
     "name",
     "transaction name",
-    "narrative",
 ];
+
+/// The column of Wealthfolio's own export that holds the name a source gave;
+/// its "payee" column is the payee shown, which the user may have renamed.
+const IMPORTED_PAYEE_HEADER: &str = "importedpayee";
 
 const FX_RATE_PATTERNS: &[&str] = &[
     "fx rate",
@@ -532,6 +538,7 @@ fn auto_detect_field_mapping_values(
         (FIELD_FEE, FEE_PATTERNS),
         (FIELD_ACCOUNT, ACCOUNT_PATTERNS),
         (FIELD_DESCRIPTION, DESCRIPTION_PATTERNS),
+        (FIELD_PAYEE, PAYEE_PATTERNS),
         (FIELD_NOTES, NOTES_PATTERNS),
         (FIELD_FX_RATE, FX_RATE_PATTERNS),
         (FIELD_SUBTYPE, SUBTYPE_PATTERNS),
@@ -544,6 +551,24 @@ fn auto_detect_field_mapping_values(
     };
 
     for (field, patterns) in field_patterns {
+        if *field == FIELD_PAYEE {
+            // A header that only contains a payee word ("Merchant Category")
+            // names the payee only in a file without a description.
+            let has_description = mappings.contains_key(FIELD_DESCRIPTION);
+            let unused = || headers.iter().filter(|h| !used_headers.contains(*h));
+            let found = unused()
+                .find(|h| h.trim().eq_ignore_ascii_case(IMPORTED_PAYEE_HEADER))
+                .or_else(|| unused().find(|h| patterns.contains(&h.trim().to_lowercase().as_str())))
+                .or_else(|| {
+                    unused().find(|h| !has_description && header_matches_patterns(h, patterns))
+                })
+                .cloned();
+            if let Some(header) = found {
+                mappings.insert(field.to_string(), FieldMappingValue::Single(header.clone()));
+                used_headers.insert(header);
+            }
+            continue;
+        }
         for header in headers {
             if used_headers.contains(header) {
                 continue;
@@ -888,6 +913,7 @@ fn sanitize_field_mappings_for_account(
         FIELD_FEE,
         FIELD_ACCOUNT,
         FIELD_DESCRIPTION,
+        FIELD_PAYEE,
         FIELD_NOTES,
         FIELD_FX_RATE,
         FIELD_SUBTYPE,
@@ -1133,7 +1159,8 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 \"Apple Inc\": \"AAPL\", \"Tesla Inc.\": \"TSLA\"}. For values you are unsure about, leave them \
                 out — the user will resolve them in the chat review step. \
                 For CASH and CREDIT_CARD account statement CSVs, do NOT map merchant/payee/description values to \
-                symbols or tickers. Map merchant/payee/description columns to `description`; the app treats those rows \
+                symbols or tickers. Map a column that only names the other party (merchant, payee, payer) to `payee` \
+                and the statement's text to `description`; the app treats those rows \
                 as cash/card transactions, not investment asset activity. Map a column of the user's own \
                 notes or comments to `notes`. \
                 \n\nFor `parseConfig` fields (delimiter, skipTopRows, skipBottomRows, dateFormat, decimalSeparator, \
@@ -1157,7 +1184,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "fieldMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, description, notes. description is the statement's text for the row; notes is a column of the user's own notes. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, description, notes. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
+                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, description, notes. description is the statement's text for the row; notes is a column of the user's own notes. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, payee, description, notes; payee is a column that only names the other party, such as a merchant or payer. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
                     "additionalProperties": { "type": ["string", "array"], "items": { "type": "string" } }
                 },
                 "activityMappings": {
@@ -1170,7 +1197,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "symbolMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to description instead.",
+                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to payee instead.",
                     "additionalProperties": { "type": "string" }
                 },
                 "accountMappings": {
@@ -1545,6 +1572,32 @@ mod tests {
     }
 
     #[test]
+    fn test_transaction_auto_detect_maps_payee_and_description_apart() {
+        for (headers, payee) in [
+            (vec!["Date", "Name", "Description"], Some("Name")),
+            (vec!["Date", "Narrative", "Merchant"], Some("Merchant")),
+            (vec!["Date", "Beneficiary Name"], Some("Beneficiary Name")),
+            (vec!["Date", "Description", "Merchant Category"], None),
+            // Wealthfolio's own export.
+            (
+                vec!["date", "comment", "description", "payee", "importedPayee"],
+                Some("importedPayee"),
+            ),
+        ] {
+            let headers: Vec<String> = headers.into_iter().map(str::to_string).collect();
+            let mappings = auto_detect_field_mapping_values(&headers, true);
+            assert_eq!(
+                mappings.get(FIELD_PAYEE),
+                payee
+                    .map(|header| FieldMappingValue::Single(header.to_string()))
+                    .as_ref(),
+                "{headers:?}"
+            );
+            assert!(!auto_detect_field_mapping_values(&headers, false).contains_key(FIELD_PAYEE));
+        }
+    }
+
+    #[test]
     fn test_transaction_auto_detect_hides_asset_fields() {
         let headers = vec![
             "Transaction Date".to_string(),
@@ -1561,9 +1614,10 @@ mod tests {
             Some(&FieldMappingValue::Single("Transaction Date".to_string()))
         );
         assert_eq!(
-            mappings.get(FIELD_DESCRIPTION),
+            mappings.get(FIELD_PAYEE),
             Some(&FieldMappingValue::Single("Merchant".to_string()))
         );
+        assert!(!mappings.contains_key(FIELD_DESCRIPTION));
         assert_eq!(
             mappings.get(FIELD_AMOUNT),
             Some(&FieldMappingValue::Fallback(vec![
@@ -1753,7 +1807,7 @@ mod tests {
         let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
         let fields = &result.applied_mapping.field_mappings;
         assert!(fields.contains_key(FIELD_DATE));
-        assert!(fields.contains_key(FIELD_DESCRIPTION));
+        assert!(fields.contains_key(FIELD_PAYEE));
         assert!(fields.contains_key(FIELD_AMOUNT));
         assert!(!fields.contains_key(FIELD_SYMBOL));
         assert!(result.applied_mapping.symbol_mappings.is_empty());

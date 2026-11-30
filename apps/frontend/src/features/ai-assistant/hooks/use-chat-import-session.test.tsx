@@ -426,14 +426,15 @@ describe("useChatImportSession", () => {
       result.current.setAccountId("card-1");
     });
 
-    await waitFor(() => expect(result.current.drafts[0]?.description).toBe("Starbucks"));
+    await waitFor(() => expect(result.current.drafts[0]?.payee).toBe("Starbucks"));
 
     expect(result.current.importProfile.kind).toBe("transaction");
     expect(result.current.drafts[0]).toMatchObject({
       accountId: "card-1",
       activityType: ActivityType.WITHDRAWAL,
       symbol: undefined,
-      description: "Starbucks",
+      payee: "Starbucks",
+      description: undefined,
       amount: "12.50",
     });
   });
