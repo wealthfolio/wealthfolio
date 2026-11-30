@@ -5170,6 +5170,85 @@ mod tests {
         assert_eq!(row.9, "2026-02-01T00:00:00Z");
     }
 
+    /// Patches that wait for their broker row end as they would with the row
+    /// present: a newer one without a description keeps the edit or clear
+    /// before it.
+    #[tokio::test]
+    async fn deferred_broker_patches_keep_a_description_a_newer_one_omits() {
+        for description in ["Edited", ""] {
+            let (pool, writer, _dir) = setup_db();
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account_for_test(&mut conn, "acc-deferred").expect("insert account");
+            diesel::sql_query(
+                "UPDATE accounts SET provider = 'SNAPTRADE', \
+                 provider_account_id = 'provider-account-1' WHERE id = 'acc-deferred'",
+            )
+            .execute(&mut conn)
+            .expect("set provider account");
+            let identity = broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("deferred-record"),
+            )
+            .expect("broker identity");
+            let patches = &writer.sync_state().broker_activity_patches;
+            for (seq, notes, description) in [(1, "First", Some(description)), (2, "Second", None)]
+            {
+                let mut payload = serde_json::json!({
+                    "sourceSystem": "SNAPTRADE",
+                    "providerAccountId": "provider-account-1",
+                    "sourceRecordId": "deferred-record",
+                    "overlay": { "notes": notes }
+                });
+                if let Some(description) = description {
+                    payload["overlay"]["description"] = serde_json::json!(description);
+                }
+                let applied = apply_remote_event_lww_tx(
+                    &mut conn,
+                    patches,
+                    SyncEntity::BrokerActivityUserPatch,
+                    broker_activity_user_patch_entity_id(&identity),
+                    SyncOperation::Update,
+                    format!("deferred-{seq}"),
+                    format!("2026-02-0{seq}T00:00:00Z"),
+                    seq,
+                    payload,
+                )
+                .expect("defer patch");
+                assert!(!applied);
+            }
+
+            insert_activity_for_snapshot_filter_test(
+                &mut conn,
+                "deferred-row",
+                "acc-deferred",
+                "SNAPTRADE",
+                None,
+                Some("deferred-record"),
+                0,
+            )
+            .expect("insert broker row");
+            diesel::update(activities::table.find("deferred-row"))
+                .set(activities::description.eq("Broker text"))
+                .execute(&mut conn)
+                .expect("describe broker row");
+            crate::sync::broker_activity_patch::apply_pending_broker_activity_user_patches_tx(
+                &mut conn, patches,
+            )
+            .expect("apply deferred patches");
+
+            let stored = activities::table
+                .find("deferred-row")
+                .select((activities::notes, activities::description))
+                .first::<(Option<String>, Option<String>)>(&mut conn)
+                .expect("broker row");
+            assert_eq!(
+                stored,
+                (Some("Second".to_string()), Some(description.to_string()))
+            );
+        }
+    }
+
     #[tokio::test]
     async fn broker_activity_user_patch_missing_target_defers_until_broker_import() {
         let (pool, writer, _dir) = setup_db();

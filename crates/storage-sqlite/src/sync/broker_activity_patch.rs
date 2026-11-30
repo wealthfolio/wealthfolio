@@ -534,6 +534,13 @@ fn defer_broker_activity_user_patch(
             .get(entity_id)
             .and_then(|existing| existing.payload.overlay.economics.clone());
     }
+    // A patch without a description keeps the one before it, as it would on
+    // the row.
+    if payload.overlay.description.is_none() {
+        payload.overlay.description = guard
+            .get(entity_id)
+            .and_then(|existing| existing.payload.overlay.description.clone());
+    }
 
     guard.insert(
         entity_id.to_string(),
