@@ -2842,15 +2842,7 @@ fn apply_remote_event_lww_tx(
                         .iter()
                         .map(|(k, _)| {
                             let quoted = quote_identifier(k);
-                            // An activity's description is written once: a
-                            // stored one is kept, whatever a replayed event
-                            // carries (two devices may each have copied it
-                            // from a note one of them had edited).
-                            if table_name == "activities" && k == "description" {
-                                format!("{quoted}=COALESCE({quoted}, excluded.{quoted})")
-                            } else {
-                                format!("{quoted}=excluded.{quoted}")
-                            }
+                            format!("{quoted}=excluded.{quoted}")
                         })
                         .collect::<Vec<_>>()
                         .join(", ");
@@ -5095,6 +5087,48 @@ mod tests {
         .expect("apply broker activity user patch");
 
         assert!(applied);
+
+        // A patch from an app older than the field keeps the description, a
+        // newer one replaces it, and "" clears it.
+        let description = |conn: &mut SqliteConnection| {
+            activities::table
+                .find("broker-local-activity")
+                .select(activities::description)
+                .first::<Option<String>>(conn)
+                .expect("description")
+        };
+        for (patch, expected) in [
+            (Some("CARD TESCO 3021"), "CARD TESCO 3021"),
+            (None, "CARD TESCO 3021"),
+            (Some(""), ""),
+        ] {
+            let mut payload = serde_json::json!({
+                "sourceSystem": "SNAPTRADE",
+                "providerAccountId": "provider-account-1",
+                "sourceRecordId": "broker-record-1",
+                "overlay": {
+                    "notes": "Synced user note",
+                    "activityTypeOverride": "SELL",
+                    "subtype": "DRIP",
+                    "needsReview": false
+                }
+            });
+            if let Some(patch) = patch {
+                payload["overlay"]["description"] = serde_json::json!(patch);
+            }
+            apply_broker_activity_user_patch_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                &broker_activity_user_patch_entity_id(&identity),
+                "broker-patch-description",
+                &payload,
+                "2026-02-01T00:00:00Z",
+                1,
+                SyncOperation::Update,
+            )
+            .expect("apply description patch");
+            assert_eq!(description(&mut conn).as_deref(), Some(expected));
+        }
 
         let row = activities::table
             .find("broker-local-activity")
@@ -8278,10 +8312,10 @@ mod tests {
             .expect("load overrides")
     }
 
-    /// Replay never replaces a stored description, and fills one only where
-    /// the row has none.
+    /// The description follows its row's last writer. An event without one,
+    /// from an app older than the field, keeps it; a cleared one clears it.
     #[tokio::test]
-    async fn replay_keeps_a_stored_activity_description() {
+    async fn replay_applies_the_last_written_activity_description() {
         let (pool, writer, _dir) = setup_db();
         let mut conn = get_connection(&pool).expect("conn");
         insert_account_for_test(&mut conn, "acc-replay-description").expect("insert account");
@@ -8322,7 +8356,7 @@ mod tests {
                     SyncEntity::Activity,
                     id.clone(),
                     op,
-                    format!("evt-{id}-{seq}"),
+                    format!("evt-{id}-{seq}-{}", uuid::Uuid::new_v4()),
                     format!("2026-02-0{seq}T00:00:00Z"),
                     seq,
                     body,
@@ -8339,7 +8373,7 @@ mod tests {
             payload("kept", "CARD TESCO 3021", Some("CARD TESCO 3021")),
         )
         .await;
-        // Another device copied a note it had edited before upgrading.
+        // Also when two devices copied different notes while upgrading.
         apply(
             "kept",
             SyncOperation::Update,
@@ -8347,12 +8381,37 @@ mod tests {
             payload("kept", "Weekly shop", Some("Weekly shop")),
         )
         .await;
+        assert_eq!(stored(&mut conn, "kept").1.as_deref(), Some("Weekly shop"));
+        apply(
+            "kept",
+            SyncOperation::Update,
+            3,
+            payload("kept", "Edited", None),
+        )
+        .await;
         assert_eq!(
             stored(&mut conn, "kept"),
-            (
-                Some("Weekly shop".to_string()),
-                Some("CARD TESCO 3021".to_string())
-            )
+            (Some("Edited".to_string()), Some("Weekly shop".to_string()))
+        );
+        apply(
+            "kept",
+            SyncOperation::Update,
+            4,
+            payload("kept", "Edited", Some("")),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "kept").1.as_deref(), Some(""));
+        apply(
+            "kept",
+            SyncOperation::Update,
+            1,
+            payload("kept", "Late", Some("Late")),
+        )
+        .await;
+        assert_eq!(
+            stored(&mut conn, "kept").1.as_deref(),
+            Some(""),
+            "an older event does not win"
         );
 
         // A row that arrived without one takes the first it is given.
