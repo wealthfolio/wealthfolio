@@ -96,6 +96,7 @@ pub struct ServiceContext {
     pub cash_activity_service: Arc<CashActivityService>,
     pub categorization_rules_service: Arc<CategorizationRulesService>,
     pub payee_service: Arc<wealthfolio_spending::payees::PayeeService>,
+    pub subscription_service: Arc<wealthfolio_spending::recurring::SubscriptionService>,
     pub events_service: Arc<EventsService>,
     pub budget_service: Arc<BudgetService>,
     pub category_merge_service: Arc<wealthfolio_spending::category_merge::CategoryMergeService>,
@@ -143,6 +144,12 @@ impl ServiceContext {
 
     pub fn cash_activity_service(&self) -> Arc<CashActivityService> {
         Arc::clone(&self.cash_activity_service)
+    }
+
+    pub fn subscription_service(
+        &self,
+    ) -> Arc<wealthfolio_spending::recurring::SubscriptionService> {
+        Arc::clone(&self.subscription_service)
     }
 
     pub fn payee_service(&self) -> Arc<wealthfolio_spending::payees::PayeeService> {

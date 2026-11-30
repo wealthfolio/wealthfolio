@@ -29,6 +29,9 @@ use wealthfolio_spending::payees::{
     brands::{self, Brand},
     NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
 };
+use wealthfolio_spending::recurring::{
+    NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
+};
 use wealthfolio_spending::settings::{SpendingSettings, SpendingSettingsUpdate};
 
 const MAX_BULK_CATEGORY_ASSIGNMENTS: usize = 1_000;
@@ -642,6 +645,59 @@ pub async fn resume_activity_payees(
         .resume_payees(&activity_ids)
         .await
         .map_err(|e| format!("Failed to resume automatic payees: {}", e))
+}
+
+/// The saved subscriptions, the recurring payments found now, and totals.
+#[tauri::command]
+pub async fn get_subscriptions(state: ProfileAccess) -> Result<SubscriptionsOverview, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .overview(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to load subscriptions: {}", e))
+}
+
+/// Confirms or dismisses a recurring payment that was found.
+#[tauri::command]
+pub async fn decide_subscription(
+    decision: NewSubscription,
+    state: ProfileAccess,
+) -> Result<Subscription, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .decide(decision)
+        .await
+        .map_err(|e| format!("Failed to save subscription: {}", e))
+}
+
+#[tauri::command]
+pub async fn update_subscription(
+    id: String,
+    patch: UpdateSubscription,
+    state: ProfileAccess,
+) -> Result<Subscription, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .update(&id, patch)
+        .await
+        .map_err(|e| format!("Failed to update subscription: {}", e))
+}
+
+/// Deletes the duplicates of a subscription. Returns the ID of the one kept.
+#[tauri::command]
+pub async fn merge_subscription_duplicates(
+    id: String,
+    state: ProfileAccess,
+) -> Result<String, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .merge_duplicates(&id)
+        .await
+        .map_err(|e| format!("Failed to merge subscriptions: {}", e))
 }
 
 #[tauri::command]
