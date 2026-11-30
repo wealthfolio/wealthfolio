@@ -349,6 +349,25 @@ describe("AccountForm institution", () => {
     expect(institutionSelect()).toHaveValue("bank-new");
   });
 
+  it.each([
+    ["composing", { isComposing: true }],
+    ["WebKit key code 229", { keyCode: 229 }],
+  ])("does not add an institution while its name is being composed (%s)", async (_, composing) => {
+    platformAdapters.createPlatform.mockResolvedValue({ id: "new", name: "日本", url: "" });
+    renderForm();
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    const name = screen.getByTestId("institution-new-name");
+    fireEvent.change(name, { target: { value: "日本" } });
+
+    fireEvent.keyDown(name, { key: "Enter", ...composing });
+    // The mutation would start after this tick.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(platformAdapters.createPlatform).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(platformAdapters.createPlatform).toHaveBeenCalledWith("日本"));
+  });
+
   it("shows a synced account's institution read-only and never sends it", async () => {
     renderForm({ platformId: "QUESTRADE" }, { isSynced: true });
     await waitFor(() => expect(screen.getByDisplayValue("Questrade")).toHaveAttribute("readonly"));

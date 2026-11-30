@@ -1,5 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ResponsiveSelect, type ResponsiveSelectOption } from "@wealthfolio/ui";
+import {
+  isKeyboardEventComposing,
+  ResponsiveSelect,
+  type ResponsiveSelectOption,
+} from "@wealthfolio/ui";
 import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -161,6 +165,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
             maxLength={100}
             onChange={(event) => setNewName(event.target.value)}
             onKeyDown={(event) => {
+              if (isKeyboardEventComposing(event.nativeEvent)) return;
               // Enter adds the institution instead of submitting the account form.
               if (event.key === "Enter") {
                 event.preventDefault();
