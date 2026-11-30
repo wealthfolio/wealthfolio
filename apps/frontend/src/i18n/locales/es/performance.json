@@ -127,6 +127,8 @@
     "price_return_short": "Rent. por precio",
     "benchmark_money_weighted": "Ponderada por dinero (tus depósitos)",
     "benchmark_money_weighted_short": "Con tus depósitos",
+    "benchmark_money_weighted_for": "Ponderada por dinero (depósitos de {{name}})",
+    "benchmark_money_weighted_short_for": "Con depósitos de {{name}}",
     "volatility": "Volatilidad",
     "max_drawdown": "Caída máxima",
     "max_drawdown_short": "Caída máx.",

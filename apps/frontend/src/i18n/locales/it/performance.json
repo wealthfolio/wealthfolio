@@ -127,6 +127,8 @@
     "price_return_short": "Rend. da prezzo",
     "benchmark_money_weighted": "Ponderato per il capitale (i tuoi versamenti)",
     "benchmark_money_weighted_short": "Con i tuoi versamenti",
+    "benchmark_money_weighted_for": "Ponderato per il capitale (versamenti di {{name}})",
+    "benchmark_money_weighted_short_for": "Con i versamenti di {{name}}",
     "volatility": "Volatilità",
     "max_drawdown": "Drawdown massimo",
     "max_drawdown_short": "Drawdown max.",

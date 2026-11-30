@@ -126,6 +126,8 @@
     "price_return_short": "가격 수익률",
     "benchmark_money_weighted": "금액가중 (내 입금)",
     "benchmark_money_weighted_short": "내 입금 기준",
+    "benchmark_money_weighted_for": "금액가중 ({{name}} 입금)",
+    "benchmark_money_weighted_short_for": "{{name}} 입금 기준",
     "volatility": "변동성",
     "max_drawdown": "최대 낙폭",
     "max_drawdown_short": "최대 낙폭",

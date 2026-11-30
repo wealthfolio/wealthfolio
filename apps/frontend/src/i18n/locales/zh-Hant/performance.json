@@ -126,6 +126,8 @@
     "price_return_short": "價格報酬率",
     "benchmark_money_weighted": "金額加權（你的存入）",
     "benchmark_money_weighted_short": "按你的存入",
+    "benchmark_money_weighted_for": "金額加權（{{name}}的存入）",
+    "benchmark_money_weighted_short_for": "按{{name}}的存入",
     "volatility": "波動率",
     "max_drawdown": "最大跌幅",
     "max_drawdown_short": "最大跌幅",
