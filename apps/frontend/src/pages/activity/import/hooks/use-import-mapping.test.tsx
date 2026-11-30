@@ -320,20 +320,48 @@ describe("CSV statement text and notes mapping", () => {
     });
   });
 
-  it("takes the first text header for the description, as the comment field did", () => {
-    // A Monzo-style export: "Name" comes before "Description".
+  it("maps payee and description headers apart, in either order", () => {
+    // A Monzo-style export.
     expect(
       initializeColumnMapping(
         ["Date", "Type", "Name", "Category", "Amount", "Notes and #tags", "Description"],
         CASH_TRANSACTION_IMPORT_PROFILE,
       ),
-    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Name" });
+    ).toMatchObject({
+      [ImportFormat.PAYEE]: "Name",
+      [ImportFormat.DESCRIPTION]: "Description",
+      [ImportFormat.NOTES]: "Notes and #tags",
+    });
+    for (const headers of [
+      ["Date", "Merchant", "Narrative", "Amount"],
+      ["Date", "Narrative", "Merchant", "Amount"],
+    ]) {
+      expect(
+        initializeColumnMapping(headers, CREDIT_CARD_TRANSACTION_IMPORT_PROFILE),
+      ).toMatchObject({
+        [ImportFormat.PAYEE]: "Merchant",
+        [ImportFormat.DESCRIPTION]: "Narrative",
+      });
+    }
+  });
+
+  it("has no payee in investment imports", () => {
+    expect(
+      computeFieldMappings(
+        ["Date", "Payee", "Description", "Amount"],
+        { payee: "Payee" },
+        DEFAULT_ACTIVITY_IMPORT_PROFILE,
+      ),
+    ).not.toHaveProperty(ImportFormat.PAYEE);
+  });
+
+  it("takes the first of several payee or description headers, as the comment field did", () => {
     expect(
       initializeColumnMapping(
-        ["Date", "Merchant", "Description", "Amount"],
-        CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+        ["Date", "Name", "Payee", "Memo", "Description", "Amount"],
+        CASH_TRANSACTION_IMPORT_PROFILE,
       ),
-    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+    ).toMatchObject({ [ImportFormat.PAYEE]: "Name", [ImportFormat.DESCRIPTION]: "Memo" });
     expect(
       initializeColumnMapping(
         ["Date", "Details", "Description", "Amount"],
@@ -397,19 +425,97 @@ describe("CSV statement text and notes mapping", () => {
       }
     });
 
+    it("also maps the payee name a source gave", () => {
+      const mappings = computeFieldMappings(
+        [...exported, "payee", "importedPayee"],
+        { comment: "comment" },
+        CASH_TRANSACTION_IMPORT_PROFILE,
+      );
+      expect(mappings).toMatchObject({
+        [ImportFormat.PAYEE]: "importedPayee",
+        [ImportFormat.DESCRIPTION]: "description",
+        [ImportFormat.NOTES]: "comment",
+      });
+    });
+
     it("keeps a description the user mapped to comment", () => {
       const mappings = computeFieldMappings(exported, { description: "comment" });
       expect(mappings[ImportFormat.DESCRIPTION]).toBe("comment");
     });
   });
 
-  it("keeps mapping merchant headers to the description for card statements", () => {
-    expect(
-      initializeColumnMapping(
-        ["Transaction Date", "Merchant", "Amount"],
-        CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
-      ),
-    ).toMatchObject({ [ImportFormat.DESCRIPTION]: "Merchant" });
+  it("maps the name a source gave, not the payee shown, from Wealthfolio's own export", () => {
+    for (const headers of [
+      ["date", "amount", "comment", "description", "payee", "importedPayee"],
+      ["date", "amount", "importedPayee", "payee", "description", "comment"],
+    ]) {
+      const mappings = computeFieldMappings(headers, undefined, CASH_TRANSACTION_IMPORT_PROFILE);
+      expect(mappings).toMatchObject({
+        [ImportFormat.PAYEE]: "importedPayee",
+        [ImportFormat.DESCRIPTION]: "description",
+        [ImportFormat.NOTES]: "comment",
+      });
+      expect(Object.values(mappings)).not.toContain("payee");
+    }
+  });
+
+  // An export of cash and investment accounts is read with the investment
+  // profile, and the key of each cash row hashes its imported name.
+  it("keeps the imported name of Wealthfolio's own export in every profile", () => {
+    const headers = ["date", "amount", "comment", "description", "payee", "importedPayee"];
+    for (const profile of [
+      DEFAULT_ACTIVITY_IMPORT_PROFILE,
+      CASH_TRANSACTION_IMPORT_PROFILE,
+      CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+    ]) {
+      const detected = computeFieldMappings(headers, undefined, profile);
+      expect(detected[ImportFormat.PAYEE]).toBe("importedPayee");
+      // Each later step computes the mappings again from the last ones.
+      const saved = computeFieldMappings(headers, detected, profile);
+      expect(saved[ImportFormat.PAYEE]).toBe("importedPayee");
+    }
+  });
+
+  it("maps no other payee column in an investment file", () => {
+    const headers = ["date", "amount", "Merchant", "payee"];
+    for (const saved of [undefined, { payee: "payee" }]) {
+      expect(computeFieldMappings(headers, saved)).not.toHaveProperty(ImportFormat.PAYEE);
+    }
+  });
+
+  it("maps a lone merchant column to the payee", () => {
+    const mappings = initializeColumnMapping(
+      ["Transaction Date", "Merchant", "Amount"],
+      CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+    );
+    expect(mappings).toMatchObject({ [ImportFormat.PAYEE]: "Merchant" });
+    expect(mappings).not.toHaveProperty(ImportFormat.DESCRIPTION);
+  });
+
+  it("takes a header that only contains a payee word in a file without a description", () => {
+    const loose = ["Date", "Beneficiary Name", "Amount"];
+    expect(computeFieldMappings(loose, undefined, CASH_TRANSACTION_IMPORT_PROFILE)).toMatchObject({
+      [ImportFormat.PAYEE]: "Beneficiary Name",
+    });
+
+    for (const [headers, saved] of [
+      [["Date", "Description", "Merchant Category", "Amount"], undefined],
+      [["Date", "Text", "Merchant Category", "Amount"], { description: "Text" }],
+    ] as const) {
+      expect(
+        computeFieldMappings([...headers], saved, CASH_TRANSACTION_IMPORT_PROFILE),
+      ).not.toHaveProperty(ImportFormat.PAYEE);
+    }
+  });
+
+  it("keeps a saved mapping of a payee header to the old comment field", () => {
+    const mappings = computeFieldMappings(
+      ["Date", "Payee", "Amount"],
+      { comment: "Payee" },
+      CASH_TRANSACTION_IMPORT_PROFILE,
+    );
+    expect(mappings[ImportFormat.DESCRIPTION]).toBe("Payee");
+    expect(mappings).not.toHaveProperty(ImportFormat.PAYEE);
   });
 
   it("keeps unclaimed amount columns when a saved mapping claims one", () => {

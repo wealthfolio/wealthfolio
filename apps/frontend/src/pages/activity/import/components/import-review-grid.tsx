@@ -457,6 +457,14 @@ function useImportReviewColumns({
       },
 
       // === Text ===
+      {
+        id: "payee",
+        accessorKey: "payee",
+        header: t("activity:import.columns.payee"),
+        size: 200,
+        enableSorting: false,
+        meta: { cell: { variant: "short-text" } },
+      },
       // 14. The statement's text
       {
         id: "description",
@@ -733,6 +741,7 @@ export function ImportReviewGrid({
             "subtype",
             "isExternal",
             "accountId",
+            "payee",
             "description",
             "comment",
           ];

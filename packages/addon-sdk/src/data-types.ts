@@ -509,7 +509,8 @@ export interface ActivityImport {
   /**
    * The other party's name as the source gives it, such as a bank's payee or
    * merchant column, up to 200 characters. Set it only when the source has it
-   * on its own, apart from the description.
+   * on its own, apart from the description. Duplicate detection keys on it
+   * together with `description`, so send it in every import or in none.
    */
   payee?: string;
   /**

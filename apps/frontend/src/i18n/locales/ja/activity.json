@@ -1099,6 +1099,7 @@
       "fee": "手数料",
       "tax": "税金",
       "fxRate": "為替レート",
+      "payee": "支払先",
       "description": "説明",
       "comment": "コメント",
       "avgCost": "平均取得単価",

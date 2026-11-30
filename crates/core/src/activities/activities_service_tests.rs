@@ -1423,6 +1423,8 @@ pub(crate) mod tests {
         /// When this "device" applied the description migration, as storage
         /// reads it from Diesel's migration table.
         description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
+        /// The payee names the stored rows' sources gave, by activity.
+        imported_payees: Arc<Mutex<HashMap<String, String>>>,
     }
 
     impl MockActivityRepository {
@@ -1529,6 +1531,14 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepository {
+        fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+            let names = self.imported_payees.lock().unwrap();
+            Ok(activity_ids
+                .iter()
+                .filter_map(|id| Some((id.clone(), names.get(id)?.clone())))
+                .collect())
+        }
+
         fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
             let Some(migrated_at) = *self.description_migrated_at.lock().unwrap() else {
                 return Ok(HashSet::new());
@@ -18029,7 +18039,9 @@ pub(crate) mod tests {
         stored.currency = "EUR".to_string();
         stored.source_system = Some("MANUAL".to_string());
         stored.amount = None;
-        stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(&stored));
+        stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(
+            &stored, None,
+        ));
         // The final-cash migration fills a legacy NULL amount without rewriting its key.
         stored.amount = Some(dec!(105));
         let activity_repository = Arc::new(MockActivityRepository::new());
@@ -18202,7 +18214,7 @@ pub(crate) mod tests {
                 stored[0].tax = import.tax;
                 stored[0].amount = None;
                 stored[0].idempotency_key = Some(
-                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
                 );
                 stored[0].amount = Some(final_cash);
             }
@@ -23435,8 +23447,9 @@ pub(crate) mod tests {
             stored.quantity = Some(dec!(5));
             stored.unit_price = None;
             stored.amount = None;
-            stored.idempotency_key =
-                Some(crate::activities::compute_activity_idempotency_key(&stored));
+            stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(
+                &stored, None,
+            ));
             repository.add_activity(stored);
 
             let mut rows = vec![conversion_import(
@@ -24930,7 +24943,9 @@ pub(crate) mod tests {
             let key = row.idempotency_key.clone();
             row.description = row.notes.clone();
             assert_eq!(
-                Some(crate::activities::compute_activity_idempotency_key(&row)),
+                Some(crate::activities::compute_activity_idempotency_key(
+                    &row, None
+                )),
                 key
             );
         }
@@ -24948,7 +24963,9 @@ pub(crate) mod tests {
         stored.notes = Some("Weekly shop".to_string());
 
         assert_eq!(
-            Some(crate::activities::compute_activity_idempotency_key(&stored)),
+            Some(crate::activities::compute_activity_idempotency_key(
+                &stored, None
+            )),
             key
         );
     }
@@ -25347,7 +25364,7 @@ pub(crate) mod tests {
                 stored[0].notes = Some("Old note".to_string());
                 stored[0].amount = None;
                 stored[0].idempotency_key = Some(
-                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
                 );
                 stored[0].amount = Some(dec!(105));
                 if edited {
@@ -25408,7 +25425,7 @@ pub(crate) mod tests {
                 stored[0].notes = Some("Old note".to_string());
                 stored[0].amount = None;
                 stored[0].idempotency_key = Some(
-                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
                 );
                 stored[0].amount = Some(dec!(105));
                 if edited {
@@ -25536,5 +25553,266 @@ pub(crate) mod tests {
             let result = service.import_activities(vec![import]).await.unwrap();
             assert_eq!(result.summary.imported, u32::from(!same_asset));
         }
+    }
+
+    // ── The source's payee name in duplicate keys ─────────────────────────
+
+    fn payee_row(
+        line: i32,
+        payee: Option<&str>,
+        description: Option<&str>,
+        comment: Option<&str>,
+    ) -> ActivityImport {
+        ActivityImport {
+            payee: payee.map(str::to_string),
+            ..statement_row(line, description, comment)
+        }
+    }
+
+    /// Two rows of one day, amount and description with different payees are
+    /// two transactions, in the check as in the import, and a later import
+    /// finds both, also after the user edits a note or a description.
+    #[tokio::test]
+    async fn rows_that_differ_only_by_payee_import_once_each() {
+        let (service, repository) = statement_service();
+        let rows = || {
+            vec![
+                payee_row(1, Some("Cafe Nero"), Some("CARD PAYMENT"), None),
+                payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+                payee_row(3, None, Some("CARD PAYMENT"), None),
+                payee_row(4, Some("Tesco"), None, None),
+            ]
+        };
+        let checked = service.check_activities_import(rows()).await.unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none()));
+        let result = service.import_activities(rows()).await.unwrap();
+        assert_eq!(result.summary.imported, 4);
+
+        for row in repository.activities.lock().unwrap().iter_mut() {
+            row.notes = Some("A note".to_string());
+            row.description = Some("Edited".to_string());
+        }
+        reimport_finds_no_new_rows(&service, rows()).await;
+        assert_eq!(stored_rows(&repository).len(), 4);
+    }
+
+    /// Importing Wealthfolio's own export after a note edit finds the row:
+    /// with a payee name, the note is not part of the key. After a description
+    /// edit the export carries text the stored key does not hash, so the row
+    /// imports again.
+    #[tokio::test]
+    async fn an_export_of_a_payee_row_is_found_after_a_note_edit_only() {
+        for (payee, description) in [
+            (Some("Cafe Nero"), None),
+            (Some("Cafe Nero"), Some("CARD 3021")),
+        ] {
+            let (service, _repository) = statement_service();
+            let import = |description, comment| vec![payee_row(1, payee, description, comment)];
+            service
+                .import_activities(import(description, None))
+                .await
+                .unwrap();
+            reimport_finds_no_new_rows(&service, import(description, Some("Lunch"))).await;
+
+            let edited = import(Some("My own text"), Some("Lunch"));
+            let checked = service
+                .check_activities_import(edited.clone())
+                .await
+                .unwrap();
+            assert_eq!(checked[0].duplicate_of_id, None);
+            let result = service.import_activities(edited).await.unwrap();
+            assert_eq!(result.summary.imported, 1);
+        }
+    }
+
+    /// An import before descriptions hashed one column of the file: its payee
+    /// column, its description column, its notes column, or a blank cell of
+    /// one of them. The same file with all its columns finds each of them.
+    #[tokio::test]
+    async fn a_file_with_a_payee_column_is_not_imported_twice() {
+        let (payee, description, note) = ("Cafe Nero", "CARD 3021", "Lunch");
+        for (hashed, row) in [
+            (payee, (Some(payee), Some(description), Some(note))),
+            (payee, (Some(payee), None, None)),
+            (description, (Some(payee), Some(description), Some(note))),
+            (note, (Some(payee), Some(description), Some(note))),
+            // A blank cell of the column it hashed.
+            ("", (Some(""), Some(description), None)),
+            ("", (Some(payee), Some(""), None)),
+            ("", (Some(payee), Some(description), Some(""))),
+            ("", (Some(""), Some(""), Some(note))),
+        ] {
+            let (service, repository) = statement_service();
+            import_before_description(
+                &service,
+                &repository,
+                vec![statement_row(1, None, Some(hashed))],
+            )
+            .await;
+            // Edits since do not hide it.
+            repository.activities.lock().unwrap()[0].description = Some("Edited".to_string());
+            let (payee, description, comment) = row;
+            reimport_finds_no_new_rows(&service, vec![payee_row(1, payee, description, comment)])
+                .await;
+            assert_eq!(stored_rows(&repository).len(), 1, "{hashed:?} {row:?}");
+        }
+    }
+
+    /// An old import kept one of two rows that shared a day, an amount and a
+    /// description. The first takes it; the one with the other payee imports.
+    #[tokio::test]
+    async fn a_legacy_row_absorbs_one_of_two_rows_that_differ_by_payee() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("CARD PAYMENT"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let rows = vec![
+            payee_row(1, Some("Cafe Nero"), Some("CARD PAYMENT"), None),
+            payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+        ];
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id));
+        assert_eq!(checked[1].duplicate_of_id, None);
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A row imported since descriptions exist, without a payee name, is not
+    /// taken for the old import of a row that has one.
+    #[tokio::test]
+    async fn a_payee_row_does_not_match_a_row_imported_after_the_change() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let result = service
+            .import_activities(vec![payee_row(
+                1,
+                Some("Tesco"),
+                Some("CARD PAYMENT"),
+                None,
+            )])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// The payee hint composes with the symbol key, missing final cash and
+    /// source ID variants, and still requires the stored values.
+    #[tokio::test]
+    async fn the_payee_hint_composes_with_the_other_variants() {
+        for (by_symbol, with_source_id, edited) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                let row = &mut stored[0];
+                row.source_system = Some("CSV".to_string());
+                row.notes = Some("Broker Ltd".to_string());
+                row.idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    "BUY",
+                    &row.activity_date,
+                    Some(if by_symbol { "CUSTOM" } else { "asset-custom" }),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    None,
+                    None,
+                    "EUR",
+                    None,
+                    Some("Broker Ltd"),
+                ));
+                if edited {
+                    row.amount = Some(dec!(106));
+                }
+            }
+            repository.apply_description_migration();
+            import.payee = Some("Broker Ltd".to_string());
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            if with_source_id {
+                import.source_record_id = Some("statement-ref-1".to_string());
+            }
+
+            let case = format!("symbol {by_symbol}, source id {with_source_id}, edited {edited}");
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                (!edited).then_some("legacy-trade"),
+                "{case}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(edited), "{case}");
+        }
+    }
+
+    /// A trade keyed with a payee name before its cash was derived is compared
+    /// with the name its source gave, which the activity does not hold.
+    #[tokio::test]
+    async fn a_trade_keyed_without_cash_matches_on_its_stored_payee_name() {
+        for (payee, duplicate) in [("Broker Ltd", true), ("Another Ltd", false)] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0], Some(payee)),
+                );
+                stored[0].amount = Some(dec!(105));
+            }
+            repository
+                .imported_payees
+                .lock()
+                .unwrap()
+                .insert("legacy-trade".to_string(), payee.to_string());
+            import.payee = Some("Broker Ltd".to_string());
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(checked[0].duplicate_of_id.is_some(), duplicate, "{payee}");
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!duplicate), "{payee}");
+        }
+    }
+
+    /// A conversion whose label is in the payee column, which used to be the
+    /// comment, still links its two rows.
+    #[tokio::test]
+    async fn an_fx_label_in_the_payee_column_links_the_two_rows() {
+        let (service, repository) = statement_service();
+        let leg = |line, activity_type: &str, currency: &str, amount| ActivityImport {
+            activity_type: activity_type.to_string(),
+            currency: currency.to_string(),
+            amount: Some(amount),
+            is_external: Some(false),
+            ..payee_row(line, Some("Currency Exchange"), None, None)
+        };
+        let result = service
+            .import_activities(vec![
+                leg(1, "TRANSFER_IN", "EUR", dec!(11.60)),
+                leg(2, "TRANSFER_OUT", "GBP", dec!(10)),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 2);
+        let stored = stored_rows(&repository);
+        assert!(stored[0].source_group_id.is_some());
+        assert_eq!(stored[0].source_group_id, stored[1].source_group_id);
     }
 }

@@ -356,7 +356,7 @@ impl AgentTool for GetImportMapping {
     }
 
     fn description(&self) -> &'static str {
-        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. A `description` mapping is the statement's text and feeds a row's `description`; a `notes` mapping is the user's own notes and feeds a row's `comment`. Returns an empty mapping when none is saved."
+        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. A `description` mapping is the statement's text and feeds a row's `description`; a `payee` mapping only names the other party and feeds a row's `payee`; a `notes` mapping is the user's own notes and feeds a row's `comment`. Returns an empty mapping when none is saved."
     }
 
     fn input_schema(&self) -> serde_json::Value {
