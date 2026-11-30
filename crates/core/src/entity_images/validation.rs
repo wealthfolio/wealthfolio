@@ -109,6 +109,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
 
     let mut pos = 2;
     let mut frame: Option<(u32, u32)> = None;
+    let mut scanned = false;
     loop {
         // Marker: one or more 0xFF fill bytes, then the marker code.
         if pos >= bytes.len() || bytes[pos] != 0xFF {
@@ -123,8 +124,9 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
         pos += 1;
 
         match marker {
+            // EOI ends the image only after at least one scan.
             0xD9 => {
-                return frame.ok_or_else(malformed);
+                return frame.filter(|_| scanned).ok_or_else(malformed);
             }
             // Markers with no length: TEM and restart markers.
             0x01 | 0xD0..=0xD7 => continue,
@@ -167,6 +169,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                 if frame.is_none() {
                     return Err(malformed());
                 }
+                scanned = true;
                 // Entropy-coded data runs to the next marker that is not a
                 // stuffed zero or a restart marker.
                 loop {
@@ -407,8 +410,12 @@ mod tests {
         // A frame segment too short to hold its dimensions.
         not_valid(&jpeg(&segment(0xC0, &[8, 0, 10])));
 
-        // EOI with no frame at all.
+        // EOI with no frame at all, and EOI right after a frame with no scan.
         not_valid(&[0xFF, 0xD8, 0xFF, 0xD9]);
+        let mut bytes = vec![0xFF, 0xD8];
+        bytes.extend(sof(0xC0, 10, 10));
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        not_valid(&bytes);
     }
 
     #[test]
