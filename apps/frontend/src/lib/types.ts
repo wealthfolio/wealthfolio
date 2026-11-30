@@ -179,7 +179,7 @@ export interface Activity {
 
   // Metadata
   notes?: string;
-  /** The source's statement text. Set when the activity is created; not editable. */
+  /** The source's statement text, which the user can edit; `notes` is their own note. */
   description?: string | null;
   metadata?: Record<string, unknown>;
 
