@@ -383,6 +383,8 @@ mod tests {
                 priority: rule.priority,
                 is_global: rule.is_global,
                 account_id: rule.account_id.clone(),
+                payee_id: None,
+                match_payee_id: None,
                 preset_id: rule.preset_id.clone(),
                 preset_rule_key: rule.preset_rule_key.clone(),
                 preset_version: rule.preset_version.clone(),

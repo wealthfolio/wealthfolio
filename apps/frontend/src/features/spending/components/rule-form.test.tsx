@@ -1,8 +1,19 @@
-import { render, screen } from "@/test/render";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@/test/render";
 import userEvent from "@testing-library/user-event";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import type { CategorizationRule } from "../types/rule";
+
 import { RuleForm, buildRuleFormSchema, ruleAmountPayload, type RuleFormValues } from "./rule-form";
+
+vi.mock("../adapters/payees", () => ({
+  listPayees: vi.fn().mockResolvedValue([
+    { id: "p-cafe", name: "Corner Cafe", mergedIds: ["p-old"] },
+    { id: "p-bakery", name: "Bakery", mergedIds: [] },
+  ]),
+}));
 
 vi.mock("@/hooks/use-taxonomies", () => {
   const categories = {
@@ -33,6 +44,11 @@ if (!HTMLElement.prototype.scrollIntoView) {
   HTMLElement.prototype.scrollIntoView = () => undefined;
 }
 
+function QueryWrapper({ children }: { children: ReactNode }) {
+  const [client] = useState(() => new QueryClient());
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
 const t = (key: string) => key;
 const schema = buildRuleFormSchema(t);
 
@@ -40,6 +56,8 @@ const baseValues: RuleFormValues = {
   name: "Coffee",
   pattern: "STARBUCKS",
   matchType: "contains",
+  matchPayee: null,
+  payee: null,
   taxonomyId: "",
   categoryId: "spending_categories:cat_food",
   activityType: "",
@@ -71,12 +89,104 @@ it("offers Savings categories when editing a categorization rule", async () => {
       onSubmit={vi.fn()}
       onCancel={vi.fn()}
     />,
+    { wrapper: QueryWrapper },
   );
 
   await user.click(screen.getByRole("button", { name: "Select category" }));
   await user.type(screen.getByPlaceholderText("Search categories..."), "Investment Contributions");
   expect(screen.getByText("Investment Contributions")).toBeInTheDocument();
   expect(screen.getByText(/Categories follow the transaction's cash flow/)).toBeInTheDocument();
+});
+
+describe("rule form payees", () => {
+  const renderForm = (rule?: Partial<CategorizationRule>) => {
+    const onSubmit = vi.fn<(values: RuleFormValues) => void>();
+    render(
+      <RuleForm
+        rule={rule as CategorizationRule | undefined}
+        categoryOptions={[]}
+        accountOptions={[]}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+      { wrapper: QueryWrapper },
+    );
+    return { onSubmit, user: userEvent.setup() };
+  };
+  const payeeRule = {
+    name: "Coffee",
+    pattern: "",
+    matchType: "payee" as const,
+    taxonomyId: "spending_categories",
+    categoryId: "cat_food",
+    priority: 0,
+    isGlobal: true,
+  };
+
+  it("lets a rule set a payee it adds, without a category", async () => {
+    const { onSubmit, user } = renderForm();
+    await user.type(screen.getByLabelText("Rule name"), "Coffee");
+    await user.type(screen.getByLabelText("Pattern"), "SQ COFFEE");
+    await user.click(screen.getByLabelText("Set payee"));
+    await user.type(await screen.findByPlaceholderText("Search payees"), "New Cafe");
+    await user.click(await screen.findByText('Add "New Cafe"'));
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      pattern: "SQ COFFEE",
+      matchType: "contains",
+      payee: { name: "New Cafe" },
+    });
+  });
+
+  it("matches an existing payee in place of text, also one that was merged", async () => {
+    const { onSubmit, user } = renderForm({ ...payeeRule, matchPayeeId: "p-old" });
+    const field = await screen.findByRole("button", { name: /Payee/ });
+    await waitFor(() => expect(field).toHaveTextContent("Corner Cafe"));
+    expect(screen.queryByLabelText("Pattern")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Set payee")).not.toBeInTheDocument();
+
+    await user.click(field);
+    await user.type(await screen.findByPlaceholderText("Search payees"), "unknown");
+    expect(screen.getByText("No payee matches.")).toBeInTheDocument();
+    expect(screen.queryByText('Add "unknown"')).not.toBeInTheDocument();
+    await user.clear(screen.getByPlaceholderText("Search payees"));
+    expect(screen.queryByText("No payee")).not.toBeInTheDocument();
+    await user.click(screen.getByText("Bakery"));
+    await user.click(screen.getByRole("button", { name: "Update rule" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      matchType: "payee",
+      matchPayee: { id: "p-bakery" },
+    });
+  });
+
+  it("says that the rule's payee is missing", async () => {
+    renderForm({ ...payeeRule, matchPayeeId: "p-gone" });
+    expect(await screen.findByText("Payee missing")).toBeInTheDocument();
+  });
+
+  it("asks for what the rule needs", () => {
+    const matchesPayee = { ...baseValues, matchType: "payee" as const, pattern: "" };
+    expect(errorPaths(matchesPayee)).toEqual([["matchPayee"]]);
+    expect(errorPaths({ ...matchesPayee, matchPayee: { id: "p-cafe" } })).toEqual([]);
+    expect(errorPaths({ ...baseValues, pattern: "" })).toEqual([["pattern"]]);
+
+    const noCategory = { ...baseValues, categoryId: "" };
+    expect(errorPaths(noCategory)).toEqual([["categoryId"]]);
+    expect(errorPaths({ ...noCategory, payee: { id: "p-cafe" } })).toEqual([]);
+    // It sets no payee, so one left over from another type is no action.
+    expect(
+      errorPaths({
+        ...noCategory,
+        matchType: "payee",
+        matchPayee: { id: "p-cafe" },
+        payee: { id: "p-bakery" },
+      }),
+    ).toEqual([["categoryId"]]);
+  });
 });
 
 describe("rule form priority validation", () => {

@@ -49,6 +49,8 @@ import {
   type RuleFormCategoryOption,
   type RuleFormValues,
 } from "@/features/spending/components/rule-form";
+import { useCreatePayee, usePayeeIndex } from "@/features/spending/hooks/use-payees";
+import { resolvePayeeId } from "@/features/spending/lib/payee";
 import { isSpendingAccountType } from "@/features/spending/lib/constants";
 import {
   useCategorizationRuleMutations,
@@ -81,6 +83,8 @@ export default function SpendingRulesPage() {
   const income = useTaxonomy(INCOME_TAXONOMY);
   const savings = useTaxonomy(SAVINGS_TAXONOMY);
   const { create, update, remove, rerun } = useCategorizationRuleMutations();
+  const payees = usePayeeIndex();
+  const createPayee = useCreatePayee();
 
   const [visibleModal, setVisibleModal] = useState(false);
   const [selectedRule, setSelectedRule] = useState<CategorizationRule | undefined>();
@@ -185,14 +189,24 @@ export default function SpendingRulesPage() {
 
   const handleSave = async (values: RuleFormValues) => {
     const { amountOp, amountValue, amountValue2 } = ruleAmountPayload(values);
+    const matchesPayee = values.matchType === "payee";
     try {
+      // Both are always sent: null clears the one that no longer applies.
+      const condition = {
+        pattern: matchesPayee ? "" : values.pattern,
+        matchType: values.matchType,
+        payeeId: await resolvePayeeId(matchesPayee ? null : values.payee, createPayee.mutateAsync),
+        matchPayeeId: await resolvePayeeId(
+          matchesPayee ? values.matchPayee : null,
+          createPayee.mutateAsync,
+        ),
+      };
       if (selectedRule) {
         await update.mutateAsync({
           id: selectedRule.id,
           patch: {
             name: values.name,
-            pattern: values.pattern,
-            matchType: values.matchType,
+            ...condition,
             taxonomyId: values.taxonomyId || null,
             categoryId: values.categoryId || null,
             activityType: values.activityType || null,
@@ -209,8 +223,7 @@ export default function SpendingRulesPage() {
       } else {
         await create.mutateAsync({
           name: values.name,
-          pattern: values.pattern,
-          matchType: values.matchType,
+          ...condition,
           taxonomyId: values.taxonomyId || null,
           categoryId: values.categoryId || null,
           activityType: values.activityType || null,
@@ -241,9 +254,12 @@ export default function SpendingRulesPage() {
         if (!query) return true;
         const name = rule.name?.toLowerCase() ?? "";
         const pattern = rule.pattern?.toLowerCase() ?? "";
-        return name.includes(query) || pattern.includes(query);
+        const payeeNames = [rule.payeeId, rule.matchPayeeId].map((id) =>
+          id ? payees?.get(id)?.name.toLowerCase() : undefined,
+        );
+        return [name, pattern, ...payeeNames].some((text) => text?.includes(query));
       });
-  }, [rules, searchQuery, presetFilter]);
+  }, [rules, searchQuery, presetFilter, payees]);
 
   const customRulesCount = useMemo(() => rules.filter((r) => !r.presetId).length, [rules]);
   const totalRulesCount = rules.length;
@@ -434,6 +450,7 @@ export default function SpendingRulesPage() {
                     categoryMeta={categoryMeta}
                     presetMeta={presetMeta}
                     accountMeta={accountMeta}
+                    payees={payees}
                     onEdit={handleEditRule}
                     onDelete={handleDeleteRule}
                   />
@@ -451,7 +468,7 @@ export default function SpendingRulesPage() {
         categoryOptions={categoryOptions}
         accountOptions={accountOptions}
         onSave={handleSave}
-        isLoading={create.isPending || update.isPending}
+        isLoading={create.isPending || update.isPending || createPayee.isPending}
       />
 
       <AlertDialog open={confirmRerunAllOpen} onOpenChange={setConfirmRerunAllOpen}>

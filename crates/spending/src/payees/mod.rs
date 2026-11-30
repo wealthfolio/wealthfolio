@@ -16,8 +16,8 @@ mod traits;
 
 pub use directory::PayeeDirectory;
 pub use model::{
-    validate_payee_name, ActivityPayee, NewPayee, Payee, PayeeMerge, PayeeSummary, UpdatePayee,
-    PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,
+    validate_payee_name, ActivityPayee, NewPayee, Payee, PayeeListItem, PayeeMerge, PayeeSummary,
+    UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,
 };
 pub use resolution::{
     accepts_automatic_payee, AutomaticPayee, AutomaticPayeeAssignment, PayeeHistory,

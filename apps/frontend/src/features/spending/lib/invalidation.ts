@@ -19,6 +19,7 @@ export function invalidateSpendingCaches(qc: QueryClient, opts: { skip?: readonl
     QueryKeys.SPENDING_BUDGET,
     QueryKeys.SPENDING_INSIGHT,
     QueryKeys.SPENDING_EVENTS,
+    QueryKeys.SPENDING_PAYEES,
   ];
   for (const key of keys) {
     if (skip.has(key)) continue;

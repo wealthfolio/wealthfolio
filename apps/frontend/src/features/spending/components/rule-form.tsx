@@ -23,14 +23,20 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
+import type { PayeeValue } from "../types/payee";
 import type { CategorizationRule, RuleAmountOp, RuleMatchType } from "../types/rule";
 import { CategoryIconTile } from "./category-chips";
+import { PayeeField } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 
 export interface RuleFormValues {
   name: string;
   pattern: string;
   matchType: RuleMatchType;
+  /** The payee a rule of type "payee" matches, in place of the pattern. */
+  matchPayee: PayeeValue | null;
+  /** The payee any other rule sets. */
+  payee: PayeeValue | null;
   taxonomyId?: string;
   categoryId?: string;
   activityType?: string;
@@ -70,12 +76,18 @@ export function ruleAmountPayload(
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
+const payeeValueSchema = z
+  .union([z.object({ id: z.string() }), z.object({ name: z.string() })])
+  .nullable();
+
 export const buildRuleFormSchema = (t: Translate) =>
   z
     .object({
       name: z.string().min(1, t("spending:rules.nameRequired")),
-      pattern: z.string().min(1, t("spending:rules.patternRequired")),
-      matchType: z.enum(["contains", "starts_with", "exact", "regex"]),
+      pattern: z.string(),
+      matchType: z.enum(["contains", "starts_with", "exact", "regex", "payee"]),
+      matchPayee: payeeValueSchema,
+      payee: payeeValueSchema,
       taxonomyId: z.string().optional(),
       categoryId: z.string().optional(),
       activityType: z.string().optional(),
@@ -88,9 +100,21 @@ export const buildRuleFormSchema = (t: Translate) =>
         .min(0, t("spending:rules.priorityInvalid")),
       accountId: z.string().nullable(),
     })
-    .refine((data) => data.categoryId || data.activityType, {
+    .refine((data) => data.matchType !== "payee" || data.categoryId || data.activityType, {
       message: t("spending:rules.categoryOrTypeRequired"),
       path: ["categoryId"],
+    })
+    .refine(
+      (data) => data.matchType === "payee" || data.categoryId || data.activityType || data.payee,
+      { message: t("spending:rules.targetRequired"), path: ["categoryId"] },
+    )
+    .refine((data) => data.matchType === "payee" || data.pattern, {
+      message: t("spending:rules.patternRequired"),
+      path: ["pattern"],
+    })
+    .refine((data) => data.matchType !== "payee" || data.matchPayee, {
+      message: t("spending:rules.payeeRequired"),
+      path: ["matchPayee"],
     })
     .superRefine((data, ctx) => {
       if (!data.amountOp) return;
@@ -211,6 +235,7 @@ export function RuleForm({
       { value: "starts_with", label: t("spending:rules.matchStartsWithLabel") },
       { value: "exact", label: t("spending:rules.matchExactLabel") },
       { value: "regex", label: t("spending:rules.matchRegexLabel") },
+      { value: "payee", label: t("spending:rules.matchPayeeLabel") },
     ],
     [t],
   );
@@ -221,6 +246,8 @@ export function RuleForm({
       name: rule?.name ?? "",
       pattern: rule?.pattern ?? "",
       matchType: rule?.matchType ?? "contains",
+      matchPayee: rule?.matchPayeeId ? { id: rule.matchPayeeId } : null,
+      payee: rule?.payeeId ? { id: rule.payeeId } : null,
       taxonomyId: rule?.taxonomyId ?? "",
       categoryId: composite(rule), // we encode taxonomyId:categoryId in this single field
       activityType: rule?.activityType ?? "",
@@ -233,6 +260,7 @@ export function RuleForm({
   });
 
   const amountOp = form.watch("amountOp");
+  const matchesPayee = form.watch("matchType") === "payee";
 
   // A rule can reference an account that is no longer tracked (or is archived and
   // so absent from accountOptions). Keep it in the list so the trigger isn't blank
@@ -307,29 +335,46 @@ export function RuleForm({
           )}
         />
 
-        <FormField
-          control={form.control as never}
-          name="pattern"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.pattern")}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={
-                    form.watch("matchType") === "regex"
-                      ? t("spending:rules.patternPlaceholderRegex")
-                      : t("spending:rules.patternPlaceholder")
-                  }
-                  {...field}
-                />
-              </FormControl>
-              {form.watch("matchType") === "regex" && (
-                <FormDescription>{t("spending:rules.patternRegexHint")}</FormDescription>
-              )}
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {matchesPayee ? (
+          <FormField
+            control={form.control as never}
+            name="matchPayee"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:payees.payee")}</FormLabel>
+                <FormControl>
+                  <PayeeField value={field.value} onChange={field.onChange} required />
+                </FormControl>
+                <FormDescription>{t("spending:rules.matchPayeeHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        ) : (
+          <FormField
+            control={form.control as never}
+            name="pattern"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.pattern")}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder={
+                      form.watch("matchType") === "regex"
+                        ? t("spending:rules.patternPlaceholderRegex")
+                        : t("spending:rules.patternPlaceholder")
+                    }
+                    {...field}
+                  />
+                </FormControl>
+                {form.watch("matchType") === "regex" && (
+                  <FormDescription>{t("spending:rules.patternRegexHint")}</FormDescription>
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-4">
           <FormField
@@ -430,6 +475,23 @@ export function RuleForm({
             }}
           />
         </div>
+
+        {!matchesPayee && (
+          <FormField
+            control={form.control as never}
+            name="payee"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.setPayee")}</FormLabel>
+                <FormControl>
+                  <PayeeField value={field.value} onChange={field.onChange} canCreate />
+                </FormControl>
+                <FormDescription>{t("spending:rules.setPayeeHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         <div className="space-y-2">
           <div className="flex items-baseline gap-1.5">

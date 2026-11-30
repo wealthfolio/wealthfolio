@@ -68,6 +68,20 @@ impl PayeeDirectory {
         ids
     }
 
+    /// The payees merged into each shown one, by any path.
+    pub fn merged_ids(&self) -> HashMap<&str, Vec<String>> {
+        let mut merged: HashMap<&str, Vec<String>> = HashMap::new();
+        for (id, canonical) in &self.canonical {
+            if id != canonical {
+                merged.entry(canonical).or_default().push(id.clone());
+            }
+        }
+        for ids in merged.values_mut() {
+            ids.sort_unstable();
+        }
+        merged
+    }
+
     /// The shown payee for a name, the smallest ID when several match. A
     /// merged payee's name finds the payee it was merged into.
     pub fn find_by_name(&self, name: &str) -> Option<&Payee> {
@@ -130,6 +144,7 @@ mod tests {
         assert_eq!(payees.canonical_id("a"), Some("c"));
         assert_eq!(payees.get("a").unwrap().id, "c");
         assert_eq!(payees.group("c"), ["a", "b", "c"]);
+        assert_eq!(payees.merged_ids()["c"], ["a", "b"]);
         let shown: Vec<_> = payees.shown().map(|payee| payee.id.as_str()).collect();
         assert_eq!(shown, ["c"]);
     }
@@ -141,6 +156,7 @@ mod tests {
         assert!(payees.get("b").is_none());
         assert_eq!(payees.canonical_id("a"), Some("a"), "a stands alone again");
         assert_eq!(payees.group("c"), ["c"]);
+        assert!(payees.merged_ids().is_empty());
     }
 
     #[test]
