@@ -30,7 +30,6 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityOperations } from "../activity-operations";
 import { ActivityTypeBadge } from "../activity-type-badge";
-import { descriptionColumn } from "./description-column";
 import { StatusHeaderIndicator, StatusIndicator } from "./status-indicator";
 import { isPendingReview, type LocalTransaction } from "./types";
 import { NeedsReviewStripe } from "@/components/needs-review";
@@ -461,8 +460,14 @@ export function useActivityColumns({
       },
 
       // === Notes + actions ===
-      // 14. The statement's text, read-only
-      descriptionColumn<LocalTransaction>(t("activity:datagrid.column.description")),
+      // 14. The statement's text
+      {
+        accessorKey: "description",
+        header: t("activity:datagrid.column.description"),
+        size: 220,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
       // 15. Comment
       {
         accessorKey: "comment",

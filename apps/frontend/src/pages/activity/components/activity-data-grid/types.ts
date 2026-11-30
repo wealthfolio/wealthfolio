@@ -171,6 +171,7 @@ interface ActivityBasePayload {
   status?: ActivityStatus;
   fxRate?: string | null;
   notes?: string | null;
+  description?: string;
   /** JSON blob for metadata, including explicit transfer and credit boundaries. */
   metadata?: string;
 }

@@ -30,7 +30,6 @@ import {
   withNewPairPartners,
 } from "@/pages/activity/components/activity-data-grid/activity-utils";
 import { isPendingReview } from "@/pages/activity/components/activity-data-grid/types";
-import { descriptionColumn } from "@/pages/activity/components/activity-data-grid/description-column";
 import { createSelectColumn } from "@/pages/activity/components/activity-data-grid/use-activity-columns";
 import { useActivityGridState } from "@/pages/activity/components/activity-data-grid/use-activity-grid-state";
 import {
@@ -466,7 +465,13 @@ export function SpendingActivityDataGrid({
         enableSorting: false,
         meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
       },
-      descriptionColumn<SpendingGridRow>(t("activity:datagrid.column.description")),
+      {
+        accessorKey: "description",
+        header: t("activity:datagrid.column.description"),
+        size: 220,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
       {
         accessorKey: "comment",
         header: t("activity:datagrid.column.comment"),

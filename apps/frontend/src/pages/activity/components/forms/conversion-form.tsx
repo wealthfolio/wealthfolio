@@ -16,6 +16,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   QuantityInput,
   SymbolSearch,
@@ -76,6 +77,7 @@ export const createConversionFormSchema = (t?: TFunction) =>
       toAssetMetadata: assetMetadataSchema,
       toQuoteMode: z.enum([QuoteMode.MARKET, QuoteMode.MANUAL]).optional(),
       comment: z.string().optional().nullable(),
+      description: z.string().optional(),
     })
     .refine(
       (data) => {
@@ -244,6 +246,8 @@ export function ConversionForm({
           />
           <QuantityInput name="toQuantity" label={t("activity:form.label_quantity")} />
         </FormSection>
+
+        <DescriptionInput />
 
         <NotesInput
           name="comment"
