@@ -3048,10 +3048,11 @@ impl ActivityRepositoryTrait for ActivityRepository {
         // A CSV row whose import run was written before runs recorded
         // `descriptionKeys`. The run travels with the row through sync and
         // snapshots, so every device answers alike, and no edit changes it.
-        // A row without a run is never legacy.
+        // A row without a run is from before imports linked theirs (3.5.3).
         let run_predates_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
-            "EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
-             AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0)",
+            "(activities.import_run_id IS NULL OR \
+             EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
+             AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0))",
         );
         let mut conn = get_connection(&self.pool)?;
         let mut legacy = HashSet::new();
@@ -8453,7 +8454,71 @@ mod tests {
         .expect("insert import run");
     }
 
-    /// Only CSV rows whose import run predates `descriptionKeys` are eligible
+    /// The app writes runs through the Connect model. The flag must survive it
+    /// when the run is created, completed, read back and saved again, or each
+    /// new import would pass for one from before descriptions.
+    #[tokio::test]
+    async fn an_import_run_keeps_description_keys_through_the_app_adapter() {
+        use crate::sync::ImportRunRepository;
+        use wealthfolio_connect::CoreImportRunRepositoryAdapter;
+        use wealthfolio_core::activities::{
+            ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunSummary, ImportRunType,
+            ReviewMode,
+        };
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer.clone());
+        let runs = CoreImportRunRepositoryAdapter::new(Arc::new(ImportRunRepository::new(
+            pool.clone(),
+            writer,
+        )));
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        let mut run = ImportRun::new(
+            "acc-floor".to_string(),
+            "CSV".to_string(),
+            ImportRunType::Import,
+            ImportRunMode::Incremental,
+            ReviewMode::Never,
+        );
+        run.summary = Some(ImportRunSummary {
+            description_keys: true,
+            ..ImportRunSummary::default()
+        });
+        let run_id = run.id.clone();
+        runs.create(run.clone()).await.expect("create run");
+        let mut row = described_deposit("x", Some("CARD TESCO 3021"));
+        row.import_run_id = Some(run_id.clone());
+        let ids = vec![repo.create_activity(row).await.expect("create").id];
+        let is_legacy = || {
+            !repo
+                .imported_before_description(&ids)
+                .expect("legacy lookup")
+                .is_empty()
+        };
+        assert!(!is_legacy(), "created");
+
+        run.complete();
+        runs.update(run).await.expect("complete run");
+        assert!(!is_legacy(), "completed");
+        let stored = runs.get_by_id(&run_id).expect("read").expect("run");
+        runs.update(stored).await.expect("save again");
+        assert!(!is_legacy(), "saved again");
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&run_id))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("run outbox");
+        assert!(!payloads.is_empty());
+        assert!(payloads
+            .iter()
+            .all(|payload| payload.contains("descriptionKeys")));
+    }
+
+    /// Only CSV rows whose import run predates `descriptionKeys`, or that have
+    /// no run, as imports stored them before runs were linked, are eligible
     /// for the notes hint. The run travels with the row, so a device that
     /// upgraded after the import answers the same way, and edits keep it.
     #[tokio::test]
@@ -8477,6 +8542,7 @@ mod tests {
             ("MANUAL", Some("run-old")),
             ("CSV", Some("run-new")),
             ("CSV", None),
+            ("MANUAL", None),
         ] {
             let mut row = described_deposit("x", None);
             row.source_system = Some(source.to_string());
@@ -8486,7 +8552,7 @@ mod tests {
         let legacy = repo
             .imported_before_description(&ids)
             .expect("legacy lookup");
-        assert_eq!(legacy, HashSet::from([ids[0].clone()]));
+        assert_eq!(legacy, HashSet::from([ids[0].clone(), ids[3].clone()]));
 
         // An edit changes neither answer.
         let mut edit = ActivityUpdate {
@@ -8517,7 +8583,7 @@ mod tests {
         assert_eq!(
             repo.imported_before_description(&ids)
                 .expect("legacy lookup"),
-            HashSet::from([ids[0].clone()])
+            HashSet::from([ids[0].clone(), ids[3].clone()])
         );
     }
 
