@@ -110,6 +110,18 @@ describe("SplitTransactionSheet", () => {
     expect(onReplace.mock.calls[0][3]).not.toBe(row.activity.splits);
   });
 
+  it.each([
+    ["CARD TESCO 3021", "Groceries", "CARD TESCO 3021 · USD"],
+    ["CARD TESCO 3021", undefined, "CARD TESCO 3021 · USD"],
+    [undefined, "Groceries", "Groceries · USD"],
+    [undefined, "", "Transaction · USD"],
+  ])("names the transaction for description %j and note %j", (description, notes, shown) => {
+    const row = splitRow("12.34", "USD", []);
+    renderSheet({ ...row, activity: { ...row.activity, description, notes } });
+
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(shown);
+  });
+
   it("formats the total and remaining amounts for the formatting region", () => {
     renderSheet(splitRow("1234.5", "EUR", ["1000"]));
 
