@@ -907,6 +907,21 @@ fn a_replay_does_not_carry_a_stale_benchmark_past_a_holiday_gap() {
     );
     assert_eq!(result.returns.money_weighted.period, Some(dec!(0.1)));
     assert_eq!(result.returns.money_weighted.annualized, None);
+
+    // A later quote beyond `cash.end_date` must not defeat the stale-quote cutoff.
+    let prices_with_later_quote = quotes(&[
+        ("2025-01-02", dec!(100)),
+        ("2025-01-10", dec!(110)),
+        ("2026-06-02", dec!(120)),
+    ]);
+    let bounded =
+        measure_price_series_replayed("DELIST", &currency, &prices_with_later_quote, None, &flows);
+    assert_eq!(
+        bounded.returns.money_weighted.series.last().map(|p| p.date),
+        Some("2025-01-10".parse().unwrap())
+    );
+    assert_eq!(bounded.returns.money_weighted.period, Some(dec!(0.1)));
+    assert_eq!(bounded.returns.money_weighted.annualized, None);
 }
 
 #[test]
