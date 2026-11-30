@@ -527,9 +527,7 @@ export function IssueDetailSheet({
             {translateIssueText(t, issue, "title")}
           </SheetTitle>
           <p className="text-muted-foreground text-sm leading-relaxed">
-            {isGroupedPrice
-              ? t("health:sheet.groupedPriceMessage")
-              : translateIssueText(t, issue, "message")}
+            {translateIssueText(t, issue, "message")}
           </p>
         </SheetHeader>
 

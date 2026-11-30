@@ -10,6 +10,7 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use wealthfolio_portfolio_engine::is_usable_close;
 
 use crate::portfolio::coordinator::{blocking, ProjectionFreshnessTrait};
 use crate::portfolio::projection::{ActivityIssue, ActivityIssueKind};
@@ -1884,7 +1885,7 @@ impl SnapshotHistoryView for HoldingsTimeline {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn gather_valuation_quality_issues(
+pub(crate) async fn gather_valuation_quality_issues(
     valuation_service: &dyn ValuationServiceTrait,
     snapshot_service: &dyn SnapshotServiceTrait,
     asset_service: &dyn AssetServiceTrait,
@@ -1919,7 +1920,7 @@ async fn gather_valuation_quality_issues(
     }
     let mut source_asset_ids: Vec<String> = source_asset_ids.into_iter().collect();
     source_asset_ids.sort();
-    let quote_bounds = match quote_service.get_quote_bounds_for_assets(&source_asset_ids) {
+    let quote_bounds = match usable_quote_bounds(quote_service, &source_asset_ids) {
         Ok(bounds) => Some(bounds),
         Err(error) => {
             warn!(
@@ -1959,6 +1960,43 @@ async fn gather_valuation_quality_issues(
     issues
 }
 
+/// Each asset's quote dates, starting at the first close the engine uses: it
+/// drops a zero, so an asset without a usable close has none. One sparse read
+/// finds the assets whose first close is unusable, and only their histories
+/// are read. The stored dates stay as they are for loans, whose value can be
+/// zero.
+fn usable_quote_bounds(
+    quote_service: &dyn QuoteServiceTrait,
+    asset_ids: &[String],
+) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+    let mut bounds = quote_service.get_quote_bounds_for_assets(asset_ids)?;
+    let first_days: Vec<(String, NaiveDate)> = bounds
+        .iter()
+        .map(|(asset_id, (first_day, _))| (asset_id.clone(), *first_day))
+        .collect();
+    let first_quotes = quote_service
+        .get_sparse_asset_market_facts(&first_days)?
+        .quotes_by_request;
+    for ((asset_id, _), quote) in first_quotes {
+        if is_usable_close(quote.close) {
+            continue;
+        }
+        let first_usable = quote_service
+            .get_historical_quotes(&asset_id)?
+            .iter()
+            .filter(|quote| is_usable_close(quote.close))
+            .map(|quote| quote.timestamp.date_naive())
+            .min();
+        match (first_usable, bounds.get_mut(&asset_id)) {
+            (Some(day), Some((first_day, _))) => *first_day = day,
+            _ => {
+                bounds.remove(&asset_id);
+            }
+        }
+    }
+    Ok(bounds)
+}
+
 /// A held asset that could not be priced across one or more valuation dates.
 #[derive(Debug)]
 struct ValueAssetIssue {
@@ -1971,7 +2009,7 @@ struct ValueAssetIssue {
 }
 
 /// Attributes incomplete generated values to saved holdings whose quote history
-/// starts after the holding became active (or has no quotes at all).
+/// starts after the holding became active (or has no usable quotes at all).
 async fn valuation_value_issues_from_snapshots<S: SnapshotHistoryView>(
     snapshots_by_account: &HashMap<String, S>,
     account_name_map: &HashMap<String, String>,

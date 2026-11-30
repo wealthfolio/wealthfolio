@@ -93,7 +93,7 @@
     "data_incomplete_valuation_value": {
       "title_one": "價格或估值需要檢查",
       "title_other": "{{count}} 筆價格或估值需要檢查",
-      "message": "部分部位在持有期間的某些日期沒有市場價格。在取得價格之前，該部位會以成本計價；選擇權合約、沒有成本的部位或成本缺少匯率的部位不計入估值，受影響的報酬率會標示為不可用或可信度降低。請檢查缺少的價格或手動估值。"
+      "message": "部分部位在持有期間的某些日期沒有可用的市場價格。價格為 0 時不會使用：代號可能有誤，或價格太小而無法顯示。在取得可用價格之前，該部位會以成本計價；選擇權合約、沒有成本的部位或成本缺少匯率的部位不計入估值，受影響的報酬率會標示為不可用或可信度降低。請檢查缺少的價格或手動估值。"
     },
     "data_incomplete_valuation_basis": {
       "title_one": "成本基礎資料不完整",
@@ -223,9 +223,8 @@
     "retry": "重試"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio 在這些日期沿用了前一個交易日的價格。若為實際交易日，請重新取得或新增價格；若為假日或非交易日，則可忽略此問題。",
     "pricesByInvestment": "依投資項目分類的價格",
-    "pricesByInvestmentHint": "開啟某項投資以重新取得或新增價格。如果這些日期是假日或非交易日，請忽略此問題。",
+    "pricesByInvestmentHint": "開啟某項投資以重新取得或新增價格。",
     "priceHistoryNeedsReview": "價格歷史需要檢查",
     "missingTradingDay_one": "缺少 1 個交易日：{{dates}}",
     "missingTradingDay_other": "缺少 {{count}} 個交易日：{{dates}}",

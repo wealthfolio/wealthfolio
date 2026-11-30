@@ -1312,6 +1312,23 @@ impl QuoteServiceTrait for InMemoryQuoteService {
             .collect())
     }
 
+    fn get_quote_bounds_for_assets(
+        &self,
+        asset_ids: &[String],
+    ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+        Ok(asset_ids
+            .iter()
+            .filter_map(|asset_id| {
+                let series = self.series(asset_id);
+                let day = |quote: &Quote| quote.timestamp.date_naive();
+                Some((
+                    asset_id.clone(),
+                    (series.first().map(day)?, series.last().map(day)?),
+                ))
+            })
+            .collect())
+    }
+
     fn get_sparse_asset_market_facts(
         &self,
         requests: &[(String, NaiveDate)],
