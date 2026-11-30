@@ -243,6 +243,8 @@ export const importActivitySchema = z
     comment: z.string().optional(),
     /** The source's statement text, stored as the activity's description. */
     description: z.string().optional(),
+    /** The other party's name as the source gives it. */
+    payee: z.string().optional(),
     fxRate: decimalLikeSchema.nullable().optional(),
     subtype: z.string().optional(),
     forceImport: z.boolean().default(false),

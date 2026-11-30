@@ -39,6 +39,7 @@ use crate::schema::{
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_splits::ActivitySplitDB;
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
+use crate::spending::payees::save_imported_name_tx;
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
@@ -1330,9 +1331,10 @@ fn bulk_mutate_activities_tx(
         }
     }
 
-    for new_activity in creates {
+    for mut new_activity in creates {
         new_activity.validate()?;
         let temp_id = new_activity.id.clone();
+        let payee = new_activity.payee.take();
         let mut activity_db: ActivityDB = new_activity.into();
         // Always generate a new UUID for created activities
         let generated_id = Uuid::new_v4().to_string();
@@ -1343,6 +1345,7 @@ fn bulk_mutate_activities_tx(
             .get_result::<ActivityDB>(tx.conn())
             .map_err(StorageError::from)?;
         tx.insert(&inserted_activity)?;
+        save_imported_name_tx(tx, &inserted_activity.id, payee)?;
         outcome
             .created
             .push(Activity::from(inserted_activity.clone()));
@@ -1516,8 +1519,9 @@ impl ActivityRepositoryTrait for ActivityRepository {
         )
     }
 
-    async fn create_activity(&self, new_activity: NewActivity) -> Result<Activity> {
+    async fn create_activity(&self, mut new_activity: NewActivity) -> Result<Activity> {
         new_activity.validate()?;
+        let payee = new_activity.payee.take();
         let activity_db_owned: ActivityDB = new_activity.into();
 
         self.writer
@@ -1531,6 +1535,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     .map_err(StorageError::from)?;
                 let activity = Activity::from(inserted_activity);
                 tx.insert(&activity_to_insert)?;
+                save_imported_name_tx(tx, &activity_to_insert.id, payee)?;
                 Ok(activity)
             })
             .await
@@ -2414,14 +2419,15 @@ impl ActivityRepositoryTrait for ActivityRepository {
             new_act.validate()?;
         }
         // Convert to ActivityDB and assign IDs
-        let activities_db_owned: Vec<ActivityDB> = activities_vec
+        let (activities_db_owned, payees): (Vec<ActivityDB>, Vec<Option<String>>) = activities_vec
             .into_iter() // Consumes activities_vec
-            .map(|new_act| {
+            .map(|mut new_act| {
+                let payee = new_act.payee.take();
                 let mut db: ActivityDB = new_act.into();
                 db.id = Uuid::new_v4().to_string();
-                db
+                (db, payee)
             })
-            .collect();
+            .unzip();
         for activity_db in &activities_db_owned {
             assert_final_cash_floor(activity_db)?;
         }
@@ -2433,8 +2439,9 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     .execute(tx.conn())
                     .map_err(StorageError::from)?;
 
-                for activity_db in &activities_db_owned {
+                for (activity_db, payee) in activities_db_owned.iter().zip(payees) {
                     tx.insert(activity_db)?;
+                    save_imported_name_tx(tx, &activity_db.id, payee)?;
                 }
 
                 Ok(activities_db_owned
@@ -3545,7 +3552,7 @@ mod tests {
     };
     use crate::fx::FxRepository;
     use crate::limits::ContributionLimitRepository;
-    use crate::schema::{spending_activity_splits, sync_outbox};
+    use crate::schema::{spending_activity_payees, spending_activity_splits, sync_outbox};
     use crate::sync::app_sync::AppSyncRepository;
     use rust_decimal::Decimal;
     use wealthfolio_core::activities::{import_type, ActivityStatus, ActivityUpsert};
@@ -6759,6 +6766,7 @@ mod tests {
         );
 
         let new_leg = NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-c".to_string(),
@@ -8199,6 +8207,143 @@ mod tests {
             .expect("activity description")
     }
 
+    /// Every create path stores the source's payee name, under the ID the
+    /// activity gets and with Spending never turned on, and sends it after the
+    /// activity. Edits and a source's upsert keep it.
+    #[tokio::test]
+    async fn every_create_path_stores_the_imported_payee_name() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let paid = |id: &str, payee: Option<&str>| NewActivity {
+            payee: payee.map(str::to_string),
+            ..described_deposit(id, None)
+        };
+
+        let single = repo
+            .create_activity(paid("single", Some(" Café  Nero ")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(vec![paid("bulk", Some("TESCO"))], Vec::new(), Vec::new())
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                paid("import", Some("ACME")),
+                paid("blank", Some("  ")),
+                paid("none", None),
+            ])
+            .await
+            .expect("import create");
+        let import = imported[0].id.clone();
+
+        type Link = (String, Option<String>, Option<String>, String);
+        let links = |conn: &mut SqliteConnection| -> HashMap<String, Link> {
+            spending_activity_payees::table
+                .select((
+                    spending_activity_payees::activity_id,
+                    spending_activity_payees::payee_id,
+                    spending_activity_payees::imported_name,
+                    spending_activity_payees::source,
+                ))
+                .load::<Link>(conn)
+                .expect("payee rows")
+                .into_iter()
+                .map(|row| (row.0.clone(), row))
+                .collect()
+        };
+        let stored = links(&mut conn);
+        assert_eq!(stored.len(), 3, "a blank name and no name store nothing");
+        for (id, name) in [
+            (&single, " Café  Nero "),
+            (&bulk, "TESCO"),
+            (&import, "ACME"),
+        ] {
+            assert_eq!(
+                stored[id],
+                (id.clone(), None, Some(name.to_string()), "import".into())
+            );
+            let sent = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(id))
+                .order(diesel::dsl::sql::<diesel::sql_types::BigInt>("rowid"))
+                .select((sync_outbox::entity, sync_outbox::payload))
+                .load::<(String, String)>(&mut conn)
+                .expect("outbox");
+            let entities: Vec<&str> = sent.iter().map(|(entity, _)| entity.as_str()).collect();
+            assert_eq!(entities.len(), 2, "{entities:?}");
+            assert!(entities[0].contains("activity") && !entities[0].contains("payee"));
+            assert!(entities[1].contains("spending_activity_payee"));
+            assert!(!sent[0].1.contains("payee"), "not an activity column");
+            assert!(sent[1].1.contains(name));
+        }
+
+        // An edit and a source's upsert know nothing of the name.
+        let mut edit: ActivityUpdate = serde_json::from_value(serde_json::json!({
+            "id": single, "accountId": "acc-floor", "activityType": "DEPOSIT",
+            "activityDate": "2024-03-01T00:00:00Z", "currency": "USD", "amount": "12.40",
+            "comment": "Edited", "description": "Edited text"
+        }))
+        .expect("update");
+        repo.update_activity(edit.clone()).await.expect("edit");
+        edit.id = bulk.clone();
+        repo.bulk_mutate_activities(Vec::new(), vec![edit], Vec::new())
+            .await
+            .expect("bulk edit");
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(links(&mut conn), stored);
+
+        // A name too long to store creates nothing.
+        let too_long = "é".repeat(wealthfolio_core::activities::MAX_PAYEE_NAME_CHARS + 1);
+        let before: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert!(repo
+            .create_activities(vec![paid("ok", None), paid("long", Some(&too_long))])
+            .await
+            .is_err());
+        assert!(repo
+            .create_activity(paid("long", Some(&too_long)))
+            .await
+            .is_err());
+        let after: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert_eq!(after, before);
+    }
+
     /// The description is stored by every create path. A write that leaves it
     /// out keeps it: an edit, a bulk edit, or a source's upsert.
     #[tokio::test]
@@ -8646,6 +8791,7 @@ mod tests {
 
     fn qa_floor_new_activity(activity_type: &str) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-floor".to_string(),

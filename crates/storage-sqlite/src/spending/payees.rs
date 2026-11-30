@@ -193,6 +193,31 @@ fn save_link(tx: &mut DbWriteTx<'_>, row: &ActivityPayeeDB) -> wealthfolio_core:
     Ok(())
 }
 
+/// Stores the name a new activity's source gives its payee. Every path that
+/// creates activities calls it, also when Spending is off, so the name is
+/// there when it is turned on. A blank name is none.
+pub(crate) fn save_imported_name_tx(
+    tx: &mut DbWriteTx<'_>,
+    activity_id: &str,
+    name: Option<String>,
+) -> wealthfolio_core::Result<()> {
+    let Some(name) = name.filter(|name| !name.trim().is_empty()) else {
+        return Ok(());
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+    save_link(
+        tx,
+        &ActivityPayeeDB {
+            activity_id: activity_id.to_string(),
+            payee_id: None,
+            imported_name: Some(name),
+            source: PAYEE_SOURCE_IMPORT.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        },
+    )
+}
+
 pub struct PayeeRepository {
     pool: Arc<DbPool>,
     writer: WriteHandle,
