@@ -125,8 +125,13 @@ function EntityImageDialogBody({
 
   const isBusy = setImage.isPending || resetImage.isPending;
   const isReady = state.status === "ready";
-  // Narrow enough on a phone for both covers and the arrow to fit; the drop zone matches.
-  const imageClassName = role === "logo" ? "size-20" : "h-11.5 w-28 rounded-lg sm:h-16.5 sm:w-40";
+  // Covers fill their column, which shrinks to fit a phone at any text size. (Not max-w-full:
+  // globals.css replaces max-width on small screens.) The drop zone matches.
+  const imageClassName = role === "logo" ? "size-20" : "aspect-[70/29] w-full rounded-lg";
+  const columnClassName = cn(
+    "flex min-w-0 flex-col items-center gap-2",
+    role === "cover" && "w-28 sm:w-40",
+  );
 
   const handleFile = (file: File) => {
     setState({ status: "processing" });
@@ -177,8 +182,11 @@ function EntityImageDialogBody({
       >
         {/* Current → target: the shape on the right is the drop zone and becomes the new image. */}
         <div className="flex items-start justify-center gap-5">
-          <div className="flex flex-col items-center gap-2">
-            <div className={cn(isReady && "opacity-60")} data-testid="entity-image-current">
+          <div className={columnClassName}>
+            <div
+              className={cn(role === "cover" && "w-full", isReady && "opacity-60")}
+              data-testid="entity-image-current"
+            >
               {renderCurrent(imageClassName)}
             </div>
             <Badge
@@ -203,7 +211,7 @@ function EntityImageDialogBody({
             )}
           />
 
-          <div className="flex flex-col items-center gap-2">
+          <div className={columnClassName}>
             <EntityImageDropzone
               onFile={handleFile}
               shape={role}
