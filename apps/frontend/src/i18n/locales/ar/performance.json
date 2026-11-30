@@ -137,6 +137,8 @@
     "price_return_short": "عائد السعر",
     "benchmark_money_weighted": "مرجح بالنقود (إيداعاتك)",
     "benchmark_money_weighted_short": "بإيداعاتك",
+    "benchmark_money_weighted_for": "مرجح بالنقود (إيداعات {{name}})",
+    "benchmark_money_weighted_short_for": "بإيداعات {{name}}",
     "return": "العائد",
     "time_weighted_return": "العائد المرجح زمنيًا",
     "time_weighted_short": "مرجح زمنيًا",

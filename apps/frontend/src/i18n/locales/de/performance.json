@@ -126,6 +126,8 @@
     "price_return_short": "Kursrendite",
     "benchmark_money_weighted": "Geldgewichtet (Ihre Einzahlungen)",
     "benchmark_money_weighted_short": "Mit Ihren Einzahlungen",
+    "benchmark_money_weighted_for": "Geldgewichtet (Einzahlungen von {{name}})",
+    "benchmark_money_weighted_short_for": "Mit Einzahlungen von {{name}}",
     "volatility": "Volatilität",
     "max_drawdown": "Max. Drawdown",
     "max_drawdown_short": "Max. Drawdown",

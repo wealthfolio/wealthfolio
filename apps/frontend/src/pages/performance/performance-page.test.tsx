@@ -691,8 +691,67 @@ describe("PerformancePage shared scope", () => {
 
     // History covering the whole range keeps the range's own label.
     mocks.performance.mockReturnValue(response("2026-01-01"));
-    renderPage();
+    const { unmount: unmountFull } = renderPage();
     expect(await screen.findByText(/^Requested range · /)).toBeVisible();
+    unmountFull();
+
+    // When income arrived before the first deposit, amounts.startDate opens later
+    // than period.startDate; the heading follows the measured start.
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          amounts: { startDate: "2026-02-01", flows: "confirmed" },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "All Time",
+      formattedStartDate: undefined,
+    });
+    renderPage();
+    expect(await screen.findByText(/^Feb 1 – Mar 1, 2026 · /)).toBeVisible();
+  });
+
+  it("names the replayed account on benchmarks when multiple accounts are compared in MWR mode", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      defaultReturnMetric: "irr",
+    } as unknown as typeof mocks.settings;
+    const tfsa: TrackedItem = { id: "a", type: "account", name: "TFSA" };
+    const rrsp: TrackedItem = { id: "b", type: "account", name: "RRSP" };
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    localStorage.setItem("performance:selectedItems", JSON.stringify([tfsa, rrsp, benchmark]));
+    localStorage.setItem("performance:selectedItemId", JSON.stringify("b"));
+    const curve = [
+      { date: "2026-01-01", value: 0 },
+      { date: "2026-03-01", value: 0.05 },
+    ];
+    mocks.performance.mockReturnValue({
+      data: [
+        { ...resultWithWarning, id: "a", name: "TFSA" },
+        { ...resultWithWarning, id: "b", name: "RRSP" },
+        {
+          ...resultWithWarning,
+          id: "SPY",
+          type: "symbol",
+          name: "SPY",
+          scope: { id: "SPY", currency: "USD" },
+          returns: {
+            twr: { period: 0.05, series: curve },
+            moneyWeighted: { period: 0.03, series: curve },
+            returnOnCost: {},
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage();
+
+    expect(await screen.findByText("With RRSP deposits")).toBeVisible();
   });
 
   it.each([false, true])(

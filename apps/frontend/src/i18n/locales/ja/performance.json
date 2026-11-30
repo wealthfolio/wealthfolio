@@ -126,6 +126,8 @@
     "price_return_short": "価格リターン",
     "benchmark_money_weighted": "金額加重（あなたの入金）",
     "benchmark_money_weighted_short": "あなたの入金で",
+    "benchmark_money_weighted_for": "金額加重（{{name}}の入金）",
+    "benchmark_money_weighted_short_for": "{{name}}の入金で",
     "volatility": "ボラティリティ",
     "max_drawdown": "最大ドローダウン",
     "max_drawdown_short": "最大ドローダウン",

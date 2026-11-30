@@ -126,6 +126,8 @@
     "price_return_short": "Price return",
     "benchmark_money_weighted": "Money-weighted (your deposits)",
     "benchmark_money_weighted_short": "With your deposits",
+    "benchmark_money_weighted_for": "Money-weighted ({{name}} deposits)",
+    "benchmark_money_weighted_short_for": "With {{name}} deposits",
     "volatility": "Volatility",
     "max_drawdown": "Max Drawdown",
     "max_drawdown_short": "Max drawdown",

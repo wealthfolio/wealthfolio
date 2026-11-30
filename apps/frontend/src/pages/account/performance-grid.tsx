@@ -19,6 +19,7 @@ import {
   performanceViewAnnualized,
   performanceViewReason,
   performanceViewReturn,
+  presentedReturn,
   shouldDisplayAnnualizedPerformanceReturn,
 } from "@/lib/performance";
 import { cn } from "@/lib/utils";
@@ -101,15 +102,11 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
     ? `${t(MONEY_WEIGHTED_RETURN_INFO_KEY)}${t("account:metric.mwr_hover_hint")}`
     : t(MONEY_WEIGHTED_RETURN_INFO_KEY);
   // Holdings accounts report ROI over their full history; for a dated period
-  // the chosen method, or the other one when the chosen one is unavailable.
-  const otherView: ChosenReturnView = returnView === "twr" ? "moneyWeighted" : "twr";
-  const holdingsView: PerformanceReturnViewKey = isAllTime
-    ? "returnOnCost"
-    : performanceViewReturn(performance, returnView) == null &&
-        performanceViewReturn(performance, otherView) != null
-      ? otherView
-      : returnView;
-  const holdingsReturn = performanceViewReturn(performance, holdingsView) ?? undefined;
+  // the chosen method, or a stand-in when the chosen one is unavailable.
+  const holdingsPresented = presentedReturn(performance, returnView);
+  const holdingsView: PerformanceReturnViewKey =
+    holdingsPresented?.view ?? (isAllTime ? "returnOnCost" : returnView);
+  const holdingsReturn = holdingsPresented?.value ?? undefined;
   const periodPnl = performancePeriodPnl(performance) ?? undefined;
   const volatility = performance.risk.volatility ?? undefined;
   const maxDrawdown = performance.risk.maxDrawdown ?? undefined;

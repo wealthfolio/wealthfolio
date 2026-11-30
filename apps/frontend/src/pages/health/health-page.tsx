@@ -22,7 +22,7 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 import { cn } from "@wealthfolio/ui/lib/utils";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { IssueDetailSheet } from "./components/issue-detail-sheet";
 import { translateIssueText } from "./translate-issue";
@@ -364,9 +364,14 @@ export default function HealthPage() {
   };
 
   const dismissedIssues = status?.dismissedIssues ?? [];
+  const hasStatus = Boolean(status);
   // Restoring the last dismissed issue ends the Dismissed view, and a later
   // dismissal does not bring it back.
-  if (filter === "DISMISSED" && status && dismissedIssues.length === 0) setFilter(null);
+  useEffect(() => {
+    if (filter === "DISMISSED" && hasStatus && dismissedIssues.length === 0) {
+      setFilter(null);
+    }
+  }, [dismissedIssues.length, filter, hasStatus]);
   const activeFilter = filter === "DISMISSED" && dismissedIssues.length === 0 ? null : filter;
   const showingDismissed = activeFilter === "DISMISSED";
   const filteredIssues = showingDismissed

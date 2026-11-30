@@ -127,6 +127,8 @@
     "price_return_short": "Rendement du prix",
     "benchmark_money_weighted": "Pondéré par l'argent (vos dépôts)",
     "benchmark_money_weighted_short": "Avec vos dépôts",
+    "benchmark_money_weighted_for": "Pondéré par l'argent (dépôts de {{name}})",
+    "benchmark_money_weighted_short_for": "Avec les dépôts de {{name}}",
     "volatility": "Volatilité",
     "max_drawdown": "Perte maximale",
     "max_drawdown_short": "Perte max.",
