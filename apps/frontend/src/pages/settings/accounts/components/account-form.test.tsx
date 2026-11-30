@@ -337,6 +337,8 @@ describe("AccountForm institution", () => {
     fireEvent.change(name, { target: { value: "My Bank" } });
     fireEvent.keyDown(name, { key: "Enter" });
     await waitFor(() => expect(institutionSelect()).toBeDisabled());
+    // A name edited now would be lost when the request finishes.
+    expect(name).toHaveAttribute("readonly");
     // Opening the dialog now would let the new institution replace its target.
     expect(logoButton).toBeDisabled();
     fireEvent.keyDown(name, { key: "Enter" });
