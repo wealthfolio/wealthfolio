@@ -104,6 +104,9 @@ vi.mock("../components/reports/insights/when-where-stage", () => ({
     );
   },
 }));
+vi.mock("../components/reports/insights/subscriptions-card", () => ({
+  SubscriptionsCard: () => <div>Subscriptions</div>,
+}));
 vi.mock("../components/reports/category-transactions-sheet", () => ({
   CategoryTransactionsSheet: (props: Record<string, unknown>) => {
     sheetProps.category = props;
@@ -209,10 +212,12 @@ describe("payee filter", () => {
     expect(screen.getByTestId("location")).toHaveTextContent("payees=p-2");
     expect(insightQuery.mock.lastCall?.[0].payeeIds).toEqual(["p-2"]);
     expect(stageProps.where.showBudget).toBe(false);
+    expect(screen.queryByText("Subscriptions")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("option", { name: "Bakery" }));
     expect(screen.getByTestId("location")).not.toHaveTextContent("payees");
     expect(stageProps.where.showBudget).toBe(true);
+    expect(screen.getByText("Subscriptions")).toBeInTheDocument();
   });
 });
 

@@ -180,6 +180,7 @@ it("saves only what changed, and refreshes what shows payees", async () => {
   expect(refreshed()).toEqual(
     new Set([
       QueryKeys.SPENDING_PAYEES,
+      QueryKeys.SPENDING_SUBSCRIPTIONS,
       QueryKeys.SPENDING_TRANSACTIONS,
       QueryKeys.SPENDING_INSIGHT,
       QueryKeys.SPENDING_REPORT,

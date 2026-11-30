@@ -17,6 +17,7 @@ import { CategoryTransactionsSheet } from "../components/reports/category-transa
 import { HeatmapCellSheet } from "../components/reports/heatmap-cell-sheet";
 import { localizeReportCategories } from "../components/reports/report-localization";
 import { StageNav, type InsightsStage } from "../components/reports/insights/stage-nav";
+import { SubscriptionsCard } from "../components/reports/insights/subscriptions-card";
 import { TopPayeesCard } from "../components/reports/insights/top-payees-card";
 import { WhatChangedStage } from "../components/reports/insights/what-changed-stage";
 import { WhenWhereStage } from "../components/reports/insights/when-where-stage";
@@ -863,6 +864,8 @@ export default function SpendingInsightsPage({
             timezone={appTimezone}
           />
         )}
+        {/* Its totals are of every payee, as the budgets are. */}
+        {stage === "where" && !payeeIds && <SubscriptionsCard />}
 
         {stage === "changed" && (
           <WhatChangedStage
