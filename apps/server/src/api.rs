@@ -57,6 +57,7 @@ mod limits;
 mod market_data;
 mod net_worth;
 mod performance;
+mod platforms;
 pub(crate) mod portable_backups;
 mod portfolio;
 mod portfolios;
@@ -208,6 +209,7 @@ fn app_router_with_profiles(
         .merge(market_data::router())
         .merge(assets::router())
         .merge(entity_images::router())
+        .merge(platforms::router())
         .merge(secrets::router())
         .merge(addon_network::router())
         .merge(limits::router())
