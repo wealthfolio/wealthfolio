@@ -205,8 +205,8 @@ export interface Activity {
   notes?: string;
   /**
    * The statement's text, such as a bank's transaction description. Set by
-   * whoever creates the activity (an import, an add-on's `activities.create`)
-   * and never changed afterwards; `notes` is the user's own text.
+   * whoever creates the activity (an import, an add-on, the user) and editable
+   * like `notes`, the user's own text. A later import does not overwrite it.
    */
   description?: string | null;
   metadata?: Record<string, unknown>;
@@ -324,9 +324,8 @@ export interface ActivityCreate {
   comment?: string | null;
   /**
    * The statement's text for the activity, such as a bank's transaction
-   * description. Any creator may set it when the activity is created; nothing
-   * can change it afterwards: updates leave it out, so `comment` is the field
-   * the user and add-ons edit.
+   * description. Any creator may set it; `comment` is the user's own note.
+   * Both can be edited later.
    */
   description?: string | null;
   fxRate?: string | number | null;
@@ -353,6 +352,8 @@ export interface ActivityUpdate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** Omit to keep the stored description; null or "" clears it. */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>;
 }
@@ -402,6 +403,8 @@ interface InternalTransferPairRequestBase {
 
 /** Create both legs of a new internal transfer pair. */
 export interface CreateInternalTransferPairRequest extends InternalTransferPairRequestBase {
+  /** Stored on both legs. Change one leg's later with `activities.update`. */
+  description?: string | null;
   transferOutId?: never;
   transferInId?: never;
 }
@@ -492,9 +495,10 @@ export interface ActivityImport {
   comment?: string;
   /**
    * The statement's text for the row, such as a bank's transaction
-   * description, stored as the activity's description. It is set once, when
-   * the activity is created. Duplicate detection keys on it when present, else
-   * on `comment`, so send the same text in every import.
+   * description, stored as the activity's description. An import sets it only
+   * on the activities it creates, so it never overwrites an edit. Duplicate
+   * detection keys on it when present, else on `comment`, so send the same
+   * text in every import.
    */
   description?: string;
   /**

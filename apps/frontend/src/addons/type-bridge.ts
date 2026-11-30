@@ -439,6 +439,7 @@ const ADDON_ACTIVITY_UPDATE_FIELDS = new Set<string>([
   "status",
   "needsReview",
   "comment",
+  "description",
   "notes",
   "fxRate",
   "metadata",
