@@ -692,7 +692,10 @@ product shows when the inputs are imperfect.
 - **A non-positive price or rate is a broken row.** Quote closes and FX rates at
   or below zero are dropped at normalise with a diagnostic instead of being
   used, so a glitch cannot value a position at nothing or a bucket at zero while
-  the day reads complete.
+  the day reads complete. The current total and the holdings list apply the
+  close rule (`is_usable_close`) to securities too: they fall back to the last
+  usable close, else value the position as one never quoted. Alternative assets
+  keep a zero, which can be their value.
 - **Ambiguous data is decided one way, and shown.** Where the facts admit more
   than one reading, the kernel applies one rule and reports it, and the health
   center lists what it affected:

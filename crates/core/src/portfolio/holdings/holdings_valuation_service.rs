@@ -3,6 +3,7 @@ use crate::errors::Result;
 use crate::fx::currency::{normalize_amount, normalize_currency_code};
 use crate::fx::currency_converter::CurrencyConverter;
 use crate::fx::FxServiceTrait;
+use crate::portfolio::coordinator::replace_unusable_quotes;
 use crate::portfolio::holdings::{Holding, HoldingType, MonetaryValue};
 use crate::quotes::{LatestQuotePair, QuoteServiceTrait};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
@@ -144,12 +145,27 @@ impl HoldingsValuationService {
             })
             .collect();
 
-        let latest_quote_pairs = if !required_asset_ids.is_empty() {
+        let mut latest_quote_pairs = if !required_asset_ids.is_empty() {
             self.quote_service
                 .get_latest_quotes_pair(&required_asset_ids)?
         } else {
             HashMap::new()
         };
+
+        // Securities only: zero can be an alternative asset's value (a loan
+        // paid off).
+        let security_ids: Vec<String> = holdings
+            .iter()
+            .filter(|holding| holding.holding_type == HoldingType::Security)
+            .filter_map(|holding| holding.instrument.as_ref().map(|inst| inst.id.clone()))
+            .collect();
+        replace_unusable_quotes(
+            &self.quote_service,
+            &security_ids,
+            None,
+            &mut latest_quote_pairs,
+        )
+        .await?;
 
         Ok(latest_quote_pairs)
     }

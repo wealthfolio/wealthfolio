@@ -167,6 +167,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct MockMarketDataService {
         quotes: Arc<Mutex<HashMap<String, LatestQuotePair>>>,
+        history_reads: Arc<Mutex<Vec<String>>>,
         should_fail: Arc<Mutex<bool>>,
     }
 
@@ -252,8 +253,13 @@ mod tests {
             Ok(result)
         }
 
-        fn get_historical_quotes(&self, _symbol: &str) -> Result<Vec<Quote>> {
-            unimplemented!()
+        fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>> {
+            self.history_reads.lock().unwrap().push(symbol.to_string());
+            let pair = self.quotes.lock().unwrap().get(symbol).cloned();
+            Ok(pair
+                .into_iter()
+                .flat_map(|pair| std::iter::once(pair.latest).chain(pair.previous))
+                .collect())
         }
 
         fn get_all_historical_quotes(&self) -> Result<HashMap<String, Vec<(NaiveDate, Quote)>>> {
@@ -1978,6 +1984,58 @@ mod tests {
             assert!(holding.unrealized_gain.is_none(), "{}", holding.id);
             assert!(holding.unrealized_gain_pct.is_none(), "{}", holding.id);
         }
+    }
+
+    #[tokio::test]
+    async fn a_zero_close_leaves_an_option_unpriced_and_is_an_alternative_assets_value() {
+        let (_fx_service, market_data_service, valuation_service) = setup_test_env();
+        for id in ["AAPL991231C00200000", "LOAN"] {
+            market_data_service.add_quote_pair(
+                id,
+                create_quote("2024-01-10", Decimal::ZERO, "USD"),
+                None,
+            );
+        }
+        let holding = |id: &str| {
+            create_holding(
+                id,
+                HoldingType::Security,
+                id,
+                dec!(1),
+                "USD",
+                "CAD",
+                Some(dec!(300)),
+                None,
+            )
+        };
+        let mut option = holding("AAPL991231C00200000");
+        if let Some(instrument) = option.instrument.as_mut() {
+            instrument.instrument_type = Some(InstrumentType::Option);
+        }
+        let mut loan = holding("LOAN");
+        loan.holding_type = HoldingType::AlternativeAsset;
+        market_data_service.add_quote_pair(
+            "VALID",
+            create_quote("2024-01-10", dec!(10), "USD"),
+            Some(create_quote("2024-01-09", dec!(9), "USD")),
+        );
+        // The option is held in two accounts.
+        let mut holdings = vec![option.clone(), loan, option, holding("VALID")];
+
+        valuation_service
+            .calculate_holdings_live_valuation(&mut holdings)
+            .await
+            .unwrap();
+
+        assert_eq!(holdings[0].market_value, MonetaryValue::unavailable());
+        assert_eq!(holdings[1].market_value.base, Some(Decimal::ZERO));
+        assert_eq!(holdings[2].market_value, MonetaryValue::unavailable());
+        assert_eq!(holdings[3].market_value.base, Some(dec!(13)));
+        // Only a security with an unusable close has its history read, once.
+        assert_eq!(
+            *market_data_service.history_reads.lock().unwrap(),
+            ["AAPL991231C00200000"]
+        );
     }
 
     #[tokio::test]

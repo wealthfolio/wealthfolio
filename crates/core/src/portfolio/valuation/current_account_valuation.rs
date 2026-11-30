@@ -2,6 +2,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use log::warn;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::{
     accounts::{account_supports_portfolio_scope, Account, AccountPurpose, AccountServiceTrait},
@@ -9,6 +10,7 @@ use crate::{
     errors::Result,
     fx::{currency::normalize_amount, FxConversionIssue, FxServiceTrait},
     portfolio::{
+        coordinator::replace_unusable_quotes,
         snapshot::{AccountStateSnapshot, SnapshotServiceTrait},
         valuation::{
             CurrentAccountValuation, CurrentValuationResponse, CurrentValuationSplit,
@@ -31,7 +33,7 @@ pub struct CurrentAccountValuationService<'a> {
     account_service: &'a dyn AccountServiceTrait,
     snapshot_service: &'a dyn SnapshotServiceTrait,
     asset_service: &'a dyn AssetServiceTrait,
-    quote_service: &'a dyn QuoteServiceTrait,
+    quote_service: Arc<dyn QuoteServiceTrait>,
     fx_service: &'a dyn FxServiceTrait,
 }
 
@@ -40,7 +42,7 @@ impl<'a> CurrentAccountValuationService<'a> {
         account_service: &'a dyn AccountServiceTrait,
         snapshot_service: &'a dyn SnapshotServiceTrait,
         asset_service: &'a dyn AssetServiceTrait,
-        quote_service: &'a dyn QuoteServiceTrait,
+        quote_service: Arc<dyn QuoteServiceTrait>,
         fx_service: &'a dyn FxServiceTrait,
     ) -> Self {
         Self {
@@ -93,8 +95,9 @@ impl<'a> CurrentAccountValuationService<'a> {
         let snapshots =
             self.latest_snapshots_with_positions(&account_ids, latest_snapshot_cutoff)?;
         let assets_by_id = self.load_assets_by_id(&snapshots).await?;
-        let latest_quote_pairs =
-            self.load_latest_quotes(&snapshots, &assets_by_id, latest_snapshot_cutoff)?;
+        let latest_quote_pairs = self
+            .load_latest_quotes(&snapshots, &assets_by_id, latest_snapshot_cutoff)
+            .await?;
         let mut fx_cache = FxRateCache::new(self.fx_service);
 
         Ok(calculate_current_valuation_response_from_snapshots(
@@ -150,7 +153,7 @@ impl<'a> CurrentAccountValuationService<'a> {
             .collect())
     }
 
-    fn load_latest_quotes(
+    async fn load_latest_quotes(
         &self,
         snapshots: &HashMap<String, AccountStateSnapshot>,
         assets_by_id: &HashMap<String, Asset>,
@@ -161,7 +164,7 @@ impl<'a> CurrentAccountValuationService<'a> {
             return Ok(HashMap::new());
         }
 
-        Ok(self
+        let mut quotes = self
             .quote_service
             .get_latest_quotes_as_of(&asset_ids, latest_snapshot_cutoff)?
             .into_iter()
@@ -174,7 +177,15 @@ impl<'a> CurrentAccountValuationService<'a> {
                     },
                 )
             })
-            .collect())
+            .collect();
+        replace_unusable_quotes(
+            &self.quote_service,
+            &asset_ids,
+            Some(latest_snapshot_cutoff),
+            &mut quotes,
+        )
+        .await?;
+        Ok(quotes)
     }
 }
 
