@@ -236,6 +236,7 @@ export function HeatmapCellSheet({
                       );
                       const isOutlier =
                         isOutflow && stats.median > 0 && safeAmt >= stats.median * 3;
+                      const texts = activityTexts(it.description, it.notes);
                       return (
                         <li
                           key={it.id}
@@ -244,12 +245,11 @@ export function HeatmapCellSheet({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="text-foreground truncate text-sm leading-tight font-medium">
-                                {it.description ||
-                                  (it.notes ?? (
-                                    <span className="text-muted-foreground italic">
-                                      {it.activityType.toLowerCase()}
-                                    </span>
-                                  ))}
+                                {texts.description ?? texts.note ?? (
+                                  <span className="text-muted-foreground italic">
+                                    {it.activityType.toLowerCase()}
+                                  </span>
+                                )}
                               </span>
                               {isOutlier && (
                                 <span className="text-2xs bg-warning-subtle text-warning-subtle-foreground rounded-full px-1.5 py-px font-semibold tracking-wide uppercase">
@@ -257,17 +257,14 @@ export function HeatmapCellSheet({
                                 </span>
                               )}
                             </div>
-                            {(() => {
-                              const texts = activityTexts(it.description, it.notes);
-                              return texts.description && texts.note ? (
-                                <div
-                                  dir="auto"
-                                  className="text-muted-foreground text-2xs mt-0.5 truncate"
-                                >
-                                  {texts.note}
-                                </div>
-                              ) : null;
-                            })()}
+                            {texts.description && texts.note ? (
+                              <div
+                                dir="auto"
+                                className="text-muted-foreground text-2xs mt-0.5 truncate"
+                              >
+                                {texts.note}
+                              </div>
+                            ) : null}
                             <div className="text-muted-foreground/80 text-2xs mt-0.5 flex items-center gap-1 leading-tight">
                               <span className="tabular-nums">
                                 {formatZonedTime(it.activityDate, zonedFormatting)}

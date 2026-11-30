@@ -400,6 +400,8 @@ export function CategoryTransactionsSheet({
                   const isOutflow = spendingAmount > 0;
                   const displayAmount =
                     spendingAmount !== 0 ? Math.abs(spendingAmount) : Math.abs(safeAmt);
+                  const texts = activityTexts(it.description, it.notes);
+                  const title = texts.description ?? texts.note;
                   return (
                     <li
                       key={it.id}
@@ -407,25 +409,22 @@ export function CategoryTransactionsSheet({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-foreground text-sm leading-tight font-medium">
-                          {it.description || it.notes != null ? (
-                            <TruncatedText text={it.description || it.notes || ""} />
+                          {title ? (
+                            <TruncatedText text={title} />
                           ) : (
                             <span className="text-muted-foreground italic">
                               {it.activityType.toLowerCase()}
                             </span>
                           )}
                         </div>
-                        {(() => {
-                          const texts = activityTexts(it.description, it.notes);
-                          return texts.description && texts.note ? (
-                            <div
-                              dir="auto"
-                              className="text-muted-foreground text-2xs mt-0.5 truncate"
-                            >
-                              {texts.note}
-                            </div>
-                          ) : null;
-                        })()}
+                        {texts.description && texts.note ? (
+                          <div
+                            dir="auto"
+                            className="text-muted-foreground text-2xs mt-0.5 truncate"
+                          >
+                            {texts.note}
+                          </div>
+                        ) : null}
                         <div className="text-muted-foreground/80 text-2xs mt-0.5 flex items-center gap-1 leading-tight">
                           <span>{formatDate(it.activityDate, dateFormatting)}</span>
                           <span aria-hidden>·</span>
