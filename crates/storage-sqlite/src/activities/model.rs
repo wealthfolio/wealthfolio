@@ -142,8 +142,9 @@ pub struct ActivityDB {
     pub created_at: String,
     pub updated_at: String,
 
-    /// Set on insert only: an update or upsert that leaves it `None` keeps
-    /// the stored text. Left out of sync payloads while empty.
+    /// `None` leaves the stored text in place on an update or upsert, and is
+    /// left out of sync payloads. A cleared description is stored as "", so
+    /// that clearing it syncs; reads return it as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
@@ -550,7 +551,7 @@ impl From<ActivityDB> for Activity {
 
             // Metadata
             notes: db.notes,
-            description: db.description,
+            description: wealthfolio_core::activities::stored_description(db.description),
             metadata,
 
             // Source identity
@@ -756,8 +757,10 @@ impl From<ActivityUpdate> for ActivityDB {
             created_at: now.to_rfc3339(),
             updated_at: now.to_rfc3339(),
 
-            // Not editable: `None` leaves the stored text in place.
-            description: None,
+            description: domain.description.map(|description| {
+                wealthfolio_core::activities::stored_description(Some(description))
+                    .unwrap_or_default()
+            }),
         }
     }
 }
