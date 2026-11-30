@@ -158,6 +158,21 @@ describe("CategoryTransactionsSheet", () => {
     expect(statValue("Spent")).not.toMatch(/84/);
   });
 
+  it("titles a row with its description, its note, or its type when both are blank", () => {
+    const [described, noted, blank] = page(3, 10);
+    setSearchResult([
+      { ...described, description: "CARD TESCO 3021", notes: "Weekly shop" },
+      { ...noted, notes: "Landlord" },
+      { ...blank, notes: "" },
+    ]);
+    render(sheet());
+
+    expect(screen.getByText("CARD TESCO 3021")).toBeInTheDocument();
+    expect(screen.getByText("Weekly shop")).toBeInTheDocument();
+    expect(screen.getByText("Landlord")).toBeInTheDocument();
+    expect(screen.getByText("withdrawal")).toBeInTheDocument();
+  });
+
   it("does not change when another page of transactions loads", () => {
     const { rerender } = render(sheet());
     const spentBefore = statValue("Spent");
