@@ -163,6 +163,8 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
             placeholder={t("account:institution_placeholder")}
             value={newName}
             maxLength={100}
+            // Read-only, not disabled, so it keeps focus if adding fails.
+            readOnly={create.isPending}
             onChange={(event) => setNewName(event.target.value)}
             onKeyDown={(event) => {
               if (isKeyboardEventComposing(event.nativeEvent)) return;
