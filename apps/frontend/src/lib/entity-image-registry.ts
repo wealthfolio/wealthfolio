@@ -17,7 +17,7 @@ import type {
  * and the bridge is plain TypeScript. `EntityImageRegistrySync` feeds the
  * index from react-query once at app start (and after invalidations, which
  * include the refresh after a sync applies remote edits); image bytes are
- * fetched lazily, once per content hash, when an image is first needed.
+ * fetched lazily when an image is first needed, and cached by content hash.
  */
 
 export interface EntityImageSlot {
@@ -116,12 +116,13 @@ export class EntityImageRegistry {
     return this.dataBySha.get(sha256);
   }
 
-  /** Fetch the bytes for a ref once per hash; concurrent callers share the request. */
+  /** Fetch a ref's bytes unless its hash is cached; concurrent callers for the same slot share the request. */
   ensureLoaded(ref: EntityImageRef): Promise<string | undefined> {
     const cached = this.dataBySha.get(ref.sha256);
     if (cached) return Promise.resolve(cached);
 
-    const pending = this.inFlight.get(ref.sha256);
+    const key = `${slotKey(ref)}\u0000${ref.sha256}`;
+    const pending = this.inFlight.get(key);
     if (pending) return pending;
 
     // Executor form: the fetcher runs synchronously (dedupe stays observable) and a sync throw rejects.
@@ -130,14 +131,15 @@ export class EntityImageRegistry {
         if (!image) return undefined;
         const dataUri = toDataUri(image);
         this.prime(image.sha256, dataUri);
-        if (image.sha256 !== ref.sha256) this.prime(ref.sha256, dataUri);
-        return dataUri;
+        // The slot changed since the index was read. Another owner may still
+        // use the old hash, so only the new one gets these bytes.
+        return image.sha256 === ref.sha256 ? dataUri : undefined;
       })
       .catch(() => undefined)
       .finally(() => {
-        this.inFlight.delete(ref.sha256);
+        this.inFlight.delete(key);
       });
-    this.inFlight.set(ref.sha256, request);
+    this.inFlight.set(key, request);
     return request;
   }
 
