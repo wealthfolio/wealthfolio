@@ -4,6 +4,7 @@ import { ImportFormat, ImportMappingData, type SymbolSearchResult } from "@/lib/
 import { quoteModeFromSearchResult } from "@/lib/asset-utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { saveAccountImportMapping, logger } from "@/adapters";
+import { LEGACY_COMMENT_IMPORT_FIELD } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { createDefaultActivityMapping } from "../utils/default-activity-template";
@@ -319,7 +320,7 @@ function headerIsBlockedForField(header: string, field: ImportFormat): boolean {
   return normalized.includes("market value") || compact.includes("marketvalue");
 }
 
-function headerMatchesCanonicalField(header: string, field: ImportFormat): boolean {
+function headerMatchesCanonicalField(header: string, field: string): boolean {
   return header.trim().toLowerCase() === field.toLowerCase();
 }
 
@@ -342,10 +343,17 @@ export function initializeColumnMapping(
   // Not for the description: it takes the first text header in file order,
   // as the comment field it replaced did, so a file imported before keeps
   // the text its duplicate keys hashed (a "Name" column before "Description").
+  // The notes reserve "Comment", as that field did, and not "Notes": the
+  // lookup for those files finds them by the note the comment field took.
   for (const field of fields) {
     if (field === ImportFormat.DESCRIPTION) continue;
     const match = headerRow.find(
-      (header) => !usedHeaders.has(header) && headerMatchesCanonicalField(header, field),
+      (header) =>
+        !usedHeaders.has(header) &&
+        headerMatchesCanonicalField(
+          header,
+          field === ImportFormat.NOTES ? LEGACY_COMMENT_IMPORT_FIELD : field,
+        ),
     );
 
     if (match) {
