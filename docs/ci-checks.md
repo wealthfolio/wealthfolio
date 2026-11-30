@@ -19,11 +19,12 @@ archives.
 | Build Status                                                                                                                                                               | Every PR and merge queue entry; all selected jobs must succeed                              |
 
 Docs and ordinary frontend changes skip mobile checks. Server-only Rust changes
-also skip them. Routine `crates/*` Rust changes run Android on PRs and full iOS
-compilation in `merge_group` (while Tauri, `crates/http`, `Cargo.toml`/
-`build.rs`, and iOS config still trigger iOS directly on PRs). CI
-workflow/script changes select all PR checks, and `merge_group` runs the
-complete matrix before anything reaches `main`.
+also skip them. Routine `crates/*` Rust changes run Android on PRs and rely on
+`merge_group` to run full iOS compilation before merge (while Tauri,
+`crates/http`, `Cargo.toml`/`build.rs`, and iOS config still trigger iOS
+directly on PRs). CI workflow/script changes select all PR checks. Full
+pre-merge enforcement requires enabling GitHub Merge Queue on `main` with
+**Build Status** configured as a required status check in branch protection.
 
 CI helper tests include a real HTTP check that the smoke client retains the
 browser cookie between backup export and download. The independent **Docker**
