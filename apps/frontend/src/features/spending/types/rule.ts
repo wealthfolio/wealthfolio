@@ -4,6 +4,8 @@ export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex" | "pa
 /** Decisions from the existing rule writer, including matches that could not be applied. */
 export interface CategorizationRunSummary {
   matched: number;
+  /** Transactions whose payee changed. The rest counts only categories. */
+  payeesChanged: number;
   eligible: number;
   changed: number;
   protectedSplits: number;

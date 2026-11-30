@@ -132,6 +132,7 @@ fn parse_search(
         &request.category_ids,
         &request.subcategory_ids,
         &request.event_ids,
+        &request.payee_ids,
     ] {
         if ids
             .as_ref()
@@ -200,13 +201,14 @@ impl AgentTool for SearchSpendingTransactions {
         "search_spending_transactions"
     }
     fn description(&self) -> &'static str {
-        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). No FX or investment access is needed."
+        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). A row's payee is the one shown in the app; importedPayee is the name its source gave. No FX or investment access is needed."
     }
     fn input_schema(&self) -> Value {
         let ids = json!({"type":"array","maxItems":100,"items":{"type":"string","minLength":1}});
         json!({"type":"object","properties": {
-            "query":{"type":"string","description":"Case-insensitive text search over transaction notes/payee."},
+            "query":{"type":"string","description":"Case-insensitive text search over the notes, the description, the payee's name and the imported payee name."},
             "activityIds":ids, "accountIds":ids, "categoryIds":ids, "subcategoryIds":ids, "eventIds":ids,
+            "payeeIds":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1},"description":"Payee ids, from a row's payee or list_categorization_context. __none__ is the transactions without a payee."},
             "activityTypes":{"type":"array","items":{"type":"string","enum":wealthfolio_spending::cash_activities::CASH_ACTIVITY_TYPES}},
             "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review"]},
             "startDate":{"type":"string","description":DATE_BOUND_DESCRIPTION}, "endDate":{"type":"string","description":DATE_BOUND_DESCRIPTION},
@@ -552,6 +554,7 @@ impl AgentTool for GetSpendingInsight {
                     compare_start_date: args.compare_start_date,
                     compare_end_date: args.compare_end_date,
                     compare: args.compare,
+                    payee_ids: None,
                 },
                 &env.base_currency(),
                 &timezone(env.as_ref())?,
@@ -621,6 +624,7 @@ impl AgentTool for GetEventSpendingSummaries {
                 wealthfolio_spending::analytics::EventSummariesRequest {
                     start_date: args.start_date,
                     end_date: args.end_date,
+                    payee_ids: None,
                     currency: Some(currency),
                 },
                 &timezone,
@@ -667,7 +671,12 @@ mod tests {
             assert!(!error.to_string().contains("private"));
         }
         let request =
-            parse_search(json!({"query":"coffee","limit":50,"activityIds":["cash-1"]})).unwrap();
+            parse_search(json!({"query":"coffee","limit":50,"activityIds":["cash-1"],"payeeIds":["p-1","__none__"]})).unwrap();
+        assert_eq!(
+            request.payee_ids.as_deref(),
+            Some(&["p-1".to_string(), "__none__".to_string()][..])
+        );
+        assert!(parse_search(json!({"payeeIds":[" "]})).is_err());
         assert_eq!(request.search.as_deref(), Some("coffee"));
         assert_eq!(request.activity_ids, Some(vec!["cash-1".to_string()]));
     }

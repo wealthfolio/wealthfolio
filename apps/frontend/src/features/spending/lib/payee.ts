@@ -1,5 +1,8 @@
 import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
 
+/** In a payee filter, the transactions without a payee. */
+export const NO_PAYEE_FILTER = "__none__";
+
 /** The form payee names are compared in, as the backend compares them. */
 export function normalizePayeeName(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();

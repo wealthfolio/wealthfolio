@@ -87,6 +87,7 @@
     "runProtected": "Existing categories or splits kept: {{count}}.",
     "runUnchanged": "Already categorized as requested: {{count}}.",
     "runWithoutTarget": "Matches without a category target: {{count}}.",
+    "runPayees": "Transactions with an updated payee: {{count}}.",
     "matchContains": "contains",
     "matchStartsWith": "starts with",
     "matchExact": "exact",

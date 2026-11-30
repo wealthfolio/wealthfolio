@@ -786,6 +786,8 @@ export interface CashActivitySearchRequest {
   categoryIds?: string[];
   subcategoryIds?: string[];
   eventIds?: string[];
+  /** Any of these payees. `"__none__"` is the transactions without one. */
+  payeeIds?: string[];
   status?: CashActivityStatusFilter;
   /** Inclusive RFC3339 timestamp. */
   startDate?: string;
@@ -799,12 +801,27 @@ export interface CashActivitySearchRequest {
   limit?: number;
 }
 
+/** A payee as Wealthfolio shows it. */
+export interface PayeeSummary {
+  id: string;
+  name: string;
+  brandKey?: string | null;
+  /** Ticker symbol whose bundled logo is the brand's. */
+  brandLogo?: string | null;
+  icon?: string | null;
+  color?: string | null;
+}
+
 /** A cash activity enriched with its spending classification and category assignments. */
 export interface CashActivity extends Activity {
   cashFlowBucket: CashFlowBucket;
   assignments: ActivityTaxonomyAssignment[];
   splits: ActivitySplit[];
   eventId?: string | null;
+  /** The payee to show; absent when there is none or it was deleted. */
+  payee?: PayeeSummary | null;
+  /** The name the source gave the payee. */
+  importedPayee?: string | null;
   transferLinkStatus?: TransferLinkStatus | null;
   /** Signed cash movement in the activity's own currency. */
   netAmount: number;

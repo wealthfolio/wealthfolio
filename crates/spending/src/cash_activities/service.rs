@@ -21,7 +21,7 @@ use super::{
     model::{
         CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
         CashActivitySortField, CashActivityStatusFilter, CashFlowBucket, CurrencyNet, NetSummary,
-        SortDirection, TransferLinkStatus,
+        PayeeUsage, SortDirection, TransferLinkStatus,
     },
     CASH_ACTIVITY_TYPES,
 };
@@ -40,13 +40,14 @@ use crate::activity_splits::{ActivitySplit, ActivitySplitRepositoryTrait, NewAct
 use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
-use crate::payees::{PayeeDirectory, PayeeRepositoryTrait, PayeeSummary};
+use crate::payees::{ActivityPayees, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
 const SAVINGS_TAXONOMY: &str = "savings_categories";
 const MAX_CASH_ACTIVITY_SEARCH_LIMIT: usize = 1_000;
+const MAX_PAYEE_BATCH: usize = 1_000;
 
 /// Service for listing/searching activities scoped to the user's spending accounts.
 /// Mutation (create/update/delete) goes through the existing core ActivityService;
@@ -120,22 +121,119 @@ impl CashActivityService {
         self.payees.directory().await
     }
 
+    async fn payees_of(
+        &self,
+        activity_ids: impl Iterator<Item = &String>,
+    ) -> Result<ActivityPayees> {
+        let ids: Vec<String> = activity_ids.cloned().collect();
+        ActivityPayees::load(self.payees.as_ref(), &ids).await
+    }
+
     /// Fills each row's payee and imported name.
     async fn with_payees(&self, mut items: Vec<CashActivity>) -> Result<Vec<CashActivity>> {
-        let ids: Vec<String> = items.iter().map(|item| item.activity.id.clone()).collect();
-        let mut links = self.payees.links_for_activities(&ids).await?;
-        if links.is_empty() {
-            return Ok(items);
-        }
-        let directory = self.payees.directory().await?;
+        let payees = self
+            .payees_of(items.iter().map(|item| &item.activity.id))
+            .await?;
         for item in &mut items {
-            let Some(link) = links.remove(&item.activity.id) else {
-                continue;
-            };
-            item.payee = directory.payee_of(&link).map(PayeeSummary::from);
-            item.imported_payee = link.imported_name;
+            let id = &item.activity.id;
+            item.payee = payees.payee(id).map(PayeeSummary::from);
+            item.imported_payee = payees.imported_name(id).map(str::to_string);
         }
         Ok(items)
+    }
+
+    /// Sets the payee of these transactions by hand, or clears it by hand when
+    /// none is given.
+    pub async fn set_payee(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()> {
+        self.ensure_payee_batch(activity_ids).await?;
+        self.payees.set_manual(activity_ids, payee_id).await
+    }
+
+    /// The accounts of transactions whose payees may all be changed.
+    async fn ensure_payee_batch(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        if activity_ids.len() > MAX_PAYEE_BATCH {
+            return Err(SpendingError::InvalidInput {
+                message: format!(
+                    "Payees can be changed for at most {MAX_PAYEE_BATCH} transactions at a time"
+                ),
+            }
+            .into());
+        }
+        let mut account_ids = Vec::new();
+        for id in activity_ids {
+            let activity = self.ensure_activity_in_spending_scope(id).await?;
+            if !account_ids.contains(&activity.account_id) {
+                account_ids.push(activity.account_id);
+            }
+        }
+        Ok(account_ids)
+    }
+
+    /// Makes the transactions' payees automatic again and returns their
+    /// accounts. The rule service finds the payees afterwards.
+    pub(super) async fn resume_payees(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        let account_ids = self.ensure_payee_batch(activity_ids).await?;
+        self.payees.resume_automatic(activity_ids).await?;
+        Ok(account_ids)
+    }
+
+    /// How each payee is used over all Spending transactions. A payee without
+    /// any is left out.
+    pub async fn payee_usage(&self, base: &str, timezone: &str) -> Result<Vec<PayeeUsage>> {
+        let timezone = parse_user_timezone_or_default(timezone);
+        let accounts = self
+            .settings
+            .get()
+            .await
+            .and_then(|s| self.resolve_target_accounts(None, &s.account_ids))?;
+        let mut usage: HashMap<String, PayeeUsage> = HashMap::new();
+        let mut names: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        // Newest first, so a payee's first row has its newest date.
+        for row in self.list(CashActivityFilter::default()).await? {
+            let Some(payee) = row.payee else {
+                continue;
+            };
+            let entry = usage.entry(payee.id.clone()).or_insert_with(|| PayeeUsage {
+                payee_id: payee.id.clone(),
+                last_date: row.activity.activity_date.to_rfc3339(),
+                ..PayeeUsage::default()
+            });
+            entry.transaction_count += 1;
+            if let Some(name) = row.imported_payee {
+                *names.entry(payee.id).or_default().entry(name).or_default() += 1;
+            }
+            let income = match row.cash_flow_bucket {
+                CashFlowBucket::Income => row.net_amount,
+                _ => 0.0,
+            };
+            for (amount, total) in [
+                (row.visible_spending_amount, &mut entry.spent),
+                (income, &mut entry.income),
+            ] {
+                if amount == 0.0 {
+                    continue;
+                }
+                let account = accounts.currencies.get(&row.activity.account_id);
+                let converted = Decimal::from_f64_retain(amount).and_then(|amount| {
+                    let account = account.map(String::as_str);
+                    self.net_amount_in_base(&row.activity, amount, base, account, timezone)
+                });
+                match converted {
+                    Some(amount) => *total += decimal_to_f64(amount),
+                    None => entry.missing_rates = true,
+                }
+            }
+        }
+        for (payee_id, counts) in names {
+            let mut counts: Vec<(String, usize)> = counts.into_iter().collect();
+            counts.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+            if let Some(entry) = usage.get_mut(&payee_id) {
+                entry.imported_names = counts.into_iter().map(|(name, _)| name).collect();
+            }
+        }
+        let mut usage: Vec<PayeeUsage> = usage.into_values().collect();
+        usage.sort_by(|a, b| a.payee_id.cmp(&b.payee_id));
+        Ok(usage)
     }
 
     /// Resolved exclusion set for `visible_spending_amount`. Only touches the
@@ -562,24 +660,25 @@ impl CashActivityService {
         if let Some(needle) = req.search.as_deref() {
             let needle = needle.trim().to_lowercase();
             if !needle.is_empty() {
-                let ids: Vec<String> = activities.iter().map(|a| a.id.clone()).collect();
-                let links = self.payees.links_for_activities(&ids).await?;
-                let directory = self.payees.directory().await?;
+                let payees = self.payees_of(activities.iter().map(|a| &a.id)).await?;
                 // All of a row's texts are searched alike.
                 activities.retain(|a| {
-                    let link = links.get(&a.id);
-                    let payee = link.and_then(|link| directory.payee_of(link));
                     [
                         a.notes.as_deref(),
                         a.description.as_deref(),
-                        link.and_then(|link| link.imported_name.as_deref()),
-                        payee.map(|payee| payee.name.as_str()),
+                        payees.imported_name(&a.id),
+                        payees.payee(&a.id).map(|payee| payee.name.as_str()),
                     ]
                     .into_iter()
                     .flatten()
                     .any(|text| text.to_lowercase().contains(&needle))
                 });
             }
+        }
+
+        if let Some(filter) = req.payee_ids.as_deref().filter(|ids| !ids.is_empty()) {
+            let payees = self.payees_of(activities.iter().map(|a| &a.id)).await?;
+            activities.retain(|a| payees.matches(&a.id, filter));
         }
 
         // Status / category filters need assignments; fetch in batch first.
@@ -3345,6 +3444,7 @@ mod tests {
             cash.events.clone(),
             cash.fx.clone(),
             cash.activity_events.clone(),
+            cash.payees.clone(),
         );
         for (account_ids, expected_outflow) in [(None, 120.0), (Some(vec![]), 0.0)] {
             let report = analytics
@@ -3457,6 +3557,7 @@ mod tests {
             cash.events.clone(),
             cash.fx.clone(),
             cash.activity_events.clone(),
+            cash.payees.clone(),
         );
         let report = analytics
             .monthly_report(
@@ -3735,6 +3836,7 @@ mod tests {
             cash.events.clone(),
             cash.fx.clone(),
             cash.activity_events.clone(),
+            cash.payees.clone(),
         );
 
         let report = analytics
