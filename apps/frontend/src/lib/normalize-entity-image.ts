@@ -204,7 +204,7 @@ export async function normalizeEntityImage(
       context.imageSmoothingQuality = "high";
       if (mode === "cover") {
         // JPEG has no alpha: transparent areas become white, not black.
-        context.fillStyle = "#ffffff";
+        context.fillStyle = "white";
         context.fillRect(0, 0, attempt.width, attempt.height);
       } else {
         context.clearRect(0, 0, attempt.width, attempt.height);
