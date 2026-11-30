@@ -240,18 +240,19 @@
     "yesterday": "Hier",
     "recentActivity": "Activité récente",
     "viewAll": "Tout afficher →",
-    "viewAllToTag": "Tout afficher · {{count}} à étiqueter →",
     "noRecentActivity": "Aucune activité récente.",
     "noPayee": "Aucun bénéficiaire",
     "uncategorized": "Non catégorisé",
-    "viewAllToTag_one": "Tout afficher · {{count}} à étiqueter →",
-    "viewAllToTag_other": "Tout afficher · {{count}} à étiqueter →",
-    "viewAllToTag_many": "Tout afficher · {{count}} à étiqueter →"
+    "reviewCount_one": "{{count}} à vérifier →",
+    "reviewCount_many": "{{count}} à vérifier →",
+    "reviewCount_other": "{{count}} à vérifier →"
   },
   "filters": {
     "statusNeedsReview": "À vérifier",
+    "statusToReview": "Tout à vérifier",
     "statusUncategorized": "Non catégorisé",
     "statusCategorized": "Catégorisé",
+    "statusNoPayee": "Bénéficiaire non trouvé",
     "countLabel": "{{visible}}/{{total}} transactions",
     "countLabel_one": "{{visible}}/{{total}} transaction",
     "countLabel_other": "{{visible}}/{{total}} transactions",
@@ -1269,5 +1270,26 @@
     "suggestionsTitle": "Il peut s'agir du même bénéficiaire",
     "suggestion": "{{name}} et {{target}}",
     "showMore": "Afficher plus"
+  },
+  "followUp": {
+    "category": "Modifier d'autres éléments pour {{name}} ?",
+    "createRule": "Créer une règle",
+    "applyToOthers_one": "Appliquer à {{count}} autre",
+    "applyToOthers_many": "Appliquer à {{count}} autres",
+    "applyToOthers_other": "Appliquer à {{count}} autres",
+    "payee_one": "{{count}} transaction similaire n'a pas de bénéficiaire.",
+    "payee_many": "{{count}} transactions similaires n'ont pas de bénéficiaire.",
+    "payee_other": "{{count}} transactions similaires n'ont pas de bénéficiaire.",
+    "review": "Vérifier",
+    "categoryTitle": "Choisir {{name}} pour ces transactions ?",
+    "categoryDescription": "Transactions non catégorisées de {{name}}.",
+    "payeeTitle": "Définir {{name}} comme bénéficiaire de ces transactions ?",
+    "payeeDescription": "Transactions similaires sans bénéficiaire.",
+    "apply_one": "Appliquer à {{count}}",
+    "apply_many": "Appliquer à {{count}}",
+    "apply_other": "Appliquer à {{count}}",
+    "skipped_one": "{{count}} a changé entre-temps et a été ignorée.",
+    "skipped_many": "{{count}} ont changé entre-temps et ont été ignorées.",
+    "skipped_other": "{{count}} ont changé entre-temps et ont été ignorées."
   }
 }

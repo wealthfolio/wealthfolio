@@ -109,6 +109,9 @@ impl PayeeRepositoryTrait for MemoryPayees {
     async fn set_manual(&self, _: &[String], _: Option<String>) -> Result<()> {
         unimplemented!()
     }
+    async fn set_manual_if_unresolved(&self, _: &[String], _: String) -> Result<usize> {
+        unimplemented!()
+    }
     async fn resume_automatic(&self, _: &[String]) -> Result<()> {
         unimplemented!()
     }

@@ -240,6 +240,27 @@ fn payee_named(
     Ok(Some(id))
 }
 
+/// A link as the user's choice leaves it. The imported name is kept.
+fn by_hand(
+    existing: Option<ActivityPayeeDB>,
+    activity_id: String,
+    payee_id: Option<String>,
+    now: &str,
+) -> ActivityPayeeDB {
+    let (imported_name, created_at) = match existing {
+        Some(link) => (link.imported_name, link.created_at),
+        None => (None, now.to_string()),
+    };
+    ActivityPayeeDB {
+        activity_id,
+        payee_id,
+        imported_name,
+        source: PAYEE_SOURCE_MANUAL.to_string(),
+        created_at,
+        updated_at: now.to_string(),
+    }
+}
+
 /// Writes an activity's payee row and sends it when the activity's rows sync.
 fn save_link(tx: &mut DbWriteTx<'_>, row: &ActivityPayeeDB) -> wealthfolio_core::Result<()> {
     diesel::insert_into(spending_activity_payees::table)
@@ -465,25 +486,43 @@ impl PayeeRepositoryTrait for PayeeRepository {
                 let now = chrono::Utc::now().to_rfc3339();
                 for activity_id in activity_ids {
                     let existing = find_link(tx.conn(), &activity_id)?;
-                    let row = ActivityPayeeDB {
-                        payee_id: payee_id.clone(),
-                        source: PAYEE_SOURCE_MANUAL.to_string(),
-                        updated_at: now.clone(),
-                        ..existing.unwrap_or_else(|| ActivityPayeeDB {
-                            activity_id,
-                            payee_id: None,
-                            imported_name: None,
-                            source: String::new(),
-                            created_at: now.clone(),
-                            updated_at: String::new(),
-                        })
-                    };
-                    save_link(tx, &row)?;
+                    save_link(tx, &by_hand(existing, activity_id, payee_id.clone(), &now))?;
                 }
                 Ok(())
             })
             .await?;
         Ok(())
+    }
+
+    async fn set_manual_if_unresolved(
+        &self,
+        activity_ids: &[String],
+        payee_id: String,
+    ) -> Result<usize> {
+        let activity_ids = activity_ids.to_vec();
+        let count = self
+            .writer
+            .exec_tx(move |tx| {
+                let directory = load_directory(tx.conn())?;
+                let payee_id = require_payee(&directory, &payee_id)?;
+                let now = chrono::Utc::now().to_rfc3339();
+                let mut count = 0;
+                for activity_id in activity_ids {
+                    let existing = find_link(tx.conn(), &activity_id)?;
+                    let current = existing.clone().map(ActivityPayee::from);
+                    if !accepts_automatic_payee(current.as_ref(), &directory, false)
+                        || (existing.is_none() && !activity_exists(tx.conn(), &activity_id)?)
+                    {
+                        continue;
+                    }
+                    let payee_id = Some(payee_id.clone());
+                    save_link(tx, &by_hand(existing, activity_id, payee_id, &now))?;
+                    count += 1;
+                }
+                Ok(count)
+            })
+            .await?;
+        Ok(count)
     }
 
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()> {

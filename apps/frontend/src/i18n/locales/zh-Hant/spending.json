@@ -235,17 +235,18 @@
     "yesterday": "昨天",
     "recentActivity": "近期活動",
     "viewAll": "查看全部 →",
-    "viewAllToTag": "查看全部 · {{count}} 筆待標記 →",
     "noRecentActivity": "沒有近期活動。",
     "noPayee": "無收款方",
     "uncategorized": "未歸類",
-    "viewAllToTag_other": "查看全部 · {{count}} 筆待標記 →",
-    "viewAllToTag_one": "查看全部 · {{count}} 筆待標記 →"
+    "reviewCount_one": "{{count}} 筆待檢查 →",
+    "reviewCount_other": "{{count}} 筆待檢查 →"
   },
   "filters": {
     "statusNeedsReview": "需要檢查",
+    "statusToReview": "所有待檢查",
     "statusUncategorized": "未歸類",
     "statusCategorized": "已歸類",
+    "statusNoPayee": "找不到收款方",
     "countLabel": "{{visible}}／{{total}} 筆交易",
     "countLabel_one": "{{visible}}／{{total}} 筆交易",
     "countLabel_other": "{{visible}}／{{total}} 筆交易",
@@ -1206,5 +1207,22 @@
     "suggestionsTitle": "這些可能是同一收款方",
     "suggestion": "{{name}} 和 {{target}}",
     "showMore": "顯示更多"
+  },
+  "followUp": {
+    "category": "對 {{name}} 套用更多變更？",
+    "createRule": "建立規則",
+    "applyToOthers_one": "套用到其他 {{count}} 筆",
+    "applyToOthers_other": "套用到其他 {{count}} 筆",
+    "payee_one": "有 {{count}} 筆類似交易沒有收款方。",
+    "payee_other": "有 {{count}} 筆類似交易沒有收款方。",
+    "review": "檢查",
+    "categoryTitle": "為這些交易選擇 {{name}}？",
+    "categoryDescription": "{{name}} 的未歸類交易。",
+    "payeeTitle": "將 {{name}} 設為這些交易的收款方？",
+    "payeeDescription": "沒有收款方的類似交易。",
+    "apply_one": "套用到 {{count}} 筆",
+    "apply_other": "套用到 {{count}} 筆",
+    "skipped_one": "已略過在此期間變更的 {{count}} 筆。",
+    "skipped_other": "已略過在此期間變更的 {{count}} 筆。"
   }
 }

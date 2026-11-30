@@ -774,6 +774,8 @@ export type TransferLinkStatus = 'linked' | 'unlinked' | 'invalid';
 export type CashActivityStatusFilter =
   | 'all'
   | 'needs_review'
+  | 'no_payee'
+  | 'to_review'
   | 'uncategorized'
   | 'categorized';
 export type CashActivitySortField = 'date' | 'amount';

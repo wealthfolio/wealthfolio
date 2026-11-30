@@ -26,12 +26,15 @@ export function RecentActivityCard({
   activities,
   accountTypeById,
   categoriesMeta,
-  uncategorizedCount = 0,
+  toReviewCount = 0,
+  toReviewHref,
 }: {
   activities: CashActivity[];
   accountTypeById?: Map<string, string>;
   categoriesMeta: CategoryMetaMap;
-  uncategorizedCount?: number;
+  toReviewCount?: number;
+  /** The transactions `toReviewCount` counts. */
+  toReviewHref?: string;
 }) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
@@ -119,15 +122,11 @@ export function RecentActivityCard({
       className="overflow-hidden"
       action={
         <Link
-          to={
-            uncategorizedCount > 0
-              ? "/activities?tab=spending&status=uncategorized"
-              : "/activities?tab=spending"
-          }
+          to={toReviewCount > 0 && toReviewHref ? toReviewHref : "/activities?tab=spending"}
           className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
         >
-          {uncategorizedCount > 0
-            ? t("spending:dashboard.viewAllToTag", { count: uncategorizedCount })
+          {toReviewCount > 0
+            ? t("spending:dashboard.reviewCount", { count: toReviewCount })
             : t("spending:dashboard.viewAll")}
         </Link>
       }

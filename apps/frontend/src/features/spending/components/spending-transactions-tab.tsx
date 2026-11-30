@@ -83,6 +83,7 @@ import { TransactionCard } from "./transaction-card";
 import { SelectionToolbar } from "./selection-toolbar";
 import { flattenDayGroups } from "@/lib/day-groups";
 import { TransactionDayHeader, TransactionDayHeading } from "./transaction-day-header";
+import { useTransactionFollowUps } from "./transaction-follow-ups";
 import { TransactionRow } from "./transaction-row";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 import { SplitTransactionSheet } from "./split-transaction-sheet";
@@ -176,9 +177,16 @@ function setsEqual(a: Set<string>, b: Set<string>): boolean {
 }
 
 function parseStatusParam(value: CashActivityStatusFilter | null): CashActivityStatusFilter {
-  return value === "needs_review" || value === "uncategorized" || value === "categorized"
-    ? value
-    : "all";
+  switch (value) {
+    case "needs_review":
+    case "uncategorized":
+    case "categorized":
+    case "no_payee":
+    case "to_review":
+      return value;
+    default:
+      return "all";
+  }
 }
 
 function parseAmountRange(minParam: string | null, maxParam: string | null): AmountRange {
@@ -474,6 +482,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const replaceSplitsMutation = useReplaceActivitySplits();
     const clearSplitsMutation = useClearActivitySplits();
     const setEventMutation = useSetActivityEvent();
+    const { offerCategory, offerPayee, dialogs: followUps } = useTransactionFollowUps();
     const { mutateAsync: setPayees } = useSetActivityPayees();
     const { mutateAsync: resumePayees } = useResumeActivityPayees();
     const payeeOptions = usePayeeFilterOptions();
@@ -847,10 +856,13 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       (activityIds: string[], payee: PayeeValue | null) =>
         // The hook reports a failure.
         setPayees({ activityIds, payee }).then(
-          () => true,
+          () => {
+            if (payee && activityIds.length === 1) void offerPayee(activityIds[0]);
+            return true;
+          },
           () => false,
         ),
-      [setPayees],
+      [setPayees, offerPayee],
     );
     const handleResumePayee = useCallback(
       (activityIds: string[]) =>
@@ -882,9 +894,12 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
 
     const handleAssignCategory = useCallback(
       (activityId: string, taxonomyId: string, categoryId: string) => {
-        assignMutation.mutate({ activityId, taxonomyId, categoryId });
+        assignMutation.mutate(
+          { activityId, taxonomyId, categoryId },
+          { onSuccess: () => void offerCategory(activityId, { taxonomyId, categoryId }) },
+        );
       },
-      [assignMutation],
+      [assignMutation, offerCategory],
     );
     const handleClearCategory = useCallback(
       (activityId: string, taxonomyId: string) => {
@@ -1524,6 +1539,10 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           onOpenChange={setShowForm}
           activity={editingActivityForForm}
           onTransferClick={handleTransferClick}
+          onSaved={(activityId, { category, payee }) => {
+            if (category) void offerCategory(activityId, category);
+            if (payee) void offerPayee(activityId);
+          }}
           onLinkTransfer={(counterpartId, saved) =>
             editingActivity &&
             setTransferMatchDialog({
@@ -1535,6 +1554,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             })
           }
         />
+
+        {followUps}
 
         <SplitTransactionSheet
           open={!!splittingActivity}

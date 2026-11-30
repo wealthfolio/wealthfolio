@@ -40,7 +40,9 @@ use crate::activity_splits::{ActivitySplit, ActivitySplitRepositoryTrait, NewAct
 use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
-use crate::payees::{ActivityPayees, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary};
+use crate::payees::{
+    normalize_payee, ActivityPayees, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
+};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -147,6 +149,48 @@ impl CashActivityService {
     pub async fn set_payee(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()> {
         self.ensure_payee_batch(activity_ids).await?;
         self.payees.set_manual(activity_ids, payee_id).await
+    }
+
+    /// Sets the payee by hand on those of these transactions that still have
+    /// none, whatever happened since they were offered, and returns how many.
+    pub async fn set_unresolved_payees(
+        &self,
+        activity_ids: &[String],
+        payee_id: String,
+    ) -> Result<usize> {
+        self.ensure_payee_batch(activity_ids).await?;
+        self.payees
+            .set_manual_if_unresolved(activity_ids, payee_id)
+            .await
+    }
+
+    /// The transactions whose payee was not found yet, that go in the same
+    /// direction as this one and have a similar description, or note for those
+    /// without one. Newest first.
+    pub async fn similar_without_payee(&self, activity_id: &str) -> Result<Vec<CashActivity>> {
+        self.ensure_activity_in_spending_scope(activity_id).await?;
+        let mut rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let Some((bucket, text)) = rows
+            .iter()
+            .find(|row| row.activity.id == activity_id)
+            .filter(|row| row.cash_flow_bucket != CashFlowBucket::Neutral)
+            .and_then(|row| Some((row.cash_flow_bucket, similar_text(&row.activity)?)))
+        else {
+            return Ok(Vec::new());
+        };
+        rows.retain(|row| {
+            row.activity.id != activity_id
+                && row.cash_flow_bucket == bucket
+                && similar_text(&row.activity).as_ref() == Some(&text)
+        });
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        rows.retain(|row| payees.is_unresolved(&row.activity.id));
+        rows.truncate(MAX_PAYEE_BATCH);
+        Ok(rows)
     }
 
     /// The accounts of transactions whose payees may all be changed.
@@ -706,6 +750,19 @@ impl CashActivityService {
             let by_activity = group_assignments(&assignments);
             let splits = self.splits.list_for_activities(&ids).await?;
             let splits_by_activity = group_splits(&splits);
+            let payees = match req.status {
+                CashActivityStatusFilter::NoPayee | CashActivityStatusFilter::ToReview => {
+                    Some(self.payees_of(ids.iter()).await?)
+                }
+                _ => None,
+            };
+            let lacks_payee = |id: &str, bucket: CashFlowBucket| {
+                matches!(bucket, CashFlowBucket::Spending | CashFlowBucket::Income)
+                    && payees.as_ref().is_some_and(|p| p.is_unresolved(id))
+            };
+            let has_payees = payees
+                .as_ref()
+                .is_some_and(|payees| payees.directory.shown().next().is_some());
 
             activities.retain(|a| {
                 let asgs = by_activity.get(a.id.as_str());
@@ -735,6 +792,19 @@ impl CashActivityService {
                     }
                     CashActivityStatusFilter::Categorized => {
                         if !has_category {
+                            return false;
+                        }
+                    }
+                    CashActivityStatusFilter::NoPayee => {
+                        if !lacks_payee(&a.id, bucket) {
+                            return false;
+                        }
+                    }
+                    CashActivityStatusFilter::ToReview => {
+                        if !a.needs_review
+                            && has_category
+                            && !(has_payees && lacks_payee(&a.id, bucket))
+                        {
                             return false;
                         }
                     }
@@ -1049,6 +1119,21 @@ impl CashActivityService {
         &self,
         items: &[BulkCategoryAssignment],
     ) -> Result<Vec<ActivityTaxonomyAssignment>> {
+        self.ensure_category_batch(items).await?;
+        self.assignments
+            .assign_many_single_select_clearing_splits(items)
+            .await
+    }
+
+    /// Sets a category by hand on those of these transactions that still have
+    /// neither one nor splits, whatever happened since they were offered, and
+    /// returns how many.
+    pub async fn assign_uncategorized(&self, items: &[BulkCategoryAssignment]) -> Result<usize> {
+        self.ensure_category_batch(items).await?;
+        self.assignments.assign_uncategorized(items).await
+    }
+
+    async fn ensure_category_batch(&self, items: &[BulkCategoryAssignment]) -> Result<()> {
         let mut activity_ids = HashSet::new();
         let mut categories_by_taxonomy: HashMap<String, Vec<String>> = HashMap::new();
         // Read at most once for the whole batch, when the first row gets this
@@ -1090,9 +1175,7 @@ impl CashActivityService {
                 .into());
             }
         }
-        self.assignments
-            .assign_many_single_select_clearing_splits(items)
-            .await
+        Ok(())
     }
 
     pub async fn list_splits(&self, activity_id: &str) -> Result<Vec<ActivitySplit>> {
@@ -1636,6 +1719,15 @@ fn group_splits(splits: &[ActivitySplit]) -> HashMap<&str, Vec<&ActivitySplit>> 
             .push(split);
     }
     map
+}
+
+/// The text similar transactions share: the description, or the note.
+fn similar_text(activity: &Activity) -> Option<String> {
+    [&activity.description, &activity.notes]
+        .into_iter()
+        .flatten()
+        .map(|text| normalize_payee(text))
+        .find(|text| !text.is_empty())
 }
 
 fn retain_by_date_range(

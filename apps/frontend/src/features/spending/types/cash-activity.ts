@@ -42,7 +42,15 @@ export interface NewActivitySplit {
 export type CashFlowBucket = "spending" | "income" | "saving" | "neutral";
 export type TransferLinkStatus = "linked" | "unlinked" | "invalid";
 
-export type CashActivityStatusFilter = "all" | "needs_review" | "uncategorized" | "categorized";
+export type CashActivityStatusFilter =
+  | "all"
+  | "needs_review"
+  | "uncategorized"
+  | "categorized"
+  /** Spending and income whose payee was not found yet. */
+  | "no_payee"
+  /** To review, uncategorized, or without a payee once there are payees. */
+  | "to_review";
 
 export type CashActivitySortField = "date" | "amount";
 export type CashActivitySortDirection = "asc" | "desc";
@@ -50,6 +58,7 @@ export type CashActivitySortDirection = "asc" | "desc";
 /** Search request — mirrors `wealthfolio_spending::cash_activities::CashActivitySearchRequest`. */
 export interface CashActivitySearchRequest {
   search?: string;
+  activityIds?: string[];
   accountIds?: string[];
   activityTypes?: string[];
   categoryIds?: string[];
