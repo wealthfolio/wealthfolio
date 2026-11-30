@@ -10,6 +10,7 @@ use crate::{
 use axum::{routing::get, Json, Router};
 use serde::Deserialize;
 use tracing::info;
+use wealthfolio_connect::platform::USER_INSTITUTION_KIND;
 
 /// Get all platforms from local database
 async fn get_platforms(
@@ -23,7 +24,7 @@ async fn get_platforms(
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     // Without Connect, only the institutions the user created are listed.
     if !crate::features::connect_sync_enabled() {
-        platforms.retain(|platform| platform.external_id.is_none());
+        platforms.retain(|platform| platform.kind == USER_INSTITUTION_KIND);
     }
 
     info!("[Connect] Found {} platforms", platforms.len());

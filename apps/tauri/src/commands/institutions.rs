@@ -2,7 +2,7 @@
 //! Connect, so these commands are in every build.
 
 use crate::profiles::ConnectAccess;
-use wealthfolio_connect::Platform;
+use wealthfolio_connect::{platform::USER_INSTITUTION_KIND, Platform};
 
 /// Get all platforms
 #[tauri::command]
@@ -14,7 +14,7 @@ pub async fn get_platforms(state: ConnectAccess) -> Result<Vec<Platform>, String
         .map_err(|e| format!("Failed to get platforms: {}", e))?;
     // Without Connect, only the institutions the user created are listed.
     if !cfg!(feature = "connect-sync") {
-        platforms.retain(|platform| platform.external_id.is_none());
+        platforms.retain(|platform| platform.kind == USER_INSTITUTION_KIND);
     }
     Ok(platforms)
 }
