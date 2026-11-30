@@ -214,6 +214,7 @@ export function ActivityDataGrid({
             tax: leg.tax,
             fxRate: leg.fxRate,
             comment: leg.comment ?? undefined,
+            description: leg.description,
             assetId: "",
             assetSymbol: "CASH",
             isExternal: false,

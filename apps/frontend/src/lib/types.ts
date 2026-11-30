@@ -376,7 +376,7 @@ export interface ActivityCreate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
-  /** The statement's text. Accepted on create only; no update changes it. */
+  /** The statement's text. */
   description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
@@ -415,6 +415,8 @@ export interface ActivityUpdate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** Omit to keep the stored description; null or "" clears it. */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -460,6 +462,8 @@ export interface InternalTransferPairRequest {
    */
   fxRate?: string | number | null;
   notes?: string | null;
+  /** Set on both legs of a new pair; an edit changes `editedActivityId` only. */
+  description?: string | null;
   transferMode?: "cash";
 }
 

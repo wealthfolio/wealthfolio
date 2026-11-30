@@ -48,6 +48,7 @@ import {
   formRowClassName,
   formRowValueClassName,
   Icons,
+  Input,
   MoneyInput,
   RadioGroup,
   Select,
@@ -117,6 +118,7 @@ function buildFormSchema(t: TFunction) {
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
     amount: z.coerce.number().min(0, { message: t("spending:cashForm.amountNonNegative") }),
     notes: z.string().optional(),
+    description: z.string().optional(),
     // Advanced options. Currency defaults to the account's, so the common case
     // never sees these; a foreign charge on a domestic card needs both.
     currency: z.string().optional(),
@@ -146,6 +148,8 @@ interface FormValues {
   currency?: string;
   fxRate?: number;
   notes?: string;
+  /** Undefined until loaded or typed; a save then leaves the stored one alone. */
+  description?: string;
   category?: string;
 }
 
@@ -314,6 +318,7 @@ export function CashActivityForm({
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
       notes: activity?.notes ?? "",
+      description: activity?.description ?? undefined,
       category:
         activity?.categoryTaxonomyId && activity?.categoryId
           ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
@@ -335,6 +340,7 @@ export function CashActivityForm({
         currency: activity?.currency ?? "",
         fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
         notes: activity?.notes ?? "",
+        description: activity?.description ?? undefined,
         category:
           activity?.categoryTaxonomyId && activity?.categoryId
             ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
@@ -456,6 +462,7 @@ export function CashActivityForm({
           currency,
           fxRate,
           comment: values.notes ?? null,
+          description: values.description,
           metadata: cashActivityFlowMetadata(
             values.activityType,
             subtype,
@@ -475,6 +482,7 @@ export function CashActivityForm({
           currency,
           fxRate,
           comment: values.notes ?? null,
+          description: values.description,
           metadata: cashActivityFlowMetadata(values.activityType, subtype),
         };
         saved = await createActivity(create);
@@ -1106,6 +1114,32 @@ export function CashActivityForm({
     </FormItem>
   );
 
+  const descriptionField = (
+    <FormField
+      control={form.control}
+      name="description"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel className={cn(isMobile && "px-4 pt-3.5 text-base font-normal")}>
+            {t("activity:detail.description")}
+          </FormLabel>
+          <FormControl>
+            <Input
+              dir="auto"
+              className={cn(
+                isMobile &&
+                  "rounded-none border-0 bg-transparent px-4 shadow-none pointer-coarse:focus-visible:outline-none dark:bg-transparent",
+              )}
+              {...field}
+              value={field.value ?? ""}
+            />
+          </FormControl>
+          <FormMessage className={cn(isMobile && "px-4 pb-2")} />
+        </FormItem>
+      )}
+    />
+  );
+
   const notesField = (
     <FormField
       control={form.control}
@@ -1228,6 +1262,7 @@ export function CashActivityForm({
           {!isQuickEntry && amountField}
           {categoryField}
           {eventField}
+          {descriptionField}
           {notesField}
           {/* Collapsed by default, so the everyday case — a charge in
     the account's own currency — never sees it. Open, it
@@ -1276,7 +1311,10 @@ export function CashActivityForm({
       {showChoiceFields && !isQuickEntry && !isMobileCreate && transferButtonField}
       {showDetailsFields && (
         <>
-          <FormRowGroup>{notesField}</FormRowGroup>
+          <FormRowGroup>
+            {descriptionField}
+            {notesField}
+          </FormRowGroup>
           <FormRowGroup>
             <button
               type="button"
