@@ -146,7 +146,11 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
 
         match marker {
             0xC0 | 0xC2 => {
-                if frame.is_some() || segment.len() < 6 {
+                // Six bytes, then three for each component (at least one).
+                if frame.is_some()
+                    || segment.len() < 9
+                    || segment.len() != 6 + 3 * usize::from(segment[5])
+                {
                     return Err(malformed());
                 }
                 let height = u32::from(u16::from_be_bytes([segment[1], segment[2]]));
@@ -166,8 +170,11 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                 ));
             }
             0xDA => {
-                // A scan header names at least one component (6 bytes).
-                if frame.is_none() || segment.len() < 6 {
+                // Four bytes plus two for each component (at least one).
+                if frame.is_none()
+                    || segment.len() < 6
+                    || segment.len() != 4 + 2 * usize::from(segment[0])
+                {
                     return Err(malformed());
                 }
                 scanned = true;
@@ -428,6 +435,10 @@ mod tests {
         // A frame segment too short to hold its dimensions.
         not_valid(&jpeg(&segment(0xC0, &[8, 0, 10])));
 
+        // A frame with no components, and one with fewer than it declares.
+        not_valid(&jpeg(&segment(0xC0, &[8, 0, 10, 0, 10, 0])));
+        not_valid(&jpeg(&segment(0xC0, &[8, 0, 10, 0, 10, 3, 1, 0x11, 0])));
+
         // EOI with no frame at all, and EOI right after a frame with no scan.
         not_valid(&[0xFF, 0xD8, 0xFF, 0xD9]);
         let mut bytes = vec![0xFF, 0xD8];
@@ -435,16 +446,19 @@ mod tests {
         bytes.extend_from_slice(&[0xFF, 0xD9]);
         not_valid(&bytes);
 
-        // A scan with an empty header, and a scan with no data before EOI.
+        // A scan whose header is empty, names no component or names more than
+        // it holds, and a scan with no data before EOI.
         let empty_header = jpeg(&sof(0xC0, 10, 10));
         let sos = empty_header
             .windows(2)
             .position(|w| w == [0xFF, 0xDA])
             .unwrap();
-        let mut bytes = empty_header[..sos].to_vec();
-        bytes.extend(segment(0xDA, &[]));
-        bytes.extend_from_slice(&[0x12, 0xFF, 0xD9]);
-        not_valid(&bytes);
+        for header in [&[][..], &[0, 0, 0, 0, 0x3F, 0], &[2, 1, 0, 0, 0x3F, 0]] {
+            let mut bytes = empty_header[..sos].to_vec();
+            bytes.extend(segment(0xDA, header));
+            bytes.extend_from_slice(&[0x12, 0xFF, 0xD9]);
+            not_valid(&bytes);
+        }
         for scan in [&[][..], &[0xFF], &[0xFF, 0xD0]] {
             let mut bytes = empty_header[..sos].to_vec();
             bytes.extend(segment(0xDA, &[1, 1, 0, 0, 0x3F, 0]));
