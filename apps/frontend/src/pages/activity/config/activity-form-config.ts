@@ -7,7 +7,7 @@ import {
   METADATA_CONTRACT_MULTIPLIER,
   QuoteMode,
 } from "@/lib/constants";
-import { isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
+import { editableNote, isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
 import { chargeLineDefaults, chargeLinesMetadata } from "@/lib/activity-charges";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import type { ActivityDetails } from "@/lib/types";
@@ -103,7 +103,7 @@ function getBaseDefaults(
   return {
     accountId: activity?.accountId ?? (accounts.length === 1 ? accounts[0].value : ""),
     activityDate: activity?.date ? new Date(activity.date) : new Date(),
-    comment: activity?.comment ?? null,
+    comment: editableNote(activity?.comment, activity) ?? null,
     description: activity?.description ?? undefined,
   };
 }
@@ -497,7 +497,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         assetId: transferIsSecurity ? (activity?.assetSymbol ?? activity?.assetId ?? null) : null,
         quantity: transferIsSecurity ? (absNum(activity?.quantity) ?? null) : null,
         unitPrice: transferIsSecurity ? (absNum(activity?.unitPrice) ?? null) : null,
-        comment: activity?.comment ?? null,
+        comment: editableNote(activity?.comment, activity) ?? null,
         description: activity?.description ?? undefined,
         // Advanced options
         currency: activity?.currency,
