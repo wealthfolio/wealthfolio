@@ -930,6 +930,86 @@ mod encryption_tests {
 #[cfg(test)]
 mod test_helpers {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+
+    /// Returns a path to a pre-migrated, WAL-checkpointed plaintext SQLite
+    /// template database keyed to the current test executable's fingerprint.
+    ///
+    /// Sharing the template file in `std::env::temp_dir()` avoids re-running
+    /// all embedded Diesel migrations with `PRAGMA synchronous = FULL` in every
+    /// repository unit test — across both in-process `cargo test` threads and
+    /// separate `cargo-nextest` processes.
+    fn migrated_template_path() -> Result<&'static PathBuf> {
+        static TEMPLATE_PATH: OnceLock<PathBuf> = OnceLock::new();
+        if let Some(path) = TEMPLATE_PATH.get() {
+            if path.exists() {
+                return Ok(path);
+            }
+        }
+
+        let mut hasher = Sha256::new();
+        if let Ok(exe) = std::env::current_exe() {
+            hasher.update(exe.to_string_lossy().as_bytes());
+            if let Ok(meta) = fs::metadata(&exe) {
+                hasher.update(meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        hasher.update(dur.as_nanos().to_le_bytes());
+                    }
+                }
+            }
+        }
+        let fingerprint = hex::encode(&hasher.finalize()[..8]);
+        let template_path =
+            std::env::temp_dir().join(format!("wf-storage-test-template-{fingerprint}.db"));
+
+        if !template_path.exists() {
+            let staging_path = std::env::temp_dir().join(format!(
+                "wf-storage-test-template-{fingerprint}-{}-{}.tmp",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let staging_str = staging_path.to_string_lossy().to_string();
+            let init_result = (|| -> Result<()> {
+                let access = DbAccess::plaintext(&staging_str);
+                access.prepare()?;
+                access.run_migrations()?;
+                // Switch to DELETE journal mode briefly so no -wal/-shm sidecars
+                // are required to open a copied file, then restore WAL metadata.
+                let mut conn = access.connect()?;
+                conn.batch_execute(
+                    "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;",
+                )
+                .map_err(StorageError::from)?;
+                drop(conn);
+                Ok(())
+            })();
+
+            if let Err(err) = init_result {
+                let _ = fs::remove_file(&staging_path);
+                let _ = fs::remove_file(format!("{staging_str}-wal"));
+                let _ = fs::remove_file(format!("{staging_str}-shm"));
+                return Err(err);
+            }
+
+            let _ = fs::remove_file(format!("{staging_str}-wal"));
+            let _ = fs::remove_file(format!("{staging_str}-shm"));
+
+            // Atomically publish the template; if another nextest process won
+            // the race, discard our staging copy and reuse theirs.
+            if fs::rename(&staging_path, &template_path).is_err() {
+                let _ = fs::remove_file(&staging_path);
+                if !template_path.exists() {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(
+                        "Failed to publish pre-migrated SQLite test template".to_string(),
+                    )));
+                }
+            }
+        }
+
+        Ok(TEMPLATE_PATH.get_or_init(|| template_path))
+    }
 
     pub(crate) fn init(app_data_dir: &str) -> Result<String> {
         let access = DbAccess::plaintext(get_db_path(app_data_dir));
@@ -938,7 +1018,20 @@ mod test_helpers {
     }
 
     pub(crate) fn run_migrations(db_path: &str) -> Result<()> {
-        DbAccess::plaintext(db_path).run_migrations()
+        let target = Path::new(db_path);
+        // Preserve exact real migration behavior whenever a test passes an
+        // already-populated database file.
+        if fs::metadata(target).map(|m| m.len() > 0).unwrap_or(false) {
+            return DbAccess::plaintext(db_path).run_migrations();
+        }
+        create_parent_dir(target)?;
+        let template = migrated_template_path()?;
+        fs::copy(template, target).map_err(|e| {
+            Error::Database(DatabaseError::MigrationFailed(format!(
+                "Failed to copy test SQLite template: {e}"
+            )))
+        })?;
+        Ok(())
     }
 
     pub(crate) fn create_pool(db_path: &str) -> Result<Arc<DbPool>> {
