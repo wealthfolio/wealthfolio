@@ -202,7 +202,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0 -C link-arg=-fuse-ld=lld"
+      RUSTFLAGS: "-C debuginfo=0"
 
     steps:
       - name: Checkout code
@@ -225,7 +225,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev lld
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
 
       - name: Create dist folder for Tauri context
         run:
@@ -247,7 +247,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0 -C link-arg=-fuse-ld=lld"
+      RUSTFLAGS: "-C debuginfo=0"
 
     steps:
       - name: Checkout code
@@ -268,7 +268,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev lld
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
 
       - name: Create dist folder for Tauri context
         run:
@@ -298,7 +298,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0 -C link-arg=-fuse-ld=lld"
+      RUSTFLAGS: "-C debuginfo=0"
 
     steps:
       - name: Checkout code
@@ -312,13 +312,6 @@ jobs:
         with:
           shared-key: pr-rust-check
           save-if: false
-
-      - name: Install linker
-        # wealthfolio-server does not link GTK/WebKit; only lld is needed to
-        # match the shared RUSTFLAGS used for proc-macros and build scripts.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lld
 
       - name: Check release build (src-server)
         run: cargo check --locked -p wealthfolio-server --release

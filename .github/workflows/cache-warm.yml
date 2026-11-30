@@ -148,7 +148,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0 -C link-arg=-fuse-ld=lld"
+      RUSTFLAGS: "-C debuginfo=0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -166,7 +166,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev lld
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
 
       - name: Stub frontend dist
         run:
