@@ -807,7 +807,6 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
-        // Set at creation only: an update never carries it.
         description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
@@ -840,6 +839,7 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
+        description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
       });
