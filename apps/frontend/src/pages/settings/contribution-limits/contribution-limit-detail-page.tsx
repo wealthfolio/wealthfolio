@@ -63,6 +63,7 @@ export function ContributionLimitDetailPage() {
       label: account.name,
       currency: account.currency,
       accountType: account.accountType,
+      platformId: account.platformId,
       restrictionLevel: getActivityRestrictionLevel(account),
     }));
   // Opens the activity's own edit form, where a transfer can be marked external.

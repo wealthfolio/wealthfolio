@@ -171,23 +171,28 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                     return Err(malformed());
                 }
                 scanned = true;
-                let scan_start = pos;
+                let mut has_data = false;
                 // Entropy-coded data runs to the next marker that is not a
                 // stuffed zero or a restart marker.
                 loop {
                     let Some(offset) = bytes[pos..].iter().position(|&b| b == 0xFF) else {
                         return Err(malformed());
                     };
+                    has_data |= offset > 0;
                     pos += offset;
                     match bytes.get(pos + 1) {
                         None => return Err(malformed()),
-                        Some(0x00) | Some(0xD0..=0xD7) => pos += 2,
+                        Some(0x00) => {
+                            has_data = true;
+                            pos += 2;
+                        }
+                        Some(0xD0..=0xD7) => pos += 2,
                         Some(0xFF) => pos += 1,
                         Some(_) => break,
                     }
                 }
-                // The scan holds data, which may itself start with a stuffed 0xFF.
-                if pos == scan_start {
+                // Fill bytes and restart markers alone are not image data.
+                if !has_data {
                     return Err(malformed());
                 }
             }
@@ -440,10 +445,13 @@ mod tests {
         bytes.extend(segment(0xDA, &[]));
         bytes.extend_from_slice(&[0x12, 0xFF, 0xD9]);
         not_valid(&bytes);
-        let mut bytes = empty_header[..sos].to_vec();
-        bytes.extend(segment(0xDA, &[1, 1, 0, 0, 0x3F, 0]));
-        bytes.extend_from_slice(&[0xFF, 0xD9]);
-        not_valid(&bytes);
+        for scan in [&[][..], &[0xFF], &[0xFF, 0xD0]] {
+            let mut bytes = empty_header[..sos].to_vec();
+            bytes.extend(segment(0xDA, &[1, 1, 0, 0, 0x3F, 0]));
+            bytes.extend_from_slice(scan);
+            bytes.extend_from_slice(&[0xFF, 0xD9]);
+            not_valid(&bytes);
+        }
     }
 
     #[test]

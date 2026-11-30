@@ -1486,6 +1486,7 @@ function MobileAccountSheet({
                   <AccountTypeIconTile
                     accountType={account.accountType}
                     accountId={account.value}
+                    platformId={account.platformId}
                   />
                   <span className="min-w-0 flex-1 truncate">{account.label}</span>
                   <span className="text-muted-foreground shrink-0 text-sm">{account.currency}</span>
