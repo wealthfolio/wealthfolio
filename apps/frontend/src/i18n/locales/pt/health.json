@@ -112,7 +112,7 @@
       "title_one": "Um preço ou valor precisa de revisão",
       "title_other": "{{count}} preços ou valores precisam de revisão",
       "title_many": "{{count}} preços ou valores precisam de revisão",
-      "message": "Algumas posições não tinham um preço de mercado utilizável em dias em que foram mantidas. Um preço de 0 não é usado: o símbolo pode estar incorreto ou o preço pode ser pequeno demais para ser exibido. Até que haja um preço utilizável disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção, uma posição sem custo de aquisição ou uma cujo custo não tem taxa de câmbio é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
+      "message": "Algumas posições não tinham nenhum preço para usar em dias em que você as mantinha. Zeros não contam. Em preços automáticos, um 0 pode significar que o símbolo está incorreto ou que o preço é pequeno demais para o provedor informar. Nesses dias, essas posições são avaliadas pelo custo de aquisição. Opções e posições sem custo de aquisição, ou sem taxa de câmbio para convertê-lo, são excluídas. Por isso, alguns retornos podem ficar incompletos ou indisponíveis. Reobtenha os preços automáticos ou adicione manualmente os preços que faltam."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "A cobertura do custo de aquisição está incompleta",

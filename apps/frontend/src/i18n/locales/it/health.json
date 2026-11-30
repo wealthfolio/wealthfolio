@@ -112,7 +112,7 @@
       "title_one": "Un prezzo o valore da verificare",
       "title_many": "{{count}} prezzi o valori da verificare",
       "title_other": "{{count}} prezzi o valori da verificare",
-      "message": "Alcune posizioni non avevano un prezzo di mercato utilizzabile in giorni in cui erano detenute. Un prezzo pari a 0 non viene utilizzato: il simbolo potrebbe essere errato o il prezzo troppo piccolo per essere mostrato. Finché non è disponibile un prezzo utilizzabile, la posizione è valutata al costo di carico; un contratto di opzione, una posizione senza costo di carico o una il cui costo non ha un tasso di cambio viene esclusa, e i rendimenti interessati sono contrassegnati come non disponibili o degradati. Controlla i prezzi mancanti o le valutazioni manuali."
+      "message": "Alcune posizioni non avevano un prezzo da usare in giorni in cui le detenevi. Gli zeri non contano. Per i prezzi automatici, uno 0 può indicare che il simbolo è errato o che il prezzo è troppo piccolo per essere riportato dal provider. In quei giorni, queste posizioni sono valutate al costo di carico. Le opzioni e le posizioni senza costo di carico, o senza un tasso di cambio per convertirlo, vengono escluse, quindi alcuni rendimenti potrebbero essere incompleti o non disponibili. Recupera nuovamente i prezzi automatici oppure aggiungi tu i prezzi mancanti."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La copertura del costo di carico è incompleta",

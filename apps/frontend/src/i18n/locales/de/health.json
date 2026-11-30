@@ -93,7 +93,7 @@
     "data_incomplete_valuation_value": {
       "title_one": "Ein Preis oder Wert muss geprüft werden",
       "title_other": "{{count}} Preise oder Werte müssen geprüft werden",
-      "message": "Für einige Positionen gab es an Tagen, an denen sie gehalten wurden, keinen verwendbaren Marktkurs. Ein Kurs von 0 wird nicht verwendet: Das Symbol ist möglicherweise falsch, oder der Kurs ist zu klein, um angezeigt zu werden. Bis ein verwendbarer Kurs verfügbar ist, wird eine Position zu ihren Anschaffungskosten bewertet; ein Optionskontrakt, eine Position ohne Anschaffungskosten oder eine, deren Anschaffungskosten kein Wechselkurs umrechnet, wird ausgelassen, und betroffene Renditen werden als nicht verfügbar oder eingeschränkt markiert. Überprüfen Sie fehlende Kurse oder manuelle Bewertungen."
+      "message": "Für einige Positionen gab es an Tagen, an denen Sie sie gehalten haben, keinen Kurs, der genutzt werden kann. Kurse von 0 zählen nicht. Bei automatischen Kursen kann eine 0 bedeuten, dass das Symbol falsch oder der Kurs so klein ist, dass der Anbieter ihn nicht liefern kann. An diesen Tagen werden diese Positionen zu ihren Anschaffungskosten bewertet. Optionen sowie Positionen ohne Anschaffungskosten oder ohne Wechselkurs dafür werden ausgelassen. Daher können einige Renditen unvollständig oder nicht verfügbar sein. Laden Sie automatische Kurse neu oder fügen Sie die fehlenden Kurse selbst hinzu."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Kostenbasisabdeckung ist unvollständig",

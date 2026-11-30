@@ -705,7 +705,7 @@ describe("IssueDetailSheet", () => {
     // Nothing was carried forward to these days: the issue's own explanation.
     expect(
       screen.getByText(
-        /A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show/,
+        /a 0 can mean the symbol is wrong or the price is too small for the provider to report/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/carried-forward|holidays/i)).not.toBeInTheDocument();

@@ -441,8 +441,13 @@ async fn health_reports_a_holding_whose_closes_are_zero_until_a_usable_one() {
             .find(|issue| issue.code.as_deref() == Some("data_incomplete_valuation_value"));
         assert_eq!(shown.is_some(), !expected.is_empty(), "{case}");
         if let Some(shown) = shown {
-            assert!(shown.message.contains("A price of 0 isn't used"), "{case}");
-            assert!(shown.message.contains("too small to show"), "{case}");
+            assert!(shown.message.contains("Prices of 0 don't count"), "{case}");
+            assert!(
+                shown
+                    .message
+                    .contains("too small for the provider to report"),
+                "{case}"
+            );
         }
     }
 }
