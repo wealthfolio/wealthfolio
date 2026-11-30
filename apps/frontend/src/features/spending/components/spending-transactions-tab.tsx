@@ -668,6 +668,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           amount: a.amount,
           activityDate: new Date().toISOString(),
           comment: a.notes,
+          description: a.description,
           metadata:
             activityType === ActivityType.CREDIT
               ? cashActivityFlowMetadata(activityType, a.subtype, boundaryMetadata)
