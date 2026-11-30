@@ -11,7 +11,6 @@ const CLOUD_SYNC_INVALIDATION_EXCLUSIONS = new Set<string>([
   QueryKeys.SUBSCRIPTION_PLANS,
   QueryKeys.SUBSCRIPTION_PLANS_PUBLIC,
   QueryKeys.SYNCED_ACCOUNTS,
-  QueryKeys.PLATFORMS,
 ]);
 
 /**
