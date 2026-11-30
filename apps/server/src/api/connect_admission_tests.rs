@@ -184,6 +184,17 @@ async fn institutions_are_created_and_listed_behind_the_connect_guard() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     drop(transition);
 
+    // A broker can send a slug without an external id.
+    state
+        .connect_sync_service
+        .sync_connections(vec![serde_json::from_value(json!({
+            "id": "connection", "disabled": false,
+            "brokerage": {"slug": "SLUG_ONLY", "name": "Slug Only"}
+        }))
+        .unwrap()])
+        .await
+        .unwrap();
+
     let mut bodies = Vec::new();
     for (method, body) in [("POST", json!({"name": "My Bank"})), ("GET", json!({}))] {
         let response = send(method, body).await.unwrap();
@@ -199,6 +210,15 @@ async fn institutions_are_created_and_listed_behind_the_connect_guard() {
         .unwrap()
         .iter()
         .any(|platform| platform["id"] == bodies[0]["id"]));
+    // Connect's platforms are listed only where Connect is built in.
+    assert_eq!(
+        bodies[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|platform| platform["id"] == "SLUG_ONLY"),
+        crate::features::connect_sync_enabled()
+    );
 }
 
 #[tokio::test]
