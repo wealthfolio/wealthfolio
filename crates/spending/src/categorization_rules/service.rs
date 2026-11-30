@@ -23,8 +23,8 @@ use crate::activity_assignments::{
 };
 use crate::error::SpendingError;
 use crate::payees::{
-    accepts_automatic_payee, ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment,
-    PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
+    accepts_automatic_payee, ActivityPayee, ActivityPayees, AutomaticPayee,
+    AutomaticPayeeAssignment, PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
 };
 
 pub struct CategorizationRulesService {
@@ -42,12 +42,7 @@ pub struct CategorizationRulesService {
 struct RuleRun {
     activities: Vec<CashActivity>,
     rules: Vec<CategorizationRule>,
-    payees: Option<RunPayees>,
-}
-
-struct RunPayees {
-    links: HashMap<String, ActivityPayee>,
-    directory: PayeeDirectory,
+    payees: Option<ActivityPayees>,
 }
 
 impl RuleRun {
@@ -58,33 +53,42 @@ impl RuleRun {
     }
 
     fn subject<'a>(&'a self, row: &'a CashActivity) -> RuleSubject<'a> {
+        let id = &row.activity.id;
         let payees = self.payees.as_ref();
-        let link = payees.and_then(|payees| payees.links.get(&row.activity.id));
-        let payee = payees
-            .zip(link)
-            .and_then(|(payees, link)| payees.directory.payee_of(link));
         RuleSubject::new(
             &row.activity,
-            link.and_then(|link| link.imported_name.as_deref()),
-            payee.map(|payee| payee.id.as_str()),
+            payees.and_then(|payees| payees.imported_name(id)),
+            payees
+                .and_then(|payees| payees.payee(id))
+                .map(|payee| payee.id.as_str()),
         )
     }
-}
 
-impl RunPayees {
-    /// The payees as the assignments would leave them. One that would be
-    /// created is none here: no rule can name it yet.
-    fn project(&mut self, assignments: Vec<AutomaticPayeeAssignment>) {
+    /// The payees as the assignments would leave them, and how many rows that
+    /// changes. One that would be created is none here: no rule can name it
+    /// yet.
+    fn project_payees(&mut self, assignments: Vec<AutomaticPayeeAssignment>) -> usize {
+        let Some(payees) = &mut self.payees else {
+            return 0;
+        };
+        let mut changed = 0;
         for AutomaticPayeeAssignment { activity_id, payee } in assignments {
             let source = payee.source().to_string();
             let payee_id = match payee {
                 AutomaticPayee::Rule(id) | AutomaticPayee::History(id) => Some(id),
-                AutomaticPayee::Named(name) => self
+                AutomaticPayee::Named(name) => payees
                     .directory
                     .find_by_name(&name)
                     .map(|payee| payee.id.clone()),
             };
-            let link = self.links.entry(activity_id.clone());
+            let shown = payees.payee(&activity_id).map(|payee| payee.id.as_str());
+            let new = payee_id
+                .as_deref()
+                .map(|id| payees.directory.canonical_id(id));
+            if new != Some(shown) {
+                changed += 1;
+            }
+            let link = payees.links.entry(activity_id.clone());
             let link = link.or_insert_with(|| ActivityPayee {
                 activity_id,
                 payee_id: None,
@@ -94,6 +98,7 @@ impl RunPayees {
             link.payee_id = payee_id;
             link.source = source;
         }
+        changed
     }
 }
 
@@ -299,9 +304,13 @@ impl CategorizationRulesService {
         }
         let _guard = self.rerun_lock.lock().await;
         let mut run = self.load_run(account_ids).await?;
+        let mut payees_changed = 0;
         match self.assign_payees(&run, !only_uncategorized).await {
-            Ok(true) => run.payees = self.load_payees(&run.activities).await,
-            Ok(false) => {}
+            Ok(Some(changed)) => {
+                payees_changed = changed;
+                run.payees = self.load_payees(&run.activities).await;
+            }
+            Ok(None) => {}
             Err(err) => log::error!("Could not set payees, categorizing by the stored ones: {err}"),
         }
         let (matched, items, incompatible, without_target) = plan_rerun(&run);
@@ -311,7 +320,11 @@ impl CategorizationRulesService {
             .await?;
         decisions.incompatible = incompatible;
         decisions.without_target = without_target;
-        Ok(super::model::CategorizationRunSummary { matched, decisions })
+        Ok(super::model::CategorizationRunSummary {
+            matched,
+            payees_changed,
+            decisions,
+        })
     }
     pub async fn preview_rerun(
         &self,
@@ -322,12 +335,9 @@ impl CategorizationRulesService {
             return Ok(Default::default());
         }
         let mut run = self.load_run(account_ids).await?;
+        let mut payees_changed = 0;
         match self.plan_payees(&run, !only_uncategorized).await {
-            Ok(assignments) => {
-                if let Some(payees) = &mut run.payees {
-                    payees.project(assignments);
-                }
-            }
+            Ok(assignments) => payees_changed = run.project_payees(assignments),
             Err(err) => log::error!("Could not find payees, previewing the stored ones: {err}"),
         }
         let (matched, items, incompatible, without_target) = plan_rerun(&run);
@@ -337,7 +347,11 @@ impl CategorizationRulesService {
             .await?;
         decisions.incompatible = incompatible;
         decisions.without_target = without_target;
-        Ok(super::model::CategorizationRunSummary { matched, decisions })
+        Ok(super::model::CategorizationRunSummary {
+            matched,
+            payees_changed,
+            decisions,
+        })
     }
 
     async fn load_run(&self, account_ids: &[String]) -> Result<RuleRun> {
@@ -351,15 +365,10 @@ impl CategorizationRulesService {
         })
     }
 
-    async fn load_payees(&self, activities: &[CashActivity]) -> Option<RunPayees> {
+    async fn load_payees(&self, activities: &[CashActivity]) -> Option<ActivityPayees> {
         let ids: Vec<String> = activities.iter().map(|a| a.activity.id.clone()).collect();
-        let load = async {
-            anyhow::Ok(RunPayees {
-                links: self.payees.links_for_activities(&ids).await?,
-                directory: self.payees.directory().await?,
-            })
-        };
-        load.await
+        ActivityPayees::load(self.payees.as_ref(), &ids)
+            .await
             .map_err(|err| log::error!("Could not read payees, running rules without them: {err}"))
             .ok()
     }
@@ -393,10 +402,9 @@ impl CategorizationRulesService {
             .into_iter()
             .filter_map(|row| {
                 let id = &row.activity.id;
-                let link = payees.links.get(id);
                 let payee = AutomaticPayee::find(
                     match_payee(&compiled, &run.subject(row)),
-                    link.and_then(|link| link.imported_name.as_deref()),
+                    payees.imported_name(id),
                     &history,
                 )?;
                 Some(AutomaticPayeeAssignment {
@@ -407,14 +415,30 @@ impl CategorizationRulesService {
             .collect())
     }
 
-    /// Whether anything was sent to be written.
-    async fn assign_payees(&self, run: &RuleRun, overwrite: bool) -> Result<bool> {
+    /// Drops what the user chose for these transactions, or that they have no
+    /// payee, and finds their payees again. Nothing else changes: their
+    /// categories and every other row wait for the next run. If no payee can
+    /// be found now, the next run looks again.
+    pub async fn resume_payees(&self, activity_ids: &[String]) -> Result<()> {
+        let _guard = self.rerun_lock.lock().await;
+        let account_ids = self.cash_service.resume_payees(activity_ids).await?;
+        let mut run = self.load_run(&account_ids).await?;
+        run.activities
+            .retain(|row| activity_ids.contains(&row.activity.id));
+        if let Err(err) = self.assign_payees(&run, false).await {
+            log::error!("Could not find payees again: {err}");
+        }
+        Ok(())
+    }
+
+    /// How many rows changed. None when nothing was sent to be written.
+    async fn assign_payees(&self, run: &RuleRun, overwrite: bool) -> Result<Option<usize>> {
         let assignments = self.plan_payees(run, overwrite).await?;
         if assignments.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
-        self.payees.assign_automatic(assignments, overwrite).await?;
-        Ok(true)
+        let changed = self.payees.assign_automatic(assignments, overwrite).await?;
+        Ok(Some(changed))
     }
 
     /// List the bundled presets, marking which ones the user already has installed
@@ -2465,15 +2489,21 @@ mod tests {
             payees.set_link("moved_out", None, Some("Own account"), "import");
 
             let (service, _) = payee_service(vec![], activities.clone(), &payees);
-            service
+            let preview = service
                 .preview_rerun(&["acct1".to_string()], !overwrite)
                 .await
                 .unwrap();
             assert_eq!(payees.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
-            service
-                .rerun_all(&["acct1".to_string()], !overwrite)
+            let summary = service
+                .rerun_detailed(&["acct1".to_string()], !overwrite)
                 .await
                 .unwrap();
+            let writes = payees.writes.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(writes, if overwrite { 3 } else { 2 });
+            assert_eq!(
+                (preview.payees_changed, summary.payees_changed),
+                (writes, writes)
+            );
 
             assert_eq!(payees.link("new"), linked("New  Shop", "import"));
             assert_eq!(payees.link("known"), linked("Known", "import"));
@@ -2643,6 +2673,46 @@ mod tests {
                 assert_eq!(preview.matched, summary.matched);
                 assert_eq!(preview.decisions.eligible, expected.len());
             }
+        }
+    }
+
+    /// A rule that only sets a payee changes no category, so the preview and
+    /// the run say how many payees it changes, and never one set by hand.
+    #[tokio::test]
+    async fn a_rule_that_only_sets_a_payee_says_what_it_changes() {
+        let activities: Vec<Activity> = ["none", "by_rule", "already", "by_hand", "cleared"]
+            .iter()
+            .map(|id| mk_activity(id, "acct1", "SQ COFFEE"))
+            .collect();
+        let mut sets_cafe = mk_rule("sets", "COFFEE", "spending_categories", "none", 50);
+        sets_cafe.taxonomy_id = None;
+        sets_cafe.category_id = None;
+        sets_cafe.payee_id = Some("Cafe".into());
+
+        for (overwrite, changed) in [(false, 1), (true, 2)] {
+            let payees = Arc::new(MemoryPayees::default());
+            payees.add_payee("Cafe");
+            payees.add_payee("Other");
+            payees.set_link("by_rule", Some("Other"), None, "rule");
+            payees.set_link("already", Some("Cafe"), None, "rule");
+            payees.set_link("by_hand", Some("Other"), None, "manual");
+            payees.set_link("cleared", None, None, "manual");
+            let (service, _) = payee_service(vec![sets_cafe.clone()], activities.clone(), &payees);
+            let accounts = ["acct1".to_string()];
+            let preview = service.preview_rerun(&accounts, !overwrite).await.unwrap();
+            let summary = service.rerun_detailed(&accounts, !overwrite).await.unwrap();
+            for result in [preview, summary] {
+                assert_eq!(
+                    (
+                        result.matched,
+                        result.decisions.changed,
+                        result.payees_changed
+                    ),
+                    (0, 0, changed)
+                );
+            }
+            assert_eq!(payees.link("by_hand"), linked("Other", "manual"));
+            assert_eq!(payees.link("cleared"), Some((None, "manual".into())));
         }
     }
 

@@ -5,6 +5,7 @@
 //! reference into the payee to show: merges are followed, and a payee this
 //! device does not have is no payee. Every read goes through it.
 
+mod activity_payees;
 pub mod brands;
 mod directory;
 mod model;
@@ -14,6 +15,7 @@ mod service;
 pub(crate) mod testing;
 mod traits;
 
+pub use activity_payees::{ActivityPayees, NO_PAYEE_FILTER};
 pub use directory::PayeeDirectory;
 pub use model::{
     validate_payee_name, ActivityPayee, NewPayee, Payee, PayeeListItem, PayeeMerge, PayeeSummary,

@@ -87,6 +87,7 @@
     "runProtected": "Categorie o suddivisioni esistenti mantenute: {{count}}.",
     "runUnchanged": "Già categorizzate come richiesto: {{count}}.",
     "runWithoutTarget": "Corrispondenze senza categoria di destinazione: {{count}}.",
+    "runPayees": "Transazioni con beneficiario aggiornato: {{count}}.",
     "matchContains": "contiene",
     "matchStartsWith": "inizia con",
     "matchExact": "esatto",

@@ -14,6 +14,21 @@ export interface Payee extends PayeeSummary {
   mergedIds: string[];
 }
 
+/** What a payee's Spending transactions add up to, in the base currency. */
+export interface PayeeUsage {
+  payeeId: string;
+  transactionCount: number;
+  /** Less refunds, without excluded categories. */
+  spent: number;
+  income: number;
+  /** RFC3339. */
+  lastDate: string;
+  /** The names sources gave this payee, most frequent first. */
+  importedNames: string[];
+  /** An amount has no exchange rate and is left out. */
+  missingRates: boolean;
+}
+
 export interface NewPayee {
   name: string;
   icon?: string | null;

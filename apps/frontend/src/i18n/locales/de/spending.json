@@ -86,6 +86,7 @@
     "runProtected": "Bestehende Kategorien oder Aufteilungen beibehalten: {{count}}.",
     "runUnchanged": "Bereits wie gewünscht kategorisiert: {{count}}.",
     "runWithoutTarget": "Treffer ohne Zielkategorie: {{count}}.",
+    "runPayees": "Transaktionen mit aktualisiertem Empfänger: {{count}}.",
     "matchContains": "enthält",
     "matchStartsWith": "beginnt mit",
     "matchExact": "exakt",

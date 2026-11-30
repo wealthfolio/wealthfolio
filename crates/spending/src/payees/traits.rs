@@ -39,10 +39,10 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// in the transaction: it must still accept one
     /// ([`super::accepts_automatic_payee`]), its activity and the payee must
     /// still exist, and a link that already stands for the payee, also through
-    /// a merge, is left as it is.
+    /// a merge, is left as it is. Returns how many rows changed.
     async fn assign_automatic(
         &self,
         assignments: Vec<AutomaticPayeeAssignment>,
         overwrite: bool,
-    ) -> Result<()>;
+    ) -> Result<usize>;
 }

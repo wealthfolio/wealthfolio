@@ -1,4 +1,5 @@
 import type { Activity } from "@/lib/types";
+import type { PayeeSummary } from "./payee";
 
 export interface CashActivityFilter {
   accountIds?: string[];
@@ -54,6 +55,8 @@ export interface CashActivitySearchRequest {
   categoryIds?: string[];
   subcategoryIds?: string[];
   eventIds?: string[];
+  /** `NO_PAYEE_FILTER` is the transactions without a payee. */
+  payeeIds?: string[];
   status?: CashActivityStatusFilter;
   startDate?: string;
   endDate?: string;
@@ -81,6 +84,10 @@ export interface CashActivity extends Activity {
   splits: ActivitySplit[];
   /** Spending event tag from the `activity_events` join. `undefined` when untagged. */
   eventId?: string | null;
+  /** The payee to show; absent when there is none or it was deleted. */
+  payee?: PayeeSummary | null;
+  /** What the bank or file called the other party. Not shown as the payee. */
+  importedPayee?: string | null;
   /** Transfer pair validity for effective TRANSFER_IN / TRANSFER_OUT rows. */
   transferLinkStatus?: TransferLinkStatus | null;
   /**
