@@ -55,6 +55,12 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "spending_events",
     // Spending activity↔event tag. Depends on: activities, spending_events
     "spending_activity_events",
+    // Spending payees. No FK deps: every reference to a payee is a plain ID.
+    "spending_payees",
+    "spending_payee_merges",
+    "spending_subscriptions",
+    // Spending activity↔payee row. Depends on: activities
+    "spending_activity_payees",
     // Depends on: budget_groups, taxonomy_categories
     "budget_group_assignments",
     "budget_targets",
@@ -89,9 +95,10 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-/// Version 8 adds `activities.description` and replaces `asset_logos` with
-/// `entity_images`. From version 8 a snapshot is restored only at the app's
-/// own version: an older one would drop what it lacks.
+/// Version 8 adds `activities.description`, replaces `asset_logos` with
+/// `entity_images`, and adds the payee tables and the rules' payee columns,
+/// which ship in the same release. From version 8 a snapshot is restored only
+/// at the app's own version: an older one would drop what it lacks.
 pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
 /// Longest entity id the sync relay accepts.
@@ -164,6 +171,12 @@ pub enum SyncEntity {
     SpendingPresetRuleDeletion,
     SpendingEvent,
     SpendingEventType,
+    SpendingPayee,
+    /// Which payee an activity is with (PK activity_id).
+    SpendingActivityPayee,
+    /// A payee merged into another (PK source_id).
+    SpendingPayeeMerge,
+    SpendingSubscription,
     BudgetGroup,
     BudgetGroupAssignment,
     BudgetTarget,
@@ -217,6 +230,8 @@ impl SyncEntity {
             | SyncEntity::AppPreference
             | SyncEntity::ActivityTaxonomyAssignment
             | SyncEntity::SpendingActivityEvent
+            | SyncEntity::SpendingActivityPayee
+            | SyncEntity::SpendingPayeeMerge
             | SyncEntity::SpendingCategorizationRule
             | SyncEntity::SpendingPresetRuleDeletion
             | SyncEntity::BudgetGroupAssignment
@@ -248,6 +263,8 @@ impl SyncEntity {
             | SyncEntity::SpendingActivitySplit
             | SyncEntity::SpendingEvent
             | SyncEntity::SpendingEventType
+            | SyncEntity::SpendingPayee
+            | SyncEntity::SpendingSubscription
             | SyncEntity::BudgetGroup => false,
         }
     }
@@ -514,6 +531,10 @@ mod tests {
             SyncEntity::SpendingPresetRuleDeletion,
             SyncEntity::SpendingEvent,
             SyncEntity::SpendingEventType,
+            SyncEntity::SpendingPayee,
+            SyncEntity::SpendingActivityPayee,
+            SyncEntity::SpendingPayeeMerge,
+            SyncEntity::SpendingSubscription,
             SyncEntity::BudgetGroup,
             SyncEntity::BudgetGroupAssignment,
             SyncEntity::BudgetTarget,
@@ -561,6 +582,10 @@ mod tests {
             "\"spending_preset_rule_deletion\"",
             "\"spending_event\"",
             "\"spending_event_type\"",
+            "\"spending_payee\"",
+            "\"spending_activity_payee\"",
+            "\"spending_payee_merge\"",
+            "\"spending_subscription\"",
             "\"budget_group\"",
             "\"budget_group_assignment\"",
             "\"budget_target\"",
