@@ -578,7 +578,7 @@ pub async fn get_current_valuation(
         account_service.as_ref(),
         snapshot_service.as_ref(),
         asset_service.as_ref(),
-        quote_service.as_ref(),
+        quote_service,
         fx_service.as_ref(),
     );
 
