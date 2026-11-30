@@ -770,6 +770,14 @@ pub struct ActivityUpdate {
     pub needs_review: Option<bool>,
     #[serde(alias = "comment")]
     pub notes: Option<String>,
+    /// Patch, as `subtype` is: omit to keep the stored description; null or
+    /// blank clears it. Left out of JSON while omitted, since null clears.
+    #[serde(
+        default,
+        deserialize_with = "subtype_patch_format::deserialize_patch_subtype",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_patch_decimal"
@@ -940,6 +948,15 @@ pub struct InternalTransferPairRequest {
     pub fx_rate: Option<Decimal>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Stored on both legs of a new pair. An edit patches only
+    /// `edited_activity_id`, as `ActivityUpdate::description` does: the other
+    /// leg may hold its own account's statement text.
+    #[serde(
+        default,
+        deserialize_with = "subtype_patch_format::deserialize_patch_subtype",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
     #[serde(default)]
     pub transfer_mode: Option<String>,
 }
