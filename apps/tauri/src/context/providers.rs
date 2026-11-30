@@ -340,6 +340,13 @@ async fn build_context(
         activity_events_repo.clone(),
     ));
 
+    let payee_repository = Arc::new(
+        wealthfolio_storage_sqlite::spending::payees::PayeeRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ),
+    );
+
     // Spending: cash_activity_service depends on the activity_repository + spending settings
     //          + the assignments service (so search() can batch-fetch assignments and apply
     //          status/category filters server-side).
@@ -354,6 +361,7 @@ async fn build_context(
             events_service.clone(),
             fx_service.clone(),
             taxonomy_service.clone(),
+            payee_repository.clone(),
         ),
     );
 
@@ -371,6 +379,7 @@ async fn build_context(
             categorization_rules_repo,
             cash_activity_service.clone(),
             activity_taxonomy_assignment_service.clone(),
+            payee_repository,
         ),
     );
 

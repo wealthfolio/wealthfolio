@@ -10,7 +10,8 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 use wealthfolio_spending::payees::{
-    ActivityPayee, NewPayee, Payee, PayeeRepositoryTrait, PayeeService, UpdatePayee,
+    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeHistory,
+    PayeeRepositoryTrait, PayeeService, UpdatePayee,
 };
 use wealthfolio_storage_sqlite::db::{self, get_connection};
 use wealthfolio_storage_sqlite::schema::{spending_activity_payees, spending_payees};
@@ -122,6 +123,24 @@ impl Db {
                 )
             })
             .collect()
+    }
+
+    fn execute(&self, sql: &str) {
+        get_connection(&self.pool)
+            .unwrap()
+            .batch_execute(sql)
+            .unwrap();
+    }
+
+    async fn assign(&self, activity_id: &str, payee: AutomaticPayee, overwrite: bool) {
+        let assignment = AutomaticPayeeAssignment {
+            activity_id: activity_id.to_string(),
+            payee,
+        };
+        self.repo
+            .assign_automatic(vec![assignment], overwrite)
+            .await
+            .unwrap();
     }
 
     fn payee_count(&self) -> i64 {
@@ -399,4 +418,185 @@ async fn a_broker_rows_payee_stays_on_this_device() {
         .unwrap();
     assert_eq!(rows, 0);
     assert_eq!(db.sent().len(), before);
+}
+
+fn named(name: &str) -> AutomaticPayee {
+    AutomaticPayee::Named(name.to_string())
+}
+
+/// One payee is created for all rows with a name, with its brand, and an
+/// existing one is used; the imported name stays, and each write is sent.
+#[tokio::test]
+async fn an_imported_name_finds_or_creates_its_payee() {
+    let db = Db::new();
+    let assignments = [IMPORTED, PLAIN, BROKER, "no-such-activity"]
+        .into_iter()
+        .zip(["NETFLIX", " netflix ", "Netflix", "Other"])
+        .map(|(activity_id, name)| AutomaticPayeeAssignment {
+            activity_id: activity_id.to_string(),
+            payee: named(name),
+        })
+        .collect();
+    db.repo.assign_automatic(assignments, false).await.unwrap();
+
+    assert_eq!(db.payee_count(), 1, "an activity that is gone makes none");
+    let payee = db.create("Netflix").await;
+    assert_eq!(payee.name, "NETFLIX");
+    assert_eq!(payee.brand_key.as_deref(), Some("netflix"));
+    for id in [IMPORTED, PLAIN, BROKER] {
+        let link = db.link(id).await.unwrap();
+        assert_eq!(link.payee_id.as_deref(), Some(payee.id.as_str()));
+        assert_eq!(link.source, "import");
+    }
+    let imported = db.link(IMPORTED).await.unwrap();
+    assert_eq!(imported.imported_name.as_deref(), Some("CAFE*3021"));
+    let sent: Vec<_> = db
+        .sent()
+        .into_iter()
+        .map(|(entity, id, ..)| (entity, id))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (SyncEntity::SpendingPayee, payee.id),
+            (SyncEntity::SpendingActivityPayee, IMPORTED.to_string()),
+            (SyncEntity::SpendingActivityPayee, PLAIN.to_string()),
+        ]
+    );
+}
+
+/// Synced payees can share a name: the one with the smallest ID is used.
+#[tokio::test]
+async fn the_smallest_id_is_used_when_payees_share_a_name() {
+    let db = Db::new();
+    db.execute(
+        "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) VALUES \
+         ('p-2', 'Cafe', 'cafe', '2026', '2026'), ('p-1', 'CAFE', 'cafe', '2026', '2026')",
+    );
+    db.assign(PLAIN, named("Cafe"), false).await;
+    let link = db.link(PLAIN).await.unwrap();
+    assert_eq!(link.payee_id.as_deref(), Some("p-1"));
+}
+
+/// A user's choice made after a run planned its writes wins in both modes, as
+/// does a deleted payee; one a rule or an import set changes only when the run
+/// overwrites. A payee deleted since the plan is skipped, and the rest of the
+/// run is written.
+#[tokio::test]
+async fn automatic_writes_check_the_row_and_the_payee_when_they_commit() {
+    for overwrite in [false, true] {
+        let db = Db::new();
+        let chosen = db.create("Chosen").await.id;
+        let found = db.create("Found").await.id;
+        let gone = db.create("Gone").await.id;
+        let rule = |id: &str| AutomaticPayee::Rule(id.to_string());
+
+        for choice in [Some(chosen.clone()), None] {
+            let row = [IMPORTED.to_string()];
+            db.repo.set_manual(&row, choice).await.unwrap();
+            let before = db.link(IMPORTED).await;
+            db.assign(IMPORTED, rule(&found), overwrite).await;
+            assert_eq!(db.link(IMPORTED).await, before);
+        }
+
+        db.assign(PLAIN, rule(&found), overwrite).await;
+        assert_eq!(db.link(PLAIN).await.unwrap().source, "rule");
+        db.assign(PLAIN, AutomaticPayee::History(chosen.clone()), overwrite)
+            .await;
+        let expected = if overwrite {
+            (chosen, "import")
+        } else {
+            (found.clone(), "rule")
+        };
+        let link = db.link(PLAIN).await.unwrap();
+        assert_eq!((link.payee_id.unwrap(), link.source.as_str()), expected);
+
+        db.assign(BROKER, rule(&gone), overwrite).await;
+        db.service.delete(&gone).await.unwrap();
+        db.assign(BROKER, rule(&found), overwrite).await;
+        let link = db.link(BROKER).await.unwrap();
+        assert_eq!(
+            link.payee_id.as_deref(),
+            Some(gone.as_str()),
+            "stays deleted"
+        );
+
+        let reset = [IMPORTED.to_string(), PLAIN.to_string()];
+        db.repo.resume_automatic(&reset).await.unwrap();
+        let batch = [(IMPORTED, rule(&gone)), (PLAIN, rule(&found))]
+            .map(|(id, payee)| AutomaticPayeeAssignment {
+                activity_id: id.to_string(),
+                payee,
+            })
+            .to_vec();
+        db.repo.assign_automatic(batch, overwrite).await.unwrap();
+        assert_eq!(db.link(IMPORTED).await.unwrap().payee_id, None);
+        assert_eq!(db.link(PLAIN).await.unwrap().payee_id, Some(found));
+    }
+}
+
+/// An overwriting run after a merge keeps the links that name the merged
+/// payee, so if the payee it was merged into is deleted elsewhere, the merged
+/// one stands alone again with its transactions. New links name the payee
+/// that is shown.
+#[tokio::test]
+async fn a_run_after_a_merge_does_not_rewrite_links_to_the_merged_payee() {
+    let db = Db::new();
+    let source = db.create("Cafe Old").await.id;
+    let target = db.create("Cafe").await.id;
+    db.assign(IMPORTED, AutomaticPayee::Rule(source.clone()), false)
+        .await;
+    db.service.merge(&source, &target).await.unwrap();
+    let before = db.sent().len();
+    for payee in [
+        AutomaticPayee::Rule(source.clone()),
+        AutomaticPayee::History(target.clone()),
+        named("Cafe"),
+        named("cafe old"),
+    ] {
+        db.assign(IMPORTED, payee, true).await;
+    }
+    let link = db.link(IMPORTED).await.unwrap();
+    assert_eq!(link.payee_id.as_deref(), Some(source.as_str()));
+    assert_eq!(db.sent().len(), before);
+
+    db.assign(PLAIN, AutomaticPayee::Rule(source.clone()), false)
+        .await;
+    let new_link = db.link(PLAIN).await.unwrap();
+    assert_eq!(new_link.payee_id.as_deref(), Some(target.as_str()));
+
+    // The delete of the target as it arrives from another device.
+    db.execute(&format!(
+        "DELETE FROM spending_payees WHERE id = '{target}'"
+    ));
+    let directory = db.repo.directory().await.unwrap();
+    assert_eq!(directory.payee_of(&link).unwrap().id, source);
+    assert!(directory.payee_of(&new_link).is_none());
+}
+
+/// The history keeps a renamed payee attached to its imported name, whether
+/// the app or the user set it. A rule's links do not count.
+#[tokio::test]
+async fn a_renamed_payee_still_resolves_its_imported_name() {
+    for by_hand in [false, true] {
+        let db = Db::new();
+        let cafe = db.create("CAFE*3021").await.id;
+        if by_hand {
+            let row = [IMPORTED.to_string()];
+            db.repo.set_manual(&row, Some(cafe.clone())).await.unwrap();
+        } else {
+            db.assign(IMPORTED, named("CAFE*3021"), false).await;
+        }
+        db.rename(&cafe, "Corner Cafe").await.unwrap();
+
+        let history = db.repo.history().await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].by_hand, by_hand);
+        let directory = db.repo.directory().await.unwrap();
+        let resolved = PayeeHistory::new(&history, &directory);
+        assert_eq!(resolved.payee_for("cafe*3021"), Some(cafe.as_str()));
+
+        db.execute("UPDATE spending_activity_payees SET source = 'rule'");
+        assert!(db.repo.history().await.unwrap().is_empty());
+    }
 }

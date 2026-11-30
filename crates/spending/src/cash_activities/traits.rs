@@ -20,7 +20,8 @@ pub trait CashActivityServiceTrait: Send + Sync {
         Err(anyhow::anyhow!("Reviewed allocation clearing unavailable"))
     }
 
-    /// Full, classified Spending scope for the owning rule service. No FX.
+    /// Full, classified Spending scope for the owning rule service. No FX and
+    /// no payees, which it reads itself.
     async fn list_for_rules(&self, _account_ids: &[String]) -> Result<Vec<CashActivity>> {
         Err(anyhow::anyhow!("Rule source unavailable"))
     }
@@ -63,7 +64,7 @@ impl CashActivityServiceTrait for CashActivityService {
     }
 
     async fn list_for_rules(&self, account_ids: &[String]) -> Result<Vec<CashActivity>> {
-        CashActivityService::list(
+        CashActivityService::list_without_payees(
             self,
             super::model::CashActivityFilter {
                 account_ids: Some(account_ids.to_vec()),
