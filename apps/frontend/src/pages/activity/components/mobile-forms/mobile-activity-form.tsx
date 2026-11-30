@@ -22,6 +22,7 @@ import {
   QuoteMode,
 } from "@/lib/constants";
 import {
+  editableNote,
   isAssetBackedIncomeSubtype,
   isSecuritiesTransfer,
   isSymbolRequired,
@@ -444,7 +445,7 @@ export function MobileActivityForm({
       fee: Number(activity?.fee) || undefined,
       tax: Number(activity?.tax) || undefined,
       ...chargeLineDefaults(activity, mobileChargeLineCategories(activity?.activityType)),
-      comment: activity?.comment ?? null,
+      comment: editableNote(activity?.comment, activity) ?? null,
       description: activity?.description ?? undefined,
       subtype: activity?.subtype ?? null,
       fxRate,

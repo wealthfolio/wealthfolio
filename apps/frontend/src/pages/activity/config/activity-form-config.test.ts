@@ -347,4 +347,29 @@ describe("the description field", () => {
       expect(save().description).toBeUndefined();
     },
   );
+
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "the %s form opens without a note that repeats it, except on a linked row",
+    (type) => {
+      const config = ACTIVITY_FORM_CONFIG[type];
+      const note = (sourceGroupId?: string) =>
+        (
+          config.getDefaults(
+            {
+              id: "activity-1",
+              accountId: "account-1",
+              activityType: config.activityType as ActivityType,
+              date: new Date("2024-03-15T00:00:00Z"),
+              comment: "CARD TESCO 3021",
+              description: "CARD TESCO 3021",
+              sourceGroupId,
+            },
+            [],
+          ) as { comment?: string | null }
+        ).comment;
+
+      expect(note()).toBeNull();
+      expect(note("pair")).toBe("CARD TESCO 3021");
+    },
+  );
 });
