@@ -187,10 +187,16 @@ class CacheWarmSyncTests(unittest.TestCase):
 
     def test_split_rust_test_jobs_cover_every_excluded_crate(self):
         pr_check = (Path(__file__).parents[1] / "workflows/pr-check.yml").read_text()
-        storage_server = pr_check.split("  rust-tests-storage-server:\n")[1].split(
-            "\n  rust-tests-workspace:\n"
-        )[0]
-        workspace = pr_check.split("  rust-tests-workspace:\n")[1].split("\n  rust-tests-ai:\n")[0]
+        storage_server = " ".join(
+            pr_check.split("  rust-tests-storage-server:\n")[1]
+            .split("\n  rust-tests-workspace:\n")[0]
+            .split()
+        )
+        workspace = " ".join(
+            pr_check.split("  rust-tests-workspace:\n")[1]
+            .split("\n  rust-tests-ai:\n")[0]
+            .split()
+        )
         for crate in ["wealthfolio-storage-sqlite", "wealthfolio-server"]:
             self.assertIn(f"--exclude {crate}", workspace)
             self.assertIn(f"-p {crate}", storage_server)
