@@ -1052,7 +1052,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Price date needs review",
             plural_title: "price dates need review",
-            message: "Some holdings had no usable market price on days they were held. A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show. Until a usable price is available, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
+            message: "Some holdings had no price to use on days you held them. Prices of 0 don't count: the symbol may be wrong, or the price may be too small for the provider to report. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         };
     }
 
@@ -1060,7 +1060,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings had no usable value entered on days they were held. A value of 0 isn't used. Until a usable value is entered, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
+            message: "Some manual holdings had no price to use on days you held them. Prices of 0 don't count. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. For each one, add a price above 0 for its first affected day or an earlier one.",
         };
     }
 
@@ -1533,15 +1533,19 @@ fn valuation_diagnostic(
 
     let (title, explanation) = match reason {
         ValuationIssueReason::MissingMarketQuote => (
-            "No usable price",
-            "Wealthfolio has no usable market price for this holding on or before the affected dates. \
-             A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show. \
-             Until a usable price is available the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. \
-             Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             The symbol may be wrong, or the price may be too small for the provider to report. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         ),
         ValuationIssueReason::MissingManualValuation => (
-            "No usable value",
-            "This manual holding has no usable value entered on or before the affected dates. A value of 0 isn't used. Until a usable value is entered the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Add a price above 0 for the first affected date or an earlier one.",
         ),
         ValuationIssueReason::MissingFxRate => (
             "No exchange rate",

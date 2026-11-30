@@ -93,7 +93,7 @@
     "data_incomplete_valuation_value": {
       "title_one": "A price or value needs review",
       "title_other": "{{count}} prices or values need review",
-      "message": "Some holdings had no usable market price on days they were held. A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show. Until a usable price is available, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out and affected returns are marked unavailable or degraded. Review missing prices or manual valuations."
+      "message": "Some holdings had no price to use on days you held them. Zeros don't count. For automatic prices, a 0 can mean the symbol is wrong or the price is too small for the provider to report. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out, so some returns may be incomplete or unavailable. Refetch automatic prices, or add the missing prices yourself."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Cost basis coverage is incomplete",

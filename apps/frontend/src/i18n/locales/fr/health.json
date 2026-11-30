@@ -112,7 +112,7 @@
       "title_one": "Un prix ou une valeur à vérifier",
       "title_other": "{{count}} prix ou valeurs à vérifier",
       "title_many": "{{count}} prix ou valeurs à vérifier",
-      "message": "Certaines positions n'avaient pas de cours de marché utilisable certains jours où elles étaient détenues. Un cours de 0 n'est pas utilisé : le symbole est peut-être incorrect, ou le cours est trop faible pour être affiché. Tant qu'aucun cours utilisable n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option, une position sans coût de revient ou une position dont le coût n'a pas de taux de change est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
+      "message": "Certaines positions n'avaient aucun cours à utiliser certains jours où vous les déteniez. Les zéros ne comptent pas. Pour les cours automatiques, un 0 peut signifier que le symbole est incorrect ou que le cours est trop faible pour que le fournisseur puisse le communiquer. Ces jours-là, ces positions sont valorisées à leur coût de revient. Les options, ainsi que les positions sans coût de revient ou sans taux de change pour le convertir, sont exclues. Certains rendements peuvent donc être incomplets ou indisponibles. Rechargez les cours automatiques, ou ajoutez vous-même les cours manquants."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La couverture du coût de revient est incomplète",
