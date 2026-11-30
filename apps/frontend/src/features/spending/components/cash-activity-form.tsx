@@ -48,7 +48,6 @@ import {
   formRowClassName,
   formRowValueClassName,
   Icons,
-  Input,
   MoneyInput,
   RadioGroup,
   Select,
@@ -1124,11 +1123,13 @@ export function CashActivityForm({
             {t("activity:detail.description")}
           </FormLabel>
           <FormControl>
-            <Input
+            <Textarea
               dir="auto"
+              rows={2}
               className={cn(
+                "resize-none",
                 isMobile &&
-                  "rounded-none border-0 bg-transparent px-4 shadow-none pointer-coarse:focus-visible:outline-none dark:bg-transparent",
+                  "min-h-16 rounded-none border-0 bg-transparent px-4 pt-1 shadow-none pointer-coarse:focus-visible:outline-none dark:bg-transparent",
               )}
               {...field}
               value={field.value ?? ""}

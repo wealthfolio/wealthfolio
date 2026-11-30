@@ -33,7 +33,6 @@ import {
 } from "@wealthfolio/ui";
 import { AnimatedToggleGroup } from "@wealthfolio/ui/components/ui/animated-toggle-group";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
-import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@wealthfolio/ui/components/ui/radio-group";
 import { ScrollArea } from "@wealthfolio/ui/components/ui/scroll-area";
@@ -1365,7 +1364,13 @@ export function MobileDetailsStep({
                     {t("activity:mobile_description_optional")}
                   </FormLabel>
                   <FormControl>
-                    <Input dir="auto" {...field} value={field.value ?? ""} />
+                    <Textarea
+                      dir="auto"
+                      className="resize-none text-base sm:text-sm"
+                      rows={2}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
