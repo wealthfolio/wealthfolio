@@ -1110,6 +1110,7 @@
       "fee": "Fee",
       "tax": "Tax",
       "fxRate": "FX Rate",
+      "payee": "Payee",
       "description": "Description",
       "comment": "Comment",
       "avgCost": "Avg Cost",

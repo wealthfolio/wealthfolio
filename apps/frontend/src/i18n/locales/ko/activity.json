@@ -1099,6 +1099,7 @@
       "fee": "수수료",
       "tax": "세금",
       "fxRate": "환율",
+      "payee": "수취인",
       "description": "설명",
       "comment": "메모",
       "avgCost": "평균 매입가",

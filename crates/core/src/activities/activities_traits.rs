@@ -403,6 +403,14 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         Ok(HashSet::new())
     }
 
+    /// The payee names the given activities' sources gave, by activity. They
+    /// are part of an imported row's key but not of the activity. A repository
+    /// that stores none has none.
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let _ = activity_ids;
+        Ok(HashMap::new())
+    }
+
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
     /// Respects is_user_modified flag - skips updates to user-modified activities.
     ///

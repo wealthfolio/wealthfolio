@@ -67,6 +67,7 @@ use crate::activities::csv_parser::{self, ParseConfig, ParsedCsvResult};
 use crate::activities::idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, idempotency_activity_type, idempotency_text,
+    IdempotencyText,
 };
 use crate::activities::{
     is_conversion_row, ActivityRepositoryTrait, ActivityServiceTrait, ConversionPair,
@@ -3860,7 +3861,11 @@ impl ActivityService {
             fee,
             currency,
             None,
-            idempotency_text(activity.description.as_deref(), activity.comment.as_deref()),
+            idempotency_text(
+                activity.payee.as_deref(),
+                activity.description.as_deref(),
+                activity.comment.as_deref(),
+            ),
         ))
     }
 
@@ -3910,6 +3915,9 @@ impl ActivityService {
         let candidates =
             self.check_existing_duplicates(keys_by_legacy_key.keys().cloned().collect())?;
         let candidate_ids: Vec<String> = candidates.into_values().collect();
+        let payees = self
+            .activity_repository
+            .imported_payee_names(&candidate_ids)?;
         for stored in self
             .activity_repository
             .get_activities_by_ids(&candidate_ids)?
@@ -3924,7 +3932,10 @@ impl ActivityService {
             // The amount-less key is only a lookup hint, not proof of a duplicate.
             // Require the current stored fields, including final cash, to match.
             // This also avoids matching an edited row using its stale legacy key.
-            let current_key = compute_activity_idempotency_key(&stored);
+            let current_key = compute_activity_idempotency_key(
+                &stored,
+                payees.get(&stored.id).map(String::as_str),
+            );
             if requested_keys.contains(&current_key) {
                 existing.insert(current_key, stored.id);
             }
@@ -4012,18 +4023,17 @@ impl ActivityService {
         Ok(duplicates)
     }
 
-    /// Rows that match, through their notes, a CSV import stored before
-    /// activities had a description, by row position.
+    /// Rows that match, through another of their texts, a CSV import stored
+    /// before activities had a description, by row position.
     ///
-    /// Before that change an import hashed the first text column its mapping
-    /// picked, which could be a notes column: one before the description
-    /// column in the file, or one named exactly "comment". The same file
-    /// imported now keys on its description, so without this every such row
-    /// would import again as a duplicate. For a row with both a description and
-    /// a notes column, the key built with the other text is tried as a lookup
-    /// hint: with its notes, also when the note is blank (the old key then
-    /// hashed no text); and, when the description cell is blank (sent as ""),
-    /// with no text, as the old key hashed the blank description:
+    /// Before that change an import hashed the one text column its mapping
+    /// picked: the first of a payee, description or notes column in the file,
+    /// or one named exactly "comment". The same file imported now keys on its
+    /// payee and description, so without this every such row would import
+    /// again as a duplicate. Each text the row does not key on by itself is
+    /// tried as a lookup hint: its payee, its description and its notes. A
+    /// mapped column with a blank cell (sent as "") is tried as no text, as
+    /// the old key hashed it:
     ///
     /// - only stored rows that `imported_before_description` names are
     ///   eligible, so a row imported since is never matched this way;
@@ -4051,28 +4061,40 @@ impl ActivityService {
         }
         let mut hints = Vec::new();
         for (position, activity, asset_id) in rows {
-            let (Some(description), Some(_)) = (activity.description.as_deref(), &activity.comment)
-            else {
-                continue;
-            };
-            let description_is_blank = description.trim().is_empty();
             let Some(account_id) = activity.account_id.as_deref() else {
                 continue;
             };
-            // The row as an import before the change keyed it: by its notes,
-            // and by its values, since those imports sent no source IDs.
-            let mut legacy = activity.clone();
-            legacy.description = None;
-            legacy.source_record_id = None;
-            if description_is_blank {
-                legacy.comment = None;
+            let columns = [
+                activity.payee.as_deref(),
+                activity.description.as_deref(),
+                activity.comment.as_deref(),
+            ];
+            let single = match idempotency_text(columns[0], columns[1], columns[2]) {
+                IdempotencyText::Single(text) => Some(text.unwrap_or_default().trim()),
+                IdempotencyText::Payee { .. } => None,
+            };
+            let texts: Vec<&str> = columns
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|text| Some(*text) != single)
+                .collect();
+            if texts.is_empty() {
+                continue;
             }
             let asset_id = asset_id.filter(|id| !id.trim().is_empty());
-            let mut forms = vec![legacy.clone()];
+            // The row as an import before the change keyed it: by one text,
+            // and by its values, since those imports sent no source IDs.
+            let mut values = activity.clone();
+            values.payee = None;
+            values.description = None;
+            values.comment = None;
+            values.source_record_id = None;
+            let mut forms = vec![values.clone()];
             if let Some(asset_id) = asset_id {
-                let mut by_id = legacy.clone();
+                let mut by_id = values.clone();
                 by_id.asset_id = Some(asset_id.to_string());
-                let mut by_symbol = legacy.clone();
+                let mut by_symbol = values.clone();
                 if by_symbol.symbol.trim().is_empty() || by_symbol.exchange_mic.is_none() {
                     by_symbol.asset_id = Some(asset_id.to_string());
                     self.hydrate_import_activity_from_asset_id(&mut by_symbol);
@@ -4086,8 +4108,7 @@ impl ActivityService {
             // A stored row's current key names its asset by ID. The stored key
             // already proves the text it was imported with, so only values
             // are compared: the user may have edited the description since.
-            let mut current = legacy.clone();
-            current.comment = None;
+            let mut current = values;
             if let Some(asset_id) = asset_id {
                 current.asset_id = Some(asset_id.to_string());
             }
@@ -4101,15 +4122,15 @@ impl ActivityService {
                 && activity.quantity.is_some()
                 && activity.unit_price.is_some();
             let mut lookup_keys = Vec::new();
-            for form in forms {
-                lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
-                if is_trade_with_cash {
-                    let mut without_cash = form;
-                    without_cash.amount = None;
-                    lookup_keys.extend(Self::build_import_idempotency_key(
-                        &without_cash,
-                        account_id,
-                    ));
+            for text in texts {
+                for form in &forms {
+                    let mut form = form.clone();
+                    form.comment = Some(text.to_string());
+                    lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
+                    if is_trade_with_cash {
+                        form.amount = None;
+                        lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
+                    }
                 }
             }
             lookup_keys.dedup();
@@ -4158,7 +4179,7 @@ impl ActivityService {
             if without_amount {
                 stored.amount = None;
             }
-            compute_activity_idempotency_key(&stored)
+            compute_activity_idempotency_key(&stored, None)
         };
 
         hints.sort_by_key(|hint| hint.position);
@@ -5498,7 +5519,11 @@ impl ActivityService {
                 activity.fee,
                 &activity.currency,
                 activity.source_record_id.as_deref(),
-                idempotency_text(activity.description.as_deref(), activity.notes.as_deref()),
+                idempotency_text(
+                    activity.payee.as_deref(),
+                    activity.description.as_deref(),
+                    activity.notes.as_deref(),
+                ),
             );
             activity.idempotency_key = Some(key);
         }
@@ -6946,7 +6971,7 @@ impl ActivityService {
         other_form_duplicates
             .extend(self.find_duplicates_imported_without_source_ids(rows_with_keys())?);
         // Last, rows that match an import stored before descriptions, through
-        // their notes. Rows matched above, and batch copies, keep their match.
+        // another of their texts. Rows matched above, and batch copies, keep their match.
         let matched = |idx: usize, key: &str| {
             existing.contains_key(key)
                 || other_form_duplicates.contains_key(&idx)
@@ -9042,7 +9067,7 @@ impl ActivityServiceTrait for ActivityService {
         other_form_duplicates
             .extend(self.find_duplicates_imported_without_source_ids(rows_to_check())?);
         // Last, rows that match an import stored before descriptions, through
-        // their notes, in the same order as the check.
+        // another of their texts, in the same order as the check.
         let matched = |position: usize| {
             new_activities[position]
                 .idempotency_key
@@ -10378,7 +10403,11 @@ impl ActivityService {
                     activity.fee,
                     &activity.currency,
                     activity.source_record_id.as_deref(),
-                    idempotency_text(activity.description.as_deref(), activity.notes.as_deref()),
+                    idempotency_text(
+                        activity.payee.as_deref(),
+                        activity.description.as_deref(),
+                        activity.notes.as_deref(),
+                    ),
                 );
                 activity.idempotency_key = Some(key);
             }
@@ -10485,6 +10514,7 @@ impl ActivityService {
                     .as_deref()
                     .is_some_and(is_fx_import_label)
                 || activity.comment.as_deref().is_some_and(is_fx_import_label)
+                || activity.payee.as_deref().is_some_and(is_fx_import_label)
         }
 
         fn is_explicit_internal_fx_import(activity: &ActivityImport) -> bool {
