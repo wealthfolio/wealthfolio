@@ -865,6 +865,10 @@ const SYNC_TABLE_SNAPSHOT_COPY_FILTERS: &[SyncTableFilterSpec] = &[
         table: "spending_activity_events",
         filter: SyncRowFilter::RowsWithExistingActivity,
     },
+    SyncTableFilterSpec {
+        table: "spending_activity_payees",
+        filter: SyncRowFilter::RowsWithExistingActivity,
+    },
     // Only explicitly allowlisted settings participate in sync.
     SyncTableFilterSpec {
         table: "app_settings",
@@ -913,6 +917,10 @@ const SYNC_TABLE_SNAPSHOT_CLEAR_FILTERS: &[SyncTableFilterSpec] = &[
     },
     SyncTableFilterSpec {
         table: "spending_activity_events",
+        filter: SyncRowFilter::RowsWithExistingActivity,
+    },
+    SyncTableFilterSpec {
+        table: "spending_activity_payees",
         filter: SyncRowFilter::RowsWithExistingActivity,
     },
     SyncTableFilterSpec {
@@ -1171,6 +1179,10 @@ fn entity_storage_mapping(entity: &SyncEntity) -> Option<(&'static str, &'static
         SyncEntity::SpendingPresetRuleDeletion => None,
         SyncEntity::SpendingEvent => Some(("spending_events", "id")),
         SyncEntity::SpendingEventType => Some(("spending_event_types", "id")),
+        SyncEntity::SpendingPayee => Some(("spending_payees", "id")),
+        SyncEntity::SpendingActivityPayee => Some(("spending_activity_payees", "activity_id")),
+        SyncEntity::SpendingPayeeMerge => Some(("spending_payee_merges", "source_id")),
+        SyncEntity::SpendingSubscription => Some(("spending_subscriptions", "id")),
         SyncEntity::BudgetGroup => Some(("budget_groups", "id")),
         SyncEntity::BudgetGroupAssignment => Some(("budget_group_assignments", "id")),
         SyncEntity::BudgetTarget => Some(("budget_targets", "id")),
@@ -1990,12 +2002,25 @@ fn should_apply_against_metadata(
     }
 }
 
+/// Only an app older than the rules' payee columns omits them. Its write is
+/// the whole rule as that app knows it, so the omitted columns become null:
+/// keeping a stored condition under its text match type would fail the
+/// table's check, and keeping a stored payee would leave devices different.
+fn fill_omitted_rule_payee_fields(fields: &mut Vec<(String, serde_json::Value)>) {
+    for column in ["payee_id", "match_payee_id"] {
+        if !fields.iter().any(|(key, _)| key == column) {
+            fields.push((column.to_string(), serde_json::Value::Null));
+        }
+    }
+}
+
 fn validate_spending_decimal_field(
     entity: &SyncEntity,
     fields: &[(String, serde_json::Value)],
 ) -> Result<()> {
     let field_name = match entity {
         SyncEntity::BudgetTarget => Some("amount"),
+        SyncEntity::SpendingSubscription => Some("expected_amount"),
         SyncEntity::BudgetRolloverSetting => Some("starting_balance"),
         _ => None,
     };
@@ -2854,6 +2879,9 @@ fn apply_remote_event_lww_tx(
                         ))));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
+                    if entity == SyncEntity::SpendingCategorizationRule {
+                        fill_omitted_rule_payee_fields(&mut fields);
+                    }
                     if !crate::spending::category_merge::normalize_synced_reference(
                         conn,
                         entity,
