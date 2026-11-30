@@ -15,7 +15,7 @@ use crate::broker_ingest::{
     BrokerSyncState, BrokerSyncStateRepositoryTrait, ImportRun, ImportRunMode,
     ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary, ImportRunType, ReviewMode,
 };
-use crate::platform::Platform;
+use crate::platform::{Platform, USER_INSTITUTION_KIND};
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
@@ -1620,7 +1620,18 @@ impl BrokerSyncService {
 
     /// Find the platform ID for a broker account using institution/broker metadata.
     fn find_platform_for_account(&self, broker_account: &BrokerAccount) -> Result<Option<String>> {
-        let platforms = self.platform_repository.list()?;
+        Self::match_platform(self.platform_repository.list()?, broker_account)
+    }
+
+    /// Institutions the user created are never a broker account's platform.
+    fn match_platform(
+        platforms: Vec<Platform>,
+        broker_account: &BrokerAccount,
+    ) -> Result<Option<String>> {
+        let platforms: Vec<Platform> = platforms
+            .into_iter()
+            .filter(|platform| platform.kind != USER_INSTITUTION_KIND)
+            .collect();
         const MIN_PARTIAL_MATCH_LEN: usize = 6;
         let is_confident_partial_match = |left: &str, right: &str| -> bool {
             let (shorter, longer) = if left.len() <= right.len() {
@@ -1817,6 +1828,39 @@ mod tests {
             rescale_average_cost_with_multiplier: rescale,
             multiplier_from_broker: false,
         }
+    }
+
+    #[test]
+    fn broker_accounts_never_match_an_institution_the_user_created() {
+        let platform = |id: &str, name: &str, kind: &str| crate::platform::Platform {
+            id: id.to_string(),
+            name: Some(name.to_string()),
+            kind: kind.to_string(),
+            ..Default::default()
+        };
+        let broker_account = crate::broker::models::BrokerAccount {
+            institution_name: Some("Interactive Brokers".to_string()),
+            ..Default::default()
+        };
+        let user_institution = platform(
+            "5f0c3a52-9d1e-4a7b-8c2d-0e6f1b2a3c4d",
+            "Interactive",
+            crate::platform::USER_INSTITUTION_KIND,
+        );
+
+        let matched = BrokerSyncService::match_platform(
+            vec![
+                user_institution.clone(),
+                platform("IBKR", "Interactive Brokers", "BROKERAGE"),
+            ],
+            &broker_account,
+        )
+        .unwrap();
+        assert_eq!(matched.as_deref(), Some("IBKR"));
+
+        let matched =
+            BrokerSyncService::match_platform(vec![user_institution], &broker_account).unwrap();
+        assert_eq!(matched, None);
     }
 
     #[test]

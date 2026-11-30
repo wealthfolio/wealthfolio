@@ -166,7 +166,9 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                 ));
             }
             0xDA => {
-                if frame.is_none() {
+                // A scan header names at least one component (6 bytes), and
+                // its entropy-coded data is not empty.
+                if frame.is_none() || segment.len() < 6 || bytes.get(pos) == Some(&0xFF) {
                     return Err(malformed());
                 }
                 scanned = true;
@@ -414,6 +416,21 @@ mod tests {
         not_valid(&[0xFF, 0xD8, 0xFF, 0xD9]);
         let mut bytes = vec![0xFF, 0xD8];
         bytes.extend(sof(0xC0, 10, 10));
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        not_valid(&bytes);
+
+        // A scan with an empty header, and a scan with no data before EOI.
+        let empty_header = jpeg(&sof(0xC0, 10, 10));
+        let sos = empty_header
+            .windows(2)
+            .position(|w| w == [0xFF, 0xDA])
+            .unwrap();
+        let mut bytes = empty_header[..sos].to_vec();
+        bytes.extend(segment(0xDA, &[]));
+        bytes.extend_from_slice(&[0x12, 0xFF, 0xD9]);
+        not_valid(&bytes);
+        let mut bytes = empty_header[..sos].to_vec();
+        bytes.extend(segment(0xDA, &[1, 1, 0, 0, 0x3F, 0]));
         bytes.extend_from_slice(&[0xFF, 0xD9]);
         not_valid(&bytes);
     }
