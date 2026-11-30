@@ -1,4 +1,11 @@
-import { FormControl, FormField, FormItem, FormLabel, FormMessage, Input } from "@wealthfolio/ui";
+import {
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  Textarea,
+} from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
 import { useFormContext } from "react-hook-form";
 
@@ -22,7 +29,14 @@ export function DescriptionInput() {
         <FormItem>
           <FormLabel>{t("activity:detail.description")}</FormLabel>
           <FormControl>
-            <Input dir="auto" {...field} value={field.value ?? ""} />
+            {/* Multiline: a source's text can hold line breaks. */}
+            <Textarea
+              dir="auto"
+              className="resize-none"
+              rows={2}
+              {...field}
+              value={field.value ?? ""}
+            />
           </FormControl>
           <FormMessage />
         </FormItem>
