@@ -7,13 +7,26 @@ import { QueryKeys } from "@/lib/query-keys";
 
 import {
   createPayee,
+  deletePayee,
+  getPayeeUsage,
+  listPayeeBrands,
   listPayees,
+  mergePayee,
   resumeActivityPayees,
   setActivityPayees,
+  updatePayee,
 } from "../adapters/payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import { indexPayees, resolvePayeeId } from "../lib/payee";
-import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
+import type {
+  NewPayee,
+  Payee,
+  PayeeBrand,
+  PayeeSummary,
+  PayeeUsage,
+  PayeeValue,
+  UpdatePayee,
+} from "../types/payee";
 
 export function usePayees() {
   return useQuery<Payee[], Error>({
@@ -28,11 +41,56 @@ export function usePayeeIndex(): Map<string, Payee> | undefined {
   return useMemo(() => data && indexPayees(data), [data]);
 }
 
+/** What each payee's transactions add up to, by payee. */
+export function usePayeeUsage() {
+  return useQuery<PayeeUsage[], Error, Map<string, PayeeUsage>>({
+    // Under the payees' key, so what refreshes them refreshes this too.
+    queryKey: [QueryKeys.SPENDING_PAYEES, "usage"],
+    queryFn: getPayeeUsage,
+    select: usageByPayee,
+  });
+}
+
+const usageByPayee = (usage: PayeeUsage[]) => new Map(usage.map((row) => [row.payeeId, row]));
+
+/** The brands a payee can be given. They change only with the app. */
+export function usePayeeBrands() {
+  return useQuery<PayeeBrand[], Error>({
+    queryKey: [QueryKeys.SPENDING_PAYEE_BRANDS],
+    queryFn: listPayeeBrands,
+    staleTime: Infinity,
+  });
+}
+
+export function usePayeeMutations() {
+  const queryClient = useQueryClient();
+  const onSettled = () => invalidateSpendingCaches(queryClient);
+  const onError = () => toast.error(i18n.t("spending:payees.saveFailed"));
+  const create = useMutation<PayeeSummary, Error, NewPayee>({
+    mutationFn: createPayee,
+    onError,
+    onSettled,
+  });
+  const update = useMutation<PayeeSummary, Error, { id: string; patch: UpdatePayee }>({
+    mutationFn: ({ id, patch }) => updatePayee(id, patch),
+    onError,
+    onSettled,
+  });
+  const merge = useMutation<void, Error, { id: string; targetId: string }>({
+    mutationFn: ({ id, targetId }) => mergePayee(id, targetId),
+    onError,
+    onSettled,
+  });
+  const remove = useMutation<void, Error, string>({ mutationFn: deletePayee, onError, onSettled });
+  return { create, update, merge, remove };
+}
+
 /** Creates the payee with a name, or returns the one that already has it. */
 export function useCreatePayee() {
   const queryClient = useQueryClient();
   return useMutation<PayeeSummary, Error, string>({
     mutationFn: (name) => createPayee({ name }),
+    onError: () => toast.error(i18n.t("spending:payees.saveFailed")),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [QueryKeys.SPENDING_PAYEES] }),
   });
 }

@@ -1,0 +1,43 @@
+import { expect, it } from "vitest";
+
+import type { Payee, PayeeUsage } from "../types/payee";
+import { payeeNamed, suggestPayeeMerges } from "./payee";
+
+const payee = (id: string, name: string, brandKey?: string): Payee => ({
+  id,
+  name,
+  brandKey,
+  mergedIds: [],
+});
+const pairs = (payees: Payee[], counts: Record<string, number> = {}) =>
+  suggestPayeeMerges(
+    payees,
+    new Map(
+      Object.entries(counts).map(([id, transactionCount]) => [
+        id,
+        { transactionCount } as PayeeUsage,
+      ]),
+    ),
+  ).map(({ source, target }) => [source.id, target.id]);
+
+it("suggests merging payees with one brand or one name into the most used", () => {
+  const payees = [
+    payee("a", "Netflix", "netflix"),
+    payee("b", "Netflix Intl", "netflix"),
+    payee("c", " NETFLIX  intl"),
+    payee("d", "Corner Cafe"),
+    payee("e", "Other", "ikea"),
+  ];
+  expect(pairs(payees)).toEqual([["b", "a"]]);
+  expect(pairs(payees, { b: 3, a: 1 })).toEqual([
+    ["a", "b"],
+    ["c", "b"],
+  ]);
+  expect(pairs([payee("a", "One"), payee("b", "Two")])).toEqual([]);
+});
+
+it("finds another payee by name", () => {
+  const payees = [payee("a", "Corner Cafe"), payee("b", "Dentist")];
+  expect(payeeNamed(payees, " corner  CAFE ")?.id).toBe("a");
+  expect(payeeNamed(payees, "Corner Cafe", "a")).toBeUndefined();
+});
