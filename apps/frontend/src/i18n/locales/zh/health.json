@@ -93,7 +93,7 @@
     "data_incomplete_valuation_value": {
       "title_one": "价格或估值需要检查",
       "title_other": "{{count}} 个价格或估值需要检查",
-      "message": "部分持仓在持有期间的某些日期没有市场价格。在获得价格之前，该持仓按成本计价；期权合约、没有成本的持仓或成本缺少汇率的持仓不计入估值，受影响的收益会被标记为不可用或已降级。请检查缺失的价格或手动估值。"
+      "message": "部分持仓在持有期间的某些日期没有可用的市场价格。价格为 0 时不会使用：代码可能有误，或价格太小而无法显示。在获得可用价格之前，该持仓按成本计价；期权合约、没有成本的持仓或成本缺少汇率的持仓不计入估值，受影响的收益会被标记为不可用或已降级。请检查缺失的价格或手动估值。"
     },
     "data_incomplete_valuation_basis": {
       "title_one": "成本基础覆盖不完整",
@@ -223,9 +223,8 @@
     "retry": "重试"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio 对这些日期使用了顺延价格。请为真实交易日重新获取或添加价格；如果这些日期是节假日或非交易日，请忽略此问题。",
     "pricesByInvestment": "按投资项目分类的价格",
-    "pricesByInvestmentHint": "打开某项投资以重新获取或添加价格。如果这些日期是节假日或非交易日，请忽略此问题。",
+    "pricesByInvestmentHint": "打开某项投资以重新获取或添加价格。",
     "priceHistoryNeedsReview": "价格历史需要检查",
     "missingTradingDay_one": "缺失 1 个交易日：{{dates}}",
     "missingTradingDay_other": "缺失 {{count}} 个交易日：{{dates}}",

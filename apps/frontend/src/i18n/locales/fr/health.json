@@ -112,7 +112,7 @@
       "title_one": "Un prix ou une valeur à vérifier",
       "title_other": "{{count}} prix ou valeurs à vérifier",
       "title_many": "{{count}} prix ou valeurs à vérifier",
-      "message": "Certaines positions n'avaient pas de cours de marché certains jours où elles étaient détenues. Tant qu'aucun cours n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option, une position sans coût de revient ou une position dont le coût n'a pas de taux de change est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
+      "message": "Certaines positions n'avaient pas de cours de marché utilisable certains jours où elles étaient détenues. Un cours de 0 n'est pas utilisé : le symbole est peut-être incorrect, ou le cours est trop faible pour être affiché. Tant qu'aucun cours utilisable n'est disponible, la position est valorisée à son coût de revient ; un contrat d'option, une position sans coût de revient ou une position dont le coût n'a pas de taux de change est exclu, et les rendements concernés sont marqués comme indisponibles ou dégradés. Vérifiez les cours manquants ou les valorisations manuelles."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La couverture du coût de revient est incomplète",
@@ -255,9 +255,8 @@
     "retry": "Réessayer"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio utilise des cours reportés pour ces dates. Actualisez ou ajoutez les cours des jours de bourse réels ; ignorez le problème si ces dates étaient des jours fériés ou non ouvrés.",
     "pricesByInvestment": "Cours par investissement",
-    "pricesByInvestmentHint": "Ouvrez un investissement pour actualiser ou ajouter des cours. Si ces dates étaient des jours fériés ou non ouvrés, ignorez le problème.",
+    "pricesByInvestmentHint": "Ouvrez un investissement pour actualiser ou ajouter des cours.",
     "priceHistoryNeedsReview": "L'historique des cours doit être vérifié",
     "missingTradingDay_one": "1 jour de bourse manquant : {{dates}}",
     "missingTradingDay_other": "{{count}} jours de bourse manquants : {{dates}}",

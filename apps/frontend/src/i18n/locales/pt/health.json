@@ -112,7 +112,7 @@
       "title_one": "Um preço ou valor precisa de revisão",
       "title_other": "{{count}} preços ou valores precisam de revisão",
       "title_many": "{{count}} preços ou valores precisam de revisão",
-      "message": "Algumas posições não tinham preço de mercado em dias em que foram mantidas. Até que haja um preço disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção, uma posição sem custo de aquisição ou uma cujo custo não tem taxa de câmbio é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
+      "message": "Algumas posições não tinham um preço de mercado utilizável em dias em que foram mantidas. Um preço de 0 não é usado: o símbolo pode estar incorreto ou o preço pode ser pequeno demais para ser exibido. Até que haja um preço utilizável disponível, a posição é valorada ao seu custo de aquisição; um contrato de opção, uma posição sem custo de aquisição ou uma cujo custo não tem taxa de câmbio é excluída, e os retornos afetados são marcados como indisponíveis ou degradados. Revise os preços ausentes ou as valorações manuais."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "A cobertura do custo de aquisição está incompleta",
@@ -255,9 +255,8 @@
     "retry": "Tentar novamente"
   },
   "sheet": {
-    "groupedPriceMessage": "O Wealthfolio está usando preços arrastados para essas datas. Obtenha novamente ou adicione preços para dias de negociação reais; descarte o problema se as datas eram feriados ou dias não úteis.",
     "pricesByInvestment": "Preços por investimento",
-    "pricesByInvestmentHint": "Abra um investimento para obter novamente ou adicionar preços. Se as datas eram feriados ou dias não úteis, descarte o problema.",
+    "pricesByInvestmentHint": "Abra um investimento para obter novamente ou adicionar preços.",
     "priceHistoryNeedsReview": "O histórico de preços precisa de revisão",
     "missingTradingDay_one": "1 dia de negociação ausente: {{dates}}",
     "missingTradingDay_other": "{{count}} dias de negociação ausentes: {{dates}}",

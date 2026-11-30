@@ -60,9 +60,10 @@ pub enum ConsistencyIssueType {
 /// remediation action shown to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValuationIssueReason {
-    /// A held asset has no market quotes at all (unresolved symbol / provider gap).
+    /// A held asset has no usable market quote (unresolved or wrong symbol,
+    /// provider gap, or only zero closes).
     MissingMarketQuote,
-    /// A manual/custom asset has no manual valuation entered.
+    /// A manual/custom asset has no usable manual valuation entered.
     MissingManualValuation,
     /// A required FX rate is missing for the account/base currency conversion.
     MissingFxRate,
@@ -1051,7 +1052,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Price date needs review",
             plural_title: "price dates need review",
-            message: "Some holdings had no market price on days they were held. Until a price is available, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
+            message: "Some holdings had no usable market price on days they were held. A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show. Until a usable price is available, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
         };
     }
 
@@ -1059,7 +1060,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings had no value entered on days they were held. Until a value is entered, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
+            message: "Some manual holdings had no usable value entered on days they were held. A value of 0 isn't used. Until a usable value is entered, a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those days to keep daily values and returns accurate.",
         };
     }
 
@@ -1532,14 +1533,15 @@ fn valuation_diagnostic(
 
     let (title, explanation) = match reason {
         ValuationIssueReason::MissingMarketQuote => (
-            "No price found",
-            "Wealthfolio has no market price for this holding on or before the affected dates. \
-             Until one is available the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. \
+            "No usable price",
+            "Wealthfolio has no usable market price for this holding on or before the affected dates. \
+             A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show. \
+             Until a usable price is available the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. \
              Check the symbol so prices can sync, or switch the holding to manual pricing and add a price.",
         ),
         ValuationIssueReason::MissingManualValuation => (
-            "No value entered",
-            "This manual holding has no value entered on or before the affected dates. Until one is entered the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
+            "No usable value",
+            "This manual holding has no usable value entered on or before the affected dates. A value of 0 isn't used. Until a usable value is entered the holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out instead. Add a value dated on or before those dates to keep daily returns accurate.",
         ),
         ValuationIssueReason::MissingFxRate => (
             "No exchange rate",

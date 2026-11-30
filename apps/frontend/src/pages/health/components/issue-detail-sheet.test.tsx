@@ -606,8 +606,8 @@ describe("IssueDetailSheet", () => {
     renderIssueSheet({
       ...diagnosticIssue,
       title: "3 price dates need review",
-      message:
-        "Some trading days are missing exact market prices. If a date was a market holiday, dismiss this issue.",
+      code: "data_incomplete_valuation_value",
+      params: { count: 3 },
       diagnostics: [
         {
           ...diagnosticMeta,
@@ -702,7 +702,13 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByText(/1 missing trading day/i)).toBeInTheDocument();
     expect(screen.getByText("Prices by investment")).toBeInTheDocument();
     expect(screen.getByText(/2 investments/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/holidays or non-trading days/i).length).toBeGreaterThan(0);
+    // Nothing was carried forward to these days: the issue's own explanation.
+    expect(
+      screen.getByText(
+        /A price of 0 isn't used: the symbol may be wrong, or the price may be too small to show/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/carried-forward|holidays/i)).not.toBeInTheDocument();
     expect(screen.queryByText("About this issue")).not.toBeInTheDocument();
     expect(screen.queryByText("No price found")).not.toBeInTheDocument();
 
