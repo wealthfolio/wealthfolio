@@ -297,6 +297,8 @@
     "created": "作成済み",
     "pattern": "パターン",
     "match": "一致条件",
+    "payee": "支払先",
+    "setsPayee": "設定する支払先",
     "category": "カテゴリ",
     "scope": "適用範囲",
     "scopedAccount": "対象口座",

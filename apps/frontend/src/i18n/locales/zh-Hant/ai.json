@@ -306,6 +306,8 @@
     "created": "已建立",
     "pattern": "模式",
     "match": "比對",
+    "payee": "收款方",
+    "setsPayee": "設定收款方",
     "category": "類別",
     "scope": "範圍",
     "scopedAccount": "限定帳戶",

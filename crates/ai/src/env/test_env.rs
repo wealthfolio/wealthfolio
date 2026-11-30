@@ -1762,10 +1762,18 @@ pub struct MockEnvironment {
 #[derive(Default)]
 pub struct MockCashActivityService {
     pub items: Vec<wealthfolio_spending::cash_activities::CashActivity>,
+    pub payees: wealthfolio_spending::payees::PayeeDirectory,
+    pub context: wealthfolio_spending::cash_activities::SpendingContext,
 }
 
 #[async_trait]
 impl CashActivityServiceTrait for MockCashActivityService {
+    async fn payee_directory(
+        &self,
+    ) -> anyhow::Result<wealthfolio_spending::payees::PayeeDirectory> {
+        Ok(self.payees.clone())
+    }
+
     async fn set_event_reviewed(
         &self,
         _: &str,
@@ -1793,7 +1801,7 @@ impl CashActivityServiceTrait for MockCashActivityService {
     async fn context(
         &self,
     ) -> anyhow::Result<wealthfolio_spending::cash_activities::SpendingContext> {
-        Ok(wealthfolio_spending::cash_activities::SpendingContext::default())
+        Ok(self.context.clone())
     }
     async fn bulk_assign_categories(
         &self,

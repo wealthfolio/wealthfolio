@@ -297,6 +297,8 @@
     "created": "생성됨",
     "pattern": "패턴",
     "match": "일치",
+    "payee": "수취인",
+    "setsPayee": "설정할 수취인",
     "category": "카테고리",
     "scope": "범위",
     "scopedAccount": "특정 계좌",

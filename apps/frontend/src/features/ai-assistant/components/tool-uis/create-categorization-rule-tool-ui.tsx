@@ -179,18 +179,35 @@ export function CreateCategorizationRuleToolUIContentImpl({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-2 text-sm sm:grid-cols-2">
-          <div>
-            <div className="text-muted-foreground text-xs">{t("ai:createRule.pattern")}</div>
-            <div className="truncate font-medium">{rule.pattern}</div>
-          </div>
-          <div>
-            <div className="text-muted-foreground text-xs">{t("ai:createRule.match")}</div>
-            <div className="truncate font-medium">{formatMatchType(rule.matchType)}</div>
-          </div>
-          <div>
-            <div className="text-muted-foreground text-xs">{t("ai:createRule.category")}</div>
-            <div className="truncate font-medium">{categoryPath}</div>
-          </div>
+          {rule.matchType === "payee" ? (
+            <div>
+              <div className="text-muted-foreground text-xs">{t("ai:createRule.payee")}</div>
+              <div className="truncate font-medium">{result.matchPayeeName}</div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <div className="text-muted-foreground text-xs">{t("ai:createRule.pattern")}</div>
+                <div className="truncate font-medium">{rule.pattern}</div>
+              </div>
+              <div>
+                <div className="text-muted-foreground text-xs">{t("ai:createRule.match")}</div>
+                <div className="truncate font-medium">{formatMatchType(rule.matchType)}</div>
+              </div>
+            </>
+          )}
+          {result.payeeName ? (
+            <div>
+              <div className="text-muted-foreground text-xs">{t("ai:createRule.setsPayee")}</div>
+              <div className="truncate font-medium">{result.payeeName}</div>
+            </div>
+          ) : null}
+          {categoryPath ? (
+            <div>
+              <div className="text-muted-foreground text-xs">{t("ai:createRule.category")}</div>
+              <div className="truncate font-medium">{categoryPath}</div>
+            </div>
+          ) : null}
           <div>
             <div className="text-muted-foreground text-xs">{t("ai:createRule.scope")}</div>
             <div className="truncate font-medium">{accountLabel}</div>

@@ -306,6 +306,8 @@
     "created": "Erstellt",
     "pattern": "Muster",
     "match": "Übereinstimmung",
+    "payee": "Empfänger",
+    "setsPayee": "Legt Empfänger fest",
     "category": "Kategorie",
     "scope": "Geltungsbereich",
     "scopedAccount": "Bestimmtes Konto",

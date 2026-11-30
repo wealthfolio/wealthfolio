@@ -15,7 +15,8 @@ use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 use wealthfolio_spending::categorization_rules::{
-    compile_regex_pattern, NewCategorizationRule, RuleMatchType, MAX_REGEX_PATTERN_LEN,
+    compile_regex_pattern, validate_rule_payees, NewCategorizationRule, RuleMatchType,
+    MAX_REGEX_PATTERN_LEN,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -29,17 +30,27 @@ pub struct CreateCategorizationRuleArgs {
     /// starts_with, and exact matches are case-insensitive. For `matchType:
     /// "regex"` this is a Rust regex and is case-sensitive unless the pattern
     /// includes an inline flag such as `(?i)`.
+    #[serde(default)]
     pub pattern: String,
     /// "contains" (default) | "starts_with" | "exact" | "regex". Use "contains" unless
-    /// the user explicitly asks for stricter matching.
+    /// the user explicitly asks for stricter matching. Not used with
+    /// `matchPayeeId`.
     #[serde(default)]
     pub match_type: Option<String>,
     /// Stable category key from the activity-scope taxonomy (e.g. "groceries",
     /// "food_dining_restaurants"). Get this from `list_categorization_context.taxonomies`.
+    #[serde(default)]
     pub category_key: String,
-    /// Taxonomy ID containing `categoryKey`. Required because keys are only unique
-    /// within a taxonomy.
+    /// Taxonomy ID containing `categoryKey`. Required with it because keys are
+    /// only unique within a taxonomy.
+    #[serde(default)]
     pub taxonomy_id: String,
+    /// Payee the rule sets, also without a category.
+    #[serde(default)]
+    pub payee_id: Option<String>,
+    /// Payee the rule matches, in place of `pattern`.
+    #[serde(default)]
+    pub match_payee_id: Option<String>,
     /// Optional: restrict to one activity type (e.g. "WITHDRAWAL"). Usually omit.
     #[serde(default)]
     pub activity_type: Option<String>,
@@ -54,7 +65,12 @@ pub struct CreateCategorizationRuleOutput {
     pub draft_status: String,
     pub rule_id: Option<String>,
     pub rule: NewCategorizationRule,
+    /// Empty for a rule that only sets a payee.
     pub category_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_payee_name: Option<String>,
     pub account_name: Option<String>,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,7 +89,10 @@ const CREATE_CATEGORIZATION_RULE_DESCRIPTION: &str =
      object to `commit_categorization_rule`. \
      \n\nUse `pattern: \"T&T\"` with default `matchType: \"contains\"` for typical \
      merchant-name hints. Get both `taxonomyId` and `categoryKey` from the `taxonomies` \
-     list returned by `list_categorization_context`. If the user scopes the hint to an \
+     list returned by `list_categorization_context`. When the hint names one of its \
+     `payees`, pass that payee as `matchPayeeId` instead of a pattern: it covers every \
+     way a bank spells the payee. To make a text set a payee, pass `pattern` with \
+     `payeeId`; a category is then optional. If the user scopes the hint to an \
      account, pass that account's ID as `accountId`.";
 
 pub struct CreateCategorizationRule;
@@ -88,10 +107,27 @@ impl CreateCategorizationRule {
             args.pattern.chars().count()
         );
 
-        let pattern = args.pattern.trim().to_string();
-        if pattern.is_empty() {
+        let nonblank = |id: &Option<String>| {
+            let id = id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+            id.map(str::to_string)
+        };
+        let payee_id = nonblank(&args.payee_id);
+        let match_payee_id = nonblank(&args.match_payee_id);
+        let payee_name = match &payee_id {
+            Some(id) => Some(super::commit_categorization_rule::payee_name(env, id).await?),
+            None => None,
+        };
+        let match_payee_name = match &match_payee_id {
+            Some(id) => Some(super::commit_categorization_rule::payee_name(env, id).await?),
+            None => None,
+        };
+        let pattern = match &match_payee_id {
+            Some(_) => String::new(),
+            None => args.pattern.trim().to_string(),
+        };
+        if pattern.is_empty() && match_payee_id.is_none() {
             return Err(AgentToolError::ExecutionFailed(
-                "pattern is required and cannot be empty".to_string(),
+                "pattern is required unless matchPayeeId is given".to_string(),
             ));
         }
         if pattern.len() > MAX_REGEX_PATTERN_LEN {
@@ -99,12 +135,15 @@ impl CreateCategorizationRule {
                 "pattern must be {MAX_REGEX_PATTERN_LEN} characters or fewer"
             )));
         }
-        if args.category_key.trim().is_empty() {
+        let has_category = payee_id.is_none()
+            || !args.category_key.trim().is_empty()
+            || !args.taxonomy_id.trim().is_empty();
+        if has_category && args.category_key.trim().is_empty() {
             return Err(AgentToolError::ExecutionFailed(
                 "categoryKey is required and cannot be empty".to_string(),
             ));
         }
-        if args.taxonomy_id.trim().is_empty() {
+        if has_category && args.taxonomy_id.trim().is_empty() {
             return Err(AgentToolError::ExecutionFailed(
                 "taxonomyId is required and cannot be empty".to_string(),
             ));
@@ -155,36 +194,47 @@ impl CreateCategorizationRule {
 
         let taxonomy_id = args.taxonomy_id.trim().to_string();
         let category_key = args.category_key.trim().to_string();
-        let Some((category_id, path_parts)) =
-            key_lookup.get(&(taxonomy_id.clone(), category_key.clone()))
-        else {
+        let category = key_lookup.get(&(taxonomy_id.clone(), category_key));
+        if has_category && category.is_none() {
             return Err(AgentToolError::ExecutionFailed(
                 "Unknown transaction category; select one from category discovery".into(),
             ));
-        };
+        }
 
         let match_type = match args.match_type.as_deref().map(str::trim) {
+            _ if match_payee_id.is_some() => RuleMatchType::Payee,
             Some(s) if !s.is_empty() => RuleMatchType::try_parse(s)
                 .ok_or_else(|| AgentToolError::ExecutionFailed("Unsupported matchType".into()))?,
             None => RuleMatchType::Contains,
             Some(_) => RuleMatchType::Contains,
         };
+        validate_rule_payees(match_type, payee_id.as_deref(), match_payee_id.as_deref())
+            .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
         if matches!(match_type, RuleMatchType::Regex) {
             compile_regex_pattern(&pattern).map_err(|_| {
                 AgentToolError::ExecutionFailed("invalid regex pattern".to_string())
             })?;
         }
 
-        let category_path = path_parts.join(" / ");
+        let category_path = category
+            .map(|(_, path)| path.join(" / "))
+            .unwrap_or_default();
+        let condition = match_payee_name.as_deref().unwrap_or(&pattern);
+        let result = [payee_name.as_deref(), Some(category_path.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
 
-        // Default name when missing or whitespace: "{pattern} → {category_path}".
+        // Default name when missing or whitespace: "{condition} → {result}".
         let name = args
             .name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| format!("{} → {}", pattern, category_path));
+            .unwrap_or_else(|| format!("{condition} → {result}"));
 
         let account_id = args
             .account_id
@@ -216,13 +266,14 @@ impl CreateCategorizationRule {
             None
         };
 
+        let message = format!("Drafted rule: anything matching \"{condition}\" will be {result}.");
         let new_rule = NewCategorizationRule {
             id: Some(Uuid::now_v7().to_string()),
             name,
             pattern,
             match_type,
-            taxonomy_id: Some(taxonomy_id),
-            category_id: Some(category_id.clone()),
+            taxonomy_id: category.map(|_| taxonomy_id),
+            category_id: category.map(|(id, _)| id.clone()),
             activity_type: args.activity_type,
             amount_op: None,
             amount_value: None,
@@ -230,21 +281,20 @@ impl CreateCategorizationRule {
             priority: 0,
             is_global: account_id.is_none(),
             account_id,
+            payee_id,
+            match_payee_id,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
         };
-
-        let message = format!(
-            "Drafted rule: anything matching \"{}\" will be {}.",
-            new_rule.pattern, category_path
-        );
 
         Ok(CreateCategorizationRuleOutput {
             draft_status: "draft".to_string(),
             rule_id: None,
             rule: new_rule,
             category_path,
+            payee_name,
+            match_payee_name,
             account_name,
             message,
             submitted: None,
@@ -278,7 +328,15 @@ impl AgentTool for CreateCategorizationRule {
                 "matchType": {
                     "type": "string",
                     "enum": ["contains", "starts_with", "exact", "regex"],
-                    "description": "Default \"contains\". Use stricter modes only if user asked."
+                    "description": "Default \"contains\". Use stricter modes only if user asked. Not used with matchPayeeId."
+                },
+                "matchPayeeId": {
+                    "type": "string",
+                    "description": "Match this payee, from the payees in list_categorization_context, instead of a pattern. Not together with payeeId."
+                },
+                "payeeId": {
+                    "type": "string",
+                    "description": "Set this payee, from the payees in list_categorization_context, on what the pattern matches. The category is then optional."
                 },
                 "categoryKey": {
                     "type": "string",
@@ -286,7 +344,7 @@ impl AgentTool for CreateCategorizationRule {
                 },
                 "taxonomyId": {
                     "type": "string",
-                    "description": "Taxonomy ID containing categoryKey. Required because category keys are taxonomy-scoped."
+                    "description": "Taxonomy ID containing categoryKey. Required with it because category keys are taxonomy-scoped."
                 },
                 "activityType": {
                     "type": "string",
@@ -297,7 +355,7 @@ impl AgentTool for CreateCategorizationRule {
                     "description": "Optional account ID when the user explicitly scopes the rule to one account."
                 }
             },
-            "required": ["pattern", "taxonomyId", "categoryKey"]
+            "required": []
         })
     }
 
@@ -349,23 +407,17 @@ impl AgentTool for CreateCategorizationRule {
 mod tests {
     use super::*;
 
-    /// Schema contract: required args + enum constraints stay stable.
-    /// If this breaks, every saved chat thread that targets this tool may also break.
+    /// Schema contract: the arguments of saved chat threads stay valid, so
+    /// fields keep their names and none becomes required.
     #[test]
-    fn schema_required_fields_are_pattern_and_category_key() {
+    fn schema_keeps_its_fields_and_requires_none_of_them_alone() {
         let json = CreateCategorizationRule.input_schema();
-        let required = json["required"]
-            .as_array()
-            .expect("required is an array")
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect::<Vec<_>>();
-        assert!(required.contains(&"pattern".to_string()));
-        assert!(required.contains(&"taxonomyId".to_string()));
-        assert!(required.contains(&"categoryKey".to_string()));
-        // `name` was made optional intentionally — agent should be able to omit it
-        // and let the tool generate "{pattern} → {category_path}".
-        assert!(!required.contains(&"name".to_string()));
+        for field in ["name", "pattern", "matchType", "taxonomyId", "categoryKey"] {
+            assert!(json["properties"][field].is_object(), "{field}");
+        }
+        // Which fields are needed depends on the rule: `matchPayeeId` takes the
+        // place of `pattern`, and `payeeId` makes the category optional.
+        assert_eq!(json["required"], serde_json::json!([]));
     }
 
     #[test]

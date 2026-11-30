@@ -664,6 +664,14 @@ describe("Addon Type Bridge", () => {
       const mockList = vi.fn().mockResolvedValue([
         { ...savedRule, id: ownId },
         { ...savedRule, id: otherAddonId },
+        // A rule the user changed to match a payee, which the SDK cannot show.
+        {
+          ...savedRule,
+          id: `${ownId}-payee`,
+          matchType: "payee",
+          pattern: "",
+          matchPayeeId: "payee-1",
+        },
         // A non-addon rule (e.g. from Wealthfolio's own rules UI) — excluded by prefix.
         { ...savedRule, id: "manual-rule" },
       ]);

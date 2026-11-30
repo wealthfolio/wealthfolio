@@ -14,7 +14,7 @@ pub use model::{
     RuleMatchType, UpdateCategorizationRule,
 };
 pub use presets::{ImportPresetResult, RemovePresetResult, RulePreset, RulePresetSummary};
-pub use service::CategorizationRulesService;
+pub use service::{validate_rule_payees, CategorizationRulesService};
 pub use traits::{
     CategorizationRulesRepositoryTrait, CategorizationRulesServiceTrait, PresetImportCounts,
 };

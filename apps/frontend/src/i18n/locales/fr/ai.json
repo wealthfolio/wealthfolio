@@ -325,6 +325,8 @@
     "created": "Créée",
     "pattern": "Motif",
     "match": "Correspondance",
+    "payee": "Bénéficiaire",
+    "setsPayee": "Définit le bénéficiaire",
     "category": "Catégorie",
     "scope": "Portée",
     "scopedAccount": "Compte ciblé",

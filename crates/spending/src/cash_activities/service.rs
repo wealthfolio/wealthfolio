@@ -40,7 +40,7 @@ use crate::activity_splits::{ActivitySplit, ActivitySplitRepositoryTrait, NewAct
 use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
-use crate::payees::{PayeeRepositoryTrait, PayeeSummary};
+use crate::payees::{PayeeDirectory, PayeeRepositoryTrait, PayeeSummary};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -114,6 +114,10 @@ impl CashActivityService {
             taxonomy_service,
             payees,
         }
+    }
+
+    pub async fn payee_directory(&self) -> Result<PayeeDirectory> {
+        self.payees.directory().await
     }
 
     /// Fills each row's payee and imported name.

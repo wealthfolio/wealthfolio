@@ -325,6 +325,8 @@
     "created": "Creata",
     "pattern": "Pattern",
     "match": "Corrispondenza",
+    "payee": "Beneficiario",
+    "setsPayee": "Imposta il beneficiario",
     "category": "Categoria",
     "scope": "Ambito",
     "scopedAccount": "Conto con ambito limitato",

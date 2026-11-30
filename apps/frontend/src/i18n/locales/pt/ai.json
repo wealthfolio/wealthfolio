@@ -325,6 +325,8 @@
     "created": "Criada",
     "pattern": "Padrão",
     "match": "Correspondência",
+    "payee": "Beneficiário",
+    "setsPayee": "Define o beneficiário",
     "category": "Categoria",
     "scope": "Escopo",
     "scopedAccount": "Conta com escopo",

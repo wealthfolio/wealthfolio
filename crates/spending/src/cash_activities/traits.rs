@@ -6,6 +6,7 @@ use super::model::{
     CashActivity, CashActivitySearchRequest, CashActivitySearchResponse, SpendingContext,
 };
 use super::service::CashActivityService;
+use crate::payees::PayeeDirectory;
 
 /// Surface of `CashActivityService` consumed by agent tools.
 /// Mirrors the inherent method signatures exactly; extend (don't change)
@@ -24,6 +25,11 @@ pub trait CashActivityServiceTrait: Send + Sync {
     /// no payees, which it reads itself.
     async fn list_for_rules(&self, _account_ids: &[String]) -> Result<Vec<CashActivity>> {
         Err(anyhow::anyhow!("Rule source unavailable"))
+    }
+
+    /// The payees, for reading a rule's references as they are shown.
+    async fn payee_directory(&self) -> Result<PayeeDirectory> {
+        Ok(PayeeDirectory::default())
     }
 
     async fn set_event_reviewed(
@@ -72,6 +78,10 @@ impl CashActivityServiceTrait for CashActivityService {
             },
         )
         .await
+    }
+
+    async fn payee_directory(&self) -> Result<PayeeDirectory> {
+        CashActivityService::payee_directory(self).await
     }
 
     async fn set_event_reviewed(
