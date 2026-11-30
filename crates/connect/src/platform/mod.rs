@@ -43,7 +43,7 @@ pub async fn create_user_platform(
         ))));
     }
     let existing = repository.list()?.into_iter().find(|platform| {
-        platform.external_id.is_none()
+        platform.kind == USER_INSTITUTION_KIND
             && platform
                 .name
                 .as_deref()

@@ -389,6 +389,24 @@ fn payload_value_matches_entity_id(value: &serde_json::Value, entity_id: &str) -
     }
 }
 
+/// Whether an image's id is the one its owner type, owner id and role give. A
+/// row under another id would hold the slot: a replacement would break the
+/// unique rule, and a reset would not find it.
+fn synced_image_id_matches_slot(fields: &[(String, serde_json::Value)], image_id: &str) -> bool {
+    let text = |name: &str| {
+        fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .and_then(|(_, value)| value.as_str())
+    };
+    match (text("entity_type"), text("entity_id"), text("role")) {
+        (Some(owner), Some(entity_id), Some(role)) => {
+            entity_image_id(owner, entity_id, role) == image_id
+        }
+        _ => false,
+    }
+}
+
 fn normalize_payload_key_to_snake_case(key: &str) -> String {
     let mut normalized = String::with_capacity(key.len());
     let chars = key.chars().collect::<Vec<_>>();
@@ -2784,6 +2802,13 @@ fn apply_remote_event_lww_tx(
                             pk_name.to_string(),
                             serde_json::Value::String(entity_id_value.clone()),
                         ));
+                    }
+                    if entity == SyncEntity::EntityImage
+                        && !synced_image_id_matches_slot(&fields, &entity_id_value)
+                    {
+                        return Err(Error::Database(DatabaseError::Internal(format!(
+                            "Synced image '{entity_id_value}' does not match its slot"
+                        ))));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
                     if !crate::spending::category_merge::normalize_synced_reference(
@@ -10981,6 +11006,40 @@ mod tests {
             image_clock(&pool, "asset:asset-logo-a:logo"),
             Some(("2026-09-02T00:00:08Z".into(), "create".into()))
         );
+    }
+
+    #[tokio::test]
+    async fn replay_rejects_an_image_whose_id_does_not_match_its_slot() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let id = "asset:logo-a:logo";
+        for (index, (field, value)) in [
+            ("entity_type", serde_json::json!("account")),
+            ("entity_id", serde_json::json!("logo-b")),
+            ("role", serde_json::json!("cover")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for op in [SyncOperation::Create, SyncOperation::Update] {
+                let mut payload = entity_image_payload("asset", "logo-a", "logo", "AAAA");
+                payload[field] = value.clone();
+                let err = repo
+                    .apply_remote_event_lww(
+                        SyncEntity::EntityImage,
+                        id.to_string(),
+                        op,
+                        format!("evt-slot-{index}-{op:?}"),
+                        "2026-11-29T00:00:00Z".to_string(),
+                        1,
+                        payload,
+                    )
+                    .await
+                    .expect_err("slot mismatch should fail");
+                assert!(err.to_string().contains("does not match its slot"), "{err}");
+                assert_eq!(image_data(&pool, id), None, "{field}");
+            }
+        }
     }
 
     #[tokio::test]
