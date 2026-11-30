@@ -3,7 +3,6 @@ import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "path";
 import { defineConfig } from "vitest/config";
-import { vitestUiBarrelPlugin } from "./scripts/vitest-ui-barrel.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 const apiTarget =
@@ -47,29 +46,20 @@ const intendedMixedImports = [
   "/src/i18n/locales/en/taxonomies.json",
 ];
 
-// Classify test files into fast (shared module cache) vs isolated projects so
-// tests without module/global mocks avoid re-evaluating hundreds of shared
-// modules per file, and pure .ts tests skip jsdom altogether.
-interface ClassifiedTests {
+// Classify pure .ts/.js test files (without DOM usage) into fast (shared module
+// cache) vs isolated Node projects. All .tsx tests, @vitest-environment jsdom
+// tests, and any newly created files during `test:watch` fall through to the
+// wildcard `dom` project (jsdom + isolate: true).
+interface NodeTests {
   nodeFast: string[];
   nodeIsolated: string[];
-  domFast: string[];
-  domIsolated: string[];
-  uiMocked: string[];
 }
 
 const ISOLATION_TRIGGER_RE =
   /\bvi\.(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers)\b|\bi18n\.(init|changeLanguage)\(|\binstallFakeAddonDom\b|@vitest-isolate|Object\.defineProperty\(\s*(?:window|globalThis|navigator|document)/;
-const UI_BARREL_MOCK_RE = /\bvi\.(?:mock|doMock)\(\s*["']@wealthfolio\/ui["']/;
 
-function classifyTests(srcDir: string): ClassifiedTests {
-  const result: ClassifiedTests = {
-    nodeFast: [],
-    nodeIsolated: [],
-    domFast: [],
-    domIsolated: [],
-    uiMocked: [],
-  };
+function classifyNodeTests(srcDir: string): NodeTests {
+  const result: NodeTests = { nodeFast: [], nodeIsolated: [] };
   const stack = [srcDir];
   while (stack.length > 0) {
     const dir = stack.pop()!;
@@ -77,37 +67,25 @@ function classifyTests(srcDir: string): ClassifiedTests {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         stack.push(fullPath);
-      } else if (/\.(test|spec)\.(js|mjs|cjs|ts|mts|cts|jsx|tsx)$/.test(entry.name)) {
-        const rel = path.relative(import.meta.dirname, fullPath).replaceAll(path.sep, "/");
+      } else if (/\.(test|spec)\.(js|mjs|cjs|ts|mts|cts)$/.test(entry.name)) {
         const content = fs.readFileSync(fullPath, "utf8");
-        if (UI_BARREL_MOCK_RE.test(content)) {
-          result.uiMocked.push(rel);
+        if (content.slice(0, 256).includes("@vitest-environment jsdom")) {
           continue;
         }
-        const isDom =
-          /\.(jsx|tsx)$/.test(entry.name) ||
-          content.slice(0, 256).includes("@vitest-environment jsdom");
-        const needsIsolation = ISOLATION_TRIGGER_RE.test(content);
-        if (isDom) {
-          (needsIsolation ? result.domIsolated : result.domFast).push(rel);
-        } else {
-          (needsIsolation ? result.nodeIsolated : result.nodeFast).push(rel);
-        }
+        const rel = path.relative(import.meta.dirname, fullPath).replaceAll(path.sep, "/");
+        (ISOLATION_TRIGGER_RE.test(content) ? result.nodeIsolated : result.nodeFast).push(rel);
       }
     }
   }
   result.nodeFast.sort();
   result.nodeIsolated.sort();
-  result.domFast.sort();
-  result.domIsolated.sort();
-  result.uiMocked.sort();
   return result;
 }
 
 const isVitest = Boolean(process.env.VITEST);
-const classifiedTests = isVitest
-  ? classifyTests(path.resolve(import.meta.dirname, "src"))
-  : { nodeFast: [], nodeIsolated: [], domFast: [], domIsolated: [], uiMocked: [] };
+const nodeTests = isVitest
+  ? classifyNodeTests(path.resolve(import.meta.dirname, "src"))
+  : { nodeFast: [], nodeIsolated: [] };
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -234,56 +212,40 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        plugins: [vitestUiBarrelPlugin()],
         test: {
           name: "node-fast",
           environment: "node",
           isolate: false,
           setupFiles: "./src/test/setup-i18n.ts",
-          include: classifiedTests.nodeFast,
+          include: nodeTests.nodeFast,
         },
       },
       {
         extends: true,
-        plugins: [vitestUiBarrelPlugin()],
         test: {
           name: "node-isolated",
           environment: "node",
           isolate: true,
           setupFiles: "./src/test/setup-i18n.ts",
-          include: classifiedTests.nodeIsolated,
+          include: nodeTests.nodeIsolated,
         },
       },
       {
         extends: true,
-        plugins: [vitestUiBarrelPlugin()],
         test: {
-          name: "dom-fast",
-          environment: "jsdom",
-          isolate: false,
-          setupFiles: "./src/test/setup.ts",
-          include: classifiedTests.domFast,
-        },
-      },
-      {
-        extends: true,
-        plugins: [vitestUiBarrelPlugin()],
-        test: {
-          name: "dom-isolated",
+          name: "dom",
           environment: "jsdom",
           isolate: true,
           setupFiles: "./src/test/setup.ts",
-          include: classifiedTests.domIsolated,
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: "dom-ui-mocked",
-          environment: "jsdom",
-          isolate: true,
-          setupFiles: "./src/test/setup.ts",
-          include: classifiedTests.uiMocked,
+          // Wildcard include keeps newly created/renamed test files discoverable
+          // during `pnpm test:watch` without requiring a Vitest restart.
+          include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+          exclude: [
+            "**/node_modules/**",
+            "**/.git/**",
+            ...nodeTests.nodeFast,
+            ...nodeTests.nodeIsolated,
+          ],
         },
       },
     ],
