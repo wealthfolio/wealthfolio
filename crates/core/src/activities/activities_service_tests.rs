@@ -1717,6 +1717,9 @@ pub(crate) mod tests {
             existing.currency = activity_update.currency;
             existing.fx_rate = activity_update.fx_rate.unwrap_or(existing.fx_rate);
             existing.notes = activity_update.notes;
+            if let Some(description) = activity_update.description {
+                existing.description = crate::activities::stored_description(Some(description));
+            }
             // Mirror the storage repository: a patch without metadata keeps
             // the stored blob; a supplied blob replaces it.
             existing.metadata = match activity_update.metadata {
@@ -2266,6 +2269,7 @@ pub(crate) mod tests {
         currency: &str,
     ) -> ActivityUpdate {
         ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -2558,6 +2562,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
@@ -2618,6 +2623,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-recalc".to_string(),
@@ -2691,6 +2697,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
@@ -2754,6 +2761,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-mini".to_string(),
@@ -2944,6 +2952,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-swap".to_string(),
@@ -3005,6 +3014,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-tag".to_string(),
@@ -3069,6 +3079,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-meta".to_string(),
@@ -3260,6 +3271,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
@@ -3429,6 +3441,7 @@ pub(crate) mod tests {
         );
 
         let update = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "deposit-draft".to_string(),
@@ -3478,6 +3491,7 @@ pub(crate) mod tests {
 
         let approved = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "deposit-draft".to_string(),
@@ -3532,6 +3546,7 @@ pub(crate) mod tests {
 
         let approved = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-custom".to_string(),
@@ -3585,6 +3600,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-edited".to_string(),
@@ -4639,6 +4655,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-custom-econ".to_string(),
@@ -4693,6 +4710,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-calc-econ".to_string(),
@@ -4749,6 +4767,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-fee-waived".to_string(),
@@ -4805,6 +4824,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-reviewed".to_string(),
@@ -4951,6 +4971,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-edit".to_string(),
@@ -5134,6 +5155,7 @@ pub(crate) mod tests {
     /// The service over one stored BUY of FUND, and the update that edits it.
     fn free_buy_edit(stored: Activity) -> (ActivityService, ActivityUpdate) {
         let update = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: stored.id.clone(),
@@ -5243,6 +5265,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-legacy".to_string(),
@@ -5463,6 +5486,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: created.id.clone(),
@@ -5522,6 +5546,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-to-jpy".to_string(),
@@ -5573,6 +5598,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: created.id.clone(),
@@ -5622,6 +5648,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-to-crypto".to_string(),
@@ -5678,6 +5705,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "buy-to-option".to_string(),
@@ -5742,6 +5770,7 @@ pub(crate) mod tests {
             .bulk_mutate_activities(ActivityBulkMutationRequest {
                 creates: vec![],
                 updates: vec![ActivityUpdate {
+                    description: None,
                     unlink_transfer_pair_id: None,
                     split_review: None,
                     id: "grid-row".to_string(),
@@ -16372,6 +16401,7 @@ pub(crate) mod tests {
 
         let result = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
@@ -16886,6 +16916,7 @@ pub(crate) mod tests {
 
         let result = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
@@ -16932,6 +16963,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
@@ -16969,6 +17001,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: Some(created.transfer_out.id.clone()),
@@ -17023,6 +17056,7 @@ pub(crate) mod tests {
             Arc::new(MockQuoteService),
         );
         let request = InternalTransferPairRequest {
+            description: None,
             split_review: None,
             edited_activity_id: None,
             transfer_out_id: None,
@@ -17819,6 +17853,7 @@ pub(crate) mod tests {
             .bulk_mutate_activities(ActivityBulkMutationRequest {
                 creates: vec![],
                 updates: vec![ActivityUpdate {
+                    description: None,
                     unlink_transfer_pair_id: None,
                     split_review: None,
                     id: "cash-activity".to_string(),
@@ -19734,6 +19769,7 @@ pub(crate) mod tests {
         ]);
 
         let update = crate::activities::ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "transfer-out".to_string(),
@@ -19823,6 +19859,7 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "deposit-1".to_string(),
@@ -19892,6 +19929,7 @@ pub(crate) mod tests {
 
         activity_service
             .update_activity(crate::activities::ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
@@ -19963,6 +20001,7 @@ pub(crate) mod tests {
 
         activity_service
             .update_activity(crate::activities::ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
@@ -20035,6 +20074,7 @@ pub(crate) mod tests {
 
         activity_service
             .update_activity(crate::activities::ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
@@ -21375,6 +21415,7 @@ pub(crate) mod tests {
                 // A grid save echoes the edited leg's date and notes, even
                 // when the deliberate changes are amount and approval only.
                 let mut update = ActivityUpdate {
+                    description: None,
                     unlink_transfer_pair_id: None,
                     split_review: None,
                     id: primary.id.clone(),
@@ -21495,6 +21536,7 @@ pub(crate) mod tests {
                     let counterpart = repository.get_activity(counterpart_id).unwrap();
                     let before = stored_snapshot(&repository);
                     let preview = service.preview_activity_update(ActivityUpdate {
+                        description: None,
                         unlink_transfer_pair_id: None,
                         split_review: None,
                         id: primary.id.clone(),
@@ -21548,6 +21590,7 @@ pub(crate) mod tests {
                 let before = stored_snapshot(&repository);
                 let result = service
                     .save_internal_transfer_pair(InternalTransferPairRequest {
+                        description: None,
                         split_review: None,
                         edited_activity_id: None,
                         transfer_out_id: Some("pair-out".into()),
@@ -21579,6 +21622,7 @@ pub(crate) mod tests {
         let before = repository.get_activities().unwrap();
         let saved = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: Some("pair-out".into()),
@@ -21668,6 +21712,7 @@ pub(crate) mod tests {
                         let before = repository.get_activities().unwrap();
                         let result = service
                             .save_internal_transfer_pair(InternalTransferPairRequest {
+                                description: None,
                                 split_review: None,
                                 edited_activity_id: Some(selected.into()),
                                 transfer_out_id: Some("pair-out".into()),
@@ -21766,6 +21811,7 @@ pub(crate) mod tests {
                 let before = repository.get_activities().unwrap();
                 let saved = service
                     .save_internal_transfer_pair(InternalTransferPairRequest {
+                        description: None,
                         split_review: None,
                         edited_activity_id: Some(selected.into()),
                         transfer_out_id: Some("pair-out".into()),
@@ -21818,6 +21864,7 @@ pub(crate) mod tests {
         seed_sourced_cash_transfer_pair(&repository);
         let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
         let mut request = InternalTransferPairRequest {
+            description: None,
             split_review: None,
             edited_activity_id: Some("unrelated-record".into()),
             transfer_out_id: Some("pair-out".into()),
@@ -21919,6 +21966,7 @@ pub(crate) mod tests {
         let before = stored_snapshot(&activity_repository);
 
         let update = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "pair-out".to_string(),
@@ -22480,6 +22528,7 @@ pub(crate) mod tests {
         let service =
             preview_test_service(repository.clone(), fx.clone()).with_event_sink(events.clone());
         let request = InternalTransferPairRequest {
+            description: None,
             split_review: None,
             edited_activity_id: Some("pair-out".into()),
             transfer_out_id: Some("pair-out".into()),
@@ -22827,6 +22876,7 @@ pub(crate) mod tests {
         create_conversion(&service).await;
         let error = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
                 split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
@@ -23808,6 +23858,7 @@ pub(crate) mod tests {
         metadata: Option<serde_json::Value>,
     ) -> ActivityUpdate {
         ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-charges".to_string(),
@@ -24763,6 +24814,116 @@ pub(crate) mod tests {
         );
     }
 
+    fn description_edit(stored: &Activity, description: &str) -> ActivityUpdate {
+        serde_json::from_value(serde_json::json!({
+            "id": stored.id,
+            "accountId": stored.account_id,
+            "activityType": stored.activity_type,
+            "activityDate": stored.activity_date.to_rfc3339(),
+            "currency": stored.currency,
+            "notes": stored.notes,
+            "description": description,
+        }))
+        .expect("update")
+    }
+
+    /// The user's description wins over the bank file's: importing the file
+    /// again finds the row by its stored key, adds nothing and keeps the edit.
+    #[tokio::test]
+    async fn reimporting_a_bank_file_after_a_description_edit_changes_nothing() {
+        for edited in ["Tesco", ""] {
+            let (service, repository) = statement_service();
+            let rows = vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)];
+            service
+                .import_activities(rows.clone())
+                .await
+                .expect("first import");
+            let before = stored_rows(&repository).remove(0);
+            service
+                .update_activity(description_edit(&before, edited))
+                .await
+                .expect("edit description");
+
+            reimport_finds_no_new_rows(&service, rows).await;
+            let stored = stored_rows(&repository);
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].description.as_deref().unwrap_or_default(), edited);
+            assert_eq!(stored[0].idempotency_key, before.idempotency_key);
+        }
+    }
+
+    /// Omitting the description keeps it; null and blank clear it. A null is
+    /// never produced by serializing an update that leaves it out.
+    #[test]
+    fn a_description_patch_tells_omitted_from_cleared() {
+        let parse = |patch: serde_json::Value| {
+            let mut update = serde_json::json!({
+                "id": "a", "accountId": "acc-1", "activityType": "DEPOSIT",
+                "activityDate": "2024-03-02", "currency": "GBP",
+            });
+            for (key, value) in patch.as_object().unwrap() {
+                update[key] = value.clone();
+            }
+            serde_json::from_value::<ActivityUpdate>(update).expect("update")
+        };
+        let omitted = parse(serde_json::json!({}));
+        assert_eq!(omitted.description, None);
+        assert!(serde_json::to_value(&omitted)
+            .unwrap()
+            .get("description")
+            .is_none());
+        for cleared in [serde_json::json!(null), serde_json::json!("")] {
+            let update = parse(serde_json::json!({ "description": cleared }));
+            assert_eq!(update.description.as_deref(), Some(""));
+        }
+    }
+
+    /// A linked transfer's legs may each hold their own bank's text: a new
+    /// pair starts with the form's on both, and an edit reaches one leg only.
+    #[tokio::test]
+    async fn a_description_edit_of_one_transfer_leg_leaves_the_other() {
+        let (service, repository) = statement_service();
+        let mut request: InternalTransferPairRequest = serde_json::from_value(serde_json::json!({
+            "fromAccountId": "acc-1", "toAccountId": "acc-1",
+            "activityDate": "2026-06-03T20:20:00Z",
+            "sourceAmount": "100", "destinationAmount": "120",
+            "sourceCurrency": "GBP", "destinationCurrency": "EUR",
+            "description": "Exchange",
+        }))
+        .expect("request");
+        let pair = service
+            .save_internal_transfer_pair(request.clone())
+            .await
+            .expect("create pair");
+        let texts = || {
+            [&pair.transfer_out.id, &pair.transfer_in.id].map(|id| {
+                stored_rows(&repository)
+                    .into_iter()
+                    .find(|row| &row.id == id)
+                    .expect("leg")
+                    .description
+                    .unwrap_or_default()
+            })
+        };
+        assert_eq!(texts(), ["Exchange", "Exchange"]);
+
+        request.transfer_out_id = Some(pair.transfer_out.id.clone());
+        request.transfer_in_id = Some(pair.transfer_in.id.clone());
+        request.edited_activity_id = Some(pair.transfer_in.id.clone());
+        request.description = Some("FX IN".to_string());
+        service
+            .save_internal_transfer_pair(request)
+            .await
+            .expect("edit pair");
+        assert_eq!(texts(), ["Exchange", "FX IN"]);
+
+        service
+            .update_activity(description_edit(&pair.transfer_out, "FX OUT"))
+            .await
+            .expect("edit one leg");
+        assert_eq!(texts(), ["FX OUT", "FX IN"]);
+    }
+
     // ── Imports keyed by their notes before descriptions existed ──────────
 
     /// Imports a file the way the app did before descriptions: the mapper
@@ -24821,6 +24982,37 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// The same file is still found after the migration's copy of the note is
+    /// edited or cleared: the stored key proves the imported text.
+    #[tokio::test]
+    async fn the_notes_hint_survives_a_description_edit() {
+        for edited in [Some("Tesco"), None] {
+            let (service, repository) = statement_service();
+            import_before_description(
+                &service,
+                &repository,
+                vec![statement_row(1, None, Some("Weekly shop"))],
+            )
+            .await;
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].description = edited.map(str::to_string);
+                stored[0].notes = Some("Edited note".to_string());
+            }
+
+            reimport_finds_no_new_rows(
+                &service,
+                vec![statement_row(
+                    1,
+                    Some("CARD TESCO STORES 3021"),
+                    Some("Weekly shop"),
+                )],
+            )
+            .await;
+            assert_eq!(stored_rows(&repository).len(), 1);
+        }
     }
 
     /// A column named exactly "Comment" was reserved for the comment field
@@ -25064,7 +25256,9 @@ pub(crate) mod tests {
 
     /// Wealthfolio's export carries the description and the current note in
     /// their own columns. After the user edits the note, importing the export
-    /// again finds every row and changes no text.
+    /// again finds every row and changes no text. An edited description has
+    /// no such guarantee: the export then carries text the stored key does
+    /// not hash, so its row may import again, as with edited notes before.
     #[tokio::test]
     async fn reimporting_an_export_after_a_note_edit_adds_no_duplicate() {
         let (service, repository) = statement_service();
