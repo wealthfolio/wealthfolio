@@ -18,6 +18,7 @@ import { accountPickerItems } from "@/components/account-picker-items";
 import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
+import { editableNote } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -316,7 +317,7 @@ export function CashActivityForm({
       amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
-      notes: activity?.notes ?? "",
+      notes: editableNote(activity?.notes, activity) ?? "",
       description: activity?.description ?? undefined,
       category:
         activity?.categoryTaxonomyId && activity?.categoryId
@@ -338,7 +339,7 @@ export function CashActivityForm({
         // what would silently turn a 9.59 USD charge into 9.59 CAD.
         currency: activity?.currency ?? "",
         fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
-        notes: activity?.notes ?? "",
+        notes: editableNote(activity?.notes, activity) ?? "",
         description: activity?.description ?? undefined,
         category:
           activity?.categoryTaxonomyId && activity?.categoryId
