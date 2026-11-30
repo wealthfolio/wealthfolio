@@ -2328,6 +2328,7 @@ impl ActivityService {
             status: None,
             needs_review: None,
             notes: Some(activity.notes.clone()),
+            description: None,
             fx_rate: None,
             metadata: Self::internal_transfer_metadata(),
         }
@@ -3037,6 +3038,8 @@ impl ActivityService {
             status: counterpart_status,
             needs_review: review_transition,
             notes: update.notes.clone(),
+            // Each row keeps its own source's text.
+            description: None,
             fx_rate: None,
             metadata: None,
         }))
@@ -3426,7 +3429,7 @@ impl ActivityService {
 
         vec![
             NewActivity {
-                description: None,
+                description: request.description.clone(),
                 id: None,
                 account_id: request.from_account_id.clone(),
                 asset: None,
@@ -3451,7 +3454,7 @@ impl ActivityService {
                 import_run_id: None,
             },
             NewActivity {
-                description: None,
+                description: request.description.clone(),
                 id: None,
                 account_id: request.to_account_id.clone(),
                 asset: None,
@@ -3524,6 +3527,7 @@ impl ActivityService {
                 status: None,
                 needs_review: None,
                 notes: Some(request.notes.clone()),
+                description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_out,
                     &request.from_account_id,
@@ -3549,6 +3553,7 @@ impl ActivityService {
                 status: None,
                 needs_review: None,
                 notes: Some(request.notes.clone()),
+                description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_in,
                     &request.to_account_id,
@@ -3557,6 +3562,12 @@ impl ActivityService {
                 metadata,
             },
         ];
+        // Each leg keeps its own source's text: only the edited one is patched.
+        for update in &mut updates {
+            if request.edited_activity_id.as_deref() == Some(update.id.as_str()) {
+                update.description = request.description.clone();
+            }
+        }
         // A sourced form edits the selected record's details. Older callers
         // without a selection preserve both records. FX dates remain shared.
         if Self::transfer_pair_has_source_records(pair) {
@@ -3703,6 +3714,8 @@ impl ActivityService {
             status: counterpart_status,
             needs_review: review_transition,
             notes: update.notes.clone(),
+            // Each row keeps its own source's text.
+            description: None,
             fx_rate: None,
             metadata: None,
         };
@@ -4052,8 +4065,9 @@ impl ActivityService {
     ///
     /// - only stored rows that `imported_before_description` names are
     ///   eligible, so a row imported since is never matched this way;
-    /// - a hint counts only when the stored row's current key equals the key
-    ///   the row hashes with its notes, as the other variants require;
+    /// - a hint counts only when the stored row still holds the row's values;
+    ///   the stored key it was found by already proves the imported text, so
+    ///   a note or description edited since does not hide it;
     /// - stored rows in `claimed`, which exact keys and the other variants
     ///   already matched, are skipped, and each stored row absorbs at most one
     ///   row, the first in file order (`rows` must be in file order);
@@ -4107,8 +4121,11 @@ impl ActivityService {
                     forms.push(by_symbol);
                 }
             }
-            // A stored row's current key names its asset by ID.
+            // A stored row's current key names its asset by ID. The stored key
+            // already proves the text it was imported with, so only values
+            // are compared: the user may have edited the description since.
             let mut current = legacy.clone();
+            current.comment = None;
             if let Some(asset_id) = asset_id {
                 current.asset_id = Some(asset_id.to_string());
             }
@@ -4173,13 +4190,13 @@ impl ActivityService {
             .map(|stored| (stored.id.clone(), stored))
             .collect();
         let current_key = |stored: &Activity, without_amount: bool| {
+            let mut stored = stored.clone();
+            stored.notes = None;
+            stored.description = None;
             if without_amount {
-                let mut stored = stored.clone();
                 stored.amount = None;
-                compute_activity_idempotency_key(&stored)
-            } else {
-                compute_activity_idempotency_key(stored)
             }
+            compute_activity_idempotency_key(&stored)
         };
 
         hints.sort_by_key(|hint| hint.position);

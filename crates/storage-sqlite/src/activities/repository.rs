@@ -1050,7 +1050,8 @@ impl ActivityRepository {
                     .and_then(|value| serde_json::from_str(value).ok());
                 let mut activity = ActivityDetails::from(db);
                 activity.asset_quote_ccy = asset_quote_ccy;
-                activity.description = description;
+                activity.description =
+                    wealthfolio_core::activities::stored_description(description);
                 activity.asset_contract_multiplier = has_asset.then(|| {
                     contract_multiplier_from_asset_metadata(
                         instrument_type.as_ref(),
@@ -4248,6 +4249,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: Some("Edited description".to_string()),
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-local-activity".to_string(),
@@ -4309,6 +4311,7 @@ mod tests {
         assert_eq!(payload["provider_account_id"], "provider-account-1");
         assert_eq!(payload["source_record_id"], "broker-record-1");
         assert_eq!(payload["overlay"]["notes"], "User note");
+        assert_eq!(payload["overlay"]["description"], "Edited description");
         assert_eq!(payload["overlay"]["activityTypeOverride"], "SELL");
         assert_eq!(payload["overlay"]["subtype"], "DRIP");
         assert_eq!(payload["overlay"]["needsReview"], false);
@@ -4853,6 +4856,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
@@ -4891,6 +4895,7 @@ mod tests {
         assert_eq!(type_row.2.as_deref(), Some("New note"));
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
@@ -4946,6 +4951,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-owned-local-edit".to_string(),
@@ -5359,6 +5365,7 @@ mod tests {
             .expect("flag activity for review");
 
         let mut patch = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-subtype".to_string(),
@@ -5493,6 +5500,7 @@ mod tests {
         drop(conn);
 
         let omitted_update = || ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "security-adjustment".to_string(),
@@ -5533,6 +5541,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "security-adjustment".to_string(),
@@ -5825,6 +5834,7 @@ mod tests {
         }
 
         let mut amount_update = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-with-splits".to_string(),
@@ -6194,6 +6204,7 @@ mod tests {
             insert_spending_split(&mut conn, &format!("{id}-split"), id);
         }
         let notes_edit = |id: &str| ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -7034,6 +7045,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
@@ -7094,6 +7106,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
@@ -7133,6 +7146,7 @@ mod tests {
         insert_transfer_activity(&mut conn, "bank-out", "bank", "WITHDRAWAL", None, None);
         let internal = Some(r#"{"flow":{"is_external":false}}"#.to_string());
         let retype = |id: &str, account_id: &str, activity_type: &str| ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -7218,6 +7232,7 @@ mod tests {
         );
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "card-credit".to_string(),
@@ -8248,10 +8263,10 @@ mod tests {
             .expect("activity description")
     }
 
-    /// The description is stored by every create path, and nothing written
-    /// after creation changes it: not an edit, a bulk edit or a broker upsert.
+    /// The description is stored by every create path. A write that leaves it
+    /// out keeps it: an edit, a bulk edit, or a source's upsert.
     #[tokio::test]
-    async fn every_create_path_stores_the_description_and_later_writes_keep_it() {
+    async fn every_create_path_stores_the_description_and_writes_without_one_keep_it() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
@@ -8302,6 +8317,7 @@ mod tests {
         );
 
         let edit = |id: &str| ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -8318,7 +8334,7 @@ mod tests {
             amount: Some(Some(Decimal::new(1240, 2))),
             status: None,
             needs_review: None,
-            notes: Some("Edited note".to_string()),
+            notes: Some(Some("Edited note".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -8474,6 +8490,7 @@ mod tests {
 
         // An edit changes neither answer.
         let mut edit = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: ids[0].clone(),
@@ -8490,7 +8507,7 @@ mod tests {
             amount: Some(Some(Decimal::new(1240, 2))),
             status: None,
             needs_review: None,
-            notes: Some("Edited".to_string()),
+            notes: Some(Some("Edited".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -8537,8 +8554,74 @@ mod tests {
         assert_eq!(payload["notes"], "CARD TESCO 3021");
     }
 
-    /// A manual activity has no description, and its sync payload leaves the
-    /// field out, so a device on an older version still accepts it.
+    /// An edit replaces or clears the description, alone or in bulk, and syncs
+    /// what it stored: a cleared one as "", which an older event cannot be
+    /// mistaken for. The stored key is the import's, and stays.
+    #[tokio::test]
+    async fn an_edited_or_cleared_description_is_stored_and_synced_with_its_key_unchanged() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("edited", Some("CARD TESCO 3021"));
+        row.idempotency_key = Some("import-key".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        let edit = |description: &str| ActivityUpdate {
+            description: Some(description.to_string()),
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.clone(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        };
+        let last_payload = |conn: &mut SqliteConnection| {
+            let payloads = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(&id))
+                .select(sync_outbox::payload)
+                .load::<String>(conn)
+                .expect("outbox");
+            payloads
+                .iter()
+                .map(|payload| {
+                    serde_json::from_str::<serde_json::Value>(payload).expect("outbox JSON")
+                })
+                .max_by_key(|payload| payload["updated_at"].as_str().map(str::to_string))
+                .expect("payload")
+        };
+
+        let updated = repo.update_activity(edit("Tesco")).await.expect("edit");
+        assert_eq!(updated.description.as_deref(), Some("Tesco"));
+        assert_eq!(updated.idempotency_key.as_deref(), Some("import-key"));
+        assert_eq!(last_payload(&mut conn)["description"], "Tesco");
+
+        let cleared = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("  ")], Vec::new())
+            .await
+            .expect("bulk clear")
+            .updated
+            .remove(0);
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.idempotency_key.as_deref(), Some("import-key"));
+        assert_eq!(last_payload(&mut conn)["description"], "");
+        assert_eq!(repo.get_activity(&id).expect("read").description, None);
+    }
+
+    /// A manual activity without a description leaves the field out of its
+    /// sync payload, so a device on an older version still accepts it.
     #[tokio::test]
     async fn a_manual_activity_payload_leaves_the_description_out() {
         let (pool, writer, _dir) = setup_db();
