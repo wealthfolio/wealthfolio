@@ -107,6 +107,13 @@ describe("activity-utils", () => {
     ).toBe(true);
   });
 
+  it("does not count opening a blank description as a change", () => {
+    // The cell shows "" for a row without one and saves that on Tab.
+    expect(valuesAreEqual("description", null, "")).toBe(true);
+    expect(valuesAreEqual("description", undefined, "")).toBe(true);
+    expect(valuesAreEqual("description", "CARD TESCO", "")).toBe(false);
+  });
+
   it("saves an edited or cleared description and leaves out one the row does not have", () => {
     const save = (description: string | null | undefined, edit?: string | null) => {
       let row = createMockTransaction({ description });
