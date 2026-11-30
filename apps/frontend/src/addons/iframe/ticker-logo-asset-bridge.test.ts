@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { AssetLogoRegistry } from "@/lib/asset-logo-registry";
 import type { AssetLogo } from "@/lib/types";

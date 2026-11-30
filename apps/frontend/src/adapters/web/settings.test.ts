@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { installProfileSession } from "@/features/profiles/session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setUnauthorizedHandler } from "@/lib/auth-token";

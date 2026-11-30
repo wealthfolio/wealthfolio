@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

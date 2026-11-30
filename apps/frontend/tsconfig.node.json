@@ -5,7 +5,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
+    "rewriteRelativeImportExtensions": true,
     "noEmit": false
   },
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "scripts/vitest-ui-barrel.ts"]
 }
