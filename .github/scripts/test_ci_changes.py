@@ -94,7 +94,7 @@ class ChangeDetectionTests(unittest.TestCase):
         self.assert_jobs(["Dockerfile"], "frontend", "rust", "formatting")
 
     def test_mixed_changes(self):
-        self.assert_jobs(["apps/frontend/src/app.tsx", "crates/core/src/lib.rs"], "frontend", "rust", "formatting", "android", "ios")
+        self.assert_jobs(["apps/frontend/src/app.tsx", "crates/core/src/lib.rs"], "frontend", "rust", "formatting", "android")
 
     def test_cross_area_rename_includes_both_paths(self):
         with tempfile.TemporaryDirectory() as root:
@@ -111,13 +111,13 @@ class ChangeDetectionTests(unittest.TestCase):
             source.rename(destination)
             git("add", "-A")
             paths = git("diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD").decode().strip("\0").split("\0")
-            self.assert_jobs(paths, "frontend", "rust", "formatting", "android", "ios", "addon_sandbox")
+            self.assert_jobs(paths, "frontend", "rust", "formatting", "android", "addon_sandbox")
 
-    def test_shared_rust_only_checks_mobile(self):
+    def test_shared_rust_only_checks_android_on_pr(self):
         for path in ["crates/core/src/addons/network.rs", "crates/core/src/addons/tests.rs",
                      "crates/market-data/src/lib.rs", "crates/new-crate/src/lib.rs"]:
             with self.subTest(path=path):
-                self.assert_jobs([path], "rust", "android", "ios")
+                self.assert_jobs([path], "rust", "android")
 
     def test_native_dependencies_and_http_require_mobile_checks(self):
         for path in ["crates/core/Cargo.toml", "crates/new-crate/build.rs", "crates/http/src/lib.rs"]:
@@ -149,6 +149,16 @@ class ChangeDetectionTests(unittest.TestCase):
 
     def test_no_changes(self):
         self.assert_jobs([])
+
+
+class MergeQueueWorkflowTests(unittest.TestCase):
+    def test_merge_group_triggers_full_suite_without_cancelling(self):
+        workflow = (Path(__file__).parents[1] / "workflows/pr-check.yml").read_text()
+        self.assertIn("\n  merge_group:\n", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+        self.assertIn('if [ "$EVENT_NAME" = "merge_group" ]; then', workflow)
+        for job in ["frontend", "rust", "formatting", "android", "ios", "addon_sandbox"]:
+            self.assertIn(job, workflow.split('if [ "$EVENT_NAME" = "merge_group" ]; then')[1].split("else")[0])
 
 
 class BrowserCheckWorkflowTests(unittest.TestCase):

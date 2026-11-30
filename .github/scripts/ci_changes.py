@@ -46,7 +46,20 @@ def classify(paths):
             required["rust"] = True
             # Server-only code is not linked into either mobile app.
             if not path.startswith("apps/server/"):
-                required.update(android=True, ios=True)
+                required["android"] = True
+                # iOS compile checks run on macos-latest (~15-18 min cold). On
+                # PRs, run iOS for Tauri/native bindings, crates/http (Apple TLS
+                # verifier), and workspace/toolchain manifests; shared crates/*
+                # changes are covered by Android on PRs and full iOS in merge_group.
+                if (
+                    path.startswith(("apps/tauri/", "crates/http/", ".cargo/"))
+                    or path in (
+                        "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml",
+                        "rustfmt.toml", ".rustfmt.toml",
+                    )
+                    or path.endswith(("Cargo.toml", "build.rs"))
+                ):
+                    required["ios"] = True
             if path.startswith("apps/tauri/tauri.conf") or path == "apps/server/src/api.rs":
                 required["frontend"] = True
         elif path in ("Dockerfile", ".dockerignore") or path.startswith("docker-compose"):

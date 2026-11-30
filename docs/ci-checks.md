@@ -6,21 +6,24 @@ PRs run checks selected from the complete diff, including both sides of renamed
 files. Mobile jobs only run `cargo check`; they never build APKs or Xcode
 archives.
 
-| Check                                                                                                                                                                      | Selected for                                                   |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Formatting                                                                                                                                                                 | Frontend, docs, and relevant configuration changes             |
-| Frontend Guards (translation parity and design ratchet, in parallel)                                                                                                       | Frontend changes                                               |
-| Frontend Check (package types, parallel lint/themes/build, script tests)                                                                                                   | Frontend/package changes                                       |
-| Frontend Tests (4 parallel Vitest shards)                                                                                                                                  | Frontend/package changes                                       |
-| Addon Sandbox E2E (parallel browser install/build + Chromium, Firefox, WebKit tests)                                                                                       | Addon runtime, shared UI/SDK, styles, i18n, or build inputs    |
-| Rust Lint (`cargo fmt`, workspace Clippy), Rust Tests (`cargo-nextest` + doctests + AI fixtures), Rust Server Release Check (`wealthfolio-server --release`) — in parallel | Rust/dependency changes                                        |
-| Android ARM64 compilation                                                                                                                                                  | Shared Rust, Tauri, mobile dependencies, Android configuration |
-| iOS device and simulator compilation                                                                                                                                       | Shared Rust, Tauri, mobile dependencies, iOS configuration     |
-| Build Status                                                                                                                                                               | Every PR; all selected jobs must succeed                       |
+| Check                                                                                                                                                                      | Selected for                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Formatting                                                                                                                                                                 | Frontend, docs, and relevant configuration changes                                          |
+| Frontend Guards (translation parity and design ratchet, in parallel)                                                                                                       | Frontend changes                                                                            |
+| Frontend Check (package types, parallel lint/themes/build, script tests)                                                                                                   | Frontend/package changes                                                                    |
+| Frontend Tests (4 parallel Vitest shards)                                                                                                                                  | Frontend/package changes                                                                    |
+| Addon Sandbox E2E (parallel browser install/build + Chromium, Firefox, WebKit tests)                                                                                       | Addon runtime, shared UI/SDK, styles, i18n, or build inputs                                 |
+| Rust Lint (`cargo fmt`, workspace Clippy), Rust Tests (`cargo-nextest` + doctests + AI fixtures), Rust Server Release Check (`wealthfolio-server --release`) — in parallel | Rust/dependency changes                                                                     |
+| Android ARM64 compilation                                                                                                                                                  | Shared Rust, Tauri, mobile dependencies, Android configuration                              |
+| iOS device and simulator compilation                                                                                                                                       | Tauri, `crates/http`, Cargo/build/mobile manifests, iOS config (and all `merge_group` runs) |
+| Build Status                                                                                                                                                               | Every PR and merge queue entry; all selected jobs must succeed                              |
 
 Docs and ordinary frontend changes skip mobile checks. Server-only Rust changes
-also skip them. Platform-specific files select their platform; mixed changes
-combine requirements. CI workflow/script changes select all PR checks.
+also skip them. Routine `crates/*` Rust changes run Android on PRs and full iOS
+compilation in `merge_group` (while Tauri, `crates/http`, `Cargo.toml`/
+`build.rs`, and iOS config still trigger iOS directly on PRs). CI
+workflow/script changes select all PR checks, and `merge_group` runs the
+complete matrix before anything reaches `main`.
 
 CI helper tests include a real HTTP check that the smoke client retains the
 browser cookie between backup export and download. The independent **Docker**
