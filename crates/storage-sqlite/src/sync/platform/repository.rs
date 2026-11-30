@@ -246,22 +246,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_connect_platform_with_the_name_is_not_reused_or_synced() {
-        let (repo, _dir) = setup().await;
-        repo.upsert(Platform {
-            id: "QUESTRADE".to_string(),
-            name: Some("Questrade".to_string()),
-            url: "https://questrade.com".to_string(),
-            external_id: Some("broker-uuid".to_string()),
-            kind: "BROKERAGE".to_string(),
-            website_url: None,
-            logo_url: None,
-        })
-        .await
-        .unwrap();
+        // A broker can send a slug without an external id.
+        for external_id in [Some("broker-uuid".to_string()), None] {
+            let (repo, _dir) = setup().await;
+            repo.upsert(Platform {
+                id: "QUESTRADE".to_string(),
+                name: Some("Questrade".to_string()),
+                url: "https://questrade.com".to_string(),
+                external_id,
+                kind: "BROKERAGE".to_string(),
+                website_url: None,
+                logo_url: None,
+            })
+            .await
+            .unwrap();
 
-        let own = create_user_platform(&repo, "Questrade").await.unwrap();
-        assert_ne!(own.id, "QUESTRADE");
-        assert_eq!(platform_outbox(&repo), [(own.id, "create".to_string())]);
+            let own = create_user_platform(&repo, "Questrade").await.unwrap();
+            assert_ne!(own.id, "QUESTRADE");
+            assert_eq!(platform_outbox(&repo), [(own.id, "create".to_string())]);
+        }
     }
 
     #[tokio::test]
