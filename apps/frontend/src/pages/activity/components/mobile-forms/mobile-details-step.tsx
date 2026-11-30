@@ -33,6 +33,7 @@ import {
 } from "@wealthfolio/ui";
 import { AnimatedToggleGroup } from "@wealthfolio/ui/components/ui/animated-toggle-group";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
+import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@wealthfolio/ui/components/ui/radio-group";
 import { ScrollArea } from "@wealthfolio/ui/components/ui/scroll-area";
@@ -1355,6 +1356,21 @@ export function MobileDetailsStep({
             {needsInternalCashTransferAmounts && !isSameAccountCashTransfer && (
               <InternalTransferCurrencyFields />
             )}
+            <FormField
+              control={control}
+              name="description"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-base leading-none font-medium">
+                    {t("activity:mobile_description_optional")}
+                  </FormLabel>
+                  <FormControl>
+                    <Input dir="auto" {...field} value={field.value ?? ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             {/* Comment */}
             <FormField
               control={control}
@@ -1362,7 +1378,7 @@ export function MobileDetailsStep({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel className="text-base leading-none font-medium">
-                    {t("activity:mobile_description_optional")}
+                    {t("activity:form.label_notes")}
                   </FormLabel>
                   <FormControl>
                     <Textarea

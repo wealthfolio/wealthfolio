@@ -433,6 +433,7 @@ export function useActivityMutations(
       fxRate: restOfActivityData.fxRate ?? undefined,
       activityDate: new Date(),
       comment,
+      description: activityToDuplicate.description,
       metadata: boundaryMetadata,
       asset: buildAssetResolutionInput({
         id: _assetId,

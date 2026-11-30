@@ -39,6 +39,7 @@ export async function buildSameAccountFxDuplicate(activity: ActivityDetails) {
         tax: leg.tax,
         fxRate: leg.fxRate,
         comment: leg.notes,
+        description: leg.description,
         metadata: { flow: { is_external: false } },
       }) satisfies ActivityCreate,
   );

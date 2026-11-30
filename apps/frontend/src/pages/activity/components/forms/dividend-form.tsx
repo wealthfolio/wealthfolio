@@ -20,6 +20,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   QuantityInput,
   SymbolSearch,
@@ -84,6 +85,7 @@ export const createDividendFormSchema = (t?: TFunction) =>
         })
         .default(0),
       comment: z.string().optional().nullable(),
+      description: z.string().optional(),
       // Advanced options
       currency: z
         .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
@@ -484,6 +486,7 @@ export function DividendForm({
           baseCurrency={baseCurrency}
           showSubtype={false}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}
