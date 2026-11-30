@@ -301,6 +301,19 @@ describe("useImportMapping activity type mappings", () => {
 });
 
 describe("CSV statement text and notes mapping", () => {
+  // An import before descriptions hashed the text its comment field picked:
+  // "Comment" wherever it was, else the first text column. Its notes lookup
+  // finds that text again only if the same column fills the notes.
+  it.each([
+    [["Date", "Comments", "Notes", "Description", "Amount"], "Comments"],
+    [["Date", "Notes", "Comments", "Description", "Amount"], "Notes"],
+    [["Date", "Notes", "Comment", "Description", "Amount"], "Comment"],
+  ])("fills the notes from the column the comment field took in %j", (headers, notes) => {
+    const mappings = computeFieldMappings(headers);
+    expect(mappings[ImportFormat.NOTES]).toBe(notes);
+    expect(mappings[ImportFormat.DESCRIPTION]).toBe("Description");
+  });
+
   it("maps description headers and note headers to separate fields", () => {
     expect(
       initializeColumnMapping(
