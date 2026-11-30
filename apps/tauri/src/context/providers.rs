@@ -385,6 +385,16 @@ async fn build_context(
     let payee_service = Arc::new(wealthfolio_spending::payees::PayeeService::new(
         payee_repository.clone(),
     ));
+    let subscription_service = Arc::new(wealthfolio_spending::recurring::SubscriptionService::new(
+        Arc::new(
+            wealthfolio_storage_sqlite::spending::subscriptions::SubscriptionRepository::new(
+                pool.clone(),
+                writer.clone(),
+            ),
+        ),
+        cash_activity_service.clone(),
+        fx_service.clone(),
+    ));
 
     let category_merge_service = Arc::new(
         wealthfolio_spending::category_merge::CategoryMergeService::new(Arc::new(
@@ -892,6 +902,7 @@ async fn build_context(
             cash_activity_service,
             categorization_rules_service,
             payee_service,
+            subscription_service,
             events_service,
             budget_service,
             category_merge_service,

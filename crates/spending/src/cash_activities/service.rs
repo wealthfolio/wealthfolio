@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
 use wealthfolio_core::accounts::{
@@ -43,6 +43,7 @@ use crate::events::EventsService;
 use crate::payees::{
     normalize_payee, ActivityPayees, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
 };
+use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -278,6 +279,65 @@ impl CashActivityService {
         let mut usage: Vec<PayeeUsage> = usage.into_values().collect();
         usage.sort_by(|a, b| a.payee_id.cmp(&b.payee_id));
         Ok(usage)
+    }
+
+    /// The posted payments of these days, both included, that have a payee:
+    /// spending without refunds, and income. Rows are classified with every
+    /// transfer, also those outside the days.
+    pub(crate) async fn recurring_payments(
+        &self,
+        since: NaiveDate,
+        until: NaiveDate,
+        timezone: Tz,
+    ) -> Result<RecurringPayments> {
+        let settings = self.settings.get().await?;
+        let accounts = self.resolve_target_accounts(None, &settings.account_ids)?;
+        // A day more, as `since` starts earlier where the user is east of UTC.
+        let start = since.checked_sub_days(Days::new(1)).unwrap_or(since);
+        let rows = self
+            .list(CashActivityFilter {
+                start_date: Some(format!("{start}T00:00:00Z")),
+                ..CashActivityFilter::default()
+            })
+            .await?;
+        let mut found = RecurringPayments::default();
+        for row in rows {
+            let date = activity_date_in_tz(row.activity.activity_date, timezone);
+            if date < since || date > until || !row.activity.is_posted() {
+                continue;
+            }
+            let account_id = &row.activity.account_id;
+            let newest = found
+                .newest_by_account
+                .entry(account_id.clone())
+                .or_insert(date);
+            *newest = date.max(*newest);
+
+            let amount = net_amount(&row.activity, &accounts.types);
+            let direction = match row.cash_flow_bucket {
+                CashFlowBucket::Spending if amount < Decimal::ZERO => PaymentDirection::Outflow,
+                CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
+                _ => continue,
+            };
+            let Some(payee) = row.payee else {
+                continue;
+            };
+            found.payments.push(PayeePayment {
+                payee,
+                direction,
+                currency: row.activity.currency,
+                payment: Payment {
+                    activity_id: row.activity.id,
+                    account_id: row.activity.account_id,
+                    date,
+                    amount: amount.abs(),
+                    // Only spending can be excluded. In part, it still shows.
+                    excluded: direction == PaymentDirection::Outflow
+                        && row.visible_spending_amount == 0.0,
+                },
+            });
+        }
+        Ok(found)
     }
 
     /// Resolved exclusion set for `visible_spending_amount`. Only touches the

@@ -1,0 +1,90 @@
+import type { PayeeSummary } from "./payee";
+
+export type PaymentDirection = "outflow" | "inflow";
+export type SubscriptionCadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+export type SubscriptionStatus = "active" | "paused" | "cancelled" | "dismissed";
+
+/** What a subscription and a found series have in common. */
+interface SeriesTerms {
+  direction: PaymentDirection;
+  currency: string;
+  cadence: SubscriptionCadence;
+  /** YYYY-MM-DD. */
+  anchorDate: string;
+  expectedAmount: number;
+}
+
+/** The user's decision about a recurring payment. */
+export interface Subscription extends SeriesTerms {
+  id: string;
+  payeeId: string;
+  status: SubscriptionStatus;
+}
+
+/** Confirms a found series as active, or dismisses it. */
+export interface NewSubscription extends SeriesTerms {
+  payeeId: string;
+  status: "active" | "dismissed";
+}
+
+/** An omitted field is left as it is. */
+export interface UpdateSubscription {
+  status?: Exclude<SubscriptionStatus, "dismissed">;
+  expectedAmount?: number;
+}
+
+export interface SeriesPayment {
+  activityId: string;
+  /** YYYY-MM-DD, the user's day. */
+  date: string;
+  amount: number;
+}
+
+export interface SubscriptionView extends Subscription {
+  payee: PayeeSummary;
+  /** YYYY-MM-DD. Only for an active subscription, as the next two. */
+  nextDate: string | null;
+  /** An expected payment that was not found. */
+  late: {
+    /** YYYY-MM-DD. */
+    expectedDate: string;
+    /** False when the account has nothing from that day yet. */
+    imported: boolean;
+  } | null;
+  /** What the last payments were, when they agree on another amount. */
+  newAmount: number | null;
+  lastPayment: SeriesPayment | null;
+  /** The same series saved again, which merging deletes, without dismissed ones. */
+  duplicateIds: string[];
+}
+
+/** A recurring payment that was found, with no decision yet. */
+export interface SubscriptionProposal extends SeriesTerms {
+  payee: PayeeSummary;
+  /** YYYY-MM-DD. */
+  nextDate: string;
+  /** Oldest first. */
+  payments: SeriesPayment[];
+}
+
+export interface SubscriptionTotals {
+  direction: PaymentDirection;
+  count: number;
+  /** In the base currency. Null unless every subscription has a rate. */
+  monthly: number | null;
+  yearly: number | null;
+  byCurrency: { currency: string; monthly: number; count: number }[];
+  withoutRate: number;
+}
+
+export interface SubscriptionsOverview {
+  /** The base currency. */
+  currency: string;
+  /** Active ones first, by their next date. */
+  subscriptions: SubscriptionView[];
+  /** The last one dismissed first. */
+  dismissed: SubscriptionView[];
+  proposals: SubscriptionProposal[];
+  /** Of the active subscriptions. */
+  totals: SubscriptionTotals[];
+}
