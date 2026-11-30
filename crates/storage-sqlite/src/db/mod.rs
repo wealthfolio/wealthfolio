@@ -974,10 +974,30 @@ mod test_helpers {
             let init_result = (|| -> Result<()> {
                 let access = DbAccess::plaintext(&staging_str);
                 access.prepare()?;
-                // run_migrations() ends with PRAGMA wal_checkpoint(TRUNCATE)
-                // and drops the last connection, flushing all pages into the
-                // main file while preserving WAL journal_mode in the header.
                 access.run_migrations()?;
+                // Verify WAL checkpoint completed with zero remaining frames
+                // before deleting sidecars and publishing the single-file template.
+                let conn = rusqlite::Connection::open(&staging_path).map_err(|e| {
+                    Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Failed to open staging test template for checkpoint: {e}"
+                    )))
+                })?;
+                let (busy, log, checkpointed): (i64, i64, i64) = conn
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .map_err(|e| {
+                        Error::Database(DatabaseError::MigrationFailed(format!(
+                            "Staging test template WAL checkpoint failed: {e}"
+                        )))
+                    })?;
+                drop(conn);
+                if busy != 0 || log != checkpointed {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Staging test template WAL checkpoint incomplete \
+                         (busy={busy}, log={log}, checkpointed={checkpointed})"
+                    ))));
+                }
                 Ok(())
             })();
 
