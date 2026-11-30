@@ -306,6 +306,8 @@
     "created": "Created",
     "pattern": "Pattern",
     "match": "Match",
+    "payee": "Payee",
+    "setsPayee": "Sets payee",
     "category": "Category",
     "scope": "Scope",
     "scopedAccount": "Scoped account",

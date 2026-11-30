@@ -2,11 +2,21 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { Activity } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { RuleFormValues } from "@/features/spending/components/rule-form";
+import type { NewCategorizationRule } from "@/features/spending/types/rule";
 import SpendingRulesPage from "./spending-rules-page";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn<() => Promise<void>>() }));
+const mocks = vi.hoisted(() => ({
+  create: vi.fn<(rule: NewCategorizationRule) => Promise<void>>(),
+  createPayee: vi.fn(),
+  values: {} as RuleFormValues,
+}));
+
+vi.mock("@/features/spending/adapters/payees", () => ({
+  listPayees: () => Promise.resolve([]),
+  createPayee: mocks.createPayee,
+}));
 
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({ isEnabled: true, isLoading: false, accountIds: [] }),
@@ -19,7 +29,7 @@ vi.mock("@/features/spending/hooks/use-categorization-rules", () => ({
   useCategorizationRules: () => ({ data: [], isLoading: false, isError: false }),
   useRulePresets: () => ({ data: [], isError: false }),
   useCategorizationRuleMutations: () => ({
-    create: useMutation({ mutationFn: mocks.create }),
+    create: useMutation({ mutationFn: (rule: NewCategorizationRule) => mocks.create(rule) }),
     update: { mutateAsync: vi.fn(), isPending: false },
     remove: { mutate: vi.fn() },
     rerun: { mutate: vi.fn(), isPending: false },
@@ -32,6 +42,8 @@ const values: RuleFormValues = {
   name: "Coffee",
   pattern: "STARBUCKS",
   matchType: "contains",
+  matchPayee: null,
+  payee: null,
   amountOp: "",
   amountValue: "",
   amountValue2: "",
@@ -43,12 +55,55 @@ vi.mock("@/features/spending/components/rule-edit-modal", () => ({
   RuleEditModal: ({ open, onSave }: { open: boolean; onSave: (v: RuleFormValues) => void }) =>
     open ? (
       <div role="dialog">
-        <button type="button" onClick={() => onSave(values)}>
+        <button type="button" onClick={() => onSave(mocks.values)}>
           Save rule
         </button>
       </div>
     ) : null,
 }));
+
+beforeEach(() => {
+  mocks.values = values;
+  mocks.create.mockReset().mockResolvedValue(undefined);
+  mocks.createPayee.mockReset();
+});
+
+it("saves the payees of a rule, creating a new one, and only those its type uses", async () => {
+  const save = async (changes: Partial<RuleFormValues>) => {
+    mocks.values = { ...values, ...changes };
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SpendingRulesPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Add rule" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    view.unmount();
+    return mocks.create.mock.lastCall?.[0];
+  };
+
+  expect(await save({})).toMatchObject({ payeeId: null, matchPayeeId: null });
+
+  mocks.createPayee.mockResolvedValue({ id: "p-new", name: "New Cafe" });
+  expect(await save({ payee: { name: "New Cafe" } })).toMatchObject({
+    pattern: "STARBUCKS",
+    payeeId: "p-new",
+    matchPayeeId: null,
+  });
+  expect(mocks.createPayee).toHaveBeenCalledExactlyOnceWith({ name: "New Cafe" });
+
+  expect(
+    await save({
+      matchType: "payee",
+      matchPayee: { id: "p-cafe" },
+      payee: { name: "Left over" },
+    }),
+  ).toMatchObject({ pattern: "", payeeId: null, matchPayeeId: "p-cafe" });
+  expect(mocks.createPayee).toHaveBeenCalledOnce();
+});
 
 it("closes the new rule once its save ends while the screen is out of sight", async () => {
   // On a phone, a screen kept under another one is a hidden <Activity>; a save

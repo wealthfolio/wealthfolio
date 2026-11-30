@@ -253,6 +253,13 @@ export const COMMANDS: CommandMap = {
   list_rule_presets: { method: "GET", path: "/spending/rule-presets" },
   import_rule_preset: { method: "POST", path: "/spending/rule-presets" },
   remove_rule_preset: { method: "DELETE", path: "/spending/rule-presets" },
+  // Spending payees
+  list_payees: { method: "GET", path: "/spending/payees" },
+  list_payee_brands: { method: "GET", path: "/spending/payee-brands" },
+  create_payee: { method: "POST", path: "/spending/payees" },
+  update_payee: { method: "PUT", path: "/spending/payees" },
+  merge_payee: { method: "POST", path: "/spending/payees" },
+  delete_payee: { method: "DELETE", path: "/spending/payees" },
   // Spending events + event types
   list_event_types: { method: "GET", path: "/spending/event-types" },
   create_event_type: { method: "POST", path: "/spending/event-types" },
@@ -1586,6 +1593,32 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "remove_rule_preset": {
       const { presetId } = payload as { presetId: string };
       url += `/${encodeURIComponent(presetId)}`;
+      break;
+    }
+    // Spending payees
+    case "list_payees":
+    case "list_payee_brands":
+      break;
+    case "create_payee": {
+      const { newPayee } = payload as { newPayee: Record<string, unknown> };
+      body = JSON.stringify(newPayee);
+      break;
+    }
+    case "update_payee": {
+      const { id, patch } = payload as { id: string; patch: Record<string, unknown> };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify(patch);
+      break;
+    }
+    case "merge_payee": {
+      const { id, targetId } = payload as { id: string; targetId: string };
+      url += `/${encodeURIComponent(id)}/merge`;
+      body = JSON.stringify({ targetId });
+      break;
+    }
+    case "delete_payee": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}`;
       break;
     }
     // Spending events + event types

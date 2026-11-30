@@ -23,6 +23,9 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivitySearchRequest, CashActivityStatusFilter,
 };
+use wealthfolio_spending::categorization_rules::matcher::{
+    compile_rules, match_compiled_for_taxonomy, RuleSubject,
+};
 use wealthfolio_spending::payees::normalize_payee;
 
 const DEFAULT_LIMIT: usize = 100;
@@ -31,6 +34,8 @@ pub const MAX_LIMIT: usize = 100;
 const HISTORY_FETCH_LIMIT: usize = 400;
 const EXAMPLES_PER_CATEGORY: usize = 3;
 const MAX_TOTAL_EXAMPLES: usize = 80;
+/// Most payees listed for the model.
+const MAX_PAYEES: usize = 200;
 /// Max characters of a transaction's notes surfaced to the model.
 pub const MAX_NOTES_LEN: usize = 100;
 
@@ -69,6 +74,13 @@ pub struct CategoryOption {
     pub name: String,
     pub path: String,
     pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeOption {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,8 +317,11 @@ pub async fn compute_categorization_state(
         .list()
         .await
         .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
-    let compiled_rules =
-        wealthfolio_spending::categorization_rules::matcher::compile_rules(&all_rules);
+    let payees = cash
+        .payee_directory()
+        .await
+        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+    let compiled_rules = compile_rules(&all_rules, &payees);
 
     let total = targets.len();
     let mut proposals = Vec::new();
@@ -321,20 +336,13 @@ pub async fn compute_categorization_state(
         let notes_trimmed = act.notes.as_deref().map(truncate_notes);
         let description_trimmed = act.description.as_deref().map(truncate_notes);
 
-        let texts = wealthfolio_spending::categorization_rules::matcher::rule_texts(
-            act.notes.as_deref(),
-            act.description.as_deref(),
+        let subject = RuleSubject::new(
+            act,
             target.imported_payee.as_deref(),
+            target.payee.as_ref().map(|payee| payee.id.as_str()),
         );
         let rule_match =
-            wealthfolio_spending::categorization_rules::matcher::match_compiled_for_taxonomy(
-                &compiled_rules,
-                Some(expected_taxonomy),
-                &texts,
-                act.effective_type(),
-                &act.account_id,
-                act.amount.map(|d| d.abs()),
-            );
+            match_compiled_for_taxonomy(&compiled_rules, Some(expected_taxonomy), &subject);
         if let Some(m) = rule_match {
             if let (Some(tax_id), Some(cat_id)) =
                 (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
@@ -670,6 +678,13 @@ pub struct ListCategorizationContextOutput {
     pub examples: Vec<CategoryExample>,
     /// Rows the agent should infer categories for.
     pub unproposed: Vec<UnproposedActivity>,
+    /// The user's payees by name, at most [`MAX_PAYEES`] of them. None while
+    /// Spending is off.
+    #[serde(default)]
+    pub payees: Vec<PayeeOption>,
+    /// How many payees there are.
+    #[serde(default)]
+    pub payee_count: usize,
     pub summary: ContextSummary,
     /// Instructional state for the chat agent. This is intentionally explicit
     /// because "0 need AI judgement" still requires a proposal widget when
@@ -691,7 +706,9 @@ impl AgentTool for ListCategorizationContext {
         "Prerequisite for `propose_transaction_categories`. Returns the activity-scope \
          taxonomies, recent few-shot examples, and the list of cash transactions that \
          need AI categorization (rows pre-matched by rules or same-payee history \
-         are excluded from `unproposed` but are NOT applied). After receiving this result, \
+         are excluded from `unproposed` but are NOT applied). Also lists the user's \
+         `payees` (at most 200 of `payeeCount`, by name), whose ids rules can set or \
+         match. After receiving this result, \
          call `propose_transaction_categories` with the SAME filters to render the review \
          widget whenever `summary.total > 0`. If `unproposed` is empty / \
          `needsAiJudgement` is 0, call it with `aiProposals: []`; otherwise infer the best \
@@ -788,10 +805,35 @@ impl AgentTool for ListCategorizationContext {
             .then_some(limit);
         let next_step = next_step_instruction(&summary, full_batch, &same_filters);
 
+        let cash = env.cash_activity_service();
+        let spending = cash
+            .context()
+            .await
+            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        let directory = if spending.enabled {
+            cash.payee_directory()
+                .await
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        } else {
+            Default::default()
+        };
+        let mut payees: Vec<PayeeOption> = directory
+            .shown()
+            .map(|payee| PayeeOption {
+                id: payee.id.clone(),
+                name: payee.name.clone(),
+            })
+            .collect();
+        payees.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let payee_count = payees.len();
+        payees.truncate(MAX_PAYEES);
+
         let output = ListCategorizationContextOutput {
             taxonomies: state.taxonomies,
             examples: state.examples,
             unproposed: state.unproposed,
+            payees,
+            payee_count,
             summary,
             next_step,
         };

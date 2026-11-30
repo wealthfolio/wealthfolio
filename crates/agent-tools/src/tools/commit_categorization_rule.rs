@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use wealthfolio_spending::categorization_rules::{
-    compile_regex_pattern, CategorizationRule, NewCategorizationRule, RuleMatchType,
-    MAX_REGEX_PATTERN_LEN,
+    compile_regex_pattern, validate_rule_payees, CategorizationRule, NewCategorizationRule,
+    RuleMatchType, MAX_REGEX_PATTERN_LEN,
 };
 
 use crate::env::AgentEnvironment;
@@ -36,11 +36,17 @@ fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
             "rule.id from create_categorization_rule is required".to_string(),
         ));
     }
-    if rule.pattern.trim().is_empty() {
+    if rule.pattern.trim().is_empty() && rule.match_type != RuleMatchType::Payee {
         return Err(AgentToolError::InvalidInput(
             "rule.pattern cannot be empty".to_string(),
         ));
     }
+    validate_rule_payees(
+        rule.match_type,
+        rule.payee_id.as_deref(),
+        rule.match_payee_id.as_deref(),
+    )
+    .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
     if rule.pattern.len() > MAX_REGEX_PATTERN_LEN {
         return Err(AgentToolError::InvalidInput(format!(
             "rule.pattern must be {MAX_REGEX_PATTERN_LEN} characters or fewer"
@@ -51,25 +57,28 @@ fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
             AgentToolError::InvalidInput("rule.pattern is not a valid regex".to_string())
         })?;
     }
-    if rule
-        .taxonomy_id
-        .as_deref()
-        .is_none_or(|id| id.trim().is_empty())
-        || rule
-            .category_id
+    if !only_sets_payee(rule) {
+        if rule
+            .taxonomy_id
             .as_deref()
             .is_none_or(|id| id.trim().is_empty())
-    {
-        return Err(AgentToolError::InvalidInput(
-            "rule.taxonomyId and rule.categoryId are required".to_string(),
-        ));
-    }
-    if !rule.taxonomy_id.as_deref().is_some_and(|id| {
-        wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&id)
-    }) {
-        return Err(AgentToolError::InvalidInput(
-            "Only Spending transaction taxonomies are allowed".to_string(),
-        ));
+            || rule
+                .category_id
+                .as_deref()
+                .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err(AgentToolError::InvalidInput(
+                "rule.taxonomyId and rule.categoryId are required unless the rule sets a payee"
+                    .to_string(),
+            ));
+        }
+        if !rule.taxonomy_id.as_deref().is_some_and(|id| {
+            wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&id)
+        }) {
+            return Err(AgentToolError::InvalidInput(
+                "Only Spending transaction taxonomies are allowed".to_string(),
+            ));
+        }
     }
     // Drafts are user-created rules, never preset imports. Do not let an MCP
     // caller mark a new rule as owned by a bundled preset.
@@ -81,8 +90,68 @@ fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
     Ok(())
 }
 
-/// Validate target ownership and enrollment before touching a mutation service.
+/// Whether all the rule does is set a payee, so it needs no category.
+fn only_sets_payee(rule: &NewCategorizationRule) -> bool {
+    rule.payee_id.is_some() && rule.taxonomy_id.is_none() && rule.category_id.is_none()
+}
+
+/// Validate target ownership and enrollment before touching a mutation
+/// service. A payee the saved rule already names may be one that is gone.
 pub(super) async fn validate_target(
+    env: &dyn AgentEnvironment,
+    rule: &NewCategorizationRule,
+    saved: Option<&CategorizationRule>,
+) -> Result<(), AgentToolError> {
+    let saved_payees = saved.map_or((None, None), |rule| {
+        (rule.payee_id.as_deref(), rule.match_payee_id.as_deref())
+    });
+    for (chosen, saved) in [
+        (rule.payee_id.as_deref(), saved_payees.0),
+        (rule.match_payee_id.as_deref(), saved_payees.1),
+    ] {
+        if let Some(id) = chosen.filter(|_| chosen != saved) {
+            payee_name(env, id).await?;
+        }
+    }
+    if !only_sets_payee(rule) {
+        validate_category(env, rule)?;
+    }
+    if let Some(id) = &rule.account_id {
+        let accounts = env
+            .cash_activity_service()
+            .spending_account_ids()
+            .await
+            .map_err(|_| {
+                AgentToolError::ExecutionFailed("Unable to resolve Spending scope".into())
+            })?;
+        if !accounts.contains(id) {
+            return Err(AgentToolError::InvalidInput(
+                "Rule account is outside effective Spending scope".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The name of the payee a rule names, which must exist.
+pub(super) async fn payee_name(
+    env: &dyn AgentEnvironment,
+    payee_id: &str,
+) -> Result<String, AgentToolError> {
+    env.cash_activity_service()
+        .payee_directory()
+        .await
+        .map_err(|_| AgentToolError::ExecutionFailed("Unable to resolve payees".into()))?
+        .get(payee_id)
+        .map(|payee| payee.name.clone())
+        .ok_or_else(|| {
+            AgentToolError::InvalidInput(
+                "Unknown payee; use an id from list_categorization_context".into(),
+            )
+        })
+}
+
+fn validate_category(
     env: &dyn AgentEnvironment,
     rule: &NewCategorizationRule,
 ) -> Result<(), AgentToolError> {
@@ -109,20 +178,6 @@ pub(super) async fn validate_target(
         return Err(AgentToolError::InvalidInput(
             "Rule category must belong to the chosen taxonomy".into(),
         ));
-    }
-    if let Some(id) = &rule.account_id {
-        let accounts = env
-            .cash_activity_service()
-            .spending_account_ids()
-            .await
-            .map_err(|_| {
-                AgentToolError::ExecutionFailed("Unable to resolve Spending scope".into())
-            })?;
-        if !accounts.contains(id) {
-            return Err(AgentToolError::InvalidInput(
-                "Rule account is outside effective Spending scope".into(),
-            ));
-        }
     }
     Ok(())
 }
@@ -153,8 +208,8 @@ impl AgentTool for CommitCategorizationRule {
                     "properties": {
                         "id": { "type": "string" },
                         "name": { "type": "string" },
-                        "pattern": { "type": "string", "minLength": 1, "maxLength": MAX_REGEX_PATTERN_LEN },
-                        "matchType": { "type": "string", "enum": ["contains", "starts_with", "exact", "regex"] },
+                        "pattern": { "type": "string", "maxLength": MAX_REGEX_PATTERN_LEN, "description": "Required unless matchType is payee, which does not use it." },
+                        "matchType": { "type": "string", "enum": ["contains", "starts_with", "exact", "regex", "payee"] },
                         "taxonomyId": { "type": ["string", "null"] },
                         "categoryId": { "type": ["string", "null"] },
                         "activityType": { "type": ["string", "null"] },
@@ -164,6 +219,8 @@ impl AgentTool for CommitCategorizationRule {
                         "priority": { "type": "integer" },
                         "isGlobal": { "type": "boolean" },
                         "accountId": { "type": ["string", "null"] },
+                        "payeeId": { "type": ["string", "null"], "description": "Payee the rule sets. Not with matchType payee." },
+                        "matchPayeeId": { "type": ["string", "null"], "description": "Payee the rule matches. Required with matchType payee, and only then." },
                         "presetId": { "type": "null" },
                         "presetRuleKey": { "type": "null" },
                         "presetVersion": { "type": "null" }
@@ -204,7 +261,7 @@ impl AgentTool for CommitCategorizationRule {
             AgentToolError::InvalidInput("Invalid categorization rule draft".to_string())
         })?;
         validate_draft(&args.rule)?;
-        validate_target(env.as_ref(), &args.rule).await?;
+        validate_target(env.as_ref(), &args.rule, None).await?;
 
         let created = env
             .categorization_rules_service()
@@ -241,6 +298,8 @@ mod tests {
             priority: 0,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
@@ -260,6 +319,40 @@ mod tests {
         validate_draft(&args.rule).unwrap();
         assert_eq!(args.rule.id.as_deref(), Some("rule-1"));
         assert_eq!(args.rule.pattern, "CAFE");
+    }
+
+    #[test]
+    fn a_payee_rule_needs_no_pattern_and_one_that_sets_a_payee_no_category() {
+        let rule = |fields: serde_json::Value| {
+            let mut rule = serde_json::json!({
+                "id": "rule-1", "name": "Rule", "pattern": "", "matchType": "contains"
+            });
+            let fields = fields.as_object().unwrap().clone();
+            rule.as_object_mut().unwrap().extend(fields);
+            validate_draft(&serde_json::from_value(rule).unwrap())
+        };
+        let category = serde_json::json!({
+            "taxonomyId": "spending_categories", "categoryId": "food"
+        });
+        let with_category = |mut fields: serde_json::Value| {
+            let category = category.as_object().unwrap().clone();
+            fields.as_object_mut().unwrap().extend(category);
+            rule(fields)
+        };
+        use serde_json::json;
+        assert!(with_category(json!({"matchType": "payee", "matchPayeeId": "p"})).is_ok());
+        assert!(rule(json!({"pattern": "CAFE", "payeeId": "p"})).is_ok());
+        assert!(with_category(json!({"pattern": "CAFE", "payeeId": "p"})).is_ok());
+
+        assert!(rule(json!({"matchType": "payee", "matchPayeeId": "p"})).is_err());
+        assert!(with_category(json!({"matchType": "payee"})).is_err());
+        assert!(
+            with_category(json!({"payeeId": "p"})).is_err(),
+            "no pattern"
+        );
+        assert!(rule(json!({"pattern": "CAFE"})).is_err(), "does nothing");
+        let half = json!({"pattern": "CAFE", "payeeId": "p", "categoryId": "food"});
+        assert!(rule(half).is_err());
     }
 
     #[test]

@@ -28,6 +28,10 @@ use wealthfolio_spending::categorization_rules::{
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
+use wealthfolio_spending::payees::{
+    brands::{self, Brand},
+    NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
+};
 use wealthfolio_spending::settings::{SpendingSettings, SpendingSettingsUpdate};
 
 const MAX_BULK_CATEGORY_ASSIGNMENTS: usize = 1_000;
@@ -439,6 +443,59 @@ async fn import_rule_preset(
         .await?;
     spawn_auto_categorize_for_opted_in_accounts(&state).await;
     Ok(Json(result))
+}
+
+async fn list_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<PayeeListItem>>> {
+    if !spending_enabled(&state).await? {
+        return Ok(Json(Vec::new()));
+    }
+    Ok(Json(state.payee_service.list().await?))
+}
+
+/// The bundled brands a payee can be given, for its logo.
+async fn list_payee_brands() -> Json<&'static [Brand]> {
+    Json(brands::all())
+}
+
+/// Returns the payee that already has this name, else creates it.
+async fn create_payee(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(payload): Json<NewPayee>,
+) -> ApiResult<Json<PayeeSummary>> {
+    Ok(Json(state.payee_service.find_or_create(payload).await?))
+}
+
+async fn update_payee(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(patch): Json<UpdatePayee>,
+) -> ApiResult<Json<PayeeSummary>> {
+    Ok(Json(state.payee_service.update(&id, patch).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergePayeeBody {
+    target_id: String,
+}
+
+async fn merge_payee(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<MergePayeeBody>,
+) -> ApiResult<()> {
+    state.payee_service.merge(&id, &body.target_id).await?;
+    Ok(())
+}
+
+async fn delete_payee(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<()> {
+    state.payee_service.delete(&id).await?;
+    Ok(())
 }
 
 async fn list_event_types(
@@ -861,6 +918,13 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/spending/rule-presets/{preset_id}",
             delete(remove_rule_preset),
         )
+        .route("/spending/payees", get(list_payees).post(create_payee))
+        .route(
+            "/spending/payees/{id}",
+            put(update_payee).delete(delete_payee),
+        )
+        .route("/spending/payees/{id}/merge", post(merge_payee))
+        .route("/spending/payee-brands", get(list_payee_brands))
         .route(
             "/spending/event-types",
             get(list_event_types).post(create_event_type),

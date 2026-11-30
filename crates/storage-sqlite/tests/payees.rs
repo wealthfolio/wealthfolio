@@ -9,12 +9,17 @@ use std::sync::Arc;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_spending::categorization_rules::{
+    CategorizationRule, CategorizationRulesRepositoryTrait, NewCategorizationRule, RuleMatchType,
+    UpdateCategorizationRule,
+};
 use wealthfolio_spending::payees::{
-    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeHistory,
-    PayeeRepositoryTrait, PayeeService, UpdatePayee,
+    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, PayeeHistory,
+    PayeeRepositoryTrait, PayeeService, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_storage_sqlite::db::{self, get_connection};
 use wealthfolio_storage_sqlite::schema::{spending_activity_payees, spending_payees};
+use wealthfolio_storage_sqlite::spending::categorization_rules::CategorizationRulesRepository;
 use wealthfolio_storage_sqlite::spending::payees::PayeeRepository;
 use wealthfolio_storage_sqlite::sync::app_sync::AppSyncRepository;
 
@@ -29,6 +34,7 @@ struct Db {
     pool: Arc<db::DbPool>,
     repo: Arc<PayeeRepository>,
     service: PayeeService,
+    rules: CategorizationRulesRepository,
     sync: AppSyncRepository,
     _dir: common::TestDir,
 }
@@ -72,6 +78,7 @@ impl Db {
         let repo = Arc::new(PayeeRepository::new(pool.clone(), writer.clone()));
         Self {
             service: PayeeService::new(repo.clone()),
+            rules: CategorizationRulesRepository::new(pool.clone(), writer.clone()),
             sync: AppSyncRepository::new(pool.clone(), writer),
             pool,
             repo,
@@ -79,7 +86,7 @@ impl Db {
         }
     }
 
-    async fn create(&self, name: &str) -> Payee {
+    async fn create(&self, name: &str) -> PayeeSummary {
         self.service
             .find_or_create(NewPayee {
                 name: name.to_string(),
@@ -89,7 +96,7 @@ impl Db {
             .unwrap()
     }
 
-    async fn rename(&self, id: &str, name: &str) -> anyhow::Result<Payee> {
+    async fn rename(&self, id: &str, name: &str) -> anyhow::Result<PayeeSummary> {
         self.service
             .update(
                 id,
@@ -255,7 +262,7 @@ async fn a_merge_adds_a_redirect_and_rewrites_nothing() {
     assert!(db.service.merge("missing", &roaster.id).await.is_err());
 
     db.service.merge(&bakery.id, &cafe.id).await.unwrap();
-    let directory = db.service.directory().await.unwrap();
+    let directory = db.repo.directory().await.unwrap();
     for id in [&cafe.id, &bakery.id] {
         assert_eq!(directory.canonical_id(id), Some(roaster.id.as_str()));
     }
@@ -313,7 +320,7 @@ async fn deleting_a_payee_deletes_its_merge_group_and_nothing_else() {
     let link = db.link(IMPORTED).await.unwrap();
     assert_eq!(link.payee_id.as_deref(), Some(cafe.id.as_str()));
     assert_eq!(link.imported_name.as_deref(), Some("CAFE*3021"));
-    let directory = db.service.directory().await.unwrap();
+    let directory = db.repo.directory().await.unwrap();
     assert!(directory.get(&cafe.id).is_none());
     assert!(directory.get(&other.id).is_some());
 }
@@ -599,4 +606,263 @@ async fn a_renamed_payee_still_resolves_its_imported_name() {
         db.execute("UPDATE spending_activity_payees SET source = 'rule'");
         assert!(db.repo.history().await.unwrap().is_empty());
     }
+}
+
+/// A new rule; `payee_rule` matches the payee instead of the text.
+fn text_rule(id: &str) -> NewCategorizationRule {
+    serde_json::from_value(serde_json::json!({"id": id, "name": id, "pattern": "CAFE"})).unwrap()
+}
+
+fn payee_rule(id: &str, payee_id: &str) -> NewCategorizationRule {
+    NewCategorizationRule {
+        match_type: RuleMatchType::Payee,
+        match_payee_id: Some(payee_id.to_string()),
+        ..text_rule(id)
+    }
+}
+
+impl Db {
+    async fn rule(&self, id: &str) -> CategorizationRule {
+        self.rules.get(id).await.unwrap().unwrap()
+    }
+
+    /// The edit, also as a reviewed one, which must end the same way.
+    async fn edit_rule(
+        &self,
+        id: &str,
+        reviewed: bool,
+        patch: UpdateCategorizationRule,
+    ) -> anyhow::Result<CategorizationRule> {
+        if reviewed {
+            let expected = self.rule(id).await;
+            return self.rules.update_reviewed(expected, patch).await;
+        }
+        self.rules.update(id, patch).await
+    }
+}
+
+/// A rule stores the payee that is shown, must name one that exists, and sends
+/// both payee fields, null included.
+#[tokio::test]
+async fn a_new_rule_names_a_payee_that_exists() {
+    let db = Db::new();
+    let old = db.create("Old").await.id;
+    let cafe = db.create("Cafe").await.id;
+    db.service.merge(&old, &cafe).await.unwrap();
+
+    let sets = |id: &str, payee: &str| NewCategorizationRule {
+        payee_id: Some(payee.to_string()),
+        ..text_rule(id)
+    };
+    let created = db.rules.create(sets("sets", &old)).await.unwrap();
+    assert_eq!(created.payee_id.as_deref(), Some(cafe.as_str()));
+    let created = db.rules.create(payee_rule("matches", &old)).await.unwrap();
+    assert_eq!(created.match_payee_id.as_deref(), Some(cafe.as_str()));
+    assert_eq!(created.match_type, RuleMatchType::Payee);
+    assert_eq!(created.pattern, "", "not used");
+    assert_eq!(db.rule("matches").await, created);
+    db.rules.create(text_rule("text")).await.unwrap();
+    let sent: Vec<_> = db
+        .sent()
+        .into_iter()
+        .filter(|event| event.0 == SyncEntity::SpendingCategorizationRule)
+        .map(|event| {
+            let field = |key: &str| event.3.as_object().unwrap()[key].clone();
+            (event.1, field("payee_id"), field("match_payee_id"))
+        })
+        .collect();
+    let null = serde_json::Value::Null;
+    assert_eq!(
+        sent,
+        [
+            ("sets".to_string(), cafe.clone().into(), null.clone()),
+            ("matches".to_string(), null.clone(), cafe.into()),
+            ("text".to_string(), null.clone(), null),
+        ]
+    );
+
+    assert!(db.rules.create(sets("missing", "gone")).await.is_err());
+    assert!(db
+        .rules
+        .create(payee_rule("missing", "gone"))
+        .await
+        .is_err());
+    let mut untargeted = payee_rule("missing", "gone");
+    untargeted.match_payee_id = None;
+    assert!(db.rules.create(untargeted).await.is_err(), "the database");
+    assert_eq!(db.rules.list().await.unwrap().len(), 3);
+}
+
+/// An edit is checked as the rule it would leave: what is matched and the
+/// payee it names change together, and text a rule starts to match must be
+/// new, as the pattern of a rule that matches a payee is empty.
+#[tokio::test]
+async fn an_edit_cannot_leave_a_rule_that_matches_everything() {
+    for reviewed in [false, true] {
+        let db = Db::new();
+        let cafe = db.create("Cafe").await.id;
+        db.rules.create(payee_rule("rule", &cafe)).await.unwrap();
+        let before = db.rule("rule").await;
+        let to_text = |pattern: Option<&str>| UpdateCategorizationRule {
+            match_type: Some(RuleMatchType::Contains),
+            match_payee_id: Some(None),
+            pattern: pattern.map(str::to_string),
+            ..Default::default()
+        };
+        for patch in [
+            UpdateCategorizationRule {
+                match_payee_id: Some(None),
+                ..Default::default()
+            },
+            UpdateCategorizationRule {
+                match_type: Some(RuleMatchType::Contains),
+                pattern: Some("CAFE".to_string()),
+                ..Default::default()
+            },
+            UpdateCategorizationRule {
+                payee_id: Some(Some(cafe.clone())),
+                ..Default::default()
+            },
+            to_text(None),
+            to_text(Some("")),
+            to_text(Some("  ")),
+        ] {
+            let edit = db.edit_rule("rule", reviewed, patch.clone()).await;
+            assert!(edit.is_err(), "{patch:?}");
+            assert_eq!(db.rule("rule").await, before);
+        }
+
+        let text = db
+            .edit_rule("rule", reviewed, to_text(Some("CAFE")))
+            .await
+            .unwrap();
+        assert_eq!(
+            (text.pattern.as_str(), text.match_payee_id.as_deref()),
+            ("CAFE", None)
+        );
+        let to_payee = UpdateCategorizationRule {
+            match_type: Some(RuleMatchType::Payee),
+            match_payee_id: Some(Some(cafe.clone())),
+            ..Default::default()
+        };
+        let matches = db.edit_rule("rule", reviewed, to_payee).await.unwrap();
+        assert_eq!(
+            (matches.pattern.as_str(), matches.match_payee_id.as_deref()),
+            ("", Some(cafe.as_str()))
+        );
+
+        // A text rule with an empty pattern keeps working as it did.
+        let mut empty = text_rule("empty");
+        empty.pattern.clear();
+        db.rules.create(empty).await.unwrap();
+        let rename = UpdateCategorizationRule {
+            name: Some("Renamed".to_string()),
+            ..Default::default()
+        };
+        assert!(db.edit_rule("empty", reviewed, rename).await.is_ok());
+    }
+}
+
+/// A rule whose payee was deleted can still be edited and cleared. Only a
+/// payee the edit chooses is checked.
+#[tokio::test]
+async fn an_unrelated_edit_keeps_a_payee_that_is_gone() {
+    let db = Db::new();
+    let gone = db.create("Gone").await.id;
+    let cafe = db.create("Cafe").await.id;
+    let sets = NewCategorizationRule {
+        payee_id: Some(gone.clone()),
+        ..text_rule("sets")
+    };
+    db.rules.create(sets).await.unwrap();
+    db.rules.create(payee_rule("matches", &gone)).await.unwrap();
+    db.service.delete(&gone).await.unwrap();
+
+    // The editor sends the stored payees back with any edit.
+    let sets = UpdateCategorizationRule {
+        name: Some("Renamed".to_string()),
+        payee_id: Some(Some(gone.clone())),
+        match_payee_id: Some(None),
+        ..Default::default()
+    };
+    let edited = db.rules.update("sets", sets).await.unwrap();
+    assert_eq!(edited.payee_id.as_deref(), Some(gone.as_str()));
+    let rename = UpdateCategorizationRule {
+        name: Some("Renamed".to_string()),
+        ..Default::default()
+    };
+    let edited = db.rules.update("matches", rename).await.unwrap();
+    assert_eq!(edited.match_payee_id.as_deref(), Some(gone.as_str()));
+
+    let choose = |id: &str| UpdateCategorizationRule {
+        match_payee_id: Some(Some(id.to_string())),
+        ..Default::default()
+    };
+    assert!(db.rules.update("matches", choose("other")).await.is_err());
+    let edited = db.rules.update("matches", choose(&cafe)).await.unwrap();
+    assert_eq!(edited.match_payee_id, Some(cafe));
+    let clear = UpdateCategorizationRule {
+        payee_id: Some(None),
+        ..Default::default()
+    };
+    let edited = db.rules.update("sets", clear).await.unwrap();
+    assert_eq!(edited.payee_id, None);
+    let (.., payload) = db.sent().pop().unwrap();
+    assert_eq!(payload["payee_id"], serde_json::Value::Null);
+    assert!(payload.as_object().unwrap().contains_key("payee_id"));
+}
+
+/// An add-on saving its rule again keeps the payee the user attached. It
+/// cannot replace a rule the user changed to match a payee.
+#[tokio::test]
+async fn an_addon_keeps_the_payees_of_its_rule() {
+    let db = Db::new();
+    let cafe = db.create("Cafe").await.id;
+    let id = "addon:bank:1";
+    db.rules.upsert(text_rule(id)).await.unwrap();
+    let attach = UpdateCategorizationRule {
+        payee_id: Some(Some(cafe.clone())),
+        ..Default::default()
+    };
+    db.rules.update(id, attach).await.unwrap();
+    let mut saved_again = text_rule(id);
+    saved_again.pattern = "BAKERY".to_string();
+    let saved = db.rules.upsert(saved_again.clone()).await.unwrap();
+    assert_eq!(saved.pattern, "BAKERY");
+    assert_eq!(saved.payee_id.as_deref(), Some(cafe.as_str()));
+
+    let to_payee = UpdateCategorizationRule {
+        match_type: Some(RuleMatchType::Payee),
+        payee_id: Some(None),
+        match_payee_id: Some(Some(cafe)),
+        ..Default::default()
+    };
+    let before = db.rules.update(id, to_payee).await.unwrap();
+    assert!(db.rules.upsert(saved_again.clone()).await.is_err());
+    assert_eq!(db.rule(id).await, before);
+
+    db.rules.delete(id).await.unwrap();
+    let recreated = db.rules.upsert(saved_again).await.unwrap();
+    assert_eq!(recreated.match_type, RuleMatchType::Contains);
+}
+
+/// The list has the payees shown, by name, each with those merged into it, so
+/// a rule that names a merged one can be told from one whose payee is gone.
+#[tokio::test]
+async fn the_list_names_the_payees_merged_into_each() {
+    let db = Db::new();
+    let old = db.create("Z old").await.id;
+    let older = db.create("Older").await.id;
+    let cafe = db.create("cafe").await.id;
+    let bakery = db.create("Bakery").await.id;
+    db.service.merge(&older, &old).await.unwrap();
+    db.service.merge(&old, &cafe).await.unwrap();
+    let listed = db.service.list().await.unwrap();
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|item| (item.payee.id, item.merged_ids))
+        .collect();
+    let mut merged = vec![old, older];
+    merged.sort();
+    assert_eq!(listed, [(bakery, vec![]), (cafe, merged)]);
 }

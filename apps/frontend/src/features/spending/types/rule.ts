@@ -1,4 +1,5 @@
-export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex";
+/** "payee" matches the payee `matchPayeeId` names; its pattern is not used. */
+export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex" | "payee";
 
 /** Decisions from the existing rule writer, including matches that could not be applied. */
 export interface CategorizationRunSummary {
@@ -31,6 +32,10 @@ export interface CategorizationRule {
   priority: number;
   isGlobal: boolean;
   accountId?: string | null;
+  /** The payee the rule sets. */
+  payeeId?: string | null;
+  /** The payee a rule of type "payee" matches. */
+  matchPayeeId?: string | null;
   /** Preset provenance — NULL/undefined for user-created rules. */
   presetId?: string | null;
   presetRuleKey?: string | null;
@@ -55,6 +60,8 @@ export interface NewCategorizationRule {
   priority?: number;
   isGlobal?: boolean;
   accountId?: string | null;
+  payeeId?: string | null;
+  matchPayeeId?: string | null;
   presetId?: string | null;
   presetRuleKey?: string | null;
   presetVersion?: string | null;
@@ -74,6 +81,9 @@ export interface UpdateCategorizationRule {
   priority?: number;
   isGlobal?: boolean;
   accountId?: string | null;
+  /** Explicit null clears a payee. */
+  payeeId?: string | null;
+  matchPayeeId?: string | null;
 }
 
 export interface RulePresetSummary {
