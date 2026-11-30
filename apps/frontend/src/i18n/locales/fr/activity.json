@@ -1174,6 +1174,7 @@
       "fee": "Frais",
       "tax": "Taxe",
       "fxRate": "Taux de change",
+      "payee": "Bénéficiaire",
       "description": "Description",
       "comment": "Commentaire",
       "avgCost": "Coût moyen",

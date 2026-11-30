@@ -112,6 +112,8 @@ export interface DraftActivity {
   fee?: string | null;
   tax?: string | null;
   accountId: string;
+  /** The other party's name as the source gives it. */
+  payee?: string;
   /** The source's statement text, stored as the activity's description. */
   description?: string;
   /** The user's notes. */
@@ -802,6 +804,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
                 lineNumber: draft.rowIndex + 1,
                 comment: draft.comment,
                 description: draft.description,
+                payee: draft.payee,
                 fxRate: draft.fxRate,
                 subtype: draft.subtype,
                 sourceRecordId: draft.sourceRecordId,

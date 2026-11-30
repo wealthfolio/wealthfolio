@@ -218,6 +218,28 @@ pub(crate) fn save_imported_name_tx(
     )
 }
 
+/// The names the activities' sources gave their payees.
+pub(crate) fn imported_names(
+    conn: &mut SqliteConnection,
+    activity_ids: &[String],
+) -> wealthfolio_core::Result<HashMap<String, String>> {
+    let mut names = HashMap::new();
+    for chunk in chunk_for_sqlite(activity_ids) {
+        names.extend(
+            spending_activity_payees::table
+                .filter(spending_activity_payees::activity_id.eq_any(chunk))
+                .filter(spending_activity_payees::imported_name.is_not_null())
+                .select((
+                    spending_activity_payees::activity_id,
+                    spending_activity_payees::imported_name.assume_not_null(),
+                ))
+                .load::<(String, String)>(conn)
+                .map_err(StorageError::from)?,
+        );
+    }
+    Ok(names)
+}
+
 pub struct PayeeRepository {
     pool: Arc<DbPool>,
     writer: WriteHandle,

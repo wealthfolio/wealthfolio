@@ -12,6 +12,7 @@ import { normalizeActivityLabel } from "../utils/activity-type-mapping";
 import {
   DEFAULT_ACTIVITY_IMPORT_PROFILE,
   isTransactionImportProfile,
+  isImportedPayeeHeader,
   sanitizeFieldMappingsForImportProfile,
   type ActivityImportProfile,
 } from "../utils/activity-import-profile";
@@ -264,7 +265,7 @@ const TRANSACTION_COLUMN_ALIASES: Partial<Record<ImportFormat, string[]>> = {
     "paid out",
     "paid in",
   ],
-  [ImportFormat.DESCRIPTION]: [
+  [ImportFormat.PAYEE]: [
     "merchant",
     "merchant name",
     "payee",
@@ -272,8 +273,8 @@ const TRANSACTION_COLUMN_ALIASES: Partial<Record<ImportFormat, string[]>> = {
     "vendor",
     "name",
     "transaction name",
-    "narrative",
   ],
+  [ImportFormat.DESCRIPTION]: ["narrative"],
 };
 
 /**
@@ -339,14 +340,28 @@ export function initializeColumnMapping(
 
   const fields = profile.visibleMappingFields.filter((field) => !saved.fields?.has(field));
 
+  // Wealthfolio's own export has both names of a payee: only the one the
+  // source gave is imported, so a renamed payee does not come back as one.
+  // In every profile: see sanitizeFieldMappingsForImportProfile.
+  if (!saved.fields?.has(ImportFormat.PAYEE)) {
+    const importedPayee = headerRow.find(
+      (header) => !usedHeaders.has(header) && isImportedPayeeHeader(header),
+    );
+    if (importedPayee) {
+      initialMapping[ImportFormat.PAYEE] = importedPayee;
+      usedHeaders.add(importedPayee);
+    }
+  }
+
   // Pass 1: Reserve canonical field names before considering any aliases.
-  // Not for the description: it takes the first text header in file order,
-  // as the comment field it replaced did, so a file imported before keeps
-  // the text its duplicate keys hashed (a "Name" column before "Description").
+  // Not for the description and the payee: each takes the first of its
+  // headers in file order, as the comment field they replaced did, so the
+  // lookup for a file imported before has the text its duplicate keys hashed
+  // (a "Memo" column before "Description", a "Name" column before "Payee").
   // The notes reserve "Comment", as that field did, and not "Notes": the
   // lookup for those files finds them by the note the comment field took.
   for (const field of fields) {
-    if (field === ImportFormat.DESCRIPTION) continue;
+    if (field === ImportFormat.DESCRIPTION || field === ImportFormat.PAYEE) continue;
     const match = headerRow.find(
       (header) =>
         !usedHeaders.has(header) &&
@@ -380,9 +395,17 @@ export function initializeColumnMapping(
     }
   }
 
+  // A header that only contains a payee word ("Merchant Category", "Bank
+  // Name") names the payee only in a file without a description.
+  const isLoosePayeeMatch = (field: ImportFormat) =>
+    field === ImportFormat.PAYEE &&
+    Boolean(
+      initialMapping[ImportFormat.DESCRIPTION] || saved.fields?.has(ImportFormat.DESCRIPTION),
+    );
+
   // Pass 3: Word-boundary contains (catches "Trade Date (UTC)" → alias "trade date")
   for (const field of fields) {
-    if (initialMapping[field]) continue;
+    if (initialMapping[field] || isLoosePayeeMatch(field)) continue;
     const aliases = aliasesForField(field, profile);
 
     const match = headerRow.find((header) => {
@@ -407,7 +430,7 @@ export function initializeColumnMapping(
 
   // Pass 4: Substring contains for aliases ≥ 4 chars (catches "transactiondate_utc")
   for (const field of fields) {
-    if (initialMapping[field]) continue;
+    if (initialMapping[field] || isLoosePayeeMatch(field)) continue;
     const aliases = aliasesForField(field, profile);
 
     const match = headerRow.find((header) => {

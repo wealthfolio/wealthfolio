@@ -68,7 +68,7 @@ pub use csv_parser::{parse_statement, ParseConfig, ParseError, ParsedStatement, 
 pub use idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, generate_manual_idempotency_key,
-    idempotency_activity_type, idempotency_text,
+    idempotency_activity_type, idempotency_text, IdempotencyText,
 };
 pub use import_run_model::{
     ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary,

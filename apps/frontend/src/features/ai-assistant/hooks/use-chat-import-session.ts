@@ -508,6 +508,7 @@ function buildActivitiesToValidate(
           lineNumber: draft.rowIndex + 1,
           comment: draft.comment,
           description: draft.description,
+          payee: draft.payee,
           fxRate: draft.fxRate,
           subtype: draft.subtype,
           forceImport: draft.forceImport ?? false,

@@ -1139,6 +1139,7 @@
       "fee": "手續費",
       "tax": "稅款",
       "fxRate": "匯率",
+      "payee": "收款方",
       "description": "描述",
       "comment": "備註",
       "avgCost": "平均成本",

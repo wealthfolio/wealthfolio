@@ -1139,6 +1139,7 @@
       "fee": "Gebühr",
       "tax": "Steuer",
       "fxRate": "Wechselkurs",
+      "payee": "Empfänger",
       "description": "Beschreibung",
       "comment": "Kommentar",
       "avgCost": "Ø-Kosten",

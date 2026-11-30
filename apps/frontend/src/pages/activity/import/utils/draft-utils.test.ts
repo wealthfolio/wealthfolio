@@ -792,6 +792,34 @@ describe("createDraftActivities statement text and notes", () => {
     });
   });
 
+  it("sends the payee as given, apart from the description, and a blank cell as empty", () => {
+    const payeeHeaders = [...headers, "Merchant", "Description"];
+    const payeeMapping = {
+      ...baseMapping,
+      fieldMappings: {
+        ...baseMapping.fieldMappings,
+        [ImportFormat.PAYEE]: "Merchant",
+        [ImportFormat.DESCRIPTION]: "Description",
+      },
+    };
+    const [named, blank] = createDraftActivities(
+      [
+        ["2024-03-15", "WITHDRAWAL", "12.40", "USD", " Cafe  Nero ", "CARD 3021"],
+        ["2024-03-15", "WITHDRAWAL", "12.40", "USD", " ", "CARD 3021"],
+      ],
+      payeeHeaders,
+      payeeMapping,
+      parseConfig,
+      "a-1",
+    ).map(draftToActivityImport);
+
+    expect(named).toMatchObject({ payee: " Cafe  Nero ", description: "CARD 3021" });
+    expect(blank).toMatchObject({ payee: "", description: "CARD 3021" });
+    expect(draftToActivityImport(draftFor(["2024-03-15", "FEE", "1", "USD", "", ""])).payee).toBe(
+      undefined,
+    );
+  });
+
   it("keeps the statement text as given, also from a fallback column", () => {
     const fallbackHeaders = [...headers, "Memo", "Details"];
     const [draft] = createDraftActivities(

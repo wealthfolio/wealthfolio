@@ -246,6 +246,8 @@ export const ImportFormat = {
   TAX: "tax",
   /** The source's statement text. */
   DESCRIPTION: "description",
+  /** The other party's name, when the source gives it on its own. */
+  PAYEE: "payee",
   /** The user's own notes. */
   NOTES: "notes",
   FX_RATE: "fxRate",
@@ -261,6 +263,13 @@ export type ImportFormat = (typeof ImportFormat)[keyof typeof ImportFormat];
  */
 export const LEGACY_COMMENT_IMPORT_FIELD = "comment";
 
+/**
+ * The column of Wealthfolio's own export that holds the name a source gave.
+ * Its "payee" column is the name of the payee shown for the transaction, which
+ * the user may have renamed.
+ */
+export const IMPORTED_PAYEE_HEADER = "importedPayee";
+
 export const importFormatSchema = z.enum([
   ImportFormat.DATE,
   ImportFormat.ACCOUNT,
@@ -274,6 +283,7 @@ export const importFormatSchema = z.enum([
   ImportFormat.FEE,
   ImportFormat.TAX,
   ImportFormat.DESCRIPTION,
+  ImportFormat.PAYEE,
   ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,

@@ -39,7 +39,7 @@ use crate::schema::{
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_splits::ActivitySplitDB;
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
-use crate::spending::payees::save_imported_name_tx;
+use crate::spending::payees::{imported_names, save_imported_name_tx};
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
@@ -3098,6 +3098,11 @@ impl ActivityRepositoryTrait for ActivityRepository {
             legacy.extend(ids);
         }
         Ok(legacy)
+    }
+
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let mut conn = get_connection(&self.pool)?;
+        imported_names(&mut conn, activity_ids)
     }
 
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
@@ -8530,6 +8535,11 @@ mod tests {
         .await
         .expect("upsert");
         assert_eq!(links(&mut conn), stored);
+        assert_eq!(
+            repo.imported_payee_names(&[bulk.clone(), imported[1].id.clone()])
+                .expect("names"),
+            HashMap::from([(bulk.clone(), "TESCO".to_string())])
+        );
 
         // A name too long to store creates nothing.
         let too_long = "é".repeat(wealthfolio_core::activities::MAX_PAYEE_NAME_CHARS + 1);

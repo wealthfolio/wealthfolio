@@ -1128,6 +1128,7 @@
       "fee": "费用",
       "tax": "税费",
       "fxRate": "汇率",
+      "payee": "收款方",
       "description": "描述",
       "comment": "备注",
       "avgCost": "平均成本",
