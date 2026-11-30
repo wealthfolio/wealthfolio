@@ -238,9 +238,46 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
-  rust-tests:
-    name: Rust Tests
-    timeout-minutes: 20
+  rust-tests-storage-server:
+    name: Rust Tests (Storage & Server)
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: "-C debuginfo=0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pr-rust-check
+          save-if: false
+
+      - name: Test storage-sqlite and server
+        # Neither crate links GTK/WebKit, so this job skips system apt installs
+        # and Tauri compilation while running the two heaviest test crates.
+        run:
+          cargo nextest run --locked -p wealthfolio-storage-sqlite -p wealthfolio-server
+          --no-fail-fast
+        env:
+          # Required for outbox tests in storage-sqlite
+          CONNECT_API_URL: http://test.local
+
+  rust-tests-workspace:
+    name: Rust Tests (Workspace & Doctests)
+    timeout-minutes: 15
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -275,16 +312,46 @@ jobs:
           mkdir -p dist && echo '<!DOCTYPE html><html><head></head><body></body></html>' >
           dist/index.html
 
-      - name: Test workspace
-        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Test remaining workspace crates
+        # Runs every workspace crate except the two covered by
+        # rust-tests-storage-server so newly added crates are always tested.
+        run:
+          cargo nextest run --locked --workspace --exclude wealthfolio-storage-sqlite --exclude
+          wealthfolio-server --no-fail-fast
         env:
-          # Required for outbox tests in storage-sqlite
           CONNECT_API_URL: http://test.local
 
       - name: Test workspace doctests
         # cargo-nextest does not execute doc tests; run them separately so
         # coverage never shrinks.
         run: cargo test --locked --workspace --doc
+
+  rust-tests-ai:
+    name: Rust Tests (AI Fixtures)
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: "-C debuginfo=0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pr-rust-check
+          save-if: false
 
       - name: Test AI tools with fixture support
         run: cargo nextest run --locked -p wealthfolio-ai --features test-utils --no-fail-fast
@@ -394,7 +461,9 @@ jobs:
         addon-sandbox,
         frontend-tests,
         rust-lint,
-        rust-tests,
+        rust-tests-storage-server,
+        rust-tests-workspace,
+        rust-tests-ai,
         rust-server-check,
         android-check,
         ios-check,
@@ -419,7 +488,9 @@ jobs:
           ADDON_SANDBOX_RESULT: ${{ needs.addon-sandbox.result }}
           FRONTEND_TESTS_RESULT: ${{ needs.frontend-tests.result }}
           RUST_LINT_RESULT: ${{ needs.rust-lint.result }}
-          RUST_TESTS_RESULT: ${{ needs.rust-tests.result }}
+          RUST_TESTS_STORAGE_SERVER_RESULT: ${{ needs.rust-tests-storage-server.result }}
+          RUST_TESTS_WORKSPACE_RESULT: ${{ needs.rust-tests-workspace.result }}
+          RUST_TESTS_AI_RESULT: ${{ needs.rust-tests-ai.result }}
           RUST_SERVER_RESULT: ${{ needs.rust-server-check.result }}
         run: |
           test "$CHANGES_RESULT" = success
@@ -433,7 +504,9 @@ jobs:
           fi
           if [ "$RUST_REQUIRED" = true ]; then
             test "$RUST_LINT_RESULT" = success
-            test "$RUST_TESTS_RESULT" = success
+            test "$RUST_TESTS_STORAGE_SERVER_RESULT" = success
+            test "$RUST_TESTS_WORKSPACE_RESULT" = success
+            test "$RUST_TESTS_AI_RESULT" = success
             test "$RUST_SERVER_RESULT" = success
           fi
           if [ "$FORMATTING_REQUIRED" = true ]; then
