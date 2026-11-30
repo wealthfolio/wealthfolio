@@ -621,13 +621,10 @@ fn return_view(view: engine::model::ReturnView) -> PerformanceReturnView {
                 value: p.value,
             })
             .collect(),
-        unavailable_reason_code: view.unavailable_reason.as_ref().and_then(|note| {
-            serde_json::to_value(note)
-                .ok()?
-                .get("code")?
-                .as_str()
-                .map(ToString::to_string)
-        }),
+        unavailable_reason_code: view
+            .unavailable_reason
+            .as_ref()
+            .map(|note| note.code().to_string()),
         unavailable_reason: view.unavailable_reason.map(|note| note.to_string()),
     }
 }
@@ -815,7 +812,11 @@ impl PerformanceServiceTrait for PerformanceService {
         let (before, points): (Vec<_>, Vec<_>) = read
             .into_iter()
             .partition(|(date, _)| start_date.is_some_and(|start| *date < start));
-        let earlier = before.last().copied();
+        // Skip non-positive pre-window quotes so a zero quote never shadows an
+        // earlier positive close.
+        let earlier = before
+            .into_iter()
+            .rfind(|(_, price)| *price > Decimal::ZERO);
         match cash {
             // The replay solves a rate at every close, so it grows with the
             // history: off the async workers, like the scope's own measure.
