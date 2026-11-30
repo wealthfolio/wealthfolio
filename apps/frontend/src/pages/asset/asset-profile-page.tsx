@@ -632,6 +632,7 @@ export const AssetProfilePage = () => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),

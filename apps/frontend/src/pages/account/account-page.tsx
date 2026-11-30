@@ -371,6 +371,7 @@ const AccountPage = () => {
           label: acc.name,
           currency: acc.currency,
           accountType: acc.accountType,
+          platformId: acc.platformId,
           restrictionLevel: getActivityRestrictionLevel(acc),
         })),
     [accounts],
