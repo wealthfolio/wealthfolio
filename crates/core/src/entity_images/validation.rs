@@ -166,12 +166,12 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                 ));
             }
             0xDA => {
-                // A scan header names at least one component (6 bytes), and
-                // its entropy-coded data is not empty.
-                if frame.is_none() || segment.len() < 6 || bytes.get(pos) == Some(&0xFF) {
+                // A scan header names at least one component (6 bytes).
+                if frame.is_none() || segment.len() < 6 {
                     return Err(malformed());
                 }
                 scanned = true;
+                let scan_start = pos;
                 // Entropy-coded data runs to the next marker that is not a
                 // stuffed zero or a restart marker.
                 loop {
@@ -185,6 +185,10 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
                         Some(0xFF) => pos += 1,
                         Some(_) => break,
                     }
+                }
+                // The scan holds data, which may itself start with a stuffed 0xFF.
+                if pos == scan_start {
+                    return Err(malformed());
                 }
             }
             _ => {}
@@ -345,6 +349,13 @@ mod tests {
         let built = cover(&jpeg(&sof(0xC0, 1400, 580))).expect("baseline at the limit");
         assert_eq!((built.width, built.height), (1400, 580));
         cover(&jpeg(&sof(0xC2, 1, 1))).expect("progressive 1x1");
+
+        // Scan data that starts with a stuffed 0xFF is valid.
+        let mut stuffed = vec![0xFF, 0xD8];
+        stuffed.extend(sof(0xC0, 10, 10));
+        stuffed.extend(segment(0xDA, &[1, 1, 0, 0, 0x3F, 0]));
+        stuffed.extend_from_slice(&[0xFF, 0x00, 0x12, 0xFF, 0xD9]);
+        cover(&stuffed).expect("scan data starting with a stuffed byte");
     }
 
     #[test]
