@@ -249,9 +249,10 @@ export function useAccountImage(
     { entityType: "account", entityId: accountId, role: "logo" },
     registry,
   );
+  // Not looked up, so not loaded either, when the account has its own logo.
   const platform = useEntityImage(
-    { entityType: "platform", entityId: platformId, role: "logo" },
+    { entityType: "platform", entityId: account.ref ? undefined : platformId, role: "logo" },
     registry,
   );
-  return account.dataUri ?? (account.ref ? undefined : platform.dataUri);
+  return account.ref ? account.dataUri : platform.dataUri;
 }

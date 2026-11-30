@@ -1459,6 +1459,35 @@ fn clear_missing_account_platforms_tx(
     Ok(())
 }
 
+/// Checks the one foreign key of a replayed account. Other accounts are not
+/// checked: one that was already broken must not refuse this change.
+fn ensure_account_platform_exists_tx(conn: &mut SqliteConnection, account_id: &str) -> Result<()> {
+    use crate::schema::{accounts, platforms};
+
+    let linked = accounts::table
+        .find(account_id)
+        .select(accounts::platform_id)
+        .first::<Option<String>>(conn)
+        .optional()
+        .map_err(StorageError::from)?
+        .flatten();
+    let Some(platform_id) = linked else {
+        return Ok(());
+    };
+    let found = platforms::table
+        .find(&platform_id)
+        .select(platforms::id)
+        .first::<String>(conn)
+        .optional()
+        .map_err(StorageError::from)?;
+    if found.is_some() {
+        return Ok(());
+    }
+    Err(Error::Database(DatabaseError::ForeignKeyViolation(
+        format!("Account foreign key check failed: no platform '{platform_id}'"),
+    )))
+}
+
 /// Maps each violating row to the last event in the page that wrote it in this
 /// attempt. An event that last-writer-wins skipped did not write the row, so it
 /// is never blamed. Returns `None` when a violation has no such event, for
@@ -3515,7 +3544,7 @@ impl AppSyncRepository {
                         clear_missing_account_platforms_tx(conn, &[entity_id_value.as_str()])?;
                         // Fail here, not at the commit, where a failed check
                         // would leave the writer's transaction open.
-                        ensure_no_foreign_key_violations_tx(conn, ["accounts"])?;
+                        ensure_account_platform_exists_tx(conn, &entity_id_value)?;
                     }
                     Ok(applied)
                 })
@@ -9215,6 +9244,43 @@ mod tests {
             assert!(applied);
             assert_eq!(stored_platform_id(&pool, id), None);
         }
+    }
+
+    /// Only the replayed account is checked: one that was already broken does
+    /// not refuse another account's valid change.
+    #[tokio::test]
+    async fn replay_of_one_account_ignores_another_accounts_missing_institution() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account_for_test(&mut conn, "acc-broken").expect("account");
+            conn.batch_execute(
+                "PRAGMA foreign_keys = OFF;
+                 UPDATE accounts SET platform_id = 'GONE' WHERE id = 'acc-broken';
+                 PRAGMA foreign_keys = ON;",
+            )
+            .expect("orphan the link");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-valid".to_string(),
+                SyncOperation::Update,
+                "evt-acc-valid".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                account_payload_with_platform("acc-valid", "QUESTRADE"),
+            )
+            .await
+            .expect("apply the valid account");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-valid"), None);
+        assert_eq!(
+            stored_platform_id(&pool, "acc-broken").as_deref(),
+            Some("GONE")
+        );
     }
 
     /// The link is kept when this device has the institution.
