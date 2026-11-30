@@ -1985,7 +1985,8 @@ async fn mcp_finds_links_and_unlinks_transfers() {
             "activities",
             serde_json::json!({
                 "accountId": account["id"], "activityType": activity_type,
-                "activityDate": date, "currency": "EUR", "amount": amount
+                "activityDate": date, "currency": "EUR", "amount": amount,
+                "description": format!("{activity_type} {amount}")
             }),
         )
     };
@@ -2024,6 +2025,11 @@ async fn mcp_finds_links_and_unlinks_transfers() {
         .find(|transfer| transfer["activity"]["id"] == out_id)
         .unwrap_or_else(|| panic!("{found}"));
     assert_eq!(outgoing["activity"]["accountName"], "Chequing");
+    assert_eq!(outgoing["activity"]["description"], "TRANSFER_OUT 100");
+    assert_eq!(
+        outgoing["candidates"][0]["activity"]["description"],
+        "TRANSFER_IN 100"
+    );
     assert_eq!(outgoing["linkState"], "needs_counterpart", "{outgoing}");
     assert_eq!(
         outgoing["candidates"][0]["activity"]["id"], in_id,
