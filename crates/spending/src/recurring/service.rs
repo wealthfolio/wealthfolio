@@ -1,0 +1,267 @@
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use chrono::{Days, Months, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use wealthfolio_core::fx::currency::currency_minor_unit;
+use wealthfolio_core::fx::FxServiceTrait;
+use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_default};
+
+use super::detector::{detect, Payment, SavedSchedule};
+use super::model::*;
+use super::schedule::{Cadence, POSTING_GRACE_DAYS};
+use super::traits::SubscriptionRepositoryTrait;
+use crate::cash_activities::CashActivityService;
+use crate::payees::{PayeeDirectory, PayeeSummary};
+
+/// Long enough for two yearly payments.
+const WINDOW_MONTHS: u32 = 25;
+
+pub struct SubscriptionService {
+    repo: Arc<dyn SubscriptionRepositoryTrait>,
+    cash: Arc<CashActivityService>,
+    fx: Arc<dyn FxServiceTrait>,
+}
+
+/// The payments and saved subscriptions of one payee, direction and currency.
+#[derive(Default)]
+struct Series {
+    payments: Vec<Payment>,
+    saved: Vec<ResolvedSubscription>,
+}
+
+impl SubscriptionService {
+    pub fn new(
+        repo: Arc<dyn SubscriptionRepositoryTrait>,
+        cash: Arc<CashActivityService>,
+        fx: Arc<dyn FxServiceTrait>,
+    ) -> Self {
+        Self { repo, cash, fx }
+    }
+
+    /// The saved subscriptions, what is found now, and the totals. Empty while
+    /// Spending is off.
+    pub async fn overview(&self, base: &str, timezone: &str) -> Result<SubscriptionsOverview> {
+        let today = activity_date_in_tz(Utc::now(), parse_user_timezone_or_default(timezone));
+        self.overview_at(base, timezone, today).await
+    }
+
+    pub async fn overview_at(
+        &self,
+        base: &str,
+        timezone: &str,
+        as_of: NaiveDate,
+    ) -> Result<SubscriptionsOverview> {
+        let mut overview = SubscriptionsOverview {
+            currency: base.to_string(),
+            ..Default::default()
+        };
+        if !self.cash.context().await?.enabled {
+            return Ok(overview);
+        }
+        let payees = self.cash.payee_directory().await?;
+        let saved = resolve_subscriptions(self.repo.list().await?, &payees);
+        let timezone = parse_user_timezone_or_default(timezone);
+        let since = as_of
+            .checked_sub_months(Months::new(WINDOW_MONTHS))
+            .and_then(|date| date.checked_sub_days(Days::new(POSTING_GRACE_DAYS)))
+            .unwrap_or(as_of);
+        let RecurringPayments {
+            payments,
+            newest_by_account,
+        } = self.cash.recurring_payments(since, as_of, timezone).await?;
+
+        // In order, so the result is the same each time.
+        let mut series: BTreeMap<(String, PaymentDirection, String), Series> = BTreeMap::new();
+        for found in payments {
+            let key = (found.payee.id, found.direction, found.currency);
+            series.entry(key).or_default().payments.push(found.payment);
+        }
+        for saved in saved {
+            let Subscription {
+                payee_id,
+                direction,
+                currency,
+                ..
+            } = &saved.subscription;
+            let key = (payee_id.clone(), *direction, currency.clone());
+            series.entry(key).or_default().saved.push(saved);
+        }
+
+        for ((payee_id, direction, currency), Series { payments, saved }) in series {
+            let Some(payee) = summary(&payees, &payee_id) else {
+                continue;
+            };
+            let unit = currency_minor_unit(&currency);
+            let schedules: Vec<SavedSchedule> = saved
+                .iter()
+                .map(|ResolvedSubscription { subscription, .. }| SavedSchedule {
+                    id: subscription.id.clone(),
+                    schedule: subscription.schedule(),
+                    expected_amount: subscription.expected_amount,
+                    changed_on: activity_date_in_tz(subscription.updated_at, timezone),
+                })
+                .collect();
+            let (memberships, candidates) = detect(&payments, &schedules, unit, as_of);
+            for ((saved, schedule), membership) in
+                saved.into_iter().zip(&schedules).zip(memberships)
+            {
+                let last_paid = membership.last_paid(&payments, schedule, unit);
+                let last_payment = last_paid.map(|(_, index)| &payments[index]);
+                if last_payment.is_some_and(|payment| payment.excluded) {
+                    continue;
+                }
+                let duplicate_ids = saved
+                    .duplicates
+                    .into_iter()
+                    .filter(|duplicate| !duplicate.is_dismissed())
+                    .map(|duplicate| duplicate.id)
+                    .collect();
+                let mut view = SubscriptionView {
+                    subscription: saved.subscription,
+                    payee: payee.clone(),
+                    next_date: None,
+                    last_payment: last_payment.map(Into::into),
+                    late: None,
+                    new_amount: None,
+                    duplicate_ids,
+                };
+                if view.subscription.status == SubscriptionStatus::Active {
+                    view.new_amount = membership.new_amount(&payments, schedule, unit);
+                    let last_slot = last_paid.map(|(slot, _)| slot);
+                    if let Some(due) = view.subscription.schedule().next_due(last_slot, as_of) {
+                        view.next_date = Some(due.date);
+                        view.late = due.first_missed.map(|expected_date| LatePayment {
+                            expected_date,
+                            imported: last_payment
+                                .and_then(|payment| newest_by_account.get(&payment.account_id))
+                                .is_some_and(|newest| *newest >= expected_date),
+                        });
+                    }
+                }
+                let list = match view.subscription.is_dismissed() {
+                    true => &mut overview.dismissed,
+                    false => &mut overview.subscriptions,
+                };
+                list.push(view);
+            }
+            for candidate in candidates {
+                if candidate
+                    .payments
+                    .last()
+                    .is_some_and(|last| payments[*last].excluded)
+                {
+                    continue;
+                }
+                overview.proposals.push(SubscriptionProposal {
+                    payee: payee.clone(),
+                    direction,
+                    currency: currency.clone(),
+                    cadence: candidate.schedule.cadence,
+                    anchor_date: candidate.schedule.anchor,
+                    expected_amount: candidate.expected_amount,
+                    next_date: candidate.next_date,
+                    payments: candidate
+                        .payments
+                        .iter()
+                        .map(|index| (&payments[*index]).into())
+                        .collect(),
+                });
+            }
+        }
+
+        overview.subscriptions.sort_by_key(|view| {
+            (
+                view.next_date.is_none(),
+                view.next_date,
+                view.subscription.id.clone(),
+            )
+        });
+        overview.dismissed.sort_by_key(|view| {
+            let Subscription { updated_at, id, .. } = &view.subscription;
+            (Reverse(*updated_at), id.clone())
+        });
+        overview.totals = self.totals(&overview.subscriptions, base, as_of);
+        Ok(overview)
+    }
+
+    pub async fn decide(&self, mut decision: NewSubscription) -> Result<Subscription> {
+        decision.currency = decision.currency.trim().to_string();
+        decision.validate()?;
+        self.repo.decide(decision).await
+    }
+
+    pub async fn update(&self, id: &str, patch: UpdateSubscription) -> Result<Subscription> {
+        patch.validate()?;
+        self.repo.update(id, patch).await
+    }
+
+    pub async fn merge_duplicates(&self, id: &str) -> Result<String> {
+        self.repo.merge_duplicates(id).await
+    }
+
+    /// The directions with an active subscription, spending first.
+    fn totals(
+        &self,
+        subscriptions: &[SubscriptionView],
+        base: &str,
+        as_of: NaiveDate,
+    ) -> Vec<SubscriptionTotals> {
+        let active = || {
+            subscriptions
+                .iter()
+                .map(|view| &view.subscription)
+                .filter(|subscription| subscription.status == SubscriptionStatus::Active)
+        };
+        PaymentDirection::ALL
+            .into_iter()
+            .filter_map(|direction| {
+                let mut by_currency: BTreeMap<&str, CurrencyRunRate> = BTreeMap::new();
+                for subscription in active().filter(|s| s.direction == direction) {
+                    let total = by_currency
+                        .entry(&subscription.currency)
+                        .or_insert_with(|| CurrencyRunRate {
+                            currency: subscription.currency.clone(),
+                            monthly: Decimal::ZERO,
+                            count: 0,
+                        });
+                    total.count += 1;
+                    total.monthly +=
+                        monthly_amount(subscription.expected_amount, subscription.cadence);
+                }
+                let by_currency: Vec<CurrencyRunRate> = by_currency.into_values().collect();
+                if by_currency.is_empty() {
+                    return None;
+                }
+                let mut without_rate = 0;
+                let mut converted = Decimal::ZERO;
+                for total in &by_currency {
+                    let fx = self.fx.as_ref();
+                    match crate::fx::convert(fx, total.monthly, &total.currency, base, as_of) {
+                        Some(amount) => converted += amount,
+                        None => without_rate += total.count,
+                    }
+                }
+                let monthly = (without_rate == 0).then_some(converted);
+                Some(SubscriptionTotals {
+                    direction,
+                    count: by_currency.iter().map(|total| total.count).sum(),
+                    monthly,
+                    yearly: monthly.map(|amount| amount * Decimal::from(12)),
+                    by_currency,
+                    without_rate,
+                })
+            })
+            .collect()
+    }
+}
+
+fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
+    payees.get(id).map(PayeeSummary::from)
+}
+
+fn monthly_amount(amount: Decimal, cadence: Cadence) -> Decimal {
+    amount * Decimal::from(cadence.payments_per_year()) / Decimal::from(12)
+}

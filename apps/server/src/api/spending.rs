@@ -33,6 +33,9 @@ use wealthfolio_spending::payees::{
     brands::{self, Brand},
     NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
 };
+use wealthfolio_spending::recurring::{
+    NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
+};
 use wealthfolio_spending::settings::{SpendingSettings, SpendingSettingsUpdate};
 
 const MAX_BULK_CATEGORY_ASSIGNMENTS: usize = 1_000;
@@ -586,6 +589,45 @@ async fn resume_activity_payees(
     Ok(())
 }
 
+/// The saved subscriptions, the recurring payments found now, and totals.
+async fn get_subscriptions(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<SubscriptionsOverview>> {
+    let (base_currency, timezone) = (state.base_currency()?, state.timezone()?);
+    Ok(Json(
+        state
+            .subscription_service
+            .overview(&base_currency, &timezone)
+            .await?,
+    ))
+}
+
+/// Confirms or dismisses a recurring payment that was found.
+async fn decide_subscription(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(decision): Json<NewSubscription>,
+) -> ApiResult<Json<Subscription>> {
+    Ok(Json(state.subscription_service.decide(decision).await?))
+}
+
+async fn update_subscription(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(patch): Json<UpdateSubscription>,
+) -> ApiResult<Json<Subscription>> {
+    Ok(Json(state.subscription_service.update(&id, patch).await?))
+}
+
+/// Deletes the duplicates of a subscription. Returns the ID of the one kept.
+async fn merge_subscription_duplicates(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<String>> {
+    Ok(Json(
+        state.subscription_service.merge_duplicates(&id).await?,
+    ))
+}
+
 async fn delete_payee(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Path(id): Path<String>,
@@ -1027,6 +1069,15 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/payees/{id}/merge", post(merge_payee))
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))
+        .route(
+            "/spending/subscriptions",
+            get(get_subscriptions).post(decide_subscription),
+        )
+        .route("/spending/subscriptions/{id}", put(update_subscription))
+        .route(
+            "/spending/subscriptions/{id}/merge",
+            post(merge_subscription_duplicates),
+        )
         .route("/spending/activity-payees", put(set_activity_payees))
         .route(
             "/spending/activity-payees/unresolved",
