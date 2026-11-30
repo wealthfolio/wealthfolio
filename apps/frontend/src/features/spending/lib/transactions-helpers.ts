@@ -9,6 +9,7 @@ import {
 import type {
   ActivityTaxonomyAssignment,
   CashActivity,
+  CashFlowBucket,
   CurrencyNet,
   NetSummary,
   TransferLinkStatus,
@@ -21,6 +22,16 @@ import type { DayGroup } from "@/lib/day-groups";
 export function stableArr(s: Set<string>): string[] | undefined {
   if (s.size === 0) return undefined;
   return [...s].sort();
+}
+
+/** The buckets the transactions can be filtered by. */
+export const CASH_FLOW_FILTERS = ["spending", "income", "saving"] as const;
+
+/** The known buckets of a `flows` filter; others are ignored. */
+export function cashFlowBuckets(flows: Set<string>): CashFlowBucket[] | undefined {
+  return stableArr(flows)?.filter((flow): flow is CashFlowBucket =>
+    (CASH_FLOW_FILTERS as readonly string[]).includes(flow),
+  );
 }
 
 /** "transaction" / "transactions" given a count. */

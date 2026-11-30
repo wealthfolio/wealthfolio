@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { DirectionProvider, FormattingProvider, type TextDirection } from "@wealthfolio/ui";
 import { cloneElement, isValidElement, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -52,7 +52,7 @@ const range = spendingRangeToReportsRange(
   timezone,
 );
 
-function setup(custom: boolean, direction: TextDirection = "ltr") {
+function setup(custom: boolean, direction: TextDirection = "ltr", showBudget?: boolean) {
   render(
     <MemoryRouter>
       <DirectionProvider direction={direction}>
@@ -67,6 +67,7 @@ function setup(custom: boolean, direction: TextDirection = "ltr") {
             incomeCategories={[]}
             savingsCategories={[]}
             budget={undefined}
+            showBudget={showBudget}
             currency="USD"
             isLoading={false}
           />
@@ -75,6 +76,22 @@ function setup(custom: boolean, direction: TextDirection = "ltr") {
     </MemoryRouter>,
   );
 }
+
+it("leaves out every comparison with the budget", () => {
+  const budgetTexts = () => [
+    screen.queryByText("NO BUDGET SET"),
+    screen.queryByRole("button", { name: /Over budget/ }),
+    screen.queryByRole("button", { name: /No budget set/ }),
+    screen.queryByText("Spending plan"),
+  ];
+  setup(false);
+  for (const text of budgetTexts()) expect(text).toBeInTheDocument();
+  cleanup();
+  setup(false, "ltr", false);
+  for (const text of budgetTexts()) expect(text).not.toBeInTheDocument();
+  expect(screen.getByText("Spending by category")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Largest movers/ })).toBeInTheDocument();
+});
 
 describe("Where I am subcategories", () => {
   const housing = {

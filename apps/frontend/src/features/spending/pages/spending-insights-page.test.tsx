@@ -17,7 +17,21 @@ import { DirectionProvider } from "@wealthfolio/ui/components/ui/direction";
 import type { SpendingInsight } from "../types/insight";
 import SpendingInsightsPage from "./spending-insights-page";
 
-const { insightQuery, eventsQuery, cashQuery, testSettings, taxonomyData } = vi.hoisted(() => ({
+const {
+  insightQuery,
+  eventsQuery,
+  cashQuery,
+  testSettings,
+  taxonomyData,
+  payees,
+  cashRows,
+  stageProps,
+  sheetProps,
+} = vi.hoisted(() => ({
+  payees: { list: [] as { id: string; name: string; mergedIds: string[] }[] },
+  cashRows: { items: [] as unknown[] },
+  stageProps: { where: {} as Record<string, unknown>, when: {} as Record<string, unknown> },
+  sheetProps: { category: {} as Record<string, unknown>, cell: {} as Record<string, unknown> },
   taxonomyData: { categories: [] as TaxonomyCategory[] },
   insightQuery: vi.fn(),
   eventsQuery: vi.fn(),
@@ -40,7 +54,7 @@ vi.mock("../hooks/use-spending-settings", () => ({
 vi.mock("../hooks/use-cash-activities", () => ({
   useCashActivities: (request: unknown) => {
     cashQuery(request);
-    return { data: [] };
+    return { data: cashRows.items };
   },
 }));
 vi.mock("../hooks/use-spending-insight", () => ({
@@ -54,8 +68,18 @@ vi.mock("../hooks/use-spending-events", () => ({
     return { data: [] };
   },
 }));
+vi.mock("../hooks/use-payees", async () => {
+  const { indexPayees } = await import("../lib/payee");
+  return {
+    usePayees: () => ({ data: payees.list }),
+    usePayeeIndex: () => indexPayees(payees.list),
+  };
+});
 vi.mock("../components/reports/insights/where-i-am-stage", () => ({
-  WhereIAmStage: () => <div>Where stage</div>,
+  WhereIAmStage: (props: Record<string, unknown>) => {
+    stageProps.where = props;
+    return <div>Where stage</div>;
+  },
 }));
 vi.mock("../components/reports/insights/what-changed-stage", () => ({
   WhatChangedStage: ({ taxonomyCategories }: { taxonomyCategories: TaxonomyCategory[] }) => (
@@ -68,19 +92,36 @@ vi.mock("../components/reports/insights/what-changed-stage", () => ({
   ),
 }));
 vi.mock("../components/reports/insights/when-where-stage", () => ({
-  WhenWhereStage: ({ taxonomyCategories }: { taxonomyCategories: TaxonomyCategory[] }) => (
-    <div>
-      When stage
-      <output data-testid="report-category-names">
-        {taxonomyCategories.map((row) => row.name).join(" / ")}
-      </output>
-    </div>
-  ),
+  WhenWhereStage: (props: { taxonomyCategories: TaxonomyCategory[] }) => {
+    stageProps.when = { ...props };
+    return (
+      <div>
+        When stage
+        <output data-testid="report-category-names">
+          {props.taxonomyCategories.map((row) => row.name).join(" / ")}
+        </output>
+      </div>
+    );
+  },
 }));
 vi.mock("../components/reports/category-transactions-sheet", () => ({
-  CategoryTransactionsSheet: () => null,
+  CategoryTransactionsSheet: (props: Record<string, unknown>) => {
+    sheetProps.category = props;
+    return null;
+  },
 }));
-vi.mock("../components/reports/heatmap-cell-sheet", () => ({ HeatmapCellSheet: () => null }));
+vi.mock("../components/reports/heatmap-cell-sheet", () => ({
+  HeatmapCellSheet: (props: Record<string, unknown>) => {
+    sheetProps.cell = props;
+    return null;
+  },
+}));
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as typeof ResizeObserver;
 
 function Location() {
   return <output data-testid="location">{useLocation().search}</output>;
@@ -110,6 +151,69 @@ beforeEach(() => {
   testSettings.hidden = false;
   insightQuery.mockReset();
   taxonomyData.categories = [];
+  payees.list = [];
+  cashRows.items = [];
+});
+
+describe("payee filter", () => {
+  const renderWith = (search: string) =>
+    render(
+      <MemoryRouter initialEntries={[`/insights?tab=spending&${search}`]}>
+        <SpendingInsightsPage />
+        <Location />
+      </MemoryRouter>,
+    );
+
+  beforeEach(() => {
+    payees.list = [
+      { id: "p-1", name: "Cafe", mergedIds: ["p-old"] },
+      { id: "p-2", name: "Bakery", mergedIds: [] },
+    ];
+  });
+
+  it("is not offered before there is a payee, and then changes nothing until used", () => {
+    renderWith("stage=where");
+    expect(screen.getByRole("button", { name: "Payee" })).toBeInTheDocument();
+    expect(insightQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
+    expect(stageProps.where.showBudget).toBe(true);
+
+    payees.list = [];
+    renderWith("stage=where");
+    expect(screen.getAllByRole("button", { name: "Payee" })).toHaveLength(1);
+  });
+
+  it("limits every figure, naming a merged payee by the one it was merged into", () => {
+    cashRows.items = [
+      { id: "cafe", payee: { id: "p-1" } },
+      { id: "bakery", payee: { id: "p-2" } },
+      { id: "none", payee: null },
+    ];
+    renderWith("stage=when&payees=p-old,p-1,__none__");
+    const payeeIds = ["__none__", "p-1"];
+    const limited = expect.objectContaining({ payeeIds });
+    expect(insightQuery.mock.calls.length).toBeGreaterThan(0);
+    for (const [request] of insightQuery.mock.calls) expect(request).toEqual(limited);
+    expect(eventsQuery.mock.lastCall?.[0]).toEqual(limited);
+    expect(
+      (stageProps.when.heatmapActivities as { id: string }[]).map((activity) => activity.id),
+    ).toEqual(["cafe", "none"]);
+    expect(sheetProps.category.payeeIds).toEqual(payeeIds);
+    expect(sheetProps.cell.payeeIds).toEqual(payeeIds);
+  });
+
+  it("is picked into the URL, hides the budget, and is cleared again", async () => {
+    const user = userEvent.setup();
+    renderWith("stage=where");
+    await user.click(screen.getByRole("button", { name: "Payee" }));
+    await user.click(await screen.findByRole("option", { name: "Bakery" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("payees=p-2");
+    expect(insightQuery.mock.lastCall?.[0].payeeIds).toEqual(["p-2"]);
+    expect(stageProps.where.showBudget).toBe(false);
+
+    await user.click(screen.getByRole("option", { name: "Bakery" }));
+    expect(screen.getByTestId("location")).not.toHaveTextContent("payees");
+    expect(stageProps.where.showBudget).toBe(true);
+  });
 });
 
 it("keeps desktop toolbar controls in sync and clears them when leaving the tab", async () => {

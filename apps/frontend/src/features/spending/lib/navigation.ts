@@ -7,6 +7,7 @@ export function buildCashflowUrl(opts: {
   status?: string;
   startDate?: string;
   endDate?: string;
+  payeeIds?: string[];
 }): string {
   const params = new URLSearchParams();
   params.set("tab", "spending");
@@ -15,6 +16,7 @@ export function buildCashflowUrl(opts: {
   if (opts.status) params.set("status", opts.status);
   if (opts.startDate) params.set("from", opts.startDate);
   if (opts.endDate) params.set("to", opts.endDate);
+  if (opts.payeeIds?.length) params.set("payees", opts.payeeIds.join(","));
   return `/activities?${params.toString()}`;
 }
 

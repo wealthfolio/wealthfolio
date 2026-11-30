@@ -73,6 +73,9 @@ pub struct CashActivitySearchRequest {
     /// Filter to activities with any of these payees. `__none__` is those
     /// without one.
     pub payee_ids: Option<Vec<String>>,
+    /// Filter to activities in any of these buckets.
+    #[serde(default)]
+    pub cash_flow_buckets: Option<Vec<CashFlowBucket>>,
     /// Status: All / NeedsReview / Uncategorized / Categorized.
     #[serde(default)]
     pub status: CashActivityStatusFilter,

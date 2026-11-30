@@ -1,4 +1,4 @@
-import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
+import type { Payee, PayeeSummary, PayeeUsage, PayeeValue } from "../types/payee";
 
 /** In a payee filter, the transactions without a payee. */
 export const NO_PAYEE_FILTER = "__none__";
@@ -27,4 +27,33 @@ export async function resolvePayeeId(
 ): Promise<string | null> {
   if (!value) return null;
   return "id" in value ? value.id : (await create(value.name)).id;
+}
+
+/** Another payee that has this name. */
+export function payeeNamed(payees: readonly Payee[], name: string, exceptId?: string) {
+  const needle = normalizePayeeName(name);
+  return payees.find((payee) => payee.id !== exceptId && normalizePayeeName(payee.name) === needle);
+}
+
+/**
+ * Pairs that look like one payee: they have the same brand, or the same name,
+ * as two devices can each create one. The payee with more transactions stays.
+ */
+export function suggestPayeeMerges(
+  payees: readonly Payee[],
+  usage?: ReadonlyMap<string, PayeeUsage>,
+): { source: Payee; target: Payee }[] {
+  const count = (payee: Payee) => usage?.get(payee.id)?.transactionCount ?? 0;
+  const kept: Payee[] = [];
+  const pairs: { source: Payee; target: Payee }[] = [];
+  for (const payee of [...payees].sort((a, b) => count(b) - count(a))) {
+    const target = kept.find(
+      (other) =>
+        (payee.brandKey && payee.brandKey === other.brandKey) ||
+        normalizePayeeName(payee.name) === normalizePayeeName(other.name),
+    );
+    if (target) pairs.push({ source: payee, target });
+    else kept.push(payee);
+  }
+  return pairs;
 }

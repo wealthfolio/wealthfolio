@@ -26,11 +26,13 @@ import { PayeeAvatar } from "./payee-avatar";
 
 /** More matches than this are found by typing more of the name. */
 const MAX_LISTED = 100;
-const MAX_NAME_LENGTH = 200;
+export const MAX_PAYEE_NAME_LENGTH = 200;
 
 interface PayeeCommandProps {
   /** Gets the check mark. */
   selectedId?: string | null;
+  /** Left out of the list. */
+  excludedId?: string;
   onSelect: (payee: PayeeValue) => void;
   /** Offers to add a typed name that no payee has. */
   canCreate?: boolean;
@@ -43,6 +45,7 @@ interface PayeeCommandProps {
 /** The searchable list of payees, for any popover. */
 export function PayeeCommand({
   selectedId,
+  excludedId,
   onSelect,
   canCreate = false,
   onClear,
@@ -59,7 +62,9 @@ export function PayeeCommand({
   );
   const typed = search.trim();
   const needle = normalizePayeeName(search);
-  const found = sorted.filter((payee) => normalizePayeeName(payee.name).includes(needle));
+  const found = sorted.filter(
+    (payee) => payee.id !== excludedId && normalizePayeeName(payee.name).includes(needle),
+  );
   const exists = payees.some((payee) => normalizePayeeName(payee.name) === needle);
   const showCreate = canCreate && !isLoading && needle !== "" && !exists;
   const showClear = onClear && needle === "";
@@ -71,7 +76,7 @@ export function PayeeCommand({
         placeholder={t("spending:payees.searchPlaceholder")}
         value={search}
         onValueChange={setSearch}
-        maxLength={MAX_NAME_LENGTH}
+        maxLength={MAX_PAYEE_NAME_LENGTH}
       />
       <CommandList>
         {found.length === 0 && !showCreate && (
@@ -229,6 +234,8 @@ export function ActivityPayeeButton({
 interface PayeeFieldProps {
   value: PayeeValue | null;
   onChange: (value: PayeeValue | null) => void;
+  /** Left out of the list. */
+  excludedId?: string;
   canCreate?: boolean;
   /** Offers "No payee". By default once there is a payee. */
   canClear?: boolean;
@@ -248,6 +255,7 @@ interface PayeeFieldProps {
 export function PayeeField({
   value,
   onChange,
+  excludedId,
   canCreate,
   canClear = !!value,
   onResume,
@@ -266,6 +274,7 @@ export function PayeeField({
   return (
     <PayeePopover
       selectedId={payee?.id}
+      excludedId={excludedId}
       canCreate={canCreate}
       onSelect={onChange}
       onClear={canClear ? () => onChange(null) : undefined}

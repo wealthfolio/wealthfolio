@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { Activity } from "react";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { RuleFormValues } from "@/features/spending/components/rule-form";
 import type { NewCategorizationRule } from "@/features/spending/types/rule";
@@ -103,6 +104,24 @@ it("saves the payees of a rule, creating a new one, and only those its type uses
     }),
   ).toMatchObject({ pattern: "", payeeId: null, matchPayeeId: "p-cafe" });
   expect(mocks.createPayee).toHaveBeenCalledOnce();
+});
+
+it("says when a rule's new payee could not be created, and keeps the rule open", async () => {
+  const error = vi.spyOn(toast, "error");
+  mocks.values = { ...values, payee: { name: "New Cafe" } };
+  mocks.createPayee.mockRejectedValue(new Error("offline"));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <SpendingRulesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Add rule" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+  await waitFor(() => expect(error).toHaveBeenCalledOnce());
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
 });
 
 it("closes the new rule once its save ends while the screen is out of sight", async () => {
