@@ -77,7 +77,7 @@ export function EntityImageDropzone({
       className={cn(
         "focus-visible:ring-ring group relative flex shrink-0 items-center justify-center overflow-hidden transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
         rounded,
-        shape === "logo" ? "size-20" : "h-11.5 w-28 sm:h-16.5 sm:w-40",
+        shape === "logo" ? "size-20" : "aspect-[70/29] w-full",
         hasImage
           ? "ring-primary ring-offset-background ring-2 ring-offset-2"
           : "border-2 border-dotted",

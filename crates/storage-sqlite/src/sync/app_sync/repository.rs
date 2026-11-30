@@ -391,7 +391,8 @@ fn payload_value_matches_entity_id(value: &serde_json::Value, entity_id: &str) -
 
 /// Whether an image's id is the one its owner type, owner id and role give. A
 /// row under another id would hold the slot: a replacement would break the
-/// unique rule, and a reset would not find it.
+/// unique rule, and a reset would not find it. Only the owner id can contain a
+/// colon, so no two slots give the same id.
 fn synced_image_id_matches_slot(fields: &[(String, serde_json::Value)], image_id: &str) -> bool {
     let text = |name: &str| {
         fields
@@ -401,7 +402,9 @@ fn synced_image_id_matches_slot(fields: &[(String, serde_json::Value)], image_id
     };
     match (text("entity_type"), text("entity_id"), text("role")) {
         (Some(owner), Some(entity_id), Some(role)) => {
-            entity_image_id(owner, entity_id, role) == image_id
+            !owner.contains(':')
+                && !role.contains(':')
+                && entity_image_id(owner, entity_id, role) == image_id
         }
         _ => false,
     }
@@ -1423,6 +1426,10 @@ fn apply_replay_attempt_tx(
 /// still links. Nothing is sent: a later edit of the account on this device
 /// sends it without an institution, which clears the link on other devices too
 /// (accepted).
+///
+/// A broker account this device already has under another id keeps its link,
+/// so the foreign key check still refuses it. Saving it would add a second copy
+/// of the account, and broker sync would fill both.
 fn clear_missing_account_platforms_tx(
     conn: &mut SqliteConnection,
     account_ids: &[&str],
@@ -1437,7 +1444,14 @@ fn clear_missing_account_platforms_tx(
             "UPDATE accounts SET platform_id = NULL
              WHERE id IN ({ids})
                AND platform_id IS NOT NULL
-               AND platform_id NOT IN (SELECT id FROM platforms)"
+               AND platform_id NOT IN (SELECT id FROM platforms)
+               AND NOT EXISTS (
+                   SELECT 1 FROM accounts AS other
+                   WHERE other.id <> accounts.id
+                     AND other.provider IS accounts.provider
+                     AND other.provider_account_id = accounts.provider_account_id
+                     AND TRIM(other.provider_account_id) <> ''
+               )"
         ))
         .execute(conn)
         .map_err(StorageError::from)?;
@@ -3480,7 +3494,7 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 if entity == SyncEntity::Account {
-                    // Checked at commit, after a missing institution is cleared.
+                    // Checked below, after a missing institution is cleared.
                     diesel::sql_query("PRAGMA defer_foreign_keys = ON")
                         .execute(conn)
                         .map_err(StorageError::from)?;
@@ -3499,6 +3513,9 @@ impl AppSyncRepository {
                 .and_then(|applied| {
                     if applied && entity == SyncEntity::Account {
                         clear_missing_account_platforms_tx(conn, &[entity_id_value.as_str()])?;
+                        // Fail here, not at the commit, where a failed check
+                        // would leave the writer's transaction open.
+                        ensure_no_foreign_key_violations_tx(conn, ["accounts"])?;
                     }
                     Ok(applied)
                 })
@@ -9118,6 +9135,88 @@ mod tests {
         assert_eq!(stored_platform_id(&pool, "acc-connect-single"), None);
     }
 
+    /// A broker account this device already has under another id is not added
+    /// again by clearing its missing institution: broker sync would fill both
+    /// copies. The event is refused as before, in a page and on its own, and
+    /// the writer keeps working. Another broker account still loses only the link.
+    #[tokio::test]
+    async fn replay_does_not_unlink_a_second_copy_of_a_broker_account() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account_for_test(&mut conn, "acc-local").expect("account");
+            diesel::sql_query(
+                "UPDATE accounts SET provider = 'SNAPTRADE', provider_account_id = 'broker-1' \
+                 WHERE id = 'acc-local'",
+            )
+            .execute(&mut conn)
+            .expect("link to broker");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let payload = |id: &str, provider: &str, broker_id: &str| {
+            let mut payload = account_payload_with_platform(id, "QUESTRADE");
+            payload["provider"] = serde_json::json!(provider);
+            payload["provider_account_id"] = serde_json::json!(broker_id);
+            payload
+        };
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Account,
+                "acc-remote-page".to_string(),
+                SyncOperation::Update,
+                "evt-copy-page".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                payload("acc-remote-page", "SNAPTRADE", "broker-1"),
+            )])
+            .await
+            .expect("apply page");
+        assert_eq!(applied, 0);
+        assert_eq!(count_account_rows(&pool, "acc-remote-page"), 0);
+
+        let err = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-remote-single".to_string(),
+                SyncOperation::Update,
+                "evt-copy-single".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                payload("acc-remote-single", "SNAPTRADE", "broker-1"),
+            )
+            .await
+            .expect_err("copy is refused");
+        assert!(
+            err.to_string().contains("foreign key check failed"),
+            "refused before the commit: {err}"
+        );
+        assert_eq!(count_account_rows(&pool, "acc-remote-single"), 0);
+
+        for (index, (id, provider, broker_id)) in [
+            ("acc-other-broker-id", "SNAPTRADE", "broker-2"),
+            ("acc-other-provider", "OTHER", "broker-1"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let applied = repo
+                .apply_remote_event_lww(
+                    SyncEntity::Account,
+                    id.to_string(),
+                    SyncOperation::Update,
+                    format!("evt-{id}"),
+                    "2026-11-29T00:00:02Z".to_string(),
+                    3 + index as i64,
+                    payload(id, provider, broker_id),
+                )
+                .await
+                .expect("the writer still works");
+            assert!(applied);
+            assert_eq!(stored_platform_id(&pool, id), None);
+        }
+    }
+
     /// The link is kept when this device has the institution.
     #[tokio::test]
     async fn replay_keeps_the_link_to_an_institution_this_device_has() {
@@ -11040,6 +11139,37 @@ mod tests {
                 assert_eq!(image_data(&pool, id), None, "{field}");
             }
         }
+    }
+
+    /// A colon is allowed in the owner id only; in the type or role, another
+    /// slot could build the same id.
+    #[tokio::test]
+    async fn replay_rejects_an_image_whose_type_or_role_has_a_colon() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let id = "asset:a:b:logo";
+        let apply = |owner: &str, entity_id: &str, role: &str| {
+            repo.apply_remote_event_lww(
+                SyncEntity::EntityImage,
+                id.to_string(),
+                SyncOperation::Create,
+                format!("evt-colon-{owner}-{role}"),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                entity_image_payload(owner, entity_id, role, "AAAA"),
+            )
+        };
+
+        for (owner, entity_id, role) in [("asset:a", "b", "logo"), ("asset", "a", "b:logo")] {
+            let err = apply(owner, entity_id, role)
+                .await
+                .expect_err("ambiguous slot should fail");
+            assert!(err.to_string().contains("does not match its slot"), "{err}");
+            assert_eq!(image_data(&pool, id), None);
+        }
+
+        assert!(apply("asset", "a:b", "logo").await.expect("valid slot"));
+        assert_eq!(image_data(&pool, id).as_deref(), Some("AAAA"));
     }
 
     #[tokio::test]
