@@ -1195,6 +1195,76 @@ mod migration_tests {
             .count
     }
 
+    /// Existing rules and their account survive, and the check ties the
+    /// "payee is" match type to its column on every write.
+    #[test]
+    fn payees_migration_keeps_rules_and_checks_the_payee_condition() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE activities (id TEXT PRIMARY KEY);
+             CREATE TABLE accounts (id TEXT PRIMARY KEY);
+             INSERT INTO accounts VALUES ('acc');
+             CREATE TABLE spending_categorization_rules (
+                id TEXT NOT NULL PRIMARY KEY,
+                pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL DEFAULT 'contains',
+                account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE
+             );
+             INSERT INTO spending_categorization_rules VALUES
+                ('global', 'TESCO', 'contains', NULL),
+                ('scoped', '', 'exact', 'acc');",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-11-29-000003_payees/up.sql"
+        ))
+        .unwrap();
+
+        let untouched: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules
+                 WHERE payee_id IS NULL AND match_payee_id IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(untouched, 2);
+
+        let write = |sql: &str| conn.execute(sql, []).is_ok();
+        const INSERT: &str = "INSERT INTO spending_categorization_rules
+            (id, pattern, match_type, payee_id, match_payee_id) VALUES";
+        assert!(write(&format!(
+            "{INSERT} ('sets', 'A', 'contains', 'p', NULL)"
+        )));
+        assert!(write(&format!(
+            "{INSERT} ('tests', '', 'payee', NULL, 'p')"
+        )));
+        assert!(!write(&format!("{INSERT} ('a', '', 'payee', NULL, NULL)")));
+        assert!(!write(&format!("{INSERT} ('b', '', 'payee', 'p', 'p')")));
+        assert!(!write(&format!(
+            "{INSERT} ('c', 'A', 'contains', NULL, 'p')"
+        )));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET match_payee_id = NULL WHERE id = 'tests'"
+        ));
+
+        conn.execute("DELETE FROM accounts", []).unwrap();
+        let scoped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules WHERE id = 'scoped'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(scoped, 0, "the account reference still cascades");
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-11-29-000003_payees/down.sql"
+        ))
+        .unwrap();
+    }
+
     #[test]
     fn exchange_mic_migration_rekeys_legacy_assets_without_merging_twins() {
         let mut conn = SqliteConnection::establish(":memory:").unwrap();

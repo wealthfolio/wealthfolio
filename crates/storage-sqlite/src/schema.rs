@@ -625,6 +625,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    spending_activity_payees (activity_id) {
+        activity_id -> Text,
+        payee_id -> Nullable<Text>,
+        imported_name -> Nullable<Text>,
+        source -> Text,
+        created_at -> Text,
+        updated_at -> Text,
+    }
+}
+
+diesel::table! {
     spending_activity_splits (id) {
         id -> Text,
         activity_id -> Text,
@@ -683,6 +694,30 @@ diesel::table! {
         amount_op -> Nullable<Text>,
         amount_value -> Nullable<Text>,
         amount_value2 -> Nullable<Text>,
+        payee_id -> Nullable<Text>,
+        match_payee_id -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    spending_payee_merges (source_id) {
+        source_id -> Text,
+        target_id -> Text,
+        created_at -> Text,
+        updated_at -> Text,
+    }
+}
+
+diesel::table! {
+    spending_payees (id) {
+        id -> Text,
+        name -> Text,
+        normalized_name -> Text,
+        brand_key -> Nullable<Text>,
+        icon -> Nullable<Text>,
+        color -> Nullable<Text>,
+        created_at -> Text,
+        updated_at -> Text,
     }
 }
 
@@ -692,6 +727,21 @@ diesel::table! {
         preset_rule_key -> Text,
         rule_id -> Text,
         deleted_at -> Text,
+    }
+}
+
+diesel::table! {
+    spending_subscriptions (id) {
+        id -> Text,
+        payee_id -> Text,
+        direction -> Text,
+        currency -> Text,
+        cadence -> Text,
+        anchor_date -> Text,
+        expected_amount -> Text,
+        status -> Text,
+        created_at -> Text,
+        updated_at -> Text,
     }
 }
 
@@ -893,6 +943,7 @@ diesel::joinable!(activity_taxonomy_assignments -> activities (activity_id));
 diesel::joinable!(activity_taxonomy_assignments -> taxonomies (taxonomy_id));
 diesel::joinable!(spending_activity_events -> activities (activity_id));
 diesel::joinable!(spending_activity_events -> spending_events (event_id));
+diesel::joinable!(spending_activity_payees -> activities (activity_id));
 diesel::joinable!(spending_activity_splits -> activities (activity_id));
 diesel::joinable!(spending_activity_splits -> taxonomies (taxonomy_id));
 diesel::joinable!(spending_events -> spending_event_types (event_type_id));
@@ -949,11 +1000,15 @@ diesel::allow_tables_to_appear_in_same_query!(
     taxonomy_categories,
     activity_taxonomy_assignments,
     spending_activity_events,
+    spending_activity_payees,
     spending_activity_splits,
     spending_event_types,
     spending_events,
     spending_categorization_rules,
+    spending_payee_merges,
+    spending_payees,
     spending_preset_rule_deletions,
+    spending_subscriptions,
     budget_groups,
     budget_group_assignments,
     budget_targets,

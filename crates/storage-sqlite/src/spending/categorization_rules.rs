@@ -50,6 +50,10 @@ pub struct CategorizationRuleDB {
     pub amount_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount_value2: Option<String>,
+    // In every payload, null included: left out while null, a cleared payee
+    // would stay on a device that rejected the clear as older.
+    pub payee_id: Option<String>,
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
@@ -74,6 +78,8 @@ pub struct NewCategorizationRuleDB {
     pub amount_op: Option<String>,
     pub amount_value: Option<String>,
     pub amount_value2: Option<String>,
+    pub payee_id: Option<String>,
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Serialize, Deserialize, Debug, Clone)]
@@ -405,6 +411,8 @@ fn new_rule_db(new_rule: NewCategorizationRule, now: &str) -> NewCategorizationR
         amount_op: amount_op.map(|op| op.as_str().to_string()),
         amount_value: amount_value.map(|d| d.to_string()),
         amount_value2: amount_value2.map(|d| d.to_string()),
+        payee_id: None,
+        match_payee_id: None,
     }
 }
 
