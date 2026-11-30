@@ -127,6 +127,31 @@ fn performance_accounts_by_id(
         .collect())
 }
 
+struct ResolvedPerformanceScope {
+    resolved: wealthfolio_core::portfolios::ResolvedAccountScope,
+    accounts_by_id: HashMap<String, Account>,
+    account_ids: Vec<String>,
+}
+
+fn resolve_performance_scope_accounts(
+    state: &ServiceContext,
+    filter: AccountScopeInput,
+) -> Result<ResolvedPerformanceScope, String> {
+    let base_currency = state.get_base_currency();
+    let account_filter = filter.into_account_filter()?;
+    let resolved = state
+        .portfolio_service()
+        .resolve_account_scope(&account_filter, &base_currency)
+        .map_err(|e| e.to_string())?;
+    let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
+    let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+    Ok(ResolvedPerformanceScope {
+        resolved,
+        accounts_by_id,
+        account_ids,
+    })
+}
+
 fn income_account_ids(
     state: &ServiceContext,
     account_ids: &[String],
@@ -704,30 +729,13 @@ pub async fn calculate_performance_history(
         _ => None,
     });
     // A benchmark with a scope replays that scope's deposits and withdrawals.
-    let filter = match (item_type == "symbol", filter) {
-        (true, Some(filter)) => Err(filter),
-        (_, filter) => Ok(filter),
-    };
-    let filter = match filter {
-        Ok(filter) => filter,
-        Err(filter) => {
-            let base_currency = context.get_base_currency();
+    if item_type == "symbol" {
+        if let Some(filter) = filter {
             // A scope that cannot be resolved has nothing to replay: the
             // benchmark keeps its price return and withholds its
             // money-weighted view.
-            let account_ids = match filter.into_account_filter().and_then(|account_filter| {
-                let resolved = context
-                    .portfolio_service()
-                    .resolve_account_scope(&account_filter, &base_currency)
-                    .map_err(|e| e.to_string())?;
-                let accounts_by_id =
-                    performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
-                Ok(performance_account_ids_from_map(
-                    &accounts_by_id,
-                    &resolved.account_ids,
-                ))
-            }) {
-                Ok(account_ids) => account_ids,
+            let account_ids = match resolve_performance_scope_accounts(context.as_ref(), filter) {
+                Ok(scope) => scope.account_ids,
                 // The error text can carry account data: it stays out of the log.
                 Err(_) => {
                     warn!("Benchmark scope not resolved; deposits not replayed");
@@ -745,16 +753,13 @@ pub async fn calculate_performance_history(
                 .await
                 .map_err(|e| format!("Failed to calculate performance: {}", e));
         }
-    };
+    }
     if let (true, Some(filter)) = (item_type == "account", filter) {
-        let base_currency = context.get_base_currency();
-        let account_filter = filter.into_account_filter()?;
-        let resolved = context
-            .portfolio_service()
-            .resolve_account_scope(&account_filter, &base_currency)
-            .map_err(|e| e.to_string())?;
-        let accounts_by_id = performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
-        let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+        let ResolvedPerformanceScope {
+            resolved,
+            accounts_by_id,
+            account_ids,
+        } = resolve_performance_scope_accounts(context.as_ref(), filter)?;
         if account_ids.is_empty() {
             let mut result = empty_performance_metrics(
                 &resolved.scope_id,

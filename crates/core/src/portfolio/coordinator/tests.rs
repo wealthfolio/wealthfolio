@@ -1613,15 +1613,28 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
 
     // The account's first deposit is invested from the benchmark's close
     // before it, read from before the asked window; the price return keeps
-    // the window.
+    // the window and the replay curve opens on the account's first day.
     let mut earlier = facts.clone();
     let mut quote = earlier.quotes[0].clone();
     quote.id = "msft-before-the-window".to_string();
     quote.timestamp = chrono::Utc
-        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .with_ymd_and_hms(2024, 12, 31, 0, 0, 0)
         .single()
         .expect("valid date");
     earlier.quotes.push(quote);
+    // A zero quote closer to the window must not shadow the positive close before it.
+    let mut zero_quote = earlier.quotes[0].clone();
+    zero_quote.id = "msft-zero-before-the-window".to_string();
+    zero_quote.close = rust_decimal::Decimal::ZERO;
+    zero_quote.open = rust_decimal::Decimal::ZERO;
+    zero_quote.high = rust_decimal::Decimal::ZERO;
+    zero_quote.low = rust_decimal::Decimal::ZERO;
+    zero_quote.adjclose = rust_decimal::Decimal::ZERO;
+    zero_quote.timestamp = chrono::Utc
+        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .single()
+        .expect("valid date");
+    earlier.quotes.push(zero_quote);
     let from_the_close_before = replay(earlier, account()).await;
     let opens = |result: &PerformanceResult, view: &str| {
         let series = match view {
@@ -1632,7 +1645,7 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
     };
     assert_eq!(
         opens(&from_the_close_before, "moneyWeighted").as_deref(),
-        Some("2025-01-01")
+        Some("2025-01-02")
     );
     assert_eq!(
         opens(&from_the_close_before, "twr"),

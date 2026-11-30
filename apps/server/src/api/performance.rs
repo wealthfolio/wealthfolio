@@ -138,6 +138,34 @@ fn performance_accounts_by_id(
         .collect())
 }
 
+struct ResolvedPerformanceScope {
+    resolved: wealthfolio_core::portfolios::ResolvedAccountScope,
+    accounts_by_id: HashMap<String, Account>,
+    account_ids: Vec<String>,
+}
+
+fn resolve_performance_scope_accounts(
+    state: &AppState,
+    filter: &AccountScope,
+) -> ApiResult<ResolvedPerformanceScope> {
+    let base = state
+        .base_currency
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let resolved = state
+        .portfolio_service
+        .resolve_account_scope(filter, &base)
+        .map_err(crate::error::ApiError::from)?;
+    let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
+    let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+    Ok(ResolvedPerformanceScope {
+        resolved,
+        accounts_by_id,
+        account_ids,
+    })
+}
+
 async fn calculate_performance_history(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<PerfBody>,
@@ -147,25 +175,10 @@ async fn calculate_performance_history(
     let tracking_mode = parse_tracking_mode(body.tracking_mode);
     // A benchmark with a scope replays that scope's deposits and withdrawals.
     if let (true, Some(filter)) = (body.item_type == "symbol", body.filter.as_ref()) {
-        let base = state
-            .base_currency
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
         // A scope that cannot be resolved has nothing to replay: the benchmark
         // keeps its price return and withholds its money-weighted view.
-        let account_ids = match state
-            .portfolio_service
-            .resolve_account_scope(filter, &base)
-            .map_err(crate::error::ApiError::from)
-            .and_then(|resolved| {
-                let accounts_by_id = performance_accounts_by_id(&state, &resolved.account_ids)?;
-                Ok(performance_account_ids_from_map(
-                    &accounts_by_id,
-                    &resolved.account_ids,
-                ))
-            }) {
-            Ok(account_ids) => account_ids,
+        let account_ids = match resolve_performance_scope_accounts(&state, filter) {
+            Ok(scope) => scope.account_ids,
             // The error text can carry account data: it stays out of the log.
             Err(_) => {
                 tracing::warn!("Benchmark scope not resolved; deposits not replayed");
@@ -180,17 +193,11 @@ async fn calculate_performance_history(
     }
     let metrics = if let (true, Some(filter)) = (body.item_type == "account", body.filter.as_ref())
     {
-        let base = state
-            .base_currency
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        let resolved = state
-            .portfolio_service
-            .resolve_account_scope(filter, &base)
-            .map_err(crate::error::ApiError::from)?;
-        let accounts_by_id = performance_accounts_by_id(&state, &resolved.account_ids)?;
-        let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+        let ResolvedPerformanceScope {
+            resolved,
+            accounts_by_id,
+            account_ids,
+        } = resolve_performance_scope_accounts(&state, filter)?;
         if account_ids.is_empty() {
             let mut result = empty_performance_metrics(
                 &resolved.scope_id,
