@@ -199,9 +199,11 @@ export function TransactionsFilterBar({
   const { t } = useTranslation();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
+    { value: "to_review", label: t("spending:filters.statusToReview") },
     { value: "needs_review", label: t("spending:filters.statusNeedsReview") },
     { value: "uncategorized", label: t("spending:filters.statusUncategorized") },
     { value: "categorized", label: t("spending:filters.statusCategorized") },
+    { value: "no_payee", label: t("spending:filters.statusNoPayee") },
   ];
   const controlFiltersActive =
     statusFilter !== "all" ||

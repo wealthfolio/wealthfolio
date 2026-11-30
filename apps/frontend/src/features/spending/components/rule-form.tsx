@@ -23,8 +23,14 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
-import type { PayeeValue } from "../types/payee";
-import type { CategorizationRule, RuleAmountOp, RuleMatchType } from "../types/rule";
+import { resolvePayeeId } from "../lib/payee";
+import type { PayeeSummary, PayeeValue } from "../types/payee";
+import type {
+  CategorizationRule,
+  NewCategorizationRule,
+  RuleAmountOp,
+  RuleMatchType,
+} from "../types/rule";
 import { CategoryIconTile } from "./category-chips";
 import { PayeeField } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
@@ -71,6 +77,32 @@ export function ruleAmountPayload(
     amountOp,
     amountValue: amountOp ? parseAmount(values.amountValue) : null,
     amountValue2: amountOp === "between" ? parseAmount(values.amountValue2) : null,
+  };
+}
+
+/**
+ * The rule a form describes, after creating the payee of a new name. Every
+ * field is sent: null clears the ones that no longer apply.
+ */
+export async function ruleFromForm(
+  values: RuleFormValues,
+  createPayee: (name: string) => Promise<PayeeSummary>,
+): Promise<NewCategorizationRule> {
+  const matchesPayee = values.matchType === "payee";
+  return {
+    name: values.name,
+    pattern: matchesPayee ? "" : values.pattern,
+    matchType: values.matchType,
+    payeeId: await resolvePayeeId(matchesPayee ? null : values.payee, createPayee),
+    matchPayeeId: await resolvePayeeId(matchesPayee ? values.matchPayee : null, createPayee),
+    taxonomyId: values.taxonomyId || null,
+    categoryId: values.categoryId || null,
+    activityType: values.activityType || null,
+    ...ruleAmountPayload(values),
+    priority: values.priority,
+    // The backend rejects a pair that disagrees.
+    isGlobal: values.accountId === null,
+    accountId: values.accountId,
   };
 }
 
@@ -173,6 +205,8 @@ export interface RuleFormAccountOption {
 
 interface RuleFormProps {
   rule?: CategorizationRule;
+  /** What a new rule starts with. */
+  initialValues?: Partial<RuleFormValues>;
   /** Flat list of activity-scope categories from spending, income, and savings taxonomies. */
   categoryOptions: RuleFormCategoryOption[];
   /** Tracked spending accounts the rule can be scoped to. */
@@ -185,13 +219,16 @@ interface RuleFormProps {
 const NONE = "__none__";
 const ALL_ACCOUNTS = "__all__";
 
-const composite = (rule?: CategorizationRule): string => {
+const composite = (
+  rule?: Pick<Partial<CategorizationRule>, "taxonomyId" | "categoryId">,
+): string => {
   if (rule?.taxonomyId && rule?.categoryId) return `${rule.taxonomyId}:${rule.categoryId}`;
   return "";
 };
 
 export function RuleForm({
   rule,
+  initialValues,
   categoryOptions,
   accountOptions,
   onSubmit,
@@ -256,6 +293,9 @@ export function RuleForm({
       amountValue2: rule?.amountValue2 != null ? String(rule.amountValue2) : "",
       priority: rule?.priority ?? 0,
       accountId: rule && !rule.isGlobal ? (rule.accountId ?? null) : null,
+      ...initialValues,
+      // As for an edited rule, one field holds both IDs.
+      ...(initialValues && { categoryId: composite(initialValues) }),
     },
   });
 

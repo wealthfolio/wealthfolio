@@ -586,6 +586,8 @@ pub fn retain_explicit_targets(
             CashActivityStatusFilter::NeedsReview => item.activity.needs_review,
             CashActivityStatusFilter::Uncategorized => !has_category,
             CashActivityStatusFilter::Categorized => has_category,
+            // Not offered by these tools.
+            CashActivityStatusFilter::NoPayee | CashActivityStatusFilter::ToReview => false,
         }
     });
 

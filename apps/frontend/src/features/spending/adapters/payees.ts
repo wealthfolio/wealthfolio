@@ -1,4 +1,5 @@
 import { invoke, logger } from "#platform";
+import type { CashActivity } from "../types/cash-activity";
 import type {
   NewPayee,
   Payee,
@@ -81,6 +82,32 @@ export const setActivityPayees = async (
     await invoke<void>("set_activity_payees", { activityIds, payeeId });
   } catch (e) {
     logger.error("Error setting activity payees.");
+    throw e;
+  }
+};
+
+/**
+ * Sets a payee by hand on the transactions that still have none. Returns how
+ * many it set.
+ */
+export const setUnresolvedPayees = async (
+  activityIds: string[],
+  payeeId: string,
+): Promise<number> => {
+  try {
+    return await invoke<number>("set_unresolved_payees", { activityIds, payeeId });
+  } catch (e) {
+    logger.error("Error setting unresolved payees.");
+    throw e;
+  }
+};
+
+/** The transactions similar to this one that have no payee yet, newest first. */
+export const listSimilarActivities = async (activityId: string): Promise<CashActivity[]> => {
+  try {
+    return await invoke<CashActivity[]>("list_similar_activities", { activityId });
+  } catch (e) {
+    logger.error("Error finding similar transactions.");
     throw e;
   }
 };

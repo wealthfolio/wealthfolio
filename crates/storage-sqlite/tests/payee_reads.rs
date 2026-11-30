@@ -14,13 +14,18 @@ use wealthfolio_core::events::NoOpDomainEventSink;
 use wealthfolio_core::exports::SpendingExportSource;
 use wealthfolio_core::fx::FxService;
 use wealthfolio_core::taxonomies::TaxonomyService;
-use wealthfolio_spending::activity_assignments::ActivityTaxonomyAssignmentService;
+use wealthfolio_spending::activity_assignments::{
+    ActivityTaxonomyAssignmentService, BulkCategoryAssignment,
+};
 use wealthfolio_spending::analytics::{AnalyticsService, EventSummariesRequest};
 use wealthfolio_spending::budget::BudgetService;
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivityService,
+    CashActivityStatusFilter,
 };
-use wealthfolio_spending::categorization_rules::CategorizationRulesService;
+use wealthfolio_spending::categorization_rules::{
+    CategorizationRulesService, NewCategorizationRule,
+};
 use wealthfolio_spending::events::EventsService;
 use wealthfolio_spending::exports::SpendingDataExportSource;
 use wealthfolio_spending::insight::{InsightService, SpendingInsightRequest, TopPayees};
@@ -613,4 +618,364 @@ async fn payees_are_set_and_resumed_in_the_spending_scope_only() {
     assert!(fixture.cash.set_payee(&batch, None).await.is_err());
     assert!(fixture.rules.resume_payees(&batch).await.is_err());
     assert_eq!(link("named").await, linked("cafe", "import"));
+}
+
+const SPENDING: &str = "spending_categories";
+const FOOD: &str = "cat_groceries";
+const FUN: &str = "cat_entertainment";
+
+fn by_hand(activity_id: &str, taxonomy_id: &str, category_id: &str) -> BulkCategoryAssignment {
+    BulkCategoryAssignment {
+        activity_id: activity_id.into(),
+        taxonomy_id: taxonomy_id.into(),
+        category_id: category_id.into(),
+        expected_splits: None,
+    }
+}
+
+impl Fixture {
+    async fn categorize(&self, rows: &[(&str, &str)]) {
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(id, category)| by_hand(id, SPENDING, category))
+            .collect();
+        self.cash.bulk_assign_categories(&items).await.unwrap();
+    }
+
+    fn split(&self, id: &str) {
+        self.execute(&format!(
+            "INSERT INTO spending_activity_splits (id, activity_id, taxonomy_id, category_id, \
+             amount, sort_order, created_at, updated_at) VALUES ('split-{id}', '{id}', \
+             '{SPENDING}', '{FOOD}', '1', 0, '2026', '2026')"
+        ));
+    }
+
+    async fn rule(&self, id: &str, change: impl FnOnce(&mut NewCategorizationRule)) {
+        let mut rule: NewCategorizationRule = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "pattern": id, "matchType": "contains",
+            "priority": 1, "isGlobal": true,
+        }))
+        .unwrap();
+        change(&mut rule);
+        self.rules.create(rule).await.unwrap();
+    }
+
+    /// The category and source of each row that has one in its own taxonomy.
+    async fn categories(&self) -> Vec<(String, String, String)> {
+        let rows = self.cash.list(CashActivityFilter::default()).await.unwrap();
+        let mut categories: Vec<_> = rows
+            .into_iter()
+            .flat_map(|row| row.assignments)
+            .map(|a| (a.activity_id, a.category_id, a.source))
+            .collect();
+        categories.sort();
+        categories
+    }
+}
+
+/// A row no rule matched gets the category its payee's rows were given by
+/// hand, in both modes, and only while it has none. A rule of its own
+/// taxonomy decides, also one that sets nothing; one for another taxonomy
+/// does not. The preview counts the same.
+#[tokio::test]
+async fn uncategorized_rows_take_the_category_chosen_for_their_payee() {
+    for only_uncategorized in [true, false] {
+        let spent = |id, payee| (id, "WITHDRAWAL", "10", payee, None, "manual");
+        let cafe = Some("cafe");
+        let fixture = Fixture::new(
+            &["cafe", "old-cafe"],
+            &[
+                spent("chosen-1", cafe),
+                spent("chosen-2", Some("old-cafe")),
+                spent("open", cafe),
+                spent("other-taxonomy", cafe),
+                spent("ruled", cafe),
+                spent("blocked", cafe),
+                spent("by-rule-before", cafe),
+                spent("split", cafe),
+                spent("no-payee", None),
+                spent("missing", Some("gone")),
+                ("income", "DEPOSIT", "10", cafe, None, "manual"),
+            ],
+        )
+        .await;
+        fixture.execute(
+            "INSERT INTO spending_payee_merges VALUES ('old-cafe', 'cafe', '2026', '2026');
+             UPDATE activities SET notes = id;",
+        );
+        fixture
+            .categorize(&[("chosen-1", FOOD), ("chosen-2", FOOD)])
+            .await;
+        fixture.execute(&format!(
+            "INSERT INTO activity_taxonomy_assignments (id, activity_id, taxonomy_id, \
+             category_id, weight, source, created_at, updated_at) VALUES ('before', \
+             'by-rule-before', '{SPENDING}', '{FUN}', 10000, 'rule', '2026', '2026')"
+        ));
+        fixture.split("split");
+        fixture
+            .rule("other-taxonomy", |rule| {
+                rule.taxonomy_id = Some("income_sources".into());
+                rule.category_id = Some("cat_income_salary".into());
+            })
+            .await;
+        fixture
+            .rule("ruled", |rule| {
+                rule.taxonomy_id = Some(SPENDING.into());
+                rule.category_id = Some(FUN.into());
+            })
+            .await;
+        fixture.rule("blocked", |_| {}).await;
+
+        let accounts = ["checking".to_string()];
+        let preview = fixture
+            .rules
+            .preview_rerun(&accounts, only_uncategorized)
+            .await
+            .unwrap();
+        let run = fixture
+            .rules
+            .rerun_detailed(&accounts, only_uncategorized)
+            .await
+            .unwrap();
+        assert_eq!((run.matched, run.decisions.changed), (3, 3));
+        assert_eq!((preview.matched, preview.decisions.eligible), (3, 3));
+        assert_eq!(run.decisions.incompatible, 0, "it was learned instead");
+        assert_eq!(run.decisions.protected_splits, 0);
+
+        let expected: Vec<_> = [
+            ("by-rule-before", FUN, "rule"),
+            ("chosen-1", FOOD, "manual"),
+            ("chosen-2", FOOD, "manual"),
+            ("open", FOOD, "history"),
+            ("other-taxonomy", FOOD, "history"),
+            ("ruled", FUN, "rule"),
+        ]
+        .map(|(id, category, source)| (id.into(), category.into(), source.into()))
+        .into();
+        assert_eq!(fixture.categories().await, expected);
+
+        // What was learned neither changes nor votes.
+        fixture
+            .categorize(&[("chosen-1", FUN), ("chosen-2", FUN)])
+            .await;
+        fixture
+            .rules
+            .rerun_all(&accounts, only_uncategorized)
+            .await
+            .unwrap();
+        let open = fixture.categories().await;
+        assert!(open.contains(&("open".into(), FOOD.into(), "history".into())));
+    }
+}
+
+/// Both statuses read the rows as they are: nothing is stored, and an edit
+/// changes them only through what the existing pass fills. A payee the user
+/// cleared or that was deleted is settled, unlike in the payee filter.
+#[tokio::test]
+async fn the_review_list_has_what_needs_the_user() {
+    let fixture = Fixture::new(
+        &[],
+        &[
+            ("done", "WITHDRAWAL", "10", None, None, "manual"),
+            ("waiting", "WITHDRAWAL", "10", None, Some(" "), "import"),
+            ("cleared", "WITHDRAWAL", "10", None, None, "manual"),
+            ("missing", "WITHDRAWAL", "10", Some("gone"), None, "rule"),
+            (
+                "uncategorized",
+                "WITHDRAWAL",
+                "10",
+                Some("cafe"),
+                None,
+                "manual",
+            ),
+        ],
+    )
+    .await;
+    fixture.activity("no-row", "checking", "WITHDRAWAL", "10");
+    fixture.activity("flagged", "checking", "WITHDRAWAL", "10");
+    fixture.link("flagged", Some("cafe"), None, "manual");
+    fixture.execute("UPDATE activities SET needs_review = 1 WHERE id = 'flagged'");
+    fixture.activity("transfer", "checking", "TRANSFER_OUT", "10");
+    fixture.activity("back", "checking", "TRANSFER_IN", "10");
+    fixture
+        .execute("UPDATE activities SET source_group_id = 'pair' WHERE id IN ('transfer', 'back')");
+    fixture
+        .categorize(
+            &["done", "waiting", "cleared", "missing", "no-row", "flagged"].map(|id| (id, FOOD)),
+        )
+        .await;
+    let status = |status| CashActivitySearchRequest {
+        status,
+        ..Default::default()
+    };
+    use CashActivityStatusFilter::{NoPayee, ToReview};
+
+    // Without a payee, no payee can be missing from the review list.
+    let no_payee = strings(&["no-row", "waiting"]);
+    assert_eq!(fixture.search(status(NoPayee)).await, no_payee);
+    let to_review = strings(&["flagged", "uncategorized"]);
+    assert_eq!(fixture.search(status(ToReview)).await, to_review);
+
+    fixture.execute(
+        "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) \
+         VALUES ('cafe', 'Cafe', 'cafe', '2026', '2026')",
+    );
+    let to_review = strings(&["flagged", "no-row", "uncategorized", "waiting"]);
+    assert_eq!(fixture.search(status(ToReview)).await, to_review);
+    let without = CashActivitySearchRequest {
+        payee_ids: Some(strings(&["__none__"])),
+        ..Default::default()
+    };
+    assert!(fixture.search(without).await.contains(&"cleared".into()));
+
+    // An edited text changes nothing by itself; a pass that finds a payee does.
+    fixture.execute("UPDATE activities SET notes = 'CAFE' WHERE id = 'no-row'");
+    assert_eq!(fixture.search(status(ToReview)).await, to_review);
+    fixture
+        .rule("CAFE", |rule| rule.payee_id = Some("cafe".into()))
+        .await;
+    assert_eq!(fixture.search(status(ToReview)).await, to_review);
+    fixture
+        .rules
+        .rerun_all(&["checking".to_string()], true)
+        .await
+        .unwrap();
+    // The payee was also the second choice of a category for the cafe, so the
+    // same pass categorized its other row.
+    let to_review = strings(&["flagged", "waiting"]);
+    assert_eq!(fixture.search(status(ToReview)).await, to_review);
+}
+
+/// The offer lists unresolved rows of the same direction whose current text is
+/// similar. Saving it skips the rows that have since been settled, though not
+/// one whose text has changed.
+#[tokio::test]
+async fn similar_rows_without_a_payee_are_set_unless_settled_meanwhile() {
+    let text = |id: &str| match id {
+        "note-only" => "notes = 'SQ *OWL CAFE'".to_string(),
+        "other" => "description = 'BAKERY', notes = 'SQ *OWL CAFE'".to_string(),
+        "blank" => "description = ' ', notes = NULL".to_string(),
+        _ => format!(
+            "description = 'SQ *OWL  CAFE 30{}', notes = 'Lunch'",
+            id.len()
+        ),
+    };
+    let fixture = Fixture::new(&["cafe", "old-cafe", "bakery"], &[]).await;
+    for id in [
+        "set",
+        "similar",
+        "named",
+        "note-only",
+        "other",
+        "blank",
+        "settled",
+        "cleared",
+        "missing",
+    ] {
+        fixture.activity(id, "checking", "WITHDRAWAL", "10");
+    }
+    fixture.activity("income", "checking", "DEPOSIT", "10");
+    fixture.activity("elsewhere", "untracked", "WITHDRAWAL", "10");
+    for id in [
+        "set",
+        "similar",
+        "named",
+        "note-only",
+        "other",
+        "blank",
+        "settled",
+        "cleared",
+        "missing",
+        "income",
+        "elsewhere",
+    ] {
+        fixture.execute(&format!(
+            "UPDATE activities SET {} WHERE id = '{id}'",
+            text(id)
+        ));
+    }
+    fixture
+        .execute("INSERT INTO spending_payee_merges VALUES ('old-cafe', 'cafe', '2026', '2026')");
+    fixture.link("named", None, Some("Owl"), "import");
+    fixture.link("settled", Some("bakery"), None, "rule");
+    fixture.link("cleared", None, None, "manual");
+    fixture.link("missing", Some("gone"), None, "import");
+
+    let similar = fixture.cash.similar_without_payee("set").await.unwrap();
+    let listed = strings(&["named", "note-only", "similar"]);
+    assert_eq!(sorted_ids(&similar), listed);
+    for id in ["blank", "elsewhere"] {
+        let none = fixture.cash.similar_without_payee(id).await;
+        assert!(none.map_or(true, |rows| rows.is_empty()), "{id}");
+    }
+
+    // One row is settled and another's text changes before the user agrees.
+    fixture
+        .cash
+        .set_payee(&strings(&["similar"]), Some("bakery".into()))
+        .await
+        .unwrap();
+    fixture.execute("UPDATE activities SET notes = 'Other' WHERE id = 'note-only'");
+    let count = fixture
+        .cash
+        .set_unresolved_payees(&listed, "old-cafe".into())
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    let links = fixture.payees.links_for_activities(&listed).await.unwrap();
+    for (id, payee, imported) in [
+        ("similar", "bakery", None),
+        ("named", "cafe", Some("Owl")),
+        ("note-only", "cafe", None),
+    ] {
+        assert_eq!(links[id].payee_id.as_deref(), Some(payee), "{id}");
+        assert_eq!(links[id].imported_name.as_deref(), imported, "{id}");
+        assert_eq!(links[id].source, "manual", "{id}");
+    }
+
+    let gone = fixture
+        .cash
+        .set_unresolved_payees(&strings(&["set"]), "gone".into())
+        .await;
+    assert!(gone.is_err());
+    let untracked = fixture
+        .cash
+        .set_unresolved_payees(&strings(&["elsewhere"]), "cafe".into())
+        .await;
+    assert!(untracked.is_err());
+}
+
+/// A category offered for uncategorized rows is the user's choice, but never
+/// replaces a category or splits a row got while the offer was open. It is
+/// checked like any other choice by hand.
+#[tokio::test]
+async fn a_category_offered_for_uncategorized_rows_only_fills_empty_ones() {
+    let spent = |id| (id, "WITHDRAWAL", "10", Some("cafe"), None, "manual");
+    let fixture = Fixture::new(
+        &["cafe"],
+        &[
+            spent("open"),
+            spent("categorized"),
+            spent("split"),
+            ("income", "DEPOSIT", "10", Some("cafe"), None, "manual"),
+        ],
+    )
+    .await;
+    fixture.categorize(&[("categorized", FUN)]).await;
+    fixture.split("split");
+
+    let offered = ["open", "categorized", "split"].map(|id| by_hand(id, SPENDING, FOOD));
+    let count = fixture.cash.assign_uncategorized(&offered).await.unwrap();
+    assert_eq!(count, 1);
+    let expected: Vec<_> = [("categorized", FUN), ("open", FOOD)]
+        .map(|(id, category)| (id.into(), category.into(), "manual".into()))
+        .into();
+    assert_eq!(fixture.categories().await, expected);
+
+    for invalid in [
+        by_hand("income", SPENDING, FOOD),
+        by_hand("open", SPENDING, "cat_income_salary"),
+    ] {
+        assert!(fixture.cash.assign_uncategorized(&[invalid]).await.is_err());
+    }
 }

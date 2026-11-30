@@ -323,6 +323,26 @@ pub async fn bulk_assign_categories(
         .map_err(|e| format!("Failed to bulk assign categories: {}", e))
 }
 
+/// Sets a category by hand on the transactions that still have none. Returns
+/// how many it set.
+#[tauri::command]
+pub async fn assign_uncategorized(
+    items: Vec<BulkCategoryAssignment>,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    if items.len() > MAX_BULK_CATEGORY_ASSIGNMENTS {
+        return Err(format!(
+            "At most {MAX_BULK_CATEGORY_ASSIGNMENTS} category assignments can be submitted at once"
+        ));
+    }
+    context
+        .cash_activity_service()
+        .assign_uncategorized(&items)
+        .await
+        .map_err(|e| format!("Failed to assign categories: {}", e))
+}
+
 #[tauri::command]
 pub async fn list_categorization_rules(
     state: ProfileAccess,
@@ -578,6 +598,36 @@ pub async fn set_activity_payees(
         .set_payee(&activity_ids, payee_id)
         .await
         .map_err(|e| format!("Failed to set payee: {}", e))
+}
+
+/// Sets a payee by hand on the transactions that still have none. Returns how
+/// many it set.
+#[tauri::command]
+pub async fn set_unresolved_payees(
+    activity_ids: Vec<String>,
+    payee_id: String,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .set_unresolved_payees(&activity_ids, payee_id)
+        .await
+        .map_err(|e| format!("Failed to set payee: {}", e))
+}
+
+/// The transactions similar to this one that have no payee yet.
+#[tauri::command]
+pub async fn list_similar_activities(
+    activity_id: String,
+    state: ProfileAccess,
+) -> Result<Vec<CashActivity>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .similar_without_payee(&activity_id)
+        .await
+        .map_err(|e| format!("Failed to find similar transactions: {}", e))
 }
 
 /// Finds the payees of transactions again instead of the user's choice.
