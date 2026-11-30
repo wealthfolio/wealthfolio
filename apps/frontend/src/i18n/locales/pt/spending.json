@@ -136,7 +136,7 @@
     "none": "Nenhum",
     "selectCategory": "Selecione uma categoria",
     "setPayee": "Definir beneficiário",
-    "setPayeeHint": "Opcional. Uma regra pode definir um beneficiário, uma categoria ou ambos. Um beneficiário escolhido por si nunca é substituído.",
+    "setPayeeHint": "Opcional. Uma regra pode definir um beneficiário, uma categoria ou ambos. Um beneficiário escolhido por você nunca é substituído.",
     "priorityLabel": "Prioridade",
     "priorityHint": "As regras de maior prioridade são verificadas primeiro (0-100).",
     "priorityInvalid": "A prioridade deve ser um número inteiro maior ou igual a 0",
@@ -946,8 +946,6 @@
     "pickCategoryOptional": "Escolha uma categoria (opcional)",
     "tagAnEvent": "Marcar um evento",
     "tagEventOptional": "Marcar um evento (opcional)",
-    "notesPayee": "Notas / Beneficiário",
-    "notesPlaceholder": "ex., AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "Atualizar transação",
     "createTransaction": "Criar transação",
     "typeChange": {
@@ -1215,6 +1213,13 @@
     "add": "Adicionar \"{{name}}\"",
     "clear": "Sem beneficiário",
     "resume": "Definir automaticamente",
-    "missing": "Beneficiário em falta"
+    "missing": "Beneficiário ausente",
+    "set": "Definir beneficiário",
+    "change": "Alterar beneficiário: {{name}}",
+    "setFailed": "Não foi possível atualizar o beneficiário. Tente novamente.",
+    "automatic": "Definido ao salvar",
+    "setCount_one": "Beneficiário atualizado em {{count}} transação",
+    "setCount_many": "Beneficiário atualizado em {{count}} transações",
+    "setCount_other": "Beneficiário atualizado em {{count}} transações"
   }
 }

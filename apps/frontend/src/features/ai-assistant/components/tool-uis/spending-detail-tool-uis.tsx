@@ -1,5 +1,6 @@
 import { CategoryBadge, ReviewPill } from "@/features/spending/components/category-chips";
 import { getBudgetGroupLabel, getEventTypeLabel } from "@/features/spending/lib/labels";
+import { secondaryTexts } from "@/features/spending/lib/transactions-helpers";
 import { activityTexts } from "@/lib/activity-utils";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,12 @@ export function SpendingTransactionsContentImpl({ result, status }: Transactions
             <tbody>
               {items.map((item) => {
                 const texts = activityTexts(item.description, item.notes);
-                const payee = texts.description ?? texts.note ?? "";
+                const text = texts.description ?? texts.note ?? "";
+                const payee = item.payee?.name || text;
+                const secondary = secondaryTexts(
+                  { description: item.description, notes: item.notes ?? undefined },
+                  item.payee,
+                );
                 const allocations = item.effectiveAllocations ?? [];
                 const first = allocations[0];
                 const category = first
@@ -133,9 +139,9 @@ export function SpendingTransactionsContentImpl({ result, status }: Transactions
                           </span>
                         )}
                       </div>
-                      {texts.description && texts.note && (
+                      {secondary && (
                         <div dir="auto" className="text-muted-foreground truncate">
-                          {texts.note}
+                          {secondary}
                         </div>
                       )}
                       {/* Phones have no category column: show the chip under the payee. */}

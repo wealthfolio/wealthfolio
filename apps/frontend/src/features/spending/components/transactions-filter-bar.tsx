@@ -118,6 +118,8 @@ interface TransactionsFilterBarProps {
   onSubcategoriesChange: (next: Set<string>) => void;
   selectedEvents: Set<string>;
   onEventsChange: (next: Set<string>) => void;
+  selectedPayees: Set<string>;
+  onPayeesChange: (next: Set<string>) => void;
   amountRange: AmountRange;
   onAmountRangeChange: (next: AmountRange) => void;
 
@@ -128,6 +130,7 @@ interface TransactionsFilterBarProps {
   subcategoryOptions: FilterOption[];
   eventOptions: FilterOption[];
   hasEvents: boolean;
+  payeeOptions: FilterOption[];
 
   // Status
   filtersActive: boolean;
@@ -165,6 +168,8 @@ export function TransactionsFilterBar({
   onSubcategoriesChange,
   selectedEvents,
   onEventsChange,
+  selectedPayees,
+  onPayeesChange,
   amountRange,
   onAmountRangeChange,
   accountOptions,
@@ -173,6 +178,7 @@ export function TransactionsFilterBar({
   subcategoryOptions,
   eventOptions,
   hasEvents,
+  payeeOptions,
   filtersActive,
   onClearAll,
   visibleCount,
@@ -198,6 +204,7 @@ export function TransactionsFilterBar({
     selectedCategories.size > 0 ||
     selectedSubcategories.size > 0 ||
     selectedEvents.size > 0 ||
+    selectedPayees.size > 0 ||
     amountRange.min != null ||
     amountRange.max != null ||
     !!dateRange?.from ||
@@ -236,6 +243,12 @@ export function TransactionsFilterBar({
         onFilterChange={onTypesChange}
       />
       <AmountRangeFilter value={amountRange} onChange={onAmountRangeChange} />
+      <FacetedFilter
+        title={t("spending:payees.payee")}
+        options={payeeOptions}
+        selectedValues={selectedPayees}
+        onFilterChange={onPayeesChange}
+      />
       <FacetedFilter
         title={t("spending:filters.category")}
         options={categoryOptions}
