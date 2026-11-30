@@ -1,0 +1,429 @@
+//! Storage adapter for spending::payees: the catalog, its merges and the
+//! per-activity payee row.
+//!
+//! References to payees have no foreign keys, so every write that selects a
+//! payee checks, in its own transaction, that the payee exists.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use diesel::prelude::*;
+use diesel::sqlite::SqliteConnection;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
+use crate::errors::StorageError;
+use crate::schema::{spending_activity_payees, spending_payee_merges, spending_payees};
+use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
+use crate::utils::chunk_for_sqlite;
+use wealthfolio_core::errors::ValidationError;
+use wealthfolio_core::sync::SyncEntity;
+use wealthfolio_spending::payees::{
+    brands, normalize_payee_name, ActivityPayee, NewPayee, Payee, PayeeDirectory, PayeeMerge,
+    PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
+};
+
+/// Every field is in every payload, null included, so a cleared one is
+/// cleared on the other devices too.
+#[derive(Queryable, Selectable, Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
+#[diesel(table_name = crate::schema::spending_payees)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+#[diesel(treat_none_as_null = true)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeDB {
+    pub id: String,
+    pub name: String,
+    pub normalized_name: String,
+    pub brand_key: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Queryable, Selectable, Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
+#[diesel(table_name = crate::schema::spending_activity_payees)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+#[diesel(treat_none_as_null = true)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityPayeeDB {
+    pub activity_id: String,
+    pub payee_id: Option<String>,
+    pub imported_name: Option<String>,
+    pub source: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Queryable, Selectable, Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
+#[diesel(table_name = crate::schema::spending_payee_merges)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeMergeDB {
+    pub source_id: String,
+    pub target_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl crate::sync::SyncOutboxModel for PayeeDB {
+    const ENTITY: SyncEntity = SyncEntity::SpendingPayee;
+    fn sync_entity_id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl crate::sync::SyncOutboxModel for ActivityPayeeDB {
+    const ENTITY: SyncEntity = SyncEntity::SpendingActivityPayee;
+    fn sync_entity_id(&self) -> &str {
+        &self.activity_id
+    }
+}
+
+impl crate::sync::SyncOutboxModel for PayeeMergeDB {
+    const ENTITY: SyncEntity = SyncEntity::SpendingPayeeMerge;
+    fn sync_entity_id(&self) -> &str {
+        &self.source_id
+    }
+}
+
+fn parse_dt(s: &str) -> chrono::NaiveDateTime {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .map(|dt| dt.naive_utc())
+        .unwrap_or_default()
+}
+
+impl From<PayeeDB> for Payee {
+    fn from(db: PayeeDB) -> Self {
+        Self {
+            id: db.id,
+            name: db.name,
+            normalized_name: db.normalized_name,
+            brand_key: db.brand_key,
+            icon: db.icon,
+            color: db.color,
+            created_at: parse_dt(&db.created_at),
+            updated_at: parse_dt(&db.updated_at),
+        }
+    }
+}
+
+impl From<ActivityPayeeDB> for ActivityPayee {
+    fn from(db: ActivityPayeeDB) -> Self {
+        Self {
+            activity_id: db.activity_id,
+            payee_id: db.payee_id,
+            imported_name: db.imported_name,
+            source: db.source,
+        }
+    }
+}
+
+fn invalid(message: &str) -> wealthfolio_core::Error {
+    ValidationError::InvalidInput(message.to_string()).into()
+}
+
+/// The directory as it is on this connection: inside a transaction, what the
+/// transaction sees.
+pub(crate) fn load_directory(
+    conn: &mut SqliteConnection,
+) -> wealthfolio_core::Result<PayeeDirectory> {
+    let payees = spending_payees::table
+        .select(PayeeDB::as_select())
+        .load::<PayeeDB>(conn)
+        .map_err(StorageError::from)?
+        .into_iter()
+        .map(Payee::from)
+        .collect();
+    let merges: Vec<PayeeMerge> = spending_payee_merges::table
+        .select((
+            spending_payee_merges::source_id,
+            spending_payee_merges::target_id,
+        ))
+        .load::<(String, String)>(conn)
+        .map_err(StorageError::from)?
+        .into_iter()
+        .map(|(source_id, target_id)| PayeeMerge {
+            source_id,
+            target_id,
+        })
+        .collect();
+    Ok(PayeeDirectory::new(payees, &merges))
+}
+
+/// The ID to store for a payee a write selects: the payee it is shown as.
+/// Rejects one this device does not have.
+pub(crate) fn require_payee(
+    directory: &PayeeDirectory,
+    id: &str,
+) -> wealthfolio_core::Result<String> {
+    directory
+        .canonical_id(id)
+        .map(str::to_string)
+        .ok_or_else(|| invalid("Payee no longer exists"))
+}
+
+fn find_link(
+    conn: &mut SqliteConnection,
+    activity_id: &str,
+) -> wealthfolio_core::Result<Option<ActivityPayeeDB>> {
+    Ok(spending_activity_payees::table
+        .find(activity_id)
+        .select(ActivityPayeeDB::as_select())
+        .first(conn)
+        .optional()
+        .map_err(StorageError::from)?)
+}
+
+/// Writes an activity's payee row and sends it when the activity's rows sync.
+fn save_link(tx: &mut DbWriteTx<'_>, row: &ActivityPayeeDB) -> wealthfolio_core::Result<()> {
+    diesel::insert_into(spending_activity_payees::table)
+        .values(row)
+        .on_conflict(spending_activity_payees::activity_id)
+        .do_update()
+        .set(row)
+        .execute(tx.conn())
+        .map_err(StorageError::from)?;
+    if should_sync_activity_local_id_outbox(tx.conn(), &row.activity_id)? {
+        tx.update(row)?;
+    }
+    Ok(())
+}
+
+pub struct PayeeRepository {
+    pool: Arc<DbPool>,
+    writer: WriteHandle,
+}
+
+impl PayeeRepository {
+    pub fn new(pool: Arc<DbPool>, writer: WriteHandle) -> Self {
+        Self { pool, writer }
+    }
+}
+
+#[async_trait]
+impl PayeeRepositoryTrait for PayeeRepository {
+    async fn directory(&self) -> Result<PayeeDirectory> {
+        let mut conn = get_connection(&self.pool)?;
+        Ok(load_directory(&mut conn)?)
+    }
+
+    async fn find_or_create(&self, new_payee: NewPayee) -> Result<Payee> {
+        let payee = self
+            .writer
+            .exec_tx(move |tx| {
+                let directory = load_directory(tx.conn())?;
+                if let Some(existing) = directory.find_by_name(&new_payee.name) {
+                    return Ok(existing.clone());
+                }
+                let now = chrono::Utc::now().to_rfc3339();
+                let row = PayeeDB {
+                    id: Uuid::now_v7().to_string(),
+                    normalized_name: normalize_payee_name(&new_payee.name),
+                    brand_key: brands::match_name(&new_payee.name).map(|brand| brand.key.clone()),
+                    name: new_payee.name,
+                    icon: new_payee.icon,
+                    color: new_payee.color,
+                    created_at: now.clone(),
+                    updated_at: now,
+                };
+                diesel::insert_into(spending_payees::table)
+                    .values(&row)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.insert(&row)?;
+                Ok(Payee::from(row))
+            })
+            .await?;
+        Ok(payee)
+    }
+
+    async fn update(&self, id: &str, patch: UpdatePayee) -> Result<Payee> {
+        let id = id.to_string();
+        let payee = self
+            .writer
+            .exec_tx(move |tx| {
+                let mut row: PayeeDB = spending_payees::table
+                    .find(&id)
+                    .select(PayeeDB::as_select())
+                    .first(tx.conn())
+                    .optional()
+                    .map_err(StorageError::from)?
+                    .ok_or_else(|| invalid("Payee no longer exists"))?;
+                if let Some(name) = patch.name {
+                    let normalized = normalize_payee_name(&name);
+                    // A synced duplicate keeps its name; only taking another
+                    // payee's name is rejected.
+                    if normalized != row.normalized_name
+                        && load_directory(tx.conn())?
+                            .shown()
+                            .any(|other| other.id != id && other.normalized_name == normalized)
+                    {
+                        return Err(invalid("Another payee already has this name"));
+                    }
+                    row.name = name;
+                    row.normalized_name = normalized;
+                }
+                if let Some(brand_key) = patch.brand_key {
+                    row.brand_key = brand_key;
+                }
+                if let Some(icon) = patch.icon {
+                    row.icon = icon;
+                }
+                if let Some(color) = patch.color {
+                    row.color = color;
+                }
+                row.updated_at = chrono::Utc::now().to_rfc3339();
+                diesel::update(spending_payees::table.find(&id))
+                    .set(&row)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.update(&row)?;
+                Ok(Payee::from(row))
+            })
+            .await?;
+        Ok(payee)
+    }
+
+    async fn merge(&self, source_id: &str, target_id: &str) -> Result<()> {
+        let (source_id, target_id) = (source_id.to_string(), target_id.to_string());
+        self.writer
+            .exec_tx(move |tx| {
+                let directory = load_directory(tx.conn())?;
+                let source = require_payee(&directory, &source_id)?;
+                let target = require_payee(&directory, &target_id)?;
+                if source != source_id {
+                    return Err(invalid("This payee is already merged into another"));
+                }
+                // Covers a merge into itself and one that would close a cycle.
+                if source == target {
+                    return Err(invalid("These payees are already merged"));
+                }
+                let now = chrono::Utc::now().to_rfc3339();
+                let row = PayeeMergeDB {
+                    source_id: source,
+                    target_id: target,
+                    created_at: now.clone(),
+                    updated_at: now,
+                };
+                // The source may have an old row whose target is gone.
+                diesel::insert_into(spending_payee_merges::table)
+                    .values(&row)
+                    .on_conflict(spending_payee_merges::source_id)
+                    .do_update()
+                    .set(&row)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.update(&row)?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn delete(&self, id: &str) -> Result<()> {
+        let id = id.to_string();
+        self.writer
+            .exec_tx(move |tx| {
+                let directory = load_directory(tx.conn())?;
+                if require_payee(&directory, &id)? != id {
+                    return Err(invalid("This payee is already merged into another"));
+                }
+                for member in directory.group(&id) {
+                    diesel::delete(spending_payees::table.find(member))
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                    tx.delete::<PayeeDB>(member.to_string());
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>> {
+        let mut conn = get_connection(&self.pool)?;
+        let mut links = HashMap::new();
+        for chunk in chunk_for_sqlite(ids) {
+            let rows: Vec<ActivityPayeeDB> = spending_activity_payees::table
+                .filter(spending_activity_payees::activity_id.eq_any(chunk))
+                .select(ActivityPayeeDB::as_select())
+                .load(&mut conn)
+                .map_err(StorageError::from)?;
+            links.extend(
+                rows.into_iter()
+                    .map(|row| (row.activity_id.clone(), row.into())),
+            );
+        }
+        Ok(links)
+    }
+
+    async fn set_manual(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()> {
+        let activity_ids = activity_ids.to_vec();
+        self.writer
+            .exec_tx(move |tx| {
+                let payee_id = match payee_id {
+                    Some(id) => Some(require_payee(&load_directory(tx.conn())?, &id)?),
+                    None => None,
+                };
+                let now = chrono::Utc::now().to_rfc3339();
+                for activity_id in activity_ids {
+                    let existing = find_link(tx.conn(), &activity_id)?;
+                    let row = ActivityPayeeDB {
+                        payee_id: payee_id.clone(),
+                        source: PAYEE_SOURCE_MANUAL.to_string(),
+                        updated_at: now.clone(),
+                        ..existing.unwrap_or_else(|| ActivityPayeeDB {
+                            activity_id,
+                            payee_id: None,
+                            imported_name: None,
+                            source: String::new(),
+                            created_at: now.clone(),
+                            updated_at: String::new(),
+                        })
+                    };
+                    save_link(tx, &row)?;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()> {
+        let activity_ids = activity_ids.to_vec();
+        self.writer
+            .exec_tx(move |tx| {
+                let now = chrono::Utc::now().to_rfc3339();
+                for activity_id in activity_ids {
+                    let Some(existing) = find_link(tx.conn(), &activity_id)? else {
+                        continue;
+                    };
+                    if existing.imported_name.is_some() {
+                        let row = ActivityPayeeDB {
+                            payee_id: None,
+                            source: PAYEE_SOURCE_IMPORT.to_string(),
+                            updated_at: now.clone(),
+                            ..existing
+                        };
+                        save_link(tx, &row)?;
+                        continue;
+                    }
+                    let should_sync =
+                        should_sync_activity_local_id_outbox(tx.conn(), &activity_id)?;
+                    diesel::delete(spending_activity_payees::table.find(&activity_id))
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                    if should_sync {
+                        tx.delete::<ActivityPayeeDB>(activity_id);
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+}

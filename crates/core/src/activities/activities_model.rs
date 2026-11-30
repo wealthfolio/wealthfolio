@@ -218,6 +218,9 @@ pub struct Activity {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Longest name of a payee, as typed or as a source gives it, in characters.
+pub const MAX_PAYEE_NAME_CHARS: usize = 200;
+
 /// A description as stored: as given, and none when blank.
 pub fn stored_description(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.trim().is_empty())

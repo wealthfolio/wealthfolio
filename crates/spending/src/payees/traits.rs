@@ -1,0 +1,31 @@
+use std::collections::HashMap;
+
+use anyhow::Result;
+use async_trait::async_trait;
+
+use super::{ActivityPayee, NewPayee, Payee, PayeeDirectory, UpdatePayee};
+
+/// Writes check the payees they select inside their own transaction, in place
+/// of the foreign keys that references to payees do not have.
+#[async_trait]
+pub trait PayeeRepositoryTrait: Send + Sync {
+    async fn directory(&self) -> Result<PayeeDirectory>;
+    /// Returns the shown payee that already has this name, else creates one
+    /// and matches its brand.
+    async fn find_or_create(&self, new_payee: NewPayee) -> Result<Payee>;
+    /// Rejects a name another shown payee has.
+    async fn update(&self, id: &str, patch: UpdatePayee) -> Result<Payee>;
+    /// Redirects `source_id` to the payee `target_id` is shown as. Both must
+    /// exist, `source_id` must not be merged already, and the two must differ.
+    async fn merge(&self, source_id: &str, target_id: &str) -> Result<()>;
+    /// Deletes a shown payee and every payee merged into it. What names them
+    /// is left as it is.
+    async fn delete(&self, id: &str) -> Result<()>;
+
+    async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>>;
+    /// Sets the payee by hand, or clears it by hand when none is given. The
+    /// imported name is kept.
+    async fn set_manual(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()>;
+    /// Makes the rows unresolved again, so the next pass can assign a payee.
+    async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
+}
