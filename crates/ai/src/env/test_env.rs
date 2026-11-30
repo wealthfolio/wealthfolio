@@ -465,6 +465,8 @@ impl TaxonomyServiceTrait for MockTaxonomyService {
 #[derive(Default)]
 pub struct MockActivityService {
     pub activities: Vec<ActivityDetails>,
+    /// The saved import mapping; none is an error, as when nothing is saved.
+    pub import_mapping: Option<ImportMappingData>,
     /// Balance, currency and scope `attach_cash_balances` fills in, by
     /// activity id.
     pub cash_balances: std::collections::HashMap<
@@ -577,11 +579,10 @@ impl ActivityServiceTrait for MockActivityService {
         _account_id: String,
         _import_type: String,
     ) -> CoreResult<ImportMappingData> {
-        // Return error to simulate no saved mapping (tests will use auto-detection)
-        Err(wealthfolio_core::errors::DatabaseError::NotFound(
-            "No saved import mapping".to_string(),
-        )
-        .into())
+        self.import_mapping.clone().ok_or_else(|| {
+            wealthfolio_core::errors::DatabaseError::NotFound("No saved import mapping".to_string())
+                .into()
+        })
     }
 
     async fn create_activity(&self, _activity: NewActivity) -> CoreResult<Activity> {

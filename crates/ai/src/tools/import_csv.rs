@@ -65,6 +65,40 @@ fn with_legacy_comment_as_description(
     map
 }
 
+/// Columns that together only Wealthfolio's own activity export has.
+const OWN_EXPORT_HEADERS: [&str; 4] = ["accountId", "activityType", "comment", "description"];
+
+/// A saved `comment` mapping fills the description, but Wealthfolio's own
+/// export now has both texts: its "comment" column is the note. Read as the
+/// description, it would lose the real one and import every row again, as the
+/// keys would hash the note. The app's importer has the same rule
+/// (`withOwnExportTexts`).
+fn with_own_export_texts(
+    mut map: HashMap<String, FieldMappingValue>,
+    headers: &[String],
+) -> HashMap<String, FieldMappingValue> {
+    let names_comment = match map.get(LEGACY_FIELD_COMMENT) {
+        Some(FieldMappingValue::Single(column)) => column == "comment",
+        Some(FieldMappingValue::Fallback(columns)) => {
+            columns.iter().any(|column| column == "comment")
+        }
+        None => false,
+    };
+    let is_own_export = OWN_EXPORT_HEADERS
+        .iter()
+        .all(|name| headers.iter().any(|header| header == name));
+    if names_comment && is_own_export && !map.contains_key(FIELD_DESCRIPTION) {
+        map.remove(LEGACY_FIELD_COMMENT);
+        map.insert(
+            FIELD_DESCRIPTION.to_string(),
+            FieldMappingValue::Single("description".to_string()),
+        );
+        map.entry(FIELD_NOTES.to_string())
+            .or_insert_with(|| FieldMappingValue::Single("comment".to_string()));
+    }
+    map
+}
+
 /// Drops blank columns, and mappings left with none.
 fn clean_field_mappings(
     map: Option<HashMap<String, FieldMappingValue>>,
@@ -1291,8 +1325,9 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         let sample_rows = Vec::new();
 
         // If we have no saved template, build the mapping from LLM + auto-detect.
-        let applied_mapping = if let Some(m) = mapping {
-            m
+        let applied_mapping = if let Some(mut saved) = mapping {
+            saved.field_mappings = with_own_export_texts(saved.field_mappings, &headers);
+            saved
         } else {
             let llm_field_mappings = clean_field_mappings(args.field_mappings.clone());
             let field_mappings = if llm_field_mappings.is_empty() {
@@ -1582,6 +1617,65 @@ mod tests {
             .iter()
             .any(|v| v.to_uppercase() == "PURCHASE"));
         assert!(am.contains_key("DIVIDEND"));
+    }
+
+    /// A template saved before notes had a field of their own, used on the
+    /// app's own export, which now has both texts, and on an older one.
+    #[tokio::test]
+    async fn test_a_saved_comment_mapping_keeps_both_texts_of_an_export() {
+        for (csv, description, notes) in [
+            (
+                "accountId,activityType,date,amount,comment,description\n\
+                 card-1,WITHDRAWAL,2026-01-15,12.40,Weekly shop,CARD TESCO 3021",
+                "description",
+                Some("comment"),
+            ),
+            (
+                "accountId,activityType,date,amount,comment\n\
+                 card-1,WITHDRAWAL,2026-01-15,12.40,CARD TESCO 3021",
+                "comment",
+                None,
+            ),
+        ] {
+            let column = |name: &str| FieldMappingValue::Single(name.to_string());
+            let mut env = MockEnvironment::new();
+            env.account_service = Arc::new(MockAccountService {
+                accounts: vec![account_with_type(
+                    "card-1",
+                    "Visa",
+                    "USD",
+                    account_types::CREDIT_CARD,
+                )],
+            });
+            env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+                import_mapping: Some(ImportMappingData {
+                    account_id: "card-1".to_string(),
+                    field_mappings: [
+                        (FIELD_DATE.to_string(), column("date")),
+                        (FIELD_AMOUNT.to_string(), column("amount")),
+                        (LEGACY_FIELD_COMMENT.to_string(), column("comment")),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            let tool =
+                ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+            let args = serde_json::from_value(serde_json::json!({
+                "attachmentName": ATTACHMENT_NAME,
+                "accountId": "card-1",
+            }))
+            .unwrap();
+
+            let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+            assert!(result.used_saved_profile);
+            let fields = &result.applied_mapping.field_mappings;
+            assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column(description)));
+            assert_eq!(fields.get(FIELD_NOTES), notes.map(column).as_ref());
+            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+        }
     }
 
     #[tokio::test]
