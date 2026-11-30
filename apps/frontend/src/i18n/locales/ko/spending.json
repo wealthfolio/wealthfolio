@@ -234,16 +234,18 @@
     "yesterday": "어제",
     "recentActivity": "최근 활동",
     "viewAll": "전체 보기 →",
-    "viewAllToTag": "전체 보기 · 태그할 항목 {{count}}건 →",
     "noRecentActivity": "최근 활동이 없습니다.",
     "noPayee": "수취인 없음",
     "uncategorized": "미분류",
-    "viewAllToTag_other": "전체 보기 · 태그할 항목 {{count}}건 →"
+    "reviewCount_one": "검토할 항목 {{count}}건 →",
+    "reviewCount_other": "검토할 항목 {{count}}건 →"
   },
   "filters": {
     "statusNeedsReview": "검토 필요",
+    "statusToReview": "검토할 항목 전체",
     "statusUncategorized": "미분류",
     "statusCategorized": "분류됨",
+    "statusNoPayee": "수취인 미확인",
     "countLabel": "거래 {{visible}}/{{total}}건",
     "countLabel_one": "거래 {{visible}}/{{total}}건",
     "countLabel_other": "거래 {{visible}}/{{total}}건",
@@ -1194,5 +1196,22 @@
     "suggestionsTitle": "같은 수취인일 수 있습니다",
     "suggestion": "{{name}}, {{target}}",
     "showMore": "더 보기"
+  },
+  "followUp": {
+    "category": "{{name}}에 더 적용할까요?",
+    "createRule": "규칙 만들기",
+    "applyToOthers_one": "다른 {{count}}건에 적용",
+    "applyToOthers_other": "다른 {{count}}건에 적용",
+    "payee_one": "수취인이 없는 비슷한 거래가 {{count}}건 있습니다.",
+    "payee_other": "수취인이 없는 비슷한 거래가 {{count}}건 있습니다.",
+    "review": "검토",
+    "categoryTitle": "이 거래에 {{name}}을(를) 지정할까요?",
+    "categoryDescription": "{{name}}의 미분류 거래입니다.",
+    "payeeTitle": "{{name}}을(를) 이 거래의 수취인으로 지정할까요?",
+    "payeeDescription": "수취인이 없는 비슷한 거래입니다.",
+    "apply_one": "{{count}}건에 적용",
+    "apply_other": "{{count}}건에 적용",
+    "skipped_one": "그사이 변경된 {{count}}건을 건너뛰었습니다.",
+    "skipped_other": "그사이 변경된 {{count}}건을 건너뛰었습니다."
   }
 }

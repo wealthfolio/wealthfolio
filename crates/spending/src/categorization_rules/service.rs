@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 
 use rust_decimal::Decimal;
 
+use super::learning::CategoryVotes;
 use super::matcher::{
     compile_regex_pattern, compile_rules, match_compiled, match_compiled_for_taxonomy, match_payee,
     CompiledRule, RuleSubject, MAX_REGEX_PATTERN_LEN,
@@ -41,6 +42,9 @@ pub struct CategorizationRulesService {
 /// payees when they cannot be read; the rows are then categorized without.
 struct RuleRun {
     activities: Vec<CashActivity>,
+    /// The rows of the other opted-in accounts. They only vote for a payee's
+    /// usual category; a run writes to its own accounts.
+    history: Vec<CashActivity>,
     rules: Vec<CategorizationRule>,
     payees: Option<ActivityPayees>,
 }
@@ -284,6 +288,10 @@ impl CategorizationRulesService {
     /// Payees are set first, in the same mode: only on rows without one, or
     /// also over those a rule or an import set. A failure there is logged and
     /// does not keep the rows from being categorized.
+    ///
+    /// In both modes, an uncategorized row no rule matched then gets the
+    /// category the user keeps choosing for its payee in any opted-in account
+    /// ([`super::learning::CategoryVotes`]), unless the payees failed.
     pub async fn rerun_all(
         &self,
         account_ids: &[String],
@@ -303,25 +311,34 @@ impl CategorizationRulesService {
             return Ok(Default::default());
         }
         let _guard = self.rerun_lock.lock().await;
-        let mut run = self.load_run(account_ids).await?;
+        let mut run = self.load_run(account_ids, true).await?;
+        let mut learn = true;
         let mut payees_changed = 0;
         match self.assign_payees(&run, !only_uncategorized).await {
             Ok(Some(changed)) => {
                 payees_changed = changed;
-                run.payees = self.load_payees(&run.activities).await;
+                run.payees = self.load_payees(&run).await;
             }
             Ok(None) => {}
-            Err(err) => log::error!("Could not set payees, categorizing by the stored ones: {err}"),
+            Err(err) => {
+                log::error!("Could not set payees, categorizing by the stored ones: {err}");
+                learn = false;
+            }
         }
-        let (matched, items, incompatible, without_target) = plan_rerun(&run);
+        let plan = plan_rerun(&run, learn);
         let mut decisions = self
             .assignment_service
-            .apply_rules_detailed(items, only_uncategorized)
+            .apply_rules_detailed(plan.by_rule, only_uncategorized)
             .await?;
-        decisions.incompatible = incompatible;
-        decisions.without_target = without_target;
+        decisions.add(
+            self.assignment_service
+                .apply_rules_detailed(plan.learned, true)
+                .await?,
+        );
+        decisions.incompatible = plan.incompatible;
+        decisions.without_target = plan.without_target;
         Ok(super::model::CategorizationRunSummary {
-            matched,
+            matched: plan.matched,
             payees_changed,
             decisions,
         })
@@ -334,39 +351,84 @@ impl CategorizationRulesService {
         if account_ids.is_empty() {
             return Ok(Default::default());
         }
-        let mut run = self.load_run(account_ids).await?;
+        let mut run = self.load_run(account_ids, true).await?;
+        let mut learn = true;
         let mut payees_changed = 0;
         match self.plan_payees(&run, !only_uncategorized).await {
             Ok(assignments) => payees_changed = run.project_payees(assignments),
-            Err(err) => log::error!("Could not find payees, previewing the stored ones: {err}"),
+            Err(err) => {
+                log::error!("Could not find payees, previewing the stored ones: {err}");
+                learn = false;
+            }
         }
-        let (matched, items, incompatible, without_target) = plan_rerun(&run);
+        let plan = plan_rerun(&run, learn);
         let mut decisions = self
             .assignment_service
-            .preview_rules(items, only_uncategorized)
+            .preview_rules(plan.by_rule, only_uncategorized)
             .await?;
-        decisions.incompatible = incompatible;
-        decisions.without_target = without_target;
+        decisions.add(
+            self.assignment_service
+                .preview_rules(plan.learned, true)
+                .await?,
+        );
+        decisions.incompatible = plan.incompatible;
+        decisions.without_target = plan.without_target;
         Ok(super::model::CategorizationRunSummary {
-            matched,
+            matched: plan.matched,
             payees_changed,
             decisions,
         })
     }
 
-    async fn load_run(&self, account_ids: &[String]) -> Result<RuleRun> {
+    /// With `history`, also the rows of the other opted-in accounts.
+    async fn load_run(&self, account_ids: &[String], history: bool) -> Result<RuleRun> {
         let activities = self.cash_service.list_for_rules(account_ids).await?;
+        let history = if history {
+            self.load_history(account_ids).await
+        } else {
+            Vec::new()
+        };
         let rules = self.repo.list().await?;
-        let payees = self.load_payees(&activities).await;
-        Ok(RuleRun {
+        let mut run = RuleRun {
             activities,
+            history,
             rules,
-            payees,
-        })
+            payees: None,
+        };
+        run.payees = self.load_payees(&run).await;
+        Ok(run)
     }
 
-    async fn load_payees(&self, activities: &[CashActivity]) -> Option<ActivityPayees> {
-        let ids: Vec<String> = activities.iter().map(|a| a.activity.id.clone()).collect();
+    /// The rows of the opted-in accounts outside the run. When they cannot be
+    /// read, the run learns from its own rows.
+    async fn load_history(&self, account_ids: &[String]) -> Vec<CashActivity> {
+        let others = match self.cash_service.spending_account_ids().await {
+            Ok(ids) => ids
+                .into_iter()
+                .filter(|id| !account_ids.contains(id))
+                .collect::<Vec<_>>(),
+            Err(err) => {
+                log::error!("Could not read the Spending accounts to learn from: {err}");
+                return Vec::new();
+            }
+        };
+        if others.is_empty() {
+            return Vec::new();
+        }
+        self.cash_service
+            .list_for_rules(&others)
+            .await
+            .map_err(|err| log::error!("Could not read the other accounts to learn from: {err}"))
+            .unwrap_or_default()
+    }
+
+    async fn load_payees(&self, run: &RuleRun) -> Option<ActivityPayees> {
+        let ids: Vec<String> = run
+            .activities
+            .iter()
+            .chain(&run.history)
+            .map(|a| a.activity.id.clone())
+            .collect();
         ActivityPayees::load(self.payees.as_ref(), &ids)
             .await
             .map_err(|err| log::error!("Could not read payees, running rules without them: {err}"))
@@ -422,7 +484,7 @@ impl CategorizationRulesService {
     pub async fn resume_payees(&self, activity_ids: &[String]) -> Result<()> {
         let _guard = self.rerun_lock.lock().await;
         let account_ids = self.cash_service.resume_payees(activity_ids).await?;
-        let mut run = self.load_run(&account_ids).await?;
+        let mut run = self.load_run(&account_ids, false).await?;
         run.activities
             .retain(|row| activity_ids.contains(&row.activity.id));
         if let Err(err) = self.assign_payees(&run, false).await {
@@ -560,57 +622,87 @@ impl CategorizationRulesService {
     }
 }
 
-/// The categories the rules set, with what the run reports: the rows a rule
-/// matched, those only a rule of another taxonomy matched, and those whose
-/// rule has no category.
-fn plan_rerun(run: &RuleRun) -> (usize, Vec<NewActivityTaxonomyAssignment>, usize, usize) {
-    let activities = &run.activities;
-    let compiled = run.compiled_rules();
+/// What a run writes and reports.
+#[derive(Default)]
+struct RerunPlan {
+    /// The rows a rule matched.
+    matched: usize,
+    by_rule: Vec<NewActivityTaxonomyAssignment>,
+    /// For uncategorized rows, whatever the run's mode.
+    learned: Vec<NewActivityTaxonomyAssignment>,
+    /// The rows left uncategorized that only a rule of another taxonomy matched.
+    incompatible: usize,
+    /// The rows whose rule has no category.
+    without_target: usize,
+}
 
-    let mut matched_count = 0usize;
-    let mut incompatible = 0;
-    let mut without_target = 0;
-    let mut writes: Vec<NewActivityTaxonomyAssignment> = Vec::with_capacity(activities.len());
-    for row in activities {
-        let a = &row.activity;
+fn plan_rerun(run: &RuleRun, learn: bool) -> RerunPlan {
+    let compiled = run.compiled_rules();
+    let votes = match &run.payees {
+        Some(payees) if learn => {
+            CategoryVotes::new(run.activities.iter().chain(&run.history), payees)
+        }
+        _ => CategoryVotes::default(),
+    };
+
+    let mut plan = RerunPlan::default();
+    for row in &run.activities {
+        let id = &row.activity.id;
         let subject = run.subject(row);
         let taxonomy_id = row.cash_flow_bucket.taxonomy_id();
         let Some(m) = match_compiled_for_taxonomy(&compiled, taxonomy_id, &subject) else {
+            // Once the row has a category in its own taxonomy, it is settled.
+            let categorized = row
+                .assignments
+                .iter()
+                .map(|assignment| assignment.taxonomy_id.as_str())
+                .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
+                .any(|id| Some(id) == taxonomy_id);
+            let learned = match subject.payee_id.zip(taxonomy_id) {
+                Some((payee_id, taxonomy_id)) if !categorized && row.splits.is_empty() => votes
+                    .category_for(payee_id, taxonomy_id)
+                    .map(|category_id| (taxonomy_id, category_id)),
+                _ => None,
+            };
             if match_compiled(&compiled, &subject).is_some() {
-                matched_count += 1;
-                // A mismatch only explains rows it leaves uncategorized; once
-                // the row has a category in its own taxonomy, it is settled.
-                let own_taxonomy = row.cash_flow_bucket.taxonomy_id();
-                let categorized = row
-                    .assignments
-                    .iter()
-                    .map(|assignment| assignment.taxonomy_id.as_str())
-                    .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
-                    .any(|taxonomy_id| Some(taxonomy_id) == own_taxonomy);
-                if !categorized {
-                    incompatible += 1;
+                plan.matched += 1;
+                // A mismatch only explains the rows it leaves uncategorized.
+                if !categorized && learned.is_none() {
+                    plan.incompatible += 1;
                 }
+            }
+            if let Some((taxonomy_id, category_id)) = learned {
+                plan.learned
+                    .push(assignment(id, taxonomy_id, category_id, "history"));
             }
             continue;
         };
-        matched_count += 1;
-        if let (Some(tax_id), Some(cat_id)) =
-            (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
-        {
-            writes.push(NewActivityTaxonomyAssignment {
-                id: None,
-                activity_id: a.id.clone(),
-                taxonomy_id: tax_id,
-                category_id: cat_id,
-                weight: 10_000,
-                source: "rule".to_string(),
-            });
-        } else {
-            without_target += 1;
+        plan.matched += 1;
+        match (&m.rule.taxonomy_id, &m.rule.category_id) {
+            (Some(taxonomy_id), Some(category_id)) => {
+                plan.by_rule
+                    .push(assignment(id, taxonomy_id, category_id, "rule"));
+            }
+            _ => plan.without_target += 1,
         }
     }
+    plan
+}
 
-    (matched_count, writes, incompatible, without_target)
+fn assignment(
+    activity_id: &str,
+    taxonomy_id: &str,
+    category_id: &str,
+    source: &str,
+) -> NewActivityTaxonomyAssignment {
+    NewActivityTaxonomyAssignment {
+        id: None,
+        activity_id: activity_id.to_string(),
+        taxonomy_id: taxonomy_id.to_string(),
+        category_id: category_id.to_string(),
+        weight: 10_000,
+        source: source.to_string(),
+    }
 }
 
 /// Pure native validation for previews and reviewed rule edits.
@@ -1158,8 +1250,16 @@ mod tests {
         ) -> Result<Vec<ActivityTaxonomyAssignment>> {
             unimplemented!()
         }
+        /// Every account of the fixture is opted in.
         async fn spending_account_ids(&self) -> Result<Vec<String>> {
-            unimplemented!()
+            let mut ids: Vec<String> = self
+                .activities
+                .iter()
+                .map(|a| a.account_id.clone())
+                .collect();
+            ids.sort();
+            ids.dedup();
+            Ok(ids)
         }
         async fn validate_splits(
             &self,
@@ -2591,6 +2691,116 @@ mod tests {
             assert_eq!(assignments.writes.lock().unwrap().len(), categorized);
             assert_eq!(payees.link("by_name"), Some((None, "import".into())));
         }
+    }
+
+    /// Learning counts each row's payee, so a run that could not set or read
+    /// them learns nothing, and its preview does not offer to.
+    #[tokio::test]
+    async fn a_payee_failure_also_skips_learning() {
+        use std::sync::atomic::Ordering;
+        let ids = ["chosen-1", "chosen-2", "open", "unresolved"];
+        let chosen = |id: &str| ActivityTaxonomyAssignment {
+            id: id.into(),
+            activity_id: id.into(),
+            taxonomy_id: "spending_categories".into(),
+            category_id: "cat_food".into(),
+            weight: 10_000,
+            source: "manual".into(),
+            created_at: Utc::now().naive_utc(),
+            updated_at: Utc::now().naive_utc(),
+        };
+        let accounts = ["acct1".to_string()];
+        for (fail_reads, fail_writes, previewed, learned) in [
+            (false, false, 1, 1),
+            (false, true, 1, 0),
+            (true, false, 0, 0),
+        ] {
+            let payees = Arc::new(MemoryPayees::default());
+            payees.add_payee("Cafe");
+            for id in ["chosen-1", "chosen-2", "open"] {
+                payees.set_link(id, Some("Cafe"), None, "manual");
+            }
+            // Gives the payee pass something to write.
+            payees.set_link("unresolved", None, Some("New"), "import");
+            payees.fail_reads.store(fail_reads, Ordering::SeqCst);
+            payees.fail_writes.store(fail_writes, Ordering::SeqCst);
+            let assignment_repo = Arc::new(MockAssignmentRepo::default());
+            let service = CategorizationRulesService::new(
+                Arc::new(MockRulesRepo {
+                    rules: Mutex::new(vec![]),
+                }),
+                Arc::new(MockActivityRepo {
+                    activities: ids.map(|id| mk_activity(id, "acct1", "Lunch")).into(),
+                    assignments: vec![chosen("chosen-1"), chosen("chosen-2")],
+                }),
+                Arc::new(ActivityTaxonomyAssignmentService::new(
+                    assignment_repo.clone(),
+                )),
+                payees,
+            );
+            let preview = service.preview_rerun(&accounts, true).await.unwrap();
+            assert_eq!(preview.decisions.eligible, previewed);
+            let run = service.rerun_detailed(&accounts, true).await.unwrap();
+            assert_eq!((run.matched, run.decisions.changed), (0, learned));
+            assert_eq!(assignment_repo.writes.lock().unwrap().len(), learned);
+        }
+    }
+
+    /// A run over one account learns from the choices made in the other
+    /// opted-in accounts, and writes only to its own.
+    #[tokio::test]
+    async fn a_run_learns_from_every_opted_in_account() {
+        let chosen = |id: &str| ActivityTaxonomyAssignment {
+            id: id.into(),
+            activity_id: id.into(),
+            taxonomy_id: "spending_categories".into(),
+            category_id: "cat_food".into(),
+            weight: 10_000,
+            source: "manual".into(),
+            created_at: Utc::now().naive_utc(),
+            updated_at: Utc::now().naive_utc(),
+        };
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Cafe");
+        for id in ["chosen-1", "chosen-2", "open-1", "open-2"] {
+            payees.set_link(id, Some("Cafe"), None, "manual");
+        }
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(vec![]),
+            }),
+            Arc::new(MockActivityRepo {
+                activities: vec![
+                    mk_activity("chosen-1", "checking", "Lunch"),
+                    mk_activity("chosen-2", "checking", "Lunch"),
+                    mk_activity("open-1", "checking", "Lunch"),
+                    mk_activity("open-2", "card", "Lunch"),
+                ],
+                assignments: vec![chosen("chosen-1"), chosen("chosen-2")],
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+            payees,
+        );
+        let card = ["card".to_string()];
+
+        let preview = service.preview_rerun(&card, true).await.unwrap();
+        assert_eq!(preview.decisions.eligible, 1);
+        service.rerun_detailed(&card, true).await.unwrap();
+        let writes = assignment_repo.writes.lock().unwrap();
+        let written: Vec<_> = writes
+            .iter()
+            .map(|w| {
+                (
+                    w.activity_id.as_str(),
+                    w.category_id.as_str(),
+                    w.source.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(written, [("open-2", "cat_food", "history")]);
     }
 
     fn payee_rule(id: &str, payee: &str, category: &str, priority: i32) -> CategorizationRule {

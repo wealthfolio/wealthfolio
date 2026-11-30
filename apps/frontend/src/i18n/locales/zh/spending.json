@@ -234,16 +234,18 @@
     "yesterday": "昨天",
     "recentActivity": "近期活动",
     "viewAll": "查看全部 →",
-    "viewAllToTag": "查看全部 · {{count}} 项待标记 →",
     "noRecentActivity": "没有近期活动。",
     "noPayee": "无收款方",
     "uncategorized": "未归类",
-    "viewAllToTag_other": "查看全部 · {{count}} 项待标记 →"
+    "reviewCount_one": "{{count}} 项待审核 →",
+    "reviewCount_other": "{{count}} 项待审核 →"
   },
   "filters": {
     "statusNeedsReview": "需要审核",
+    "statusToReview": "所有待审核",
     "statusUncategorized": "未归类",
     "statusCategorized": "已归类",
+    "statusNoPayee": "未找到收款方",
     "countLabel": "{{visible}}/{{total}} 笔交易",
     "countLabel_one": "{{visible}}/{{total}} 笔交易",
     "countLabel_other": "{{visible}}/{{total}} 笔交易",
@@ -1194,5 +1196,22 @@
     "suggestionsTitle": "这些可能是同一收款方",
     "suggestion": "{{name}} 和 {{target}}",
     "showMore": "显示更多"
+  },
+  "followUp": {
+    "category": "对 {{name}} 应用更多更改？",
+    "createRule": "创建规则",
+    "applyToOthers_one": "应用到其他 {{count}} 笔",
+    "applyToOthers_other": "应用到其他 {{count}} 笔",
+    "payee_one": "有 {{count}} 笔类似交易没有收款方。",
+    "payee_other": "有 {{count}} 笔类似交易没有收款方。",
+    "review": "审核",
+    "categoryTitle": "为这些交易选择 {{name}}？",
+    "categoryDescription": "{{name}} 的未归类交易。",
+    "payeeTitle": "将 {{name}} 设为这些交易的收款方？",
+    "payeeDescription": "没有收款方的类似交易。",
+    "apply_one": "应用到 {{count}} 笔",
+    "apply_other": "应用到 {{count}} 笔",
+    "skipped_one": "已跳过在此期间更改的 {{count}} 笔。",
+    "skipped_other": "已跳过在此期间更改的 {{count}} 笔。"
   }
 }

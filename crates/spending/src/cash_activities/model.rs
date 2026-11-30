@@ -29,6 +29,12 @@ pub enum CashActivityStatusFilter {
     NeedsReview,
     Uncategorized,
     Categorized,
+    /// Spending and income whose payee was not found yet. One the user cleared
+    /// is not here.
+    NoPayee,
+    /// What needs the user: to review, uncategorized, or without a payee once
+    /// there are payees.
+    ToReview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +82,6 @@ pub struct CashActivitySearchRequest {
     /// Filter to activities in any of these buckets.
     #[serde(default)]
     pub cash_flow_buckets: Option<Vec<CashFlowBucket>>,
-    /// Status: All / NeedsReview / Uncategorized / Categorized.
     #[serde(default)]
     pub status: CashActivityStatusFilter,
     /// Date window — RFC3339 strings, inclusive.

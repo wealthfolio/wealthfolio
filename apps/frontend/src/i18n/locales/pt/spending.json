@@ -240,18 +240,19 @@
     "yesterday": "Ontem",
     "recentActivity": "Atividade recente",
     "viewAll": "Ver tudo →",
-    "viewAllToTag": "Ver tudo · {{count}} para marcar →",
     "noRecentActivity": "Sem atividade recente.",
     "noPayee": "Sem beneficiário",
     "uncategorized": "Sem categoria",
-    "viewAllToTag_one": "Ver tudo · {{count}} para marcar →",
-    "viewAllToTag_other": "Ver tudo · {{count}} para marcar →",
-    "viewAllToTag_many": "Ver tudo · {{count}} para marcar →"
+    "reviewCount_one": "{{count}} para revisar →",
+    "reviewCount_many": "{{count}} para revisar →",
+    "reviewCount_other": "{{count}} para revisar →"
   },
   "filters": {
     "statusNeedsReview": "Precisa de revisão",
+    "statusToReview": "Tudo para revisar",
     "statusUncategorized": "Sem categoria",
     "statusCategorized": "Categorizadas",
+    "statusNoPayee": "Beneficiário não encontrado",
     "countLabel": "{{visible}}/{{total}} transações",
     "countLabel_one": "{{visible}}/{{total}} transação",
     "countLabel_other": "{{visible}}/{{total}} transações",
@@ -1269,5 +1270,26 @@
     "suggestionsTitle": "Podem ser o mesmo beneficiário",
     "suggestion": "{{name}} e {{target}}",
     "showMore": "Mostrar mais"
+  },
+  "followUp": {
+    "category": "Alterar mais para {{name}}?",
+    "createRule": "Criar uma regra",
+    "applyToOthers_one": "Aplicar a mais {{count}}",
+    "applyToOthers_many": "Aplicar a mais {{count}}",
+    "applyToOthers_other": "Aplicar a mais {{count}}",
+    "payee_one": "{{count}} transação semelhante não tem beneficiário.",
+    "payee_many": "{{count}} transações semelhantes não têm beneficiário.",
+    "payee_other": "{{count}} transações semelhantes não têm beneficiário.",
+    "review": "Revisar",
+    "categoryTitle": "Escolher {{name}} para estas transações?",
+    "categoryDescription": "Transações sem categoria de {{name}}.",
+    "payeeTitle": "Definir {{name}} como beneficiário destas transações?",
+    "payeeDescription": "Transações semelhantes sem beneficiário.",
+    "apply_one": "Aplicar a {{count}}",
+    "apply_many": "Aplicar a {{count}}",
+    "apply_other": "Aplicar a {{count}}",
+    "skipped_one": "{{count}} mudou nesse meio-tempo e foi ignorada.",
+    "skipped_many": "{{count}} mudaram nesse meio-tempo e foram ignoradas.",
+    "skipped_other": "{{count}} mudaram nesse meio-tempo e foram ignoradas."
   }
 }

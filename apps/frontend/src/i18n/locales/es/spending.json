@@ -240,18 +240,19 @@
     "yesterday": "Ayer",
     "recentActivity": "Actividad reciente",
     "viewAll": "Ver todo →",
-    "viewAllToTag": "Ver todo · {{count}} por etiquetar →",
     "noRecentActivity": "Sin actividad reciente.",
     "noPayee": "Sin beneficiario",
     "uncategorized": "Sin categorizar",
-    "viewAllToTag_one": "Ver todo · {{count}} por etiquetar →",
-    "viewAllToTag_other": "Ver todo · {{count}} por etiquetar →",
-    "viewAllToTag_many": "Ver todo · {{count}} por etiquetar →"
+    "reviewCount_one": "{{count}} por revisar →",
+    "reviewCount_many": "{{count}} por revisar →",
+    "reviewCount_other": "{{count}} por revisar →"
   },
   "filters": {
     "statusNeedsReview": "Necesita revisión",
+    "statusToReview": "Todo por revisar",
     "statusUncategorized": "Sin categorizar",
     "statusCategorized": "Categorizadas",
+    "statusNoPayee": "Beneficiario no encontrado",
     "countLabel": "{{visible}}/{{total}} transacciones",
     "countLabel_one": "{{visible}}/{{total}} transacción",
     "countLabel_other": "{{visible}}/{{total}} transacciones",
@@ -1269,5 +1270,26 @@
     "suggestionsTitle": "Podrían ser el mismo beneficiario",
     "suggestion": "{{name}} y {{target}}",
     "showMore": "Mostrar más"
+  },
+  "followUp": {
+    "category": "¿Cambiar más de {{name}}?",
+    "createRule": "Crear una regla",
+    "applyToOthers_one": "Aplicar a {{count}} más",
+    "applyToOthers_many": "Aplicar a {{count}} más",
+    "applyToOthers_other": "Aplicar a {{count}} más",
+    "payee_one": "{{count}} transacción similar no tiene beneficiario.",
+    "payee_many": "{{count}} transacciones similares no tienen beneficiario.",
+    "payee_other": "{{count}} transacciones similares no tienen beneficiario.",
+    "review": "Revisar",
+    "categoryTitle": "¿Elegir {{name}} para estas transacciones?",
+    "categoryDescription": "Transacciones sin categorizar de {{name}}.",
+    "payeeTitle": "¿Asignar {{name}} como beneficiario de estas transacciones?",
+    "payeeDescription": "Transacciones similares sin beneficiario.",
+    "apply_one": "Aplicar a {{count}}",
+    "apply_many": "Aplicar a {{count}}",
+    "apply_other": "Aplicar a {{count}}",
+    "skipped_one": "Se omitió {{count}} que cambió mientras tanto.",
+    "skipped_many": "Se omitieron {{count}} que cambiaron mientras tanto.",
+    "skipped_other": "Se omitieron {{count}} que cambiaron mientras tanto."
   }
 }

@@ -234,16 +234,18 @@
     "yesterday": "昨日",
     "recentActivity": "最近の取引",
     "viewAll": "すべて表示 →",
-    "viewAllToTag": "すべて表示 · 未タグ{{count}}件 →",
     "noRecentActivity": "最近の取引はありません。",
     "noPayee": "支払先なし",
     "uncategorized": "未分類",
-    "viewAllToTag_other": "すべて表示 · 未タグ{{count}}件 →"
+    "reviewCount_one": "要確認 {{count}} 件 →",
+    "reviewCount_other": "要確認 {{count}} 件 →"
   },
   "filters": {
     "statusNeedsReview": "要確認",
+    "statusToReview": "要確認すべて",
     "statusUncategorized": "未分類",
     "statusCategorized": "分類済み",
+    "statusNoPayee": "支払先未特定",
     "countLabel": "取引 {{visible}}/{{total}}件",
     "countLabel_one": "取引 {{visible}}/{{total}}件",
     "countLabel_other": "取引 {{visible}}/{{total}}件",
@@ -1194,5 +1196,22 @@
     "suggestionsTitle": "同じ支払先の可能性があります",
     "suggestion": "{{name}} と {{target}}",
     "showMore": "さらに表示"
+  },
+  "followUp": {
+    "category": "{{name}} の他の取引にも適用しますか？",
+    "createRule": "ルールを作成",
+    "applyToOthers_one": "他の {{count}} 件に適用",
+    "applyToOthers_other": "他の {{count}} 件に適用",
+    "payee_one": "支払先のない類似の取引が {{count}} 件あります。",
+    "payee_other": "支払先のない類似の取引が {{count}} 件あります。",
+    "review": "確認",
+    "categoryTitle": "これらの取引に {{name}} を設定しますか？",
+    "categoryDescription": "{{name}} の未分類の取引です。",
+    "payeeTitle": "{{name}} をこれらの取引の支払先に設定しますか？",
+    "payeeDescription": "支払先のない類似の取引です。",
+    "apply_one": "{{count}} 件に適用",
+    "apply_other": "{{count}} 件に適用",
+    "skipped_one": "その間に変更された {{count}} 件はスキップしました。",
+    "skipped_other": "その間に変更された {{count}} 件はスキップしました。"
   }
 }
