@@ -429,6 +429,35 @@ export function initializeColumnMapping(
   return initialMapping;
 }
 
+/** Columns that together only Wealthfolio's own activity export has. */
+const OWN_EXPORT_HEADERS = ["accountId", "activityType", "comment", "description"];
+
+/**
+ * A mapping saved for the old comment field fills the description, but
+ * Wealthfolio's own export now has both texts: its "comment" column is the
+ * note. Read as the description, it would lose the real one and import every
+ * row again, as the keys would hash the note.
+ */
+function withOwnExportTexts(
+  headers: string[],
+  saved: Record<string, string | string[]> | undefined,
+): Record<string, string | string[]> | undefined {
+  const { [LEGACY_COMMENT_IMPORT_FIELD]: legacyComment, ...rest } = saved ?? {};
+  if (
+    legacyComment === undefined ||
+    rest[ImportFormat.DESCRIPTION] !== undefined ||
+    ![legacyComment].flat().includes("comment") ||
+    !OWN_EXPORT_HEADERS.every((header) => headers.includes(header))
+  ) {
+    return saved;
+  }
+  return {
+    ...rest,
+    [ImportFormat.DESCRIPTION]: "description",
+    [ImportFormat.NOTES]: rest[ImportFormat.NOTES] ?? "comment",
+  };
+}
+
 /**
  * Pure computation: auto-detect field mappings from headers, then merge with saved mappings.
  * Saved mappings take precedence; stale entries (pointing to missing headers) are filtered out.
@@ -446,7 +475,7 @@ export function computeFieldMappings(
   const saved: Record<string, string | string[]> = {};
   const claimedHeaders = new Set<string>();
   for (const [field, header] of Object.entries(
-    sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
+    sanitizeFieldMappingsForImportProfile(withOwnExportTexts(headers, savedFieldMappings), profile),
   )) {
     if (!header) continue;
     // Keep a fallback array if at least one of its headers exists in the CSV.

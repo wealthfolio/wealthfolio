@@ -367,6 +367,42 @@ describe("CSV statement text and notes mapping", () => {
     });
   });
 
+  describe("with a saved mapping of the old comment field to comment", () => {
+    const exported = ["accountId", "activityType", "date", "amount", "comment", "description"];
+    const profiles = [
+      DEFAULT_ACTIVITY_IMPORT_PROFILE,
+      CASH_TRANSACTION_IMPORT_PROFILE,
+      CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
+    ];
+
+    it.each(["comment", ["comment"], ["memo", "comment"]])(
+      "keeps both texts of Wealthfolio's own export (saved as %j)",
+      (comment) => {
+        for (const profile of profiles) {
+          const mappings = computeFieldMappings(exported, { comment }, profile);
+          expect(mappings[ImportFormat.DESCRIPTION]).toBe("description");
+          expect(mappings[ImportFormat.NOTES]).toBe("comment");
+        }
+      },
+    );
+
+    it.each([
+      ["an export from before descriptions", exported.slice(0, -1)],
+      ["another file with both columns", ["date", "amount", "comment", "description"]],
+    ])("still reads comment as the description in %s", (_, headers) => {
+      for (const profile of profiles) {
+        const mappings = computeFieldMappings(headers, { comment: "comment" }, profile);
+        expect(mappings[ImportFormat.DESCRIPTION]).toBe("comment");
+        expect(mappings).not.toHaveProperty(ImportFormat.NOTES);
+      }
+    });
+
+    it("keeps a description the user mapped to comment", () => {
+      const mappings = computeFieldMappings(exported, { description: "comment" });
+      expect(mappings[ImportFormat.DESCRIPTION]).toBe("comment");
+    });
+  });
+
   it("keeps mapping merchant headers to the description for card statements", () => {
     expect(
       initializeColumnMapping(
