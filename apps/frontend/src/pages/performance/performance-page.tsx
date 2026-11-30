@@ -88,6 +88,7 @@ import {
   buildSelectedItemData,
   chartExclusion,
   comparisonNoticeMessage,
+  performanceDateRanges,
   performanceItemLabel,
   riskValue,
   type ChartExclusion,
@@ -1393,33 +1394,16 @@ export default function PerformancePage() {
     }
     return values.size ? values : null;
   }, [isMobile, scrubDate, visibleChartData]);
-  // The selected item's history can start inside the range asked for (or open
-  // on a later funded close when income came before the first deposit): its
-  // figures then cover these dates, not the range.
-  const measuredDateRange = useMemo(() => {
-    const selected = selectedPerformanceData;
-    const period = selected?.result.period;
-    const measuredStart = selected?.result.amounts?.startDate ?? period?.startDate;
-    if (!selected || selected.isSymbol || !measuredStart || !period?.endDate) {
-      return null;
-    }
-    const opensInsideRange = requestedStartDate
-      ? measuredStart > requestedStartDate
-      : Boolean(selected.result.amounts?.startDate);
-    return opensInsideRange
-      ? dateFormatting.formatCalendarDateRange(measuredStart, period.endDate)
-      : null;
-  }, [dateFormatting, requestedStartDate, selectedPerformanceData]);
-  // Summary amount and attribution cover the full measured valuation period,
-  // including income earned before the first deposit (`amounts.startDate`).
-  const attributionDateRange = useMemo(() => {
-    const selected = selectedPerformanceData;
-    const period = selected?.result.period;
-    if (!selected || selected.isSymbol || !period?.startDate || !period.endDate) {
-      return null;
-    }
-    return dateFormatting.formatCalendarDateRange(period.startDate, period.endDate);
-  }, [dateFormatting, selectedPerformanceData]);
+  const { measuredDateRange, attributionDateRange } = useMemo(
+    () =>
+      performanceDateRanges({
+        result: selectedPerformanceData?.result,
+        isSymbol: Boolean(selectedPerformanceData?.isSymbol),
+        requestedStartDate,
+        formatCalendarDateRange: dateFormatting.formatCalendarDateRange,
+      }),
+    [dateFormatting, requestedStartDate, selectedPerformanceData],
+  );
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
