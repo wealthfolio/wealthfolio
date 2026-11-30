@@ -63,6 +63,8 @@ interface CategoryTransactionsSheetProps {
    *  from the transaction list's own. */
   isStatsLoading: boolean;
   currency: string;
+  /** The payees the stats are limited to. */
+  payeeIds?: string[];
 }
 
 /**
@@ -97,6 +99,7 @@ export function CategoryTransactionsSheet({
   daysElapsed,
   isStatsLoading,
   currency,
+  payeeIds,
 }: CategoryTransactionsSheetProps) {
   const amountFormatting = useAmountFormatting();
   const numberFormatting = useNumberFormatting();
@@ -133,12 +136,13 @@ export function CategoryTransactionsSheet({
   const searchRequest = useMemo(
     () => ({
       categoryIds: ids,
+      payeeIds,
       startDate: startIso,
       endDate: endIso,
       sortBy: "date" as const,
       sortDir: "desc" as const,
     }),
-    [ids, startIso, endIso],
+    [ids, payeeIds, startIso, endIso],
   );
 
   const {
@@ -206,8 +210,9 @@ export function CategoryTransactionsSheet({
     }
     params.set("from", formatDateISO(rangeStart));
     params.set("to", formatDateISO(rangeEnd));
+    if (payeeIds) params.set("payees", payeeIds.join(","));
     return `/activities?${params.toString()}`;
-  }, [category, rangeStart, rangeEnd]);
+  }, [category, payeeIds, rangeStart, rangeEnd]);
 
   const accent = category?.color ?? "var(--muted-foreground)";
   const tintBg = category?.color ? `${category.color}24` : "var(--muted)";

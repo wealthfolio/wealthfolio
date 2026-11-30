@@ -57,6 +57,7 @@ export interface CashActivitySearchRequest {
   eventIds?: string[];
   /** `NO_PAYEE_FILTER` is the transactions without a payee. */
   payeeIds?: string[];
+  cashFlowBuckets?: CashFlowBucket[];
   status?: CashActivityStatusFilter;
   startDate?: string;
   endDate?: string;

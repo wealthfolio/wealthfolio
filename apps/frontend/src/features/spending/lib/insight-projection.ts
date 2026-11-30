@@ -34,6 +34,8 @@ export interface InsightReportProjection {
 export function insightToReportProjection(
   insight: SpendingInsight,
   formatting: Pick<FormattingApi, "formatCalendarDate">,
+  /** False where the insight holds part of the spending, which no budget is for. */
+  withBudgets = true,
 ): InsightReportProjection {
   const currentSpendingBreakdown = projectSpendingBreakdown(insight, "current");
   const priorSpendingBreakdown = projectSpendingBreakdown(insight, "prior");
@@ -100,7 +102,7 @@ export function insightToReportProjection(
     savingsBreakdown: [],
   };
 
-  const budget = projectBudget(insight);
+  const budget = projectBudget(withBudgets ? insight : withoutBudgets(insight));
   const months = projectMonths(insight, formatting);
 
   return { currentReport, priorReport, budget, months };
@@ -139,6 +141,28 @@ function projectSpendingBreakdown(
     });
   }
   return rows;
+}
+
+/** Keeps the groups, which also order the spending. */
+function withoutBudgets(insight: SpendingInsight): SpendingInsight {
+  const none = { total: 0, monthlyBreakdown: [] };
+  return {
+    ...insight,
+    headline: { ...insight.headline, budget: 0, remaining: 0 },
+    groups: insight.groups.map((group) => ({
+      ...group,
+      budget: none,
+      buffer: none,
+      remaining: 0,
+      overspent: false,
+      categories: group.categories.map((category) => ({
+        ...category,
+        budget: none,
+        remaining: 0,
+        overspent: false,
+      })),
+    })),
+  };
 }
 
 function projectBudget(insight: SpendingInsight): BudgetSnapshot {
