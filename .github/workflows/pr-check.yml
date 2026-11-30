@@ -194,8 +194,8 @@ jobs:
         run: pnpm --filter frontend exec vitest run --shard=${{ matrix.shard }}
 
   rust-lint:
-    name: Rust Lint
-    timeout-minutes: 20
+    name: Rust Lint & AI Tests
+    timeout-minutes: 15
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -212,6 +212,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -237,6 +240,9 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Test AI tools with fixture support
+        run: cargo nextest run --locked -p wealthfolio-ai --features test-utils --no-fail-fast
 
   rust-tests-storage-server:
     name: Rust Tests (Storage & Server)
@@ -274,6 +280,9 @@ jobs:
         env:
           # Required for outbox tests in storage-sqlite
           CONNECT_API_URL: http://test.local
+
+      - name: Check release build (src-server)
+        run: cargo check --locked -p wealthfolio-server --release
 
   rust-tests-workspace:
     name: Rust Tests (Workspace & Doctests)
@@ -325,63 +334,6 @@ jobs:
         # cargo-nextest does not execute doc tests; run them separately so
         # coverage never shrinks.
         run: cargo test --locked --workspace --doc
-
-  rust-tests-ai:
-    name: Rust Tests (AI Fixtures)
-    timeout-minutes: 15
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    env:
-      CARGO_INCREMENTAL: 0
-      CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0"
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: pr-rust-check
-          save-if: false
-
-      - name: Test AI tools with fixture support
-        run: cargo nextest run --locked -p wealthfolio-ai --features test-utils --no-fail-fast
-
-  rust-server-check:
-    name: Rust Server Release Check
-    timeout-minutes: 15
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    env:
-      CARGO_INCREMENTAL: 0
-      CARGO_TERM_COLOR: always
-      RUSTFLAGS: "-C debuginfo=0"
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: pr-rust-check
-          save-if: false
-
-      - name: Check release build (src-server)
-        run: cargo check --locked -p wealthfolio-server --release
 
   android-check:
     name: Android compile check
@@ -463,8 +415,6 @@ jobs:
         rust-lint,
         rust-tests-storage-server,
         rust-tests-workspace,
-        rust-tests-ai,
-        rust-server-check,
         android-check,
         ios-check,
       ]
@@ -490,8 +440,6 @@ jobs:
           RUST_LINT_RESULT: ${{ needs.rust-lint.result }}
           RUST_TESTS_STORAGE_SERVER_RESULT: ${{ needs.rust-tests-storage-server.result }}
           RUST_TESTS_WORKSPACE_RESULT: ${{ needs.rust-tests-workspace.result }}
-          RUST_TESTS_AI_RESULT: ${{ needs.rust-tests-ai.result }}
-          RUST_SERVER_RESULT: ${{ needs.rust-server-check.result }}
         run: |
           test "$CHANGES_RESULT" = success
           if [ "$FRONTEND_REQUIRED" = true ]; then
@@ -506,8 +454,6 @@ jobs:
             test "$RUST_LINT_RESULT" = success
             test "$RUST_TESTS_STORAGE_SERVER_RESULT" = success
             test "$RUST_TESTS_WORKSPACE_RESULT" = success
-            test "$RUST_TESTS_AI_RESULT" = success
-            test "$RUST_SERVER_RESULT" = success
           fi
           if [ "$FORMATTING_REQUIRED" = true ]; then
             test "$FORMATTING_RESULT" = success
