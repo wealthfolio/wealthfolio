@@ -191,7 +191,7 @@ pub struct Activity {
     // Metadata
     pub notes: Option<String>,
     /// The source's statement text, such as a bank's line for a card payment.
-    /// Set when the activity is created; nothing edits it afterwards.
+    /// A source sets it only when it creates the activity; the user can edit it.
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -424,8 +424,7 @@ pub struct NewActivity {
     pub status: Option<ActivityStatus>,
     #[serde(alias = "comment")]
     pub notes: Option<String>,
-    /// The source's statement text. Imports fill it; manual creates leave it
-    /// empty. Stored once, at creation.
+    /// The source's statement text. Imports fill it, and the user can.
     #[serde(default)]
     pub description: Option<String>,
     #[serde(
