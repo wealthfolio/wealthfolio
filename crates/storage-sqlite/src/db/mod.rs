@@ -974,15 +974,10 @@ mod test_helpers {
             let init_result = (|| -> Result<()> {
                 let access = DbAccess::plaintext(&staging_str);
                 access.prepare()?;
+                // run_migrations() ends with PRAGMA wal_checkpoint(TRUNCATE)
+                // and drops the last connection, flushing all pages into the
+                // main file while preserving WAL journal_mode in the header.
                 access.run_migrations()?;
-                // Switch to DELETE journal mode briefly so no -wal/-shm sidecars
-                // are required to open a copied file, then restore WAL metadata.
-                let mut conn = access.connect()?;
-                conn.batch_execute(
-                    "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;",
-                )
-                .map_err(StorageError::from)?;
-                drop(conn);
                 Ok(())
             })();
 
@@ -1036,6 +1031,20 @@ mod test_helpers {
 
     pub(crate) fn create_pool(db_path: &str) -> Result<Arc<DbPool>> {
         DbAccess::plaintext(db_path).create_pool()
+    }
+
+    #[test]
+    fn test_helpers_run_migrations_preserves_wal_mode() {
+        let dir = TestDir::new();
+        let db_path = dir.path().join("wal_check.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        run_migrations(&db_path_str).expect("template migration should succeed");
+
+        let conn = rusqlite::Connection::open(&db_path).expect("open copied db");
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
+            .expect("query journal_mode");
+        assert_eq!(journal_mode.to_lowercase(), "wal");
     }
 
     /// Temporary directory for a database opened through a pool.
