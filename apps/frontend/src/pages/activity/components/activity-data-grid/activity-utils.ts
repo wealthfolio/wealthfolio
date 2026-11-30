@@ -500,6 +500,8 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
     updated = applySplitDefaults(updated);
   } else if (field === "comment") {
     updated = { ...updated, comment: typeof value === "string" ? value : "" };
+  } else if (field === "description") {
+    updated = { ...updated, description: typeof value === "string" ? value : "" };
   } else if (field === "fxRate") {
     updated = { ...updated, fxRate: normalizeDecimalString(value) };
   } else if (field === "subtype") {
@@ -684,6 +686,8 @@ export function buildSavePayload(
       status: transaction.status,
       fxRate,
       notes: transaction.comment?.trim() || undefined,
+      // Kept as typed. Left out when the row has none; "" clears it.
+      description: transaction.description ?? undefined,
       metadata: metadataJson,
     };
 
@@ -855,6 +859,7 @@ export const TRACKED_FIELDS: (keyof LocalTransaction)[] = [
   "fxRate",
   "accountId",
   "currency",
+  "description",
   "comment",
 ];
 

@@ -445,6 +445,7 @@ export function MobileActivityForm({
       tax: Number(activity?.tax) || undefined,
       ...chargeLineDefaults(activity, mobileChargeLineCategories(activity?.activityType)),
       comment: activity?.comment ?? null,
+      description: activity?.description ?? undefined,
       subtype: activity?.subtype ?? null,
       fxRate,
       assetId:
@@ -752,6 +753,7 @@ export function MobileActivityForm({
             sourceCurrency,
             destinationCurrency,
             notes: submitData.comment ?? null,
+            description: submitData.description,
             transferMode: "cash",
           });
 
@@ -770,6 +772,7 @@ export function MobileActivityForm({
           symbolQuoteCcy,
           symbolInstrumentType,
           assetMetadata,
+          description,
           ...sharedFields
         } = submitData as Record<string, unknown>;
 
@@ -816,6 +819,8 @@ export function MobileActivityForm({
 
           const transferOutActivity: ActivityUpdate = {
             ...sharedFields,
+            // Only the leg the form opened on: the other keeps its own text.
+            ...(id === transferOutId && { description }),
             id: transferOutId,
             accountId: submitData.accountId,
             activityType: ActivityType.TRANSFER_OUT,
@@ -825,6 +830,7 @@ export function MobileActivityForm({
 
           const transferInActivity: ActivityUpdate = {
             ...sharedFields,
+            ...(id === transferInId && { description }),
             id: transferInId,
             accountId: _toAccountId,
             activityType: ActivityType.TRANSFER_IN,
@@ -846,6 +852,7 @@ export function MobileActivityForm({
 
         const transferOutActivity: ActivityCreate = {
           ...sharedFields,
+          description,
           accountId: submitData.accountId,
           activityType: ActivityType.TRANSFER_OUT,
           currency: fromAccount?.currency,
@@ -855,6 +862,7 @@ export function MobileActivityForm({
 
         const transferInActivity: ActivityCreate = {
           ...sharedFields,
+          description,
           accountId: _toAccountId,
           activityType: ActivityType.TRANSFER_IN,
           currency: toAccount?.currency,

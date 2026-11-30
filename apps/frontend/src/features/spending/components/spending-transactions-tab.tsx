@@ -679,6 +679,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           tax: a.tax,
           activityDate: new Date().toISOString(),
           comment: a.notes,
+          description: a.description,
           metadata: flowMetadata || chargeLines ? { ...flowMetadata, ...chargeLines } : undefined,
         };
       },

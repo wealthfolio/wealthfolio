@@ -22,6 +22,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   currency: "activity:form.currency",
   fxRate: "activity:form.label_fx_rate",
   comment: "activity:form.label_notes",
+  description: "activity:detail.description",
   subtype: "activity:form.subtype",
   exchangeMic: "asset:editSheet.exchange",
   symbolQuoteCcy: "asset:editSheet.quote_currency",
