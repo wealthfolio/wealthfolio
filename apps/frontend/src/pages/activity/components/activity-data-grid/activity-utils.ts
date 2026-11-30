@@ -186,6 +186,8 @@ export function valuesAreEqual(field: string, prevValue: unknown, nextValue: unk
     if (prevTime === null || nextTime === null) return false;
     return prevTime === nextTime;
   }
+  // The cell shows and saves a missing description as "", which would clear it.
+  if (field === "description") return (prevValue ?? "") === (nextValue ?? "");
   return Object.is(prevValue, nextValue);
 }
 
