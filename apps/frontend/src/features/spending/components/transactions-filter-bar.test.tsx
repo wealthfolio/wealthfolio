@@ -35,6 +35,9 @@ function renderBar(
       onSubcategoriesChange={vi.fn()}
       selectedEvents={new Set()}
       onEventsChange={vi.fn()}
+      selectedPayees={new Set()}
+      onPayeesChange={vi.fn()}
+      payeeOptions={[]}
       amountRange={{ min: null, max: null }}
       onAmountRangeChange={vi.fn()}
       accountOptions={[]}

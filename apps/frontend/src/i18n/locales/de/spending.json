@@ -903,8 +903,6 @@
     "pickCategoryOptional": "Kategorie auswählen (optional)",
     "tagAnEvent": "Ereignis zuordnen",
     "tagEventOptional": "Ereignis zuordnen (optional)",
-    "notesPayee": "Notizen / Empfänger",
-    "notesPlaceholder": "z. B. AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "Transaktion aktualisieren",
     "createTransaction": "Transaktion erstellen",
     "typeChange": {
@@ -1156,6 +1154,12 @@
     "add": "„{{name}}“ hinzufügen",
     "clear": "Kein Empfänger",
     "resume": "Automatisch festlegen",
-    "missing": "Empfänger fehlt"
+    "missing": "Empfänger fehlt",
+    "set": "Empfänger festlegen",
+    "change": "Empfänger ändern: {{name}}",
+    "setFailed": "Der Empfänger konnte nicht aktualisiert werden. Bitte versuche es erneut.",
+    "automatic": "Wird beim Speichern festgelegt",
+    "setCount_one": "Empfänger bei {{count}} Transaktion aktualisiert",
+    "setCount_other": "Empfänger bei {{count}} Transaktionen aktualisiert"
   }
 }

@@ -6,7 +6,6 @@ import { Link } from "react-router-dom";
 
 import { DashboardCard } from "@/components/dashboard-card";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Activity } from "@/lib/types";
 import { cn, formatDateISO } from "@/lib/utils";
 import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
 import { Item, ItemActions, ItemContent, ItemTitle } from "@wealthfolio/ui/components/ui/item";
@@ -17,6 +16,8 @@ import {
   getEffectiveCashActivityType,
   isCashActivityIncome,
 } from "../lib/constants";
+import { hasPayee, secondaryTexts } from "../lib/transactions-helpers";
+import type { CashActivity } from "../types/cash-activity";
 import { CategoryBadge, ReviewPill, type CategoryMetaMap } from "./category-chips";
 
 const SPENDING_TAXONOMY = "spending_categories";
@@ -27,7 +28,7 @@ export function RecentActivityCard({
   categoriesMeta,
   uncategorizedCount = 0,
 }: {
-  activities: Activity[];
+  activities: CashActivity[];
   accountTypeById?: Map<string, string>;
   categoriesMeta: CategoryMetaMap;
   uncategorizedCount?: number;
@@ -146,7 +147,10 @@ export function RecentActivityCard({
             </div>
             {items.map((a) => {
               const texts = activityTexts(a.description, a.notes);
-              const payee = texts.description ?? texts.note ?? "";
+              const payee = hasPayee(a) ? a.payee : null;
+              const text = texts.description ?? texts.note ?? "";
+              const title = payee?.name ?? text;
+              const secondary = secondaryTexts(a, payee);
               const spendingAmount = getActivitySpendingAmount(
                 a,
                 accountTypeById?.get(a.accountId),
@@ -172,11 +176,13 @@ export function RecentActivityCard({
                   render={
                     <Link
                       to={
-                        needsReview && !payee
-                          ? "/activities?tab=spending&status=uncategorized"
-                          : payee
-                            ? `/activities?tab=spending&q=${encodeURIComponent(payee)}`
-                            : "/activities?tab=spending"
+                        payee
+                          ? `/activities?tab=spending&payees=${encodeURIComponent(payee.id)}`
+                          : text
+                            ? `/activities?tab=spending&q=${encodeURIComponent(text)}`
+                            : needsReview
+                              ? "/activities?tab=spending&status=uncategorized"
+                              : "/activities?tab=spending"
                       }
                     />
                   }
@@ -184,15 +190,15 @@ export function RecentActivityCard({
                 >
                   <ItemContent className="min-w-0">
                     <ItemTitle className="text-foreground/90 block w-full truncate text-xs font-medium">
-                      {payee || (
+                      {title || (
                         <span className="text-muted-foreground italic">
                           {t("spending:dashboard.noPayee")}
                         </span>
                       )}
                     </ItemTitle>
-                    {texts.description && texts.note && (
+                    {secondary && (
                       <span dir="auto" className="text-muted-foreground text-2xs block truncate">
-                        {texts.note}
+                        {secondary}
                       </span>
                     )}
                   </ItemContent>

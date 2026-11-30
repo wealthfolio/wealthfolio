@@ -946,8 +946,6 @@
     "pickCategoryOptional": "Scegli una categoria (facoltativo)",
     "tagAnEvent": "Etichetta un evento",
     "tagEventOptional": "Etichetta un evento (facoltativo)",
-    "notesPayee": "Note / Beneficiario",
-    "notesPlaceholder": "es. AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "Aggiorna transazione",
     "createTransaction": "Crea transazione",
     "typeChange": {
@@ -1215,6 +1213,13 @@
     "add": "Aggiungi \"{{name}}\"",
     "clear": "Nessun beneficiario",
     "resume": "Imposta automaticamente",
-    "missing": "Beneficiario mancante"
+    "missing": "Beneficiario mancante",
+    "set": "Imposta beneficiario",
+    "change": "Cambia beneficiario: {{name}}",
+    "setFailed": "Impossibile aggiornare il beneficiario. Riprova.",
+    "automatic": "Impostato al salvataggio",
+    "setCount_one": "Beneficiario aggiornato in {{count}} transazione",
+    "setCount_many": "Beneficiario aggiornato in {{count}} transazioni",
+    "setCount_other": "Beneficiario aggiornato in {{count}} transazioni"
   }
 }

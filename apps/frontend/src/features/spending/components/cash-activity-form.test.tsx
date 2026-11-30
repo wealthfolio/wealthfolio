@@ -9,6 +9,7 @@ import enSpending from "@/i18n/locales/en/spending.json";
 import zhSpending from "@/i18n/locales/zh/spending.json";
 import { act, render, screen, waitFor } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +80,15 @@ vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
   return { useSpendingEvents: () => empty, useEventTypes: () => empty };
 });
+const payeeAdapters = vi.hoisted(() => ({
+  createPayee: vi.fn(),
+  setActivityPayees: vi.fn(),
+  resumeActivityPayees: vi.fn(),
+}));
+vi.mock("../adapters/payees", () => ({
+  ...payeeAdapters,
+  listPayees: () => Promise.resolve([{ id: "p-cafe", name: "Corner Cafe", mergedIds: [] }]),
+}));
 vi.mock("./event-dialog-provider", () => ({
   useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
 }));
@@ -871,5 +881,143 @@ describe("CashActivityForm direct entry", () => {
     );
     expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Purchase");
     expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent("WS Visa Infinite");
+  });
+});
+
+describe("CashActivityForm payee", () => {
+  const charge = {
+    ...foreignCharge,
+    currency: "CAD",
+    description: "SQ *CORNER 3021",
+    cashFlowBucket: "spending",
+    payee: { id: "p-cafe", name: "Corner Cafe" },
+  } as unknown as Activity;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(toast, "error");
+    vi.mocked(updateActivity).mockResolvedValue({ id: "act-1" } as Activity);
+    vi.mocked(createActivity).mockResolvedValue({ id: "new-1" } as Activity);
+    payeeAdapters.createPayee.mockResolvedValue({ id: "p-new", name: "New Cafe" });
+  });
+
+  function renderPayeeForm(activity?: Activity) {
+    const onOpenChange = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={onOpenChange}
+        activity={activity}
+        intent={activity ? undefined : "expense"}
+      />,
+      { wrapper },
+    );
+    return { onOpenChange, user: userEvent.setup() };
+  }
+  const openPayees = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText("Payee").parentElement!.querySelector("button")!);
+    return screen.findByPlaceholderText("Search payees");
+  };
+  const save = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
+
+  it("leaves the payee alone when something else is edited", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+    expect(payeeAdapters.resumeActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("saves the description, then a payee it adds", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await user.type(await openPayees(user), "New Cafe");
+    await user.click(await screen.findByText('Add "New Cafe"'));
+    expect(payeeAdapters.createPayee).not.toHaveBeenCalled();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    expect(updateActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ description: "SQ *CORNER 3021 edited" }),
+    );
+    expect(payeeAdapters.createPayee).toHaveBeenCalledExactlyOnceWith({ name: "New Cafe" });
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"], "p-new");
+    expect(vi.mocked(updateActivity).mock.invocationCallOrder[0]).toBeLessThan(
+      payeeAdapters.createPayee.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("clears the payee, or finds it again by the saved text", async () => {
+    const { user, onOpenChange } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await openPayees(user);
+    await user.click(await screen.findByText("Set automatically"));
+    expect(screen.getByText("Set when saved")).toBeInTheDocument();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.resumeActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"]);
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("asks before dropping a changed payee", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("has no payee on a transfer between the user's accounts", () => {
+    renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      activityType: "TRANSFER_IN",
+      sourceGroupId: "pair",
+      cashFlowBucket: "neutral",
+    } as Activity);
+    expect(screen.queryByText("Payee")).not.toBeInTheDocument();
+  });
+
+  it("sets a new transaction's payee after creating it", async () => {
+    const { onOpenChange, user } = renderPayeeForm();
+    await openPayees(user);
+    expect(screen.queryByText("No payee")).not.toBeInTheDocument();
+    expect(screen.queryByText("Set automatically")).not.toBeInTheDocument();
+    await user.click(await screen.findByText("Corner Cafe"));
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(["new-1"], "p-cafe");
+  });
+
+  it("does not offer to create a transaction again when only its payee failed", async () => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
+    const { onOpenChange, user } = renderPayeeForm();
+    await openPayees(user);
+    await user.click(await screen.findByText("Corner Cafe"));
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(createActivity).toHaveBeenCalledOnce();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't update the payee. Please try again.",
+    );
+  });
+
+  it("stays open when an edited transaction's payee failed", async () => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });

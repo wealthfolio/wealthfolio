@@ -12,6 +12,7 @@ import {
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast as sonnerToast } from "sonner";
 
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
@@ -64,8 +65,10 @@ import {
   validateSpendingRows,
   type SpendingGridRow,
 } from "../lib/spending-grid";
-import { toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
+import { hasPayee, toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
+import type { PayeeValue } from "../types/payee";
+import { PayeePopover } from "./payee-picker";
 import { flattenTaxonomy } from "./quick-categorize-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
 
@@ -79,6 +82,7 @@ const TOGGLEABLE_COLUMNS = [
   "amount",
   "currency",
   "fxRate",
+  "payee",
   "description",
   "comment",
 ] as const;
@@ -99,6 +103,9 @@ export interface SpendingGridRowActions {
 }
 
 interface SpendingActivityDataGridProps extends SpendingGridRowActions {
+  /** Both save at once, apart from the grid's edits, and say if they did. */
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => Promise<boolean>;
+  onResumePayee: (activityIds: string[]) => Promise<boolean>;
   items: CashActivity[];
   /** Spending accounts, including inactive ones that rows may still use. */
   accounts: Account[];
@@ -121,6 +128,8 @@ interface SpendingActivityDataGridProps extends SpendingGridRowActions {
  * picks follow in one batch.
  */
 export function SpendingActivityDataGrid({
+  onSetPayee,
+  onResumePayee,
   items,
   accounts,
   categories,
@@ -153,6 +162,13 @@ export function SpendingActivityDataGrid({
     [accountById],
   );
   const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const payeeNameOf = useCallback(
+    (id: string) => {
+      const item = itemsById.get(id);
+      return (item && hasPayee(item) && item.payee?.name) || "";
+    },
+    [itemsById],
+  );
   const serverRows = useMemo(
     () => items.map((item) => toSpendingGridRow(item, accountById.get(item.accountId))),
     [items, accountById],
@@ -466,6 +482,21 @@ export function SpendingActivityDataGrid({
         meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
       },
       {
+        id: "payee",
+        // Read from the saved row: it is changed for the selected rows, apart
+        // from the grid's edits.
+        accessorFn: (row) => payeeNameOf(row.id),
+        header: t("spending:payees.payee"),
+        size: 160,
+        enableSorting: false,
+        meta: { getRenderKey: (row) => payeeNameOf(row.id) },
+        cell: ({ row }) => (
+          <div dir="auto" className="size-full truncate px-2 py-1.5 text-xs">
+            {payeeNameOf(row.original.id)}
+          </div>
+        ),
+      },
+      {
         accessorKey: "description",
         header: t("activity:datagrid.column.description"),
         size: 220,
@@ -536,6 +567,7 @@ export function SpendingActivityDataGrid({
       markForDeletion,
       optionsVersion,
       originals,
+      payeeNameOf,
       rowActions,
       t,
     ],
@@ -679,6 +711,20 @@ export function SpendingActivityDataGrid({
     () => selectedRows.filter((row) => isPendingReview(row.original)).length,
     [selectedRows],
   );
+
+  // A new row is left out until it is saved, and so is a transfer between the
+  // user's accounts, which has no payee.
+  const payeeRowIds = selectedRows
+    .map((row) => row.original.id)
+    .filter((id) => {
+      const item = itemsById.get(id);
+      return item && hasPayee(item);
+    });
+  const changePayees = async (change: (ids: string[]) => Promise<boolean>) => {
+    if (await change(payeeRowIds)) {
+      sonnerToast.success(t("spending:payees.setCount", { count: payeeRowIds.length }));
+    }
+  };
 
   const deleteSelectedRows = useCallback(() => {
     const selected = dataGrid.table.getSelectedRowModel().rows;
@@ -825,7 +871,10 @@ export function SpendingActivityDataGrid({
     });
   }, [dataGrid.table, onRefetch, resetChangeState, serverTransactions, setRows, t]);
 
-  const columnLabels = useMemo(() => ({ categoryId: t("spending:filters.category") }), [t]);
+  const columnLabels = useMemo(
+    () => ({ categoryId: t("spending:filters.category"), payee: t("spending:payees.payee") }),
+    [t],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col space-y-3" data-testid="spending-activity-grid">
@@ -841,6 +890,27 @@ export function SpendingActivityDataGrid({
         onAddRow={() => dataGrid.onRowAdd?.()}
         onDeleteSelected={deleteSelectedRows}
         onApproveSelected={approveSelectedRows}
+        selectionActions={
+          payeeRowIds.length > 0 && (
+            <PayeePopover
+              canCreate
+              onSelect={(payee) => changePayees((ids) => onSetPayee(ids, payee))}
+              onClear={() => changePayees((ids) => onSetPayee(ids, null))}
+              onResume={() => changePayees(onResumePayee)}
+              trigger={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="shrink-0 rounded-md text-xs"
+                  disabled={isSaving || isWritingCategories}
+                >
+                  <Icons.Store className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("spending:payees.set")}</span>
+                </Button>
+              }
+            />
+          )
+        }
         onSave={handleSave}
         onCancel={handleCancel}
       />

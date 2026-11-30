@@ -38,7 +38,7 @@ import {
   splitUnitsToAmount,
   toSplitUnits,
 } from "../lib/split-utils";
-import type { TransactionRowVM } from "../lib/transactions-helpers";
+import { hasPayee, type TransactionRowVM } from "../lib/transactions-helpers";
 import type { ActivitySplit, NewActivitySplit } from "../types/cash-activity";
 import { QuickCategorizePopover, type QuickCategorizeScope } from "./quick-categorize-popover";
 
@@ -308,6 +308,7 @@ export function SplitTransactionSheet({
     onOpenChange(false);
   };
 
+  const payee = activity && hasPayee(activity) ? activity.payee : null;
   const texts = activityTexts(activity?.description, activity?.notes);
 
   return (
@@ -322,8 +323,11 @@ export function SplitTransactionSheet({
         <SheetHeader className={cn(isMobile && "border-border border-b px-6 py-4 text-start")}>
           <SheetTitle>{t("spending:split.title")}</SheetTitle>
           <SheetDescription>
-            {texts.description ?? texts.note ?? t("spending:split.transactionFallback")} ·{" "}
-            {activity?.currency ?? ""}
+            {payee?.name ??
+              texts.description ??
+              texts.note ??
+              t("spending:split.transactionFallback")}{" "}
+            · {activity?.currency ?? ""}
           </SheetDescription>
         </SheetHeader>
 

@@ -20,6 +20,7 @@ import { createActivity, deleteActivity, saveActivities, updateActivity } from "
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
 import { useAccounts } from "@/hooks/use-accounts";
+import { useNameComparator } from "@/hooks/use-name-comparator";
 import { useIsCompactTableViewport, useIsMobileViewport } from "@/hooks/use-platform";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import {
@@ -91,6 +92,7 @@ import { cashActivityFlowMetadata } from "../lib/cash-activity-form-utils";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 import {
   getTransferLinkStatus,
+  hasPayee,
   isTransferCashActivity,
   stableArr,
   toRowVM,
@@ -109,7 +111,10 @@ import {
   useSetActivityEvent,
   useUnassignActivityCategory,
 } from "../hooks/use-cash-activities";
+import { usePayees, useResumeActivityPayees, useSetActivityPayees } from "../hooks/use-payees";
 import { useEventTypes, useSpendingEvents } from "../hooks/use-spending-events";
+import { NO_PAYEE_FILTER } from "../lib/payee";
+import type { PayeeValue } from "../types/payee";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import type {
@@ -214,6 +219,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const urlAccount = searchParams.get("account");
     const urlAccounts = searchParams.get("accounts") ?? urlAccount;
     const urlEvents = searchParams.get("events");
+    const urlPayees = searchParams.get("payees");
     const urlSearchQuery = searchParams.get("q");
     const urlAmountMin = searchParams.get("amountMin");
     const urlAmountMax = searchParams.get("amountMax");
@@ -265,6 +271,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const [selectedEvents, setSelectedEvents] = useState<Set<string>>(() =>
       parseSetParam(urlEvents),
     );
+    const [selectedPayees, setSelectedPayees] = useState<Set<string>>(() =>
+      parseSetParam(urlPayees),
+    );
     const [amountRange, setAmountRange] = useState<AmountRange>(() =>
       parseAmountRange(urlAmountMin, urlAmountMax),
     );
@@ -302,6 +311,10 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         const next = parseSetParam(urlEvents);
         return setsEqual(prev, next) ? prev : next;
       });
+      setSelectedPayees((prev) => {
+        const next = parseSetParam(urlPayees);
+        return setsEqual(prev, next) ? prev : next;
+      });
       setAmountRange((prev) => {
         const next = parseAmountRange(urlAmountMin, urlAmountMax);
         return sameAmountRange(prev, next) ? prev : next;
@@ -317,6 +330,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       urlCategoryId,
       urlEndDate,
       urlEvents,
+      urlPayees,
       urlSearchQuery,
       urlStartDate,
       urlStatus,
@@ -349,6 +363,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setSet("category", selectedCategories);
       setSet("subcategory", selectedSubcategories);
       setSet("events", selectedEvents);
+      setSet("payees", selectedPayees);
       setOrDelete("q", searchInputRef.current || null);
       setOrDelete("amountMin", amountRange.min != null ? String(amountRange.min) : null);
       setOrDelete("amountMax", amountRange.max != null ? String(amountRange.max) : null);
@@ -366,6 +381,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedCategories,
       selectedSubcategories,
       selectedEvents,
+      selectedPayees,
       debouncedSearch,
       amountRange,
       dateRange,
@@ -436,6 +452,19 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const replaceSplitsMutation = useReplaceActivitySplits();
     const clearSplitsMutation = useClearActivitySplits();
     const setEventMutation = useSetActivityEvent();
+    const { mutateAsync: setPayees } = useSetActivityPayees();
+    const { mutateAsync: resumePayees } = useResumeActivityPayees();
+    const { data: payees } = usePayees();
+    const compareNames = useNameComparator();
+    const payeeOptions = useMemo<FilterOption[]>(
+      () => [
+        { value: NO_PAYEE_FILTER, label: t("spending:payees.clear") },
+        ...(payees ?? [])
+          .map((payee) => ({ value: payee.id, label: payee.name }))
+          .sort((a, b) => compareNames(a.label, b.label)),
+      ],
+      [payees, compareNames, t],
+    );
 
     const allCategories = useMemo(() => {
       const map = new Map<string, TaxonomyCategory>();
@@ -476,6 +505,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         categoryIds: expandedCategoryIds,
         subcategoryIds: stableArr(selectedSubcategories),
         eventIds: stableArr(selectedEvents),
+        payeeIds: stableArr(selectedPayees),
         status: statusFilter,
         startDate: dateRange?.from ? dateRange.from.toISOString() : undefined,
         endDate: dateRange?.to
@@ -499,6 +529,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       expandedCategoryIds,
       selectedSubcategories,
       selectedEvents,
+      selectedPayees,
       statusFilter,
       dateRange,
       amountRange,
@@ -601,6 +632,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedCategories.size > 0 ||
       selectedSubcategories.size > 0 ||
       selectedEvents.size > 0 ||
+      selectedPayees.size > 0 ||
       amountRange.min != null ||
       amountRange.max != null ||
       !!dateRange?.from ||
@@ -620,6 +652,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setSelectedCategories(new Set());
       setSelectedSubcategories(new Set());
       setSelectedEvents(new Set());
+      setSelectedPayees(new Set());
       setAmountRange({ min: null, max: null });
       setDateRange(undefined);
     }, []);
@@ -798,6 +831,36 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       },
       [selectedRowIds, setEventMutation, t],
     );
+
+    const handleSetPayee = useCallback(
+      (activityIds: string[], payee: PayeeValue | null) =>
+        // The hook reports a failure.
+        setPayees({ activityIds, payee }).then(
+          () => true,
+          () => false,
+        ),
+      [setPayees],
+    );
+    const handleResumePayee = useCallback(
+      (activityIds: string[]) =>
+        resumePayees(activityIds).then(
+          () => true,
+          () => false,
+        ),
+      [resumePayees],
+    );
+    const bulkPayeeIds = () =>
+      rows
+        .filter((row) => selectedRowIds.has(row.activity.id) && hasPayee(row.activity))
+        .map((row) => row.activity.id);
+    /** Transfers between the user's accounts have no payee and are left out. */
+    const handleBulkPayee = async (change: (ids: string[]) => Promise<boolean>) => {
+      const ids = bulkPayeeIds();
+      // Kept on a failure, so the selection can be tried again.
+      if (ids.length > 0 && !(await change(ids))) return;
+      if (ids.length > 0) toast.success(t("spending:payees.setCount", { count: ids.length }));
+      setSelectedRowIds(new Set());
+    };
 
     const clearSelection = useCallback(() => setSelectedRowIds(new Set()), []);
 
@@ -1092,6 +1155,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         onAssignCategory: handleAssignCategory,
         onClearCategory: handleClearCategory,
         onSetEvent: handleSetEvent,
+        onSetPayee: handleSetPayee,
+        onResumePayee: handleResumePayee,
         onMarkReimbursement: (row: TransactionRowVM) => markReimbursementMutation.mutate(row),
         onEditSplits: setSplittingActivity,
         onEdit: handleEditRow,
@@ -1230,6 +1295,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           onSubcategoriesChange={setSelectedSubcategories}
           selectedEvents={selectedEvents}
           onEventsChange={setSelectedEvents}
+          selectedPayees={selectedPayees}
+          onPayeesChange={setSelectedPayees}
+          payeeOptions={payeeOptions}
           amountRange={amountRange}
           onAmountRangeChange={setAmountRange}
           accountOptions={accountOptions}
@@ -1270,6 +1338,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             categoryScope={bulkCategoryScope}
             onCategorize={handleBulkCategorize}
             onTagEvent={handleBulkSetEvent}
+            onSetPayee={(payee) => handleBulkPayee((ids) => handleSetPayee(ids, payee))}
+            onResumePayee={() => handleBulkPayee(handleResumePayee)}
             onDelete={handleBulkDelete}
             onClearSelection={clearSelection}
           />
@@ -1300,6 +1370,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           </Empty>
         ) : showGrid ? (
           <SpendingActivityDataGrid
+            onSetPayee={handleSetPayee}
+            onResumePayee={handleResumePayee}
             items={gridPage.items}
             accounts={spendingAccounts}
             categories={allCategories}
