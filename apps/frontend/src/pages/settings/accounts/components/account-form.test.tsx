@@ -43,16 +43,19 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     value,
     onValueChange,
     options,
+    disabled,
     "aria-label": label,
   }: {
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
+    disabled?: boolean;
     "aria-label"?: string;
   }) => (
     <select
       aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(event) => onValueChange(event.target.value)}
     >
       {options.map((option) => (
@@ -316,6 +319,29 @@ describe("AccountForm institution", () => {
     submit();
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("locks the picker and adds once while a new institution is being created", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    let finish: (platform: typeof created) => void = () => undefined;
+    platformAdapters.createPlatform.mockReturnValue(
+      new Promise<typeof created>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderForm();
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    const name = screen.getByTestId("institution-new-name");
+    fireEvent.change(name, { target: { value: "My Bank" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(institutionSelect()).toBeDisabled());
+    fireEvent.keyDown(name, { key: "Enter" });
+
+    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    finish(created);
+    await waitFor(() => expect(institutionSelect()).toBeEnabled());
+    expect(platformAdapters.createPlatform).toHaveBeenCalledTimes(1);
+    expect(institutionSelect()).toHaveValue("bank-new");
   });
 
   it("shows a synced account's institution read-only and never sends it", async () => {

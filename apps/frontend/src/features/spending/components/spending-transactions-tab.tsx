@@ -414,6 +414,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             label: a.name,
             currency: a.currency,
             accountType: a.accountType,
+            platformId: a.platformId,
             restrictionLevel: getActivityRestrictionLevel(a),
           })),
       [accounts],

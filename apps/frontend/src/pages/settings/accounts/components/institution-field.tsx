@@ -130,6 +130,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
                 onChange(next === NO_INSTITUTION ? null : next);
               }}
               options={options}
+              disabled={create.isPending}
               sheetTitle={t("account:institution")}
             />
           )}
