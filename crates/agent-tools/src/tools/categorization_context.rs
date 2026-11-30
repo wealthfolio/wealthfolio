@@ -23,6 +23,7 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivitySearchRequest, CashActivityStatusFilter,
 };
+use wealthfolio_spending::payees::normalize_payee;
 
 const DEFAULT_LIMIT: usize = 100;
 /// Max rows per categorization call; also caps explicit `activityIds`.
@@ -46,31 +47,18 @@ pub fn truncate_notes(s: &str) -> String {
     }
 }
 
-/// The text a row's payee history is keyed by: the source's description
-/// when the row has one, else its notes.
-fn history_text(activity: &wealthfolio_core::activities::Activity) -> Option<&str> {
-    activity
-        .description
-        .as_deref()
-        .filter(|description| !description.trim().is_empty())
-        .or(activity.notes.as_deref())
-}
-
-/// Normalize a notes string to a payee key: lowercase, drop numeric/symbol
-/// tokens, keep the first three tokens.
-pub fn normalize_payee(notes: &str) -> String {
-    notes
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|tok| {
-            !tok.chars()
-                .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
-        })
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_string()
+/// The text a row's history is keyed by: the name its source gave the payee
+/// when there is one, else the description, else the notes.
+fn history_text(row: &CashActivity) -> Option<&str> {
+    let activity = &row.activity;
+    [
+        row.imported_payee.as_deref(),
+        activity.description.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|text| !text.trim().is_empty())
+    .or(activity.notes.as_deref())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,7 +251,7 @@ pub async fn compute_categorization_state(
 
     let mut payee_map: HashMap<(String, String), HashMap<(String, String), usize>> = HashMap::new();
     for item in &history_response.items {
-        let Some(text) = history_text(&item.activity) else {
+        let Some(text) = history_text(item) else {
             continue;
         };
         let payee_key = normalize_payee(text);
@@ -287,7 +275,7 @@ pub async fn compute_categorization_state(
         if examples.len() >= MAX_TOTAL_EXAMPLES {
             break;
         }
-        if history_text(&item.activity).is_none() {
+        if history_text(item).is_none() {
             continue;
         }
         let notes = item.activity.notes.as_deref().unwrap_or("");
@@ -336,6 +324,7 @@ pub async fn compute_categorization_state(
         let texts = wealthfolio_spending::categorization_rules::matcher::rule_texts(
             act.notes.as_deref(),
             act.description.as_deref(),
+            target.imported_payee.as_deref(),
         );
         let rule_match =
             wealthfolio_spending::categorization_rules::matcher::match_compiled_for_taxonomy(
@@ -373,7 +362,7 @@ pub async fn compute_categorization_state(
             }
         }
 
-        let history_match = history_text(act)
+        let history_match = history_text(target)
             .map(normalize_payee)
             .filter(|k| !k.is_empty())
             .and_then(|key| {
@@ -883,27 +872,6 @@ mod tests {
     use wealthfolio_core::activities::{Activity, ActivityStatus};
     use wealthfolio_core::taxonomies::Category;
 
-    // ----- normalize_payee -------------------------------------------------
-
-    #[test]
-    fn normalize_payee_table_driven() {
-        let cases: &[(&str, &str)] = &[
-            ("SQ *MORNING OWL TORONTO #5523", "sq *morning owl"),
-            ("AMAZON.COM*A1B2", "amazon.com*a1b2"),
-            ("COBS BREAD", "cobs bread"),
-            ("", ""),
-            ("   \t  ", ""),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(
-                normalize_payee(input),
-                *expected,
-                "normalize_payee({:?})",
-                input
-            );
-        }
-    }
-
     // ----- truncate_notes --------------------------------------------------
 
     #[test]
@@ -1038,6 +1006,8 @@ mod tests {
             assignments,
             splits: Vec::new(),
             event_id: None,
+            payee: None,
+            imported_payee: None,
             transfer_link_status: None,
             net_amount: -10.0,
             net_amount_base: None,
@@ -1045,6 +1015,19 @@ mod tests {
             cash_balance: None,
             cash_balance_currency: None,
         }
+    }
+
+    #[test]
+    fn history_is_keyed_by_the_imported_payee_then_the_description_then_the_notes() {
+        let mut row = make_cash_activity("row", "acct-1", "2024-06-15T00:00:00Z", false, false);
+        row.activity.notes = Some("Lunch".to_string());
+        assert_eq!(history_text(&row), Some("Lunch"));
+        row.activity.description = Some("CARD 3021".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some(" ".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some("Cafe Nero".to_string());
+        assert_eq!(history_text(&row), Some("Cafe Nero"));
     }
 
     #[test]

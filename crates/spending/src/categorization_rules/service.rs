@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::cash_activities::CashActivityServiceTrait;
+use crate::cash_activities::model::CashFlowBucket;
+use crate::cash_activities::{CashActivity, CashActivityServiceTrait};
 use anyhow::Result;
 use tokio::sync::Mutex;
 
@@ -21,14 +22,39 @@ use crate::activity_assignments::{
     ActivityTaxonomyAssignmentService, NewActivityTaxonomyAssignment,
 };
 use crate::error::SpendingError;
+use crate::payees::{
+    accepts_automatic_payee, ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment,
+    PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
+};
 
 pub struct CategorizationRulesService {
     repo: Arc<dyn CategorizationRulesRepositoryTrait>,
     cash_service: Arc<dyn CashActivityServiceTrait>,
     assignment_service: Arc<ActivityTaxonomyAssignmentService>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
     /// Serializes reruns against each other. Current manual/split protection
     /// is enforced independently inside the shared assignment writer.
     rerun_lock: Arc<Mutex<()>>,
+}
+
+/// What a run reads: the rows in scope, the rules, and the rows' payees. No
+/// payees when they cannot be read; the rows are then categorized without.
+struct RuleRun {
+    activities: Vec<CashActivity>,
+    rules: Vec<CategorizationRule>,
+    payees: Option<RunPayees>,
+}
+
+struct RunPayees {
+    links: HashMap<String, ActivityPayee>,
+    directory: PayeeDirectory,
+}
+
+impl RuleRun {
+    fn imported_payee(&self, activity_id: &str) -> Option<&str> {
+        let link = self.payees.as_ref()?.links.get(activity_id)?;
+        link.imported_name.as_deref()
+    }
 }
 
 impl CategorizationRulesService {
@@ -36,11 +62,13 @@ impl CategorizationRulesService {
         repo: Arc<dyn CategorizationRulesRepositoryTrait>,
         cash_service: Arc<dyn CashActivityServiceTrait>,
         assignment_service: Arc<ActivityTaxonomyAssignmentService>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             repo,
             cash_service,
             assignment_service,
+            payees,
             rerun_lock: Arc::new(Mutex::new(())),
         }
     }
@@ -198,6 +226,10 @@ impl CategorizationRulesService {
     ///
     /// **Manual categorizations (`source = "manual"`) are always preserved**, in
     /// both modes. A user's explicit choice should never be wiped by a rule re-run.
+    ///
+    /// Payees are set first, in the same mode: only on rows without one, or
+    /// also over those a rule or an import set. A failure there is logged and
+    /// does not keep the rows from being categorized.
     pub async fn rerun_all(
         &self,
         account_ids: &[String],
@@ -217,7 +249,11 @@ impl CategorizationRulesService {
             return Ok(Default::default());
         }
         let _guard = self.rerun_lock.lock().await;
-        let (matched, items, incompatible, without_target) = self.plan_rerun(account_ids).await?;
+        let run = self.load_run(account_ids).await?;
+        if let Err(err) = self.assign_payees(&run, !only_uncategorized).await {
+            log::error!("Could not set payees, categorizing without them: {err}");
+        }
+        let (matched, items, incompatible, without_target) = plan_rerun(&run);
         let mut decisions = self
             .assignment_service
             .apply_rules_detailed(items, only_uncategorized)
@@ -234,7 +270,8 @@ impl CategorizationRulesService {
         if account_ids.is_empty() {
             return Ok(Default::default());
         }
-        let (matched, items, incompatible, without_target) = self.plan_rerun(account_ids).await?;
+        let run = self.load_run(account_ids).await?;
+        let (matched, items, incompatible, without_target) = plan_rerun(&run);
         let mut decisions = self
             .assignment_service
             .preview_rules(items, only_uncategorized)
@@ -244,73 +281,64 @@ impl CategorizationRulesService {
         Ok(super::model::CategorizationRunSummary { matched, decisions })
     }
 
-    async fn plan_rerun(
-        &self,
-        account_ids: &[String],
-    ) -> Result<(usize, Vec<NewActivityTaxonomyAssignment>, usize, usize)> {
+    async fn load_run(&self, account_ids: &[String]) -> Result<RuleRun> {
         let activities = self.cash_service.list_for_rules(account_ids).await?;
-
         let rules = self.repo.list().await?;
-        let compiled = compile_rules(&rules);
-
-        let mut matched_count = 0usize;
-        let mut incompatible = 0;
-        let mut without_target = 0;
-        let mut writes: Vec<NewActivityTaxonomyAssignment> = Vec::with_capacity(activities.len());
-        for row in &activities {
-            let a = &row.activity;
-            let texts = rule_texts(a.notes.as_deref(), a.description.as_deref());
-            let Some(m) = match_compiled_for_taxonomy(
-                &compiled,
-                row.cash_flow_bucket.taxonomy_id(),
-                &texts,
-                a.effective_type(),
-                &a.account_id,
-                a.amount.map(|d| d.abs()),
-            ) else {
-                if match_compiled(
-                    &compiled,
-                    &texts,
-                    a.effective_type(),
-                    &a.account_id,
-                    a.amount.map(|d| d.abs()),
-                )
-                .is_some()
-                {
-                    matched_count += 1;
-                    // A mismatch only explains rows it leaves uncategorized; once
-                    // the row has a category in its own taxonomy, it is settled.
-                    let own_taxonomy = row.cash_flow_bucket.taxonomy_id();
-                    let categorized = row
-                        .assignments
-                        .iter()
-                        .map(|assignment| assignment.taxonomy_id.as_str())
-                        .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
-                        .any(|taxonomy_id| Some(taxonomy_id) == own_taxonomy);
-                    if !categorized {
-                        incompatible += 1;
-                    }
-                }
-                continue;
-            };
-            matched_count += 1;
-            if let (Some(tax_id), Some(cat_id)) =
-                (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
-            {
-                writes.push(NewActivityTaxonomyAssignment {
-                    id: None,
-                    activity_id: a.id.clone(),
-                    taxonomy_id: tax_id,
-                    category_id: cat_id,
-                    weight: 10_000,
-                    source: "rule".to_string(),
-                });
-            } else {
-                without_target += 1;
+        let payees = match self.load_payees(&activities).await {
+            Ok(payees) => Some(payees),
+            Err(err) => {
+                log::error!("Could not read payees, running rules without them: {err}");
+                None
             }
-        }
+        };
+        Ok(RuleRun {
+            activities,
+            rules,
+            payees,
+        })
+    }
 
-        Ok((matched_count, writes, incompatible, without_target))
+    async fn load_payees(&self, activities: &[CashActivity]) -> Result<RunPayees> {
+        let ids: Vec<String> = activities.iter().map(|a| a.activity.id.clone()).collect();
+        Ok(RunPayees {
+            links: self.payees.links_for_activities(&ids).await?,
+            directory: self.payees.directory().await?,
+        })
+    }
+
+    /// Finds and sets the payees of the rows that accept one. Rows that are
+    /// neither spending, income nor saving, such as a linked transfer between
+    /// the user's accounts, have none.
+    async fn assign_payees(&self, run: &RuleRun, overwrite: bool) -> Result<()> {
+        let Some(payees) = &run.payees else {
+            return Ok(());
+        };
+        let open: Vec<&str> = run
+            .activities
+            .iter()
+            .filter(|row| row.cash_flow_bucket != CashFlowBucket::Neutral)
+            .map(|row| row.activity.id.as_str())
+            .filter(|id| {
+                accepts_automatic_payee(payees.links.get(*id), &payees.directory, overwrite)
+            })
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let history = PayeeHistory::new(&self.payees.history().await?, &payees.directory);
+        let assignments: Vec<AutomaticPayeeAssignment> = open
+            .into_iter()
+            .filter_map(|id| {
+                Some(AutomaticPayeeAssignment {
+                    activity_id: id.to_string(),
+                    payee: AutomaticPayee::find(None, run.imported_payee(id), &history)?,
+                })
+            })
+            .collect();
+        if assignments.is_empty() {
+            return Ok(());
+        }
+        self.payees.assign_automatic(assignments, overwrite).await
     }
 
     /// List the bundled presets, marking which ones the user already has installed
@@ -430,6 +458,77 @@ impl CategorizationRulesService {
     }
 }
 
+/// The categories the rules set, with what the run reports: the rows a rule
+/// matched, those only a rule of another taxonomy matched, and those whose
+/// rule has no category.
+fn plan_rerun(run: &RuleRun) -> (usize, Vec<NewActivityTaxonomyAssignment>, usize, usize) {
+    let activities = &run.activities;
+    let compiled = compile_rules(&run.rules);
+
+    let mut matched_count = 0usize;
+    let mut incompatible = 0;
+    let mut without_target = 0;
+    let mut writes: Vec<NewActivityTaxonomyAssignment> = Vec::with_capacity(activities.len());
+    for row in activities {
+        let a = &row.activity;
+        let texts = rule_texts(
+            a.notes.as_deref(),
+            a.description.as_deref(),
+            run.imported_payee(&a.id),
+        );
+        let Some(m) = match_compiled_for_taxonomy(
+            &compiled,
+            row.cash_flow_bucket.taxonomy_id(),
+            &texts,
+            a.effective_type(),
+            &a.account_id,
+            a.amount.map(|d| d.abs()),
+        ) else {
+            if match_compiled(
+                &compiled,
+                &texts,
+                a.effective_type(),
+                &a.account_id,
+                a.amount.map(|d| d.abs()),
+            )
+            .is_some()
+            {
+                matched_count += 1;
+                // A mismatch only explains rows it leaves uncategorized; once
+                // the row has a category in its own taxonomy, it is settled.
+                let own_taxonomy = row.cash_flow_bucket.taxonomy_id();
+                let categorized = row
+                    .assignments
+                    .iter()
+                    .map(|assignment| assignment.taxonomy_id.as_str())
+                    .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
+                    .any(|taxonomy_id| Some(taxonomy_id) == own_taxonomy);
+                if !categorized {
+                    incompatible += 1;
+                }
+            }
+            continue;
+        };
+        matched_count += 1;
+        if let (Some(tax_id), Some(cat_id)) =
+            (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
+        {
+            writes.push(NewActivityTaxonomyAssignment {
+                id: None,
+                activity_id: a.id.clone(),
+                taxonomy_id: tax_id,
+                category_id: cat_id,
+                weight: 10_000,
+                source: "rule".to_string(),
+            });
+        } else {
+            without_target += 1;
+        }
+    }
+
+    (matched_count, writes, incompatible, without_target)
+}
+
 /// Pure native validation for previews and reviewed rule edits.
 pub fn validate_rule_input(rule: &NewCategorizationRule) -> Result<()> {
     validate_rule_scope(rule.is_global, rule.account_id.as_deref())?;
@@ -513,6 +612,7 @@ mod tests {
     use crate::activity_assignments::{
         ActivityTaxonomyAssignment, ActivityTaxonomyAssignmentRepositoryTrait,
     };
+    use crate::payees::testing::MemoryPayees;
     use async_trait::async_trait;
     use chrono::{DateTime, NaiveDate, Utc};
     use std::sync::Mutex;
@@ -741,6 +841,16 @@ mod tests {
 
     #[async_trait]
     impl ActivityTaxonomyAssignmentRepositoryTrait for MockAssignmentRepo {
+        async fn preview_rules(
+            &self,
+            items: Vec<NewActivityTaxonomyAssignment>,
+            _: bool,
+        ) -> Result<crate::activity_assignments::RuleAssignmentResult> {
+            Ok(crate::activity_assignments::RuleAssignmentResult {
+                eligible: items.len(),
+                ..Default::default()
+            })
+        }
         async fn list_for_activity(&self, _: &str) -> Result<Vec<ActivityTaxonomyAssignment>> {
             unimplemented!()
         }
@@ -1251,6 +1361,7 @@ mod tests {
             Arc::new(ActivityTaxonomyAssignmentService::new(
                 assignment_repo.clone(),
             )),
+            Arc::new(MemoryPayees::default()),
         );
 
         let summary = svc
@@ -1294,6 +1405,7 @@ mod tests {
             Arc::new(ActivityTaxonomyAssignmentService::new(
                 assignment_repo.clone(),
             )),
+            Arc::new(MemoryPayees::default()),
         );
 
         let summary = svc
@@ -1346,6 +1458,7 @@ mod tests {
             Arc::new(ActivityTaxonomyAssignmentService::new(
                 assignment_repo.clone(),
             )),
+            Arc::new(MemoryPayees::default()),
         );
 
         for only_uncategorized in [true, false] {
@@ -1388,6 +1501,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let matched = svc
@@ -1444,6 +1558,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let _ = svc.rerun_all(&["acct1".to_string()], false).await.unwrap();
@@ -1478,6 +1593,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         ));
 
         let svc_a = svc.clone();
@@ -1527,6 +1643,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let err = svc
@@ -1572,6 +1689,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let err = svc
@@ -1617,6 +1735,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let err = svc
@@ -1666,6 +1785,7 @@ mod tests {
             rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
 
         let err = svc
@@ -1713,6 +1833,7 @@ mod tests {
             rules_repo.clone() as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
         let mut resolver = HashMap::new();
         resolver.insert(
@@ -1892,6 +2013,7 @@ mod tests {
             rules_repo.clone() as Arc<dyn CategorizationRulesRepositoryTrait>,
             activity_repo as Arc<dyn CashActivityServiceTrait>,
             assignment_service,
+            Arc::new(MemoryPayees::default()),
         );
         (svc, rules_repo, assignment_repo)
     }
@@ -2148,5 +2270,183 @@ mod tests {
 
         let matched = svc.rerun_all(&["acct1".to_string()], false).await.unwrap();
         assert_eq!(matched, 2);
+    }
+
+    // ----- payees ----------------------------------------------------------
+
+    fn payee_service(
+        rules: Vec<CategorizationRule>,
+        activities: Vec<Activity>,
+        payees: &Arc<MemoryPayees>,
+    ) -> (CategorizationRulesService, Arc<MockAssignmentRepo>) {
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(rules),
+            }),
+            Arc::new(MockActivityRepo {
+                activities,
+                assignments: vec![],
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+            payees.clone(),
+        );
+        (service, assignment_repo)
+    }
+
+    fn linked(payee: &str, source: &str) -> Option<(Option<String>, String)> {
+        Some((Some(payee.to_string()), source.to_string()))
+    }
+
+    /// Both modes resolve rows without a payee. Only an overwriting run
+    /// changes one an import or a rule set, and it keeps it when nothing else
+    /// is found. What the user chose or cleared, a payee that was deleted, a
+    /// transfer between the user's accounts and a row without an imported name
+    /// are left alone, and notes never make a payee.
+    #[tokio::test]
+    async fn a_run_sets_payees_in_its_mode() {
+        let ids = [
+            "new",
+            "known",
+            "wrong",
+            "by_rule",
+            "manual",
+            "cleared",
+            "deleted",
+            "moved_in",
+            "moved_out",
+            "note_only",
+        ];
+        let mut activities: Vec<Activity> = ids
+            .iter()
+            .map(|id| mk_activity(id, "acct1", "CAFE NERO"))
+            .collect();
+        for activity in &mut activities {
+            let transfer_type = match activity.id.as_str() {
+                "moved_in" => "TRANSFER_IN",
+                "moved_out" => "TRANSFER_OUT",
+                _ => continue,
+            };
+            activity.activity_type = transfer_type.to_string();
+            activity.source_group_id = Some("pair".to_string());
+        }
+
+        for overwrite in [false, true] {
+            let payees = Arc::new(MemoryPayees::default());
+            for id in ["Known", "Wrong", "Ruled", "Chosen"] {
+                payees.add_payee(id);
+            }
+            for history in ["h1", "h2"] {
+                payees.set_link(history, Some("Known"), Some("KNOWN*1"), "manual");
+            }
+            payees.set_link("new", None, Some("New  Shop"), "import");
+            payees.set_link("known", None, Some("known*1"), "import");
+            payees.set_link("wrong", Some("Wrong"), Some("KNOWN*1"), "import");
+            payees.set_link("by_rule", Some("Ruled"), None, "rule");
+            payees.set_link("manual", Some("Chosen"), Some("KNOWN*1"), "manual");
+            payees.set_link("cleared", None, Some("Cleared"), "manual");
+            payees.set_link("deleted", Some("gone"), Some("Deleted"), "import");
+            payees.set_link("moved_in", None, Some("Own account"), "import");
+            payees.set_link("moved_out", None, Some("Own account"), "import");
+
+            let (service, _) = payee_service(vec![], activities.clone(), &payees);
+            service
+                .preview_rerun(&["acct1".to_string()], !overwrite)
+                .await
+                .unwrap();
+            assert_eq!(payees.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+            service
+                .rerun_all(&["acct1".to_string()], !overwrite)
+                .await
+                .unwrap();
+
+            assert_eq!(payees.link("new"), linked("New  Shop", "import"));
+            assert_eq!(payees.link("known"), linked("Known", "import"));
+            let corrected = if overwrite { "Known" } else { "Wrong" };
+            assert_eq!(payees.link("wrong"), linked(corrected, "import"));
+            assert_eq!(payees.link("by_rule"), linked("Ruled", "rule"));
+            assert_eq!(payees.link("manual"), linked("Chosen", "manual"));
+            assert_eq!(payees.link("cleared"), Some((None, "manual".into())));
+            assert_eq!(payees.link("deleted"), linked("gone", "import"));
+            assert_eq!(payees.link("moved_in"), Some((None, "import".into())));
+            assert_eq!(payees.link("moved_out"), Some((None, "import".into())));
+            assert_eq!(payees.link("note_only"), None);
+            assert_eq!(payees.payees.lock().unwrap().len(), 5);
+
+            // A second run finds nothing left to set.
+            let writes = payees.writes.load(std::sync::atomic::Ordering::SeqCst);
+            service
+                .rerun_all(&["acct1".to_string()], !overwrite)
+                .await
+                .unwrap();
+            assert_eq!(
+                payees.writes.load(std::sync::atomic::Ordering::SeqCst),
+                writes
+            );
+        }
+    }
+
+    /// A rule written against the old note text matches the payee column,
+    /// which no longer lands in the notes; a missing name matches nothing.
+    #[tokio::test]
+    async fn rules_test_the_imported_payee_name_on_its_own() {
+        let payees = Arc::new(MemoryPayees::default());
+        payees.set_link("named", None, Some(" Cafe Nero "), "import");
+        let mut exact = mk_rule("exact", "cafe nero", "spending_categories", "cat_food", 1);
+        exact.match_type = RuleMatchType::Exact;
+        let mut blank = mk_rule("blank", "", "spending_categories", "cat_blank", 9);
+        blank.match_type = RuleMatchType::Exact;
+        let activities = vec![
+            mk_activity("named", "acct1", "Lunch"),
+            mk_activity("unnamed", "acct1", "Lunch"),
+        ];
+        let (service, assignments) = payee_service(vec![exact, blank], activities, &payees);
+        let summary = service
+            .rerun_detailed(&["acct1".to_string()], true)
+            .await
+            .unwrap();
+        assert_eq!(summary.matched, 1);
+        let writes = assignments.writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(
+            (
+                writes[0].activity_id.as_str(),
+                writes[0].category_id.as_str()
+            ),
+            ("named", "cat_food")
+        );
+    }
+
+    /// The rows are categorized also when their payees cannot be written or
+    /// read; without reading them, the imported names cannot match.
+    #[tokio::test]
+    async fn a_payee_failure_does_not_keep_rows_from_being_categorized() {
+        use std::sync::atomic::Ordering;
+        for (fail_reads, categorized) in [(false, 2), (true, 1)] {
+            let payees = Arc::new(MemoryPayees::default());
+            payees.fail_reads.store(fail_reads, Ordering::SeqCst);
+            payees.fail_writes.store(true, Ordering::SeqCst);
+            payees.set_link("by_name", None, Some("CAFE NERO"), "import");
+            let rule = mk_rule("r", "CAFE", "spending_categories", "cat_food", 1);
+            let activities = vec![
+                mk_activity("by_note", "acct1", "CAFE"),
+                mk_activity("by_name", "acct1", "Lunch"),
+            ];
+            let (service, assignments) = payee_service(vec![rule], activities, &payees);
+            let preview = service
+                .preview_rerun(&["acct1".to_string()], true)
+                .await
+                .unwrap();
+            assert_eq!(preview.matched, categorized);
+            let summary = service
+                .rerun_detailed(&["acct1".to_string()], true)
+                .await
+                .unwrap();
+            assert_eq!(summary.matched, categorized);
+            assert_eq!(assignments.writes.lock().unwrap().len(), categorized);
+            assert_eq!(payees.link("by_name"), Some((None, "import".into())));
+        }
     }
 }
