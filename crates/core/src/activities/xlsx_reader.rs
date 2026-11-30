@@ -25,6 +25,12 @@ const CFB_MAGIC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 /// the cap stops one far-off cell from allocating a whole sheet.
 const MAX_CELLS: u64 = 5_000_000;
 
+/// Unpacked bytes any one part of the workbook may declare. Opening a workbook
+/// reads its shared strings and styles whole, before the cell cap applies, so
+/// a few megabytes of compressed text could otherwise unpack to gigabytes. The
+/// `zip` reader stops at the declared size, so checking it bounds what is read.
+const MAX_PART_SIZE: u64 = 64 * 1024 * 1024;
+
 /// Whether the bytes are a spreadsheet container rather than CSV text.
 pub(crate) fn is_spreadsheet(content: &[u8]) -> bool {
     content.starts_with(ZIP_MAGIC) || content.starts_with(CFB_MAGIC)
@@ -33,6 +39,7 @@ pub(crate) fn is_spreadsheet(content: &[u8]) -> bool {
 /// Reads the first visible worksheet into rows of text cells, writing a number
 /// cell's fraction after `decimal_separator`.
 pub(crate) fn read_xlsx_rows(content: &[u8], decimal_separator: char) -> Result<Vec<Vec<String>>> {
+    check_part_sizes(content)?;
     let mut workbook = Xlsx::new(Cursor::new(content)).map_err(open_error)?;
     let sheet = workbook
         .sheets_metadata()
@@ -77,6 +84,24 @@ pub(crate) fn read_xlsx_rows(content: &[u8], decimal_separator: char) -> Result<
         row.resize(width, String::new());
     }
     Ok(rows)
+}
+
+/// Refuses a workbook with a part that would unpack past `MAX_PART_SIZE`,
+/// reading only the archive's directory. calamine opens the same bytes with the
+/// same `zip` reader, so a file that has no readable directory here, such as an
+/// OLE file, is left to calamine, which tells a password-protected workbook
+/// from an older `.xls`. A ZIP found after an OLE header is checked too.
+fn check_part_sizes(content: &[u8]) -> Result<()> {
+    let Ok(archive) = zip::ZipArchive::new(Cursor::new(content)) else {
+        return Ok(());
+    };
+    for index in 0..archive.len() {
+        let part = archive.by_index_data(index).map_err(|_| unreadable())?;
+        if part.size() > MAX_PART_SIZE {
+            return Err(invalid("The spreadsheet is too large to import."));
+        }
+    }
+    Ok(())
 }
 
 fn cell_text(value: &DataRef<'_>, decimal_separator: char) -> String {
@@ -372,6 +397,30 @@ mod tests {
             matches!(error, Error::Validation(ValidationError::InvalidInput(_))),
             "{error}"
         );
+    }
+
+    #[test]
+    fn refuses_a_part_that_unpacks_too_large() {
+        // A shared string table that compresses to well under a megabyte.
+        let text = "a".repeat(MAX_PART_SIZE as usize);
+        let content = workbook(
+            &[("Sheet1", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#)],
+            &[&text],
+        );
+        assert!(content.len() < 1024 * 1024);
+
+        // Also behind an OLE header, which calamine passes over to open the ZIP.
+        let mut behind_ole = CFB_MAGIC.to_vec();
+        behind_ole.extend([0; 504]);
+        behind_ole.extend(&content);
+
+        for content in [content, behind_ole] {
+            let error = read_xlsx_rows(&content, '.').unwrap_err();
+            assert!(
+                matches!(error, Error::Validation(ValidationError::InvalidInput(_))),
+                "{error}"
+            );
+        }
     }
 
     #[test]
