@@ -143,6 +143,8 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
             aria-label={t("common:image.title_platform")}
             title={t("common:image.title_platform")}
             data-testid="institution-logo-button"
+            // Adding an institution selects it, which would change the open dialog's target.
+            disabled={create.isPending}
             onClick={() => setLogoOpen(true)}
           >
             <Icons.ImageUp className="size-4" />

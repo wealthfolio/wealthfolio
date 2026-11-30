@@ -3,7 +3,12 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { EntityImage, EntityImageSummary } from "@/lib/types";
-import { EntityImageRegistry, useAssetLogoOverride, useEntityImage } from "./entity-image-registry";
+import {
+  EntityImageRegistry,
+  useAssetLogoOverride,
+  useEntityImage,
+  type EntityImageSlot,
+} from "./entity-image-registry";
 
 vi.mock("@/adapters", () => ({ getEntityImage: vi.fn() }));
 
@@ -292,6 +297,33 @@ describe("entity image slots", () => {
       expect.objectContaining({ entityType: "goal", entityId: "g1", role: "cover" }),
     );
     expect(result.current.dataUri).toBe("data:image/jpeg;base64,bytes-g1");
+  });
+
+  it("never gives one owner's newer image to another owner of the old hash", async () => {
+    const platform = { entityType: "platform", entityId: "BANK", role: "logo" } as const;
+    const fetchImage = vi.fn((slot: EntityImageSlot) =>
+      Promise.resolve(
+        slot.entityType === "platform"
+          ? { ...logo("BANK", "sha-replaced"), entityType: "platform" as const }
+          : logo("a1", "sha-shared"),
+      ),
+    );
+    const registry = new EntityImageRegistry(fetchImage);
+    // The bank's logo was replaced, but the index still names the shared hash.
+    registry.setIndex([
+      summary({ assetId: "a1", displayCode: "AAPL", sha256: "sha-shared" }),
+      { ...cover, ...platform, sha256: "sha-shared" },
+    ]);
+
+    const [bank, asset] = await Promise.all([
+      registry.ensureLoaded(registry.resolveSlot(platform)!),
+      registry.load({ symbol: "AAPL" }),
+    ]);
+
+    expect(bank).toBeUndefined();
+    expect(asset).toBe("data:image/png;base64,bytes-a1");
+    expect(registry.getDataUri("sha-shared")).toBe("data:image/png;base64,bytes-a1");
+    expect(registry.getDataUri("sha-replaced")).toBe("data:image/png;base64,bytes-BANK");
   });
 
   it("returns nothing for a slot without an owner id", () => {

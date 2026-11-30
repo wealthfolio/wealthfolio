@@ -321,7 +321,7 @@ describe("AccountForm institution", () => {
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
   });
 
-  it("locks the picker and adds once while a new institution is being created", async () => {
+  it("locks the picker and logo button, and adds once, while a new institution is being created", async () => {
     const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
     let finish: (platform: typeof created) => void = () => undefined;
     platformAdapters.createPlatform.mockReturnValue(
@@ -329,17 +329,22 @@ describe("AccountForm institution", () => {
         finish = resolve;
       }),
     );
-    renderForm();
+    renderForm({ platformId: "bank-1" });
+    const logoButton = await screen.findByTestId("institution-logo-button");
+    expect(logoButton).toBeEnabled();
     fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
     const name = screen.getByTestId("institution-new-name");
     fireEvent.change(name, { target: { value: "My Bank" } });
     fireEvent.keyDown(name, { key: "Enter" });
     await waitFor(() => expect(institutionSelect()).toBeDisabled());
+    // Opening the dialog now would let the new institution replace its target.
+    expect(logoButton).toBeDisabled();
     fireEvent.keyDown(name, { key: "Enter" });
 
     platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
     finish(created);
     await waitFor(() => expect(institutionSelect()).toBeEnabled());
+    expect(screen.getByTestId("institution-logo-button")).toBeEnabled();
     expect(platformAdapters.createPlatform).toHaveBeenCalledTimes(1);
     expect(institutionSelect()).toHaveValue("bank-new");
   });
