@@ -145,6 +145,7 @@ pub struct AppState {
     pub spending_settings_service: Arc<wealthfolio_spending::settings::SpendingSettingsService>,
     pub cash_activity_service: Arc<wealthfolio_spending::cash_activities::CashActivityService>,
     pub payee_service: Arc<wealthfolio_spending::payees::PayeeService>,
+    pub subscription_service: Arc<wealthfolio_spending::recurring::SubscriptionService>,
     pub categorization_rules_service:
         Arc<wealthfolio_spending::categorization_rules::CategorizationRulesService>,
     pub events_service: Arc<wealthfolio_spending::events::EventsService>,
@@ -901,6 +902,16 @@ async fn initialize_profile_state(
     let payee_service = Arc::new(wealthfolio_spending::payees::PayeeService::new(
         payee_repository.clone(),
     ));
+    let subscription_service = Arc::new(wealthfolio_spending::recurring::SubscriptionService::new(
+        Arc::new(
+            wealthfolio_storage_sqlite::spending::subscriptions::SubscriptionRepository::new(
+                pool.clone(),
+                writer.clone(),
+            ),
+        ),
+        cash_activity_service.clone(),
+        fx_service.clone(),
+    ));
 
     let category_merge_service = Arc::new(wealthfolio_spending::category_merge::CategoryMergeService::new(
         Arc::new(wealthfolio_storage_sqlite::spending::category_merge::CategoryMergeRepository::new(pool.clone(), writer.clone())),
@@ -1255,6 +1266,7 @@ async fn initialize_profile_state(
         cash_activity_service,
         categorization_rules_service,
         payee_service,
+        subscription_service,
         events_service,
         budget_service,
         category_merge_service,

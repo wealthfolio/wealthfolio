@@ -263,6 +263,10 @@ export const COMMANDS: CommandMap = {
   delete_payee: { method: "DELETE", path: "/spending/payees" },
   get_payee_usage: { method: "GET", path: "/spending/payee-usage" },
   set_activity_payees: { method: "PUT", path: "/spending/activity-payees" },
+  get_subscriptions: { method: "GET", path: "/spending/subscriptions" },
+  decide_subscription: { method: "POST", path: "/spending/subscriptions" },
+  update_subscription: { method: "PUT", path: "/spending/subscriptions" },
+  merge_subscription_duplicates: { method: "POST", path: "/spending/subscriptions" },
   set_unresolved_payees: { method: "PUT", path: "/spending/activity-payees/unresolved" },
   list_similar_activities: { method: "GET", path: "/spending/similar-activities" },
   resume_activity_payees: { method: "POST", path: "/spending/activity-payees/resume" },
@@ -1607,6 +1611,24 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "list_payee_brands":
     case "get_payee_usage":
       break;
+    case "get_subscriptions":
+      break;
+    case "decide_subscription": {
+      const { decision } = payload as { decision: Record<string, unknown> };
+      body = JSON.stringify(decision);
+      break;
+    }
+    case "update_subscription": {
+      const { id, patch } = payload as { id: string; patch: Record<string, unknown> };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify(patch);
+      break;
+    }
+    case "merge_subscription_duplicates": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}/merge`;
+      break;
+    }
     case "list_similar_activities": {
       const { activityId } = payload as { activityId: string };
       url += `/${encodeURIComponent(activityId)}`;

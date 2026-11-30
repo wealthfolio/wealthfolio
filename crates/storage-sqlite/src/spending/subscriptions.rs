@@ -1,0 +1,252 @@
+//! Storage adapter for spending::recurring: the user's decisions about
+//! recurring payments. The payee has no foreign key, so a write that selects
+//! one checks, in its own transaction, that it exists.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use diesel::prelude::*;
+use diesel::sqlite::SqliteConnection;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
+use crate::errors::StorageError;
+use crate::schema::spending_subscriptions;
+use crate::spending::payees::{load_directory, require_payee};
+use wealthfolio_core::errors::ValidationError;
+use wealthfolio_core::sync::SyncEntity;
+use wealthfolio_spending::recurring::{
+    resolve_subscriptions, Cadence, NewSubscription, PaymentDirection, Subscription,
+    SubscriptionRepositoryTrait, SubscriptionStatus, UpdateSubscription,
+};
+
+#[derive(Queryable, Selectable, Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
+#[diesel(table_name = crate::schema::spending_subscriptions)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionDB {
+    pub id: String,
+    pub payee_id: String,
+    pub direction: String,
+    pub currency: String,
+    pub cadence: String,
+    pub anchor_date: String,
+    pub expected_amount: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl crate::sync::SyncOutboxModel for SubscriptionDB {
+    const ENTITY: SyncEntity = SyncEntity::SpendingSubscription;
+    fn sync_entity_id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl SubscriptionDB {
+    /// None for a value this app does not know.
+    fn read(self) -> Option<Subscription> {
+        let instant = |text: &str| {
+            DateTime::parse_from_rfc3339(text)
+                .map(|instant| instant.with_timezone(&Utc))
+                .unwrap_or_default()
+        };
+        Some(Subscription {
+            direction: PaymentDirection::try_parse(&self.direction)?,
+            cadence: Cadence::try_parse(&self.cadence)?,
+            anchor_date: self.anchor_date.parse().ok()?,
+            expected_amount: self.expected_amount.parse().ok()?,
+            status: SubscriptionStatus::try_parse(&self.status)?,
+            created_at: instant(&self.created_at),
+            updated_at: instant(&self.updated_at),
+            id: self.id,
+            payee_id: self.payee_id,
+            currency: self.currency,
+        })
+    }
+}
+
+impl From<&Subscription> for SubscriptionDB {
+    fn from(subscription: &Subscription) -> Self {
+        Self {
+            id: subscription.id.clone(),
+            payee_id: subscription.payee_id.clone(),
+            direction: subscription.direction.as_str().to_string(),
+            currency: subscription.currency.clone(),
+            cadence: subscription.cadence.as_str().to_string(),
+            anchor_date: subscription.anchor_date.to_string(),
+            expected_amount: subscription.expected_amount.normalize().to_string(),
+            status: subscription.status.as_str().to_string(),
+            created_at: subscription.created_at.to_rfc3339(),
+            updated_at: subscription.updated_at.to_rfc3339(),
+        }
+    }
+}
+
+fn load(conn: &mut SqliteConnection) -> wealthfolio_core::Result<Vec<Subscription>> {
+    let rows = spending_subscriptions::table
+        .select(SubscriptionDB::as_select())
+        .load::<SubscriptionDB>(conn)
+        .map_err(StorageError::from)?;
+    Ok(rows.into_iter().filter_map(SubscriptionDB::read).collect())
+}
+
+fn require(subscriptions: Vec<Subscription>, id: &str) -> wealthfolio_core::Result<Subscription> {
+    subscriptions
+        .into_iter()
+        .find(|subscription| subscription.id == id)
+        .ok_or_else(|| {
+            ValidationError::InvalidInput("Subscription no longer exists".to_string()).into()
+        })
+}
+
+fn save_changed(
+    tx: &mut DbWriteTx<'_>,
+    subscription: &Subscription,
+) -> wealthfolio_core::Result<()> {
+    let row = SubscriptionDB::from(subscription);
+    diesel::update(spending_subscriptions::table.find(&row.id))
+        .set(&row)
+        .execute(tx.conn())
+        .map_err(StorageError::from)?;
+    tx.update(&row)?;
+    Ok(())
+}
+
+fn delete_all(
+    tx: &mut DbWriteTx<'_>,
+    subscriptions: impl IntoIterator<Item = Subscription>,
+) -> wealthfolio_core::Result<()> {
+    for subscription in subscriptions {
+        diesel::delete(spending_subscriptions::table.find(&subscription.id))
+            .execute(tx.conn())
+            .map_err(StorageError::from)?;
+        tx.delete::<SubscriptionDB>(subscription.id);
+    }
+    Ok(())
+}
+
+pub struct SubscriptionRepository {
+    pool: Arc<DbPool>,
+    writer: WriteHandle,
+}
+
+impl SubscriptionRepository {
+    pub fn new(pool: Arc<DbPool>, writer: WriteHandle) -> Self {
+        Self { pool, writer }
+    }
+}
+
+#[async_trait]
+impl SubscriptionRepositoryTrait for SubscriptionRepository {
+    async fn list(&self) -> Result<Vec<Subscription>> {
+        Ok(load(&mut *get_connection(&self.pool)?)?)
+    }
+
+    async fn decide(&self, decision: NewSubscription) -> Result<Subscription> {
+        let saved = self
+            .writer
+            .exec_tx(move |tx| {
+                let payees = load_directory(tx.conn())?;
+                let now = Utc::now();
+                let new = Subscription {
+                    id: Uuid::now_v7().to_string(),
+                    payee_id: require_payee(&payees, &decision.payee_id)?,
+                    direction: decision.direction,
+                    currency: decision.currency,
+                    cadence: decision.cadence,
+                    anchor_date: decision.anchor_date,
+                    expected_amount: decision.expected_amount,
+                    status: decision.status,
+                    created_at: now,
+                    updated_at: now,
+                };
+                let stored = load(tx.conn())?;
+                let existing = resolve_subscriptions(stored.clone(), &payees)
+                    .into_iter()
+                    .map(|saved| saved.subscription)
+                    .find(|saved| saved.is_duplicate_of(&new, &payees));
+                if let Some(existing) = existing {
+                    // As stored, so a payee that was merged is not rewritten.
+                    let mut existing = require(stored, &existing.id)?;
+                    existing.status = new.status;
+                    existing.updated_at = now;
+                    save_changed(tx, &existing)?;
+                    return Ok(existing);
+                }
+                let row = SubscriptionDB::from(&new);
+                diesel::insert_into(spending_subscriptions::table)
+                    .values(&row)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.insert(&row)?;
+                Ok(new)
+            })
+            .await?;
+        Ok(saved)
+    }
+
+    async fn update(&self, id: &str, patch: UpdateSubscription) -> Result<Subscription> {
+        let id = id.to_string();
+        let saved = self
+            .writer
+            .exec_tx(move |tx| {
+                let stored = load(tx.conn())?;
+                let payees = load_directory(tx.conn())?;
+                let mut subscription = require(stored.clone(), &id)?;
+                if let Some(status) = patch.status {
+                    // Without its payee it would be active and not shown.
+                    if status == SubscriptionStatus::Active {
+                        require_payee(&payees, &subscription.payee_id)?;
+                    }
+                    subscription.status = status;
+                }
+                if let Some(amount) = patch.expected_amount {
+                    // Its dismissed duplicates would not be duplicates of the
+                    // new amount, and would be listed beside it.
+                    let duplicates = resolve_subscriptions(stored, &payees)
+                        .into_iter()
+                        .find(|saved| saved.subscription.id == id)
+                        .map(|saved| saved.duplicates)
+                        .unwrap_or_default();
+                    delete_all(
+                        tx,
+                        duplicates.into_iter().filter(Subscription::is_dismissed),
+                    )?;
+                    subscription.expected_amount = amount;
+                }
+                subscription.updated_at = Utc::now();
+                save_changed(tx, &subscription)?;
+                Ok(subscription)
+            })
+            .await?;
+        Ok(saved)
+    }
+
+    async fn merge_duplicates(&self, id: &str) -> Result<String> {
+        let id = id.to_string();
+        let kept = self
+            .writer
+            .exec_tx(move |tx| {
+                let payees = load_directory(tx.conn())?;
+                let stored = load(tx.conn())?;
+                require(stored.clone(), &id)?;
+                let group = resolve_subscriptions(stored, &payees)
+                    .into_iter()
+                    .find(|saved| {
+                        saved.subscription.id == id || saved.duplicates.iter().any(|d| d.id == id)
+                    });
+                let Some(group) = group else {
+                    return Ok(id);
+                };
+                delete_all(tx, group.duplicates)?;
+                Ok(group.subscription.id)
+            })
+            .await?;
+        Ok(kept)
+    }
+}
