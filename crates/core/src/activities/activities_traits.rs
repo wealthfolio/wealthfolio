@@ -396,7 +396,8 @@ pub trait ActivityRepositoryTrait: Send + Sync {
     /// description: their keys hashed the text column the import mapped
     /// first, which may have been a notes column. Decided by the row's import
     /// run, which records `description_keys` since then and travels with the
-    /// row; no edit changes it. A repository without that history has none.
+    /// row; no edit changes it. Older imports linked no run, so a row without
+    /// one counts. A repository without that history has none.
     fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
         let _ = activity_ids;
         Ok(HashSet::new())
