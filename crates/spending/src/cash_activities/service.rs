@@ -40,6 +40,7 @@ use crate::activity_splits::{ActivitySplit, ActivitySplitRepositoryTrait, NewAct
 use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
+use crate::payees::{PayeeRepositoryTrait, PayeeSummary};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -60,6 +61,7 @@ pub struct CashActivityService {
     events: Arc<EventsService>,
     fx: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
     taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
 }
 
 /// Accounts in scope for a spending query, with the two lookups callers need.
@@ -98,6 +100,7 @@ impl CashActivityService {
         events: Arc<EventsService>,
         fx: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
         taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             activity_repo,
@@ -109,7 +112,26 @@ impl CashActivityService {
             events,
             fx,
             taxonomy_service,
+            payees,
         }
+    }
+
+    /// Fills each row's payee and imported name.
+    async fn with_payees(&self, mut items: Vec<CashActivity>) -> Result<Vec<CashActivity>> {
+        let ids: Vec<String> = items.iter().map(|item| item.activity.id.clone()).collect();
+        let mut links = self.payees.links_for_activities(&ids).await?;
+        if links.is_empty() {
+            return Ok(items);
+        }
+        let directory = self.payees.directory().await?;
+        for item in &mut items {
+            let Some(link) = links.remove(&item.activity.id) else {
+                continue;
+            };
+            item.payee = directory.payee_of(&link).map(PayeeSummary::from);
+            item.imported_payee = link.imported_name;
+        }
+        Ok(items)
     }
 
     /// Resolved exclusion set for `visible_spending_amount`. Only touches the
@@ -166,6 +188,16 @@ impl CashActivityService {
     /// regression on either path can't diverge from the other — `list()`
     /// previously missed the event-tag enrichment `search()` got).
     pub async fn list(&self, filter: CashActivityFilter) -> Result<Vec<CashActivity>> {
+        let items = self.list_without_payees(filter).await?;
+        self.with_payees(items).await
+    }
+
+    /// The rows for a rule run, which reads their payees itself: a failure
+    /// there must not keep the rows from being categorized.
+    pub(super) async fn list_without_payees(
+        &self,
+        filter: CashActivityFilter,
+    ) -> Result<Vec<CashActivity>> {
         let s = self.settings.get().await?;
         if !s.enabled || s.account_ids.is_empty() {
             return Ok(Vec::new());
@@ -253,6 +285,8 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -524,12 +558,22 @@ impl CashActivityService {
         if let Some(needle) = req.search.as_deref() {
             let needle = needle.trim().to_lowercase();
             if !needle.is_empty() {
-                // The note and the source's description are searched alike.
+                let ids: Vec<String> = activities.iter().map(|a| a.id.clone()).collect();
+                let links = self.payees.links_for_activities(&ids).await?;
+                let directory = self.payees.directory().await?;
+                // All of a row's texts are searched alike.
                 activities.retain(|a| {
-                    [a.notes.as_deref(), a.description.as_deref()]
-                        .into_iter()
-                        .flatten()
-                        .any(|text| text.to_lowercase().contains(&needle))
+                    let link = links.get(&a.id);
+                    let payee = link.and_then(|link| directory.payee_of(link));
+                    [
+                        a.notes.as_deref(),
+                        a.description.as_deref(),
+                        link.and_then(|link| link.imported_name.as_deref()),
+                        payee.map(|payee| payee.name.as_str()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| text.to_lowercase().contains(&needle))
                 });
             }
         }
@@ -725,6 +769,8 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
                     transfer_link_status,
                     net_amount: decimal_to_f64(net),
                     net_amount_base,
@@ -738,7 +784,7 @@ impl CashActivityService {
             .collect();
 
         Ok(CashActivitySearchResponse {
-            items,
+            items: self.with_payees(items).await?,
             total_count,
             net,
             base_currency: base_currency.map(str::to_string),
@@ -820,7 +866,7 @@ impl CashActivityService {
         let mut splits_by_activity = group_splits_owned(splits);
         let mut tag_map = self.activity_events.list_for_activities(&ids).await?;
         let exclusions = self.spending_exclusions(&s.excluded_category_ids)?;
-        Ok(activities
+        let items = activities
             .into_iter()
             .map(|activity| {
                 let visible_spending_amount = visible_spending_amount(
@@ -845,6 +891,8 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -853,7 +901,8 @@ impl CashActivityService {
                     cash_balance_currency: None,
                 }
             })
-            .collect())
+            .collect();
+        self.with_payees(items).await
     }
 
     pub async fn list_assignments(
@@ -2643,6 +2692,7 @@ mod tests {
             events,
             fx,
             Arc::new(MockTaxonomyService { categories }),
+            Arc::new(crate::payees::testing::MemoryPayees::default()),
         );
         (service, assignment_repo, split_repo)
     }
@@ -2806,6 +2856,70 @@ mod tests {
             .collect();
         ids.sort();
         assert_eq!(ids, ["described", "noted"]);
+    }
+
+    /// Every read gives the payee to show and the imported name, and a search
+    /// reads both. A merged payee is the one it was merged into; a payee this
+    /// device does not have is none, under any name.
+    #[tokio::test]
+    async fn reads_and_search_use_the_payee_shown_and_the_imported_name() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Old Cafe");
+        payees.add_payee("Cafe Nero");
+        payees
+            .merges
+            .lock()
+            .unwrap()
+            .push(crate::payees::PayeeMerge {
+                source_id: "Old Cafe".into(),
+                target_id: "Cafe Nero".into(),
+            });
+        payees.set_link("merged", Some("Old Cafe"), Some("CFE*3021"), "import");
+        payees.set_link("missing", Some("gone"), Some("CFE*7"), "rule");
+        let (mut service, _, _) = make_service_with(
+            ["merged", "missing", "plain"]
+                .map(|id| cash_row(id, "WITHDRAWAL", 5, "USD"))
+                .to_vec(),
+        );
+        service.payees = payees;
+        let shown = |rows: Vec<CashActivity>| {
+            let mut shown: Vec<_> = rows
+                .into_iter()
+                .map(|row| {
+                    let payee = row.payee.map(|payee| payee.name);
+                    (row.activity.id, payee, row.imported_payee)
+                })
+                .collect();
+            shown.sort();
+            shown
+        };
+        let some = |text: &str| Some(text.to_string());
+        let merged = ("merged".to_string(), some("Cafe Nero"), some("CFE*3021"));
+        let missing = ("missing".to_string(), None, some("CFE*7"));
+        let plain = ("plain".to_string(), None, None);
+        let all = [merged.clone(), missing.clone(), plain];
+
+        let listed = service.list(CashActivityFilter::default()).await.unwrap();
+        assert_eq!(shown(listed), all);
+        let ids = ["merged", "missing", "plain"].map(str::to_string);
+        let explicit = service.get_by_activity_ids(&ids).await.unwrap();
+        assert_eq!(shown(explicit), all);
+
+        for (text, found) in [
+            ("", all.to_vec()),
+            ("cafe nero", vec![merged.clone()]),
+            ("old cafe", vec![]),
+            ("cfe*", vec![merged.clone(), missing.clone()]),
+            ("gone", vec![]),
+        ] {
+            let request = CashActivitySearchRequest {
+                limit: 50,
+                search: some(text),
+                ..Default::default()
+            };
+            let response = service.search(request, None, "UTC").await.unwrap();
+            assert_eq!(shown(response.items), found, "{text:?}");
+        }
     }
 
     #[tokio::test]

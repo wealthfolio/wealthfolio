@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use async_trait::async_trait;
 
-use super::{ActivityPayee, NewPayee, Payee, PayeeDirectory, UpdatePayee};
+use super::{
+    ActivityPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory, PayeeHistoryLink,
+    UpdatePayee,
+};
 
 /// Writes check the payees they select inside their own transaction, in place
 /// of the foreign keys that references to payees do not have.
@@ -28,4 +31,18 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     async fn set_manual(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()>;
     /// Makes the rows unresolved again, so the next pass can assign a payee.
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
+
+    /// Every link that says which payee an imported name was resolved to: set
+    /// by hand or from an import, never by a rule.
+    async fn history(&self) -> Result<Vec<PayeeHistoryLink>>;
+    /// Sets the payees a pass found, all or none. Each row is checked again
+    /// in the transaction: it must still accept one
+    /// ([`super::accepts_automatic_payee`]), its activity and the payee must
+    /// still exist, and a link that already stands for the payee, also through
+    /// a merge, is left as it is.
+    async fn assign_automatic(
+        &self,
+        assignments: Vec<AutomaticPayeeAssignment>,
+        overwrite: bool,
+    ) -> Result<()>;
 }
