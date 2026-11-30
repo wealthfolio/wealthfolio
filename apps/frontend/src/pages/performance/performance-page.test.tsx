@@ -722,6 +722,45 @@ describe("PerformancePage shared scope", () => {
       expect(within(dialog).queryByText(/Feb 1 – Mar 1, 2026/)).toBeNull();
       unmountSheet();
     }
+
+    // Holdings and mixed scopes in All Time mode compute lifetime book-cost
+    // gains that can include appreciation before the first snapshot: keep "All Time".
+    for (const mode of [
+      { isHoldingsMode: true, basis: "bookBasis" as const },
+      { isMixedTrackingMode: true, basis: "mixed" as const },
+    ]) {
+      for (const mobile of [false, true]) {
+        mocks.mobile = mobile;
+        mocks.performance.mockReturnValue({
+          data: [
+            {
+              ...resultWithWarning,
+              ...mode,
+              summary: {
+                amount: 120,
+                basis: mode.basis,
+                amountStatus: "complete",
+                quality: "ok",
+                reasons: [],
+              },
+            },
+          ],
+          isLoading: false,
+          hasErrors: false,
+          errorMessages: [],
+          displayDateRange: "All Time",
+          formattedStartDate: undefined,
+        });
+        const { unmount: unmountBookCost } = renderPage();
+        expect(await screen.findByText(/^All Time · /)).toBeVisible();
+        await userEvent.click(screen.getByRole("button", { name: /Gain\s*\/\s*loss/i }));
+        const dialog = await screen.findByRole("dialog");
+        expect(within(dialog).getByText(/All Time/)).toBeVisible();
+        expect(within(dialog).queryByText(/Jan 1 – Mar 1, 2026/)).toBeNull();
+        unmountBookCost();
+      }
+    }
+    mocks.mobile = false;
   });
 
   it("names the replayed account on benchmarks when multiple accounts are compared in MWR mode", async () => {
@@ -762,6 +801,43 @@ describe("PerformancePage shared scope", () => {
     renderPage();
 
     expect(await screen.findByText("With RRSP deposits")).toBeVisible();
+  });
+
+  it("shows the annualized return tile for a full-year benchmark replay whose last quote falls on Friday", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      defaultReturnMetric: "irr",
+    } as unknown as typeof mocks.settings;
+    const tfsa: TrackedItem = { id: "a", type: "account", name: "TFSA" };
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    localStorage.setItem("performance:selectedItems", JSON.stringify([tfsa, benchmark]));
+    localStorage.setItem("performance:selectedItemId", JSON.stringify("SPY"));
+    mocks.performance.mockReturnValue({
+      data: [
+        { ...resultWithWarning, id: "a", name: "TFSA" },
+        {
+          ...resultWithWarning,
+          id: "SPY",
+          type: "symbol",
+          name: "SPY",
+          scope: { id: "SPY", currency: "USD" },
+          // Trading quotes end Friday (364 days), while the replay ended Saturday (365 days).
+          period: { startDate: "2024-06-28", endDate: "2025-06-27" },
+          returns: {
+            twr: { period: 0.14, annualized: null },
+            moneyWeighted: { period: 0.12, annualized: 0.12 },
+            returnOnCost: {},
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage();
+
+    expect(await screen.findByText("Annualized")).toBeVisible();
+    expect(screen.getAllByText("+12.00%").length).toBeGreaterThanOrEqual(2);
   });
 
   it.each([false, true])(

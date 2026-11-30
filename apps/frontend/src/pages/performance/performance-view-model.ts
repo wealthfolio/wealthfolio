@@ -301,6 +301,70 @@ export function presentMoneyWeightedWarning(
     .replace(/\bIRR\b/g, "MWR");
 }
 
+export interface PerformanceDateRanges {
+  /** Override for the card heading when the funded return starts inside the requested range. */
+  measuredDateRange: string | null;
+  /** Override for the attribution sheet when the attributed gain covers a specific dated period. */
+  attributionDateRange: string | null;
+}
+
+/**
+ * Resolves the date labels for the Performance card heading and the Gain / loss
+ * attribution sheet across every tracking mode and range:
+ *
+ * - `measuredDateRange` follows the funded return (`amounts.startDate ?? period.startDate`)
+ *   and overrides the requested range only when the return starts later than the request
+ *   (or later than `period.startDate` on All Time when income preceded the first deposit).
+ * - `attributionDateRange` follows `result.period`, which covers `summary.amount` and
+ *   `result.attribution`, EXCEPT for All Time holdings and mixed scopes where the gain
+ *   uses lifetime book cost (`total_value - book_cost`) and includes appreciation prior to
+ *   the first snapshot — those keep the "All Time" fallback label.
+ */
+export function performanceDateRanges({
+  result,
+  isSymbol,
+  requestedStartDate,
+  formatCalendarDateRange,
+}: {
+  result: PerformanceResult | null | undefined;
+  isSymbol: boolean;
+  requestedStartDate: string | undefined;
+  formatCalendarDateRange: (start: string, end: string) => string;
+}): PerformanceDateRanges {
+  const period = result?.period;
+  if (!result || isSymbol || !period?.endDate) {
+    return { measuredDateRange: null, attributionDateRange: null };
+  }
+
+  const amountsStart = result.amounts?.startDate;
+  const measuredStart = amountsStart ?? period.startDate;
+  const opensInsideRange = Boolean(
+    measuredStart &&
+    (requestedStartDate
+      ? measuredStart > requestedStartDate
+      : amountsStart && period.startDate && amountsStart > period.startDate),
+  );
+  const measuredDateRange =
+    opensInsideRange && measuredStart
+      ? formatCalendarDateRange(measuredStart, period.endDate)
+      : null;
+
+  const usesLifetimeBookCost =
+    !requestedStartDate &&
+    Boolean(
+      result.isHoldingsMode ||
+      result.isMixedTrackingMode ||
+      result.summary?.basis === "bookBasis" ||
+      result.summary?.basis === "mixed",
+    );
+  const attributionDateRange =
+    !usesLifetimeBookCost && period.startDate
+      ? formatCalendarDateRange(period.startDate, period.endDate)
+      : null;
+
+  return { measuredDateRange, attributionDateRange };
+}
+
 /**
  * Builds the selected item's return tiles, labels, warnings, and help items
  * for the Performance page panel.
@@ -440,9 +504,14 @@ export function buildSelectedItemData({
       : undefined,
     warningTerms: Array.from(accountNamesById.values()),
     // Annualizing a few months extrapolates them into a misleading yearly rate.
-    annualizedReturn: shouldDisplayAnnualizedPerformanceReturn(result)
-      ? (presented?.annualized ?? null)
-      : null,
+    // A replayed benchmark's money-weighted view already applies the one-year
+    // minimum to the replay's calendar dates, which can reach 365 days when
+    // the last trading quote in `result.period` falls on the Friday before.
+    annualizedReturn:
+      (benchmarkReplayed && shownView === "moneyWeighted") ||
+      shouldDisplayAnnualizedPerformanceReturn(result)
+        ? (presented?.annualized ?? null)
+        : null,
     secondaryReturn: otherFigure.value,
     secondaryReturnLabel: otherFigure.label,
     secondaryReturnShortLabel: otherFigure.shortLabel,

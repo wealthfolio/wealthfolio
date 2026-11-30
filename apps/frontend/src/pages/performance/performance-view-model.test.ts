@@ -6,6 +6,7 @@ import {
   benchmarkPresentation,
   buildSelectedItemData,
   metricPresentation,
+  performanceDateRanges,
 } from "./performance-view-model";
 
 const t = i18n.getFixedT("en");
@@ -130,5 +131,286 @@ describe("performance-view-model", () => {
     expect(data.shortLabel).toBe(enPerformance.metric.price_return_short);
     expect(data.selectedMetricValue).toBeNull();
     expect(data.showSecondaryReturn).toBe(false);
+  });
+
+  it("shows a 365-day benchmark replay annualized return even when trading-day price period is 364 days", () => {
+    // Replay covers 2024-06-28 through Saturday 2025-06-28 (365 days), while
+    // the benchmark's last trading quote is Friday 2025-06-27 (364 days).
+    const weekendYearResult = sampleResult({
+      period: { startDate: "2024-06-28", endDate: "2025-06-27" },
+      returns: {
+        twr: { period: 0.14, annualized: null },
+        moneyWeighted: { period: 0.12, annualized: 0.12 },
+        returnOnCost: {},
+      },
+    });
+
+    const replayed = buildSelectedItemData({
+      id: "SPY",
+      name: "SPY",
+      result: weekendYearResult,
+      isSymbol: true,
+      returnView: "moneyWeighted",
+      hasBenchmarkReplayScope: true,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(replayed.annualizedReturn).toBe(0.12);
+
+    // When the engine withholds annualized (sub-year replay), UI keeps it null.
+    const shortReplay = buildSelectedItemData({
+      id: "SPY",
+      name: "SPY",
+      result: sampleResult({
+        period: { startDate: "2024-06-28", endDate: "2025-06-27" },
+        returns: {
+          twr: { period: 0.14, annualized: null },
+          moneyWeighted: { period: 0.12, annualized: null },
+          returnOnCost: {},
+        },
+      }),
+      isSymbol: true,
+      returnView: "moneyWeighted",
+      hasBenchmarkReplayScope: true,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(shortReplay.annualizedReturn).toBeNull();
+
+    // When price return stands in (replay unavailable), keep gating on result.period.
+    const fallbackToPrice = buildSelectedItemData({
+      id: "SPY",
+      name: "SPY",
+      result: sampleResult({
+        period: { startDate: "2024-06-28", endDate: "2025-06-27" },
+        returns: {
+          twr: { period: 0.14, annualized: 0.141 },
+          moneyWeighted: { unavailableReasonCode: "BENCHMARK_REPLAY_UNAVAILABLE" },
+          returnOnCost: {},
+        },
+      }),
+      isSymbol: true,
+      returnView: "moneyWeighted",
+      hasBenchmarkReplayScope: true,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(fallbackToPrice.annualizedReturn).toBeNull();
+
+    // Non-replayed benchmark (TWR mode) also keeps gating on result.period.
+    const priceOnly = buildSelectedItemData({
+      id: "SPY",
+      name: "SPY",
+      result: sampleResult({
+        period: { startDate: "2024-06-28", endDate: "2025-06-27" },
+        returns: {
+          twr: { period: 0.14, annualized: 0.141 },
+          moneyWeighted: { period: 0.14, annualized: 0.141 },
+          returnOnCost: {},
+        },
+      }),
+      isSymbol: true,
+      returnView: "twr",
+      hasBenchmarkReplayScope: false,
+      accountNamesById: new Map(),
+      numberFormatting,
+      t,
+    });
+    expect(priceOnly.annualizedReturn).toBeNull();
+  });
+
+  it("resolves heading and attribution date ranges across all tracking modes and windows", () => {
+    const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
+
+    // Transactions, All Time, normal inception: heading keeps "All Time", attribution shows period.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-01", endDate: "2026-03-01" },
+          amounts: { startDate: "2026-01-01", flows: "confirmed" },
+          summary: {
+            amount: 100,
+            basis: "marketValue",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: undefined,
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: null,
+      attributionDateRange: "2026-01-01..2026-03-01",
+    });
+
+    // Transactions, All Time, income before first deposit: heading uses funded start, attribution keeps period.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-01", endDate: "2026-03-01" },
+          amounts: { startDate: "2026-02-01", flows: "confirmed" },
+          summary: {
+            amount: 1208.5,
+            basis: "marketValue",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: undefined,
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: "2026-02-01..2026-03-01",
+      attributionDateRange: "2026-01-01..2026-03-01",
+    });
+
+    // Transactions, bounded range covering full history vs opening inside range.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-01", endDate: "2026-03-01" },
+          amounts: { startDate: "2026-01-01", flows: "confirmed" },
+        }),
+        isSymbol: false,
+        requestedStartDate: "2026-01-01",
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: null,
+      attributionDateRange: "2026-01-01..2026-03-01",
+    });
+
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+          amounts: { startDate: "2026-02-01", flows: "confirmed" },
+        }),
+        isSymbol: false,
+        requestedStartDate: "2026-01-01",
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: "2026-02-01..2026-03-01",
+      attributionDateRange: "2026-01-15..2026-03-01",
+    });
+
+    // Holdings, All Time: lifetime book-cost gain includes pre-snapshot appreciation -> keep "All Time".
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+          isHoldingsMode: true,
+          summary: {
+            amount: 120,
+            basis: "bookBasis",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: undefined,
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: null,
+      attributionDateRange: null,
+    });
+
+    // Holdings, bounded range: window gain is measured from first snapshot in window -> show period.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+          isHoldingsMode: true,
+          summary: {
+            amount: 20,
+            basis: "bookBasis",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: "2026-01-01",
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: "2026-01-15..2026-03-01",
+      attributionDateRange: "2026-01-15..2026-03-01",
+    });
+
+    // Mixed, All Time: holdings component uses lifetime book cost -> keep "All Time".
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+          isMixedTrackingMode: true,
+          summary: {
+            amount: 120,
+            basis: "mixed",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: undefined,
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: null,
+      attributionDateRange: null,
+    });
+
+    // Mixed, bounded range: window gain covers result.period.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({
+          period: { startDate: "2026-01-15", endDate: "2026-03-01" },
+          isMixedTrackingMode: true,
+          summary: {
+            amount: 20,
+            basis: "mixed",
+            quality: "ok",
+            amountStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          },
+        }),
+        isSymbol: false,
+        requestedStartDate: "2026-01-01",
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: "2026-01-15..2026-03-01",
+      attributionDateRange: "2026-01-15..2026-03-01",
+    });
+
+    // Symbols never override either label.
+    expect(
+      performanceDateRanges({
+        result: sampleResult({ period: { startDate: "2026-01-15", endDate: "2026-03-01" } }),
+        isSymbol: true,
+        requestedStartDate: "2026-01-01",
+        formatCalendarDateRange,
+      }),
+    ).toEqual({
+      measuredDateRange: null,
+      attributionDateRange: null,
+    });
   });
 });
