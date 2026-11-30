@@ -500,3 +500,20 @@ export const activityTexts = (description?: string | null, note?: string | null)
     note: shownNote === shownDescription ? undefined : shownNote,
   };
 };
+
+/**
+ * The note an activity's editor opens with: none when it only repeats the
+ * description, as the lists show it, so saving the row drops the copy.
+ * Otherwise an edited description would leave its old text behind as a note.
+ *
+ * A row in a group keeps its note as stored. Saving one side of a linked
+ * transfer or a conversion can write its note to the other side, and an empty
+ * one would clear the other side's own.
+ */
+export const editableNote = <T extends string | null | undefined>(
+  note: T,
+  row: { description?: string | null; sourceGroupId?: string | null } | undefined,
+): T | undefined => {
+  if (!note || row?.sourceGroupId?.trim()) return note;
+  return activityTexts(row?.description, note).note === undefined ? undefined : note;
+};

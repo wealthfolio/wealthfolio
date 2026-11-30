@@ -13,6 +13,7 @@ import {
   shouldResolveImportAsset,
   calculateActivityValue,
   calculateActivityCashImpact,
+  editableNote,
   canonicalizeActivitySubtype,
   formatSplitRatio,
   supportsPerformanceBoundary,
@@ -453,5 +454,22 @@ describe("conversion rows", () => {
       true,
     );
     expect(isAssetIdentityRequired(ActivityType.ADJUSTMENT, "conversion-in")).toBe(true);
+  });
+});
+
+describe("editableNote", () => {
+  const description = "CARD TESCO 3021";
+
+  it("is empty only when it repeats the description", () => {
+    expect(editableNote(" CARD TESCO 3021 ", { description })).toBeUndefined();
+    expect(editableNote("Weekly shop", { description })).toBe("Weekly shop");
+    expect(editableNote("Weekly shop", { description: null })).toBe("Weekly shop");
+    expect(editableNote("Weekly shop", undefined)).toBe("Weekly shop");
+    expect(editableNote(null, { description })).toBeNull();
+  });
+
+  it("is kept on a row in a group, whose save can write it to the other side", () => {
+    expect(editableNote(description, { description, sourceGroupId: "pair" })).toBe(description);
+    expect(editableNote(description, { description, sourceGroupId: " " })).toBeUndefined();
   });
 });

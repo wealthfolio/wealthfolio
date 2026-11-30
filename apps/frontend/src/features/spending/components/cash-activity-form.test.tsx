@@ -196,6 +196,30 @@ describe("CashActivityForm currency", () => {
     });
   });
 
+  it.each([
+    ["drops a note that repeats the description", undefined, ""],
+    ["keeps it on a linked row", "pair", "CARD TESCO 3021"],
+  ])("%s when saving", async (_, sourceGroupId, comment) => {
+    const user = userEvent.setup();
+    const text = "CARD TESCO 3021";
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{ ...foreignCharge, notes: text, description: text, sourceGroupId }}
+      />,
+      { wrapper },
+    );
+
+    await user.click(await screen.findByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.calls[0][0]).toMatchObject({
+      description: text,
+      comment,
+    });
+  });
+
   it("carries the activity's FX rate through an untouched save", async () => {
     const user = userEvent.setup();
     render(<CashActivityForm open onOpenChange={vi.fn()} activity={foreignCharge} />, { wrapper });
