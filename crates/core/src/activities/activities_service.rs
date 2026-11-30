@@ -2227,7 +2227,7 @@ impl ActivityService {
                         })?
                 };
                 creates.push(NewActivity {
-                    description: None,
+                    description: source.description.clone(),
                     id: None,
                     account_id: account.id.clone(),
                     asset: None,
