@@ -13,7 +13,7 @@ ADDON_SANDBOX_PREFIXES = (
 ADDON_SANDBOX_FILES = {
     "apps/frontend/addon-sandbox.html", "apps/frontend/index.html",
     "apps/frontend/src/globals.css", "apps/frontend/src/lib/id.ts",
-    "apps/frontend/src/lib/utils.ts", "apps/frontend/src/lib/asset-logo-registry.ts",
+    "apps/frontend/src/lib/utils.ts", "apps/frontend/src/lib/entity-image-registry.ts",
     "apps/frontend/src/lib/types.ts", "apps/frontend/package.json",
     "apps/frontend/vite.config.ts", "apps/frontend/vite.addon-sandbox.config.ts",
     "apps/frontend/tsconfig.json", "apps/frontend/tsconfig.node.json",
