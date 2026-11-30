@@ -100,7 +100,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
   });
 
   const submitNew = () => {
-    if (newName.trim()) create.mutate(newName);
+    if (newName.trim() && !create.isPending) create.mutate(newName);
   };
 
   return (
