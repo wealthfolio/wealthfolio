@@ -380,7 +380,10 @@ pub(super) fn replay_history(
     if cash.end_date <= cash.opening_date {
         return Err(QualityNote::TwoQuotePointsRequired);
     }
-    let last_quote_date = positive.last().map_or(first_date, |(date, _)| *date);
+    let last_quote_date = positive
+        .iter()
+        .rfind(|(date, _)| *date <= cash.end_date)
+        .map_or(first_date, |(date, _)| *date);
     let end_date =
         if cash.end_date <= last_quote_date + chrono::Duration::days(MAX_REPLAY_CARRY_DAYS) {
             cash.end_date

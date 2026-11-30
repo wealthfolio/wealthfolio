@@ -696,22 +696,32 @@ describe("PerformancePage shared scope", () => {
     unmountFull();
 
     // When income arrived before the first deposit, amounts.startDate opens later
-    // than period.startDate; the heading follows the measured start.
-    mocks.performance.mockReturnValue({
-      data: [
-        {
-          ...resultWithWarning,
-          amounts: { startDate: "2026-02-01", flows: "confirmed" },
-        },
-      ],
-      isLoading: false,
-      hasErrors: false,
-      errorMessages: [],
-      displayDateRange: "All Time",
-      formattedStartDate: undefined,
-    });
-    renderPage();
-    expect(await screen.findByText(/^Feb 1 – Mar 1, 2026 · /)).toBeVisible();
+    // than period.startDate; the heading follows the measured start, while the
+    // attribution sheet keeps result.period (which covers the earlier income).
+    for (const mobile of [false, true]) {
+      mocks.mobile = mobile;
+      mocks.performance.mockReturnValue({
+        data: [
+          {
+            ...resultWithWarning,
+            amounts: { startDate: "2026-02-01", flows: "confirmed" },
+            summary: { amount: 1208.5, amountStatus: "complete", quality: "ok", reasons: [] },
+          },
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+        displayDateRange: "All Time",
+        formattedStartDate: undefined,
+      });
+      const { unmount: unmountSheet } = renderPage();
+      expect(await screen.findByText(/^Feb 1 – Mar 1, 2026 · /)).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: /Gain\s*\/\s*loss/i }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/Jan 1 – Mar 1, 2026/)).toBeVisible();
+      expect(within(dialog).queryByText(/Feb 1 – Mar 1, 2026/)).toBeNull();
+      unmountSheet();
+    }
   });
 
   it("names the replayed account on benchmarks when multiple accounts are compared in MWR mode", async () => {

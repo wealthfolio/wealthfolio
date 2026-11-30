@@ -1410,6 +1410,16 @@ export default function PerformancePage() {
       ? dateFormatting.formatCalendarDateRange(measuredStart, period.endDate)
       : null;
   }, [dateFormatting, requestedStartDate, selectedPerformanceData]);
+  // Summary amount and attribution cover the full measured valuation period,
+  // including income earned before the first deposit (`amounts.startDate`).
+  const attributionDateRange = useMemo(() => {
+    const selected = selectedPerformanceData;
+    const period = selected?.result.period;
+    if (!selected || selected.isSymbol || !period?.startDate || !period.endDate) {
+      return null;
+    }
+    return dateFormatting.formatCalendarDateRange(period.startDate, period.endDate);
+  }, [dateFormatting, selectedPerformanceData]);
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
@@ -1651,7 +1661,7 @@ export default function PerformancePage() {
                         warnings={selectedItemData.warnings}
                         warningTerms={selectedItemData.warningTerms}
                         itemName={selectedItemData.name}
-                        dateRangeLabel={measuredDateRange ?? displayDateRange}
+                        dateRangeLabel={attributionDateRange ?? displayDateRange}
                         isMobile={isMobile}
                         label={t("performance:metric.gain_loss")}
                       />
@@ -1753,7 +1763,7 @@ export default function PerformancePage() {
                     warnings={selectedItemData.warnings}
                     warningTerms={selectedItemData.warningTerms}
                     itemName={selectedItemData.name}
-                    dateRangeLabel={measuredDateRange ?? displayDateRange}
+                    dateRangeLabel={attributionDateRange ?? displayDateRange}
                     isMobile={isMobile}
                     label={t("performance:metric.gain_loss")}
                   />
