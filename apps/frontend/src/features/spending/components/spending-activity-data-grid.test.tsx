@@ -1,22 +1,34 @@
 import { ActivityType } from "@/lib/constants";
 import type { ActivityBulkMutationRequest, Account } from "@/lib/types";
-import { act, render } from "@/test/render";
+import { act, render, screen } from "@/test/render";
 import type { useDataGrid } from "@wealthfolio/ui";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SpendingGridRow } from "../lib/spending-grid";
 import type { CashActivity } from "../types/cash-activity";
+import type { PayeeValue } from "../types/payee";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 
 type GridOptions = Parameters<typeof useDataGrid<SpendingGridRow>>[0];
 
 const harness = vi.hoisted(() => ({
   options: undefined as unknown as GridOptions,
+  table: undefined as unknown as ReturnType<typeof useDataGrid<SpendingGridRow>>["table"],
   toolbar: undefined as unknown as {
     onSave: () => Promise<void>;
     onCancel: () => void;
     hasUnsavedChanges: boolean;
+    onAddRow: () => void;
+    selectionActions?: ReactNode;
   },
+  payeePopover: undefined as unknown as {
+    onSelect: (payee: PayeeValue) => Promise<void>;
+    onClear: () => Promise<void>;
+    onResume: () => Promise<void>;
+  },
+  setPayee: vi.fn(),
+  resumePayee: vi.fn(),
   saveActivities: vi.fn(),
   bulkAssign: vi.fn(),
   unassign: vi.fn(),
@@ -30,7 +42,9 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => {
     DataGrid: () => null,
     useDataGrid: (options: GridOptions) => {
       harness.options = options;
-      return actual.useDataGrid(options);
+      const grid = actual.useDataGrid(options);
+      harness.table = grid.table;
+      return grid;
     },
   };
 });
@@ -42,7 +56,13 @@ vi.mock("@/adapters", async (importOriginal) => ({
 vi.mock("@/pages/activity/components/activity-data-grid/activity-data-grid-toolbar", () => ({
   ActivityDataGridToolbar: (props: typeof harness.toolbar) => {
     harness.toolbar = props;
-    return null;
+    return props.selectionActions;
+  },
+}));
+vi.mock("./payee-picker", () => ({
+  PayeePopover: (props: typeof harness.payeePopover) => {
+    harness.payeePopover = props;
+    return <span data-testid="payee-action" />;
   },
 }));
 vi.mock("@/pages/activity/hooks/use-activity-mutations", () => ({
@@ -109,6 +129,8 @@ const NOTHING_SAVED = { created: [], updated: [], deleted: [], createdMappings: 
 function renderGrid(items: CashActivity[]) {
   render(
     <SpendingActivityDataGrid
+      onSetPayee={harness.setPayee}
+      onResumePayee={harness.resumePayee}
       items={items}
       accounts={[ACCOUNT]}
       categories={new Map()}
@@ -154,6 +176,52 @@ describe("SpendingActivityDataGrid", () => {
     vi.clearAllMocks();
     harness.saveActivities.mockResolvedValue(NOTHING_SAVED);
     harness.bulkAssign.mockResolvedValue([]);
+    harness.setPayee.mockResolvedValue(true);
+    harness.resumePayee.mockResolvedValue(true);
+  });
+
+  it("changes the payee of saved rows only, and keeps the grid's edits", async () => {
+    renderGrid([
+      activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
+      activity({ id: "a2" }),
+      activity({
+        id: "moved",
+        activityType: "TRANSFER_OUT",
+        cashFlowBucket: "neutral",
+        transferLinkStatus: "linked",
+        payee: { id: "p-1", name: "Cafe" },
+      }),
+    ]);
+    const payeeOf = (id: string) => {
+      const column = harness.options.columns.find((item) => item.id === "payee") as unknown as {
+        accessorFn: (row: SpendingGridRow) => string;
+      };
+      return column.accessorFn(rows().find((row) => row.id === id)!);
+    };
+    expect([payeeOf("a1"), payeeOf("a2"), payeeOf("moved")]).toEqual(["Cafe", "", ""]);
+    expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
+
+    edit("a1", { comment: "Edited" });
+    act(() => void harness.options.onRowAdd?.(undefined as never));
+    const added = rows().find((row) => row.isNew)!;
+    const select = (ids: string[]) =>
+      act(() => harness.table.setRowSelection(Object.fromEntries(ids.map((id) => [id, true]))));
+    select([added.id, "moved"]);
+    expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
+
+    select([added.id, "a1", "a2", "moved"]);
+    await act(() => harness.payeePopover.onSelect({ id: "p-2" }));
+    await act(() => harness.payeePopover.onClear());
+    await act(() => harness.payeePopover.onResume());
+    expect(harness.setPayee.mock.calls).toEqual([
+      [["a1", "a2"], { id: "p-2" }],
+      [["a1", "a2"], null],
+    ]);
+    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a1", "a2"]);
+
+    expect(harness.saveActivities).not.toHaveBeenCalled();
+    expect(rows().find((row) => row.id === "a1")?.comment).toBe("Edited");
+    expect(rows()).toContainEqual(expect.objectContaining({ id: added.id, isNew: true }));
   });
 
   it("saves a category-only edit as one category batch and no activity write", async () => {

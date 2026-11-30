@@ -343,7 +343,7 @@ export function RuleForm({
               <FormItem>
                 <FormLabel>{t("spending:payees.payee")}</FormLabel>
                 <FormControl>
-                  <PayeeField value={field.value} onChange={field.onChange} required />
+                  <PayeeField value={field.value} onChange={field.onChange} canClear={false} />
                 </FormControl>
                 <FormDescription>{t("spending:rules.matchPayeeHint")}</FormDescription>
                 <FormMessage />

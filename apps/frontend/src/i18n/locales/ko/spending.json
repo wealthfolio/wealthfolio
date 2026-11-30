@@ -896,8 +896,6 @@
     "pickCategoryOptional": "카테고리 선택 (선택 사항)",
     "tagAnEvent": "이벤트 태그",
     "tagEventOptional": "이벤트 태그 (선택 사항)",
-    "notesPayee": "메모 / 수취인",
-    "notesPlaceholder": "예: AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "거래 업데이트",
     "createTransaction": "거래 생성",
     "typeChange": {
@@ -1145,6 +1143,12 @@
     "add": "\"{{name}}\" 추가",
     "clear": "수취인 없음",
     "resume": "자동으로 설정",
-    "missing": "수취인을 찾을 수 없음"
+    "missing": "수취인을 찾을 수 없음",
+    "set": "수취인 설정",
+    "change": "수취인 변경: {{name}}",
+    "setFailed": "수취인을 업데이트하지 못했습니다. 다시 시도해 주세요.",
+    "automatic": "저장할 때 설정",
+    "setCount_one": "거래 {{count}}건의 수취인을 업데이트했습니다",
+    "setCount_other": "거래 {{count}}건의 수취인을 업데이트했습니다"
   }
 }

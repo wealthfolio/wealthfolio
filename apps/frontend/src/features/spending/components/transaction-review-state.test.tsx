@@ -62,6 +62,8 @@ const handlers = {
   onAssignCategory: vi.fn(),
   onClearCategory: vi.fn(),
   onSetEvent: vi.fn(),
+  onSetPayee: vi.fn(),
+  onResumePayee: vi.fn(),
   onMarkReimbursement: vi.fn(),
   onEditSplits: vi.fn(),
   onEdit: vi.fn(),

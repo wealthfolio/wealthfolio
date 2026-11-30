@@ -226,8 +226,6 @@
     "editTitle": "تعديل المعاملة",
     "incomeSource": "مصدر الدخل",
     "neutralTransfer": "تحويل محايد",
-    "notesPayee": "ملاحظات / المستفيد",
-    "notesPlaceholder": "مثال: AMAZON*MARKETPLACE، STARBUCKS COFFEE",
     "payCardDesc": "سدد مبلغ هذه البطاقة من حساب آخر",
     "payment": "سداد",
     "pickCategory": "اختر فئة",
@@ -1393,6 +1391,16 @@
     "add": "إضافة \"{{name}}\"",
     "clear": "بلا مستفيد",
     "resume": "تعيين تلقائي",
-    "missing": "المستفيد غير موجود"
+    "missing": "المستفيد غير موجود",
+    "set": "تعيين المستفيد",
+    "change": "تغيير المستفيد: {{name}}",
+    "setFailed": "تعذّر تحديث المستفيد. يُرجى المحاولة مرة أخرى.",
+    "automatic": "يُعيَّن عند الحفظ",
+    "setCount_zero": "لم يُحدَّث المستفيد في أي معاملة",
+    "setCount_one": "تم تحديث المستفيد في معاملة واحدة",
+    "setCount_two": "تم تحديث المستفيد في معاملتين",
+    "setCount_few": "تم تحديث المستفيد في {{count}} معاملات",
+    "setCount_many": "تم تحديث المستفيد في {{count}} معاملة",
+    "setCount_other": "تم تحديث المستفيد في {{count}} معاملة"
   }
 }

@@ -896,8 +896,6 @@
     "pickCategoryOptional": "选择一个类别（可选）",
     "tagAnEvent": "标记一个事件",
     "tagEventOptional": "标记一个事件（可选）",
-    "notesPayee": "备注 / 收款方",
-    "notesPlaceholder": "例如：AMAZON*MARKETPLACE、STARBUCKS COFFEE",
     "updateTransaction": "更新交易",
     "createTransaction": "创建交易",
     "typeChange": {
@@ -1145,6 +1143,12 @@
     "add": "添加“{{name}}”",
     "clear": "无收款方",
     "resume": "自动设置",
-    "missing": "收款方已不存在"
+    "missing": "收款方已不存在",
+    "set": "设置收款方",
+    "change": "更改收款方：{{name}}",
+    "setFailed": "无法更新收款方，请重试。",
+    "automatic": "保存时设置",
+    "setCount_one": "已更新 {{count}} 笔交易的收款方",
+    "setCount_other": "已更新 {{count}} 笔交易的收款方"
   }
 }
