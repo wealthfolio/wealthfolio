@@ -640,6 +640,7 @@ pub fn map_broker_activity(
         };
 
     Some(NewActivity {
+        payee: None,
         description: None,
         id: Some(activity_id),
         account_id: account_id.to_string(),
