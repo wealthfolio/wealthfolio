@@ -126,8 +126,7 @@ function EntityImageDialogBody({
   const isBusy = setImage.isPending || resetImage.isPending;
   const isReady = state.status === "ready";
   // Narrow enough on a phone for both covers and the arrow to fit; the drop zone matches.
-  const imageClassName =
-    role === "logo" ? "size-20" : "h-[46px] w-28 rounded-lg sm:h-[66px] sm:w-40";
+  const imageClassName = role === "logo" ? "size-20" : "h-11.5 w-28 rounded-lg sm:h-16.5 sm:w-40";
 
   const handleFile = (file: File) => {
     setState({ status: "processing" });
