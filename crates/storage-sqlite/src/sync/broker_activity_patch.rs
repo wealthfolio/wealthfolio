@@ -365,7 +365,7 @@ fn defer_broker_activity_user_patch(
     queue: &BrokerActivityPatchQueue,
     entity_id: &str,
     event_id: &str,
-    payload: BrokerActivityUserPatchPayload,
+    mut payload: BrokerActivityUserPatchPayload,
     client_timestamp: &str,
     seq: i64,
     op: SyncOperation,
@@ -384,6 +384,13 @@ fn defer_broker_activity_user_patch(
     });
     if !should_replace {
         return;
+    }
+    // A patch without a description keeps the one before it, as it would on
+    // the row.
+    if payload.overlay.description.is_none() {
+        payload.overlay.description = guard
+            .get(entity_id)
+            .and_then(|existing| existing.payload.overlay.description.clone());
     }
 
     guard.insert(
