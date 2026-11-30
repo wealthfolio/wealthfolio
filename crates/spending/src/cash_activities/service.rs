@@ -681,6 +681,12 @@ impl CashActivityService {
             activities.retain(|a| payees.matches(&a.id, filter));
         }
 
+        if let Some(buckets) = req.cash_flow_buckets.as_deref().filter(|b| !b.is_empty()) {
+            activities.retain(|a| {
+                buckets.contains(&cash_flow_bucket_for(a, &account_types, &transfer_groups))
+            });
+        }
+
         // Status / category filters need assignments; fetch in batch first.
         let needs_assignments_for_filter = req.status != CashActivityStatusFilter::All
             || req
@@ -3051,6 +3057,41 @@ mod tests {
                 amount: 600.0,
             }]
         );
+    }
+
+    /// A bucket filter keeps the rows of those buckets, and no filter keeps all.
+    #[tokio::test]
+    async fn search_filters_by_cash_flow_bucket() {
+        let (service, _, _) = make_service_with(vec![
+            cash_row("pay", "DEPOSIT", 900, "USD"),
+            cash_row("shop", "WITHDRAWAL", 250, "USD"),
+        ]);
+        for (buckets, expected) in [
+            (Some(vec![CashFlowBucket::Income]), vec!["pay"]),
+            (Some(vec![CashFlowBucket::Spending]), vec!["shop"]),
+            (Some(vec![]), vec!["pay", "shop"]),
+            (None, vec!["pay", "shop"]),
+        ] {
+            let response = service
+                .search(
+                    CashActivitySearchRequest {
+                        cash_flow_buckets: buckets.clone(),
+                        limit: 50,
+                        ..Default::default()
+                    },
+                    None,
+                    "UTC",
+                )
+                .await
+                .unwrap();
+            let mut ids: Vec<_> = response
+                .items
+                .iter()
+                .map(|row| row.activity.id.as_str())
+                .collect();
+            ids.sort();
+            assert_eq!(ids, expected, "{buckets:?}");
+        }
     }
 
     /// The reported case: a transfer filter used to answer with nothing,

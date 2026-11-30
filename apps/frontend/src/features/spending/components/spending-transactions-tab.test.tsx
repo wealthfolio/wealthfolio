@@ -75,7 +75,11 @@ const mocks = vi.hoisted(() => {
   return {
     categories: [] as TaxonomyCategory[],
     moreItems: [] as Record<string, unknown>[],
-    seeRequest: vi.fn<(request: { payeeIds?: string[] }) => object>(() => ({})),
+    seeRequest: vi.fn<(request: { payeeIds?: string[]; cashFlowBuckets?: string[] }) => object>(
+      () => ({}),
+    ),
+    /** The page's query string. */
+    search: "",
     setPayees: vi.fn(),
     resumePayees: vi.fn(),
     bulkProps: undefined as
@@ -91,6 +95,7 @@ const mocks = vi.hoisted(() => {
           subcategoryOptions: FilterOption[];
           payeeOptions: FilterOption[];
           onPayeesChange: (next: Set<string>) => void;
+          selectedFlows: Set<string>;
           filtersActive: boolean;
           onClearAll: () => void;
           viewToggle?: React.ReactNode;
@@ -137,7 +142,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
-  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  useSearchParams: () => [new URLSearchParams(mocks.search), vi.fn()],
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -196,7 +201,7 @@ vi.mock("../hooks/use-cash-activity-search", () => ({
     error: null,
     refetch: vi.fn(),
   }),
-  useCashActivitySearch: (request: { payeeIds?: string[] }) => ({
+  useCashActivitySearch: (request: { payeeIds?: string[]; cashFlowBuckets?: string[] }) => ({
     ...mocks.seeRequest(request),
     items: [mocks.transferOut, ...mocks.moreItems],
     totalCount: 1,
@@ -833,6 +838,17 @@ describe("SpendingTransactionsTab payees", () => {
   });
   afterEach(() => {
     mocks.moreItems = [];
+    mocks.search = "";
+  });
+
+  it("keeps a link's cash flow filter, shows it, and ignores unknown flows", () => {
+    mocks.search = "flows=income,bogus";
+    render(<SpendingTransactionsTab />);
+    expect(mocks.seeRequest.mock.lastCall?.[0].cashFlowBuckets).toEqual(["income"]);
+    expect(mocks.filterProps?.selectedFlows).toEqual(new Set(["income", "bogus"]));
+    expect(mocks.filterProps?.filtersActive).toBe(true);
+    act(() => mocks.filterProps?.onClearAll());
+    expect(mocks.seeRequest.mock.lastCall?.[0].cashFlowBuckets).toBeUndefined();
   });
 
   it("filters by payee, or by having none", () => {

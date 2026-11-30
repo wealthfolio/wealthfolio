@@ -39,6 +39,8 @@ interface CategoryHierarchyTableProps {
    * falls back to the original 2-level (category → subcategory) layout.
    */
   groupRows?: BudgetGroupRow[];
+  /** False leaves out the progress column, where no row has a budget. */
+  showBudget?: boolean;
   /** Taxonomy metadata (used to resolve names + parent ids). */
   taxonomyCategories: TaxonomyCategory[];
   currency: string;
@@ -64,6 +66,7 @@ export function CategoryHierarchyTable({
   priorBreakdown,
   budgetRows,
   groupRows,
+  showBudget = true,
   taxonomyCategories,
   currency,
   isLoading,
@@ -239,7 +242,12 @@ export function CategoryHierarchyTable({
 
   return (
     <div className="overflow-x-auto">
-      <table className="text-foreground w-full text-sm">
+      <table
+        className={cn(
+          "text-foreground w-full text-sm",
+          !showBudget && "[&_tr>:nth-child(3)]:hidden",
+        )}
+      >
         <thead>
           <tr className="border-border/60 text-muted-foreground/80 text-2xs border-b tracking-wide uppercase">
             <th className="px-3 py-2 text-start font-medium">
@@ -269,7 +277,7 @@ export function CategoryHierarchyTable({
               </div>
             </th>
             <th className="px-3 py-2 text-end font-medium">
-              {tr("spending:hierarchy.spentBudget")}
+              {tr(showBudget ? "spending:hierarchy.spentBudget" : "spending:whereIAm.spent")}
             </th>
             <th className="px-3 py-2 text-start font-medium">
               {tr("spending:hierarchy.progress")}
