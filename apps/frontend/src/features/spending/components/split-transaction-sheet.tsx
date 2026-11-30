@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { activityTexts } from "@/lib/activity-utils";
 import type { TaxonomyCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -307,6 +308,8 @@ export function SplitTransactionSheet({
     onOpenChange(false);
   };
 
+  const texts = activityTexts(activity?.description, activity?.notes);
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -319,7 +322,7 @@ export function SplitTransactionSheet({
         <SheetHeader className={cn(isMobile && "border-border border-b px-6 py-4 text-start")}>
           <SheetTitle>{t("spending:split.title")}</SheetTitle>
           <SheetDescription>
-            {activity?.notes ?? t("spending:split.transactionFallback")} ·{" "}
+            {texts.description ?? texts.note ?? t("spending:split.transactionFallback")} ·{" "}
             {activity?.currency ?? ""}
           </SheetDescription>
         </SheetHeader>
