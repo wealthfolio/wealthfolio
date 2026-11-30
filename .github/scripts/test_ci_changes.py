@@ -169,7 +169,7 @@ class CacheWarmSyncTests(unittest.TestCase):
         cache_warm = (workflows / "cache-warm.yml").read_text()
         warm_job = cache_warm.split("  warm-pr-check:\n")[1].split("\n  warm-docker-deps:\n")[0]
 
-        expected_rustflags = 'RUSTFLAGS: "-C debuginfo=0 -C link-arg=-fuse-ld=lld"'
+        expected_rustflags = 'RUSTFLAGS: "-C debuginfo=0"'
         self.assertIn(expected_rustflags, warm_job)
         self.assertIn("shared-key: pr-rust-check", warm_job)
 
