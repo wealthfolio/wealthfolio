@@ -385,6 +385,8 @@ mod tests {
             currency: "USD".to_string(),
             notes: Some("STARBUCKS".to_string()),
             description: None,
+            payee: None,
+            imported_payee: None,
             reason: "test".to_string(),
             allowed_taxonomy_id: Some("tax1".to_string()),
         }

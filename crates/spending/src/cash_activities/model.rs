@@ -70,6 +70,9 @@ pub struct CashActivitySearchRequest {
     pub subcategory_ids: Option<Vec<String>>,
     /// Filter to activities tagged with these events (uses Activity.event_id).
     pub event_ids: Option<Vec<String>>,
+    /// Filter to activities with any of these payees. `__none__` is those
+    /// without one.
+    pub payee_ids: Option<Vec<String>>,
     /// Status: All / NeedsReview / Uncategorized / Categorized.
     #[serde(default)]
     pub status: CashActivityStatusFilter,
@@ -206,6 +209,24 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cash_balance_currency: Option<String>,
+}
+
+/// What a payee's transactions add up to, in the caller's base currency, each
+/// converted at its own date.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeUsage {
+    pub payee_id: String,
+    pub transaction_count: usize,
+    /// Spending less refunds, without excluded categories.
+    pub spent: f64,
+    pub income: f64,
+    /// The date of the newest transaction, RFC3339.
+    pub last_date: String,
+    /// The names sources gave this payee, most frequent first.
+    pub imported_names: Vec<String>,
+    /// True when an amount has no exchange rate and is left out.
+    pub missing_rates: bool,
 }
 
 /// A signed net in one currency.

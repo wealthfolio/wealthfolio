@@ -17,6 +17,7 @@ use wealthfolio_spending::budget::{
 };
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
+    PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, ImportPresetResult, NewCategorizationRule,
@@ -553,6 +554,46 @@ pub async fn merge_payee(
         .map_err(|e| format!("Failed to merge payee: {}", e))
 }
 
+/// Each payee's transaction count, totals and imported names.
+#[tauri::command]
+pub async fn get_payee_usage(state: ProfileAccess) -> Result<Vec<PayeeUsage>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .payee_usage(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to load payee usage: {}", e))
+}
+
+/// Sets the payee of transactions by hand; none clears it by hand.
+#[tauri::command]
+pub async fn set_activity_payees(
+    activity_ids: Vec<String>,
+    payee_id: Option<String>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .set_payee(&activity_ids, payee_id)
+        .await
+        .map_err(|e| format!("Failed to set payee: {}", e))
+}
+
+/// Finds the payees of transactions again instead of the user's choice.
+#[tauri::command]
+pub async fn resume_activity_payees(
+    activity_ids: Vec<String>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .categorization_rules_service()
+        .resume_payees(&activity_ids)
+        .await
+        .map_err(|e| format!("Failed to resume automatic payees: {}", e))
+}
+
 #[tauri::command]
 pub async fn delete_payee(id: String, state: ProfileAccess) -> Result<(), String> {
     let context = state.context()?;
@@ -941,6 +982,7 @@ pub async fn get_event_spending_summaries(
     let mut req = request.unwrap_or(EventSummariesRequest {
         start_date: None,
         end_date: None,
+        payee_ids: None,
         currency: None,
     });
     if req.currency.is_none() {

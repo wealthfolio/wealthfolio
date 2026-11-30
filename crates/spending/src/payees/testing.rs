@@ -134,8 +134,9 @@ impl PayeeRepositoryTrait for MemoryPayees {
         &self,
         assignments: Vec<AutomaticPayeeAssignment>,
         overwrite: bool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         self.check(&self.fail_writes)?;
+        let mut changed = 0;
         for AutomaticPayeeAssignment { activity_id, payee } in assignments {
             let directory = self.snapshot();
             let current = self.links.lock().unwrap().get(&activity_id).cloned();
@@ -162,7 +163,8 @@ impl PayeeRepositoryTrait for MemoryPayees {
             let name = current.and_then(|link| link.imported_name);
             self.set_link(&activity_id, payee_id.as_deref(), name.as_deref(), source);
             self.writes.fetch_add(1, Ordering::SeqCst);
+            changed += 1;
         }
-        Ok(())
+        Ok(changed)
     }
 }

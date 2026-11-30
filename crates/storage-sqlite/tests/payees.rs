@@ -444,7 +444,8 @@ async fn an_imported_name_finds_or_creates_its_payee() {
             payee: named(name),
         })
         .collect();
-    db.repo.assign_automatic(assignments, false).await.unwrap();
+    let changed = db.repo.assign_automatic(assignments, false).await.unwrap();
+    assert_eq!(changed, 3);
 
     assert_eq!(db.payee_count(), 1, "an activity that is gone makes none");
     let payee = db.create("Netflix").await;
@@ -536,7 +537,8 @@ async fn automatic_writes_check_the_row_and_the_payee_when_they_commit() {
                 payee,
             })
             .to_vec();
-        db.repo.assign_automatic(batch, overwrite).await.unwrap();
+        let changed = db.repo.assign_automatic(batch, overwrite).await.unwrap();
+        assert_eq!(changed, 1, "not the one whose payee is gone");
         assert_eq!(db.link(IMPORTED).await.unwrap().payee_id, None);
         assert_eq!(db.link(PLAIN).await.unwrap().payee_id, Some(found));
     }

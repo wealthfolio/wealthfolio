@@ -94,12 +94,6 @@ pub struct CategorizationRule {
     pub priority: i32,
     pub is_global: bool,
     pub account_id: Option<String>,
-    /// The payee this rule sets. Like `match_payee_id`, a stored reference,
-    /// read through `PayeeDirectory`.
-    pub payee_id: Option<String>,
-    /// The payee a rule of type `Payee` matches; set exactly for that type,
-    /// and such a rule sets no payee.
-    pub match_payee_id: Option<String>,
     /// Preset provenance (NULL for user-created rules).
     pub preset_id: Option<String>,
     pub preset_rule_key: Option<String>,
@@ -109,6 +103,13 @@ pub struct CategorizationRule {
     pub preset_modified: bool,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
+    /// The payee this rule sets. Like `match_payee_id`, a stored reference,
+    /// read through `PayeeDirectory`. After the released fields so the rules
+    /// export keeps their order.
+    pub payee_id: Option<String>,
+    /// The payee a rule of type `Payee` matches; set exactly for that type,
+    /// and such a rule sets no payee.
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,6 +285,8 @@ mod tests {
 #[serde(rename_all = "camelCase")]
 pub struct CategorizationRunSummary {
     pub matched: usize,
+    /// Rows whose payee changed, or would. The rest counts only categories.
+    pub payees_changed: usize,
     #[serde(flatten)]
     pub decisions: crate::activity_assignments::RuleAssignmentResult,
 }
