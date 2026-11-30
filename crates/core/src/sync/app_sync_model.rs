@@ -89,9 +89,9 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-/// Version 8 adds `activities.description`. From version 8 a snapshot is
-/// restored only at the app's own version: an older one would drop what
-/// it lacks.
+/// Version 8 adds `activities.description` and replaces `asset_logos` with
+/// `entity_images`. From version 8 a snapshot is restored only at the app's
+/// own version: an older one would drop what it lacks.
 pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
 /// Longest entity id the sync relay accepts.
