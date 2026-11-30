@@ -904,8 +904,6 @@
     "pickCategoryOptional": "Pick a category (optional)",
     "tagAnEvent": "Tag an event",
     "tagEventOptional": "Tag an event (optional)",
-    "notesPayee": "Notes / Payee",
-    "notesPlaceholder": "e.g., AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "Update Transaction",
     "createTransaction": "Create Transaction",
     "typeChange": {
@@ -1157,6 +1155,12 @@
     "add": "Add \"{{name}}\"",
     "clear": "No payee",
     "resume": "Set automatically",
-    "missing": "Payee missing"
+    "missing": "Payee missing",
+    "set": "Set payee",
+    "change": "Change payee: {{name}}",
+    "setFailed": "Couldn't update the payee. Please try again.",
+    "automatic": "Set when saved",
+    "setCount_one": "Payee updated on {{count}} transaction",
+    "setCount_other": "Payee updated on {{count}} transactions"
   }
 }

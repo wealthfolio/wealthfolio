@@ -947,8 +947,6 @@
     "pickCategoryOptional": "Choisir une catégorie (facultatif)",
     "tagAnEvent": "Associer un événement",
     "tagEventOptional": "Associer un événement (facultatif)",
-    "notesPayee": "Notes / Bénéficiaire",
-    "notesPlaceholder": "ex. : AMAZON*MARKETPLACE, STARBUCKS COFFEE",
     "updateTransaction": "Mettre à jour la transaction",
     "createTransaction": "Créer la transaction",
     "typeChange": {
@@ -1216,6 +1214,13 @@
     "add": "Ajouter « {{name}} »",
     "clear": "Aucun bénéficiaire",
     "resume": "Définir automatiquement",
-    "missing": "Bénéficiaire introuvable"
+    "missing": "Bénéficiaire introuvable",
+    "set": "Définir le bénéficiaire",
+    "change": "Modifier le bénéficiaire : {{name}}",
+    "setFailed": "Impossible de mettre à jour le bénéficiaire. Veuillez réessayer.",
+    "automatic": "Défini à l'enregistrement",
+    "setCount_one": "Bénéficiaire mis à jour sur {{count}} transaction",
+    "setCount_many": "Bénéficiaire mis à jour sur {{count}} transactions",
+    "setCount_other": "Bénéficiaire mis à jour sur {{count}} transactions"
   }
 }

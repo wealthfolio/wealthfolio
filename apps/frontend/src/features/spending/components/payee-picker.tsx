@@ -9,6 +9,7 @@ import {
   CommandItem,
   CommandList,
   CommandSeparator,
+  FormRowLabel,
   Icons,
   Popover,
   PopoverContent,
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils";
 
 import { usePayeeIndex, usePayees } from "../hooks/use-payees";
 import { normalizePayeeName } from "../lib/payee";
-import type { PayeeValue } from "../types/payee";
+import type { PayeeSummary, PayeeValue } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 
 /** More matches than this are found by typing more of the name. */
@@ -170,13 +171,72 @@ export function PayeePopover({
   );
 }
 
+interface ActivityPayeeButtonProps {
+  payee?: PayeeSummary | null;
+  onSet: (payee: PayeeValue | null) => void;
+  onResume: () => void;
+  className?: string;
+  avatarClassName?: string;
+  /** Classes of the icon that stands in for an unset payee. */
+  emptyClassName?: string;
+}
+
+/** A transaction's payee in a list, which opens the list to change it. */
+export function ActivityPayeeButton({
+  payee,
+  onSet,
+  onResume,
+  className,
+  avatarClassName,
+  emptyClassName,
+}: ActivityPayeeButtonProps) {
+  const { t } = useTranslation();
+  return (
+    <PayeePopover
+      selectedId={payee?.id}
+      canCreate
+      onSelect={onSet}
+      onClear={() => onSet(null)}
+      onResume={onResume}
+      trigger={
+        <button
+          type="button"
+          aria-label={
+            payee ? t("spending:payees.change", { name: payee.name }) : t("spending:payees.set")
+          }
+          className={cn(
+            "hover:bg-muted/60 inline-flex min-w-0 items-center gap-1.5 rounded-md transition-colors",
+            className,
+            !payee && emptyClassName,
+          )}
+        >
+          {payee ? (
+            <>
+              <PayeeAvatar payee={payee} className={avatarClassName} />
+              <span dir="auto" className="truncate">
+                {payee.name}
+              </span>
+            </>
+          ) : (
+            <Icons.Store className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+      }
+    />
+  );
+}
+
 interface PayeeFieldProps {
   value: PayeeValue | null;
   onChange: (value: PayeeValue | null) => void;
   canCreate?: boolean;
-  /** A field that needs a payee has no "No payee". */
-  required?: boolean;
+  /** Offers "No payee". By default once there is a payee. */
+  canClear?: boolean;
   onResume?: () => void;
+  /** Shown while there is no payee. */
+  placeholder?: string;
+  /** Shows the field as a row of a phone form, with its label inside. */
+  rowLabel?: string;
   id?: string;
   className?: string;
   "aria-labelledby"?: string;
@@ -189,8 +249,10 @@ export function PayeeField({
   value,
   onChange,
   canCreate,
-  required = false,
+  canClear = !!value,
   onResume,
+  placeholder,
+  rowLabel,
   className,
   ...control
 }: PayeeFieldProps) {
@@ -206,7 +268,7 @@ export function PayeeField({
       selectedId={payee?.id}
       canCreate={canCreate}
       onSelect={onChange}
-      onClear={value && !required ? () => onChange(null) : undefined}
+      onClear={canClear ? () => onChange(null) : undefined}
       onResume={onResume}
       trigger={
         <Button
@@ -215,16 +277,21 @@ export function PayeeField({
           className={cn("w-full justify-between", className)}
           {...control}
         >
-          <span className="flex min-w-0 items-center gap-2">
+          {rowLabel && <FormRowLabel>{rowLabel}</FormRowLabel>}
+          <span className={cn("flex min-w-0 items-center gap-2", rowLabel && "ms-auto")}>
             {payee && <PayeeAvatar payee={payee} className="size-5" />}
             <span
               className={cn(
                 "min-w-0 truncate",
-                !name && "text-muted-foreground",
+                (!name || rowLabel) && "text-muted-foreground",
                 missing && "text-destructive",
               )}
             >
-              {name ?? t(missing ? "spending:payees.missing" : "spending:payees.select")}
+              {name ??
+                (missing
+                  ? t("spending:payees.missing")
+                  : (placeholder ??
+                    t(rowLabel ? "spending:cashForm.none" : "spending:payees.select")))}
             </span>
           </span>
           <Icons.ChevronDown className="ms-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />

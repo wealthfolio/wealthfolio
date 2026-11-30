@@ -122,6 +122,27 @@ describe("SplitTransactionSheet", () => {
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription(shown);
   });
 
+  it.each([
+    ["spending", null, "Corner Cafe · USD"],
+    // A transfer between the user's own accounts has no payee.
+    ["neutral", "linked", "Groceries · USD"],
+  ] as const)(
+    "names a %s transaction with a payee (transfer link: %s)",
+    (cashFlowBucket, transferLinkStatus, shown) => {
+      const row = splitRow("12.34", "USD", []);
+      const activity = {
+        ...row.activity,
+        activityType: cashFlowBucket === "neutral" ? "TRANSFER_OUT" : "WITHDRAWAL",
+        cashFlowBucket,
+        transferLinkStatus,
+        payee: { id: "p-cafe", name: "Corner Cafe" },
+      } as TransactionRowVM["activity"];
+      renderSheet({ ...row, activity });
+
+      expect(screen.getByRole("dialog")).toHaveAccessibleDescription(shown);
+    },
+  );
+
   it("formats the total and remaining amounts for the formatting region", () => {
     renderSheet(splitRow("1234.5", "EUR", ["1000"]));
 

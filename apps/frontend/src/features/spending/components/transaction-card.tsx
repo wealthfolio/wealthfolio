@@ -12,13 +12,17 @@ import { getEffectiveCashActivityType, isCreditCardAccountType } from "../lib/co
 import {
   getTransactionDisplay,
   getTransferLinkStatus,
+  hasPayee,
   isTransferCashActivity,
+  secondaryTexts,
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
+import type { PayeeValue } from "../types/payee";
 import { ActionPalette } from "@/components/action-palette";
 import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
 
 import { CategoryIcon } from "./category-chips";
+import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
@@ -43,6 +47,8 @@ interface TransactionCardProps {
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onSetEvent: (activityId: string, eventId: string | null) => void;
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => void;
+  onResumePayee: (activityIds: string[]) => void;
   onMarkReimbursement: (row: TransactionRowVM) => void;
   onEditSplits: (row: TransactionRowVM) => void;
   onEdit: (row: TransactionRowVM) => void;
@@ -75,6 +81,8 @@ function TransactionCardImpl({
   onAssignCategory,
   onClearCategory,
   onSetEvent,
+  onSetPayee,
+  onResumePayee,
   onMarkReimbursement,
   onEditSplits,
   onEdit,
@@ -90,6 +98,17 @@ function TransactionCardImpl({
   const { t } = useTranslation();
   const a = row.activity;
   const texts = activityTexts(a.description, a.notes);
+  const payee = hasPayee(a) ? a.payee : null;
+  const secondary = secondaryTexts(a, payee);
+  const payeeButton = (className: string) => (
+    <ActivityPayeeButton
+      payee={payee}
+      onSet={(next) => onSetPayee([a.id], next)}
+      onResume={() => onResumePayee([a.id])}
+      className={className}
+      avatarClassName="size-5"
+    />
+  );
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -139,10 +158,16 @@ function TransactionCardImpl({
                 needs a form that survives both a screen reader and a reader who
                 cannot separate the colours. */}
             {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
-            <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-              {/* The form saves no notes as "", which must not leave a blank title. */}
-              {(texts.description ?? texts.note) || (
-                <span className="text-muted-foreground italic">—</span>
+            <span className="text-foreground flex min-w-0 flex-1 text-sm font-medium">
+              {payee ? (
+                payeeButton("max-w-full")
+              ) : (
+                <span className="truncate">
+                  {/* The form saves no notes as "", which must not leave a blank title. */}
+                  {(texts.description ?? texts.note) || (
+                    <span className="text-muted-foreground italic">—</span>
+                  )}
+                </span>
               )}
             </span>
             <span
@@ -161,10 +186,11 @@ function TransactionCardImpl({
               <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
             </span>
           </div>
-          {/* The user's note, under the statement's text when it differs. */}
-          {texts.description && texts.note && (
+          {/* What is not the title: the statement's text under a payee, and
+              the user's note when it differs. */}
+          {secondary && (
             <p dir="auto" className="text-muted-foreground mt-0.5 truncate text-xs">
-              {texts.note}
+              {secondary}
             </p>
           )}
 
@@ -248,6 +274,7 @@ function TransactionCardImpl({
             {/* Keeps the event slot pinned right when the account is absent. */}
             {!showAccount && <span className="flex-1" />}
 
+            {hasPayee(a) && !payee && payeeButton("shrink-0")}
             <QuickEventPopover
               selectedEventId={event?.id ?? null}
               onSelect={(eventId) => onSetEvent(a.id, eventId)}

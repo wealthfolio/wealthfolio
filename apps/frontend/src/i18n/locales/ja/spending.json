@@ -896,8 +896,6 @@
     "pickCategoryOptional": "カテゴリを選択(任意)",
     "tagAnEvent": "イベントをタグ付け",
     "tagEventOptional": "イベントをタグ付け(任意)",
-    "notesPayee": "メモ / 支払先",
-    "notesPlaceholder": "例: AMAZON*MARKETPLACE、STARBUCKS COFFEE",
     "updateTransaction": "取引を更新",
     "createTransaction": "取引を作成",
     "typeChange": {
@@ -1145,6 +1143,12 @@
     "add": "「{{name}}」を追加",
     "clear": "支払先なし",
     "resume": "自動で設定",
-    "missing": "支払先が見つかりません"
+    "missing": "支払先が見つかりません",
+    "set": "支払先を設定",
+    "change": "支払先を変更: {{name}}",
+    "setFailed": "支払先を更新できませんでした。もう一度お試しください。",
+    "automatic": "保存時に設定",
+    "setCount_one": "{{count}} 件の取引の支払先を更新しました",
+    "setCount_other": "{{count}} 件の取引の支払先を更新しました"
   }
 }
