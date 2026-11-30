@@ -26,3 +26,20 @@ it("stays undefined until typed, and is blank once cleared", async () => {
   await userEvent.clear(input);
   expect(form.getValues("description")).toBe("");
 });
+
+it("keeps the line breaks of an imported description while it is edited", async () => {
+  let form!: UseFormReturn<{ description?: string }>;
+  function Harness() {
+    form = useForm<{ description?: string }>({
+      defaultValues: { description: "CARD TESCO\nREF 3021" },
+    });
+    return (
+      <FormProvider {...form}>
+        <DescriptionInput />
+      </FormProvider>
+    );
+  }
+  render(<Harness />);
+  await userEvent.type(screen.getByLabelText("activity:detail.description"), "!");
+  expect(form.getValues("description")).toBe("CARD TESCO\nREF 3021!");
+});
