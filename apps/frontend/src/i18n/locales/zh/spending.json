@@ -86,6 +86,7 @@
     "runProtected": "保留现有分类或拆分：{{count}}。",
     "runUnchanged": "已按要求分类：{{count}}。",
     "runWithoutTarget": "无目标分类的匹配项：{{count}}。",
+    "runPayees": "已更新收款方的交易：{{count}}。",
     "matchContains": "包含",
     "matchStartsWith": "开头为",
     "matchExact": "精确",

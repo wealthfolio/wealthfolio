@@ -52,6 +52,15 @@ pub fn truncate_notes(s: &str) -> String {
     }
 }
 
+/// The payee shown, or without one, the name its source gave. That name is
+/// not the payee, which the user may have cleared or deleted.
+fn payee_texts(row: &CashActivity) -> (Option<String>, Option<String>) {
+    match &row.payee {
+        Some(payee) => (Some(truncate_notes(&payee.name)), None),
+        None => (None, row.imported_payee.as_deref().map(truncate_notes)),
+    }
+}
+
 /// The text a row's history is keyed by: the name its source gave the payee
 /// when there is one, else the description, else the notes.
 fn history_text(row: &CashActivity) -> Option<&str> {
@@ -100,6 +109,11 @@ pub struct CategoryExample {
     /// The source's statement text, when the row has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +145,11 @@ pub struct UnproposedActivity {
     pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub reason: String,
     /// Only this taxonomy is compatible with the current cash-flow bucket.
     #[serde(default)]
@@ -301,11 +320,14 @@ pub async fn compute_categorization_state(
             else {
                 continue;
             };
+            let (payee, imported_payee) = payee_texts(item);
             examples.push(CategoryExample {
                 category_id: asg.category_id.clone(),
                 category_path: path.clone(),
                 notes: truncate_notes(notes),
                 description: item.activity.description.as_deref().map(truncate_notes),
+                payee,
+                imported_payee,
             });
             *count += 1;
             break;
@@ -415,6 +437,7 @@ pub async fn compute_categorization_state(
             }
         }
 
+        let (payee, imported_payee) = payee_texts(target);
         unproposed.push(UnproposedActivity {
             activity_id: act.id.clone(),
             activity_date: date,
@@ -422,6 +445,8 @@ pub async fn compute_categorization_state(
             currency: act.currency.clone(),
             notes: notes_trimmed,
             description: description_trimmed,
+            payee,
+            imported_payee,
             reason: "No rule or history match — needs AI or manual judgement.".to_string(),
             allowed_taxonomy_id: Some(expected_taxonomy.to_string()),
         });

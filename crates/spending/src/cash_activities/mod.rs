@@ -8,7 +8,7 @@ pub mod traits;
 
 pub use model::{
     CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-    CashActivitySortField, CashActivityStatusFilter, SortDirection, SpendingContext,
+    CashActivitySortField, CashActivityStatusFilter, PayeeUsage, SortDirection, SpendingContext,
 };
 pub use service::CashActivityService;
 pub use traits::CashActivityServiceTrait;

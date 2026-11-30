@@ -548,9 +548,11 @@ impl PayeeRepositoryTrait for PayeeRepository {
         &self,
         assignments: Vec<AutomaticPayeeAssignment>,
         overwrite: bool,
-    ) -> Result<()> {
-        self.writer
+    ) -> Result<usize> {
+        let changed = self
+            .writer
             .exec_tx(move |tx| {
+                let mut changed = 0;
                 let directory = load_directory(tx.conn())?;
                 // The payee of each name this run looked up or created one for.
                 let mut by_name: HashMap<String, String> = HashMap::new();
@@ -595,10 +597,11 @@ impl PayeeRepositoryTrait for PayeeRepository {
                         })
                     };
                     save_link(tx, &row)?;
+                    changed += 1;
                 }
-                Ok(())
+                Ok(changed)
             })
             .await?;
-        Ok(())
+        Ok(changed)
     }
 }

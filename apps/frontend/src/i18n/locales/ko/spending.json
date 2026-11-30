@@ -86,6 +86,7 @@
     "runProtected": "기존 카테고리 또는 분할 유지: {{count}}.",
     "runUnchanged": "요청한 대로 이미 분류됨: {{count}}.",
     "runWithoutTarget": "대상 카테고리가 없는 일치 항목: {{count}}.",
+    "runPayees": "수취인이 업데이트된 거래: {{count}}.",
     "matchContains": "포함",
     "matchStartsWith": "시작",
     "matchExact": "정확히 일치",

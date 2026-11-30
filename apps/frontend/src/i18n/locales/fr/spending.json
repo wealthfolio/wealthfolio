@@ -87,6 +87,7 @@
     "runProtected": "Catégories ou ventilations existantes conservées : {{count}}.",
     "runUnchanged": "Déjà catégorisées comme demandé : {{count}}.",
     "runWithoutTarget": "Correspondances sans catégorie cible : {{count}}.",
+    "runPayees": "Transactions dont le bénéficiaire a été mis à jour : {{count}}.",
     "matchContains": "contient",
     "matchStartsWith": "commence par",
     "matchExact": "exact",

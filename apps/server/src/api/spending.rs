@@ -22,6 +22,7 @@ use wealthfolio_spending::budget::{
 };
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
+    PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, NewCategorizationRule, UpdateCategorizationRule,
@@ -490,6 +491,51 @@ async fn merge_payee(
     Ok(())
 }
 
+/// Each payee's transaction count, totals and imported names.
+async fn get_payee_usage(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<PayeeUsage>>> {
+    let (base_currency, timezone) = (state.base_currency()?, state.timezone()?);
+    Ok(Json(
+        state
+            .cash_activity_service
+            .payee_usage(&base_currency, &timezone)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityPayeesBody {
+    activity_ids: Vec<String>,
+    #[serde(default)]
+    payee_id: Option<String>,
+}
+
+/// Sets the payee of transactions by hand; none clears it by hand.
+async fn set_activity_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<ActivityPayeesBody>,
+) -> ApiResult<()> {
+    state
+        .cash_activity_service
+        .set_payee(&body.activity_ids, body.payee_id)
+        .await?;
+    Ok(())
+}
+
+/// Finds the payees of transactions again instead of the user's choice.
+async fn resume_activity_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<ActivityPayeesBody>,
+) -> ApiResult<()> {
+    state
+        .categorization_rules_service
+        .resume_payees(&body.activity_ids)
+        .await?;
+    Ok(())
+}
+
 async fn delete_payee(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Path(id): Path<String>,
@@ -853,6 +899,7 @@ async fn get_event_spending_summaries(
     let mut req = request.unwrap_or(EventSummariesRequest {
         start_date: None,
         end_date: None,
+        payee_ids: None,
         currency: None,
     });
     if req.currency.is_none() {
@@ -925,6 +972,12 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/spending/payees/{id}/merge", post(merge_payee))
         .route("/spending/payee-brands", get(list_payee_brands))
+        .route("/spending/payee-usage", get(get_payee_usage))
+        .route("/spending/activity-payees", put(set_activity_payees))
+        .route(
+            "/spending/activity-payees/resume",
+            post(resume_activity_payees),
+        )
         .route(
             "/spending/event-types",
             get(list_event_types).post(create_event_type),

@@ -27,6 +27,12 @@ pub trait CashActivityServiceTrait: Send + Sync {
         Err(anyhow::anyhow!("Rule source unavailable"))
     }
 
+    /// Makes the transactions' payees automatic again and returns their
+    /// accounts. Only the rule service finds the payees afterwards.
+    async fn resume_payees(&self, _activity_ids: &[String]) -> Result<Vec<String>> {
+        Err(anyhow::anyhow!("Payees unavailable"))
+    }
+
     /// The payees, for reading a rule's references as they are shown.
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         Ok(PayeeDirectory::default())
@@ -78,6 +84,10 @@ impl CashActivityServiceTrait for CashActivityService {
             },
         )
         .await
+    }
+
+    async fn resume_payees(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        CashActivityService::resume_payees(self, activity_ids).await
     }
 
     async fn payee_directory(&self) -> Result<PayeeDirectory> {

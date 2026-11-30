@@ -307,6 +307,8 @@ pub struct RerunCategorizationRulesOutput {
     pub accounts: usize,
     /// Activities a rule matched, including those whose existing category was kept.
     pub matched: usize,
+    /// Activities whose payee changed.
+    pub payees_changed: usize,
 }
 
 /// Re-apply the categorization rules to the spending accounts.
@@ -327,7 +329,7 @@ impl AgentTool for RerunCategorizationRules {
          AI. Split allocations and manual choices are always protected. Preview with preview_categorization_rules first; the run re-evaluates current state. This \
          MUTATES data — call it only after the user asked for it. Returns how \
          many spending accounts the rules ran over and how many activities a \
-         rule matched, actual changes and separate split/manual/existing/unchanged counts. Matching is distinct from changing an assignment."
+         rule matched, actual changes and separate split/manual/existing/unchanged counts. Those count categories; `payeesChanged` counts activities whose payee changed. Matching is distinct from changing an assignment."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -382,6 +384,7 @@ impl AgentTool for RerunCategorizationRules {
                 only_uncategorized: args.only_uncategorized,
                 accounts: account_ids.len(),
                 matched: summary.matched,
+                payees_changed: summary.payees_changed,
                 decisions: summary.decisions,
             })?,
         })
@@ -395,7 +398,7 @@ impl AgentTool for PreviewCategorizationRules {
         "preview_categorization_rules"
     }
     fn description(&self) -> &'static str {
-        "Preview reapplying native categorization rules over effective Spending accounts. Reports matched activities, eligible changes, protected split/manual rows, skipped existing assignments and already-unchanged targets. No writes or outbox. Defaults to onlyUncategorized:true. Execution re-evaluates current state; this preview is not a frozen snapshot."
+        "Preview reapplying native categorization rules over effective Spending accounts. Reports matched activities, eligible changes, protected split/manual rows, skipped existing assignments and already-unchanged targets, all of them categories, and in payeesChanged the activities whose payee would change. No writes or outbox. Defaults to onlyUncategorized:true. Execution re-evaluates current state; this preview is not a frozen snapshot."
     }
     fn input_schema(&self) -> serde_json::Value {
         RerunCategorizationRules.input_schema()

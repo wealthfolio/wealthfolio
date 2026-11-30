@@ -38,7 +38,7 @@ use wealthfolio_core::taxonomies::{
 use wealthfolio_spending::activity_splits::ActivitySplit;
 use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 use wealthfolio_spending::cash_activities::{CashActivity, SpendingContext};
-use wealthfolio_spending::payees::{Payee, PayeeDirectory};
+use wealthfolio_spending::payees::{Payee, PayeeDirectory, PayeeSummary};
 
 /// A JSON snapshot with sorted keys. wealthfolio-ai enables serde_json's
 /// `preserve_order`, so keys would otherwise follow insertion order.
@@ -1171,23 +1171,70 @@ async fn no_matching_rows_still_return_the_configured_categories() {
     }
 }
 
+fn corner_cafe() -> Payee {
+    Payee {
+        id: "p-cafe".into(),
+        name: "Corner Cafe".into(),
+        normalized_name: "corner cafe".into(),
+        brand_key: None,
+        icon: None,
+        color: None,
+        created_at: Default::default(),
+        updated_at: Default::default(),
+    }
+}
+
+/// A name its source gave is not the payee: the user may have cleared it, or
+/// deleted the payee. The model still gets the name, as what it is.
+#[tokio::test]
+async fn an_imported_name_is_not_given_as_the_payee() {
+    for (payee, shown) in [
+        (
+            Some(PayeeSummary::from(&corner_cafe())),
+            Some("Corner Cafe"),
+        ),
+        (None, None),
+    ] {
+        let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
+        // The names differ, so the second row does not categorize the first.
+        let items = [
+            ("ALPHA SHOP", None),
+            ("BETA STORE", Some(("spending_categories", "cat-food"))),
+        ]
+        .map(|(name, category)| {
+            let day = "2024-06-15T00:00:00Z";
+            let mut row = fixture_cash_activity(name, "acc-1", day, "", category);
+            row.payee = payee.clone();
+            row.imported_payee = Some(name.to_string());
+            row
+        });
+        env.cash_activity_service = Arc::new(MockCashActivityService {
+            items: items.to_vec(),
+            ..Default::default()
+        });
+        let args = serde_json::json!({});
+        let result = call_json_dyn(ListCategorizationContext, Arc::new(env), args).await;
+        for (row, name) in [
+            (&result["ok"]["unproposed"][0], "ALPHA SHOP"),
+            (&result["ok"]["examples"][0], "BETA STORE"),
+        ] {
+            let imported = shown.is_none().then_some(name);
+            assert_eq!(
+                (row["payee"].as_str(), row["importedPayee"].as_str()),
+                (shown, imported),
+                "{result}"
+            );
+        }
+    }
+}
+
 /// The payees are part of Spending, so none is listed while it is off.
 #[tokio::test]
 async fn payees_are_listed_only_while_spending_is_on() {
     for enabled in [true, false] {
         let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
-        let cafe = Payee {
-            id: "p-cafe".into(),
-            name: "Corner Cafe".into(),
-            normalized_name: "corner cafe".into(),
-            brand_key: None,
-            icon: None,
-            color: None,
-            created_at: Default::default(),
-            updated_at: Default::default(),
-        };
         env.cash_activity_service = Arc::new(MockCashActivityService {
-            payees: PayeeDirectory::new(vec![cafe], &[]),
+            payees: PayeeDirectory::new(vec![corner_cafe()], &[]),
             context: SpendingContext {
                 enabled,
                 ..Default::default()

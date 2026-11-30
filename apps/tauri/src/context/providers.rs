@@ -383,7 +383,7 @@ async fn build_context(
         ),
     );
     let payee_service = Arc::new(wealthfolio_spending::payees::PayeeService::new(
-        payee_repository,
+        payee_repository.clone(),
     ));
 
     let category_merge_service = Arc::new(
@@ -434,6 +434,7 @@ async fn build_context(
             events_service.clone(),
             fx_service.clone(),
             activity_events_repo.clone(),
+            payee_repository.clone(),
         ));
 
     // Spending: reconciled period insight (powers the Spending Insight dashboard).
@@ -453,6 +454,7 @@ async fn build_context(
         spending_settings_service.clone(),
         taxonomy_service.clone(),
         fx_service.clone(),
+        payee_repository.clone(),
     ));
 
     // Import run repository for tracking CSV imports
@@ -819,6 +821,8 @@ async fn build_context(
                     budget_service.clone(),
                     spending_analytics_service.clone(),
                     categorization_rules_service.clone(),
+                    payee_repository,
+                    spending_settings_service.clone(),
                 ),
             ),
             base_currency: base_currency.clone(),
