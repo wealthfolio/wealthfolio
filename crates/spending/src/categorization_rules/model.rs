@@ -9,6 +9,9 @@ pub enum RuleMatchType {
     StartsWith,
     Exact,
     Regex,
+    /// The transaction's payee, named by `match_payee_id`; the pattern is not
+    /// used.
+    Payee,
 }
 
 impl RuleMatchType {
@@ -18,6 +21,7 @@ impl RuleMatchType {
             Self::StartsWith => "starts_with",
             Self::Exact => "exact",
             Self::Regex => "regex",
+            Self::Payee => "payee",
         }
     }
     pub fn try_parse(s: &str) -> Option<Self> {
@@ -26,6 +30,7 @@ impl RuleMatchType {
             "starts_with" => Some(Self::StartsWith),
             "exact" => Some(Self::Exact),
             "regex" => Some(Self::Regex),
+            "payee" => Some(Self::Payee),
             _ => None,
         }
     }
@@ -89,6 +94,12 @@ pub struct CategorizationRule {
     pub priority: i32,
     pub is_global: bool,
     pub account_id: Option<String>,
+    /// The payee this rule sets. Like `match_payee_id`, a stored reference,
+    /// read through `PayeeDirectory`.
+    pub payee_id: Option<String>,
+    /// The payee a rule of type `Payee` matches; set exactly for that type,
+    /// and such a rule sets no payee.
+    pub match_payee_id: Option<String>,
     /// Preset provenance (NULL for user-created rules).
     pub preset_id: Option<String>,
     pub preset_rule_key: Option<String>,
@@ -119,6 +130,10 @@ pub struct NewCategorizationRule {
     #[serde(default = "default_true")]
     pub is_global: bool,
     pub account_id: Option<String>,
+    #[serde(default)]
+    pub payee_id: Option<String>,
+    #[serde(default)]
+    pub match_payee_id: Option<String>,
     /// Set by the preset import path; user-facing rule creation leaves these None.
     pub preset_id: Option<String>,
     pub preset_rule_key: Option<String>,
@@ -154,6 +169,10 @@ pub struct UpdateCategorizationRule {
     pub is_global: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub account_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub payee_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub match_payee_id: Option<Option<String>>,
 }
 
 fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>

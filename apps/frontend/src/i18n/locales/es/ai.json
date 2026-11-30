@@ -325,6 +325,8 @@
     "created": "Creada",
     "pattern": "Patrón",
     "match": "Coincidencia",
+    "payee": "Beneficiario",
+    "setsPayee": "Asigna el beneficiario",
     "category": "Categoría",
     "scope": "Alcance",
     "scopedAccount": "Cuenta con alcance",

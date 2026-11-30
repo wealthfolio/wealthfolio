@@ -297,6 +297,8 @@
     "created": "已创建",
     "pattern": "模式",
     "match": "匹配",
+    "payee": "收款方",
+    "setsPayee": "设置收款方",
     "category": "类别",
     "scope": "范围",
     "scopedAccount": "限定账户",

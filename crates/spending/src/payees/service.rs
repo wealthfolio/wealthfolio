@@ -3,7 +3,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::{
-    brands, validate_payee_name, NewPayee, Payee, PayeeDirectory, PayeeRepositoryTrait, UpdatePayee,
+    brands, validate_payee_name, NewPayee, PayeeListItem, PayeeRepositoryTrait, PayeeSummary,
+    UpdatePayee,
 };
 use crate::error::SpendingError;
 
@@ -18,16 +19,32 @@ impl PayeeService {
         Self { repo }
     }
 
-    pub async fn directory(&self) -> Result<PayeeDirectory> {
-        self.repo.directory().await
+    /// The payees shown, by name.
+    pub async fn list(&self) -> Result<Vec<PayeeListItem>> {
+        let directory = self.repo.directory().await?;
+        let mut merged_ids = directory.merged_ids();
+        let mut payees: Vec<PayeeListItem> = directory
+            .shown()
+            .map(|payee| PayeeListItem {
+                payee: payee.into(),
+                merged_ids: merged_ids.remove(payee.id.as_str()).unwrap_or_default(),
+            })
+            .collect();
+        payees.sort_by(|a, b| {
+            let key =
+                |item: &PayeeListItem| (item.payee.name.to_lowercase(), item.payee.id.clone());
+            key(a).cmp(&key(b))
+        });
+        Ok(payees)
     }
 
-    pub async fn find_or_create(&self, mut new_payee: NewPayee) -> Result<Payee> {
+    /// Returns the payee that already has this name, else creates it.
+    pub async fn find_or_create(&self, mut new_payee: NewPayee) -> Result<PayeeSummary> {
         new_payee.name = validate_payee_name(&new_payee.name)?;
-        self.repo.find_or_create(new_payee).await
+        Ok((&self.repo.find_or_create(new_payee).await?).into())
     }
 
-    pub async fn update(&self, id: &str, mut patch: UpdatePayee) -> Result<Payee> {
+    pub async fn update(&self, id: &str, mut patch: UpdatePayee) -> Result<PayeeSummary> {
         if let Some(name) = patch.name.as_mut() {
             *name = validate_payee_name(name)?;
         }
@@ -40,7 +57,7 @@ impl PayeeService {
                 .into());
             }
         }
-        self.repo.update(id, patch).await
+        Ok((&self.repo.update(id, patch).await?).into())
     }
 
     pub async fn merge(&self, source_id: &str, target_id: &str) -> Result<()> {

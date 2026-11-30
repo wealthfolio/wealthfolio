@@ -906,6 +906,7 @@
     "amountValueInvalid": "يجب أن يكون المبلغ رقمًا موجبًا",
     "amountValueRequired": "أدخل مبلغًا",
     "categoryOrTypeRequired": "مطلوب فئة أو نوع نشاط على الأقل",
+    "targetRequired": "اختر فئة أو مستفيدًا أو نوع نشاط",
     "collapsePattern": "طي النمط",
     "createRule": "إنشاء قاعدة",
     "deleteConfirm": "هل أنت متأكد من أنك تريد حذف القاعدة «{{name}}»؟ لا يمكن التراجع عن هذا الإجراء.",
@@ -926,7 +927,9 @@
     "matchExact": "مطابق تمامًا",
     "matchExactLabel": "تطابق تام",
     "matchRegex": "تعبير نمطي",
+    "matchPayee": "المستفيد هو",
     "matchRegexLabel": "تعبير نمطي",
+    "matchPayeeLabel": "المستفيد هو",
     "matchStartsWith": "يبدأ بـ",
     "matchStartsWithLabel": "يبدأ بـ",
     "matchType": "نوع المطابقة",
@@ -937,7 +940,9 @@
     "patternPlaceholder": "مثال: walmart",
     "patternPlaceholderRegex": "مثال: walmart|costco|target",
     "patternRegexHint": "استخدم | للمطابقة بـ«أو» (مثال: netflix|spotify|hulu).",
+    "matchPayeeHint": "يطابق كل معاملة مع هذا المستفيد، مهما كانت كتابة البنك لاسمه.",
     "patternRequired": "النمط مطلوب",
+    "payeeRequired": "اختر مستفيدًا",
     "priority": "الأولوية {{value}}",
     "priorityHint": "يتم فحص القواعد ذات الأولوية الأعلى أولًا (0-100).",
     "priorityInvalid": "يجب أن تكون الأولوية عددًا صحيحًا يساوي 0 أو أكثر",
@@ -950,6 +955,8 @@
     "scopedToAccount": "تنطبق على {{name}} فقط",
     "selectActivityType": "اختر نوع النشاط",
     "selectCategory": "اختر الفئة",
+    "setPayee": "تعيين المستفيد",
+    "setPayeeHint": "اختياري. يمكن للقاعدة تعيين مستفيد أو فئة أو كليهما. لا يُستبدل أبدًا المستفيد الذي اخترته بنفسك.",
     "selectMatchType": "اختر نوع المطابقة",
     "unknownAccount": "حساب غير معروف",
     "updateRule": "تحديث القاعدة"
@@ -1375,5 +1382,16 @@
     "saveCategoryFirst": "احفظ الفئة أولًا، ثم غيّر النوع أو الحساب.",
     "typeNotForAccount": "هذا النوع غير متاح لهذا الحساب.",
     "amountRequired": "المبلغ مطلوب."
+  },
+  "payees": {
+    "payee": "المستفيد",
+    "select": "اختر مستفيدًا",
+    "searchPlaceholder": "ابحث عن المستفيدين",
+    "noMatch": "لا يوجد مستفيد مطابق.",
+    "none": "لا يوجد مستفيدون بعد.",
+    "add": "إضافة \"{{name}}\"",
+    "clear": "بلا مستفيد",
+    "resume": "تعيين تلقائي",
+    "missing": "المستفيد غير موجود"
   }
 }

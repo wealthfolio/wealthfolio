@@ -56,6 +56,16 @@ impl From<&Payee> for PayeeSummary {
     }
 }
 
+/// A payee in the list of those shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeListItem {
+    #[serde(flatten)]
+    pub payee: PayeeSummary,
+    /// The payees merged into it, which rules may still name.
+    pub merged_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewPayee {

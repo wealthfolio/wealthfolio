@@ -24,6 +24,10 @@ use wealthfolio_spending::categorization_rules::{
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
+use wealthfolio_spending::payees::{
+    brands::{self, Brand},
+    NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
+};
 use wealthfolio_spending::settings::{SpendingSettings, SpendingSettingsUpdate};
 
 const MAX_BULK_CATEGORY_ASSIGNMENTS: usize = 1_000;
@@ -486,6 +490,77 @@ pub async fn remove_rule_preset(
         .remove_preset(&preset_id)
         .await
         .map_err(|e| format!("Failed to remove rule preset: {}", e))
+}
+
+#[tauri::command]
+pub async fn list_payees(state: ProfileAccess) -> Result<Vec<PayeeListItem>, String> {
+    let context = state.context()?;
+    if !spending_enabled(&context).await? {
+        return Ok(Vec::new());
+    }
+    context
+        .payee_service()
+        .list()
+        .await
+        .map_err(|e| format!("Failed to list payees: {}", e))
+}
+
+/// The bundled brands a payee can be given, for its logo.
+#[tauri::command]
+pub async fn list_payee_brands() -> Result<&'static [Brand], String> {
+    Ok(brands::all())
+}
+
+/// Returns the payee that already has this name, else creates it.
+#[tauri::command]
+pub async fn create_payee(
+    new_payee: NewPayee,
+    state: ProfileAccess,
+) -> Result<PayeeSummary, String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .find_or_create(new_payee)
+        .await
+        .map_err(|e| format!("Failed to create payee: {}", e))
+}
+
+#[tauri::command]
+pub async fn update_payee(
+    id: String,
+    patch: UpdatePayee,
+    state: ProfileAccess,
+) -> Result<PayeeSummary, String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .update(&id, patch)
+        .await
+        .map_err(|e| format!("Failed to update payee: {}", e))
+}
+
+#[tauri::command]
+pub async fn merge_payee(
+    id: String,
+    target_id: String,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .merge(&id, &target_id)
+        .await
+        .map_err(|e| format!("Failed to merge payee: {}", e))
+}
+
+#[tauri::command]
+pub async fn delete_payee(id: String, state: ProfileAccess) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .delete(&id)
+        .await
+        .map_err(|e| format!("Failed to delete payee: {}", e))
 }
 
 #[tauri::command]

@@ -4,6 +4,8 @@ use regex::{Regex, RegexBuilder};
 use rust_decimal::Decimal;
 
 use super::model::{CategorizationRule, RuleAmountOp, RuleMatchType};
+use crate::payees::PayeeDirectory;
+use wealthfolio_core::activities::Activity;
 
 #[derive(Debug, Clone)]
 pub struct RuleMatch<'r> {
@@ -11,13 +13,26 @@ pub struct RuleMatch<'r> {
 }
 
 /// A `CategorizationRule` with its pattern pre-normalized (uppercase for the
-/// non-regex variants, compiled `Regex` for the regex variant). Built once
-/// per rerun via [`compile_rules`] so the per-activity loop avoids
-/// re-normalizing strings and re-compiling regex on every comparison.
+/// non-regex variants, compiled `Regex` for the regex variant) and its payees
+/// resolved. Built once per rerun via [`compile_rules`] so the per-activity
+/// loop avoids repeating that on every comparison.
 pub struct CompiledRule<'r> {
     pub rule: &'r CategorizationRule,
     pattern_upper: String,
     regex: Option<Regex>,
+    /// The shown payees the rule sets and tests. None also for one that this
+    /// device does not have: the rule then sets nothing or matches nothing.
+    sets_payee: Option<String>,
+    tests_payee: Option<String>,
+}
+
+impl CompiledRule<'_> {
+    /// Whether the rule takes part in categorizing: not when all it does is
+    /// set a payee, also one this device does not have. A rule that does
+    /// nothing, such as one whose category was deleted, still takes part.
+    fn in_category_pool(&self) -> bool {
+        self.rule.category_id.is_some() || self.rule.payee_id.is_none()
+    }
 }
 
 /// One text field of an activity that rules test, uppercased once for the
@@ -58,6 +73,38 @@ pub fn rule_texts<'a>(
     texts
 }
 
+/// What rules read of a transaction.
+pub struct RuleSubject<'a> {
+    pub texts: Vec<RuleText<'a>>,
+    /// The payee shown for it.
+    pub payee_id: Option<&'a str>,
+    pub activity_type: &'a str,
+    pub account_id: &'a str,
+    /// Unsigned. A transaction without an amount never matches a rule that has
+    /// an amount condition.
+    pub amount: Option<Decimal>,
+}
+
+impl<'a> RuleSubject<'a> {
+    pub fn new(
+        activity: &'a Activity,
+        imported_payee: Option<&'a str>,
+        payee_id: Option<&'a str>,
+    ) -> Self {
+        Self {
+            texts: rule_texts(
+                activity.notes.as_deref(),
+                activity.description.as_deref(),
+                imported_payee,
+            ),
+            payee_id,
+            activity_type: activity.effective_type(),
+            account_id: &activity.account_id,
+            amount: activity.amount.map(|amount| amount.abs()),
+        }
+    }
+}
+
 pub const MAX_REGEX_PATTERN_LEN: usize = 512;
 const REGEX_SIZE_LIMIT_BYTES: usize = 64 * 1024;
 
@@ -67,11 +114,15 @@ pub fn compile_regex_pattern(pattern: &str) -> Result<Regex, regex::Error> {
         .build()
 }
 
-/// Precompile a slice of rules: uppercase their patterns and compile regex
-/// patterns. Rules whose regex fails to compile are kept with `regex = None`
+/// Precompile a slice of rules: uppercase their patterns, compile regex
+/// patterns and resolve their payees. Rules whose regex fails to compile are kept with `regex = None`
 /// so they will simply never match (matches the previous
 /// `Regex::new(...).ok()` fall-through).
-pub fn compile_rules(rules: &[CategorizationRule]) -> Vec<CompiledRule<'_>> {
+pub fn compile_rules<'r>(
+    rules: &'r [CategorizationRule],
+    payees: &PayeeDirectory,
+) -> Vec<CompiledRule<'r>> {
+    let shown = |id: &Option<String>| payees.canonical_id(id.as_deref()?).map(str::to_string);
     rules
         .iter()
         .map(|rule| {
@@ -90,45 +141,48 @@ pub fn compile_rules(rules: &[CategorizationRule]) -> Vec<CompiledRule<'_>> {
                 rule,
                 pattern_upper: rule.pattern.to_uppercase(),
                 regex,
+                sets_payee: shown(&rule.payee_id),
+                tests_payee: shown(&rule.match_payee_id),
             }
         })
         .collect()
 }
 
 /// Highest-priority match against a precompiled rule set. A rule's text
-/// condition holds when it holds for any of `texts` ([`rule_texts`]); each
-/// field is tested on its own, so Exact and StartsWith keep their meaning.
-/// Regex matches against the original casing.
-/// `amount` must be the activity's unsigned amount (callers pass
-/// `activity.amount.map(|d| d.abs())`); an activity without an amount never
-/// matches a rule that has an amount condition.
-pub fn match_compiled<'c, 'r: 'c>(
+/// condition holds when it holds for any of the subject's texts
+/// ([`rule_texts`]); each field is tested on its own, so Exact and StartsWith
+/// keep their meaning. Regex matches against the original casing.
+fn best_match<'c, 'r: 'c>(
     compiled: impl IntoIterator<Item = &'c CompiledRule<'r>>,
-    texts: &[RuleText<'_>],
-    activity_type: &str,
-    account_id: &str,
-    amount: Option<Decimal>,
-) -> Option<RuleMatch<'r>> {
-    let mut best: Option<&CategorizationRule> = None;
+    subject: &RuleSubject<'_>,
+) -> Option<&'c CompiledRule<'r>> {
+    let RuleSubject {
+        texts,
+        payee_id,
+        activity_type,
+        account_id,
+        amount,
+    } = subject;
+    let mut best: Option<&CompiledRule> = None;
 
     for c in compiled {
         let rule = c.rule;
 
         if !rule.is_global {
             match &rule.account_id {
-                Some(rule_acc) if rule_acc == account_id => {}
+                Some(rule_acc) if rule_acc == *account_id => {}
                 _ => continue,
             }
         }
 
         if let Some(rt) = &rule.activity_type {
-            if rt != activity_type {
+            if rt != *activity_type {
                 continue;
             }
         }
 
         if let Some(op) = rule.amount_op {
-            let (Some(amt), Some(value)) = (amount, rule.amount_value) else {
+            let (Some(amt), Some(value)) = (*amount, rule.amount_value) else {
                 continue;
             };
             let amount_matched = match op {
@@ -146,25 +200,42 @@ pub fn match_compiled<'c, 'r: 'c>(
             }
         }
 
-        let matched = texts.iter().any(|text| match rule.match_type {
-            RuleMatchType::Contains => text.upper.contains(&c.pattern_upper),
-            RuleMatchType::StartsWith => text.upper.starts_with(&c.pattern_upper),
-            RuleMatchType::Exact => text.upper == c.pattern_upper,
-            RuleMatchType::Regex => c.regex.as_ref().is_some_and(|re| re.is_match(text.raw)),
-        });
+        let any_text = |test: &dyn Fn(&RuleText) -> bool| texts.iter().any(test);
+        let matched = match rule.match_type {
+            RuleMatchType::Contains => any_text(&|text| text.upper.contains(&c.pattern_upper)),
+            RuleMatchType::StartsWith => any_text(&|text| text.upper.starts_with(&c.pattern_upper)),
+            RuleMatchType::Exact => any_text(&|text| text.upper == c.pattern_upper),
+            RuleMatchType::Regex => c
+                .regex
+                .as_ref()
+                .is_some_and(|re| any_text(&|text| re.is_match(text.raw))),
+            RuleMatchType::Payee => {
+                c.tests_payee.is_some() && c.tests_payee.as_deref() == *payee_id
+            }
+        };
 
         if !matched {
             continue;
         }
 
         match best {
-            None => best = Some(rule),
-            Some(current) if rule.priority > current.priority => best = Some(rule),
+            None => best = Some(c),
+            Some(current) if rule.priority > current.rule.priority => best = Some(c),
             _ => {}
         }
     }
 
-    best.map(|rule| RuleMatch { rule })
+    best
+}
+
+/// The rule that wins among those that take part in categorizing, whatever
+/// taxonomy its category is in.
+pub fn match_compiled<'r>(
+    compiled: &[CompiledRule<'r>],
+    subject: &RuleSubject<'_>,
+) -> Option<RuleMatch<'r>> {
+    best_match(compiled.iter().filter(|c| c.in_category_pool()), subject)
+        .map(|c| RuleMatch { rule: c.rule })
 }
 
 /// Select priority within the activity's cash-flow taxonomy. A rule that cannot
@@ -173,22 +244,35 @@ pub fn match_compiled<'c, 'r: 'c>(
 pub fn match_compiled_for_taxonomy<'r>(
     compiled: &[CompiledRule<'r>],
     taxonomy_id: Option<&str>,
-    texts: &[RuleText<'_>],
-    activity_type: &str,
-    account_id: &str,
-    amount: Option<Decimal>,
+    subject: &RuleSubject<'_>,
 ) -> Option<RuleMatch<'r>> {
-    match_compiled(
+    best_match(
         compiled.iter().filter(|candidate| {
-            candidate.rule.category_id.is_none()
-                || candidate.rule.taxonomy_id.is_none()
-                || candidate.rule.taxonomy_id.as_deref() == taxonomy_id
+            candidate.in_category_pool()
+                && (candidate.rule.category_id.is_none()
+                    || candidate.rule.taxonomy_id.is_none()
+                    || candidate.rule.taxonomy_id.as_deref() == taxonomy_id)
         }),
-        texts,
-        activity_type,
-        account_id,
-        amount,
+        subject,
     )
+    .map(|c| RuleMatch { rule: c.rule })
+}
+
+/// The payee set by the rule that wins among those that set one this device
+/// has, whatever their category. A rule that tests the payee never sets it, so
+/// this does not depend on its own result.
+pub fn match_payee<'c>(
+    compiled: &'c [CompiledRule<'_>],
+    subject: &RuleSubject<'_>,
+) -> Option<&'c str> {
+    best_match(
+        compiled
+            .iter()
+            .filter(|c| c.sets_payee.is_some() && c.rule.match_type != RuleMatchType::Payee),
+        subject,
+    )?
+    .sets_payee
+    .as_deref()
 }
 
 /// Single-shot match against an un-compiled rule slice. Convenience for the
@@ -201,13 +285,16 @@ pub fn match_rules<'r>(
     account_id: &str,
     amount: Option<Decimal>,
 ) -> Option<RuleMatch<'r>> {
-    let compiled = compile_rules(rules);
+    let compiled = compile_rules(rules, &PayeeDirectory::default());
     match_compiled(
         &compiled,
-        &[RuleText::new(notes)],
-        activity_type,
-        account_id,
-        amount.map(|d| d.abs()),
+        &RuleSubject {
+            texts: vec![RuleText::new(notes)],
+            payee_id: None,
+            activity_type,
+            account_id,
+            amount: amount.map(|d| d.abs()),
+        },
     )
 }
 
@@ -231,6 +318,8 @@ mod tests {
             priority: prio,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
@@ -291,14 +380,22 @@ mod tests {
             rule("a", "FOO", RuleMatchType::Contains, 1),
             rule("re", r"^bar.*", RuleMatchType::Regex, 2),
         ];
-        let compiled = compile_rules(&rules);
+        let compiled = compile_rules(&rules, &PayeeDirectory::default());
 
-        let texts = [RuleText::new("FOO X")];
-        let m = match_compiled(&compiled, &texts, "WITHDRAWAL", "acct1", None).unwrap();
+        let m = match_compiled(&compiled, &subject(vec![RuleText::new("FOO X")], None)).unwrap();
         assert_eq!(m.rule.id, "a");
-        let texts = [RuleText::new("barabc")];
-        let m = match_compiled(&compiled, &texts, "WITHDRAWAL", "acct1", None).unwrap();
+        let m = match_compiled(&compiled, &subject(vec![RuleText::new("barabc")], None)).unwrap();
         assert_eq!(m.rule.id, "re");
+    }
+
+    fn subject<'a>(texts: Vec<RuleText<'a>>, payee_id: Option<&'a str>) -> RuleSubject<'a> {
+        RuleSubject {
+            texts,
+            payee_id,
+            activity_type: "WITHDRAWAL",
+            account_id: "acct1",
+            amount: None,
+        }
     }
 
     fn match_fields<'r>(
@@ -306,13 +403,10 @@ mod tests {
         notes: Option<&str>,
         description: Option<&str>,
     ) -> Option<&'r str> {
-        let compiled = compile_rules(rules);
+        let compiled = compile_rules(rules, &PayeeDirectory::default());
         match_compiled(
             &compiled,
-            &rule_texts(notes, description, None),
-            "WITHDRAWAL",
-            "acct1",
-            None,
+            &subject(rule_texts(notes, description, None), None),
         )
         .map(|m| m.rule.id.as_str())
     }
@@ -407,14 +501,8 @@ mod tests {
     #[test]
     fn invalid_regex_never_matches_but_doesnt_crash() {
         let rules = vec![rule("bad", "(unclosed", RuleMatchType::Regex, 5)];
-        let compiled = compile_rules(&rules);
-        let m = match_compiled(
-            &compiled,
-            &[RuleText::new("anything")],
-            "WITHDRAWAL",
-            "acct1",
-            None,
-        );
+        let compiled = compile_rules(&rules, &PayeeDirectory::default());
+        let m = match_compiled(&compiled, &subject(vec![RuleText::new("anything")], None));
         assert!(m.is_none());
     }
 
@@ -536,5 +624,201 @@ mod tests {
         // At the threshold, the high-priority rule wins.
         let m = match_rules(&rules, "FOO BAR", "WITHDRAWAL", "acct1", dec("1000")).unwrap();
         assert_eq!(m.rule.id, "high");
+    }
+
+    // ----- payees ----------------------------------------------------------
+
+    /// Payees "a", "b" and "old", which is merged into "a".
+    fn payees() -> PayeeDirectory {
+        let payee = |id: &str| crate::payees::Payee {
+            id: id.into(),
+            name: id.into(),
+            normalized_name: id.into(),
+            brand_key: None,
+            icon: None,
+            color: None,
+            created_at: Default::default(),
+            updated_at: Default::default(),
+        };
+        PayeeDirectory::new(
+            ["a", "b", "old"].map(payee).to_vec(),
+            &[crate::payees::PayeeMerge {
+                source_id: "old".into(),
+                target_id: "a".into(),
+            }],
+        )
+    }
+
+    fn setting(mut rule: CategorizationRule, payee: &str) -> CategorizationRule {
+        rule.payee_id = Some(payee.into());
+        rule
+    }
+
+    fn without_category(mut rule: CategorizationRule) -> CategorizationRule {
+        rule.category_id = None;
+        rule
+    }
+
+    fn payee_is(id: &str, payee: &str, priority: i32) -> CategorizationRule {
+        let mut rule = rule(id, "", RuleMatchType::Payee, priority);
+        rule.match_payee_id = Some(payee.into());
+        rule
+    }
+
+    /// The categories of rules without payees, as they were chosen before
+    /// rules had them.
+    #[test]
+    fn rules_without_payees_choose_as_before() {
+        fn before<'r>(
+            rules: &'r [CategorizationRule],
+            taxonomy: Option<&str>,
+            text: &str,
+        ) -> Option<&'r str> {
+            let mut best: Option<&CategorizationRule> = None;
+            for rule in rules {
+                let fits = taxonomy == Some("*")
+                    || rule.category_id.is_none()
+                    || rule.taxonomy_id.is_none()
+                    || rule.taxonomy_id.as_deref() == taxonomy;
+                if fits
+                    && text.to_uppercase().contains(&rule.pattern)
+                    && best.is_none_or(|best| rule.priority > best.priority)
+                {
+                    best = Some(rule);
+                }
+            }
+            best.map(|rule| rule.id.as_str())
+        }
+        let in_taxonomy = |id: &str, pattern: &str, taxonomy: &str, priority| {
+            let mut rule = rule(id, pattern, RuleMatchType::Contains, priority);
+            rule.taxonomy_id = Some(taxonomy.into());
+            rule
+        };
+        let mut no_taxonomy = rule("no_taxonomy", "SHOP", RuleMatchType::Contains, 3);
+        no_taxonomy.taxonomy_id = None;
+        let mut no_target = without_category(in_taxonomy("no_target", "CAFE", "gone", 7));
+        no_target.taxonomy_id = None;
+        let rules = vec![
+            in_taxonomy("income", "CAFE", "income_sources", 9),
+            no_target,
+            without_category(in_taxonomy(
+                "category_deleted",
+                "BAKERY",
+                "income_sources",
+                8,
+            )),
+            in_taxonomy("spending", "CAFE", "spending_categories", 5),
+            in_taxonomy("tie_first", "BAKERY", "spending_categories", 2),
+            in_taxonomy("tie_second", "BAKERY", "spending_categories", 2),
+            no_taxonomy,
+        ];
+        let compiled = compile_rules(&rules, &payees());
+        for text in ["cafe", "cafe shop", "bakery", "bakery shop", "shop", "bank"] {
+            let row = subject(vec![RuleText::new(text)], Some("a"));
+            for taxonomy in [
+                None,
+                Some("spending_categories"),
+                Some("income_sources"),
+                Some("savings_categories"),
+            ] {
+                let now = match_compiled_for_taxonomy(&compiled, taxonomy, &row);
+                assert_eq!(
+                    now.map(|m| m.rule.id.as_str()),
+                    before(&rules, taxonomy, text),
+                    "{text} {taxonomy:?}"
+                );
+            }
+            let any = match_compiled(&compiled, &row).map(|m| m.rule.id.as_str());
+            assert_eq!(any, before(&rules, Some("*"), text), "{text}");
+        }
+    }
+
+    /// A rule that only sets a payee never hides a category rule, also when
+    /// the payee is gone. A rule with both acts in each pass, whatever the
+    /// taxonomy of its category. One without any action keeps its place.
+    #[test]
+    fn each_pass_picks_its_own_rule() {
+        let contains = |id: &str, priority| rule(id, "CAFE", RuleMatchType::Contains, priority);
+        let found = |rules: &[CategorizationRule]| {
+            let compiled = compile_rules(rules, &payees());
+            let row = subject(vec![RuleText::new("Cafe")], None);
+            let spending = Some("spending_categories");
+            (
+                match_compiled_for_taxonomy(&compiled, spending, &row)
+                    .map(|m| m.rule.id.to_string()),
+                match_payee(&compiled, &row).map(str::to_string),
+            )
+        };
+        let some = |text: &str| Some(text.to_string());
+
+        for payee in ["a", "gone"] {
+            let payee_only = setting(without_category(contains("payee_only", 9)), payee);
+            let shown = (payee == "a").then(|| "a".to_string());
+            assert_eq!(
+                found(&[payee_only.clone(), contains("category", 1)]),
+                (some("category"), shown.clone())
+            );
+            let compiled_only = [payee_only];
+            let compiled = compile_rules(&compiled_only, &payees());
+            let row = subject(vec![RuleText::new("Cafe")], None);
+            assert!(match_compiled(&compiled, &row).is_none());
+            assert_eq!(match_payee(&compiled, &row), shown.as_deref());
+        }
+
+        let mut both = setting(contains("both", 5), "b");
+        assert_eq!(
+            found(&[both.clone(), contains("category", 1)]),
+            (some("both"), some("b"))
+        );
+        both.taxonomy_id = Some("income_sources".into());
+        assert_eq!(
+            found(&[both, contains("category", 1)]),
+            (some("category"), some("b"))
+        );
+
+        // A missing payee is skipped, a merged one is the one shown.
+        assert_eq!(
+            found(&[
+                setting(contains("gone", 9), "gone"),
+                setting(contains("old", 1), "old"),
+            ]),
+            (some("gone"), some("a"))
+        );
+        assert_eq!(
+            found(&[
+                without_category(contains("no_action", 9)),
+                contains("category", 1),
+            ]),
+            (some("no_action"), None)
+        );
+    }
+
+    /// Both the rule's payee and the row's are compared as they are shown. A
+    /// rule whose payee is gone matches nothing, also not a row without one,
+    /// and its unused pattern matches no text.
+    #[test]
+    fn a_payee_rule_matches_the_payee_shown() {
+        let matches = |tested: &str, shown: Option<&str>| {
+            let rules = [payee_is("r", tested, 1)];
+            let compiled = compile_rules(&rules, &payees());
+            let row = subject(vec![RuleText::new("")], shown);
+            assert_eq!(match_payee(&compiled, &row), None);
+            match_compiled(&compiled, &row).is_some()
+        };
+        assert!(matches("a", Some("a")));
+        assert!(matches("old", Some("a")), "a rule of a merged payee");
+        assert!(!matches("b", Some("a")));
+        assert!(!matches("a", None));
+        assert!(!matches("gone", None));
+        assert!(!matches("gone", Some("gone")));
+
+        let mut narrowed = payee_is("r", "a", 1);
+        narrowed.activity_type = Some("DEPOSIT".into());
+        let rules = [narrowed];
+        let compiled = compile_rules(&rules, &payees());
+        assert!(match_compiled(&compiled, &subject(vec![], Some("a"))).is_none());
+        let rules = [payee_is("r", "a", 1)];
+        let unread = compile_rules(&rules, &PayeeDirectory::default());
+        assert!(match_compiled(&unread, &subject(vec![], Some("a"))).is_none());
     }
 }

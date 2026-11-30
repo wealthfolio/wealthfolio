@@ -892,10 +892,12 @@ export interface PrepareAssetClassificationOutput {
 
 export interface CreateCategorizationRuleArgs {
   name?: string;
-  pattern: string;
+  pattern?: string;
   matchType?: "contains" | "starts_with" | "exact" | "regex";
-  taxonomyId: string;
-  categoryKey: string;
+  taxonomyId?: string;
+  categoryKey?: string;
+  payeeId?: string;
+  matchPayeeId?: string;
   activityType?: string;
   accountId?: string;
 }
@@ -904,7 +906,10 @@ export interface CreateCategorizationRuleOutput {
   draftStatus?: "draft" | "created";
   ruleId?: string | null;
   rule?: NewCategorizationRule;
+  /** Empty for a rule that only sets a payee. */
   categoryPath?: string;
+  payeeName?: string;
+  matchPayeeName?: string;
   accountName?: string | null;
   message?: string;
   submitted?: boolean;

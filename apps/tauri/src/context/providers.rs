@@ -379,9 +379,12 @@ async fn build_context(
             categorization_rules_repo,
             cash_activity_service.clone(),
             activity_taxonomy_assignment_service.clone(),
-            payee_repository,
+            payee_repository.clone(),
         ),
     );
+    let payee_service = Arc::new(wealthfolio_spending::payees::PayeeService::new(
+        payee_repository,
+    ));
 
     let category_merge_service = Arc::new(
         wealthfolio_spending::category_merge::CategoryMergeService::new(Arc::new(
@@ -881,6 +884,7 @@ async fn build_context(
             spending_settings_service,
             cash_activity_service,
             categorization_rules_service,
+            payee_service,
             events_service,
             budget_service,
             category_merge_service,

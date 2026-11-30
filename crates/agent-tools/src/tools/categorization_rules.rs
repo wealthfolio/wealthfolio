@@ -12,6 +12,7 @@ use std::sync::Arc;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use wealthfolio_spending::categorization_rules::{CategorizationRule, RuleAmountOp, RuleMatchType};
+use wealthfolio_spending::payees::PayeeDirectory;
 
 use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
@@ -52,6 +53,17 @@ pub struct CategorizationRuleDto {
     pub priority: i32,
     pub is_global: bool,
     pub account_id: Option<String>,
+    /// The payee the rule sets, and the one a rule of type payee matches. The
+    /// ID of a payee that is gone has no name: the rule sets nothing or
+    /// matches nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_payee_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_payee_name: Option<String>,
     /// "user" | "preset" | "addon"
     pub origin: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,7 +94,15 @@ fn addon_id(rule_id: &str) -> Option<&str> {
 fn to_dto(
     rule: CategorizationRule,
     categories: &HashMap<(String, String), (String, String)>,
+    payees: &PayeeDirectory,
 ) -> CategorizationRuleDto {
+    let payee = |id: &Option<String>| {
+        let payee = id.as_deref().and_then(|id| payees.get(id));
+        let shown = payee.map(|payee| payee.id.clone());
+        (shown.or(id.clone()), payee.map(|payee| payee.name.clone()))
+    };
+    let (payee_id, payee_name) = payee(&rule.payee_id);
+    let (match_payee_id, match_payee_name) = payee(&rule.match_payee_id);
     let category = rule
         .taxonomy_id
         .clone()
@@ -118,6 +138,10 @@ fn to_dto(
         priority: rule.priority,
         is_global: rule.is_global,
         account_id: rule.account_id,
+        payee_id,
+        payee_name,
+        match_payee_id,
+        match_payee_name,
     }
 }
 
@@ -125,6 +149,7 @@ fn to_dto(
 fn select_rules(
     mut rules: Vec<CategorizationRule>,
     categories: &HashMap<(String, String), (String, String)>,
+    payees: &PayeeDirectory,
     args: &ListCategorizationRulesArgs,
 ) -> Vec<CategorizationRuleDto> {
     if let Some(taxonomy_id) = args.taxonomy_id.as_deref() {
@@ -134,7 +159,7 @@ fn select_rules(
     rules.sort_by_key(|rule| std::cmp::Reverse(rule.priority));
     rules
         .into_iter()
-        .map(|rule| to_dto(rule, categories))
+        .map(|rule| to_dto(rule, categories, payees))
         .filter(|rule| args.origin.as_deref().is_none_or(|o| rule.origin == o))
         .collect()
 }
@@ -151,11 +176,13 @@ impl AgentTool for ListCategorizationRules {
     fn description(&self) -> &'static str {
         "List the saved transaction categorization rules: the user's own, rules \
          installed from a bundled country preset, and rules an add-on saved \
-         (origin user/preset/addon). Each rule matches an activity's notes by \
-         `pattern` and `matchType`, optionally only for one `activityType`, an \
-         amount condition or one account, and assigns `categoryId` in \
-         `taxonomyId`. When several rules match, the highest `priority` wins; \
-         rules are returned in that order. list_categorization_context already \
+         (origin user/preset/addon). Each rule matches an activity's notes, \
+         description or imported payee name by `pattern` and `matchType`, or its \
+         payee by `matchPayeeId`, optionally only for one `activityType`, an \
+         amount condition or one account. It assigns `categoryId` in \
+         `taxonomyId`, sets the payee `payeeId`, or both. When several rules \
+         match, the highest `priority` wins, separately for the category and \
+         for the payee; rules are returned in that order. list_categorization_context already \
          applies these rules, so rows they match do not appear in its \
          `unproposed` list. To apply a rule's category yourself, use \
          propose_transaction_categories and commit_transaction_categories; to \
@@ -234,7 +261,20 @@ impl AgentTool for ListCategorizationRules {
             .map(|cat| ((cat.taxonomy_id, cat.id), (cat.key, cat.name)))
             .collect();
 
-        let rules = select_rules(rules, &categories, &args);
+        // While Spending is off, rules name no payees.
+        let cash = env.cash_activity_service();
+        let spending = cash
+            .context()
+            .await
+            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        let payees = if spending.enabled {
+            cash.payee_directory()
+                .await
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        } else {
+            Default::default()
+        };
+        let rules = select_rules(rules, &categories, &payees, &args);
         let output = ListCategorizationRulesOutput {
             count: rules.len(),
             rules,
@@ -425,6 +465,8 @@ mod tests {
             priority,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
@@ -462,7 +504,12 @@ mod tests {
 
     #[test]
     fn rules_come_highest_priority_first_with_origin_and_category() {
-        let listed = select_rules(rules(), &categories(), &Default::default());
+        let listed = select_rules(
+            rules(),
+            &categories(),
+            &PayeeDirectory::default(),
+            &Default::default(),
+        );
         let ids: Vec<_> = listed.iter().map(|rule| rule.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -496,11 +543,51 @@ mod tests {
         assert_eq!(addon.preset_id, None);
     }
 
+    /// A merged payee is listed as the one shown; one that is gone keeps its
+    /// ID and has no name.
+    #[test]
+    fn rules_name_their_payees_as_shown() {
+        let payee = |id: &str| wealthfolio_spending::payees::Payee {
+            id: id.into(),
+            name: id.to_uppercase(),
+            normalized_name: id.into(),
+            brand_key: None,
+            icon: None,
+            color: None,
+            created_at: Default::default(),
+            updated_at: Default::default(),
+        };
+        let payees = PayeeDirectory::new(
+            vec![payee("old"), payee("new")],
+            &[wealthfolio_spending::payees::PayeeMerge {
+                source_id: "old".into(),
+                target_id: "new".into(),
+            }],
+        );
+        let mut sets = rule("sets", "cat", 2);
+        sets.payee_id = Some("old".into());
+        let mut matches = rule("matches", "cat", 1);
+        matches.match_type = RuleMatchType::Payee;
+        matches.match_payee_id = Some("gone".into());
+        let listed = select_rules(
+            vec![sets, matches],
+            &categories(),
+            &payees,
+            &Default::default(),
+        );
+        assert_eq!(listed[0].payee_id.as_deref(), Some("new"));
+        assert_eq!(listed[0].payee_name.as_deref(), Some("NEW"));
+        assert_eq!(listed[0].match_payee_id, None);
+        assert_eq!(listed[1].match_payee_id.as_deref(), Some("gone"));
+        assert_eq!(listed[1].match_payee_name, None);
+    }
+
     #[test]
     fn rules_filter_by_taxonomy_and_origin() {
         let by_taxonomy = select_rules(
             rules(),
             &categories(),
+            &PayeeDirectory::default(),
             &ListCategorizationRulesArgs {
                 taxonomy_id: Some("income_sources".to_string()),
                 origin: None,
@@ -512,6 +599,7 @@ mod tests {
         let addons = select_rules(
             rules(),
             &categories(),
+            &PayeeDirectory::default(),
             &ListCategorizationRulesArgs {
                 taxonomy_id: Some("spending_categories".to_string()),
                 origin: Some("addon".to_string()),
