@@ -16586,6 +16586,7 @@ pub(crate) mod tests {
             "CAD",
         );
         withdrawal.notes = Some("e-Transfer: Me CIBC".to_string());
+        withdrawal.description = Some("INTERAC E-TRF 1042".to_string());
         let (service, _) = convert_test_service(
             vec![withdrawal],
             &[("acc-join", "CAD"), ("acc-cibc", "CAD")],
@@ -16611,6 +16612,10 @@ pub(crate) mod tests {
             pair.transfer_out.notes.as_deref(),
             Some("e-Transfer: Me CIBC")
         );
+        // The new side starts with the same texts.
+        for leg in [&pair.transfer_out, &pair.transfer_in] {
+            assert_eq!(leg.description.as_deref(), Some("INTERAC E-TRF 1042"));
+        }
         assert_eq!(pair.transfer_in.account_id, "acc-cibc");
         assert_eq!(pair.transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
         assert_eq!(pair.transfer_in.amount, Some(dec!(500)));
