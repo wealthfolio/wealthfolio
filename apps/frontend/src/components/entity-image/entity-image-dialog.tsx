@@ -125,7 +125,9 @@ function EntityImageDialogBody({
 
   const isBusy = setImage.isPending || resetImage.isPending;
   const isReady = state.status === "ready";
-  const imageClassName = role === "logo" ? "size-20" : "h-[66px] w-40 rounded-lg";
+  // Narrow enough on a phone for both covers and the arrow to fit; the drop zone matches.
+  const imageClassName =
+    role === "logo" ? "size-20" : "h-[46px] w-28 rounded-lg sm:h-[66px] sm:w-40";
 
   const handleFile = (file: File) => {
     setState({ status: "processing" });
@@ -198,7 +200,7 @@ function EntityImageDialogBody({
           <Icons.ArrowRight
             className={cn(
               "text-muted-foreground size-4 shrink-0 rtl:rotate-180",
-              role === "logo" ? "mt-8" : "mt-6",
+              role === "logo" ? "mt-8" : "mt-4 sm:mt-6",
             )}
           />
 
