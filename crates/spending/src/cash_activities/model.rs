@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity_assignments::ActivityTaxonomyAssignment;
 use crate::activity_splits::ActivitySplit;
+use crate::payees::PayeeSummary;
 use wealthfolio_core::activities::Activity;
 
 /// Filter for listing cash activities. All fields optional.
@@ -53,7 +54,8 @@ pub enum SortDirection {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CashActivitySearchRequest {
-    /// Free-text search over notes (payee). Case-insensitive contains-match.
+    /// Free-text search over the notes, the description, the payee's name and
+    /// its imported name. Case-insensitive contains-match.
     pub search: Option<String>,
     /// Explicit rows, still intersected with eligible Spending accounts and other filters.
     pub activity_ids: Option<Vec<String>>,
@@ -155,6 +157,16 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_id: Option<String>,
+    /// The payee to show: merges are followed, and a payee this device does
+    /// not have is none.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee: Option<PayeeSummary>,
+    /// What the bank or file called the other party, which the user cannot
+    /// edit. Rules and search read it; it is not shown as the payee.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     /// Transfer link state for TRANSFER_IN / TRANSFER_OUT rows. Distinguishes
     /// valid pairs from orphaned or malformed source groups.
     #[serde(default)]

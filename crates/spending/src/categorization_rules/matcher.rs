@@ -39,18 +39,21 @@ impl<'a> RuleText<'a> {
 /// The text fields rules test, each matched on its own: the notes, always,
 /// with a missing note read as an empty string, as rules have always seen it
 /// (so a `^$` regex still matches a row without a note); and the source's
-/// description, only when the row has one. The description is stored as the
-/// source gave it; it is trimmed here, as imports trimmed the text when it
-/// was the note, so Exact and StartsWith rules keep matching. A description
-/// equal to the notes adds nothing and is left out.
-pub fn rule_texts<'a>(notes: Option<&'a str>, description: Option<&'a str>) -> Vec<RuleText<'a>> {
-    let notes = notes.unwrap_or("");
-    let mut texts = vec![RuleText::new(notes)];
-    if let Some(description) = description
-        .map(str::trim)
-        .filter(|d| !d.is_empty() && *d != notes)
-    {
-        texts.push(RuleText::new(description));
+/// description and payee name, each only when the row has one. These two are
+/// stored as the source gave them; they are trimmed here, as imports trimmed
+/// the text when it was the note, so Exact and StartsWith rules keep
+/// matching. A text equal to one before it adds nothing and is left out.
+pub fn rule_texts<'a>(
+    notes: Option<&'a str>,
+    description: Option<&'a str>,
+    imported_payee: Option<&'a str>,
+) -> Vec<RuleText<'a>> {
+    let mut texts = vec![RuleText::new(notes.unwrap_or(""))];
+    for text in [description, imported_payee].into_iter().flatten() {
+        let text = text.trim();
+        if !text.is_empty() && texts.iter().all(|other| other.raw != text) {
+            texts.push(RuleText::new(text));
+        }
     }
     texts
 }
@@ -306,7 +309,7 @@ mod tests {
         let compiled = compile_rules(rules);
         match_compiled(
             &compiled,
-            &rule_texts(notes, description),
+            &rule_texts(notes, description, None),
             "WITHDRAWAL",
             "acct1",
             None,

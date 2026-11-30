@@ -16,14 +16,15 @@ use uuid::Uuid;
 
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
-use crate::schema::{spending_activity_payees, spending_payee_merges, spending_payees};
+use crate::schema::{activities, spending_activity_payees, spending_payee_merges, spending_payees};
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
 use crate::utils::chunk_for_sqlite;
 use wealthfolio_core::errors::ValidationError;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::payees::{
-    brands, normalize_payee_name, ActivityPayee, NewPayee, Payee, PayeeDirectory, PayeeMerge,
-    PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
+    accepts_automatic_payee, brands, normalize_payee_name, validate_payee_name, ActivityPayee,
+    AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory, PayeeHistoryLink,
+    PayeeMerge, PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
 };
 
 /// Every field is in every payload, null included, so a cleared one is
@@ -166,6 +167,27 @@ pub(crate) fn require_payee(
         .ok_or_else(|| invalid("Payee no longer exists"))
 }
 
+/// Creates a payee and matches its brand. The name must not be in use.
+fn create_payee(tx: &mut DbWriteTx<'_>, new_payee: NewPayee) -> wealthfolio_core::Result<Payee> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let row = PayeeDB {
+        id: Uuid::now_v7().to_string(),
+        normalized_name: normalize_payee_name(&new_payee.name),
+        brand_key: brands::match_name(&new_payee.name).map(|brand| brand.key.clone()),
+        name: new_payee.name,
+        icon: new_payee.icon,
+        color: new_payee.color,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    diesel::insert_into(spending_payees::table)
+        .values(&row)
+        .execute(tx.conn())
+        .map_err(StorageError::from)?;
+    tx.insert(&row)?;
+    Ok(Payee::from(row))
+}
+
 fn find_link(
     conn: &mut SqliteConnection,
     activity_id: &str,
@@ -176,6 +198,46 @@ fn find_link(
         .first(conn)
         .optional()
         .map_err(StorageError::from)?)
+}
+
+fn activity_exists(
+    conn: &mut SqliteConnection,
+    activity_id: &str,
+) -> wealthfolio_core::Result<bool> {
+    Ok(
+        diesel::select(diesel::dsl::exists(activities::table.find(activity_id)))
+            .get_result(conn)
+            .map_err(StorageError::from)?,
+    )
+}
+
+/// The shown payee with this name, or the one created for it. None when the
+/// name cannot be a payee's.
+fn payee_named(
+    tx: &mut DbWriteTx<'_>,
+    directory: &PayeeDirectory,
+    by_name: &mut HashMap<String, String>,
+    name: &str,
+) -> wealthfolio_core::Result<Option<String>> {
+    let Ok(name) = validate_payee_name(name) else {
+        return Ok(None);
+    };
+    let normalized = normalize_payee_name(&name);
+    if let Some(id) = by_name.get(&normalized) {
+        return Ok(Some(id.clone()));
+    }
+    let id = match directory.find_by_name(&name) {
+        Some(payee) => payee.id.clone(),
+        None => {
+            let new_payee = NewPayee {
+                name,
+                ..NewPayee::default()
+            };
+            create_payee(tx, new_payee)?.id
+        }
+    };
+    by_name.insert(normalized, id.clone());
+    Ok(Some(id))
 }
 
 /// Writes an activity's payee row and sends it when the activity's rows sync.
@@ -266,23 +328,7 @@ impl PayeeRepositoryTrait for PayeeRepository {
                 if let Some(existing) = directory.find_by_name(&new_payee.name) {
                     return Ok(existing.clone());
                 }
-                let now = chrono::Utc::now().to_rfc3339();
-                let row = PayeeDB {
-                    id: Uuid::now_v7().to_string(),
-                    normalized_name: normalize_payee_name(&new_payee.name),
-                    brand_key: brands::match_name(&new_payee.name).map(|brand| brand.key.clone()),
-                    name: new_payee.name,
-                    icon: new_payee.icon,
-                    color: new_payee.color,
-                    created_at: now.clone(),
-                    updated_at: now,
-                };
-                diesel::insert_into(spending_payees::table)
-                    .values(&row)
-                    .execute(tx.conn())
-                    .map_err(StorageError::from)?;
-                tx.insert(&row)?;
-                Ok(Payee::from(row))
+                create_payee(tx, new_payee)
             })
             .await?;
         Ok(payee)
@@ -467,6 +513,88 @@ impl PayeeRepositoryTrait for PayeeRepository {
                     if should_sync {
                         tx.delete::<ActivityPayeeDB>(activity_id);
                     }
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {
+        let mut conn = get_connection(&self.pool)?;
+        let rows: Vec<ActivityPayeeDB> = spending_activity_payees::table
+            .filter(spending_activity_payees::payee_id.is_not_null())
+            .filter(spending_activity_payees::imported_name.is_not_null())
+            .filter(
+                spending_activity_payees::source.eq_any([PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_IMPORT]),
+            )
+            .select(ActivityPayeeDB::as_select())
+            .load(&mut conn)
+            .map_err(StorageError::from)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                Some(PayeeHistoryLink {
+                    imported_name: row.imported_name?,
+                    payee_id: row.payee_id?,
+                    by_hand: row.source == PAYEE_SOURCE_MANUAL,
+                    updated_at: parse_dt(&row.updated_at).and_utc(),
+                })
+            })
+            .collect())
+    }
+
+    async fn assign_automatic(
+        &self,
+        assignments: Vec<AutomaticPayeeAssignment>,
+        overwrite: bool,
+    ) -> Result<()> {
+        self.writer
+            .exec_tx(move |tx| {
+                let directory = load_directory(tx.conn())?;
+                // The payee of each name this run looked up or created one for.
+                let mut by_name: HashMap<String, String> = HashMap::new();
+                let now = chrono::Utc::now().to_rfc3339();
+                for AutomaticPayeeAssignment { activity_id, payee } in assignments {
+                    let existing = find_link(tx.conn(), &activity_id)?;
+                    let link = existing.clone().map(ActivityPayee::from);
+                    if !accepts_automatic_payee(link.as_ref(), &directory, overwrite) {
+                        continue;
+                    }
+                    if existing.is_none() && !activity_exists(tx.conn(), &activity_id)? {
+                        continue;
+                    }
+                    let source = payee.source();
+                    let payee_id = match payee {
+                        AutomaticPayee::Rule(id) | AutomaticPayee::History(id) => {
+                            directory.canonical_id(&id).map(str::to_string)
+                        }
+                        AutomaticPayee::Named(name) => {
+                            payee_named(tx, &directory, &mut by_name, &name)?
+                        }
+                    };
+                    let Some(payee_id) = payee_id else {
+                        continue;
+                    };
+                    let current = link.as_ref().and_then(|link| link.payee_id.as_deref());
+                    if current.and_then(|id| directory.canonical_id(id)) == Some(payee_id.as_str())
+                    {
+                        continue;
+                    }
+                    let row = ActivityPayeeDB {
+                        payee_id: Some(payee_id),
+                        source: source.to_string(),
+                        updated_at: now.clone(),
+                        ..existing.unwrap_or_else(|| ActivityPayeeDB {
+                            activity_id,
+                            payee_id: None,
+                            imported_name: None,
+                            source: String::new(),
+                            created_at: now.clone(),
+                            updated_at: String::new(),
+                        })
+                    };
+                    save_link(tx, &row)?;
                 }
                 Ok(())
             })

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{normalize_payee_name, Payee, PayeeMerge};
+use super::{normalize_payee_name, ActivityPayee, Payee, PayeeMerge};
 
 /// The payees of this device with their merges resolved.
 #[derive(Debug, Clone, Default)]
@@ -42,6 +42,11 @@ impl PayeeDirectory {
     /// The payee a stored reference stands for.
     pub fn get(&self, id: &str) -> Option<&Payee> {
         self.payees.get(self.canonical_id(id)?)
+    }
+
+    /// The payee a transaction shows.
+    pub fn payee_of(&self, link: &ActivityPayee) -> Option<&Payee> {
+        self.get(link.payee_id.as_deref()?)
     }
 
     /// Payees that are shown: those not merged into another.
