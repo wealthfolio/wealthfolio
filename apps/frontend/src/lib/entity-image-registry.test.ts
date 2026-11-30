@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EntityImage, EntityImageSummary } from "@/lib/types";
 import {
   EntityImageRegistry,
+  useAccountImage,
   useAssetLogoOverride,
   useEntityImage,
   type EntityImageSlot,
@@ -324,6 +325,28 @@ describe("entity image slots", () => {
     expect(asset).toBe("data:image/png;base64,bytes-a1");
     expect(registry.getDataUri("sha-shared")).toBe("data:image/png;base64,bytes-a1");
     expect(registry.getDataUri("sha-replaced")).toBe("data:image/png;base64,bytes-BANK");
+  });
+
+  it("loads an institution's logo only for an account without its own", async () => {
+    const fetchImage = vi.fn((slot: EntityImageSlot) =>
+      Promise.resolve({ ...logo(slot.entityId), entityType: slot.entityType }),
+    );
+    const registry = new EntityImageRegistry(fetchImage);
+    registry.setIndex([
+      { ...cover, entityType: "account", entityId: "acc", role: "logo", sha256: "sha-acc" },
+      { ...cover, entityType: "platform", entityId: "BANK", role: "logo", sha256: "sha-BANK" },
+    ]);
+    const load = async (accountId: string) => {
+      const { result } = renderHook(() => useAccountImage(accountId, "BANK", registry));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      return result.current;
+    };
+
+    expect(await load("acc")).toBe("data:image/png;base64,bytes-acc");
+    expect(fetchImage.mock.calls.map(([slot]) => slot.entityType)).toEqual(["account"]);
+    expect(await load("other")).toBe("data:image/png;base64,bytes-BANK");
   });
 
   it("returns nothing for a slot without an owner id", () => {
