@@ -328,6 +328,11 @@ export interface ActivityCreate {
    * Both can be edited later.
    */
   description?: string | null;
+  /**
+   * The other party's name as the source gives it, up to 200 characters. Set
+   * it only when the source has it on its own, apart from the description.
+   */
+  payee?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>;
 }
@@ -501,6 +506,12 @@ export interface ActivityImport {
    * text in every import.
    */
   description?: string;
+  /**
+   * The other party's name as the source gives it, such as a bank's payee or
+   * merchant column, up to 200 characters. Set it only when the source has it
+   * on its own, apart from the description.
+   */
+  payee?: string;
   /**
    * Labelled lines that make up `fee` and `tax`, such as commission and stamp
    * duty. Lines must add up to both totals or the row is rejected; they are

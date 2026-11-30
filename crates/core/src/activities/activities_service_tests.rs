@@ -2323,6 +2323,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("transfer-1".to_string()),
                 account_id: "acc-1".to_string(),
@@ -2827,6 +2828,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
@@ -2887,6 +2889,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: None,
                 account_id: "acc-usd".to_string(),
@@ -3149,6 +3152,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
@@ -3208,6 +3212,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
@@ -3652,6 +3657,7 @@ pub(crate) mod tests {
         );
 
         let mut new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("buy-attested".to_string()),
             account_id: "acc-usd".to_string(),
@@ -3719,6 +3725,7 @@ pub(crate) mod tests {
         );
 
         let mut new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("buy-gross-attested".to_string()),
             account_id: "acc-usd".to_string(),
@@ -3787,6 +3794,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("sync-buy".to_string()),
                     account_id: "acc-usd".to_string(),
@@ -3855,6 +3863,7 @@ pub(crate) mod tests {
             let activities = [("XTSE", "CAD"), ("XNYS", "USD")]
                 .into_iter()
                 .map(|(mic, currency)| NewActivity {
+                    payee: None,
                     description: None,
                     id: Some(format!("buy-{mic}")),
                     account_id: account.id.clone(),
@@ -3946,6 +3955,7 @@ pub(crate) mod tests {
                 Arc::new(MockQuoteService),
             );
             let activity = NewActivity {
+                payee: None,
                 description: None,
                 id: Some("bond-buy".to_string()),
                 account_id: "acc-usd".to_string(),
@@ -4024,6 +4034,7 @@ pub(crate) mod tests {
 
     fn broker_buy(account_id: &str, symbol: &str, currency: &str) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: account_id.to_string(),
@@ -4435,6 +4446,7 @@ pub(crate) mod tests {
         );
         let isin = crate::utils::cusip::cusip_to_isin("135087D27", "CA");
         let make_activity = |symbol: &str| NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: account.id.clone(),
@@ -4509,6 +4521,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("bond-buy".to_string()),
                 account_id: "acc-bonds".to_string(),
@@ -4562,6 +4575,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("sync-mini-buy".to_string()),
                     account_id: "acc-cad".to_string(),
@@ -4632,6 +4646,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("sync-gross-buy".to_string()),
                     account_id: "acc-usd".to_string(),
@@ -4951,6 +4966,7 @@ pub(crate) mod tests {
     /// 51,404.797528, which the broker's statement books as 51,404.80.
     fn statement_buy(id: &str, amount: Option<Decimal>, fee: Decimal) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: Some(id.to_string()),
             account_id: "acc-final".to_string(),
@@ -5391,6 +5407,7 @@ pub(crate) mod tests {
             Arc::new(MockQuoteService),
         );
         let row = |line: i32, asset_id: &str, symbol: &str, quantity, unit_price| ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-07-15".to_string(),
@@ -6636,6 +6653,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("split-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -6694,6 +6712,7 @@ pub(crate) mod tests {
         .with_event_sink(event_sink.clone());
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("split-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -6846,6 +6865,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "card-1".to_string(),
@@ -7154,6 +7174,7 @@ pub(crate) mod tests {
         quantity: Option<Decimal>,
     ) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -7422,6 +7443,7 @@ pub(crate) mod tests {
         currency: &str,
     ) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: Some(id.to_string()),
             account_id: account_id.to_string(),
@@ -7693,6 +7715,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("card-buy".to_string()),
                     account_id: "card-1".to_string(),
@@ -7769,6 +7792,7 @@ pub(crate) mod tests {
 
         // Create activity with USD currency (same as account) but for EUR asset
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -7844,6 +7868,7 @@ pub(crate) mod tests {
 
         // Create activity with EUR currency (different from account USD)
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -7910,6 +7935,7 @@ pub(crate) mod tests {
         );
 
         let duplicate_activity = NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-1".to_string(),
@@ -7976,6 +8002,7 @@ pub(crate) mod tests {
         );
 
         let taxable_activity = NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-1".to_string(),
@@ -8054,6 +8081,7 @@ pub(crate) mod tests {
         );
 
         let trade = NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-1".to_string(),
@@ -8126,6 +8154,7 @@ pub(crate) mod tests {
         );
 
         let provider_activity_one = NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-1".to_string(),
@@ -8188,6 +8217,7 @@ pub(crate) mod tests {
 
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
                 description: None,
                 id: Some("temp-1".to_string()),
                 account_id: "acc-1".to_string(),
@@ -8919,6 +8949,7 @@ pub(crate) mod tests {
 
         // Create activity with USD currency (same as account and asset)
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -8997,6 +9028,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -9067,6 +9099,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -9126,6 +9159,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-missing-quote".to_string()),
             account_id: "acc-1".to_string(),
@@ -9185,6 +9219,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("staking-reward-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -9246,6 +9281,7 @@ pub(crate) mod tests {
 
         let activity = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("staking-reward-lowercase".to_string()),
                 account_id: "acc-1".to_string(),
@@ -9306,6 +9342,7 @@ pub(crate) mod tests {
 
         let activity = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("staking-reward-negative".to_string()),
                 account_id: "acc-1".to_string(),
@@ -9363,6 +9400,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("option-buy".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9425,6 +9463,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_import(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("gbp-tax-import".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9491,6 +9530,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("staking-cash-only".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9559,6 +9599,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("activity-staking-sol".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9624,6 +9665,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("staking-invalid-symbol".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9687,6 +9729,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("interest-drip-label".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9744,6 +9787,7 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("credit-staking-label".to_string()),
                     account_id: "acc-1".to_string(),
@@ -9804,6 +9848,7 @@ pub(crate) mod tests {
 
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
                 description: None,
                 id: Some("temp-1".to_string()),
                 account_id: "acc-1".to_string(),
@@ -9884,6 +9929,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10060,6 +10106,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-missing-asset".to_string()),
             account_id: "acc-1".to_string(),
@@ -10126,6 +10173,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-aapl".to_string()),
             account_id: "acc-1".to_string(),
@@ -10191,6 +10239,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("activity-btc-eur".to_string()),
                 account_id: "acc-1".to_string(),
@@ -10267,6 +10316,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-zaaa".to_string()),
             account_id: "acc-1".to_string(),
@@ -10341,6 +10391,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-shop".to_string()),
             account_id: "acc-1".to_string(),
@@ -10402,6 +10453,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-transient".to_string()),
             account_id: "acc-1".to_string(),
@@ -10467,6 +10519,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10520,6 +10573,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("cash-adjustment".to_string()),
                 account_id: "acc-1".to_string(),
@@ -10566,6 +10620,7 @@ pub(crate) mod tests {
 
         let error = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("option-expiry".to_string()),
                 account_id: "acc-1".to_string(),
@@ -10611,6 +10666,7 @@ pub(crate) mod tests {
 
             let error = activity_service
                 .create_activity(NewActivity {
+                    payee: None,
                     description: None,
                     id: Some("cost-adjustment".to_string()),
                     account_id: "acc-1".to_string(),
@@ -10666,6 +10722,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10759,6 +10816,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10822,6 +10880,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10892,6 +10951,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -10963,6 +11023,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -11022,6 +11083,7 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
                 description: None,
                 id: Some("activity-1".to_string()),
                 account_id: "acc-1".to_string(),
@@ -11092,6 +11154,7 @@ pub(crate) mod tests {
 
         // ETH would be inferred as crypto, but exchange_mic forces security
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -11164,6 +11227,7 @@ pub(crate) mod tests {
             );
 
             let new_activity = NewActivity {
+                payee: None,
                 description: None,
                 id: Some(format!("activity-{}", activity_type)),
                 account_id: "acc-1".to_string(),
@@ -11235,6 +11299,7 @@ pub(crate) mod tests {
         // Create bulk mutation request
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
                 description: None,
                 id: Some("activity-1".to_string()),
                 account_id: "acc-1".to_string(),
@@ -11313,6 +11378,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -11394,6 +11460,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-06-30".to_string(),
@@ -11474,6 +11541,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-06-30".to_string(),
@@ -11545,6 +11613,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-06-30".to_string(),
@@ -11623,6 +11692,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-06-30".to_string(),
@@ -11701,6 +11771,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-06-30".to_string(),
@@ -11789,6 +11860,7 @@ pub(crate) mod tests {
 
         let checked = activity_service
             .check_activities_import(vec![ActivityImport {
+                payee: None,
                 description: None,
                 id: None,
                 date: "2026-07-15".to_string(),
@@ -11894,6 +11966,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -11995,6 +12068,7 @@ pub(crate) mod tests {
 
         let imports = vec![
             ActivityImport {
+                payee: None,
                 description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
@@ -12035,6 +12109,7 @@ pub(crate) mod tests {
                 metadata: None,
             },
             ActivityImport {
+                payee: None,
                 description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
@@ -12123,6 +12198,7 @@ pub(crate) mod tests {
         );
 
         let nyse = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12198,6 +12274,7 @@ pub(crate) mod tests {
         );
 
         let first = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12455,6 +12532,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12534,6 +12612,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12606,6 +12685,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12685,6 +12765,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12761,6 +12842,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12834,6 +12916,7 @@ pub(crate) mod tests {
 
         // ".XC" suffix resolves to Cboe UK MIC and provider quote currency.
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12913,6 +12996,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -12980,6 +13064,7 @@ pub(crate) mod tests {
 
     fn no_exchange_fund_import(symbol: &str, provider_id: Option<&str>) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-10-01".to_string(),
@@ -13151,6 +13236,7 @@ pub(crate) mod tests {
 
         // Import activity for earlier created manual asset without `quote_mode` set
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13228,6 +13314,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13301,6 +13388,7 @@ pub(crate) mod tests {
         );
 
         let unresolved = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13425,6 +13513,7 @@ pub(crate) mod tests {
         );
 
         let drip = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13500,6 +13589,7 @@ pub(crate) mod tests {
         );
 
         let dividend_in_kind = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13575,6 +13665,7 @@ pub(crate) mod tests {
         );
 
         let staking_reward = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13650,6 +13741,7 @@ pub(crate) mod tests {
         );
 
         let mismatched_subtype = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13722,6 +13814,7 @@ pub(crate) mod tests {
         );
 
         let option_buy = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13795,6 +13888,7 @@ pub(crate) mod tests {
         );
 
         let cash_dividend = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13870,6 +13964,7 @@ pub(crate) mod tests {
         );
 
         let cash_dividend = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -13954,6 +14049,7 @@ pub(crate) mod tests {
         );
 
         let resolved = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -14033,6 +14129,7 @@ pub(crate) mod tests {
         );
 
         let manual_row = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -14121,6 +14218,7 @@ pub(crate) mod tests {
         );
 
         let invalid_date_row = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "1969-12-31".to_string(),
@@ -14201,6 +14299,7 @@ pub(crate) mod tests {
         );
 
         let cash_row = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -14277,6 +14376,7 @@ pub(crate) mod tests {
         );
 
         let activity = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-01-07".to_string(),
@@ -14370,6 +14470,7 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31".to_string(),
@@ -14411,6 +14512,7 @@ pub(crate) mod tests {
         };
 
         let transfer_in = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31T23:30:00-05:00".to_string(),
@@ -14523,6 +14625,7 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31".to_string(),
@@ -14564,6 +14667,7 @@ pub(crate) mod tests {
         };
 
         let transfer_in = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31".to_string(),
@@ -14655,6 +14759,7 @@ pub(crate) mod tests {
         );
 
         let transfer_in = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-01-07".to_string(),
@@ -14696,6 +14801,7 @@ pub(crate) mod tests {
         };
 
         let transfer_out = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-01-07".to_string(),
@@ -14823,6 +14929,7 @@ pub(crate) mod tests {
         );
 
         let cash_transfer = |activity_type: &str, currency: &str, amount: Decimal| ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-01-07".to_string(),
@@ -14962,6 +15069,7 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31".to_string(),
@@ -15003,6 +15111,7 @@ pub(crate) mod tests {
         };
 
         let transfer_in_duplicate = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2025-12-31".to_string(),
@@ -18000,6 +18109,7 @@ pub(crate) mod tests {
             Arc::new(MockQuoteService),
         );
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15T06:11:20+00:00".to_string(),
@@ -18200,6 +18310,7 @@ pub(crate) mod tests {
         );
 
         let row = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18320,6 +18431,7 @@ pub(crate) mod tests {
         );
 
         let duplicate = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18400,6 +18512,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18545,6 +18658,7 @@ pub(crate) mod tests {
         );
 
         let forced = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18642,6 +18756,7 @@ pub(crate) mod tests {
         );
 
         let base = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18746,6 +18861,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-01-15".to_string(),
@@ -18841,6 +18957,7 @@ pub(crate) mod tests {
 
         // User submits activity in GBp (pence) - 14082 pence per share
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -18934,6 +19051,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -18999,6 +19117,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -19064,6 +19183,7 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -19134,6 +19254,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-06-01".to_string(),
@@ -19208,6 +19329,7 @@ pub(crate) mod tests {
         );
 
         let resolved = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-06-01".to_string(),
@@ -19282,6 +19404,7 @@ pub(crate) mod tests {
 
         for alias in &["FIXEDINCOME", "FIXED_INCOME", "DEBT"] {
             let resolved = ActivityImport {
+                payee: None,
                 description: None,
                 id: None,
                 date: "2024-06-01".to_string(),
@@ -19368,6 +19491,7 @@ pub(crate) mod tests {
 
         // Import with explicit BOND instrument_type; name/ccy should be enriched from asset
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-06-01".to_string(),
@@ -19455,6 +19579,7 @@ pub(crate) mod tests {
 
         // AAPL Sep 18, 2026 $200 Call (OCC format)
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-03-01".to_string(),
@@ -19530,6 +19655,7 @@ pub(crate) mod tests {
 
         // SPY June 19, 2026 $580 Put (OCC format)
         let resolved = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-03-01".to_string(),
@@ -19614,6 +19740,7 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-04-01".to_string(),
@@ -19706,6 +19833,7 @@ pub(crate) mod tests {
 
         // OCC symbol with no explicit kind input — should be inferred as OPTION
         let new_activity = NewActivity {
+            payee: None,
             description: None,
             id: Some("activity-occ-1".to_string()),
             account_id: "acc-1".to_string(),
@@ -20300,6 +20428,7 @@ pub(crate) mod tests {
 
     fn qa_import_row(account_id: &str, activity_type: &str, currency: &str) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2024-02-01".to_string(),
@@ -22910,6 +23039,7 @@ pub(crate) mod tests {
 
     fn conversion_row(id: &str, subtype: &str, asset: &str, quantity: Decimal) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: Some(id.into()),
             account_id: "acc-1".into(),
@@ -23976,6 +24106,7 @@ pub(crate) mod tests {
         charges: serde_json::Value,
     ) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: Some("charges-import".to_string()),
             account_id: "acc-1".to_string(),
@@ -24694,6 +24825,7 @@ pub(crate) mod tests {
 
     fn transfer_in(asset: AssetResolutionInput) -> NewActivity {
         NewActivity {
+            payee: None,
             description: None,
             id: None,
             account_id: "acc-1".to_string(),
@@ -24810,6 +24942,7 @@ pub(crate) mod tests {
 
     fn alternative_import_row(asset_id: Option<&str>, symbol: &str) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: None,
             id: None,
             date: "2026-10-02".to_string(),
@@ -24947,6 +25080,7 @@ pub(crate) mod tests {
         comment: Option<&str>,
     ) -> ActivityImport {
         ActivityImport {
+            payee: None,
             description: description.map(str::to_string),
             id: None,
             date: "2024-03-02".to_string(),
@@ -25242,6 +25376,39 @@ pub(crate) mod tests {
             .await
             .expect("edit one leg");
         assert_eq!(texts(), ["FX OUT", "FX IN"]);
+    }
+
+    /// A payee name too long to store is an error on its row in the check, and
+    /// an import that still sends the row stores nothing. The limit counts
+    /// characters, not bytes, without the spaces around the name.
+    #[tokio::test]
+    async fn an_import_rejects_a_payee_name_that_is_too_long() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let row = |payee: String| ActivityImport {
+            payee: Some(payee),
+            amount: Some(dec!(12.40)),
+            ..qa_import_row("qa-acc", "WITHDRAWAL", "USD")
+        };
+        let rows = || {
+            vec![
+                row(format!("  {}  ", "é".repeat(MAX_PAYEE_NAME_CHARS))),
+                row("é".repeat(MAX_PAYEE_NAME_CHARS + 1)),
+            ]
+        };
+        let has_payee_error = |row: &ActivityImport| {
+            row.errors
+                .as_ref()
+                .is_some_and(|errors| errors.contains_key("payee"))
+        };
+
+        let checked = service.check_activities_import(rows()).await.unwrap();
+        assert!(checked[0].is_valid && !has_payee_error(&checked[0]));
+        assert!(!checked[1].is_valid && has_payee_error(&checked[1]));
+
+        let result = service.import_activities(rows()).await.unwrap();
+        assert!(!result.summary.success);
+        assert!(has_payee_error(&result.activities[1]));
+        assert!(repository.get_activities().unwrap().is_empty());
     }
 
     // ── Imports keyed by their notes before descriptions existed ──────────

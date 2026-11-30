@@ -378,6 +378,8 @@ export interface ActivityCreate {
   comment?: string | null;
   /** The statement's text. */
   description?: string | null;
+  /** The other party's name as the source gives it. */
+  payee?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
