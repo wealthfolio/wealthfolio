@@ -40,6 +40,8 @@
     "partial": "Période partielle",
     "partial_note": "Mois ou année incomplets",
     "capped_note": "Une barre coupée est plus longue qu'affiché.",
+    "unpriced_note": "Certaines positions n'avaient pas de prix certains jours et n'ont pas été comptées ; ces rendements peuvent donc être inexacts.",
+    "estimated_flows_note": "Certains dépôts ou retraits sont estimés ; ces rendements peuvent donc être inexacts.",
     "select_account": "Sélectionnez un compte ou un portefeuille pour voir ses rendements mensuels.",
     "choose_transactions": "Choisissez un compte suivi par transactions pour voir ses rendements mensuels.",
     "unavailable": "Les rendements mensuels ne sont pas disponibles pour cette sélection.",

@@ -40,6 +40,8 @@
     "partial": "Parcial",
     "partial_note": "Mês ou ano incompleto",
     "capped_note": "Uma barra cortada é mais longa do que o mostrado.",
+    "unpriced_note": "Algumas posições não tinham preço em alguns dias e não foram contadas, por isso estas rentabilidades podem ser imprecisas.",
+    "estimated_flows_note": "Alguns depósitos ou retiradas são estimados, por isso estas rentabilidades podem ser imprecisas.",
     "select_account": "Selecione uma conta ou carteira para ver as suas rentabilidades mensais.",
     "choose_transactions": "Escolha uma conta por transações para ver as suas rentabilidades mensais.",
     "unavailable": "As rentabilidades mensais não estão disponíveis para esta seleção.",

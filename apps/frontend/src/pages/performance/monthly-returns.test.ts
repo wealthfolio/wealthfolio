@@ -143,6 +143,20 @@ describe("monthlyReturns", () => {
     expect(year(years, 2025).months[0]).toEqual({ value: 0, partial: false });
   });
 
+  // 1 + 0.0105 - 1 is 0.010499…, which would show as 1.0 %, not the engine's 1.1 %.
+  it.each([0.0105, -0.0105])("keeps a return of %d exact", (value) => {
+    const years = monthlyReturns(
+      [
+        { date: "2024-12-31", value: 0 },
+        { date: "2025-01-31", value },
+      ],
+      { today: TODAY },
+    );
+
+    expect(year(years, 2025).months[0]?.value).toBe(value);
+    expect(year(years, 2025).total.value).toBe(value);
+  });
+
   it("has no return after everything was lost", () => {
     const series = dailySeries("2024-12-31", "2026-02-28", (date) =>
       date < "2025-03-10" ? 0.1 : -1,

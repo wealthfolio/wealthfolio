@@ -40,6 +40,8 @@
     "partial": "Unvollständig",
     "partial_note": "Unvollständiger Monat oder unvollständiges Jahr",
     "capped_note": "Ein unterbrochener Balken ist länger als dargestellt.",
+    "unpriced_note": "Für einige Positionen fehlte an manchen Tagen ein Kurs, sodass sie nicht mitgezählt wurden. Diese Renditen können daher ungenau sein.",
+    "estimated_flows_note": "Einige Ein- oder Auszahlungen sind geschätzt. Diese Renditen können daher ungenau sein.",
     "select_account": "Wählen Sie ein Konto oder Portfolio aus, um die monatlichen Renditen zu sehen.",
     "choose_transactions": "Wählen Sie ein Transaktionskonto aus, um dessen monatliche Renditen zu sehen.",
     "unavailable": "Für diese Auswahl sind keine monatlichen Renditen verfügbar.",
