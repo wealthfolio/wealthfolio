@@ -138,7 +138,8 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
   const barScale = yearBarScale(selected);
   const monthNames = useMonthNames();
   return (
-    <div className="overflow-x-auto">
+    // WebKit's rows fill this box, which would clip the sides of their outline.
+    <div className="overflow-x-auto px-px">
       <table className="text-2xs w-full border-separate border-spacing-0.5 whitespace-nowrap tabular-nums lg:text-xs">
         <caption className="sr-only">{t("performance:monthly_returns")}</caption>
         <thead className="text-muted-foreground">
