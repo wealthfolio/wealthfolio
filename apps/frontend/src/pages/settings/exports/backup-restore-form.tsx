@@ -53,7 +53,10 @@ export function BackupRestoreForm() {
   );
   const [deleting, setDeleting] = useState<SelectedBackup | null>(null);
   const [original, setOriginal] = useState<SelectedBackup | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<{
+    filename: string;
+    message: string;
+  } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const handleDownloadOriginal = async () => {
     if (!original || downloading) return;
@@ -68,11 +71,14 @@ export function BackupRestoreForm() {
       // close a dialog opened for a different backup meanwhile.
       setOriginal((current) => (current?.filename === filename ? null : current));
     } catch {
-      setDownloadError(
-        t("settings:backup_original_download_failed", {
+      // Keep the error with the backup that produced it: a late failure
+      // from A must not greet B's dialog if the user switched meanwhile.
+      setDownloadError({
+        filename,
+        message: t("settings:backup_original_download_failed", {
           defaultValue: "Could not download that backup. Try again.",
         }),
-      );
+      });
     } finally {
       setDownloading(false);
     }
@@ -331,9 +337,9 @@ export function BackupRestoreForm() {
               <DialogTitle>{t("settings:backup_original_advanced")}</DialogTitle>
               <DialogDescription>{t("settings:backup_original_warning")}</DialogDescription>
             </DialogHeader>
-            {downloadError ? (
+            {downloadError && downloadError.filename === original?.filename ? (
               <p className="text-destructive text-sm" role="alert">
-                {downloadError}
+                {downloadError.message}
               </p>
             ) : null}
             <DialogFooter>

@@ -132,6 +132,48 @@ it("keeps original server snapshots behind an explicit key warning, including un
   expect(screen.queryByText(copy.backup_original_warning)).not.toBeInTheDocument();
 });
 
+it("shows a download error when the same backup's dialog is still open", async () => {
+  mocks.download.mockRejectedValueOnce(new Error("boom"));
+  render(<BackupRestoreForm />);
+  openRowMenu(/^Options for backup from Sep 1, 2026/);
+  fireEvent.click(screen.getByRole("menuitem", { name: copy.backup_original_advanced }));
+  fireEvent.click(screen.getByRole("button", { name: copy.backup_original_save }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(/Could not download that backup/),
+  );
+});
+
+it("does not show a late download error in a different backup's dialog", async () => {
+  mocks.data.push({
+    ...mocks.data[0],
+    filename: "new.db",
+    modifiedAt: "2026-09-02T12:00:00Z",
+  });
+  let failDownload!: (reason: unknown) => void;
+  mocks.download.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        failDownload = reject;
+      }),
+  );
+  render(<BackupRestoreForm />);
+  // Open A's original-file dialog and start its download.
+  openRowMenu(/^Options for backup from Sep 1, 2026/);
+  fireEvent.click(screen.getByRole("menuitem", { name: copy.backup_original_advanced }));
+  fireEvent.click(screen.getByRole("button", { name: copy.backup_original_save }));
+  await waitFor(() => expect(mocks.download).toHaveBeenCalledWith("old.db"));
+  // Close A's dialog and open B's while A's download is still pending.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  openRowMenu(/^Options for backup from Sep 2, 2026/);
+  fireEvent.click(screen.getByRole("menuitem", { name: copy.backup_original_advanced }));
+  expect(screen.getByText(copy.backup_original_warning)).toBeVisible();
+  // A's download now fails: B's dialog must not show A's error.
+  await act(async () => {
+    failDownload(new Error("boom"));
+  });
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
 it("does not offer a server snapshot URL on native", () => {
   mocks.web = false;
   render(<BackupRestoreForm />);
