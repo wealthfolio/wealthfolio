@@ -40,6 +40,8 @@
     "partial": "Partial",
     "partial_note": "Partial month or year",
     "capped_note": "A split bar is longer than it looks.",
+    "unpriced_note": "Some holdings had no price on some days and weren't counted, so these returns may be off.",
+    "estimated_flows_note": "Some deposits or withdrawals were estimated, so these returns may be off.",
     "select_account": "Select an account or portfolio to see its monthly returns.",
     "choose_transactions": "Choose an account tracked by transactions to see its monthly returns.",
     "unavailable": "Monthly returns aren't available for this selection.",

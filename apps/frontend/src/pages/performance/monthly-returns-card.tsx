@@ -22,6 +22,7 @@ import {
 } from "@wealthfolio/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
 import {
   monthlyReturns,
@@ -30,7 +31,7 @@ import {
   type CalendarReturn,
   type YearReturns,
 } from "./monthly-returns";
-import { isTimeWeightedInputMessage, performanceItemLabel } from "./performance-view-model";
+import { performanceItemLabel } from "./performance-view-model";
 
 /** How much of the gain or loss colour the smallest and largest months get. */
 const MIN_SHADE = 8;
@@ -39,6 +40,15 @@ const MAX_SHADE = 36;
 const MAX_BAR = 92;
 /** The years the table starts with. */
 const LATEST_YEARS = 10;
+/**
+ * How the engine's warnings about what a time-weighted return is built from
+ * start (`PartialUnpricedRows`; `NetContributionFlows` and
+ * `DegradedFlowProvenance`), and the note for each. They come without a code.
+ */
+const INPUT_NOTES = [
+  { warning: "Some valuation rows", note: "performance:monthly.unpriced_note" },
+  { warning: "External cash flow", note: "performance:monthly.estimated_flows_note" },
+];
 
 function shade(value: number, scale: number): string | undefined {
   if (value === 0 || scale === 0) return undefined;
@@ -303,13 +313,15 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
     );
   }
 
-  const latestYears = years.slice(0, LATEST_YEARS);
-  const visibleYears = isCompact || showsAll ? years : latestYears;
+  // An older year can be chosen before the screen gets wider: it stays in view.
+  const isOlderChosen = years.slice(LATEST_YEARS).some(({ year }) => year === chosenYear);
+  const isExpanded = showsAll || isOlderChosen;
+  const visibleYears = isCompact || isExpanded ? years : years.slice(0, LATEST_YEARS);
   const selected = visibleYears.find(({ year }) => year === chosenYear) ?? years[0];
   const toggleYears = () => {
     // A year that goes out of view can't stay chosen: its row would be missing.
-    if (showsAll && !latestYears.some(({ year }) => year === chosenYear)) setChosenYear(null);
-    setShowsAll(!showsAll);
+    if (isOlderChosen) setChosenYear(null);
+    setShowsAll(!isExpanded);
   };
   const Layout = isCompact ? MonthlyReturnsGrid : MonthlyReturnsTable;
   const hasPartial = (isCompact ? [selected] : visibleYears).some(
@@ -317,7 +329,9 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
   );
   const barScale = yearBarScale(selected);
   const hasCapped = !isCompact && selected.months.some((month) => isCapped(month, barScale));
-  const warnings = (result.dataQuality.warnings ?? []).filter(isTimeWeightedInputMessage);
+  const inputNotes = INPUT_NOTES.filter(({ warning }) =>
+    result.dataQuality.warnings?.some((text) => text.startsWith(warning)),
+  );
   return (
     <div className="flex flex-col gap-2">
       <Layout years={visibleYears} scale={scale} selected={selected} onSelect={setChosenYear} />
@@ -325,11 +339,11 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
         <Button
           size="sm"
           variant="ghost"
-          aria-expanded={showsAll}
+          aria-expanded={isExpanded}
           className="self-center"
           onClick={toggleYears}
         >
-          {showsAll
+          {isExpanded
             ? t("performance:monthly.show_fewer_years")
             : t("performance:monthly.show_all_years", { total: formatDecimal(years.length) })}
         </Button>
@@ -340,9 +354,9 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
           {hasCapped && <span>{t("performance:monthly.capped_note")}</span>}
         </div>
       )}
-      {warnings.map((warning) => (
-        <p key={warning} className="text-muted-foreground text-xs">
-          {warning}
+      {inputNotes.map(({ note }) => (
+        <p key={note} className="text-muted-foreground text-xs">
+          {t(note)}
         </p>
       ))}
     </div>
@@ -386,9 +400,9 @@ function TimeWeightedInfo() {
 /**
  * Every month and year of the selected account or portfolio, always
  * time-weighted and over its full history, whatever the page's dates and return
- * method. It asks for that history the first time it comes near the screen, and
- * from then on whenever another item is selected, but never for a benchmark,
- * whose full history can come from a price provider.
+ * method. It asks for that history the first time it comes near the screen with
+ * its tab open, and from then on whenever another item is selected, but never
+ * for a benchmark, whose full history can come from a price provider.
  */
 export function MonthlyReturnsCard({
   item,
@@ -401,9 +415,13 @@ export function MonthlyReturnsCard({
   isMobile: boolean;
 }) {
   const { t } = useTranslation();
+  // A phone renders every Insights tab, and the observer can't tell that this
+  // one is off to the side.
+  const [searchParams] = useSearchParams();
+  const isTabOpen = searchParams.get("tab") === "performance";
   const [isNear, setIsNear] = useState(false);
   const nearRef = useIntersectionObserver(() => setIsNear(true), {
-    enabled: !isNear,
+    enabled: isTabOpen && !isNear,
     rootMargin: "200px",
   });
 

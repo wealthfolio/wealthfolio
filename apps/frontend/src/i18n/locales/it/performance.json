@@ -40,6 +40,8 @@
     "partial": "Parziale",
     "partial_note": "Mese o anno incompleto",
     "capped_note": "Una barra interrotta è più lunga di quanto mostrato.",
+    "unpriced_note": "Alcune posizioni non avevano un prezzo in alcuni giorni e non sono state conteggiate, quindi questi rendimenti potrebbero essere imprecisi.",
+    "estimated_flows_note": "Alcuni versamenti o prelievi sono stimati, quindi questi rendimenti potrebbero essere imprecisi.",
     "select_account": "Seleziona un conto o un portafoglio per vedere i rendimenti mensili.",
     "choose_transactions": "Scegli un conto per transazioni per vedere i suoi rendimenti mensili.",
     "unavailable": "I rendimenti mensili non sono disponibili per questa selezione.",

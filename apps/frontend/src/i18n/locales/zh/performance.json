@@ -40,6 +40,8 @@
     "partial": "不完整",
     "partial_note": "不完整的月份或年份",
     "capped_note": "断开的柱形实际更长。",
+    "unpriced_note": "部分持仓在某些日期没有价格，未计入计算，因此这些回报可能不准确。",
+    "estimated_flows_note": "部分存入或取出的金额为估算值，因此这些回报可能不准确。",
     "select_account": "选择账户或投资组合以查看月度回报。",
     "choose_transactions": "选择按交易跟踪的账户以查看其月度回报。",
     "unavailable": "所选项目没有可用的月度回报。",

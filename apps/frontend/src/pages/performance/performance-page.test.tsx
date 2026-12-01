@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PerformancePage from "./performance-page";
 import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
@@ -174,7 +175,9 @@ function renderPage(seedAccounts = true, i18n?: i18n) {
     ...render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <MemoryRouter initialEntries={["/insights?tab=performance"]}>
+            <PerformancePage />
+          </MemoryRouter>
         </QueryClientProvider>
       </StrictMode>,
       {
@@ -548,7 +551,9 @@ describe("PerformancePage shared scope", () => {
     rerender(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <MemoryRouter initialEntries={["/insights?tab=performance"]}>
+            <PerformancePage />
+          </MemoryRouter>
         </QueryClientProvider>
       </StrictMode>,
     );

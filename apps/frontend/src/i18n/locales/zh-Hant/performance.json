@@ -40,6 +40,8 @@
     "partial": "不完整",
     "partial_note": "不完整的月份或年份",
     "capped_note": "斷開的長條實際更長。",
+    "unpriced_note": "部分持倉在某些日期沒有價格，未計入計算，因此這些報酬率可能不準確。",
+    "estimated_flows_note": "部分存入或提領的金額為估算值，因此這些報酬率可能不準確。",
     "select_account": "選擇帳戶或投資組合以查看每月報酬率。",
     "choose_transactions": "選擇以交易追蹤的帳戶以查看其每月報酬率。",
     "unavailable": "所選項目沒有可用的每月報酬率。",

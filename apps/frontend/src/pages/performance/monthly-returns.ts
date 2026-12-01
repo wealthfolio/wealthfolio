@@ -43,37 +43,38 @@ export function monthlyReturns(
   { start, today }: { start?: string | null; today: string },
 ): YearReturns[] {
   const closes = series
-    .map(({ date, value }) => ({ date: date.slice(0, 10), factor: 1 + Number(value) }))
-    .filter(({ date, factor }) => Number.isFinite(factor) && (!start || date >= start))
+    .map(({ date, value }) => ({ date: date.slice(0, 10), value: Number(value) }))
+    .filter(({ date, value }) => Number.isFinite(value) && (!start || date >= start))
     .sort((a, b) => a.date.localeCompare(b.date));
   if (closes.length < 2) return [];
 
   const opening = closes[0];
   const last = closes[closes.length - 1];
   const measure = (from: number, to: number, firstDay: string, lastDay: string) =>
-    from > 0
+    1 + from > 0
       ? {
-          value: to / from - 1,
+          // Not (1 + to) / (1 + from) - 1: its rounding can change the last digit shown.
+          value: (to - from) / (1 + from),
           partial: opening.date >= firstDay || last.date < lastDay || today <= lastDay,
         }
       : null;
 
   const years = new Map<number, (number | null)[]>();
-  for (const { date, factor } of closes.slice(1)) {
+  for (const { date, value } of closes.slice(1)) {
     const year = Number(date.slice(0, 4));
     const months = years.get(year) ?? Array<number | null>(MONTHS).fill(null);
-    months[Number(date.slice(5, 7)) - 1] = factor;
+    months[Number(date.slice(5, 7)) - 1] = value;
     years.set(year, months);
   }
 
   const result: YearReturns[] = [];
-  let previous = opening.factor;
-  for (const [year, lastFactors] of years) {
+  let previous = opening.value;
+  for (const [year, lastValues] of years) {
     const yearOpening = previous;
-    const months = lastFactors.map((factor, month) => {
-      if (factor == null) return null;
-      const measured = measure(previous, factor, monthStart(year, month), monthEnd(year, month));
-      previous = factor;
+    const months = lastValues.map((value, month) => {
+      if (value == null) return null;
+      const measured = measure(previous, value, monthStart(year, month), monthEnd(year, month));
+      previous = value;
       return measured;
     });
     const total = measure(yearOpening, previous, monthStart(year, 0), monthEnd(year, MONTHS - 1));

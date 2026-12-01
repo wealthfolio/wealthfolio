@@ -7,6 +7,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
+import { Link, MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MonthlyReturnsCard } from "./monthly-returns-card";
 
@@ -82,7 +83,10 @@ function yearly(years: number) {
   );
 }
 
-async function setup(item: TrackedItem, { width = 1440, locale = "en-US" } = {}) {
+async function setup(
+  item: TrackedItem,
+  { width = 1440, locale = "en-US", tab = "performance" } = {},
+) {
   window.innerWidth = width;
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
@@ -95,7 +99,10 @@ async function setup(item: TrackedItem, { width = 1440, locale = "en-US" } = {})
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <FormattingProvider locale={locale}>
-          <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
+          <MemoryRouter initialEntries={[`/insights?tab=${tab}`]}>
+            <Link to="/insights?tab=performance">Open Performance</Link>
+            <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
+          </MemoryRouter>
         </FormattingProvider>
       </QueryClientProvider>
     </I18nextProvider>
@@ -136,6 +143,20 @@ describe("MonthlyReturnsCard", () => {
       undefined,
       brokerage.accountScope,
     );
+  });
+
+  // On a phone, every Insights tab is on the page beside the open one.
+  it("asks for nothing until the Performance tab is open", async () => {
+    const user = userEvent.setup();
+    await setup(brokerage, { width: 375, tab: "overview" });
+    comeNear();
+    expect(mocks.calculatePerformanceHistory).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("link", { name: "Open Performance" }));
+    comeNear();
+
+    expect(await screen.findByRole("button", { name: "2026" })).toBeVisible();
+    expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(1);
   });
 
   it("names the item, and says it covers the full history and is time-weighted", async () => {
@@ -254,6 +275,24 @@ describe("MonthlyReturnsCard", () => {
     await user.click(screen.getByRole("button", { name: "Show fewer years" }));
 
     expect(screen.getByRole("button", { name: "2020" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps an older year chosen on a small screen when the screen gets wider", async () => {
+    const user = userEvent.setup();
+    mocks.calculatePerformanceHistory.mockResolvedValue(yearly(12));
+    await setup(brokerage, { width: 820 });
+    comeNear();
+    await user.click(await screen.findByRole("button", { name: "2014" }));
+
+    act(() => {
+      window.innerWidth = 1180;
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    expect(row(2014)).toHaveAttribute("data-state", "selected");
+    await user.click(screen.getByRole("button", { name: "Show fewer years" }));
+    expect(screen.queryByRole("row", { name: /^2014/ })).not.toBeInTheDocument();
+    expect(row(2025)).toHaveAttribute("data-state", "selected");
   });
 
   it("offers no button for ten years", async () => {
@@ -433,20 +472,29 @@ describe("MonthlyReturnsCard", () => {
   });
 
   it("says when missing prices or estimated flows may change the returns", async () => {
-    const unpriced = "Some valuation rows exclude unpriced held positions; returns are computed.";
-    const flows = "External cash flow provenance is incomplete for part of this period.";
-    const attribution = "Performance attribution is incomplete for this period.";
+    // The start of the engine's texts (`QualityNote`).
     mocks.calculatePerformanceHistory.mockResolvedValue({
       ...twoYears,
-      dataQuality: { status: "partial", warnings: [unpriced, flows, attribution] },
+      dataQuality: {
+        status: "partial",
+        warnings: [
+          "External cash flows were inferred from net contribution deltas",
+          "External cash flow provenance is incomplete",
+          "Some valuation rows exclude unpriced held positions",
+          "Performance attribution is incomplete for this period.",
+        ],
+      },
     });
     await setup(brokerage);
     comeNear();
 
     await screen.findByRole("table");
-    expect(screen.getByText(unpriced)).toBeVisible();
-    expect(screen.getByText(flows)).toBeVisible();
-    expect(screen.queryByText(attribution)).not.toBeInTheDocument();
+    // One note for both kinds of estimated flow.
+    expect(screen.getByText(/deposits or withdrawals were estimated/)).toBeVisible();
+    expect(screen.getByText(/had no price on some days/)).toBeVisible();
+    expect(
+      screen.queryByText(/valuation rows|External cash flow|attribution/),
+    ).not.toBeInTheDocument();
   });
 
   it("explains the asterisk on a phone only for a year that has one", async () => {
