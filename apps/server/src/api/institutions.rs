@@ -10,7 +10,7 @@ use crate::{
 use axum::{routing::get, Json, Router};
 use serde::Deserialize;
 use tracing::info;
-use wealthfolio_connect::platform::USER_INSTITUTION_KIND;
+use wealthfolio_connect::platform::visible_platforms;
 
 /// Get all institutions from local database
 async fn get_institutions(
@@ -18,14 +18,11 @@ async fn get_institutions(
 ) -> ApiResult<Json<Vec<wealthfolio_connect::Platform>>> {
     info!("Getting institutions from local database...");
 
-    let mut platforms = state
+    let platforms = state
         .connect_sync_service
         .get_platforms()
         .map_err(|e| ApiError::Internal(e.to_string()))?;
-    // Without Connect, only the institutions the user created are listed.
-    if !crate::features::connect_sync_enabled() {
-        platforms.retain(|platform| platform.kind == USER_INSTITUTION_KIND);
-    }
+    let platforms = visible_platforms(platforms, crate::features::connect_sync_enabled());
 
     info!("Found {} institutions", platforms.len());
     Ok(Json(platforms))

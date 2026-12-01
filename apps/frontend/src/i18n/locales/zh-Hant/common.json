@@ -734,7 +734,7 @@
     "preview_meta": "{{width}}×{{height}} · {{size}}（原始檔：{{original}}）",
     "choose_different": "選擇其他圖片",
     "save_logo": "儲存 Logo",
-    "reset": "還原預設 Logo",
+    "reset": "還原預設圖片",
     "saved_logo": "Logo 已儲存。",
     "reset_done_logo": "Logo 已還原為預設值。",
     "error_unsupported_type": "不支援此檔案。請使用 PNG、JPEG、WebP 或 SVG 圖片。",
