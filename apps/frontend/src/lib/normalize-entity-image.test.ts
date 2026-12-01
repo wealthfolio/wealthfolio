@@ -7,8 +7,7 @@ import {
   LOGO_MAX_INPUT_BYTES,
   LOGO_MAX_OUTPUT_BYTES,
   LogoImageError,
-  normalizeCoverImage,
-  normalizeLogoImage,
+  normalizeEntityImage,
   sniffImageType,
 } from "./normalize-entity-image";
 
@@ -150,11 +149,11 @@ describe("normalize-entity-image", () => {
     });
   });
 
-  describe("normalizeLogoImage", () => {
+  describe("normalizeEntityImage for logos", () => {
     it("sniffs the type when the file has none and returns a 256px PNG", async () => {
       const file = new Blob([bytesOf(PNG_1X1_BASE64)], { type: "" });
 
-      const result = await normalizeLogoImage(file);
+      const result = await normalizeEntityImage(file, "logo");
 
       expect(result.width).toBe(256);
       expect(result.height).toBe(256);
@@ -167,7 +166,7 @@ describe("normalize-entity-image", () => {
 
     it("rejects unsupported content", async () => {
       await expectCode(
-        normalizeLogoImage(new Blob(["just text"], { type: "text/plain" })),
+        normalizeEntityImage(new Blob(["just text"], { type: "text/plain" }), "logo"),
         "unsupported_type",
       );
       expect(createObjectURL).not.toHaveBeenCalled();
@@ -175,7 +174,7 @@ describe("normalize-entity-image", () => {
 
     it("rejects inputs above the size guard before decoding", async () => {
       await expectCode(
-        normalizeLogoImage(blobWithSize(LOGO_MAX_INPUT_BYTES + 1)),
+        normalizeEntityImage(blobWithSize(LOGO_MAX_INPUT_BYTES + 1), "logo"),
         "too_large_input",
       );
       expect(createObjectURL).not.toHaveBeenCalled();
@@ -185,7 +184,7 @@ describe("normalize-entity-image", () => {
       imageStub.fail = true;
 
       await expectCode(
-        normalizeLogoImage(new Blob(["not really png"], { type: "image/png" })),
+        normalizeEntityImage(new Blob(["not really png"], { type: "image/png" }), "logo"),
         "decode_failed",
       );
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:logo");
@@ -195,7 +194,10 @@ describe("normalize-entity-image", () => {
       imageStub.width = 0;
       imageStub.height = 0;
 
-      const result = await normalizeLogoImage(new Blob(["<svg/>"], { type: "image/svg+xml" }));
+      const result = await normalizeEntityImage(
+        new Blob(["<svg/>"], { type: "image/svg+xml" }),
+        "logo",
+      );
 
       expect(result.width).toBe(256);
       expect(drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, 0, 256, 256);
@@ -205,7 +207,7 @@ describe("normalize-entity-image", () => {
       imageStub.width = 5000;
       imageStub.height = 500;
 
-      await normalizeLogoImage(new Blob(["x"], { type: "image/jpeg" }));
+      await normalizeEntityImage(new Blob(["x"], { type: "image/jpeg" }), "logo");
 
       expect(drawImage).toHaveBeenCalledWith(expect.any(FakeImage), 0, 115, 256, 26);
     });
@@ -214,7 +216,7 @@ describe("normalize-entity-image", () => {
       blobSizeBySize.set(256, LOGO_MAX_OUTPUT_BYTES + 1);
       blobSizeBySize.set(128, 4096);
 
-      const result = await normalizeLogoImage(new Blob(["x"], { type: "image/png" }));
+      const result = await normalizeEntityImage(new Blob(["x"], { type: "image/png" }), "logo");
 
       expect(result.width).toBe(128);
       expect(result.blob.size).toBe(4096);
@@ -225,7 +227,7 @@ describe("normalize-entity-image", () => {
       blobSizeBySize.set(128, LOGO_MAX_OUTPUT_BYTES + 1);
 
       await expectCode(
-        normalizeLogoImage(new Blob(["x"], { type: "image/png" })),
+        normalizeEntityImage(new Blob(["x"], { type: "image/png" }), "logo"),
         "too_large_output",
       );
       expect(revokeObjectURL).toHaveBeenCalledTimes(1);
@@ -234,7 +236,10 @@ describe("normalize-entity-image", () => {
     it("fails with encode_failed when the canvas cannot produce a PNG", async () => {
       blobSizeBySize.set(256, -1);
 
-      await expectCode(normalizeLogoImage(new Blob(["x"], { type: "image/png" })), "encode_failed");
+      await expectCode(
+        normalizeEntityImage(new Blob(["x"], { type: "image/png" }), "logo"),
+        "encode_failed",
+      );
     });
   });
 
@@ -258,12 +263,12 @@ describe("normalize-entity-image", () => {
     });
   });
 
-  describe("normalizeCoverImage", () => {
+  describe("normalizeEntityImage for covers", () => {
     it("returns a 1400x580 JPEG cropped to fill the frame", async () => {
       imageStub.width = 1400;
       imageStub.height = 1400;
 
-      const result = await normalizeCoverImage(new Blob(["x"], { type: "image/png" }));
+      const result = await normalizeEntityImage(new Blob(["x"], { type: "image/png" }), "cover");
 
       expect(result).toMatchObject({ mimeType: "image/jpeg", width: 1400, height: 580 });
       expect(result.dataUri.startsWith("data:image/jpeg;base64,")).toBe(true);
@@ -278,7 +283,7 @@ describe("normalize-entity-image", () => {
       blobSizeByQuality.set("1400:0.7", LOGO_MAX_OUTPUT_BYTES + 1);
       blobSizeByQuality.set("700:0.85", 90_000);
 
-      const result = await normalizeCoverImage(new Blob(["x"], { type: "image/jpeg" }));
+      const result = await normalizeEntityImage(new Blob(["x"], { type: "image/jpeg" }), "cover");
 
       expect(result).toMatchObject({ width: 700, height: 290 });
       expect(toBlobCalls.map((call) => `${call.width}:${call.quality}`)).toEqual([
@@ -293,7 +298,7 @@ describe("normalize-entity-image", () => {
       blobSizeBySize.set(700, LOGO_MAX_OUTPUT_BYTES + 1);
 
       await expectCode(
-        normalizeCoverImage(new Blob(["x"], { type: "image/png" })),
+        normalizeEntityImage(new Blob(["x"], { type: "image/png" }), "cover"),
         "too_large_output",
       );
     });

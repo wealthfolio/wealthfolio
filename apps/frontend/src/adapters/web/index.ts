@@ -300,14 +300,6 @@ export {
   updateAlternativeAssetValuation,
 } from "../shared/alternative-assets";
 
-// Asset Logo Commands
-export {
-  deleteAssetLogo,
-  getAssetLogo,
-  listAssetLogos,
-  upsertAssetLogo,
-} from "../shared/asset-logos";
-
 // Entity Image Commands
 export {
   deleteEntityImage,
