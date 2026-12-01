@@ -9,8 +9,8 @@ import type {
 } from "@/lib/types";
 
 /**
- * In-memory index of uploaded images (asset, platform and account logos, goal
- * covers), shared by every avatar, cover and the addon sandbox bridge.
+ * In-memory index of uploaded images (asset, platform, account and payee logos,
+ * goal covers), shared by every avatar, cover and the addon sandbox bridge.
  *
  * Deliberately not react-query: avatars render in tests without a
  * `QueryClientProvider`, 20-50 of them per table must not each own a query,
