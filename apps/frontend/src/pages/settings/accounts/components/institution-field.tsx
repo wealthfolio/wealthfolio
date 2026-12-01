@@ -22,11 +22,11 @@ import { cn } from "@/lib/utils";
 
 const NO_INSTITUTION = "__none__";
 const NEW_INSTITUTION = "__new__";
-const CREATE_PLATFORM_KEY = [QueryKeys.PLATFORMS, "create"];
+const createPlatformKey = (formId: string) => [QueryKeys.PLATFORMS, "create", formId];
 
-/** True while a new institution is being added. */
-export function useIsCreatingInstitution() {
-  return useIsMutating({ mutationKey: CREATE_PLATFORM_KEY }) > 0;
+/** True while this form is adding a new institution. */
+export function useIsCreatingInstitution(formId: string) {
+  return useIsMutating({ mutationKey: createPlatformKey(formId) }) > 0;
 }
 
 const platformName = (platform: Institution) => platform.name?.trim() || platform.id;
@@ -54,6 +54,8 @@ function InstitutionLogo({
 }
 
 export interface InstitutionFieldProps {
+  /** The form this field is in, as passed to `useIsCreatingInstitution`. */
+  formId: string;
   /** The linked institution's id, or null. */
   value: string | null | undefined;
   onChange: (platformId: string | null) => void;
@@ -65,7 +67,12 @@ export interface InstitutionFieldProps {
  * Picks the account's institution, creates a new one inline, and opens the
  * institution's logo upload.
  */
-export function InstitutionField({ value, onChange, readOnly = false }: InstitutionFieldProps) {
+export function InstitutionField({
+  formId,
+  value,
+  onChange,
+  readOnly = false,
+}: InstitutionFieldProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: platforms = [] } = useQuery({
@@ -89,7 +96,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
   );
 
   const create = useMutation({
-    mutationKey: CREATE_PLATFORM_KEY,
+    mutationKey: createPlatformKey(formId),
     mutationFn: (name: string) => createInstitution(name),
     onSuccess: (platform) => {
       queryClient.setQueryData<Institution[]>([QueryKeys.PLATFORMS], (previous = []) => [
