@@ -134,6 +134,9 @@ export * from "../shared/secrets";
 // Addon Network Commands
 export * from "../shared/addon-network";
 
+// Institution Commands
+export * from "../shared/institutions";
+
 // Connect Commands (Broker + Device Sync + Auth)
 export * from "../shared/connect";
 

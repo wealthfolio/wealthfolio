@@ -317,6 +317,9 @@ export {
   setEntityImage,
 } from "../shared/entity-images";
 
+// Institution Commands
+export { createPlatform, getPlatforms } from "../shared/institutions";
+
 // Connect Commands (Broker + Device Sync + Auth)
 export {
   approveDeviceSyncRestore,
@@ -346,8 +349,6 @@ export {
   getPairingSourceStatus,
   getPairing,
   getPairingMessages,
-  getPlatforms,
-  createPlatform,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,
   getSyncedAccounts,
