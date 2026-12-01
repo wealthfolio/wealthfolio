@@ -261,5 +261,18 @@ async fn oidc_only_mode_status_and_login_redirect() {
         "logout should clear wf_session"
     );
 
+    // 6. The one-time code endpoint refuses unknown codes with a plain 401.
+    let mut redeem = Request::builder()
+        .uri("/api/v1/auth/oidc/code")
+        .method("POST")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{\"code\":\"no-such-code\"}"))
+        .unwrap();
+    redeem
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
+    let redeem_resp = app.clone().oneshot(redeem).await.unwrap();
+    assert_eq!(redeem_resp.status(), 401);
+
     cleanup_env();
 }

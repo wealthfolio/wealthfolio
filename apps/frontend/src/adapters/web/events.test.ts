@@ -1,71 +1,138 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 
+const { profileFetchMock } = vi.hoisted(() => ({ profileFetchMock: vi.fn() }));
+
 vi.mock("./core", () => ({ logger: { warn: vi.fn() }, EVENTS_ENDPOINT: "/api/v1/events/stream" }));
 vi.mock("@/features/profiles/session", () => ({
   profileScope: () => "scope",
   matchesProfileScope: () => true,
+  profileFetch: profileFetchMock,
 }));
 
-it("announces recovery after an interrupted event stream, without announcing the initial connection", async () => {
-  const sources: FakeEventSource[] = [];
-  class FakeEventSource {
-    onerror?: (event: Event) => void;
-    onopen?: () => void;
-    constructor() {
-      sources.push(this);
-    }
-    addEventListener() {}
-    removeEventListener() {}
-    close() {}
+interface OpenStream {
+  response: Response;
+  enqueue: (chunk: string) => void;
+  fail: (error: unknown) => void;
+  close: () => void;
+}
+
+/** A Response whose body the test drives, aborted when the fetch signal fires. */
+function openStream(status = 200): OpenStream {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  const encoder = new TextEncoder();
+  return {
+    response: new Response(stream, { status }),
+    enqueue: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+    fail: (error: unknown) => controller.error(error),
+    close: () => controller.close(),
+  };
+}
+
+function mockStreamResponse(stream: OpenStream, init?: RequestInit): Response {
+  const signal = (init?.signal ?? null) as AbortSignal | null;
+  if (signal) {
+    if (signal.aborted) stream.fail(new DOMException("Aborted", "AbortError"));
+    else
+      signal.addEventListener(
+        "abort",
+        () => stream.fail(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      );
   }
+  return stream.response;
+}
+
+it("announces recovery after an interrupted event stream, without announcing the initial connection", async () => {
+  vi.useFakeTimers();
   const reconnected = vi.fn();
+  const errored = vi.fn();
   window.addEventListener("wealthfolio:event-stream-reconnected", reconnected);
-  vi.stubGlobal("EventSource", FakeEventSource);
+  window.addEventListener("wealthfolio:event-stream-error", errored);
+  const first = openStream();
+  const second = openStream();
+  profileFetchMock
+    .mockImplementationOnce((_url: string, init?: RequestInit) =>
+      Promise.resolve(mockStreamResponse(first, init)),
+    )
+    .mockImplementationOnce((_url: string, init?: RequestInit) =>
+      Promise.resolve(mockStreamResponse(second, init)),
+    );
   try {
     const { listenPortfolioUpdateStart } = await import("./events");
     const unlisten = await listenPortfolioUpdateStart(() => {});
-    const source = sources[0];
-    source.onopen?.();
+    await vi.advanceTimersByTimeAsync(0);
     expect(reconnected).not.toHaveBeenCalled();
-    source.onerror?.(new Event("error"));
-    source.onopen?.();
+    expect(errored).not.toHaveBeenCalled();
+    first.fail(new Error("boom"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errored).toHaveBeenCalledOnce();
+    // The 1s backoff fires the retry, whose open announces the recovery.
+    await vi.advanceTimersByTimeAsync(1100);
     expect(reconnected).toHaveBeenCalledOnce();
-    source.onopen?.();
-    expect(reconnected).toHaveBeenCalledOnce();
+    expect(profileFetchMock).toHaveBeenCalledTimes(2);
     await unlisten();
   } finally {
     window.removeEventListener("wealthfolio:event-stream-reconnected", reconnected);
-    vi.unstubAllGlobals();
+    window.removeEventListener("wealthfolio:event-stream-error", errored);
+    vi.useRealTimers();
+    profileFetchMock.mockReset();
   }
 });
 
-it("forwards goal summary IDs through the existing SSE bridge", async () => {
-  const listeners = new Map<string, EventListener>();
-  class FakeEventSource {
-    addEventListener(name: string, handler: EventListener) {
-      listeners.set(name, handler);
-    }
-    removeEventListener(name: string) {
-      listeners.delete(name);
-    }
-    close() {}
-  }
-  vi.stubGlobal("EventSource", FakeEventSource);
+it("forwards goal summary IDs through the fetch-based SSE bridge", async () => {
+  const stream = openStream();
+  profileFetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+    Promise.resolve(mockStreamResponse(stream, init)),
+  );
   try {
     const { listenGoalSummariesUpdated } = await import("./events");
     const handler = vi.fn();
     const unlisten = await listenGoalSummariesUpdated(handler);
-    listeners.get("goal:summaries-updated")!(
-      new MessageEvent("goal:summaries-updated", {
-        data: '{"goalIds":["goal-1"],"inputsChanged":false}',
-      }),
+    await Promise.resolve();
+    // Keep-alive comments carry no event and must not dispatch.
+    stream.enqueue(": keep-alive\n\n");
+    stream.enqueue(
+      'event: goal:summaries-updated\ndata: {"goalIds":["goal-1"],"inputsChanged":false}\n\n',
     );
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(handler).toHaveBeenCalledWith(
       expect.objectContaining({ payload: { goalIds: ["goal-1"], inputsChanged: false } }),
     );
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(profileFetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/events/stream?profileScope=scope"),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     await unlisten();
   } finally {
-    vi.unstubAllGlobals();
+    profileFetchMock.mockReset();
+  }
+});
+
+it("announces an auth failure once and retries silently instead of looping refetches", async () => {
+  vi.useFakeTimers();
+  const errored = vi.fn();
+  window.addEventListener("wealthfolio:event-stream-error", errored);
+  profileFetchMock.mockResolvedValue(new Response("unauthorized", { status: 401 }));
+  try {
+    const { listenPortfolioUpdateStart } = await import("./events");
+    const unlisten = await listenPortfolioUpdateStart(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errored).toHaveBeenCalledOnce();
+    // Backoff 1s then 2s: two more attempts, both 401, neither re-announced.
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(profileFetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(errored).toHaveBeenCalledOnce();
+    await unlisten();
+  } finally {
+    window.removeEventListener("wealthfolio:event-stream-error", errored);
+    vi.useRealTimers();
+    profileFetchMock.mockReset();
   }
 });

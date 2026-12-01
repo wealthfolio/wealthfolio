@@ -1,3 +1,4 @@
+import { RemoteModeChangeServer } from "@/features/remote-mode/remote-mode-change-server";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { DATABASE_STATE_CHANGED } from "../../adapters/tauri/events";
 import { profileErrorCode, profileErrorMessage } from "./error-messages";
@@ -642,6 +643,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             {errorCode === "PROFILE_AUTH_REQUIRED" ? t("profiles.signInAgain") : t("retry")}
           </Button>
         )}
+        {error && <RemoteModeChangeServer />}
       </StartupScreen>
     );
   }

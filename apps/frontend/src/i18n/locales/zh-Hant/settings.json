@@ -1960,5 +1960,12 @@
       "internalTransfer": "內部轉帳",
       "notExternal": "未標記為外部"
     }
+  },
+  "remoteMode": {
+    "changeServer": "更換伺服器",
+    "connectionFailed": "無法連線。請確認伺服器可連線，且已啟用驗證。",
+    "setup": {
+      "authRequired": "若要使用遠端模式，請在此伺服器上啟用密碼驗證或單一登入。"
+    }
   }
 }

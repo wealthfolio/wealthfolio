@@ -417,14 +417,63 @@ fn browser_origin(value: &str) -> Option<reqwest::Url> {
     matches!(origin.scheme(), "http" | "https").then_some(origin)
 }
 
+/// Canonical serialized origin for allowlist comparison: `scheme://host[:port]`.
+/// Accepts `http`, `https`, and the Tauri WebView scheme `tauri` (desktop
+/// `tauri://localhost`); anything with credentials, a path, a query, a
+/// fragment, or whitespace is rejected. The host is lowercased and default
+/// ports (`:80` http, `:443` https) are stripped, so `https://host:443`
+/// matches `https://host`. Compared as a string rather than `Url::origin()`
+/// because non-special schemes such as `tauri` have opaque origins that are
+/// never equal across parses.
+fn canonical_origin(value: &str) -> Option<String> {
+    let (_, authority) = value.split_once("://")?;
+    if authority.is_empty()
+        || authority.contains(['/', '?', '#', '@', '\\'])
+        || value.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let url = reqwest::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https" | "tauri") {
+        return None;
+    }
+    let host = url.host_str()?;
+    let port = match (url.scheme(), url.port()) {
+        ("http", Some(80)) | ("https", Some(443)) => None,
+        (_, port) => port,
+    };
+    Some(match port {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    })
+}
+
 fn allowed_profile_origin(headers: &axum::http::HeaderMap, configured: &[String]) -> bool {
+    if headers.get_all("origin").iter().count() > 1 {
+        return false;
+    }
+    // An explicitly allowlisted origin (WF_CORS_ALLOW_ORIGINS) is trusted for
+    // profile commands even when the browser reports the fetch as
+    // `same-site`/`cross-site`. That is exactly the Remote Mode case: the
+    // Tauri WebView origin differs from the server origin, so `sec-fetch-site`
+    // is never `same-origin` there. The operator opts in per origin; a
+    // wildcard `*` never matches (it is not a serialized origin).
+    if let Some(origin) = headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .and_then(canonical_origin)
+    {
+        if configured
+            .iter()
+            .any(|value| canonical_origin(value).as_deref() == Some(origin.as_str()))
+        {
+            return true;
+        }
+    }
     if headers
         .get("sec-fetch-site")
         .is_some_and(|v| v != "same-origin" && v != "none")
     {
-        return false;
-    }
-    if headers.get_all("origin").iter().count() > 1 {
         return false;
     }
     let Some(value) = headers.get("origin") else {
@@ -456,7 +505,7 @@ async fn command(
 ) -> Result<Json<Value>> {
     // JSON-only POST plus same-origin checks prevent cross-site grant mutations.
     if !allowed_profile_origin(&headers, &root.config.cors_allow) {
-        return Err(failure("PROFILE_ORIGIN_REJECTED: Preserve the public Host header or configure its exact origin in WF_CORS_ALLOW_ORIGINS. Cross-site profile requests are not allowed."));
+        return Err(failure("PROFILE_ORIGIN_REJECTED: Preserve the public Host header or configure its exact origin in WF_CORS_ALLOW_ORIGINS. Cross-site profile requests are only allowed from an origin listed there."));
     }
     let registry = root.registry.clone();
     let admitted = || {
@@ -864,69 +913,104 @@ mod tests {
             "https://portfolio.example.com:8443".into(),
             "http://192.168.1.10:8088".into(),
         ];
-        for (origin, host, expected) in [
-            ("http://localhost:1420", "localhost:1420", true),
-            ("http://192.168.1.10:8088", "192.168.1.10:8088", true),
-            ("http://[::1]:8088", "[::1]:8088", true),
+        // Each row: (origin, host, admitted without sec-fetch-site or with
+        // same-origin, admitted for a same-site/cross-site browser fetch).
+        // The cross-site column is true exactly when the origin is allowlisted
+        // in WF_CORS_ALLOW_ORIGINS — the Remote Mode case.
+        for (origin, host, expected, allowlisted) in [
+            ("http://localhost:1420", "localhost:1420", true, false),
+            ("http://192.168.1.10:8088", "192.168.1.10:8088", true, true),
+            ("http://[::1]:8088", "[::1]:8088", true, false),
             (
                 "https://portfolio.example.com",
                 "portfolio.example.com",
                 true,
+                true,
             ),
-            ("https://portfolio.example.com", "wealthfolio:8088", true),
+            (
+                "https://portfolio.example.com",
+                "wealthfolio:8088",
+                true,
+                true,
+            ),
             (
                 "https://portfolio.example.com:443",
                 "wealthfolio:8088",
                 true,
+                true,
             ),
-            ("https://PORTFOLIO.example.com", "wealthfolio:8088", true),
+            (
+                "https://PORTFOLIO.example.com",
+                "wealthfolio:8088",
+                true,
+                true,
+            ),
             (
                 "https://portfolio.example.com:8443",
                 "portfolio.example.com",
                 true,
+                true,
             ),
-            ("http://portfolio.example.com", "wealthfolio:8088", false),
+            (
+                "http://portfolio.example.com",
+                "wealthfolio:8088",
+                false,
+                false,
+            ),
             (
                 "https://portfolio.example.com:8444",
                 "wealthfolio:8088",
                 false,
+                false,
             ),
-            ("https://other.example.com", "wealthfolio:8088", false),
+            (
+                "https://other.example.com",
+                "wealthfolio:8088",
+                false,
+                false,
+            ),
             (
                 "https://portfolio.example.com.evil.test",
                 "wealthfolio:8088",
                 false,
+                false,
             ),
-            ("https://evil.test", "wealthfolio:8088", false),
-            ("null", "wealthfolio:8088", false),
+            ("https://evil.test", "wealthfolio:8088", false, false),
+            ("null", "wealthfolio:8088", false, false),
             (
                 "https://portfolio.example.com/path",
                 "portfolio.example.com",
+                false,
                 false,
             ),
             (
                 "https://user@portfolio.example.com",
                 "portfolio.example.com",
                 false,
+                false,
             ),
             (
                 "ftp://portfolio.example.com",
                 "portfolio.example.com",
+                false,
                 false,
             ),
             (
                 "https://portfolio.example.com?x",
                 "portfolio.example.com",
                 false,
+                false,
             ),
             (
                 "https://portfolio.example.com#x",
                 "portfolio.example.com",
                 false,
+                false,
             ),
             (
                 "https://portfolio.example.com https://evil.test",
                 "portfolio.example.com",
+                false,
                 false,
             ),
         ] {
@@ -942,7 +1026,11 @@ mod tests {
             assert_eq!(allowed_profile_origin(&headers, &allowed), expected);
             for site in ["same-site", "cross-site"] {
                 headers.insert("sec-fetch-site", HeaderValue::from_static(site));
-                assert!(!allowed_profile_origin(&headers, &allowed));
+                assert_eq!(
+                    allowed_profile_origin(&headers, &allowed),
+                    allowlisted,
+                    "{origin} via {host} ({site})"
+                );
             }
         }
         let mut headers = HeaderMap::new();
@@ -959,6 +1047,50 @@ mod tests {
         assert!(!allowed_profile_origin(&headers, &[]));
         headers.append("origin", HeaderValue::from_static("https://evil.test"));
         assert!(!allowed_profile_origin(&headers, &allowed));
+    }
+
+    #[test]
+    fn profile_origin_policy_trusts_allowlisted_tauri_origin_cross_site() {
+        use axum::http::{HeaderMap, HeaderValue};
+        // Desktop WebView origin, allowlisted: admitted even though the
+        // browser reports the fetch as cross-site.
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", HeaderValue::from_static("tauri://localhost"));
+        headers.insert("host", HeaderValue::from_static("wealthfolio:8088"));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert!(allowed_profile_origin(
+            &headers,
+            &["tauri://localhost".into(), "https://tauri.localhost".into()]
+        ));
+        // Mobile WebView origin, allowlisted: admitted.
+        headers.insert(
+            "origin",
+            HeaderValue::from_static("https://tauri.localhost"),
+        );
+        assert!(allowed_profile_origin(
+            &headers,
+            &["tauri://localhost".into(), "https://tauri.localhost".into()]
+        ));
+        // Same origins, not allowlisted: rejected.
+        headers.insert("origin", HeaderValue::from_static("tauri://localhost"));
+        assert!(!allowed_profile_origin(
+            &headers,
+            &["https://tauri.localhost".into()]
+        ));
+        assert!(!allowed_profile_origin(&headers, &[]));
+        // A wildcard allowlist is never permission for profile grants.
+        assert!(!allowed_profile_origin(&headers, &["*".into()]));
+        // Malformed Tauri origins never match, even when listed.
+        headers.insert("origin", HeaderValue::from_static("tauri://localhost/path"));
+        assert!(!allowed_profile_origin(
+            &headers,
+            &["tauri://localhost".into()]
+        ));
+        headers.insert("origin", HeaderValue::from_static("tauri://evil.test"));
+        assert!(!allowed_profile_origin(
+            &headers,
+            &["tauri://localhost".into()]
+        ));
     }
 
     #[test]

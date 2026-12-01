@@ -108,6 +108,16 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env()?;
     init_tracing();
+    // An Origin header never has a trailing slash, so an entry like
+    // "https://host/" can never match and silently allows nothing. This
+    // lives here, not in `Config::from_env`, because the tracing subscriber
+    // does not exist yet when the config loads — a `tracing::warn!` there
+    // would be dropped.
+    for origin in config.cors_allow.iter().filter(|o| o.ends_with('/')) {
+        tracing::warn!(
+            "WF_CORS_ALLOW_ORIGINS entry {origin:?} has a trailing slash and will never match an Origin header; remove the trailing slash"
+        );
+    }
     // Bind before starting database workers so a port conflict cannot strand them.
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
 

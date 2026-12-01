@@ -1933,5 +1933,12 @@
       "internalTransfer": "内部振替",
       "notExternal": "外部として未指定"
     }
+  },
+  "remoteMode": {
+    "changeServer": "サーバーを変更",
+    "connectionFailed": "接続できませんでした。サーバーに接続でき、認証が有効になっていることを確認してください。",
+    "setup": {
+      "authRequired": "リモートモードを使用するには、このサーバーでパスワード認証またはシングルサインオンを有効にしてください。"
+    }
   }
 }
