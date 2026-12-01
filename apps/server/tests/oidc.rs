@@ -262,11 +262,15 @@ async fn oidc_only_mode_status_and_login_redirect() {
     );
 
     // 6. The one-time code endpoint refuses unknown codes with a plain 401.
+    // The body must carry the required verifier too: without it the request
+    // fails JSON validation (422) before the code is ever looked up.
     let mut redeem = Request::builder()
         .uri("/api/v1/auth/oidc/code")
         .method("POST")
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from("{\"code\":\"no-such-code\"}"))
+        .body(Body::from(
+            "{\"code\":\"no-such-code\",\"verifier\":\"no-such-verifier\"}",
+        ))
         .unwrap();
     redeem
         .extensions_mut()
