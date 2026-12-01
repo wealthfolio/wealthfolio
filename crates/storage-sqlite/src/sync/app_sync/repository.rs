@@ -5929,6 +5929,16 @@ mod tests {
         Ok(())
     }
 
+    fn insert_payee_for_test(conn: &mut SqliteConnection, payee_id: &str) -> Result<()> {
+        diesel::sql_query(format!(
+            "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) VALUES ('{}', 'Sync Payee', 'sync payee', '2026-11-29', '2026-11-29')",
+            escape_sqlite_str(payee_id)
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+        Ok(())
+    }
+
     fn create_snapshot_db_with_account(account_id: &str) -> (String, TestDir) {
         let dir = TestDir::new();
         let app_data = dir.path().to_string_lossy().to_string();
@@ -11786,11 +11796,16 @@ mod tests {
         for (entity, id) in [
             (SyncEntity::AssetLogo, "ghost-asset"),
             (SyncEntity::EntityImage, "account:ghost-account:logo"),
+            (SyncEntity::EntityImage, "payee:ghost-payee:logo"),
         ] {
-            let payload = if entity == SyncEntity::AssetLogo {
-                asset_logo_payload("ghost-asset", "LATE", "2026-09-02T00:00:00+00:00")
-            } else {
-                entity_image_payload("account", "ghost-account", "logo", "LATE")
+            let payload = match id {
+                "account:ghost-account:logo" => {
+                    entity_image_payload("account", "ghost-account", "logo", "LATE")
+                }
+                "payee:ghost-payee:logo" => {
+                    entity_image_payload("payee", "ghost-payee", "logo", "LATE")
+                }
+                _ => asset_logo_payload("ghost-asset", "LATE", "2026-09-02T00:00:00+00:00"),
             };
             let applied = repo
                 .apply_remote_events_lww_batch(vec![(
@@ -11815,14 +11830,18 @@ mod tests {
             image_data(&pool, "account:ghost-account:logo").as_deref(),
             Some("LATE")
         );
+        assert_eq!(
+            image_data(&pool, "payee:ghost-payee:logo").as_deref(),
+            Some("LATE")
+        );
         assert!(images.list_summaries().expect("list").is_empty());
-        let key = EntityImageKey::new(
-            EntityImageOwner::Account,
-            "ghost-account",
-            EntityImageOwner::Account.role(),
-        )
-        .expect("key");
-        assert_eq!(images.get(&key).expect("get"), None);
+        for (owner, id) in [
+            (EntityImageOwner::Account, "ghost-account"),
+            (EntityImageOwner::Payee, "ghost-payee"),
+        ] {
+            let key = EntityImageKey::new(owner, id, owner.role()).expect("key");
+            assert_eq!(images.get(&key).expect("get"), None);
+        }
     }
 
     /// Applying a synced owner delete removes that owner's image through the
@@ -11836,6 +11855,7 @@ mod tests {
             insert_platform_for_test(&mut conn, "OWNER_PLATFORM");
             insert_account_for_test(&mut conn, "owner-account").expect("account");
             insert_goal_for_test(&mut conn, "owner-goal").expect("goal");
+            insert_payee_for_test(&mut conn, "owner-payee").expect("payee");
         }
         let repo = AppSyncRepository::new(pool.clone(), writer);
         let owners = [
@@ -11843,6 +11863,7 @@ mod tests {
             (SyncEntity::Platform, "platform", "OWNER_PLATFORM", "logo"),
             (SyncEntity::Account, "account", "owner-account", "logo"),
             (SyncEntity::Goal, "goal", "owner-goal", "cover"),
+            (SyncEntity::SpendingPayee, "payee", "owner-payee", "logo"),
         ];
         for (_, entity_type, entity_id, role) in owners {
             let image_id = format!("{entity_type}:{entity_id}:{role}");
@@ -11915,6 +11936,7 @@ mod tests {
             ("platform", "SNAP_PLATFORM", "logo"),
             ("account", "snap-account", "logo"),
             ("goal", "snap-goal", "cover"),
+            ("payee", "snap-payee", "logo"),
         ];
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -11922,6 +11944,7 @@ mod tests {
             insert_platform_for_test(&mut conn, "SNAP_PLATFORM");
             insert_account_for_test(&mut conn, "snap-account").expect("account");
             insert_goal_for_test(&mut conn, "snap-goal").expect("goal");
+            insert_payee_for_test(&mut conn, "snap-payee").expect("payee");
             for (entity_type, entity_id, role) in image_rows {
                 diesel::sql_query(format!(
                     "INSERT INTO entity_images VALUES ('{entity_type}:{entity_id}:{role}', '{entity_type}', '{entity_id}', '{role}', 'image/png', 'DATA-{entity_id}', 'sha', 1, 1, 't', 't')"

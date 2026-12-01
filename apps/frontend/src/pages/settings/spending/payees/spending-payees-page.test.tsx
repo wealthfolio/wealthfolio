@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Payee, PayeeUsage } from "@/features/spending/types/payee";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
 import SpendingPayeesPage from "./spending-payees-page";
 
@@ -15,6 +16,27 @@ const mocks = vi.hoisted(() => ({
   updatePayee: vi.fn(),
   mergePayee: vi.fn(),
   deletePayee: vi.fn(),
+  setEntityImage: vi.fn(),
+  deleteEntityImage: vi.fn(),
+}));
+vi.mock("@/adapters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/adapters")>()),
+  getEntityImage: () => Promise.resolve(null),
+  listEntityImages: () => Promise.resolve([]),
+  setEntityImage: mocks.setEntityImage,
+  deleteEntityImage: mocks.deleteEntityImage,
+}));
+vi.mock("@/lib/normalize-entity-image", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/normalize-entity-image")>()),
+  normalizeEntityImage: () =>
+    Promise.resolve({
+      mimeType: "image/png",
+      blob: new Blob(["x"]),
+      width: 256,
+      height: 256,
+      dataBase64: "LOGO",
+      dataUri: "data:image/png;base64,LOGO",
+    }),
 }));
 vi.mock("@/features/spending/adapters/payees", () => ({
   listPayees: () => Promise.resolve(mocks.payees),
@@ -77,6 +99,7 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  entityImageRegistry.reset();
   localStorage.clear();
   mocks.payees = [
     payee("p-1", "Netflix", { brandKey: "netflix", brandLogo: "NFLX", mergedIds: ["p-old"] }),
@@ -190,6 +213,54 @@ it("saves only what changed, and refreshes what shows payees", async () => {
   );
 });
 
+it("saves a logo on its own, and keeps the edits being made", async () => {
+  mocks.setEntityImage.mockImplementation((entityType, entityId, role, dataBase64) =>
+    Promise.resolve({ entityType, entityId, role, dataBase64, mimeType: "image/png", sha256: "s" }),
+  );
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  await user.type(await screen.findByLabelText("Name"), " 2");
+  await user.click(screen.getByRole("button", { name: "Change logo" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Payee logo" }));
+  expect(dialog.getByText("Corner Cafe").tagName).toBe("BDI");
+  expect(dialog.queryByRole("button", { name: "Reset to default" })).not.toBeInTheDocument();
+
+  await user.upload(
+    dialog.getByTestId("entity-image-file-input"),
+    new File(["png"], "logo.png", { type: "image/png" }),
+  );
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Save logo" })).toBeEnabled());
+  await user.click(dialog.getByRole("button", { name: "Save logo" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Payee logo" })).not.toBeInTheDocument(),
+  );
+  expect(mocks.setEntityImage).toHaveBeenCalledExactlyOnceWith("payee", "p-2", "logo", "LOGO");
+  expect(mocks.updatePayee).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Name")).toHaveValue("Corner Cafe 2");
+});
+
+it("resets an uploaded logo", async () => {
+  mocks.deleteEntityImage.mockResolvedValue(true);
+  entityImageRegistry.setIndex([
+    {
+      entityType: "payee",
+      entityId: "p-1",
+      role: "logo",
+      displayCode: null,
+      sha256: "s",
+      updatedAt: "2026-12-01T00:00:00Z",
+    },
+  ]);
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Netflix/ }));
+  await user.click(await screen.findByRole("button", { name: "Change logo" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Payee logo" }));
+  await user.click(dialog.getByRole("button", { name: "Reset to default" }));
+  await waitFor(() =>
+    expect(mocks.deleteEntityImage).toHaveBeenCalledExactlyOnceWith("payee", "p-1", "logo"),
+  );
+});
+
 it("keeps the sheet open when a save fails", async () => {
   mocks.updatePayee.mockRejectedValue(new Error("taken"));
   const { user } = renderPage();
@@ -241,7 +312,7 @@ it("suggests merging payees of one brand into the more used one", async () => {
 });
 
 it("says what a delete leaves, and deletes", async () => {
-  const { user } = renderPage();
+  const { user, refreshed } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Netflix/ }));
   await user.click(await screen.findByRole("button", { name: "Delete" }));
   const dialog = within(await screen.findByRole("alertdialog"));
@@ -250,6 +321,8 @@ it("says what a delete leaves, and deletes", async () => {
   await user.click(dialog.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   expect(mocks.deletePayee.mock.calls[0][0]).toBe("p-1");
+  // The payees' logos were deleted with them.
+  await waitFor(() => expect(refreshed()).toContain(QueryKeys.ENTITY_IMAGE_INDEX));
 });
 
 it("adds a payee, but not one with a name already used", async () => {
@@ -258,6 +331,7 @@ it("adds a payee, but not one with a name already used", async () => {
   await screen.findByText("No payees yet.");
   await user.click(screen.getByRole("button", { name: "Add payee" }));
   const sheet = within(await screen.findByRole("dialog"));
+  expect(sheet.queryByRole("button", { name: "Change logo" })).not.toBeInTheDocument();
   await user.type(sheet.getByLabelText("Name"), " Dentist ");
   await user.click(sheet.getByRole("button", { name: "Add payee" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

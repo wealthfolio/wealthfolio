@@ -1,5 +1,5 @@
-//! SQLite storage for entity images (asset, platform and account logos, goal
-//! covers), with sync outbox capture.
+//! SQLite storage for entity images (asset, platform, account and payee
+//! logos, goal covers), with sync outbox capture.
 
 mod model;
 mod repository;

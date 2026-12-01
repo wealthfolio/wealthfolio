@@ -1,5 +1,5 @@
-//! Uploaded images that belong to a record in the app: asset, platform and
-//! account logos, goal covers.
+//! Uploaded images that belong to a record in the app: asset, platform,
+//! account and payee logos, goal covers.
 //!
 //! One row per (owner type, owner id, role). The row id is
 //! `type:owner_id:role`, so two devices uploading for the same owner and role
@@ -39,10 +39,17 @@ pub enum EntityImageOwner {
     Platform,
     Account,
     Goal,
+    Payee,
 }
 
 impl EntityImageOwner {
-    pub const ALL: [EntityImageOwner; 4] = [Self::Asset, Self::Platform, Self::Account, Self::Goal];
+    pub const ALL: [EntityImageOwner; 5] = [
+        Self::Asset,
+        Self::Platform,
+        Self::Account,
+        Self::Goal,
+        Self::Payee,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -50,13 +57,14 @@ impl EntityImageOwner {
             Self::Platform => "platform",
             Self::Account => "account",
             Self::Goal => "goal",
+            Self::Payee => "payee",
         }
     }
 
     /// The one role each owner type takes today.
     pub fn role(self) -> EntityImageRole {
         match self {
-            Self::Asset | Self::Platform | Self::Account => EntityImageRole::Logo,
+            Self::Asset | Self::Platform | Self::Account | Self::Payee => EntityImageRole::Logo,
             Self::Goal => EntityImageRole::Cover,
         }
     }
@@ -242,14 +250,19 @@ mod tests {
             EntityImageKey::parse("goal", "g-1", "cover").unwrap().id(),
             "goal:g-1:cover"
         );
+        assert_eq!(
+            EntityImageKey::parse("payee", "p-1", "logo").unwrap().id(),
+            "payee:p-1:logo"
+        );
     }
 
     #[test]
     fn unknown_type_or_role_and_wrong_role_are_rejected() {
-        assert!(EntityImageKey::parse("payee", "p-1", "logo").is_err());
+        assert!(EntityImageKey::parse("event", "e-1", "logo").is_err());
         assert!(EntityImageKey::parse("asset", "a-1", "banner").is_err());
         assert!(EntityImageKey::parse("goal", "g-1", "logo").is_err());
         assert!(EntityImageKey::parse("account", "a-1", "cover").is_err());
+        assert!(EntityImageKey::parse("payee", "p-1", "cover").is_err());
     }
 
     #[test]

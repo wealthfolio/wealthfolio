@@ -1129,8 +1129,8 @@ export interface Asset {
 }
 
 /** The kinds of record that can own an uploaded image. */
-export type EntityImageType = "asset" | "platform" | "account" | "goal";
-/** `logo` is a square PNG (assets, platforms, accounts); `cover` a wide JPEG (goals). */
+export type EntityImageType = "asset" | "platform" | "account" | "goal" | "payee";
+/** `logo` is a square PNG (assets, platforms, accounts, payees); `cover` a wide JPEG (goals). */
 export type EntityImageRole = "logo" | "cover";
 
 /** Index entry for an uploaded image (no bytes). */

@@ -991,7 +991,7 @@ async fn initialize_profile_state(
         .with_fx_registration(fx_service.clone(), base_currency.clone()),
     );
 
-    // Uploaded images of assets, platforms, accounts and goals
+    // Uploaded images of assets, platforms, accounts, goals and payees
     let entity_image_service: Arc<dyn EntityImageServiceTrait + Send + Sync> =
         Arc::new(EntityImageService::new(Arc::new(EntityImageRepository::new(
             pool.clone(),

@@ -25,6 +25,8 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
+import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+
 import { usePayeeBrands, usePayeeMutations, usePayees } from "../hooks/use-payees";
 import { normalizePayeeName, payeeNamed } from "../lib/payee";
 import type { Payee, PayeeBrand, PayeeUsage, UpdatePayee } from "../types/payee";
@@ -66,6 +68,7 @@ export function PayeeSheet({
   const [color, setColor] = useState(payee?.color ?? null);
   const [brandKey, setBrandKey] = useState(payee?.brandKey ?? null);
   const brand = brands.find((candidate) => candidate.key === brandKey);
+  const [logoOpen, setLogoOpen] = useState(false);
 
   const trimmed = name.trim();
   const namesake = trimmed ? payeeNamed(payees, trimmed, payee?.id) : undefined;
@@ -93,23 +96,44 @@ export function PayeeSheet({
     }
   };
 
+  const renderAvatar = (className: string, src?: string) => (
+    <PayeeAvatar
+      payee={{
+        id: payee?.id,
+        name: trimmed,
+        icon,
+        color,
+        brandLogo: brandKey === (payee?.brandKey ?? null) ? payee?.brandLogo : brand?.logo,
+      }}
+      src={src}
+      className={className}
+    />
+  );
+
   return (
     <Sheet open onOpenChange={(open) => !open && !pending && onClose()}>
       <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-md">
-        <SheetHeader className="border-b px-6 py-5">
-          <SheetTitle className="flex min-w-0 items-center gap-3 pe-8">
-            <PayeeAvatar
-              payee={{
-                name: trimmed,
-                icon,
-                color,
-                brandLogo: brandKey === (payee?.brandKey ?? null) ? payee?.brandLogo : brand?.logo,
-              }}
-              className="size-10"
-            />
-            <span dir="auto" className="min-w-0 truncate">
-              {payee ? payee.name : t("spending:payees.addAction")}
-            </span>
+        <SheetHeader className="flex-row items-center gap-3 space-y-0 border-b px-6 py-5 pe-14">
+          {payee ? (
+            // A payee being added has no logo to change yet.
+            <button
+              type="button"
+              className="group focus-visible:ring-ring relative size-10 shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none"
+              aria-label={t("common:image.change_logo")}
+              title={t("common:image.change_logo")}
+              disabled={pending}
+              onClick={() => setLogoOpen(true)}
+            >
+              {renderAvatar("size-10")}
+              <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                <Icons.ImageUp className="size-4" aria-hidden="true" />
+              </span>
+            </button>
+          ) : (
+            renderAvatar("size-10")
+          )}
+          <SheetTitle dir="auto" className="min-w-0 truncate">
+            {payee ? payee.name : t("spending:payees.addAction")}
           </SheetTitle>
         </SheetHeader>
         <form
@@ -207,6 +231,18 @@ export function PayeeSheet({
             </Button>
           </SheetFooter>
         </form>
+        {payee && logoOpen && (
+          <EntityImageDialog
+            open
+            onOpenChange={setLogoOpen}
+            entityType="payee"
+            entityId={payee.id}
+            role="logo"
+            description={payee.name}
+            renderCurrent={renderAvatar}
+            renderCandidate={(src, className) => renderAvatar(className, src)}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );

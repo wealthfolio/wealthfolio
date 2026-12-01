@@ -18,7 +18,9 @@ use wealthfolio_spending::payees::{
     PayeeRepositoryTrait, PayeeService, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_storage_sqlite::db::{self, get_connection};
-use wealthfolio_storage_sqlite::schema::{spending_activity_payees, spending_payees};
+use wealthfolio_storage_sqlite::schema::{
+    entity_images, spending_activity_payees, spending_payees,
+};
 use wealthfolio_storage_sqlite::spending::categorization_rules::CategorizationRulesRepository;
 use wealthfolio_storage_sqlite::spending::payees::PayeeRepository;
 use wealthfolio_storage_sqlite::sync::app_sync::AppSyncRepository;
@@ -295,7 +297,32 @@ async fn deleting_a_payee_deletes_its_merge_group_and_nothing_else() {
         .set_manual(&[IMPORTED.to_string()], Some(cafe.id.clone()))
         .await
         .unwrap();
+    for payee in [&cafe, &roaster, &other] {
+        db.execute(&format!(
+            "INSERT INTO entity_images VALUES ('payee:{0}:logo', 'payee', '{0}', 'logo', \
+             'image/png', '{1}', 'sha', 1, 1, 't', 't')",
+            payee.id, payee.name
+        ));
+    }
+    let logos = || -> Vec<(String, String)> {
+        entity_images::table
+            .select((entity_images::entity_id, entity_images::data))
+            .order(entity_images::entity_id)
+            .load(&mut get_connection(&db.pool).unwrap())
+            .unwrap()
+    };
+    let mut all = [&cafe, &roaster, &other].map(|p| (p.id.clone(), p.name.clone()));
+    all.sort();
+
     db.service.merge(&cafe.id, &roaster.id).await.unwrap();
+    // A merge rewrites no image: the transaction shows the payee kept, whose
+    // logo is its own.
+    assert_eq!(logos(), all);
+    let directory = db.repo.directory().await.unwrap();
+    let shown = directory
+        .payee_of(&db.link(IMPORTED).await.unwrap())
+        .unwrap();
+    assert_eq!(shown.id, roaster.id);
     assert!(
         db.service.delete(&cafe.id).await.is_err(),
         "a merged payee is not deleted on its own"
@@ -323,6 +350,8 @@ async fn deleting_a_payee_deletes_its_merge_group_and_nothing_else() {
     let directory = db.repo.directory().await.unwrap();
     assert!(directory.get(&cafe.id).is_none());
     assert!(directory.get(&other.id).is_some());
+    // Its logo goes by trigger on every device, so no event is needed for it.
+    assert_eq!(logos(), [(other.id, other.name)]);
 }
 
 #[tokio::test]
