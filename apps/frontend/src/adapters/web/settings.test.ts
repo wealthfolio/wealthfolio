@@ -17,6 +17,7 @@ vi.mock("./core", () => ({
 }));
 
 import {
+  downloadDatabaseBackup,
   exportDatabaseBackup,
   getSettings,
   inspectDatabaseBackup,
@@ -45,6 +46,14 @@ it.each(["caller", "deadline"])(
     const fetch = vi.fn(
       (_url, init: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
+          // Real fetch rejects immediately when called with an already-aborted
+          // signal. profileFetch awaits the stored session token before
+          // issuing the request, so an abort issued in the same tick as
+          // exportDatabaseBackup() can land before fetch is called.
+          if (init.signal?.aborted) {
+            reject(init.signal.reason as Error);
+            return;
+          }
           init.signal!.addEventListener("abort", () => reject(init.signal!.reason as Error), {
             once: true,
           });
@@ -86,14 +95,20 @@ it.each([401, 500])(
   },
 );
 
-it("downloads through a browser link without buffering the backup into a Blob", async () => {
-  const blob = vi.fn();
-  const fetch = vi.fn().mockResolvedValue({
-    ok: true,
-    headers: new Headers({ "Content-Type": "application/json" }),
-    json: async () => ({ id: "job-id", filename: "backup.db" }),
-    blob,
-  });
+it("downloads the export file through profileFetch, not a plain link", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ "Content-Type": "application/json" }),
+      json: async () => ({ id: "job-id", filename: "backup.db" }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "Content-Type": "application/octet-stream" }),
+      blob: async () => new Blob(["backup-bytes"]),
+    });
   vi.stubGlobal("fetch", fetch);
   let target = "";
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
@@ -107,8 +122,31 @@ it("downloads through a browser link without buffering the backup into a Blob", 
   expect(options.credentials).toBe("same-origin");
   expect(options.headers.get("X-Wealthfolio-Backup")).toBe("1");
   expect(JSON.parse(options.body)).toEqual({ password: null, unencrypted: true });
-  expect(target).toContain("/utilities/database/exports/job-id");
-  expect(blob).not.toHaveBeenCalled();
+  // The export file itself comes through an authenticated fetch (a plain
+  // <a href> cannot send the Authorization header and 401s in the shell).
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0]).toContain("/utilities/database/exports/job-id");
+  expect(target.startsWith("blob:")).toBe(true);
+});
+
+it("downloads a stored backup through profileFetch, not a plain link", async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: new Headers({ "Content-Type": "application/octet-stream" }),
+    blob: async () => new Blob(["backup-bytes"]),
+  });
+  vi.stubGlobal("fetch", fetch);
+  let target = "";
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    target = this.href;
+  });
+  await downloadDatabaseBackup("old.db");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toContain("/utilities/database/backups/old.db/download");
+  expect(target.startsWith("blob:")).toBe(true);
 });
 
 describe("web getSettings", () => {

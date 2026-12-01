@@ -1,4 +1,12 @@
 import { revokeProfileSession, hasProfileSession } from "@/features/profiles/session";
+import {
+  TOKEN_SESSION_REQUEST_HEADER,
+  clearRemoteSessionToken,
+  getRemoteSessionToken,
+  setRemoteSessionToken,
+} from "@/features/remote-mode/remote-session-token";
+import { isTauriShell } from "@/features/remote-mode/remote-mode-config";
+import { fetchCredentials, resolveApiUrl } from "../adapters/web/remote-base-url";
 import { isWeb } from "@/adapters";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { reloadApplication } from "@/lib/reload-application";
@@ -79,6 +87,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // AuthGate can unmount ProfileShell. Revoke and clear here even without its listener.
     // A first-time sign-in has no profile grant to revoke.
     if (hasProfileSession()) revokeProfileSession();
+    // A dead Bearer token must not be re-sent on the next launch.
+    void clearRemoteSessionToken();
     void queries.cancelQueries();
     queries.clear();
   }, [queries]);
@@ -105,8 +115,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const loadStatus = async () => {
       try {
-        const response = await fetch("/api/v1/auth/status", {
-          credentials: "same-origin",
+        const response = await fetch(resolveApiUrl("/api/v1/auth/status"), {
+          credentials: fetchCredentials(),
         });
         if (cancelled) return;
         if (response.status === 401) invalidateSession();
@@ -127,8 +137,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setOidcEnabled(data.oidcEnabled);
 
         if (data.requiresPassword || data.oidcEnabled) {
-          const meRes = await fetch("/api/v1/auth/me", {
-            credentials: "same-origin",
+          // In the Tauri shell the session is a Bearer token, not a cookie:
+          // attach it so a restart restores the session without a login.
+          const sessionToken = await getRemoteSessionToken();
+          const meHeaders: Record<string, string> = {};
+          if (sessionToken) meHeaders["Authorization"] = `Bearer ${sessionToken}`;
+          const meRes = await fetch(resolveApiUrl("/api/v1/auth/me"), {
+            credentials: fetchCredentials(),
+            headers: meHeaders,
           });
           if (cancelled) return;
           if (meRes.status === 401) {
@@ -200,11 +216,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoginLoading(true);
       setLoginError(null);
       try {
-        const response = await fetch("/api/v1/auth/login", {
+        // In the Tauri shell the cookie does not survive WebKit: ask the
+        // server for the session token in the body as well.
+        const loginHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (isTauriShell()) loginHeaders[TOKEN_SESSION_REQUEST_HEADER] = "1";
+        const response = await fetch(resolveApiUrl("/api/v1/auth/login"), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: loginHeaders,
           body: JSON.stringify({ password }),
-          credentials: "same-origin",
+          credentials: fetchCredentials(),
         });
         if (!response.ok) {
           if (response.status === 404) {
@@ -225,7 +247,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           throw new Error(message);
         }
-        // Cookie is set by the server via Set-Cookie header
+        // Cookie is set by the server via Set-Cookie header; the Tauri shell
+        // also receives the Bearer token in the body and keeps it in the
+        // secure store (the cookie does not survive WebKit).
+        const loginBody: unknown = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        if (
+          loginBody &&
+          typeof loginBody === "object" &&
+          "token" in loginBody &&
+          typeof loginBody.token === "string" &&
+          loginBody.token
+        ) {
+          await setRemoteSessionToken(loginBody.token);
+        }
         setCookieSession(true);
         setLoginError(null);
       } catch (error) {
@@ -251,13 +288,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (oidcEnabled) {
         // Full-page navigation: the server clears the session (and OIDC id-token
         // cookie) and may redirect to the IdP for single logout.
-        window.location.href = "/api/v1/auth/oidc/logout";
+        window.location.href = resolveApiUrl("/api/v1/auth/oidc/logout");
         return;
       }
       // Clear server-side cookie session
-      fetch("/api/v1/auth/logout", {
+      fetch(resolveApiUrl("/api/v1/auth/logout"), {
         method: "POST",
-        credentials: "same-origin",
+        credentials: fetchCredentials(),
       }).catch(() => {});
     }
     setCookieSession(false);

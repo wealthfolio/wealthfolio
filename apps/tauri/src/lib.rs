@@ -539,6 +539,14 @@ pub fn run() {
             commands::secrets::get_profile_sync_identity,
             commands::secrets::update_profile_sync_identity,
             commands::secrets::delete_secret,
+            // Remote Mode config (app-level secure store, not profile-scoped)
+            commands::remote_mode::get_remote_mode_config,
+            commands::remote_mode::set_remote_mode_config,
+            commands::remote_mode::clear_remote_mode_config,
+            // Remote Mode session token (same store; Bearer auth in the shell)
+            commands::remote_mode::get_remote_mode_session_token,
+            commands::remote_mode::set_remote_mode_session_token,
+            commands::remote_mode::clear_remote_mode_session_token,
             commands::secrets::set_addon_secret,
             commands::secrets::get_addon_secret,
             commands::secrets::delete_addon_secret,

@@ -12,10 +12,24 @@ const broadcast = vi.hoisted(() => {
   );
   return postMessage;
 });
-beforeEach(() => broadcast.mockClear());
+beforeEach(() => {
+  broadcast.mockClear();
+  tokenMocks.getRemoteSessionToken.mockReset();
+  tokenMocks.getRemoteSessionToken.mockResolvedValue(null);
+  tokenMocks.setRemoteSessionToken.mockReset();
+});
 
 vi.mock("@/adapters", () => ({ isWeb: true }));
 vi.mock("./session", () => ({ profileScope: () => "scope" }));
+const tokenMocks = vi.hoisted(() => ({
+  getRemoteSessionToken: vi.fn(),
+  setRemoteSessionToken: vi.fn(),
+}));
+vi.mock("../remote-mode/remote-session-token", () => ({
+  SESSION_TOKEN_RESPONSE_HEADER: "x-wf-session-token",
+  getRemoteSessionToken: tokenMocks.getRemoteSessionToken,
+  setRemoteSessionToken: tokenMocks.setRemoteSessionToken,
+}));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -222,4 +236,25 @@ it("shares the retries that overlap after a failed first state read", async () =
   await expect(retry).resolves.toEqual({ retried: true });
   await expect(overlapping).resolves.toEqual({ retried: true });
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("attaches the stored Bearer token to profile commands and stores a refresh", async () => {
+  tokenMocks.getRemoteSessionToken.mockResolvedValue("tok-old");
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(new Response("null", { headers: { "x-wf-session-token": "tok-new" } }));
+  vi.stubGlobal("fetch", fetch);
+  await profileCommand("get_profile_state");
+  const headers = fetch.mock.calls[0][1].headers as Record<string, string>;
+  expect(headers.Authorization).toBe("Bearer tok-old");
+  expect(tokenMocks.setRemoteSessionToken).toHaveBeenCalledWith("tok-new");
+});
+
+it("sends no Authorization header on profile commands without a stored token", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response("null"));
+  vi.stubGlobal("fetch", fetch);
+  await profileCommand("get_profile_state");
+  const headers = fetch.mock.calls[0][1].headers as Record<string, string>;
+  expect(headers.Authorization).toBeUndefined();
+  expect(tokenMocks.setRemoteSessionToken).not.toHaveBeenCalled();
 });

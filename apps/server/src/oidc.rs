@@ -9,10 +9,11 @@
 //! a short-lived **encrypted** cookie rather than server memory, so the flow is
 //! stateless and survives restarts.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::RwLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::{Query, State},
@@ -21,6 +22,7 @@ use axum::{
         HeaderMap, HeaderValue,
     },
     response::{IntoResponse, Redirect, Response},
+    Json,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL, Engine as _};
 use chacha20poly1305::{
@@ -36,7 +38,7 @@ use openidconnect::{
 use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::AuthState;
+use crate::auth::{AuthError, AuthState, LoginResponse};
 
 const TX_COOKIE_NAME: &str = "wf_oidc_tx";
 const TX_COOKIE_PATH: &str = "/api/v1/auth/oidc";
@@ -59,7 +61,60 @@ const ID_COOKIE_MAX_VALUE_LEN: usize = 3500;
 /// session; an expired hint is still accepted by IdPs for RP-Initiated Logout.
 const ID_COOKIE_TTL_SECS: u64 = 30 * 24 * 60 * 60; // 30 days
 
-/// Parsed `WF_OIDC_*` configuration. Present iff issuer + client id are set.
+/// Lifetime of a minted one-time session code. Short on purpose: the code is
+/// bearer-equivalent to the session JWT, and the deep-link round trip takes
+/// seconds. Single-use (see [`OidcManager::redeem_session_code`]).
+const OIDC_CODE_TTL_SECS: u64 = 120;
+
+/// A minted one-time code for handing a session to a client that cannot
+/// receive the cookie (the Tauri shell's OIDC return, see
+/// [`oidc_callback`]). The code maps to the already-minted session JWT; it
+/// is not a second credential — redeeming it returns that same token.
+struct OidcCode {
+    token: String,
+    expires_at: Instant,
+}
+
+/// Outstanding one-time session codes. Kept separate from [`OidcManager`] so
+/// the mint/redeem rules are unit-testable without OIDC discovery.
+#[derive(Default)]
+struct SessionCodeStore {
+    codes: RwLock<HashMap<String, OidcCode>>,
+}
+
+impl SessionCodeStore {
+    /// Mint a one-time code for an already-minted session JWT. The code is
+    /// 256-bit random, single-use, and expires after the given TTL; it is
+    /// returned to the client through the deep-link redirect, which the
+    /// browser never sees as a cookie (see [`oidc_callback`]).
+    fn mint(&self, token: String, ttl: Duration) -> String {
+        let mut bytes = [0u8; 32];
+        UnwrapErr(SysRng).fill_bytes(&mut bytes);
+        let code = BASE64URL.encode(bytes);
+        let mut codes = self.codes.write().unwrap_or_else(|e| e.into_inner());
+        codes.retain(|_, entry| entry.expires_at > Instant::now());
+        codes.insert(
+            code.clone(),
+            OidcCode {
+                token,
+                expires_at: Instant::now() + ttl,
+            },
+        );
+        code
+    }
+
+    /// Redeem a one-time code for its session JWT. Single-use: the code is
+    /// removed whether or not it was still valid, so a replayed or expired
+    /// code never yields a token.
+    fn redeem(&self, code: &str) -> Option<String> {
+        let mut codes = self.codes.write().unwrap_or_else(|e| e.into_inner());
+        let entry = codes.remove(code.trim())?;
+        if entry.expires_at <= Instant::now() {
+            return None;
+        }
+        Some(entry.token)
+    }
+}
 #[derive(Clone, Debug)]
 pub struct OidcConfig {
     pub issuer_url: String,
@@ -176,6 +231,8 @@ pub struct OidcManager {
     rp_logout: bool,
     http_client: OidcHttpClient,
     encryption_key: [u8; 32],
+    /// Outstanding one-time session codes (see [`Self::mint_session_code`]).
+    codes: SessionCodeStore,
 }
 
 /// openidconnect's HTTP transport on the workspace reqwest. openidconnect 4 only
@@ -284,6 +341,7 @@ impl OidcManager {
             rp_logout: config.rp_logout,
             http_client,
             encryption_key,
+            codes: SessionCodeStore::default(),
         })
     }
 
@@ -337,6 +395,22 @@ impl OidcManager {
             claims.email_verified(),
         )
     }
+
+    /// Mint a one-time code for an already-minted session JWT. The code is
+    /// 256-bit random, single-use, and expires after [`OIDC_CODE_TTL_SECS`];
+    /// it is returned to the client through the deep-link redirect, which
+    /// the browser never sees as a cookie (see [`oidc_callback`]).
+    pub fn mint_session_code(&self, token: String) -> String {
+        self.codes
+            .mint(token, Duration::from_secs(OIDC_CODE_TTL_SECS))
+    }
+
+    /// Redeem a one-time code for its session JWT. Single-use: the code is
+    /// removed whether or not it was still valid, so a replayed or expired
+    /// code never yields a token.
+    pub fn redeem_session_code(&self, code: &str) -> Option<String> {
+        self.codes.redeem(code)
+    }
 }
 
 /// Allowlist policy, split from claim extraction so it is unit-testable.
@@ -383,11 +457,53 @@ struct OidcTx {
     pkce_verifier: String,
     nonce: String,
     csrf: String,
+    /// The login asked for a Bearer-token session (`?token_session=1`): the
+    /// callback hands the token over as a one-time code instead of relying
+    /// on the cookie. Defaulted so cookies minted before this field existed
+    /// still decrypt.
+    #[serde(default)]
+    want_token: bool,
+}
+
+#[derive(Deserialize)]
+pub struct LoginQuery {
+    token_session: Option<String>,
+}
+
+/// Where the callback sends the browser after a successful login. Plain
+/// browsers land back on the app at `/`; a client that asked for a token
+/// session (the Tauri shell, `?token_session=1`) is sent to the app's deep
+/// link with a one-time code, because the WebView's navigation to the
+/// server origin has no Tauri IPC and the cookie does not survive there.
+fn oidc_success_target(want_token: bool, code: Option<&str>) -> String {
+    match (want_token, code) {
+        (true, Some(code)) => format!("wealthfolio://oidc-callback?code={code}"),
+        _ => "/".to_string(),
+    }
+}
+
+/// Where the callback sends a token-session client when the flow fails after
+/// the transaction was recovered. Plain browsers keep the `/?oidc_error=`
+/// page; a token-session client gets the same code on its deep link so the
+/// app can surface it instead of stranding the WebView on the server origin.
+fn oidc_error_target(want_token: bool, code: &str) -> String {
+    if want_token {
+        format!("wealthfolio://oidc-callback?error={code}")
+    } else {
+        format!("/?oidc_error={code}")
+    }
 }
 
 /// `GET /api/v1/auth/oidc/login` — start the flow: build the authorize URL and
 /// stash PKCE/nonce/CSRF in an encrypted cookie, then redirect to the IdP.
-pub async fn oidc_login(State(state): State<AuthState>, headers: HeaderMap) -> Response {
+/// `?token_session=1` marks a client that cannot receive the session cookie
+/// (the Tauri shell): the callback returns it a one-time code on its deep
+/// link instead of landing it on the server origin.
+pub async fn oidc_login(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Query(query): Query<LoginQuery>,
+) -> Response {
     let Some(oidc) = state.oidc.clone() else {
         return error_redirect("oidc_not_configured");
     };
@@ -411,6 +527,7 @@ pub async fn oidc_login(State(state): State<AuthState>, headers: HeaderMap) -> R
         pkce_verifier: pkce_verifier.secret().clone(),
         nonce: nonce.secret().clone(),
         csrf: csrf.secret().clone(),
+        want_token: query.token_session.as_deref() == Some("1"),
     };
     let Ok(encrypted) = encrypt_tx(&oidc.encryption_key, &tx) else {
         return error_redirect("oidc_internal");
@@ -474,7 +591,7 @@ pub async fn oidc_callback(
         Ok(req) => req,
         Err(e) => {
             tracing::warn!("OIDC token endpoint unavailable: {e}");
-            return error_redirect("oidc_exchange_failed");
+            return error_redirect_for(tx.want_token, "oidc_exchange_failed");
         }
     };
     let token_response = match exchange
@@ -485,12 +602,12 @@ pub async fn oidc_callback(
         Ok(tr) => tr,
         Err(e) => {
             tracing::warn!("OIDC token exchange failed: {e}");
-            return error_redirect("oidc_exchange_failed");
+            return error_redirect_for(tx.want_token, "oidc_exchange_failed");
         }
     };
 
     let Some(id_token) = token_response.id_token() else {
-        return error_redirect("oidc_no_id_token");
+        return error_redirect_for(tx.want_token, "oidc_no_id_token");
     };
     let verifier = client.id_token_verifier();
     let nonce = OidcNonce::new(tx.nonce);
@@ -507,7 +624,7 @@ pub async fn oidc_callback(
             );
             if let Err(e) = oidc.refresh_provider_metadata().await {
                 tracing::warn!("{e}");
-                return error_redirect("oidc_invalid_token");
+                return error_redirect_for(tx.want_token, "oidc_invalid_token");
             }
             let refreshed_client = oidc.client();
             let refreshed_verifier = refreshed_client.id_token_verifier();
@@ -515,19 +632,19 @@ pub async fn oidc_callback(
                 Ok(claims) => claims,
                 Err(e) => {
                     tracing::warn!("OIDC ID token verification failed after JWKS refresh: {e}");
-                    return error_redirect("oidc_invalid_token");
+                    return error_redirect_for(tx.want_token, "oidc_invalid_token");
                 }
             }
         }
         Err(e) => {
             tracing::warn!("OIDC ID token verification failed: {e}");
-            return error_redirect("oidc_invalid_token");
+            return error_redirect_for(tx.want_token, "oidc_invalid_token");
         }
     };
 
     if !oidc.is_allowed(claims) {
         tracing::warn!("OIDC login denied: subject not in allowlist");
-        return error_redirect("oidc_forbidden");
+        return error_redirect_for(tx.want_token, "oidc_forbidden");
     }
 
     // Capture the raw ID token JWT now, for RP-Initiated Logout (id_token_hint).
@@ -535,14 +652,20 @@ pub async fn oidc_callback(
 
     // Mint the shared session cookie. `auth` is always present when OIDC is on.
     let Some(auth) = state.auth.clone() else {
-        return error_redirect("oidc_internal");
+        return error_redirect_for(tx.want_token, "oidc_internal");
     };
     let secure = cookie_secure(&state, &headers);
-    let Ok((session_cookie, _ttl_secs)) = auth.issue_session_cookie(&headers) else {
-        return error_redirect("oidc_internal");
+    let Ok((token, session_cookie, _ttl_secs)) = auth.issue_session_cookie(&headers) else {
+        return error_redirect_for(tx.want_token, "oidc_internal");
     };
 
-    let mut response = Redirect::to("/").into_response();
+    // A token-session client (the Tauri shell) cannot use the cookie: the
+    // callback hands it the SAME token as a one-time code on its deep link,
+    // and the app exchanges the code for the token. The cookie is still set
+    // for the server origin, so a browser landing there keeps working.
+    let code = tx.want_token.then(|| oidc.mint_session_code(token));
+    let mut response =
+        Redirect::to(&oidc_success_target(tx.want_token, code.as_deref())).into_response();
     let out = response.headers_mut();
     if let Ok(val) = HeaderValue::from_str(&session_cookie) {
         out.append(SET_COOKIE, val);
@@ -573,6 +696,38 @@ pub async fn oidc_callback(
         }
     }
     response
+}
+
+/// `POST /api/v1/auth/oidc/code` — redeem a one-time code from the deep-link
+/// return for its session JWT (see [`OidcManager::mint_session_code`]).
+/// The code is single-use and short-lived; an unknown, replayed, or expired
+/// code is a plain 401 that reveals nothing about which case it was. The
+/// token is re-validated before it is returned, so a session that has since
+/// expired cannot be revived through the code.
+#[derive(Deserialize)]
+pub struct RedeemCodeRequest {
+    code: String,
+}
+
+pub async fn oidc_redeem_code(
+    State(state): State<AuthState>,
+    Json(payload): Json<RedeemCodeRequest>,
+) -> Result<Json<LoginResponse>, AuthError> {
+    let Some(oidc) = state.oidc.clone() else {
+        return Err(AuthError::Unauthorized);
+    };
+    let Some(token) = oidc.redeem_session_code(&payload.code) else {
+        return Err(AuthError::Unauthorized);
+    };
+    let Some(auth) = state.auth.clone() else {
+        return Err(AuthError::Unauthorized);
+    };
+    auth.validate_token(&token)?;
+    Ok(Json(LoginResponse {
+        authenticated: true,
+        expires_in: auth.expires_in().as_secs(),
+        token: Some(token),
+    }))
 }
 
 /// `GET /api/v1/auth/oidc/logout` — always clears the local session, and when
@@ -754,6 +909,13 @@ fn cookie_secure(state: &AuthState, headers: &HeaderMap) -> bool {
 
 fn error_redirect(code: &str) -> Response {
     Redirect::to(&format!("/?oidc_error={code}")).into_response()
+}
+
+/// Error redirect for failures after the transaction was recovered: a
+/// token-session client gets the code on its deep link (see
+/// [`oidc_error_target`]) instead of a server-origin page it cannot act on.
+fn error_redirect_for(want_token: bool, code: &str) -> Response {
+    Redirect::to(&oidc_error_target(want_token, code)).into_response()
 }
 
 /// Reads the `WF_OIDC_CA_FILE` PEM bundle. Fails closed: an unreadable file or a
@@ -945,12 +1107,27 @@ mod tests {
             pkce_verifier: "verifier-123".into(),
             nonce: "nonce-456".into(),
             csrf: "csrf-789".into(),
+            want_token: false,
         };
         let encrypted = encrypt_tx(&key, &tx).unwrap();
         let decoded = decrypt_tx(&key, &encrypted).unwrap();
         assert_eq!(decoded.pkce_verifier, "verifier-123");
         assert_eq!(decoded.nonce, "nonce-456");
         assert_eq!(decoded.csrf, "csrf-789");
+        assert!(!decoded.want_token);
+    }
+
+    #[test]
+    fn tx_cookie_roundtrips_want_token() {
+        let key = [7u8; 32];
+        let tx = OidcTx {
+            pkce_verifier: "verifier-123".into(),
+            nonce: "nonce-456".into(),
+            csrf: "csrf-789".into(),
+            want_token: true,
+        };
+        let encrypted = encrypt_tx(&key, &tx).unwrap();
+        assert!(decrypt_tx(&key, &encrypted).unwrap().want_token);
     }
 
     #[test]
@@ -960,6 +1137,7 @@ mod tests {
             pkce_verifier: "v".into(),
             nonce: "n".into(),
             csrf: "c".into(),
+            want_token: false,
         };
         let mut encrypted = encrypt_tx(&key, &tx).unwrap();
         // Flip a character to corrupt the ciphertext/tag.
@@ -973,6 +1151,7 @@ mod tests {
             pkce_verifier: "v".into(),
             nonce: "n".into(),
             csrf: "c".into(),
+            want_token: false,
         };
         let encrypted = encrypt_tx(&[1u8; 32], &tx).unwrap();
         assert!(decrypt_tx(&[2u8; 32], &encrypted).is_err());
@@ -1121,5 +1300,53 @@ mod tests {
         let url = build_end_session_url("https://idp.example.com/logout?foo=bar", "c", None, None);
         assert!(url.starts_with("https://idp.example.com/logout?foo=bar&"));
         assert!(url.contains("client_id=c"));
+    }
+
+    #[test]
+    fn session_code_roundtrips_once() {
+        let store = SessionCodeStore::default();
+        let code = store.mint("jwt-1".to_string(), Duration::from_secs(60));
+        assert_eq!(store.redeem(&code).as_deref(), Some("jwt-1"));
+        // Single-use: a replay yields nothing.
+        assert_eq!(store.redeem(&code), None);
+        // Unknown codes yield nothing and reveal nothing.
+        assert_eq!(store.redeem("not-a-code"), None);
+    }
+
+    #[test]
+    fn session_code_expires() {
+        let store = SessionCodeStore::default();
+        let code = store.mint("jwt-1".to_string(), Duration::ZERO);
+        assert_eq!(store.redeem(&code), None);
+    }
+
+    #[test]
+    fn session_codes_are_unique_per_mint() {
+        let store = SessionCodeStore::default();
+        let first = store.mint("jwt-1".to_string(), Duration::from_secs(60));
+        let second = store.mint("jwt-1".to_string(), Duration::from_secs(60));
+        assert_ne!(first, second);
+        assert_eq!(store.redeem(&second).as_deref(), Some("jwt-1"));
+        assert_eq!(store.redeem(&first).as_deref(), Some("jwt-1"));
+    }
+
+    #[test]
+    fn oidc_return_targets() {
+        assert_eq!(oidc_success_target(false, None), "/");
+        assert_eq!(
+            oidc_success_target(true, Some("abc")),
+            "wealthfolio://oidc-callback?code=abc"
+        );
+        // A token client without a code (must not happen) falls back to "/"
+        // rather than emitting a deep link with no code.
+        assert_eq!(oidc_success_target(true, None), "/");
+        assert_eq!(
+            oidc_error_target(true, "oidc_forbidden"),
+            "wealthfolio://oidc-callback?error=oidc_forbidden"
+        );
+        assert_eq!(
+            oidc_error_target(false, "oidc_forbidden"),
+            "/?oidc_error=oidc_forbidden"
+        );
     }
 }

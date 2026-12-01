@@ -1,4 +1,5 @@
 import { SSO_REDIRECT_GUARD_STORAGE_KEY, useAuth } from "@/context/auth-context";
+import { getRemoteBaseUrl, resolveApiUrl } from "../../adapters/web/remote-base-url";
 import {
   ApplicationShell,
   Button,
@@ -13,7 +14,16 @@ import {
 import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-const SSO_LOGIN_URL = "/api/v1/auth/oidc/login";
+// Resolve lazily at each use: the remote origin is only known once the
+// first-run setup has stored it, which happens after this module loads. The
+// WebView navigates to the server's OIDC login; in Remote Mode the login
+// asks for a token session, so the server's callback returns the shell to
+// its deep link with a one-time code instead of landing it on the server
+// origin (see features/remote-mode/oidc-return.ts).
+function ssoLoginUrl(): string {
+  const url = resolveApiUrl("/api/v1/auth/oidc/login");
+  return getRemoteBaseUrl() ? `${url}?token_session=1` : url;
+}
 
 /**
  * Arm the one-shot redirect guard before navigating. Returns false when the
@@ -52,7 +62,7 @@ export function LoginPage() {
     if (loginError) return;
     if (!armSsoRedirectGuard()) return;
     // replace() keeps the transient login page out of the back-button history.
-    window.location.replace(SSO_LOGIN_URL);
+    window.location.replace(ssoLoginUrl());
   }, [statusLoading, oidcEnabled, requiresPassword, loginError]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -142,7 +152,7 @@ export function LoginPage() {
                     onClick={() => {
                       // Deliberate click: navigates regardless of the guard, which
                       // only `/auth/me` confirming a session may clear.
-                      window.location.href = SSO_LOGIN_URL;
+                      window.location.href = ssoLoginUrl();
                     }}
                   >
                     {t("auth:login.signInWithSso")}

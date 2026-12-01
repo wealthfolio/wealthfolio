@@ -1,8 +1,14 @@
 import { classifyAuthResponse, notifyUnauthorized } from "@/lib/auth-token";
 import { isWeb } from "@/adapters";
+import { resolveApiUrl } from "../../adapters/web/remote-base-url";
 import { profileScope } from "./session";
 import type { ProfileSession } from "./session";
 import { profileErrorCode } from "./error-messages";
+import {
+  SESSION_TOKEN_RESPONSE_HEADER,
+  getRemoteSessionToken,
+  setRemoteSessionToken,
+} from "../remote-mode/remote-session-token";
 
 export const PROFILE_STATE_TIMEOUT_MS = 10_000;
 
@@ -104,16 +110,30 @@ async function webProfileCommand<T>(
     ? window.setTimeout(() => controller.abort(), PROFILE_STATE_TIMEOUT_MS)
     : undefined;
   try {
-    const res = await fetch(`/api/v1/profiles/${command}`, {
+    // Remote Mode resolves the relative profile path against the configured
+    // server origin; same-origin builds keep the relative URL.
+    // In the Tauri shell the cookie does not survive WebKit, so attach the
+    // stored Bearer token when one exists (same as profileFetch); plain
+    // browsers have no token and keep the cookie session.
+    const sessionToken = await getRemoteSessionToken();
+    const res = await fetch(resolveApiUrl(`/api/v1/profiles/${command}`), {
       method: "POST",
       credentials: "include",
       headers: {
         "Content-Type": "application/json",
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         ...(scoped ? { "x-wf-profile-scope": profileScope() } : {}),
       },
       body: JSON.stringify(payload),
       signal: controller?.signal,
     });
+    // A sliding refresh returns the new token in a response header; keep
+    // the cached token current. Absent on cookie sessions and on servers
+    // without the token endpoint.
+    const refreshed = res.headers?.get(SESSION_TOKEN_RESPONSE_HEADER);
+    if (refreshed) {
+      void setRemoteSessionToken(refreshed);
+    }
     const authFailure = classifyAuthResponse(res);
     if (authFailure) {
       notifyUnauthorized(authFailure);

@@ -1,10 +1,12 @@
 import { Buffer } from "node:buffer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke, toBase64 } from "./core";
+import { clearRemoteBaseUrl, setRemoteBaseUrl } from "./remote-base-url";
 import { installProfileSession } from "@/features/profiles/session";
 import { assetPreviewError } from "@/pages/activity/import/utils/asset-preview-error";
 
 afterEach(() => {
+  clearRemoteBaseUrl();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -108,5 +110,34 @@ describe("toBase64", () => {
     const bytes = Uint8Array.from({ length: 1024 * 1024 + 1 }, (_, index) => index % 256);
 
     expect(toBase64(bytes)).toBe(Buffer.from(bytes).toString("base64"));
+  });
+});
+
+describe("invoke in Remote Mode", () => {
+  it("calls the remote origin with the cookie session included", async () => {
+    installProfileSession({ profileId: "test", scopeId: "scope-test" });
+    setRemoteBaseUrl("https://wealth.example.com");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await invoke("get_settings");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://wealth.example.com/api/v1/settings",
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+
+  it("stays same-origin when no remote base is set", async () => {
+    installProfileSession({ profileId: "test", scopeId: "scope-test" });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await invoke("get_settings");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/settings",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
   });
 });

@@ -2,6 +2,7 @@ import { SPENDING_ENTRY_PATH } from "./features/spending/lib/activity-entry";
 import SpendingActivityPage from "./features/spending/pages/spending-activity-page";
 import { memo, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, type Location } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import {
   getDynamicRoutes,
@@ -10,6 +11,9 @@ import {
 } from "@/addons/addons-runtime-context";
 import { AddonIframeRoute } from "@/addons/iframe/addon-iframe-route";
 import ConnectPage from "@/features/wealthfolio-connect/pages/connect-page";
+import { RemoteModeUnavailable } from "@/features/remote-mode/remote-mode-unavailable";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
+import RemoteModeSettingsPage from "@/features/remote-mode/remote-mode-settings-page";
 import ActivityManagerPage from "@/pages/activity/activity-manager-page";
 import ActivityPage from "@/pages/activity/activity-page";
 import ActivityImportPage from "@/pages/activity/import/activity-import-page";
@@ -86,7 +90,21 @@ interface AppScreenRoutesProps {
  * re-rendering (pull to refresh moves on every touch) does not re-render pages.
  */
 export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppScreenRoutesProps) {
+  const { t } = useTranslation();
   const dynamicRoutes = useDynamicAddonRoutes();
+  const { isRemoteMode } = useRemoteMode();
+  // In Remote Mode the device never signs in to Connect itself (broker sync
+  // runs on the server), so the Connect screens are replaced by a notice.
+  const connectElement = isRemoteMode ? (
+    <RemoteModeUnavailable heading={t("settings:nav.items.connect")} />
+  ) : (
+    <ConnectPage />
+  );
+  const connectSettingsElement = isRemoteMode ? (
+    <RemoteModeUnavailable heading={t("settings:nav.items.connect")} />
+  ) : (
+    <ConnectSettingsPage />
+  );
 
   return (
     <Routes location={location}>
@@ -108,7 +126,7 @@ export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppSc
       <Route path="insights" element={<PortfolioInsightsPage />} />
       <Route path="health" element={<HealthPage />} />
       <Route path="assistant" element={<AiAssistantPage />} />
-      <Route path="connect" element={<ConnectPage />} />
+      <Route path="connect" element={connectElement} />
       <Route path="allocation-targets" element={<Navigate to="/insights?tab=overview" replace />} />
       <Route path="goals" element={<GoalsDashboardPage />} />
       <Route path="goals/new" element={<GoalNewPage />} />
@@ -144,7 +162,8 @@ export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppSc
         <Route path="market-data/import" element={<MarketDataImportPage />} />
         <Route path="securities" element={<AssetsPage />} />
         <Route path="taxonomies" element={<TaxonomiesPage />} />
-        <Route path="connect" element={<ConnectSettingsPage />} />
+        <Route path="connect" element={connectSettingsElement} />
+        <Route path="remote-server" element={<RemoteModeSettingsPage />} />
         <Route path="ai-providers" element={<AiProvidersPage />} />
         <Route path="agent-access" element={<AgentAccessPage />} />
         <Route path="addons" element={<AddonSettingsPage />} />
