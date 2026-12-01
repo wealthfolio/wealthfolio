@@ -7,8 +7,8 @@ import enCommon from "@/i18n/locales/en/common.json";
 
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const platformAdapters = vi.hoisted(() => ({
-  getPlatforms: vi.fn(),
-  createPlatform: vi.fn(),
+  getInstitutions: vi.fn(),
+  createInstitution: vi.fn(),
 }));
 vi.mock("@/adapters", () => ({
   openUrlInBrowser: openUrl,
@@ -274,8 +274,8 @@ describe("AccountForm institution", () => {
   beforeEach(() => {
     mutations.create.mockClear();
     mutations.update.mockClear();
-    platformAdapters.getPlatforms.mockReset().mockResolvedValue([BANK, BROKER]);
-    platformAdapters.createPlatform.mockReset();
+    platformAdapters.getInstitutions.mockReset().mockResolvedValue([BANK, BROKER]);
+    platformAdapters.createInstitution.mockReset();
   });
 
   it("links a manual account to a chosen institution, Connect ones included", async () => {
@@ -302,18 +302,18 @@ describe("AccountForm institution", () => {
 
   it("creates a new institution inline and links it", async () => {
     const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
-    platformAdapters.createPlatform.mockResolvedValue(created);
+    platformAdapters.createInstitution.mockResolvedValue(created);
     renderForm();
-    await waitFor(() => expect(platformAdapters.getPlatforms).toHaveBeenCalled());
+    await waitFor(() => expect(platformAdapters.getInstitutions).toHaveBeenCalled());
 
     fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
     fireEvent.change(screen.getByTestId("institution-new-name"), {
       target: { value: "My Bank" },
     });
     // The refetch after creating lists the new institution.
-    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
     fireEvent.click(screen.getByTestId("institution-new-add"));
-    await waitFor(() => expect(platformAdapters.createPlatform).toHaveBeenCalledWith("My Bank"));
+    await waitFor(() => expect(platformAdapters.createInstitution).toHaveBeenCalledWith("My Bank"));
     await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
 
     submit();
@@ -324,7 +324,7 @@ describe("AccountForm institution", () => {
   it("locks the picker and logo button, and adds once, while a new institution is being created", async () => {
     const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
     let finish: (platform: typeof created) => void = () => undefined;
-    platformAdapters.createPlatform.mockReturnValue(
+    platformAdapters.createInstitution.mockReturnValue(
       new Promise<typeof created>((resolve) => {
         finish = resolve;
       }),
@@ -343,18 +343,18 @@ describe("AccountForm institution", () => {
     expect(logoButton).toBeDisabled();
     fireEvent.keyDown(name, { key: "Enter" });
 
-    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
     finish(created);
     await waitFor(() => expect(institutionSelect()).toBeEnabled());
     expect(screen.getByTestId("institution-logo-button")).toBeEnabled();
-    expect(platformAdapters.createPlatform).toHaveBeenCalledTimes(1);
+    expect(platformAdapters.createInstitution).toHaveBeenCalledTimes(1);
     expect(institutionSelect()).toHaveValue("bank-new");
   });
 
   it("can't be saved until the new institution is added, then saves with it", async () => {
     const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
     let finish: (platform: typeof created) => void = () => undefined;
-    platformAdapters.createPlatform.mockReturnValue(
+    platformAdapters.createInstitution.mockReturnValue(
       new Promise<typeof created>((resolve) => {
         finish = resolve;
       }),
@@ -367,7 +367,7 @@ describe("AccountForm institution", () => {
     await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
     submit();
 
-    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
     finish(created);
     await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeEnabled());
     expect(mutations.update).not.toHaveBeenCalled();
@@ -379,7 +379,7 @@ describe("AccountForm institution", () => {
 
   it("can be saved again if adding the institution fails", async () => {
     let fail: (error: Error) => void = () => undefined;
-    platformAdapters.createPlatform.mockReturnValue(
+    platformAdapters.createInstitution.mockReturnValue(
       new Promise((_, reject) => {
         fail = reject;
       }),
@@ -398,7 +398,7 @@ describe("AccountForm institution", () => {
     ["composing", { isComposing: true }],
     ["WebKit key code 229", { keyCode: 229 }],
   ])("does not add an institution while its name is being composed (%s)", async (_, composing) => {
-    platformAdapters.createPlatform.mockResolvedValue({ id: "new", name: "日本", url: "" });
+    platformAdapters.createInstitution.mockResolvedValue({ id: "new", name: "日本", url: "" });
     renderForm();
     fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
     const name = screen.getByTestId("institution-new-name");
@@ -407,10 +407,10 @@ describe("AccountForm institution", () => {
     fireEvent.keyDown(name, { key: "Enter", ...composing });
     // The mutation would start after this tick.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(platformAdapters.createPlatform).not.toHaveBeenCalled();
+    expect(platformAdapters.createInstitution).not.toHaveBeenCalled();
 
     fireEvent.keyDown(name, { key: "Enter" });
-    await waitFor(() => expect(platformAdapters.createPlatform).toHaveBeenCalledWith("日本"));
+    await waitFor(() => expect(platformAdapters.createInstitution).toHaveBeenCalledWith("日本"));
   });
 
   it("shows a synced account's institution read-only and never sends it", async () => {

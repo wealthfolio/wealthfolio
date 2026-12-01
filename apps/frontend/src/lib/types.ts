@@ -1895,8 +1895,8 @@ export type ExternalUpdateSource =
   | { kind: "flatpak" }
   | { kind: "packageManager" };
 
-// Platform/Broker type
-export interface Platform {
+// Institution/Broker type
+export interface Institution {
   id: string;
   name: string | null;
   url: string;

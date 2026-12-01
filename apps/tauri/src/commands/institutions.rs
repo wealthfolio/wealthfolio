@@ -4,14 +4,14 @@
 use crate::profiles::ConnectAccess;
 use wealthfolio_connect::{platform::USER_INSTITUTION_KIND, Platform};
 
-/// Get all platforms
+/// Get all institutions
 #[tauri::command]
-pub async fn get_platforms(state: ConnectAccess) -> Result<Vec<Platform>, String> {
+pub async fn get_institutions(state: ConnectAccess) -> Result<Vec<Platform>, String> {
     let context = state.context()?;
     let mut platforms = context
         .sync_service()
         .get_platforms()
-        .map_err(|e| format!("Failed to get platforms: {}", e))?;
+        .map_err(|e| format!("Failed to get institutions: {}", e))?;
     // Without Connect, only the institutions the user created are listed.
     if !cfg!(feature = "connect-sync") {
         platforms.retain(|platform| platform.kind == USER_INSTITUTION_KIND);
@@ -22,7 +22,7 @@ pub async fn get_platforms(state: ConnectAccess) -> Result<Vec<Platform>, String
 /// Create an institution of the user's own (synced to other devices), or
 /// return the one with that name.
 #[tauri::command]
-pub async fn create_platform(name: String, state: ConnectAccess) -> Result<Platform, String> {
+pub async fn create_institution(name: String, state: ConnectAccess) -> Result<Platform, String> {
     let context = state.context()?;
     context
         .sync_service()

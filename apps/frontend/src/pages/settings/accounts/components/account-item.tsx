@@ -4,7 +4,7 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
 import { maskAccountNumber } from "@/lib/account-number";
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { SettingsListMedia, SettingsListRow } from "@/components/settings-list";
@@ -15,7 +15,7 @@ import { AccountOperations } from "./account-operations";
 
 export interface AccountItemProps {
   account: Account;
-  platform?: Platform | null;
+  platform?: Institution | null;
   onEdit: (account: Account) => void;
   onDelete: (account: Account) => void;
   onArchive: (account: Account, archive: boolean) => void;
