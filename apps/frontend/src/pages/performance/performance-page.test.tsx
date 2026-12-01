@@ -11,7 +11,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PerformancePage from "./performance-page";
 import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
@@ -175,9 +174,7 @@ function renderPage(seedAccounts = true, i18n?: i18n) {
     ...render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={["/insights?tab=performance"]}>
-            <PerformancePage />
-          </MemoryRouter>
+          <PerformancePage />
         </QueryClientProvider>
       </StrictMode>,
       {
@@ -264,12 +261,9 @@ describe("PerformancePage shared scope", () => {
       },
     );
 
-    // Nothing is chosen, so the page's active item is the first one with a result.
-    it.each([
-      ["no result has loaded", []],
-      ["only the second item has loaded", [{ id: "a" }]],
-    ])("keep the item and the chosen year while %s", async (_, loaded) => {
-      const result = (id: string) => ({ ...resultWithWarning, id });
+    const result = (id: string) => ({ ...resultWithWarning, id });
+    /** All Portfolio, then Brokerage, with neither chosen: `chart` is what the page loads. */
+    const compareTwo = (chart: () => object) => {
       const monthly = {
         ...resultWithWarning,
         returns: {
@@ -284,12 +278,11 @@ describe("PerformancePage shared scope", () => {
           },
         },
       };
-      let chart = { data: [result(ALL_PORTFOLIO_ITEM.id), result("a")], isLoading: false };
       mocks.performance.mockImplementation((request) => ({
         hasErrors: false,
         errorMessages: [],
         queries: [],
-        ...("benchmarkScope" in request ? chart : { data: [monthly], isLoading: false }),
+        ...("benchmarkScope" in request ? chart() : { data: [monthly], isLoading: false }),
       }));
       localStorage.setItem(
         "performance:selectedItems",
@@ -303,8 +296,16 @@ describe("PerformancePage shared scope", () => {
           },
         ]),
       );
-      const user = userEvent.setup();
       renderPage();
+    };
+
+    it.each([
+      ["no result has loaded", []],
+      ["only the second item has loaded", [{ id: "a" }]],
+    ])("keep the item and the chosen year while %s", async (_, loaded) => {
+      const user = userEvent.setup();
+      let chart = { data: [result(ALL_PORTFOLIO_ITEM.id), result("a")], isLoading: false };
+      compareTwo(() => chart);
       await user.click(within(await monthlyCard()).getByRole("button", { name: "2024" }));
       const heading = (await monthlyCard()).querySelector("[data-slot=card-description]")!;
       const name = heading.textContent;
@@ -315,6 +316,12 @@ describe("PerformancePage shared scope", () => {
       const card = within(await monthlyCard());
       expect(card.getByRole("button", { name: "2024" })).toHaveAttribute("aria-pressed", "true");
       expect(card.getByText(/Full history/)).toHaveTextContent(name!);
+    });
+
+    it("follow the highlighted item when the first one could not load", async () => {
+      compareTwo(() => ({ data: [result("a")], isLoading: false, hasErrors: true }));
+
+      expect(await monthlyCard()).toHaveTextContent("Brokerage · Full history · Time-weighted");
     });
 
     it("ask for nothing when a benchmark is selected", async () => {
@@ -551,9 +558,7 @@ describe("PerformancePage shared scope", () => {
     rerender(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={["/insights?tab=performance"]}>
-            <PerformancePage />
-          </MemoryRouter>
+          <PerformancePage />
         </QueryClientProvider>
       </StrictMode>,
     );

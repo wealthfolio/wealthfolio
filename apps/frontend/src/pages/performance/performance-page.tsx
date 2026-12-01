@@ -1136,12 +1136,15 @@ export default function PerformancePage() {
   }, [selectedItemId, performanceData, selectedItems, t]);
 
   const activeChartAnchorId = selectedPerformanceData?.result.id ?? selectedItemId;
-  // Not the chart's anchor: with nothing chosen, that comes and goes as the
-  // chart loads new dates, and would reset the monthly returns.
+  // The chart's anchor once it has loaded. With nothing chosen, the anchor comes
+  // and goes while the chart loads new dates, which would reset the monthly
+  // returns: until then, the first item.
+  const monthlyReturnsItemId =
+    (isLoadingPerformance ? selectedItemId : activeChartAnchorId) ?? selectedItems[0]?.id;
   const monthlyReturnsItem =
     isAccountsLoading || isAccountsError
       ? undefined
-      : selectedItems.find((item) => item.id === (selectedItemId ?? selectedItems[0].id));
+      : selectedItems.find((item) => item.id === monthlyReturnsItemId);
   // The selected item's own figure decides what the chart draws.
   const selectedChartMetric = useMemo(
     () => chartViewFor(performanceData, returnView, activeChartAnchorId ?? null),

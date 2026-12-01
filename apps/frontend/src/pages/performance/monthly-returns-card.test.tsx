@@ -7,7 +7,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
-import { Link, MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MonthlyReturnsCard } from "./monthly-returns-card";
 
@@ -83,10 +82,7 @@ function yearly(years: number) {
   );
 }
 
-async function setup(
-  item: TrackedItem,
-  { width = 1440, locale = "en-US", tab = "performance" } = {},
-) {
+async function setup(item: TrackedItem, { width = 1440, locale = "en-US" } = {}) {
   window.innerWidth = width;
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
@@ -99,10 +95,7 @@ async function setup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <FormattingProvider locale={locale}>
-          <MemoryRouter initialEntries={[`/insights?tab=${tab}`]}>
-            <Link to="/insights?tab=performance">Open Performance</Link>
-            <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
-          </MemoryRouter>
+          <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
         </FormattingProvider>
       </QueryClientProvider>
     </I18nextProvider>
@@ -143,20 +136,6 @@ describe("MonthlyReturnsCard", () => {
       undefined,
       brokerage.accountScope,
     );
-  });
-
-  // On a phone, every Insights tab is on the page beside the open one.
-  it("asks for nothing until the Performance tab is open", async () => {
-    const user = userEvent.setup();
-    await setup(brokerage, { width: 375, tab: "overview" });
-    comeNear();
-    expect(mocks.calculatePerformanceHistory).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("link", { name: "Open Performance" }));
-    comeNear();
-
-    expect(await screen.findByRole("button", { name: "2026" })).toBeVisible();
-    expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(1);
   });
 
   it("names the item, and says it covers the full history and is time-weighted", async () => {
@@ -400,6 +379,30 @@ describe("MonthlyReturnsCard", () => {
     expect(cells[1]).toHaveTextContent("–");
     expect(cells[2]).toHaveTextContent("+4.0%");
   });
+
+  it.each([1440, 375])(
+    "keeps the years after a total loss, with no returns (%i px)",
+    async (width) => {
+      mocks.calculatePerformanceHistory.mockResolvedValue(
+        resultWith([
+          { date: "2024-12-31", value: 0 },
+          { date: "2025-12-31", value: -1 },
+          { date: "2026-06-30", value: -1 },
+        ]),
+      );
+      await setup(brokerage, { width });
+      comeNear();
+
+      expect(await screen.findByRole("button", { name: "2026" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      // Twelve months and the total; a phone shows only the chosen year.
+      const shown = width === 1440 ? within(row(2026)) : screen;
+      expect(shown.getAllByText("–")).toHaveLength(13);
+      expect(screen.getByRole("button", { name: "2025" })).toBeVisible();
+    },
+  );
 
   it("hides the last item's months while another item loads", async () => {
     const { show } = await setup(brokerage);

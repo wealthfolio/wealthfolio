@@ -42,7 +42,7 @@ describe("monthlyReturns", () => {
     expect(months[0]?.value).toBeCloseTo(0.1, 12);
     expect(months[1]?.value).toBeCloseTo(0.1, 12);
     expect(months.slice(2)).toEqual(Array(10).fill(null));
-    expect(total.value).toBeCloseTo(0.21, 12);
+    expect(total?.value).toBeCloseTo(0.21, 12);
   });
 
   it("compounds months to their year, and years to the whole return", () => {
@@ -58,9 +58,9 @@ describe("monthlyReturns", () => {
     expect(years.map((item) => item.year)).toEqual([2026, 2025, 2024, 2023]);
     for (const { months, total } of years) {
       const compounded = months.reduce((factor, month) => factor * (1 + (month?.value ?? 0)), 1);
-      expect(compounded - 1).toBeCloseTo(total.value, 10);
+      expect(compounded - 1).toBeCloseTo(total?.value ?? NaN, 10);
     }
-    const whole = years.reduce((factor, { total }) => factor * (1 + total.value), 1);
+    const whole = years.reduce((factor, { total }) => factor * (1 + (total?.value ?? NaN)), 1);
     expect(whole - 1).toBeCloseTo(rebased[rebased.length - 1].value, 10);
   });
 
@@ -100,7 +100,7 @@ describe("monthlyReturns", () => {
     );
 
     expect(years.map((item) => item.year)).toEqual([2025]);
-    expect(years[0].total.partial).toBe(false);
+    expect(years[0].total?.partial).toBe(false);
   });
 
   it("marks the first and current months, and their years, as partial", () => {
@@ -114,12 +114,12 @@ describe("monthlyReturns", () => {
     // From the close of 1 March: the first day's move is not in the month.
     expect(year(years, 2024).months[2]?.partial).toBe(true);
     expect(year(years, 2024).months[3]?.partial).toBe(false);
-    expect(year(years, 2024).total.partial).toBe(true);
-    expect(year(years, 2025).total.partial).toBe(false);
+    expect(year(years, 2024).total?.partial).toBe(true);
+    expect(year(years, 2025).total?.partial).toBe(false);
     // 30 November is November's last day, and it is not over yet.
     expect(year(years, 2026).months[10]?.partial).toBe(true);
     expect(year(years, 2026).months[9]?.partial).toBe(false);
-    expect(year(years, 2026).total.partial).toBe(true);
+    expect(year(years, 2026).total?.partial).toBe(true);
   });
 
   it("marks a month whose closes stop early as partial", () => {
@@ -154,7 +154,7 @@ describe("monthlyReturns", () => {
     );
 
     expect(year(years, 2025).months[0]?.value).toBe(value);
-    expect(year(years, 2025).total.value).toBe(value);
+    expect(year(years, 2025).total?.value).toBe(value);
   });
 
   it("has no return after everything was lost", () => {
@@ -165,8 +165,8 @@ describe("monthlyReturns", () => {
 
     expect(year(years, 2025).months[2]?.value).toBe(-1);
     expect(year(years, 2025).months[3]).toBeNull();
-    expect(year(years, 2025).total.value).toBe(-1);
-    expect(years.map((item) => item.year)).toEqual([2025]);
+    expect(year(years, 2025).total?.value).toBe(-1);
+    expect(year(years, 2026)).toEqual({ year: 2026, months: Array(12).fill(null), total: null });
   });
 
   it("reads closes in any order, and as text", () => {
