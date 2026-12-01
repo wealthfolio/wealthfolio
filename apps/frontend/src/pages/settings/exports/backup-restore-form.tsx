@@ -57,13 +57,16 @@ export function BackupRestoreForm() {
   const [downloading, setDownloading] = useState(false);
   const handleDownloadOriginal = async () => {
     if (!original || downloading) return;
+    const { filename } = original;
     setDownloadError(null);
     setDownloading(true);
     try {
       // Authenticated download: a plain <a href> cannot send the
       // Authorization header and 401s in the Remote Mode shell.
-      await downloadDatabaseBackup(original.filename);
-      setOriginal(null);
+      await downloadDatabaseBackup(filename);
+      // Only close this dialog: an earlier download finishing must not
+      // close a dialog opened for a different backup meanwhile.
+      setOriginal((current) => (current?.filename === filename ? null : current));
     } catch {
       setDownloadError(
         t("settings:backup_original_download_failed", {
@@ -263,7 +266,12 @@ export function BackupRestoreForm() {
                             ? {
                                 icon: Icons.FileArchive,
                                 label: t("settings:backup_original_advanced"),
-                                onSelect: () => setOriginal(selected),
+                                onSelect: () => {
+                                  // A stale error from the previous backup
+                                  // must not greet the new dialog.
+                                  setDownloadError(null);
+                                  setOriginal(selected);
+                                },
                               }
                             : {
                                 icon: Icons.Download,
