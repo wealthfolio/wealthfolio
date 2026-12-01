@@ -3039,11 +3039,10 @@ impl ActivityRepositoryTrait for ActivityRepository {
         // A CSV row whose import run was written before runs recorded
         // `descriptionKeys`. The run travels with the row through sync and
         // snapshots, so every device answers alike, and no edit changes it.
-        // Imports linked no run before 3.5.3. A later row can lose its run too
-        // (deleting an account deletes its runs), so one without a run counts
-        // only if it was created before the description migration was written.
+        // Imports linked no run before 3.5.3, so a row without one counts too,
+        // even a newer one whose run was deleted with another account.
         let run_predates_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
-            "((activities.import_run_id IS NULL AND activities.created_at < '2026-11-29') OR \
+            "(activities.import_run_id IS NULL OR \
              EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
              AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0))",
         );
@@ -8453,35 +8452,6 @@ mod tests {
             .all(|payload| payload.contains("descriptionKeys")));
     }
 
-    /// An import into several accounts has one run, under the first account.
-    /// Deleting that account deletes the run and unlinks the other accounts'
-    /// rows, which stay rows imported with descriptions.
-    #[tokio::test]
-    async fn rows_whose_import_run_was_deleted_are_not_legacy() {
-        let (pool, writer, _dir) = setup_db();
-        let repo = ActivityRepository::new(pool.clone(), writer);
-        let mut conn = get_connection(&pool).expect("conn");
-        insert_account(&mut conn, "acc-floor");
-        insert_account(&mut conn, "acc-second");
-        insert_csv_import_run(&mut conn, "run", Some(r#"{"descriptionKeys":true}"#));
-        let mut row = described_deposit("x", Some("CARD TESCO 3021"));
-        row.account_id = "acc-second".to_string();
-        row.import_run_id = Some("run".to_string());
-        let id = repo.create_activity(row).await.expect("create").id;
-
-        diesel::delete(accounts::table.find("acc-floor"))
-            .execute(&mut conn)
-            .expect("delete first account");
-        assert_eq!(
-            repo.get_activity(&id).expect("surviving row").import_run_id,
-            None
-        );
-        assert!(repo
-            .imported_before_description(&[id])
-            .expect("legacy lookup")
-            .is_empty());
-    }
-
     /// Only CSV rows whose import run predates `descriptionKeys`, or that have
     /// no run, as imports stored them before runs were linked, are eligible
     /// for the notes hint. The run travels with the row, so a device that
@@ -8514,11 +8484,6 @@ mod tests {
             row.import_run_id = run.map(str::to_string);
             ids.push(repo.create_activity(row).await.expect("create").id);
         }
-        // The rows without a run are from an import by 3.5.2.
-        diesel::update(activities::table.filter(activities::id.eq_any(&ids[3..])))
-            .set(activities::created_at.eq("2026-06-10T00:00:00+00:00"))
-            .execute(&mut conn)
-            .expect("date old rows");
         let legacy = repo
             .imported_before_description(&ids)
             .expect("legacy lookup");
