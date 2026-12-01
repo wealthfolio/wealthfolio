@@ -64,6 +64,7 @@ describe("isLoopbackOrLanHostname", () => {
     ["127.0.0.1", true],
     ["127.5.6.7", true],
     ["::1", true],
+    ["[::1]", true],
     ["10.0.0.5", true],
     ["172.16.0.1", true],
     ["172.31.255.255", true],
@@ -94,6 +95,7 @@ describe("requiresInsecureOriginConfirm / isPublicHttpUrl", () => {
   it("flags public http as never allowed", () => {
     expect(isPublicHttpUrl("http://wealth.example.com")).toBe(true);
     expect(isPublicHttpUrl("http://192.168.1.10")).toBe(false);
+    expect(isPublicHttpUrl("http://[::1]:8088")).toBe(false);
     expect(isPublicHttpUrl("https://wealth.example.com")).toBe(false);
   });
 });
@@ -122,6 +124,15 @@ describe("remote base URL state", () => {
     setRemoteBaseUrl("https://user:pass@wealth.example.com");
     expect(getRemoteBaseUrl()).toBeNull();
     expect(isRemoteMode()).toBe(false);
+  });
+
+  it("rejects a stored public http origin and stays same-origin", () => {
+    setRemoteBaseUrl("http://wealth.example.com");
+    expect(getRemoteBaseUrl()).toBeNull();
+    expect(isRemoteMode()).toBe(false);
+    // Loopback http is still allowed (with the confirm flow upstream).
+    setRemoteBaseUrl("http://127.0.0.1:8088");
+    expect(getRemoteBaseUrl()).toBe("http://127.0.0.1:8088");
   });
 
   it("resolves fetch inputs the same way", () => {
@@ -159,11 +170,11 @@ describe("validateRemoteServer", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenCalledWith(
       "https://wealth.example.com/api/v1/healthz",
-      expect.objectContaining({ credentials: "omit" }),
+      expect.objectContaining({ credentials: "omit", redirect: "manual" }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
       "https://wealth.example.com/api/v1/auth/status",
-      expect.objectContaining({ credentials: "omit" }),
+      expect.objectContaining({ credentials: "omit", redirect: "manual" }),
     );
   });
 

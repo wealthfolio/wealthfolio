@@ -35,7 +35,10 @@ export function setRemoteBaseUrl(url: string | null): void {
     return;
   }
   const normalized = normalizeRemoteBaseUrl(url);
-  remoteBaseUrl = normalized.ok ? normalized.url : null;
+  // The stored-config path bypasses the setup form's public-HTTP check, so
+  // enforce it here too: a stored public http:// origin must never silently
+  // become the adapter target.
+  remoteBaseUrl = normalized.ok && !isPublicHttpUrl(normalized.url) ? normalized.url : null;
 }
 
 /** Drop the remote origin; subsequent calls are same-origin again. */
@@ -126,7 +129,9 @@ function parseIpv4(hostname: string): [number, number, number, number] | null {
  * Ranges: 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.
  */
 export function isLoopbackOrLanHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
+  // URL.hostname keeps the brackets on IPv6 literals ("[::1]").
+  let host = hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host === "::1") return true;
   const ipv4 = parseIpv4(host);
@@ -217,6 +222,9 @@ export async function validateRemoteServer(
   try {
     health = await fetch(`${baseUrl}/api/v1/healthz`, {
       credentials: "omit",
+      // Never follow a redirect: the probe must answer from this origin
+      // itself, not from wherever a redirect points.
+      redirect: "manual",
       signal: healthProbe.signal,
     });
   } catch {
@@ -232,6 +240,7 @@ export async function validateRemoteServer(
   try {
     status = await fetch(`${baseUrl}/api/v1/auth/status`, {
       credentials: "omit",
+      redirect: "manual",
       signal: statusProbe.signal,
     });
   } catch {
