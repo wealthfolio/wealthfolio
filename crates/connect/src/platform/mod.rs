@@ -29,6 +29,15 @@ pub struct Platform {
     pub logo_url: Option<String>,
 }
 
+/// The platforms a build lists: without Connect, only the institutions the
+/// user created.
+pub fn visible_platforms(platforms: Vec<Platform>, connect_enabled: bool) -> Vec<Platform> {
+    platforms
+        .into_iter()
+        .filter(|platform| connect_enabled || platform.kind == USER_INSTITUTION_KIND)
+        .collect()
+}
+
 /// Creates an institution of the user's own, or returns the one they already
 /// have with that name (ignoring case). It has a UUID id and no broker id, so
 /// device sync carries it; Connect platforms stay per device.
@@ -63,4 +72,30 @@ pub async fn create_user_platform(
             logo_url: None,
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_connect_only_user_institutions_are_visible() {
+        let platforms = || {
+            [("QUESTRADE", "BROKERAGE"), ("bank", USER_INSTITUTION_KIND)]
+                .map(|(id, kind)| Platform {
+                    id: id.to_string(),
+                    kind: kind.to_string(),
+                    ..Default::default()
+                })
+                .to_vec()
+        };
+        let ids = |connect_enabled| {
+            visible_platforms(platforms(), connect_enabled)
+                .into_iter()
+                .map(|platform| platform.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(true), ["QUESTRADE", "bank"]);
+        assert_eq!(ids(false), ["bank"]);
+    }
 }

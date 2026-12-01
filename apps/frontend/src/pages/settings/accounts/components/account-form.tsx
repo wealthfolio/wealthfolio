@@ -1,6 +1,6 @@
 import { ExternalLink } from "@/components/external-link";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import * as z from "zod";
@@ -347,7 +347,8 @@ export function AccountForm({
   const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
   const accountImage = useAccountImage(accountId, currentPlatformId);
   const [accountLogoOpen, setAccountLogoOpen] = useState(false);
-  const isCreatingInstitution = useIsCreatingInstitution();
+  const formId = useId();
+  const isCreatingInstitution = useIsCreatingInstitution(formId);
   const renderAccountLogo = (className: string, src?: string) => {
     const image = src ?? accountImage;
     return image ? (
@@ -442,6 +443,7 @@ export function AccountForm({
                 />
                 {isSynced ? (
                   <InstitutionField
+                    formId={formId}
                     value={defaultValues?.platformId}
                     onChange={() => undefined}
                     readOnly
@@ -452,7 +454,11 @@ export function AccountForm({
                     name="platformId"
                     render={({ field }) => (
                       <FormItem>
-                        <InstitutionField value={field.value} onChange={field.onChange} />
+                        <InstitutionField
+                          formId={formId}
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
                       </FormItem>
                     )}
                   />
