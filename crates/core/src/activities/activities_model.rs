@@ -1787,7 +1787,11 @@ impl Default for ImportMappingData {
             FieldMappingValue::Single("amount".to_string()),
         );
         field_mappings.insert(
-            "comment".to_string(),
+            "description".to_string(),
+            FieldMappingValue::Single("description".to_string()),
+        );
+        field_mappings.insert(
+            "notes".to_string(),
             FieldMappingValue::Single("comment".to_string()),
         );
         field_mappings.insert(
