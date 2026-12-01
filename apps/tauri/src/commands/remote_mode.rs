@@ -92,6 +92,19 @@ pub async fn clear_remote_mode_config(app: AppHandle) -> Result<(), String> {
         .map_err(public_error)
 }
 
+/// Generate a proof for the app's side of the OIDC handoff.
+#[tauri::command]
+pub fn create_remote_mode_oidc_proof() -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let verifier = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let challenge = hex::encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
 /// Read the stored Remote Mode session token (Bearer JWT). Null when no
 /// session was stored, e.g. before the first login in the shell.
 #[tauri::command]

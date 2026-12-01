@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  origin: "https://server.example",
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("../../adapters/web/remote-base-url", () => ({
+  getRemoteBaseUrl: () => mocks.origin,
+}));
+
+const session = (token: string) => JSON.stringify({ origin: mocks.origin, token });
 
 function setTauriShell(on: boolean): void {
   if (on) {
@@ -20,6 +28,7 @@ describe("remote session token", () => {
     vi.resetModules();
     vi.resetAllMocks();
     setTauriShell(false);
+    mocks.origin = "https://server.example";
   });
 
   it("returns null without touching the store outside the Tauri shell", async () => {
@@ -30,7 +39,7 @@ describe("remote session token", () => {
 
   it("loads the stored token once and caches it", async () => {
     setTauriShell(true);
-    mocks.invoke.mockResolvedValueOnce("tok-abc");
+    mocks.invoke.mockResolvedValueOnce(session("tok-abc"));
     const mod = await import("./remote-session-token");
     await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-abc");
     await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-abc");
@@ -54,12 +63,12 @@ describe("remote session token", () => {
 
   it("set persists and caches; clear forgets without re-reading", async () => {
     setTauriShell(true);
-    mocks.invoke.mockResolvedValueOnce("tok-old");
+    mocks.invoke.mockResolvedValueOnce(session("tok-old"));
     const mod = await import("./remote-session-token");
     await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-old");
     await mod.setRemoteSessionToken("tok-new");
     expect(mocks.invoke).toHaveBeenCalledWith("set_remote_mode_session_token", {
-      token: "tok-new",
+      token: session("tok-new"),
     });
     await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-new");
     await mod.clearRemoteSessionToken();
@@ -67,5 +76,44 @@ describe("remote session token", () => {
     await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
     // No further store read: the cleared state is cached.
     expect(mocks.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores a token for a different server and legacy unscoped tokens", async () => {
+    setTauriShell(true);
+    mocks.invoke
+      .mockResolvedValueOnce(session("other-token"))
+      .mockResolvedValueOnce("legacy-token");
+    mocks.origin = "https://other.example";
+    await expect(
+      (await import("./remote-session-token")).getRemoteSessionToken(),
+    ).resolves.toBeNull();
+    vi.resetModules();
+    await expect(
+      (await import("./remote-session-token")).getRemoteSessionToken(),
+    ).resolves.toBeNull();
+  });
+
+  it("rejects a refresh after logout and orders keychain writes", async () => {
+    setTauriShell(true);
+    let finishWrite!: () => void;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve;
+        }),
+    );
+    const mod = await import("./remote-session-token");
+    const writing = mod.setRemoteSessionToken("initial");
+    await Promise.resolve();
+    const clearing = mod.clearRemoteSessionToken();
+    await mod.setRemoteSessionToken("late-refresh", {
+      origin: mocks.origin,
+      previousToken: "initial",
+    });
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    finishWrite();
+    await Promise.all([writing, clearing]);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("clear_remote_mode_session_token");
+    await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
   });
 });

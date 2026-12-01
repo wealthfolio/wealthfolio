@@ -227,23 +227,12 @@ pub fn run() {
             // Embedded MCP server state (commands need it managed up front)
             handle.manage(mcp::McpServerState::default());
 
-            // Registry failures are recoverable. Platform setup opens profiles
-            // asynchronously while this state serves the startup recovery UI.
-            handle.manage(profile_startup::ProfileStartup::new(
-                get_app_data_dir(&handle)?,
-                handle.config().identifier.clone(),
-            ));
-
             // Platform-specific plugin initialization
             #[cfg(desktop)]
             desktop::init_plugins(&handle);
 
             #[cfg(mobile)]
             mobile::init_plugins(&handle);
-
-            // Setup event listeners (platform-agnostic)
-            profiles::start_lock_monitor(handle.clone());
-            profile_lifecycle::install(&handle);
 
             // Setup deep link handler
             let deep_link_handle = handle.clone();
@@ -264,6 +253,20 @@ pub fn run() {
                     let _ = deep_link_handle.emit("deep-link-received", url.to_string());
                 }
             });
+
+            if cfg!(feature = "remote-mode") {
+                emit_app_ready(&handle);
+                return Ok(());
+            }
+
+            // Registry failures are recoverable. Platform setup opens profiles
+            // asynchronously while this state serves the startup recovery UI.
+            handle.manage(profile_startup::ProfileStartup::new(
+                get_app_data_dir(&handle)?,
+                handle.config().identifier.clone(),
+            ));
+            profiles::start_lock_monitor(handle.clone());
+            profile_lifecycle::install(&handle);
 
             // Platform-specific setup
             #[cfg(desktop)]
@@ -544,6 +547,7 @@ pub fn run() {
             commands::remote_mode::set_remote_mode_config,
             commands::remote_mode::clear_remote_mode_config,
             // Remote Mode session token (same store; Bearer auth in the shell)
+            commands::remote_mode::create_remote_mode_oidc_proof,
             commands::remote_mode::get_remote_mode_session_token,
             commands::remote_mode::set_remote_mode_session_token,
             commands::remote_mode::clear_remote_mode_session_token,

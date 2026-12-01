@@ -4,7 +4,8 @@
   // Tauri build does not rebuild it with BUILD_TARGET=tauri and overwrite
   // dist/. Everything else merges from tauri.conf.json.
   "build": {
-    "beforeBuildCommand": ""
+    "beforeBuildCommand": "",
+    "features": ["remote-mode"]
   },
   // The server origin is user-configured and unknown at build time, so the
   // static CSP has to stay broad here (any http:/https: for connect-src).

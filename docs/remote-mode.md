@@ -30,6 +30,7 @@ Notes:
   bundle. `pnpm build:tauri` with `BUILD_TARGET=web` in the environment does
   not work either — `cross-env BUILD_TARGET=tauri` inside the script wins.
 - `apps/tauri/tauri.remote.conf.json` clears `build.beforeBuildCommand`
+  enables the Rust `remote-mode` feature to skip local profile startup,
   and widens the static `connect-src` to `http:`/`https:` (the server
   origin is user-configured and unknown at build time); everything else
   merges from `tauri.conf.json` (the same `--config` merge the dev config
@@ -55,9 +56,10 @@ Notes:
   at first run. Nothing is stored in Settings/SQLite or in a plaintext file.
 - **Deep links, haptics, share.** Unchanged from the Tauri shell; the web
   build already uses the Tauri plugins for these where it can.
-- **The WebView itself.** Cookies set by the server (`fetch` with
-  `credentials: "include"`) live in the WebView's cookie jar, which is what
-  keeps the session across launches.
+- **Session storage.** The shell stores the server-issued Bearer token in the
+  native secure store with the origin that issued it. Switching servers clears
+  the saved session. Builds upgrading from the prototype require sign-in again
+  because older saved tokens lack an origin.
 - **Content-Security-Policy.** The base build's static CSP allows only the
   Wealthfolio origins for `connect-src`. The Remote Mode build has to
   widen it to any `http:`/`https:` origin because the server origin is
@@ -72,31 +74,17 @@ Notes:
 
 ## First-run flow
 
-1. Before any profile/settings load, the gate (`RemoteModeGate` in `App`)
-   shows Local vs Remote — only in a web build inside the Tauri shell.
-2. Remote: enter the server address. It is normalized to a bare origin
-   (`https://host[:port]`, `https://` assumed) and validated with
-   `GET {base}/api/v1/healthz` then `GET {base}/api/v1/auth/status`.
-   Anything that does not answer with the Wealthfolio auth shape is
-   rejected. `https` is required except loopback/LAN
-   (`127.0.0.0/8`, `::1`, `10/8`, `172.16/12`, `192.168/16`), which needs
-   an explicit "not encrypted" confirm; plain `http` to a public host is
-   refused outright.
-3. Sign-in reuses the normal web login: password via
-   `POST {base}/api/v1/auth/login`, or OIDC via
-   `{base}/api/v1/auth/oidc/login?token_session=1`. No Connect/Supabase auth anywhere.
-   For OIDC the server's callback redirects the shell to its deep link
-   (`wealthfolio://oidc-callback?code=...`) with a one-time code; the app
-   exchanges the code for the Bearer <redacted> (`POST /api/v1/auth/oidc/code`) and
-   stores it in the secure store, then reloads. The cookie is still set for
-   the server origin as well, so a plain browser landing there keeps working.
-4. The URL + mode are stored in the secure store; the web adapter resolves
-   every `/api/v1/...` call against the origin from then on
-   (`adapters/web/remote-base-url.ts`).
-
-Settings → Remote server shows the current mode/URL and disconnects
-(clears the secure store, back to the mode-choice screen). Switching servers
-goes through the same disconnect; the new address is re-validated first.
+1. Enter the server address. The shell normalizes it to a bare origin
+   (`https://host[:port]`) and checks `GET /api/v1/healthz` and
+   `GET /api/v1/auth/status`. The server must offer password or OIDC sign-in.
+   Plain HTTP is accepted only for loopback or private LAN addresses after
+   confirmation.
+2. Sign in with the server password or select single sign-on. SSO opens the
+   system browser while the app waits for a deep link. The server returns a
+   one-time code bound to a challenge from that sign-in attempt. The app
+   redeems the code with its verifier and stores the Bearer token.
+3. **Change server** on the sign-in or connection screen clears the saved
+   server and session. Settings → Remote server → Disconnect does the same.
 
 ## What is stubbed / disabled in Remote Mode
 
@@ -120,29 +108,26 @@ goes through the same disconnect; the new address is re-validated first.
 
 ## Server requirements (deployment, not code)
 
-- `WF_CORS_ALLOW_ORIGINS` must allowlist the Tauri WebView origin
-  (`tauri://localhost` on desktop, `https://tauri.localhost` on mobile).
-  `*` is rejected when auth is enabled, so this is explicit per install.
-- The session cookie must be sent cross-origin: the frontend uses
-  `credentials: "include"` whenever a remote origin is set.
-- OIDC login navigates the WebView to the IdP and the server's callback
-  returns the shell to its deep link (`wealthfolio://oidc-callback`) with a
-  one-time code, which the app exchanges for the Bearer <redacted> (see
-  `features/remote-mode/oidc-return.ts`); the token is stored in the secure
-  store. Plain browsers (no `token_session`) still land back on the server
-  origin (`/`) with the cookie session. Password login stays entirely
-  inside the bundle.
+- Set `WF_CORS_ALLOW_ORIGINS` to the exact origin the shell sends.
+  The default is `http://tauri.localhost` on Android and Windows, and
+  `tauri://localhost` on iOS, macOS, and Linux. If your build overrides
+  the WebView scheme, allowlist the actual Origin header.
+- Enable password or OIDC authentication. Profile admission for an
+  unauthenticated server requires a same-site browser cookie.
+- For OIDC, use the server's normal IdP callback URL. The server returns
+  Remote Mode sign-ins to `wealthfolio://oidc-callback`. Remote Mode sign-out
+  clears the shell's session and requests revocation of its server-side
+  profile grant. The system browser and identity provider may retain their
+  own sessions.
 
 ## What is NOT in this prototype
 
-- No runtime adapter switch (Local ↔ Remote is a first-run choice, changed
-  only by disconnecting in Settings; no migration or merge, ever).
+- No runtime adapter switch or migration between local and remote data.
+  Local data is available through the standard native build.
 - No `Settings.serverUrl`, no `CONNECT_API_URL` / `WEALTHFOLIO_SERVER_URL`
   redirect, no local-DB sync/merge layer.
 - No translations yet: new strings use `t(..., { defaultValue: "…" })`
   under `settings:remoteMode.*` so English works now and `i18n:extract`
   can pick them up for the other locales.
-- No verification against a live server in this change (no network calls to
-  the live Pi were made). End-to-end proof against a throwaway server is
-  the verifier's job, including the CORS/cookie behaviour above and the
-  OIDC return path.
+- Device-level verification should cover Android and iOS setup, the native
+  OIDC callback, and connecting to a different server after sign-out.

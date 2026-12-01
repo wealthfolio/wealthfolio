@@ -1,27 +1,52 @@
-// OIDC return for Remote Mode.
-//
-// After the server's callback mints the session, a token-session client is
-// sent to the app's deep link with a one-time code
-// (`wealthfolio://oidc-callback?code=...`) instead of landing on the server
-// origin, where the WebView has no Tauri IPC and the cookie does not survive.
-// The gate exchanges the code for the Bearer <redacted> and stores it in the
-// secure store, then reloads so the auth provider re-checks `/auth/me`.
-//
-// The code is single-use and short-lived (120s server-side); an unknown,
-// replayed, or expired code is a plain 401, and the login screen is the
-// fallback. An error return (`?error=...`) is routed back through the
-// bundle's `/?oidc_error=` path, which the auth provider already surfaces.
-
+import { invoke } from "@tauri-apps/api/core";
 import { getRemoteBaseUrl } from "../../adapters/web/remote-base-url";
-import { getRemoteSessionToken, setRemoteSessionToken } from "./remote-session-token";
+import { setRemoteSessionToken } from "./remote-session-token";
 
-/** Deep-link host the server redirects a token-session OIDC return to. */
-export const OIDC_CALLBACK_HOST = "oidc-callback";
+interface OidcAttempt {
+  origin: string;
+  verifier: string;
+  challenge: string;
+  expiresAt: number;
+  exchanging: boolean;
+}
 
-export type OidcReturn = { code: string } | { error: string } | null;
+let pending: OidcAttempt | null = null;
 
-/** Parse a deep-link URL for an OIDC return; null when it is not one. */
-export function parseOidcReturnUrl(raw: string): OidcReturn {
+export function cancelRemoteOidc(): void {
+  pending = null;
+}
+
+export async function startRemoteOidc(): Promise<void> {
+  const origin = getRemoteBaseUrl();
+  if (!origin) throw new Error("No remote server is configured.");
+
+  const [verifier, challenge] = await invoke<[string, string]>("create_remote_mode_oidc_proof");
+  if (origin !== getRemoteBaseUrl()) throw new Error("The remote server changed.");
+  const attempt = {
+    origin,
+    verifier,
+    challenge,
+    expiresAt: Date.now() + 5 * 60_000,
+    exchanging: false,
+  };
+  pending = attempt;
+
+  try {
+    const url = new URL("/api/v1/auth/oidc/login", origin);
+    url.search = new URLSearchParams({
+      token_session: "1",
+      handoff_challenge: challenge,
+    }).toString();
+    await invoke("open_external_url", { url: url.href });
+  } catch (error) {
+    if (pending === attempt) cancelRemoteOidc();
+    throw error;
+  }
+}
+
+export type OidcReturn = { state: string } & ({ code: string } | { error: string });
+
+export function parseOidcReturnUrl(raw: string): OidcReturn | null {
   let url: URL;
   try {
     url = new URL(raw);
@@ -29,51 +54,63 @@ export function parseOidcReturnUrl(raw: string): OidcReturn {
     return null;
   }
   if (url.protocol !== "wealthfolio:") return null;
-  // `wealthfolio://oidc-callback?...` parses with the host set; a bare
-  // `wealthfolio:oidc-callback?...` lands in the pathname instead.
   const target = url.hostname || url.pathname.replace(/^\//, "");
-  if (target !== OIDC_CALLBACK_HOST) return null;
+  if (target !== "oidc-callback") return null;
+
+  const state = url.searchParams.get("state");
+  if (!state) return null;
   const code = url.searchParams.get("code");
-  if (code) return { code };
+  if (code) return { state, code };
   const error = url.searchParams.get("error");
-  if (error) return { error };
-  return null;
+  return error ? { state, error } : null;
 }
 
-/** Exchange a one-time code for the session token and store it. */
-export async function exchangeOidcCode(code: string): Promise<void> {
-  const baseUrl = getRemoteBaseUrl();
-  if (!baseUrl) throw new Error("No remote server is configured.");
-  const response = await fetch(`${baseUrl}/api/v1/auth/oidc/code`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-    credentials: "omit",
-  });
-  if (!response.ok) {
-    throw new Error("The sign-in code was rejected or expired. Try signing in again.");
+export async function finishRemoteOidc(
+  callback: OidcReturn,
+): Promise<{ signedIn: true } | { error: string } | null> {
+  const attempt = pending;
+  if (
+    !attempt ||
+    attempt.exchanging ||
+    attempt.challenge !== callback.state ||
+    attempt.origin !== getRemoteBaseUrl() ||
+    attempt.expiresAt <= Date.now()
+  ) {
+    return null;
   }
-  let body: unknown;
+
+  if ("error" in callback) {
+    cancelRemoteOidc();
+    return { error: callback.error };
+  }
+
+  attempt.exchanging = true;
   try {
-    body = (await response.json()) as unknown;
+    const response = await fetch(`${attempt.origin}/api/v1/auth/oidc/code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: callback.code, verifier: attempt.verifier }),
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error("The server rejected the sign-in code.");
+    const body: unknown = await response.json();
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("token" in body) ||
+      typeof body.token !== "string" ||
+      !body.token
+    ) {
+      throw new Error("The server did not return a session.");
+    }
+    if (pending !== attempt || attempt.origin !== getRemoteBaseUrl()) return null;
+    await setRemoteSessionToken(body.token);
+    return pending === attempt ? { signedIn: true } : null;
   } catch {
-    throw new Error("The server did not answer the sign-in code. Try signing in again.");
+    return pending === attempt ? { error: "oidc_exchange_failed" } : null;
+  } finally {
+    if (pending === attempt) cancelRemoteOidc();
   }
-  const token =
-    body && typeof body === "object" && "token" in body
-      ? (body as { token: unknown }).token
-      : null;
-  if (typeof token !== "string" || !token) {
-    throw new Error("The server did not return a session for the sign-in code.");
-  }
-  await setRemoteSessionToken(token);
-}
-
-/**
- * True when a session token is already stored. A reload after an exchange
- * replays the launch URL; the stored token means the code is already spent
- * and must not be exchanged again.
- */
-export async function hasStoredSessionToken(): Promise<boolean> {
-  return (await getRemoteSessionToken()) !== null;
 }

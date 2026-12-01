@@ -70,6 +70,15 @@ export function RemoteModeSetup({ onRemote, initialError }: RemoteModeSetupProps
     setChecking(true);
     try {
       const result = await validateRemoteServer(normalized.url);
+      if (!result.requiresPassword && !result.oidcEnabled) {
+        setError(
+          t("settings:remoteMode.setup.authRequired", {
+            defaultValue:
+              "Enable password or single sign-on authentication on this server to use Remote Mode.",
+          }),
+        );
+        return;
+      }
       setProbe(result);
       setCheckedUrl(normalized.url);
     } catch (cause) {
@@ -179,13 +188,9 @@ export function RemoteModeSetup({ onRemote, initialError }: RemoteModeSetupProps
                       ? t("settings:remoteMode.setup.authPassword", {
                           defaultValue: "It asks for a password.",
                         })
-                      : probe.oidcEnabled
-                        ? t("settings:remoteMode.setup.authOidc", {
-                            defaultValue: "It signs in with single sign-on.",
-                          })
-                        : t("settings:remoteMode.setup.authNone", {
-                            defaultValue: "It needs no sign-in.",
-                          })}
+                      : t("settings:remoteMode.setup.authOidc", {
+                          defaultValue: "It signs in with single sign-on.",
+                        })}
                   </p>
                   {needsInsecureConfirm ? (
                     <label className="flex cursor-pointer items-start gap-2 text-sm">

@@ -60,7 +60,11 @@ export async function profileFetch(
   // In the Tauri shell the cookie does not survive WebKit, so attach the
   // stored Bearer token when one exists. Plain browsers have no token and
   // keep the cookie session.
-  const sessionToken = await getRemoteSessionToken();
+  const origin = getRemoteBaseUrl();
+  const url = resolveApiUrlForFetch(input);
+  const requestUrl = url instanceof Request ? url.url : url;
+  const sessionToken =
+    origin && new URL(requestUrl, origin).origin === origin ? await getRemoteSessionToken() : null;
   if (sessionToken) {
     headers.set("Authorization", `Bearer ${sessionToken}`);
   }
@@ -69,7 +73,7 @@ export async function profileFetch(
   // Same-origin builds keep the input and credentials exactly as before.
   // The remote base is authoritative for credentials: a call site that
   // hardcodes "same-origin" must not silently drop the server session.
-  const response = await fetch(resolveApiUrlForFetch(input), {
+  const response = await fetch(url, {
     ...init,
     headers,
     credentials: getRemoteBaseUrl() ? "include" : (init.credentials ?? fetchCredentials()),
@@ -81,7 +85,7 @@ export async function profileFetch(
   // handling below.
   const refreshed = response.headers?.get(SESSION_TOKEN_RESPONSE_HEADER);
   if (refreshed) {
-    void setRemoteSessionToken(refreshed);
+    void setRemoteSessionToken(refreshed, { origin, previousToken: sessionToken });
   }
   if (classifyAuthResponse(response) === "signIn") {
     notifyUnauthorized("signIn");

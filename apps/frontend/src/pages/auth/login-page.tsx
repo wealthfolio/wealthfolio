@@ -1,5 +1,5 @@
 import { SSO_REDIRECT_GUARD_STORAGE_KEY, useAuth } from "@/context/auth-context";
-import { getRemoteBaseUrl, resolveApiUrl } from "../../adapters/web/remote-base-url";
+import { resolveApiUrl } from "../../adapters/web/remote-base-url";
 import {
   ApplicationShell,
   Button,
@@ -11,19 +11,13 @@ import {
   CardTitle,
   Input,
 } from "@wealthfolio/ui";
+import { startRemoteOidc } from "@/features/remote-mode/oidc-return";
+import { RemoteModeChangeServer } from "@/features/remote-mode/remote-mode-change-server";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-// Resolve lazily at each use: the remote origin is only known once the
-// first-run setup has stored it, which happens after this module loads. The
-// WebView navigates to the server's OIDC login; in Remote Mode the login
-// asks for a token session, so the server's callback returns the shell to
-// its deep link with a one-time code instead of landing it on the server
-// origin (see features/remote-mode/oidc-return.ts).
-function ssoLoginUrl(): string {
-  const url = resolveApiUrl("/api/v1/auth/oidc/login");
-  return getRemoteBaseUrl() ? `${url}?token_session=1` : url;
-}
+const SSO_LOGIN_PATH = "/api/v1/auth/oidc/login";
 
 /**
  * Arm the one-shot redirect guard before navigating. Returns false when the
@@ -45,6 +39,7 @@ function armSsoRedirectGuard(): boolean {
 
 export function LoginPage() {
   const { t } = useTranslation();
+  const { isRemoteMode } = useRemoteMode();
   const {
     login,
     loginLoading,
@@ -55,15 +50,26 @@ export function LoginPage() {
     statusLoading,
   } = useAuth();
   const [password, setPassword] = useState("");
+  const [oidcError, setOidcError] = useState(false);
+
+  const signInWithSso = () => {
+    if (!isRemoteMode) {
+      window.location.href = resolveApiUrl(SSO_LOGIN_PATH);
+      return;
+    }
+    clearError();
+    setOidcError(false);
+    void startRemoteOidc().catch(() => setOidcError(true));
+  };
 
   useEffect(() => {
-    if (statusLoading || !oidcEnabled || requiresPassword) return;
+    if (isRemoteMode || statusLoading || !oidcEnabled || requiresPassword) return;
     // An explicit callback error must stay visible instead of bouncing back out.
     if (loginError) return;
     if (!armSsoRedirectGuard()) return;
     // replace() keeps the transient login page out of the back-button history.
-    window.location.replace(ssoLoginUrl());
-  }, [statusLoading, oidcEnabled, requiresPassword, loginError]);
+    window.location.replace(resolveApiUrl(SSO_LOGIN_PATH));
+  }, [isRemoteMode, statusLoading, oidcEnabled, requiresPassword, loginError]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -149,14 +155,15 @@ export function LoginPage() {
                     type="button"
                     variant={requiresPassword ? "outline" : "default"}
                     className="w-full"
-                    onClick={() => {
-                      // Deliberate click: navigates regardless of the guard, which
-                      // only `/auth/me` confirming a session may clear.
-                      window.location.href = ssoLoginUrl();
-                    }}
+                    onClick={signInWithSso}
                   >
                     {t("auth:login.signInWithSso")}
                   </Button>
+                  {oidcError ? (
+                    <p className="text-destructive text-center text-sm" role="alert">
+                      {t("auth:context.oidcErrors.generic")}
+                    </p>
+                  ) : null}
                   {!requiresPassword && loginError ? (
                     <p className="text-destructive text-center text-sm" role="alert">
                       {loginError}
@@ -166,7 +173,9 @@ export function LoginPage() {
               ) : null}
             </div>
           </CardContent>
-          <CardFooter className="text-muted-foreground flex flex-col gap-2 text-center text-xs"></CardFooter>
+          <CardFooter className="text-muted-foreground flex flex-col gap-2 text-center text-xs">
+            <RemoteModeChangeServer />
+          </CardFooter>
         </Card>
       </div>
     </ApplicationShell>

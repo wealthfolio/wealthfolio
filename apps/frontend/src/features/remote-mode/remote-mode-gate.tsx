@@ -21,11 +21,7 @@ import {
   type RemoteModeConfig,
 } from "./remote-mode-config";
 import { clearRemoteSessionToken } from "./remote-session-token";
-import {
-  exchangeOidcCode,
-  hasStoredSessionToken,
-  parseOidcReturnUrl,
-} from "./oidc-return";
+import { cancelRemoteOidc, finishRemoteOidc, parseOidcReturnUrl } from "./oidc-return";
 import { RemoteModeContext, type RemoteModeState } from "./remote-mode-context";
 import { RemoteModeSetup } from "./remote-mode-setup";
 import { installRemoteModeCsp } from "./remote-csp";
@@ -62,9 +58,7 @@ export function RemoteModeGate({ children }: { children: ReactNode }) {
           "The saved server address was invalid, so it was cleared. Enter your server address again.",
         );
       } else if (loaded.status === "error") {
-        setLoadError(
-          "Could not read the saved server address. Enter your server address again.",
-        );
+        setLoadError("Could not read the saved server address. Enter your server address again.");
       }
       // Nothing stored — or a stored Local choice. Local mode has no
       // backend in this web bundle (the web adapter talks HTTP to a
@@ -79,62 +73,34 @@ export function RemoteModeGate({ children }: { children: ReactNode }) {
     };
   }, [canUseRemoteMode]);
 
-  // OIDC return: the deep link arrives while the app is running, or launched
-  // it. Exchange the one-time code for the session token and reload so the
-  // auth provider re-checks /auth/me with it. An error return goes back
-  // through the bundle's ?oidc_error= path, which the auth provider already
-  // surfaces on the login screen. The gate stays mounted for the life of the
-  // app, so this listener covers every return.
   useEffect(() => {
     if (!canUseRemoteMode || !isTauriShell()) return;
     let cancelled = false;
-    const consumed = new Set<string>();
     const handleReturn = async (raw: string) => {
       const parsed = parseOidcReturnUrl(raw);
       if (!parsed || cancelled) return;
-      if ("error" in parsed) {
-        window.location.assign(`/?oidc_error=${encodeURIComponent(parsed.error)}`);
-        return;
-      }
-      if (consumed.has(parsed.code)) return;
-      consumed.add(parsed.code);
-      // A reload after an exchange replays the launch URL; the stored token
-      // means the code is already spent.
-      if (await hasStoredSessionToken()) return;
-      try {
-        await exchangeOidcCode(parsed.code);
+      const result = await finishRemoteOidc(parsed);
+      if (!result || cancelled) return;
+      if ("error" in result) {
+        window.location.replace(`/?oidc_error=${encodeURIComponent(result.error)}`);
+      } else {
         reloadApplication();
-      } catch {
-        // The code is single-use and short-lived; a stale replay lands on
-        // the login screen, where the user can sign in again.
       }
     };
-    const handleUrls = (urls: string[]) => {
-      void Promise.all(urls.map(handleReturn));
-    };
+
     let unlisten: (() => void) | undefined;
     void (async () => {
-      try {
-        const { getCurrent } = await import("@tauri-apps/plugin-deep-link");
-        const { listen } = await import("@tauri-apps/api/event");
-        if (cancelled) return;
-        handleUrls((await getCurrent()) ?? []);
-        unlisten = await listen<string[]>("deep-link-received", (event) => {
-          const payload = event.payload;
-          handleUrls(Array.isArray(payload) ? payload : [payload]);
-        });
-      } catch {
-        // No deep-link plugin in this shell — OIDC falls back to the
-        // server-origin page, as before.
-      }
-    })();
+      const { listen } = await import("@tauri-apps/api/event");
+      if (cancelled) return;
+      const stop = await listen<string>("deep-link-received", (event) => {
+        void handleReturn(event.payload);
+      });
+      if (cancelled) stop();
+      else unlisten = stop;
+    })().catch(() => undefined);
     return () => {
       cancelled = true;
-      try {
-        unlisten?.();
-      } catch {
-        // Listener was never fully registered — safe to ignore.
-      }
+      unlisten?.();
     };
   }, [canUseRemoteMode]);
 
@@ -151,10 +117,9 @@ export function RemoteModeGate({ children }: { children: ReactNode }) {
   }, []);
 
   const disconnect = useCallback(async () => {
-    await clearRemoteModeConfig();
-    // A stale token must not survive the disconnect: reconnecting to a
-    // different server would otherwise send the old server's token first.
+    cancelRemoteOidc();
     await clearRemoteSessionToken();
+    await clearRemoteModeConfig();
     clearRemoteBaseUrl();
     // Reload back to the mode-choice screen; the in-memory profile session
     // and query caches must not survive the switch.

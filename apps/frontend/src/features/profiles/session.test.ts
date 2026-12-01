@@ -209,6 +209,8 @@ describe("profileFetch in Remote Mode", () => {
   it("attaches the stored Bearer token and stores a refreshed one", async () => {
     const session = await import("./session");
     session.installProfileSession({ profileId: "a", scopeId: "scope-a" });
+    const { setRemoteBaseUrl } = await import("../../adapters/web/remote-base-url");
+    setRemoteBaseUrl("https://server.example");
     tokenMocks.getRemoteSessionToken.mockResolvedValue("tok-old");
     const fetchMock = vi
       .fn()
@@ -219,7 +221,28 @@ describe("profileFetch in Remote Mode", () => {
       expect(response.status).toBe(200);
       const headers = fetchMock.mock.calls[0][1].headers as Headers;
       expect(headers.get("Authorization")).toBe("Bearer tok-old");
-      expect(tokenMocks.setRemoteSessionToken).toHaveBeenCalledWith("tok-new");
+      expect(tokenMocks.setRemoteSessionToken).toHaveBeenCalledWith("tok-new", {
+        origin: "https://server.example",
+        previousToken: "tok-old",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not attach a saved Bearer token to a different origin", async () => {
+    const session = await import("./session");
+    const { setRemoteBaseUrl } = await import("../../adapters/web/remote-base-url");
+    setRemoteBaseUrl("https://server.example");
+    session.installProfileSession({ profileId: "a", scopeId: "scope-a" });
+    const fetchMock = vi.fn().mockResolvedValue(new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await session.profileFetch("https://other.example/api/v1/accounts");
+      const headers = fetchMock.mock.calls[0][1].headers as Headers;
+      expect(headers.get("Authorization")).toBeNull();
+      expect(tokenMocks.getRemoteSessionToken).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

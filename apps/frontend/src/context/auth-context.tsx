@@ -3,10 +3,14 @@ import {
   TOKEN_SESSION_REQUEST_HEADER,
   clearRemoteSessionToken,
   getRemoteSessionToken,
+  remoteSessionGeneration,
   setRemoteSessionToken,
 } from "@/features/remote-mode/remote-session-token";
+import { cancelRemoteOidc } from "@/features/remote-mode/oidc-return";
+import { RemoteModeChangeServer } from "@/features/remote-mode/remote-mode-change-server";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { isTauriShell } from "@/features/remote-mode/remote-mode-config";
-import { fetchCredentials, resolveApiUrl } from "../adapters/web/remote-base-url";
+import { fetchCredentials, getRemoteBaseUrl, resolveApiUrl } from "../adapters/web/remote-base-url";
 import { isWeb } from "@/adapters";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { reloadApplication } from "@/lib/reload-application";
@@ -88,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // A first-time sign-in has no profile grant to revoke.
     if (hasProfileSession()) revokeProfileSession();
     // A dead Bearer token must not be re-sent on the next launch.
-    void clearRemoteSessionToken();
+    void clearRemoteSessionToken().catch(() => undefined);
     void queries.cancelQueries();
     queries.clear();
   }, [queries]);
@@ -133,6 +137,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           throw new Error("Invalid authentication status");
         }
         if (cancelled) return;
+        if (getRemoteBaseUrl() && !data.requiresPassword && !data.oidcEnabled) {
+          throw new Error("Remote Mode requires server authentication.");
+        }
         setRequiresPassword(data.requiresPassword);
         setOidcEnabled(data.oidcEnabled);
 
@@ -140,11 +147,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // In the Tauri shell the session is a Bearer token, not a cookie:
           // attach it so a restart restores the session without a login.
           const sessionToken = await getRemoteSessionToken();
-          const meHeaders: Record<string, string> = {};
-          if (sessionToken) meHeaders["Authorization"] = `Bearer ${sessionToken}`;
           const meRes = await fetch(resolveApiUrl("/api/v1/auth/me"), {
             credentials: fetchCredentials(),
-            headers: meHeaders,
+            headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
           });
           if (cancelled) return;
           if (meRes.status === 401) {
@@ -213,6 +218,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (password: string) => {
+      cancelRemoteOidc();
+      const origin = getRemoteBaseUrl();
+      const generation = remoteSessionGeneration();
       setLoginLoading(true);
       setLoginError(null);
       try {
@@ -227,6 +235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           headers: loginHeaders,
           body: JSON.stringify({ password }),
           credentials: fetchCredentials(),
+          ...(origin ? { redirect: "error" } : {}),
         });
         if (!response.ok) {
           if (response.status === 404) {
@@ -261,7 +270,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           typeof loginBody.token === "string" &&
           loginBody.token
         ) {
-          await setRemoteSessionToken(loginBody.token);
+          if (origin !== getRemoteBaseUrl() || generation !== remoteSessionGeneration()) return;
+          await setRemoteSessionToken(loginBody.token, { origin, generation });
+          if (origin !== getRemoteBaseUrl() || (origin && !(await getRemoteSessionToken()))) return;
+        } else if (origin) {
+          throw new Error(t("auth:context.loginFailed"));
         }
         setCookieSession(true);
         setLoginError(null);
@@ -278,6 +291,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    cancelRemoteOidc();
+    if (getRemoteBaseUrl()) {
+      // Capture the Bearer session before clearing it so the server can revoke
+      // the profile grant associated with this login.
+      const url = resolveApiUrl("/api/v1/auth/logout");
+      void getRemoteSessionToken().then((token) => {
+        invalidateSession();
+        if (token) {
+          void fetch(url, {
+            method: "POST",
+            credentials: "omit",
+            headers: { Authorization: `Bearer ${token}` },
+            redirect: "error",
+          }).catch(() => undefined);
+        }
+      });
+      setCookieSession(false);
+      setLoginError(null);
+      return;
+    }
     invalidateSession();
     if (isWeb) {
       try {
@@ -348,11 +381,15 @@ export const useAuth = () => {
 export function AuthGate({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
   const { t } = useTranslation();
   const { requiresAuth, isAuthenticated, statusLoading, statusError } = useAuth();
+  const { isRemoteMode } = useRemoteMode();
 
   if (statusLoading) {
     return (
       <div className="bg-background text-muted-foreground flex min-h-screen items-center justify-center">
-        {t("auth:context.checkingAuthentication")}
+        <div className="space-y-4 text-center">
+          <p>{t("auth:context.checkingAuthentication")}</p>
+          <RemoteModeChangeServer />
+        </div>
       </div>
     );
   }
@@ -361,9 +398,15 @@ export function AuthGate({ children, fallback }: { children: ReactNode; fallback
     return (
       <div className="bg-background flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
         <p role="alert" className="text-muted-foreground">
-          {t("common:profiles.errors.generic")}
+          {isRemoteMode
+            ? t("settings:remoteMode.connectionFailed", {
+                defaultValue:
+                  "Could not connect. Check that the server is reachable and has authentication enabled.",
+              })
+            : t("common:profiles.errors.generic")}
         </p>
         <Button onClick={() => reloadApplication()}>{t("common:retry")}</Button>
+        <RemoteModeChangeServer />
       </div>
     );
   }

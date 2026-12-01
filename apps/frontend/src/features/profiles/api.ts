@@ -1,6 +1,6 @@
 import { classifyAuthResponse, notifyUnauthorized } from "@/lib/auth-token";
 import { isWeb } from "@/adapters";
-import { resolveApiUrl } from "../../adapters/web/remote-base-url";
+import { getRemoteBaseUrl, resolveApiUrl } from "../../adapters/web/remote-base-url";
 import { profileScope } from "./session";
 import type { ProfileSession } from "./session";
 import { profileErrorCode } from "./error-messages";
@@ -115,8 +115,10 @@ async function webProfileCommand<T>(
     // In the Tauri shell the cookie does not survive WebKit, so attach the
     // stored Bearer token when one exists (same as profileFetch); plain
     // browsers have no token and keep the cookie session.
+    const origin = getRemoteBaseUrl();
+    const url = resolveApiUrl(`/api/v1/profiles/${command}`);
     const sessionToken = await getRemoteSessionToken();
-    const res = await fetch(resolveApiUrl(`/api/v1/profiles/${command}`), {
+    const res = await fetch(url, {
       method: "POST",
       credentials: "include",
       headers: {
@@ -132,7 +134,7 @@ async function webProfileCommand<T>(
     // without the token endpoint.
     const refreshed = res.headers?.get(SESSION_TOKEN_RESPONSE_HEADER);
     if (refreshed) {
-      void setRemoteSessionToken(refreshed);
+      void setRemoteSessionToken(refreshed, { origin, previousToken: sessionToken });
     }
     const authFailure = classifyAuthResponse(res);
     if (authFailure) {

@@ -247,7 +247,10 @@ it("attaches the stored Bearer token to profile commands and stores a refresh", 
   await profileCommand("get_profile_state");
   const headers = fetch.mock.calls[0][1].headers as Record<string, string>;
   expect(headers.Authorization).toBe("Bearer tok-old");
-  expect(tokenMocks.setRemoteSessionToken).toHaveBeenCalledWith("tok-new");
+  expect(tokenMocks.setRemoteSessionToken).toHaveBeenCalledWith("tok-new", {
+    origin: null,
+    previousToken: "tok-old",
+  });
 });
 
 it("sends no Authorization header on profile commands without a stored token", async () => {

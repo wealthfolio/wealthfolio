@@ -1,78 +1,87 @@
-// Remote Mode session token (Bearer JWT) for a web build bundled in the
-// Tauri shell.
-//
-// WebKit drops cross-site cookies even with `SameSite=None; Secure`, so the
-// shell authenticates with this token instead of the cookie. The token lives
-// in the Tauri secure store (OS keychain / credential manager / Android
-// keystore) via the `get/set/clear_remote_mode_session_token` Tauri commands
-// — never in localStorage, sessionStorage, or the database. Plain browsers
-// never have the token (no Tauri shell) and keep the cookie session.
-//
-// The token is cached in memory after the first load so every adapter call
-// does not round-trip to the keychain; `set`/`clear` keep the cache and the
-// store in sync. A sliding refresh from the server replaces the cached token
-// (see `profileFetch` in `features/profiles/session.ts`).
-
+// The bundled shell stores the Bearer session in its native secure store.
 import { invoke } from "@tauri-apps/api/core";
+import { getRemoteBaseUrl } from "../../adapters/web/remote-base-url";
 import { isTauriShell } from "./remote-mode-config";
 
-/** Response header carrying a refreshed session token. */
 export const SESSION_TOKEN_RESPONSE_HEADER = "x-wf-session-token";
-/** Login request header asking the server for the token in the body. */
 export const TOKEN_SESSION_REQUEST_HEADER = "x-wf-token-session";
 
-let cached: string | null | undefined;
-let loading: Promise<string | null> | null = null;
-let loadGeneration = 0;
-
-async function loadFromStore(): Promise<string | null> {
-  if (!isTauriShell()) return null;
-  try {
-    const raw = await invoke<string | null>("get_remote_mode_session_token");
-    return typeof raw === "string" && raw ? raw : null;
-  } catch {
-    return null;
-  }
+interface StoredSession {
+  origin: string;
+  token: string;
 }
 
-/** The stored session token, or null when there is no session. */
-export function getRemoteSessionToken(): Promise<string | null> {
-  if (cached !== undefined) return Promise.resolve(cached);
-  if (!loading) {
-    const generation = ++loadGeneration;
-    loading = loadFromStore().then((token) => {
-      // A set/clear that landed while loading supersedes this result.
-      if (generation === loadGeneration) cached = token;
-      return token;
-    });
-  }
-  return loading;
+let cached: StoredSession | null | undefined;
+let loading: Promise<void> | null = null;
+let generation = 0;
+let writes = Promise.resolve();
+
+function queueWrite(write: () => Promise<void>): Promise<void> {
+  const next = writes.then(write);
+  writes = next.catch(() => undefined);
+  return next;
 }
 
-/** Persist a freshly issued (or refreshed) token. */
-export async function setRemoteSessionToken(token: string): Promise<void> {
-  loadGeneration++;
-  loading = null;
-  cached = token;
-  if (!isTauriShell()) return;
-  try {
-    await invoke("set_remote_mode_session_token", { token });
-  } catch {
-    // The in-memory token still authenticates this launch; the next launch
-    // falls back to the login screen.
+export async function getRemoteSessionToken(): Promise<string | null> {
+  const origin = getRemoteBaseUrl();
+  if (!origin || !isTauriShell()) return null;
+
+  if (cached === undefined) {
+    const loadingGeneration = generation;
+    loading ??= invoke<string | null>("get_remote_mode_session_token")
+      .then((raw) => {
+        const session = raw ? (JSON.parse(raw) as Partial<StoredSession> | null) : null;
+        return session?.origin === origin && typeof session.token === "string" && session.token
+          ? { origin, token: session.token }
+          : null;
+      })
+      .catch(() => null)
+      .then((session) => {
+        if (loadingGeneration === generation) cached = session;
+      });
+    await loading;
   }
+
+  return cached?.origin === origin && origin === getRemoteBaseUrl() ? cached.token : null;
 }
 
-/** Forget the token (logout / session expired), in memory and in the store. */
-export async function clearRemoteSessionToken(): Promise<void> {
-  loadGeneration++;
-  loading = null;
+export function remoteSessionGeneration(): number {
+  return generation;
+}
+
+export function setRemoteSessionToken(
+  token: string,
+  request?: { origin: string | null } & ({ previousToken: string | null } | { generation: number }),
+): Promise<void> {
+  const origin = getRemoteBaseUrl();
+  if (!origin || !isTauriShell()) return Promise.resolve();
+  if (
+    request &&
+    (request.origin !== origin ||
+      ("generation" in request
+        ? request.generation !== generation
+        : !request.previousToken || cached?.token !== request.previousToken))
+  ) {
+    return Promise.resolve();
+  }
+
+  ++generation;
+  const session = { origin, token };
+  cached = session;
+  return queueWrite(() =>
+    invoke("set_remote_mode_session_token", { token: JSON.stringify(session) }),
+  ).catch((error: unknown) => {
+    if (request && "previousToken" in request) return;
+    if (cached === session) cached = null;
+    throw error;
+  });
+}
+
+export function clearRemoteSessionToken(): Promise<void> {
+  ++generation;
   cached = null;
-  if (!isTauriShell()) return;
-  try {
-    await invoke("clear_remote_mode_session_token");
-  } catch {
-    // A stale store entry is harmless: it is rejected with 401 on the next
-    // launch and cleared again by the session handler.
-  }
+  loading = null;
+  return isTauriShell()
+    ? queueWrite(() => invoke("clear_remote_mode_session_token"))
+    : Promise.resolve();
 }
