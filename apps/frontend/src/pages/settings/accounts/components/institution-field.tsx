@@ -13,11 +13,11 @@ import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { createPlatform, getPlatforms } from "@/adapters";
+import { createInstitution, getInstitutions } from "@/adapters";
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
 import { useEntityImage } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Platform } from "@/lib/types";
+import type { Institution } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NO_INSTITUTION = "__none__";
@@ -29,7 +29,7 @@ export function useIsCreatingInstitution() {
   return useIsMutating({ mutationKey: CREATE_PLATFORM_KEY }) > 0;
 }
 
-const platformName = (platform: Platform) => platform.name?.trim() || platform.id;
+const platformName = (platform: Institution) => platform.name?.trim() || platform.id;
 
 /** An institution's uploaded logo, else its initial. Never a remote logo. */
 function InstitutionLogo({
@@ -37,7 +37,7 @@ function InstitutionLogo({
   src,
   className,
 }: {
-  platform: Platform;
+  platform: Institution;
   src?: string;
   className?: string;
 }) {
@@ -70,7 +70,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
   const queryClient = useQueryClient();
   const { data: platforms = [] } = useQuery({
     queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getPlatforms,
+    queryFn: getInstitutions,
   });
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -90,9 +90,9 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
 
   const create = useMutation({
     mutationKey: CREATE_PLATFORM_KEY,
-    mutationFn: (name: string) => createPlatform(name),
+    mutationFn: (name: string) => createInstitution(name),
     onSuccess: (platform) => {
-      queryClient.setQueryData<Platform[]>([QueryKeys.PLATFORMS], (previous = []) => [
+      queryClient.setQueryData<Institution[]>([QueryKeys.PLATFORMS], (previous = []) => [
         ...previous.filter((entry) => entry.id !== platform.id),
         platform,
       ]);
