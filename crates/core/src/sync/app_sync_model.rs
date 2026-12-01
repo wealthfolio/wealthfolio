@@ -20,8 +20,10 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "contribution_limits",
     // Depends on: platforms
     "accounts",
-    // Images of assets, platforms, accounts and goals: no foreign keys, after
-    // its owners so a restore clears it before their delete triggers run.
+    // Spending payees. No FK deps: every reference to a payee is a plain ID.
+    "spending_payees",
+    // Images of assets, platforms, accounts, goals and payees: no foreign keys,
+    // after its owners so a restore clears it before their delete triggers run.
     "entity_images",
     // Depends on: accounts
     "import_runs",
@@ -55,8 +57,7 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "spending_events",
     // Spending activity↔event tag. Depends on: activities, spending_events
     "spending_activity_events",
-    // Spending payees. No FK deps: every reference to a payee is a plain ID.
-    "spending_payees",
+    // Payee merges and subscriptions. No FK deps, as above.
     "spending_payee_merges",
     "spending_subscriptions",
     // Spending activity↔payee row. Depends on: activities
@@ -187,7 +188,7 @@ pub enum SyncEntity {
     /// written; replay translates it to the matching `EntityImage`. Remove once
     /// a minimum sync version guarantees every device is past the move.
     AssetLogo,
-    /// Uploaded image of an asset, platform, account or goal (PK
+    /// Uploaded image of an asset, platform, account, goal or payee (PK
     /// `type:owner_id:role`). Pure LWW, generic apply.
     EntityImage,
 }

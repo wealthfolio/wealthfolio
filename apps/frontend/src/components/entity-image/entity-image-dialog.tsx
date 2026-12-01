@@ -56,7 +56,7 @@ const formatBytes = (bytes: number, numbers: NumberFormatting) =>
     ? `${numbers.formatDecimal(Math.max(1, Math.round(bytes / 1024)))} KB`
     : `${numbers.formatDecimal(bytes / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
 
-/** One upload dialog for every uploaded image: asset, platform and account logos, goal covers. */
+/** One upload dialog for every uploaded image: asset, platform, account and payee logos, goal covers. */
 export function EntityImageDialog({ open, onOpenChange, ...bodyProps }: EntityImageDialogProps) {
   const isMobile = useIsMobileViewport();
   // Held here so the dialog stays open while a save or reset runs: its end
@@ -171,7 +171,12 @@ function EntityImageDialogBody({
     <>
       <DialogHeader className={cn(isMobile && "border-b px-6 py-4")}>
         <DialogTitle>{t(`image.title_${entityType}`)}</DialogTitle>
-        {description ? <DialogDescription>{description}</DialogDescription> : null}
+        {/* An unclipped name keeps its own direction in right-to-left text. */}
+        {description ? (
+          <DialogDescription>
+            <bdi>{description}</bdi>
+          </DialogDescription>
+        ) : null}
       </DialogHeader>
 
       <div

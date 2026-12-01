@@ -1,5 +1,6 @@
 import { Avatar, AvatarFallback, AvatarImage, getTickerLogoPaths } from "@wealthfolio/ui";
 
+import { useEntityImage } from "@/lib/entity-image-registry";
 import { cn } from "@/lib/utils";
 
 import type { PayeeSummary } from "../types/payee";
@@ -14,16 +15,26 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-/** A payee's brand logo, else its icon and colour, else its initials. */
+/**
+ * A payee's uploaded logo, else its brand's logo, else its icon and colour, else
+ * its initials.
+ */
 export function PayeeAvatar({
   payee,
+  src,
   className,
 }: {
-  payee: Pick<PayeeSummary, "name" | "brandLogo" | "icon" | "color">;
+  /** Without an ID, as for a brand or a payee being added, it has no uploaded logo. */
+  payee: Pick<PayeeSummary, "name" | "brandLogo" | "icon" | "color"> & { id?: string };
+  /** A chosen logo that is not saved yet, shown first. */
+  src?: string;
   className?: string;
 }) {
-  const { name, brandLogo, icon, color } = payee;
-  const logo = brandLogo ? getTickerLogoPaths(brandLogo)[0] : undefined;
+  const { id, name, brandLogo, icon, color } = payee;
+  const uploaded = useEntityImage({ entityType: "payee", entityId: id, role: "logo" });
+  const brand = brandLogo ? getTickerLogoPaths(brandLogo)[0] : undefined;
+  // The brand's logo does not stand in while the uploaded one loads.
+  const logo = src ?? (uploaded.ref ? uploaded.dataUri : brand);
   return (
     <Avatar className={cn("size-6 shrink-0", className)} aria-hidden="true">
       {logo && <AvatarImage src={logo} alt="" className="object-cover p-0" />}

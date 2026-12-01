@@ -1,5 +1,5 @@
-//! Uploaded images owned by app records (asset, platform and account logos,
-//! goal covers).
+//! Uploaded images owned by app records (asset, platform, account and
+//! payee logos, goal covers).
 
 mod model;
 mod service;

@@ -81,7 +81,13 @@ export function usePayeeMutations() {
     onError,
     onSettled,
   });
-  const remove = useMutation<void, Error, string>({ mutationFn: deletePayee, onError, onSettled });
+  const remove = useMutation<void, Error, string>({
+    mutationFn: deletePayee,
+    onError,
+    onSettled,
+    // The payees' logos were deleted with them.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [QueryKeys.ENTITY_IMAGE_INDEX] }),
+  });
   return { create, update, merge, remove };
 }
 
