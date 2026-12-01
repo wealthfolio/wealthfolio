@@ -498,16 +498,14 @@ pub fn run() {
             commands::asset::update_quote_mode,
             commands::asset::delete_asset,
             commands::asset::create_asset,
-            // Asset logo commands
-            commands::asset_logo::get_asset_logo,
-            commands::asset_logo::list_asset_logos,
-            commands::asset_logo::upsert_asset_logo,
-            commands::asset_logo::delete_asset_logo,
             // Entity image commands
             commands::entity_image::list_entity_images,
             commands::entity_image::get_entity_image,
             commands::entity_image::set_entity_image,
             commands::entity_image::delete_entity_image,
+            // Institution commands
+            commands::institutions::get_platforms,
+            commands::institutions::create_platform,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,
@@ -645,8 +643,6 @@ pub fn run() {
             commands::brokers_sync::broker_ingest_run,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_synced_accounts,
-            commands::institutions::get_platforms,
-            commands::institutions::create_platform,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_connections,
             #[cfg(feature = "connect-sync")]

@@ -116,7 +116,7 @@ pub struct AccountUpdate {
     pub account_type: String,
     #[serde(
         default,
-        deserialize_with = "core_accounts::deserialize_account_group",
+        deserialize_with = "core_accounts::deserialize_nullable_string",
         skip_serializing_if = "Option::is_none"
     )]
     pub group: Option<Option<String>>,
@@ -126,7 +126,7 @@ pub struct AccountUpdate {
     pub tracking_mode: Option<String>,
     #[serde(
         default,
-        deserialize_with = "core_accounts::deserialize_account_group",
+        deserialize_with = "core_accounts::deserialize_nullable_string",
         skip_serializing_if = "Option::is_none"
     )]
     pub platform_id: Option<Option<String>>,

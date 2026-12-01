@@ -113,9 +113,6 @@ export * from "../shared/taxonomies";
 export * from "../shared/alternative-assets";
 export * from "../shared/exports";
 
-// Asset Logo Commands
-export * from "../shared/asset-logos";
-
 // Entity Image Commands
 export * from "../shared/entity-images";
 
