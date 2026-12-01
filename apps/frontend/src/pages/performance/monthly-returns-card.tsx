@@ -30,7 +30,7 @@ import {
   type CalendarReturn,
   type YearReturns,
 } from "./monthly-returns";
-import { performanceItemLabel } from "./performance-view-model";
+import { isTimeWeightedInputMessage, performanceItemLabel } from "./performance-view-model";
 
 /** How much of the gain or loss colour the smallest and largest months get. */
 const MIN_SHADE = 8;
@@ -256,6 +256,7 @@ function Message({ children }: { children: ReactNode }) {
 
 function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: string }) {
   const { t } = useTranslation();
+  const { formatDecimal } = useNumberFormatting();
   const isCompact = useIsCompactTableViewport();
   const [chosenYear, setChosenYear] = useState<number | null>(null);
   const [showsAll, setShowsAll] = useState(false);
@@ -311,11 +312,12 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
     setShowsAll(!showsAll);
   };
   const Layout = isCompact ? MonthlyReturnsGrid : MonthlyReturnsTable;
-  const hasPartial = visibleYears.some(
+  const hasPartial = (isCompact ? [selected] : visibleYears).some(
     ({ months, total }) => total.partial || months.some((month) => month?.partial),
   );
   const barScale = yearBarScale(selected);
   const hasCapped = !isCompact && selected.months.some((month) => isCapped(month, barScale));
+  const warnings = (result.dataQuality.warnings ?? []).filter(isTimeWeightedInputMessage);
   return (
     <div className="flex flex-col gap-2">
       <Layout years={visibleYears} scale={scale} selected={selected} onSelect={setChosenYear} />
@@ -329,7 +331,7 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
         >
           {showsAll
             ? t("performance:monthly.show_fewer_years")
-            : t("performance:monthly.show_all_years", { total: years.length })}
+            : t("performance:monthly.show_all_years", { total: formatDecimal(years.length) })}
         </Button>
       )}
       {(hasPartial || hasCapped) && (
@@ -338,6 +340,11 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
           {hasCapped && <span>{t("performance:monthly.capped_note")}</span>}
         </div>
       )}
+      {warnings.map((warning) => (
+        <p key={warning} className="text-muted-foreground text-xs">
+          {warning}
+        </p>
+      ))}
     </div>
   );
 }

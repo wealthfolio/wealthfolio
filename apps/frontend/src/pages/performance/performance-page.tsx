@@ -1136,10 +1136,12 @@ export default function PerformancePage() {
   }, [selectedItemId, performanceData, selectedItems, t]);
 
   const activeChartAnchorId = selectedPerformanceData?.result.id ?? selectedItemId;
-  const activeItem =
+  // Not the chart's anchor: with nothing chosen, that comes and goes as the
+  // chart loads new dates, and would reset the monthly returns.
+  const monthlyReturnsItem =
     isAccountsLoading || isAccountsError
       ? undefined
-      : selectedItems.find((item) => item.id === activeChartAnchorId);
+      : selectedItems.find((item) => item.id === (selectedItemId ?? selectedItems[0].id));
   // The selected item's own figure decides what the chart draws.
   const selectedChartMetric = useMemo(
     () => chartViewFor(performanceData, returnView, activeChartAnchorId ?? null),
@@ -1804,8 +1806,8 @@ export default function PerformancePage() {
           </CardContent>
         </Card>
 
-        {activeItem && (
-          <MonthlyReturnsCard item={activeItem} today={todayISO} isMobile={isMobile} />
+        {monthlyReturnsItem && (
+          <MonthlyReturnsCard item={monthlyReturnsItem} today={todayISO} isMobile={isMobile} />
         )}
       </div>
     </>

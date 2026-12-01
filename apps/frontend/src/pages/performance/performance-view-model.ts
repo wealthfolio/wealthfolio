@@ -252,6 +252,15 @@ export function isMoneyWeightedMessage(message: string): boolean {
   return /\bIRR\b|\bMWR\b|money-weighted|XIRR/i.test(message);
 }
 
+/**
+ * A warning about the values or the money in and out that a time-weighted
+ * return is built from (the engine's `PartialUnpricedRows`,
+ * `NetContributionFlows` and `DegradedFlowProvenance`).
+ */
+export function isTimeWeightedInputMessage(message: string): boolean {
+  return /^(Some valuation rows|External cash flow)/.test(message);
+}
+
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const DECIMAL_RE = /\d+\.\d+/g;
 
