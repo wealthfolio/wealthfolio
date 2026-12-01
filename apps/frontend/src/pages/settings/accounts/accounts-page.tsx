@@ -1,9 +1,9 @@
-import { getPlatforms } from "@/features/wealthfolio-connect";
+import { getInstitutions } from "@/features/wealthfolio-connect";
 import { connectPagePath } from "@/features/wealthfolio-connect/lib/connect-url";
 import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/use-show-connect-account-link";
 import { useAccounts } from "@/hooks/use-accounts";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import { useQuery } from "@tanstack/react-query";
 import {
   Button,
@@ -39,14 +39,14 @@ const SettingsAccountsPage = () => {
   const { accounts, isLoading } = useAccounts({ filterActive: false, includeArchived: true });
   const showConnectLink = useShowConnectAccountLink();
 
-  const { data: platforms } = useQuery<Platform[], Error>({
+  const { data: platforms } = useQuery<Institution[], Error>({
     queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getPlatforms,
+    queryFn: getInstitutions,
   });
 
   // Create a map of platform ID to platform for quick lookup
   const platformMap = useMemo(() => {
-    if (!platforms) return new Map<string, Platform>();
+    if (!platforms) return new Map<string, Institution>();
     return new Map(platforms.map((p) => [p.id, p]));
   }, [platforms]);
 

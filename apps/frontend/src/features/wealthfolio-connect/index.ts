@@ -20,7 +20,7 @@ export { hasBrokerSync } from "./lib/plan-capabilities";
 export {
   syncBrokerData,
   getSyncedAccounts,
-  getPlatforms,
+  getInstitutions,
   listBrokerConnections,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,

@@ -12,11 +12,11 @@ use serde::Deserialize;
 use tracing::info;
 use wealthfolio_connect::platform::USER_INSTITUTION_KIND;
 
-/// Get all platforms from local database
-async fn get_platforms(
+/// Get all institutions from local database
+async fn get_institutions(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<wealthfolio_connect::Platform>>> {
-    info!("[Connect] Getting platforms from local database...");
+    info!("Getting institutions from local database...");
 
     let mut platforms = state
         .connect_sync_service
@@ -27,20 +27,20 @@ async fn get_platforms(
         platforms.retain(|platform| platform.kind == USER_INSTITUTION_KIND);
     }
 
-    info!("[Connect] Found {} platforms", platforms.len());
+    info!("Found {} institutions", platforms.len());
     Ok(Json(platforms))
 }
 
 #[derive(Deserialize)]
-struct CreatePlatformBody {
+struct CreateInstitutionBody {
     name: String,
 }
 
 /// Create an institution of the user's own (synced to other devices), or
 /// return the one with that name.
-async fn create_platform(
+async fn create_institution(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<CreatePlatformBody>,
+    Json(body): Json<CreateInstitutionBody>,
 ) -> ApiResult<Json<wealthfolio_connect::Platform>> {
     Ok(Json(
         state
@@ -53,8 +53,8 @@ async fn create_platform(
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
-            "/connect/platforms",
-            get(get_platforms).post(create_platform),
+            "/institutions",
+            get(get_institutions).post(create_institution),
         )
         .route_layer(axum::middleware::from_fn(crate::profiles::admit_connect))
 }
