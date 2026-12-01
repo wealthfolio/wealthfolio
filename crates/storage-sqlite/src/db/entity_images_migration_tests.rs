@@ -309,7 +309,39 @@ fn every_owner_table_has_its_image_delete_trigger_after_all_migrations() {
             "entity_images_account_delete ON accounts",
             "entity_images_asset_delete ON assets",
             "entity_images_goal_delete ON goals",
+            "entity_images_payee_delete ON spending_payees",
             "entity_images_platform_delete ON platforms",
         ]
     );
+}
+
+/// Rolling back payee logos removes them, and only them: an app before them has
+/// no owner for them, but would still export their bytes.
+#[test]
+fn rollback_of_payee_logos_removes_only_payee_images() {
+    std::env::set_var("CONNECT_API_URL", "http://test.local");
+    let dir = TestDir::new();
+    let db_path = dir.path().join("app.db").to_string_lossy().to_string();
+    run_migrations(&db_path).unwrap();
+    let mut conn = SqliteConnection::establish(&db_path).unwrap();
+    conn.batch_execute(
+        "INSERT INTO entity_images VALUES
+            ('payee:p-1:logo', 'payee', 'p-1', 'logo', 'image/png', 'P', 'sha', 1, 1, 't', 't'),
+            ('account:a-1:logo', 'account', 'a-1', 'logo', 'image/png', 'A', 'sha', 1, 1, 't', 't');",
+    )
+    .unwrap();
+
+    conn.batch_execute(include_str!(
+        "../../migrations/2026-11-29-000004_payee_images/down.sql"
+    ))
+    .unwrap();
+    assert_eq!(
+        names(&mut conn, "SELECT id AS name FROM entity_images"),
+        ["account:a-1:logo"]
+    );
+    assert!(names(
+        &mut conn,
+        "SELECT name FROM sqlite_schema WHERE name = 'entity_images_payee_delete'"
+    )
+    .is_empty());
 }

@@ -29,6 +29,7 @@ fn owner_table(owner: EntityImageOwner) -> &'static str {
         EntityImageOwner::Platform => "platforms",
         EntityImageOwner::Account => "accounts",
         EntityImageOwner::Goal => "goals",
+        EntityImageOwner::Payee => "spending_payees",
     }
 }
 
@@ -236,6 +237,10 @@ mod tests {
                 "INSERT INTO goals (id, title, target_amount, goal_type, status_lifecycle, status_health, priority, created_at, updated_at) \
                  VALUES ('{id}', 'Goal', 1000, 'custom_save_up', 'active', 'not_applicable', 0, '2026-11-29', '2026-11-29')"
             ),
+            EntityImageOwner::Payee => format!(
+                "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) \
+                 VALUES ('{id}', 'Payee', 'payee', '2026-11-29', '2026-11-29')"
+            ),
         };
         exec(repo, &sql);
     }
@@ -341,6 +346,12 @@ mod tests {
                     EntityImageOwner::Goal,
                     "goal-1",
                     EntityImageRole::Cover,
+                    None
+                ),
+                (
+                    EntityImageOwner::Payee,
+                    "payee-1",
+                    EntityImageRole::Logo,
                     None
                 ),
                 (
@@ -466,6 +477,7 @@ mod tests {
                 "account:kept:logo",
                 "asset:kept:logo",
                 "goal:kept:cover",
+                "payee:kept:logo",
                 "platform:kept:logo"
             ]
         );
@@ -476,7 +488,7 @@ mod tests {
         let (repo, _dir) = setup().await;
         insert_owner(&repo, EntityImageOwner::Account, "acc-1");
         for (id, entity_type, entity_id, role) in [
-            ("payee:p-1:logo", "payee", "p-1", "logo"),
+            ("event:e-1:logo", "event", "e-1", "logo"),
             ("account:acc-1:banner", "account", "acc-1", "banner"),
             (
                 "account:no-such-account:logo",
