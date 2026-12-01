@@ -763,6 +763,17 @@ mod tests {
         assert_eq!(both.get("description"), Some(&"Details"));
     }
 
+    /// An account without a saved mapping gets core's default one.
+    #[test]
+    fn the_default_mapping_keeps_the_note_out_of_the_description() {
+        let mut fields = wealthfolio_core::activities::ImportMappingData::default().field_mappings;
+        with_legacy_comment_as_description(&mut fields);
+        let fields = serde_json::to_value(fields).unwrap();
+        assert_eq!(fields["description"], "description");
+        assert_eq!(fields["notes"], "comment");
+        assert_eq!(fields.get("comment"), None);
+    }
+
     #[test]
     fn maps_rows_to_import_with_defaults() {
         let mapped = to_import_rows(&[row(true)]).unwrap();

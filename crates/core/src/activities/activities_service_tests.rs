@@ -25358,6 +25358,18 @@ pub(crate) mod tests {
         .await;
     }
 
+    /// A file whose only text column is "comment", as the app's own older
+    /// exports were: the text is now read as the note, and keeps its key.
+    #[tokio::test]
+    async fn a_file_with_only_a_comment_column_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        let rows = vec![statement_row(1, None, Some("CARD TESCO STORES 3021"))];
+        import_before_description(&service, &repository, rows.clone()).await;
+
+        reimport_finds_no_new_rows(&service, rows).await;
+        assert_eq!(stored_rows(&repository).len(), 1);
+    }
+
     /// One stored row absorbs one incoming row, the first in file order; a
     /// second row on the same day with the same amount and notes imports.
     #[tokio::test]
