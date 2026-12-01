@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getAccounts: vi.fn(),
   settings: { timezone: "Asia/Shanghai" } as { timezone: string } | null,
   mobile: false,
+  nearScreen: false,
   dateRangeChange: undefined as undefined | ((range: { from?: Date; to?: Date }) => void),
 }));
 vi.mock("@/lib/settings-provider", () => ({
@@ -31,6 +32,7 @@ vi.mock("@/hooks/use-portfolios", () => ({
 }));
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: () => mocks.mobile,
+  useIsCompactTableViewport: () => mocks.mobile,
   // A selected benchmark's badge reads the platform.
   usePlatform: () => ({
     platform: null,
@@ -92,6 +94,16 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => {
     },
   };
 });
+
+/** Reports an element as near the screen when the test says so. */
+class FakeIntersectionObserver {
+  constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe() {
+    if (mocks.nearScreen) this.callback([{ isIntersecting: true }]);
+  }
+  disconnect() {}
+}
+vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
 
 const accounts = [
   { id: "a", name: "Brokerage", accountType: "SECURITIES", isActive: true },
@@ -181,6 +193,7 @@ describe("PerformancePage shared scope", () => {
   beforeEach(() => {
     mocks.settings = { timezone: "Asia/Shanghai" };
     mocks.mobile = false;
+    mocks.nearScreen = false;
     localStorage.clear();
     useAccountScopeStore.setState(initialState, true);
     mocks.performance.mockReturnValue({
@@ -190,6 +203,72 @@ describe("PerformancePage shared scope", () => {
       errorMessages: [],
     });
     mocks.getAccounts.mockResolvedValue(accounts);
+  });
+
+  describe("monthly returns", () => {
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    /** What the monthly card asked for: it passes no benchmark scope, as the page does. */
+    const monthlyRequests = () =>
+      mocks.performance.mock.calls
+        .map(([request]) => request)
+        .filter((request) => !("benchmarkScope" in request));
+    const monthlyCard = async () => {
+      const title = await screen.findByText(enPerformance.monthly_returns);
+      return title.closest<HTMLElement>("[data-slot=card]")!;
+    };
+
+    beforeEach(() => {
+      mocks.nearScreen = true;
+      mocks.performance.mockClear();
+    });
+
+    it("follow the account filter", async () => {
+      renderPage();
+      setScope({ type: "account", accountId: "a" });
+
+      expect(await monthlyCard()).toHaveTextContent("Brokerage · Full history · Time-weighted");
+      expect(monthlyRequests().at(-1)).toMatchObject({
+        selectedItems: [{ id: "a", type: "account" }],
+      });
+    });
+
+    it.each(["twr", "irr"])(
+      "keep the full history and time-weighted returns with the %s method, whatever the dates",
+      async (defaultReturnMetric) => {
+        mocks.settings = {
+          timezone: "Asia/Shanghai",
+          defaultReturnMetric,
+        } as unknown as typeof mocks.settings;
+        renderPage();
+        setScope({ type: "account", accountId: "a" });
+        await monthlyCard();
+
+        act(() =>
+          mocks.dateRangeChange?.({ from: new Date(2026, 0, 5), to: new Date(2026, 1, 5) }),
+        );
+
+        expect(await monthlyCard()).toHaveTextContent("Full history · Time-weighted");
+        expect(monthlyRequests().length).toBeGreaterThan(0);
+        for (const request of monthlyRequests()) expect(request.dateRange).toBeUndefined();
+        const pageRequest = mocks.performance.mock.calls
+          .map(([request]) => request)
+          .filter((request) => "benchmarkScope" in request)
+          .at(-1);
+        expect(pageRequest.dateRange.from).toEqual(new Date(2026, 0, 5));
+      },
+    );
+
+    it("ask for nothing when a benchmark is selected", async () => {
+      localStorage.setItem(
+        "performance:selectedItems",
+        JSON.stringify([ALL_PORTFOLIO_ITEM, benchmark]),
+      );
+      localStorage.setItem("performance:selectedItemId", JSON.stringify("SPY"));
+      renderPage();
+
+      expect(await monthlyCard()).toHaveTextContent(enPerformance.monthly.select_account);
+      expect(monthlyRequests()).toEqual([]);
+    });
   });
 
   it("labels a selected benchmark by the method shown, with the other as its second figure", async () => {

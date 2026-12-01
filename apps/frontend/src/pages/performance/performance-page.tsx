@@ -83,6 +83,7 @@ import { AccountSelector } from "../../components/account-selector";
 import { AccountSelectorMobile } from "../../components/account-selector-mobile";
 import { BenchmarkSymbolSelectorMobile } from "../../components/benchmark-symbol-selector-mobile";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
+import { MonthlyReturnsCard } from "./monthly-returns-card";
 import { chartViewFor, comparablePerformanceChartData } from "./performance-chart-series";
 import {
   buildSelectedItemData,
@@ -1135,6 +1136,10 @@ export default function PerformancePage() {
   }, [selectedItemId, performanceData, selectedItems, t]);
 
   const activeChartAnchorId = selectedPerformanceData?.result.id ?? selectedItemId;
+  const activeItem =
+    isAccountsLoading || isAccountsError
+      ? undefined
+      : selectedItems.find((item) => item.id === activeChartAnchorId);
   // The selected item's own figure decides what the chart draws.
   const selectedChartMetric = useMemo(
     () => chartViewFor(performanceData, returnView, activeChartAnchorId ?? null),
@@ -1798,6 +1803,10 @@ export default function PerformancePage() {
             </div>
           </CardContent>
         </Card>
+
+        {activeItem && (
+          <MonthlyReturnsCard item={activeItem} today={todayISO} isMobile={isMobile} />
+        )}
       </div>
     </>
   );
