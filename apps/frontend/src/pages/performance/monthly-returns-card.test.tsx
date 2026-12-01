@@ -59,6 +59,7 @@ function resultWith(
       returnOnCost: {},
     },
     amounts,
+    dataQuality: { status: "ok" },
   } as unknown as PerformanceResult;
 }
 
@@ -429,6 +430,43 @@ describe("MonthlyReturnsCard", () => {
     comeNear();
 
     expect(await screen.findByText(unavailableReason)).toBeVisible();
+  });
+
+  it("says when missing prices or estimated flows may change the returns", async () => {
+    const unpriced = "Some valuation rows exclude unpriced held positions; returns are computed.";
+    const flows = "External cash flow provenance is incomplete for part of this period.";
+    const attribution = "Performance attribution is incomplete for this period.";
+    mocks.calculatePerformanceHistory.mockResolvedValue({
+      ...twoYears,
+      dataQuality: { status: "partial", warnings: [unpriced, flows, attribution] },
+    });
+    await setup(brokerage);
+    comeNear();
+
+    await screen.findByRole("table");
+    expect(screen.getByText(unpriced)).toBeVisible();
+    expect(screen.getByText(flows)).toBeVisible();
+    expect(screen.queryByText(attribution)).not.toBeInTheDocument();
+  });
+
+  it("explains the asterisk on a phone only for a year that has one", async () => {
+    const user = userEvent.setup();
+    await setup(brokerage, { width: 375 });
+    comeNear();
+    expect(await screen.findByText(/Partial month or year$/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "2025" }));
+
+    expect(screen.queryByText("*")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\* Partial month or year$/)).not.toBeInTheDocument();
+  });
+
+  it("writes the number of years as the region does", async () => {
+    mocks.calculatePerformanceHistory.mockResolvedValue(yearly(12));
+    await setup(brokerage, { locale: "fa-IR" });
+    comeNear();
+
+    expect(await screen.findByRole("button", { name: "Show all ۱۲ years" })).toBeVisible();
   });
 
   it.each([1440, 375])(

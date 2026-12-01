@@ -213,7 +213,10 @@ describe("PerformancePage shared scope", () => {
         .map(([request]) => request)
         .filter((request) => !("benchmarkScope" in request));
     const monthlyCard = async () => {
-      const title = await screen.findByText(enPerformance.monthly_returns);
+      // The table's caption has the same text.
+      const title = await screen.findByText(enPerformance.monthly_returns, {
+        selector: "[data-slot=card-title]",
+      });
       return title.closest<HTMLElement>("[data-slot=card]")!;
     };
 
@@ -257,6 +260,59 @@ describe("PerformancePage shared scope", () => {
         expect(pageRequest.dateRange.from).toEqual(new Date(2026, 0, 5));
       },
     );
+
+    // Nothing is chosen, so the page's active item is the first one with a result.
+    it.each([
+      ["no result has loaded", []],
+      ["only the second item has loaded", [{ id: "a" }]],
+    ])("keep the item and the chosen year while %s", async (_, loaded) => {
+      const result = (id: string) => ({ ...resultWithWarning, id });
+      const monthly = {
+        ...resultWithWarning,
+        returns: {
+          ...resultWithWarning.returns,
+          twr: {
+            period: 0.2,
+            series: [
+              { date: "2023-12-31", value: 0 },
+              { date: "2024-12-31", value: 0.1 },
+              { date: "2025-12-31", value: 0.2 },
+            ],
+          },
+        },
+      };
+      let chart = { data: [result(ALL_PORTFOLIO_ITEM.id), result("a")], isLoading: false };
+      mocks.performance.mockImplementation((request) => ({
+        hasErrors: false,
+        errorMessages: [],
+        queries: [],
+        ...("benchmarkScope" in request ? chart : { data: [monthly], isLoading: false }),
+      }));
+      localStorage.setItem(
+        "performance:selectedItems",
+        JSON.stringify([
+          ALL_PORTFOLIO_ITEM,
+          {
+            id: "a",
+            type: "account",
+            name: "Brokerage",
+            accountScope: { type: "account", accountId: "a" },
+          },
+        ]),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(within(await monthlyCard()).getByRole("button", { name: "2024" }));
+      const heading = (await monthlyCard()).querySelector("[data-slot=card-description]")!;
+      const name = heading.textContent;
+
+      chart = { data: loaded.map(({ id }) => result(id)), isLoading: true };
+      act(() => mocks.dateRangeChange?.({ from: new Date(2026, 0, 5), to: new Date(2026, 1, 5) }));
+
+      const card = within(await monthlyCard());
+      expect(card.getByRole("button", { name: "2024" })).toHaveAttribute("aria-pressed", "true");
+      expect(card.getByText(/Full history/)).toHaveTextContent(name!);
+    });
 
     it("ask for nothing when a benchmark is selected", async () => {
       localStorage.setItem(
