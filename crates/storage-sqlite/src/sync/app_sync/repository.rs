@@ -2087,6 +2087,28 @@ fn fill_omitted_rule_payee_fields(fields: &mut Vec<(String, serde_json::Value)>)
     }
 }
 
+/// An app older than the description leaves it out of a CSV create. Once
+/// updated, its migration copies the note into the description of its own row,
+/// so copy it the same way here. This relies on current apps always sending the
+/// field in a create, null when there is none: one that left it out would have
+/// its note copied here but not on its own device.
+fn fill_omitted_csv_description(fields: &mut Vec<(String, serde_json::Value)>) {
+    let text = |column: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == column)
+            .and_then(|(_, value)| value.as_str())
+    };
+    if fields.iter().any(|(key, _)| key == "description") || text("source_system") != Some("CSV") {
+        return;
+    }
+    // SQLite's TRIM, which the migration uses, removes only spaces.
+    let note = text("notes").filter(|note| !note.trim_matches(' ').is_empty());
+    if let Some(note) = note.map(str::to_string) {
+        fields.push(("description".to_string(), serde_json::Value::String(note)));
+    }
+}
+
 fn validate_spending_decimal_field(
     entity: &SyncEntity,
     fields: &[(String, serde_json::Value)],
@@ -3009,6 +3031,18 @@ fn apply_remote_event_lww_tx(
                         applied_entity_change = false;
                     }
 
+                    let upserts = fields
+                        .iter()
+                        .map(|(k, _)| {
+                            let quoted = quote_identifier(k);
+                            format!("{quoted}=excluded.{quoted}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    // Added after `upserts`, so a row already here keeps its own.
+                    if entity == SyncEntity::Activity && op == SyncOperation::Create {
+                        fill_omitted_csv_description(&mut fields);
+                    }
                     let columns = fields
                         .iter()
                         .map(|(k, _)| quote_identifier(k))
@@ -3017,14 +3051,6 @@ fn apply_remote_event_lww_tx(
                     let values = fields
                         .iter()
                         .map(|(_, v)| json_value_to_sql_literal(v))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let upserts = fields
-                        .iter()
-                        .map(|(k, _)| {
-                            let quoted = quote_identifier(k);
-                            format!("{quoted}=excluded.{quoted}")
-                        })
                         .collect::<Vec<_>>()
                         .join(", ");
 
@@ -8605,14 +8631,10 @@ mod tests {
             "an older event does not win"
         );
 
-        // A row that arrived without one takes the first it is given.
-        apply(
-            "filled",
-            SyncOperation::Create,
-            3,
-            payload("filled", "DD GAS", None),
-        )
-        .await;
+        // A row created with none takes the first it is given.
+        let mut without = payload("filled", "DD GAS", None);
+        without["description"] = serde_json::Value::Null;
+        apply("filled", SyncOperation::Create, 3, without).await;
         assert_eq!(stored(&mut conn, "filled").1, None);
         apply(
             "filled",
@@ -8622,6 +8644,107 @@ mod tests {
         )
         .await;
         assert_eq!(stored(&mut conn, "filled").1.as_deref(), Some("DD GAS"));
+    }
+
+    /// An app older than the description sends a CSV create without it, and the
+    /// migration fills it there when that app updates. Replay fills it the same
+    /// way, only when the row is new here.
+    #[tokio::test]
+    async fn replay_copies_the_note_of_an_older_csv_create() {
+        use serde_json::{json, Value};
+
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-older-create").expect("insert account");
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        // `description` is left out of the payload when `None`.
+        let apply = |id: &str, op, seq: i64, source, notes, description: Option<Value>| {
+            let repo = &repo;
+            let id = id.to_string();
+            let (source, notes): (Option<&str>, Option<&str>) = (source, notes);
+            let mut body = json!({
+                "id": id,
+                "account_id": "acc-older-create",
+                "activity_type": "WITHDRAWAL",
+                "status": "POSTED",
+                "activity_date": "2026-01-15T00:00:00Z",
+                "amount": "10",
+                "currency": "USD",
+                "notes": notes,
+                "source_system": source,
+                "is_user_modified": 0,
+                "needs_review": 0,
+                "created_at": "2026-01-15T00:00:00Z",
+                "updated_at": "2026-01-15T00:00:00Z"
+            });
+            if let Some(description) = description {
+                body["description"] = description;
+            }
+            async move {
+                let applied = repo
+                    .apply_remote_event_lww(
+                        SyncEntity::Activity,
+                        id.clone(),
+                        op,
+                        format!("evt-{id}-{seq}"),
+                        format!("2026-02-0{seq}T00:00:00Z"),
+                        seq,
+                        body,
+                    )
+                    .await
+                    .expect("apply");
+                assert!(applied, "{id} {seq}");
+            }
+        };
+        let mut stored = |id: &str| {
+            activities::table
+                .find(id)
+                .select(activities::description)
+                .first::<Option<String>>(&mut conn)
+                .expect("description")
+        };
+        let (create, update) = (SyncOperation::Create, SyncOperation::Update);
+        let (csv, note) = (Some("CSV"), Some(" CARD TESCO 3021 "));
+
+        // Copied as it is, like the migration. Only spaces make a note blank.
+        for (id, source, notes, description, expected) in [
+            ("csv", csv, note, None, note),
+            ("csv-tab", csv, Some("\t"), None, Some("\t")),
+            ("csv-blank", csv, Some("  "), None, None),
+            ("csv-no-note", csv, None, None, None),
+            ("csv-null", csv, note, Some(Value::Null), None),
+            ("csv-cleared", csv, note, Some(json!("")), Some("")),
+            ("csv-own", csv, note, Some(json!("Own")), Some("Own")),
+            ("manual", Some("MANUAL"), note, None, None),
+            ("broker", Some("SNAPTRADE"), note, None, None),
+            ("no-source", None, note, None, None),
+        ] {
+            apply(id, create, 1, source, notes, description).await;
+            assert_eq!(stored(id).as_deref(), expected, "{id}");
+        }
+
+        // Without the field, an edit keeps the copy, an edit and a clear. So
+        // does a create of a row already here.
+        apply("csv", update, 2, csv, Some("Weekly shop"), None).await;
+        assert_eq!(stored("csv").as_deref(), note);
+        for (id, kept) in [
+            ("csv-own", Some("Own")),
+            ("csv-cleared", Some("")),
+            ("csv-null", None),
+        ] {
+            apply(id, update, 2, csv, note, None).await;
+            assert_eq!(stored(id).as_deref(), kept, "{id} after an edit");
+            apply(id, create, 3, csv, note, None).await;
+            assert_eq!(stored(id).as_deref(), kept, "{id} after a create");
+        }
+
+        // A later edit or clear replaces the copy.
+        apply("csv", update, 3, csv, note, Some(json!("Edited"))).await;
+        assert_eq!(stored("csv").as_deref(), Some("Edited"));
+        apply("csv", update, 4, csv, note, Some(json!(""))).await;
+        assert_eq!(stored("csv").as_deref(), Some(""));
+        apply("csv-tab", update, 2, csv, note, Some(Value::Null)).await;
+        assert_eq!(stored("csv-tab"), None);
     }
 
     #[tokio::test]
