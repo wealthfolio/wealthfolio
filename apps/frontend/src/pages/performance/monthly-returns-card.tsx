@@ -22,7 +22,6 @@ import {
 } from "@wealthfolio/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
 import {
   monthlyReturns,
@@ -57,9 +56,9 @@ function shade(value: number, scale: number): string | undefined {
   return `color-mix(in srgb, var(${value > 0 ? "--gain" : "--loss"}) ${percent}%, transparent)`;
 }
 
-function toneClass(value: number): string {
-  if (value === 0) return "text-muted-foreground";
-  return value > 0 ? "text-gain" : "text-loss";
+function toneClass(total: CalendarReturn | null): string {
+  if (!total || total.value === 0) return "text-muted-foreground";
+  return total.value > 0 ? "text-gain" : "text-loss";
 }
 
 function isCapped(month: CalendarReturn | null, scale: number): boolean {
@@ -199,7 +198,7 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
                   <ReturnValue value={month} />
                 </td>
               ))}
-              <td className={cn("px-1 py-0 text-center font-medium", toneClass(total.value))}>
+              <td className={cn("px-1 py-0 text-center font-medium", toneClass(total))}>
                 <ReturnValue value={total} />
               </td>
             </tr>
@@ -239,7 +238,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
       </div>
       <div className="flex items-baseline justify-between gap-2 px-1 text-sm">
         <span>{t("performance:monthly.total")}</span>
-        <span className={cn("font-medium tabular-nums", toneClass(selected.total.value))}>
+        <span className={cn("font-medium tabular-nums", toneClass(selected.total))}>
           <ReturnValue value={selected.total} />
         </span>
       </div>
@@ -326,7 +325,7 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
   };
   const Layout = isCompact ? MonthlyReturnsGrid : MonthlyReturnsTable;
   const hasPartial = (isCompact ? [selected] : visibleYears).some(
-    ({ months, total }) => total.partial || months.some((month) => month?.partial),
+    ({ months, total }) => total?.partial || months.some((month) => month?.partial),
   );
   const barScale = yearBarScale(selected);
   const hasCapped = !isCompact && selected.months.some((month) => isCapped(month, barScale));
@@ -401,9 +400,9 @@ function TimeWeightedInfo() {
 /**
  * Every month and year of the selected account or portfolio, always
  * time-weighted and over its full history, whatever the page's dates and return
- * method. It asks for that history the first time it comes near the screen with
- * its tab open, and from then on whenever another item is selected, but never
- * for a benchmark, whose full history can come from a price provider.
+ * method. It asks for that history the first time it comes near the visible part
+ * of its page, and from then on whenever another item is selected, but never for
+ * a benchmark, whose full history can come from a price provider.
  */
 export function MonthlyReturnsCard({
   item,
@@ -416,13 +415,9 @@ export function MonthlyReturnsCard({
   isMobile: boolean;
 }) {
   const { t } = useTranslation();
-  // A phone renders every Insights tab, and the observer can't tell that this
-  // one is off to the side.
-  const [searchParams] = useSearchParams();
-  const isTabOpen = searchParams.get("tab") === "performance";
   const [isNear, setIsNear] = useState(false);
   const nearRef = useIntersectionObserver(() => setIsNear(true), {
-    enabled: isTabOpen && !isNear,
+    enabled: !isNear,
     rootMargin: "200px",
   });
 

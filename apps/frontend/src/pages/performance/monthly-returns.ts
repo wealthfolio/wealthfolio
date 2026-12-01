@@ -10,7 +10,8 @@ export interface YearReturns {
   year: number;
   /** January to December; null for a month with no return. */
   months: (CalendarReturn | null)[];
-  total: CalendarReturn;
+  /** Null for a year with no return: the series can't measure one after a total loss. */
+  total: CalendarReturn | null;
 }
 
 const MONTHS = 12;
@@ -78,7 +79,7 @@ export function monthlyReturns(
       return measured;
     });
     const total = measure(yearOpening, previous, monthStart(year, 0), monthEnd(year, MONTHS - 1));
-    if (total) result.push({ year, months, total });
+    result.push({ year, months, total });
   }
   return result.reverse();
 }
