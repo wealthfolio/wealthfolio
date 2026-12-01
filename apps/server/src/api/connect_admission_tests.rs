@@ -54,7 +54,7 @@ async fn connect_test_app() -> (
         .merge(crate::api::holdings::router())
         .merge(crate::api::settings::router())
         .merge(crate::api::accounts::router())
-        .merge(crate::api::platforms::router());
+        .merge(crate::api::institutions::router());
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
     let app = app.merge(crate::api::connect::router());
     #[cfg(feature = "device-sync")]
@@ -176,7 +176,7 @@ async fn institutions_are_created_and_listed_behind_the_connect_guard() {
     let (_directory, _root, state, grant, app) = connect_test_app().await;
     let send = |method: &'static str, body: Value| {
         app.clone()
-            .oneshot(profile_request(&grant, "/connect/platforms", method, body))
+            .oneshot(profile_request(&grant, "/institutions", method, body))
     };
 
     let transition = state.connect_transition.clone().write_owned().await;
