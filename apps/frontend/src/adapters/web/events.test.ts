@@ -137,6 +137,57 @@ it("announces an auth failure once and retries silently instead of looping refet
   }
 });
 
+it("grows the reconnect delay when the server keeps closing the stream at once", async () => {
+  vi.useFakeTimers();
+  // Every attempt answers HTTP 200 and then closes the body at once.
+  profileFetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+    const stream = openStream();
+    stream.close();
+    return Promise.resolve(mockStreamResponse(stream, init));
+  });
+  try {
+    const { listenPortfolioUpdateStart } = await import("./events");
+    const unlisten = await listenPortfolioUpdateStart(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    // Attempts at t=0 (1s delay), t=1s (2s delay), t=3s (4s delay): 3 calls
+    // in 3.5s. Resetting on headers alone would give 1s delays and 4 calls.
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(profileFetchMock.mock.calls.length).toBe(3);
+    await unlisten();
+  } finally {
+    vi.useRealTimers();
+    profileFetchMock.mockReset();
+  }
+});
+
+it("restores the initial reconnect delay after a stable connection", async () => {
+  vi.useFakeTimers();
+  const first = openStream();
+  const second = openStream();
+  profileFetchMock
+    .mockImplementationOnce((_url: string, init?: RequestInit) =>
+      Promise.resolve(mockStreamResponse(first, init)),
+    )
+    .mockImplementationOnce((_url: string, init?: RequestInit) =>
+      Promise.resolve(mockStreamResponse(second, init)),
+    );
+  try {
+    const { listenPortfolioUpdateStart } = await import("./events");
+    const unlisten = await listenPortfolioUpdateStart(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    // The stream stays open for 31s: a stable connection.
+    await vi.advanceTimersByTimeAsync(31000);
+    first.close();
+    // The reset delay is 1s, not a grown backoff.
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(profileFetchMock.mock.calls.length).toBe(2);
+    await unlisten();
+  } finally {
+    vi.useRealTimers();
+    profileFetchMock.mockReset();
+  }
+});
+
 it("announces a PROFILE_AUTH_REQUIRED fetch failure once and retries silently", async () => {
   vi.useFakeTimers();
   const errored = vi.fn();

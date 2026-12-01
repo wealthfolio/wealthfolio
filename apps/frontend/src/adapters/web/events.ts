@@ -26,6 +26,8 @@ import {
 
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+/** A stream must stay open this long before it counts as a stable connection. */
+const STABLE_CONNECTION_MS = 30_000;
 
 class ServerEventBridge {
   private readonly listeners = new Map<string, Set<EventCallback<unknown>>>();
@@ -35,6 +37,8 @@ class ServerEventBridge {
   private generation = 0;
   private running = false;
   private reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+  /** Wall-clock time the current stream's headers arrived. */
+  private streamOpenedAtMs = 0;
   /** True once a live stream has been interrupted; cleared on reconnect. */
   private interrupted = false;
   /** True once an auth failure has been announced for this interruption. */
@@ -119,20 +123,24 @@ class ServerEventBridge {
         continue;
       }
 
-      // Headers arrived: the stream is open.
+      // Headers arrived: the stream is open. Record the open time but do
+      // not reset the backoff yet — a server that answers HTTP 200 and
+      // then closes the body at once would reset the delay on every
+      // attempt, so retries would never grow toward the 30-second cap.
       if (this.interrupted) {
         this.interrupted = false;
         this.authFailureAnnounced = false;
         window.dispatchEvent(new Event("wealthfolio:event-stream-reconnected"));
       }
-      this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+      this.streamOpenedAtMs = Date.now();
       try {
-        await this.pump(response, signal);
+        await this.pump(response, signal, generation);
       } catch (error) {
         if (generation !== this.generation || signal.aborted) return;
         if (error instanceof Error && error.message === "PROFILE_LOCKED") return;
         logger.warn("Portfolio event stream error", error);
       }
+      this.maybeResetReconnectDelay();
       if (generation !== this.generation || signal.aborted) return;
       // The server closed the stream (or the reader failed): an interruption.
       this.noteInterruption(true);
@@ -143,6 +151,17 @@ class ServerEventBridge {
     // afterwards would otherwise leave `running` false while a loop runs
     // (and a later listener would start a second, duplicate loop).
     if (generation === this.generation) this.running = false;
+  }
+
+  /**
+   * Restore the initial retry delay only once a connection has proved
+   * stable. A stream that lived less than STABLE_CONNECTION_MS keeps the
+   * backoff it had, so repeated quick closes still grow toward the cap.
+   */
+  private maybeResetReconnectDelay() {
+    if (Date.now() - this.streamOpenedAtMs >= STABLE_CONNECTION_MS) {
+      this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+    }
   }
 
   /** Mark the stream interrupted and, unless silenced, announce the error. */
