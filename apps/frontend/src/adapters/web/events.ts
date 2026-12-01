@@ -88,6 +88,15 @@ class ServerEventBridge {
       } catch (error) {
         if (generation !== this.generation || signal.aborted) return;
         if (error instanceof Error && error.message === "PROFILE_LOCKED") return;
+        if (error instanceof Error && error.message === "PROFILE_AUTH_REQUIRED") {
+          // Session dead before headers: announce once, like the 401/403
+          // branch below — otherwise every retry re-announces and the
+          // profile shell refetches in a loop.
+          this.noteInterruption(!this.authFailureAnnounced);
+          this.authFailureAnnounced = true;
+          await this.sleepBeforeRetry(signal);
+          continue;
+        }
         // Network failure before headers: an interruption like any other.
         this.noteInterruption(true);
         await this.sleepBeforeRetry(signal);
@@ -129,7 +138,11 @@ class ServerEventBridge {
       this.noteInterruption(true);
       await this.sleepBeforeRetry(signal);
     }
-    this.running = false;
+    // A stale loop must not clear a newer loop's running flag: teardown
+    // during the retry sleep starts a new loop, and this one exiting
+    // afterwards would otherwise leave `running` false while a loop runs
+    // (and a later listener would start a second, duplicate loop).
+    if (generation === this.generation) this.running = false;
   }
 
   /** Mark the stream interrupted and, unless silenced, announce the error. */

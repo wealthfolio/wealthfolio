@@ -136,3 +136,25 @@ it("announces an auth failure once and retries silently instead of looping refet
     profileFetchMock.mockReset();
   }
 });
+
+it("announces a PROFILE_AUTH_REQUIRED fetch failure once and retries silently", async () => {
+  vi.useFakeTimers();
+  const errored = vi.fn();
+  window.addEventListener("wealthfolio:event-stream-error", errored);
+  profileFetchMock.mockRejectedValue(new Error("PROFILE_AUTH_REQUIRED"));
+  try {
+    const { listenPortfolioUpdateStart } = await import("./events");
+    const unlisten = await listenPortfolioUpdateStart(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errored).toHaveBeenCalledOnce();
+    // Backoff 1s then 2s: two more attempts, both rejected, neither re-announced.
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(profileFetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(errored).toHaveBeenCalledOnce();
+    await unlisten();
+  } finally {
+    window.removeEventListener("wealthfolio:event-stream-error", errored);
+    vi.useRealTimers();
+    profileFetchMock.mockReset();
+  }
+});
