@@ -2,6 +2,7 @@ import enCommon from "@/i18n/locales/en/common.json";
 import enPerformance from "@/i18n/locales/en/performance.json";
 import type { PerformanceResult, ReturnData, TrackedItem } from "@/lib/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { FormattingProvider } from "@wealthfolio/ui";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
@@ -80,7 +81,7 @@ function yearly(years: number) {
   );
 }
 
-async function setup(item: TrackedItem, { width = 1440 } = {}) {
+async function setup(item: TrackedItem, { width = 1440, locale = "en-US" } = {}) {
   window.innerWidth = width;
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
@@ -92,7 +93,9 @@ async function setup(item: TrackedItem, { width = 1440 } = {}) {
   const ui = (current: TrackedItem) => (
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
+        <FormattingProvider locale={locale}>
+          <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
+        </FormattingProvider>
       </QueryClientProvider>
     </I18nextProvider>
   );
@@ -412,6 +415,35 @@ describe("MonthlyReturnsCard", () => {
     expect(await screen.findByText(text)).toBeVisible();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
+
+  it("gives the engine's own reason, with its date, when there is no plain one", async () => {
+    const unavailableReason = "TWR unavailable for 2025-03-10 because portfolio value is negative.";
+    mocks.calculatePerformanceHistory.mockResolvedValue(
+      resultWith([], {
+        unavailableReason,
+        unavailableReasonCode: "TWR_NEGATIVE_VALUE",
+        period: null,
+      }),
+    );
+    await setup(brokerage);
+    comeNear();
+
+    expect(await screen.findByText(unavailableReason)).toBeVisible();
+  });
+
+  it.each([1440, 375])(
+    "names Gregorian months and years in a region with another calendar (%i px)",
+    async (width) => {
+      await setup(brokerage, { width, locale: "fa-IR" });
+      comeNear();
+
+      // Without the calendar, January would be named after the Persian month Dey.
+      expect(await screen.findByText("ژانویه")).toBeVisible();
+      expect(screen.queryByText("دی")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "۲۰۲۶" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByText("2026")).not.toBeInTheDocument();
+    },
+  );
 
   // Only a mixed portfolio is sure to include an account tracked by transactions.
   it.each([

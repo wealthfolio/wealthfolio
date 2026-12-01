@@ -1,7 +1,8 @@
 import { returnReasonText, returnViewExplainer, returnViewName } from "@/components/return-percent";
+import { yearLabel } from "@/features/spending/lib/year-period";
 import { useIntersectionObserver } from "@/hooks/use-intersection-observer";
 import { useIsCompactTableViewport } from "@/hooks/use-platform";
-import { performanceViewSeries } from "@/lib/performance";
+import { performanceViewReason, performanceViewSeries } from "@/lib/performance";
 import type { TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -60,7 +61,10 @@ function useMonthNames(): string[] {
   return useMemo(
     () =>
       Array.from({ length: 12 }, (_, month) =>
-        formatCalendarDate({ year: 2024, month: month + 1, day: 1 }, { month: "short" }),
+        formatCalendarDate(
+          { year: 2024, month: month + 1, day: 1 },
+          { calendar: "gregory", month: "short" },
+        ),
       ),
     [formatCalendarDate],
   );
@@ -120,6 +124,7 @@ interface YearsProps {
 
 function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
   const { t } = useTranslation();
+  const formatting = useDateFormatting();
   const barScale = yearBarScale(selected);
   const monthNames = useMonthNames();
   return (
@@ -129,7 +134,9 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
         <thead className="text-muted-foreground">
           {/* The bars repeat the selected year's row, so only the row is read out. */}
           <tr aria-hidden="true">
-            <td className="text-foreground text-center font-medium">{selected.year}</td>
+            <td className="text-foreground text-center font-medium">
+              {yearLabel(selected.year, formatting)}
+            </td>
             {selected.months.map((month, index) => (
               <td key={index} className="p-0">
                 <MonthBar month={month} scale={barScale} />
@@ -169,7 +176,7 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
                     year === selected.year && "bg-muted",
                   )}
                 >
-                  {year}
+                  {yearLabel(year, formatting)}
                 </button>
               </th>
               {months.map((month, index) => (
@@ -195,6 +202,7 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
 /** Twelve columns don't fit below 1024 px: one year at a time, as a grid of months. */
 function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
   const { t } = useTranslation();
+  const formatting = useDateFormatting();
   const monthNames = useMonthNames();
   return (
     <div className="flex flex-col gap-3">
@@ -214,7 +222,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
             className="shrink-0 tabular-nums"
             onClick={() => onSelect(year)}
           >
-            {year}
+            {yearLabel(year, formatting)}
           </Button>
         ))}
       </div>
@@ -256,14 +264,10 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
     dateRange: undefined,
   });
   const result = data[0] ?? null;
-  const years = useMemo(
-    () =>
-      monthlyReturns(performanceViewSeries(result, "twr"), {
-        start: result?.amounts?.startDate,
-        today,
-      }),
-    [result, today],
-  );
+  // The hook returns a new result on every render; its series stays the same.
+  const series = performanceViewSeries(result, "twr");
+  const start = result?.amounts?.startDate;
+  const years = useMemo(() => monthlyReturns(series, { start, today }), [series, start, today]);
   const scale = useMemo(() => monthlyReturnScale(years), [years]);
 
   if (hasErrors) {
@@ -285,7 +289,11 @@ function MonthlyReturnsContent({ item, today }: { item: TrackedItem; today: stri
   if (years.length === 0) {
     return (
       <Message>
-        <p>{returnReasonText(result, "twr", t) ?? t("performance:monthly.unavailable")}</p>
+        <p>
+          {returnReasonText(result, "twr", t) ??
+            performanceViewReason(result, "twr") ??
+            t("performance:monthly.unavailable")}
+        </p>
         {/* A mixed portfolio always has such an account; after other reasons there may be none. */}
         {result.returns.twr.unavailableReasonCode === "MIXED_TWR_NOT_APPLICABLE" && (
           <p className="text-foreground mt-1">{t("performance:monthly.choose_transactions")}</p>
@@ -371,8 +379,9 @@ function TimeWeightedInfo() {
 /**
  * Every month and year of the selected account or portfolio, always
  * time-weighted and over its full history, whatever the page's dates and return
- * method. It asks for that history only once it comes near the screen, and
- * never for a benchmark, whose full history can come from a price provider.
+ * method. It asks for that history the first time it comes near the screen, and
+ * from then on whenever another item is selected, but never for a benchmark,
+ * whose full history can come from a price provider.
  */
 export function MonthlyReturnsCard({
   item,
