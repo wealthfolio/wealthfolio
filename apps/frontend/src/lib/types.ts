@@ -1007,30 +1007,6 @@ export interface Asset {
   updatedAt: string; // ISO date string
 }
 
-/** One row of the custom-logo index (no image bytes). */
-export interface AssetLogoSummary {
-  assetId: string;
-  displayCode: string | null;
-  sha256: string;
-  updatedAt: string;
-}
-
-/** A custom logo override for an asset, including the PNG bytes as base64. */
-export interface AssetLogo {
-  assetId: string;
-  mimeType: string;
-  dataBase64: string;
-  sha256: string;
-  width: number;
-  height: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface UpsertAssetLogoInput {
-  dataBase64: string;
-}
-
 /** The kinds of record that can own an uploaded image. */
 export type EntityImageType = "asset" | "platform" | "account" | "goal";
 /** `logo` is a square PNG (assets, platforms, accounts); `cover` a wide JPEG (goals). */

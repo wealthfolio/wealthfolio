@@ -149,20 +149,4 @@ mod tests {
 
         assert!(repository.written.lock().unwrap().is_empty());
     }
-
-    #[tokio::test]
-    async fn asset_logo_wrappers_keep_their_shape() {
-        let (service, _repository) = service();
-        let logo = service
-            .upsert_asset_logo(
-                "asset-1",
-                crate::assets::UpsertAssetLogo {
-                    data_base64: ONE_PX_PNG_BASE64.to_string(),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(logo.asset_id, "asset-1");
-        assert_eq!(logo.mime_type, "image/png");
-    }
 }

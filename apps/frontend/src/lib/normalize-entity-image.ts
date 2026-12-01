@@ -160,14 +160,6 @@ function renderAttempts(mode: ImageNormalizeMode): RenderAttempt[] {
   );
 }
 
-export function normalizeLogoImage(file: Blob): Promise<NormalizedLogoImage> {
-  return normalizeEntityImage(file, "logo");
-}
-
-export function normalizeCoverImage(file: Blob): Promise<NormalizedLogoImage> {
-  return normalizeEntityImage(file, "cover");
-}
-
 export async function normalizeEntityImage(
   file: Blob,
   mode: ImageNormalizeMode,
