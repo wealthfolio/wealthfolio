@@ -79,7 +79,10 @@ const METHOD_LABEL = "settings:accounts.form_cost_basis_method_label";
 
 function renderForm(
   overrides: Partial<Parameters<typeof AccountForm>[0]["defaultValues"]> = {},
-  { isSynced = false }: { isSynced?: boolean } = {},
+  {
+    isSynced = false,
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  }: { isSynced?: boolean; client?: QueryClient } = {},
 ) {
   const defaultValues = {
     id: "8f14e45f-ceea-4e7a-9b5e-3c1d2a6b7f90",
@@ -91,8 +94,7 @@ function renderForm(
     trackingMode: "TRANSACTIONS" as const,
     ...overrides,
   };
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <Dialog open>
         <DialogContent>
@@ -375,6 +377,21 @@ describe("AccountForm institution", () => {
     submit();
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("can be saved while another form's new institution is still being added", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    platformAdapters.createInstitution.mockReturnValue(new Promise(() => undefined));
+    const first = renderForm({ platformId: "bank-1" }, { client });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+    first.unmount();
+
+    renderForm({ id: "another-account" }, { client });
+    expect(client.isMutating()).toBe(1);
+    expect(screen.getByTestId("account-submit-button")).toBeEnabled();
   });
 
   it("can be saved again if adding the institution fails", async () => {

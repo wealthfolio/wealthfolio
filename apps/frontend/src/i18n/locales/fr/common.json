@@ -745,7 +745,7 @@
     "preview_meta": "{{width}}×{{height}} · {{size}} (au lieu de {{original}})",
     "choose_different": "Choisir une autre image",
     "save_logo": "Enregistrer le logo",
-    "reset": "Rétablir le logo par défaut",
+    "reset": "Rétablir l'image par défaut",
     "saved_logo": "Logo enregistré.",
     "reset_done_logo": "Logo par défaut rétabli.",
     "error_unsupported_type": "Fichier non pris en charge. Utilisez une image PNG, JPEG, WebP ou SVG.",
