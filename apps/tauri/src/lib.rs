@@ -479,8 +479,8 @@ pub fn run() {
             commands::entity_image::set_entity_image,
             commands::entity_image::delete_entity_image,
             // Institution commands
-            commands::institutions::get_platforms,
-            commands::institutions::create_platform,
+            commands::institutions::get_institutions,
+            commands::institutions::create_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,

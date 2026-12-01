@@ -1,4 +1,4 @@
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import { formatDistanceToNow } from "@/lib/utils";
 import { useLocalizationSettings, Spinner } from "@wealthfolio/ui";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
@@ -13,7 +13,7 @@ import type { BrokerSyncState, SyncStatus } from "../types";
 interface BrokerSyncStateCardProps {
   syncState: BrokerSyncState;
   account?: Account;
-  platform?: Platform;
+  platform?: Institution;
 }
 
 function buildStatusConfig(t: TFunction): Record<

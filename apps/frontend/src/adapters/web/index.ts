@@ -309,7 +309,7 @@ export {
 } from "../shared/entity-images";
 
 // Institution Commands
-export { createPlatform, getPlatforms } from "../shared/institutions";
+export { createInstitution, getInstitutions } from "../shared/institutions";
 
 // Connect Commands (Broker + Device Sync + Auth)
 export {
