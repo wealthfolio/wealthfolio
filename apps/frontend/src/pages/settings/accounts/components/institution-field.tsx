@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   isKeyboardEventComposing,
   ResponsiveSelect,
@@ -22,6 +22,12 @@ import { cn } from "@/lib/utils";
 
 const NO_INSTITUTION = "__none__";
 const NEW_INSTITUTION = "__new__";
+const CREATE_PLATFORM_KEY = [QueryKeys.PLATFORMS, "create"];
+
+/** True while a new institution is being added. */
+export function useIsCreatingInstitution() {
+  return useIsMutating({ mutationKey: CREATE_PLATFORM_KEY }) > 0;
+}
 
 const platformName = (platform: Platform) => platform.name?.trim() || platform.id;
 
@@ -83,6 +89,7 @@ export function InstitutionField({ value, onChange, readOnly = false }: Institut
   );
 
   const create = useMutation({
+    mutationKey: CREATE_PLATFORM_KEY,
     mutationFn: (name: string) => createPlatform(name),
     onSuccess: (platform) => {
       queryClient.setQueryData<Platform[]>([QueryKeys.PLATFORMS], (previous = []) => [
