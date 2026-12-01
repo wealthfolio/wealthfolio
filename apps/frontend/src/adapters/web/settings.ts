@@ -169,9 +169,12 @@ export const exportDatabaseBackup = async (
     if (!response.ok) throw new Error(result.message || "Backup export failed");
     // The export file itself must also come through profileFetch: a plain
     // <a href> cannot send the Authorization header and 401s in the shell.
+    // Pass the same cancellation signal: without it, cancelling the export
+    // after the POST returns would leave the file download running.
     await downloadViaProfileFetch(
       `${API_PREFIX}/utilities/database/exports/${encodeURIComponent(result.id)}?profileScope=${encodeURIComponent(profileScope())}`,
       result.filename,
+      controller.signal,
     );
     return true;
   } finally {
