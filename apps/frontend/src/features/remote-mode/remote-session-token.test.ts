@@ -61,6 +61,17 @@ describe("remote session token", () => {
     await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
   });
 
+  it("retries the store read after a transient failure instead of caching no session", async () => {
+    setTauriShell(true);
+    mocks.invoke
+      .mockRejectedValueOnce(new Error("keychain busy"))
+      .mockResolvedValueOnce(session("tok-after-retry"));
+    const mod = await import("./remote-session-token");
+    await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
+    await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-after-retry");
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  });
+
   it("set persists and caches; clear forgets without re-reading", async () => {
     setTauriShell(true);
     mocks.invoke.mockResolvedValueOnce(session("tok-old"));

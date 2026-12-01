@@ -35,9 +35,14 @@ export async function getRemoteSessionToken(): Promise<string | null> {
           ? { origin, token: session.token }
           : null;
       })
-      .catch(() => null)
       .then((session) => {
         if (loadingGeneration === generation) cached = session;
+      })
+      .catch(() => {
+        // A transient native-store failure (e.g. keychain rejection) must
+        // not be cached as "no session": leave the cache empty and drop the
+        // in-flight load so the next call retries the read.
+        loading = null;
       });
     await loading;
   }
