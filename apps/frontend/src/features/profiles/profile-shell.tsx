@@ -1102,6 +1102,11 @@ export function ProfileShell({ children }: { children: ReactNode }) {
               {state?.profiles.length === 0 ? t("profiles.create") : t("profiles.add")}
             </Button>
             {!(mode === "unlock" && selected?.lockEnabled) && formError}
+            {/* The lock screen is the dead end when the server is wrong or
+                the session is dead: offer the server switch here, not only
+                on the startup-error screen. Renders nothing outside
+                Remote Mode. */}
+            <RemoteModeChangeServer />
             {state?.pendingDeletions?.map((profile) => (
               <div key={profile.id} className="space-y-2 text-sm">
                 <p>{t("profiles.incompleteDeletion", { name: profile.name })}</p>
