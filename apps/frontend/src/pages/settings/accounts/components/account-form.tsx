@@ -52,7 +52,7 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
 import { useAccountImage } from "@/lib/entity-image-registry";
-import { InstitutionField } from "./institution-field";
+import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
 const CASH_ALLOCATION_DEFAULT_VALUE = "__default__";
@@ -347,6 +347,7 @@ export function AccountForm({
   const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
   const accountImage = useAccountImage(accountId, currentPlatformId);
   const [accountLogoOpen, setAccountLogoOpen] = useState(false);
+  const isCreatingInstitution = useIsCreatingInstitution();
   const renderAccountLogo = (className: string, src?: string) => {
     const image = src ?? accountImage;
     return image ? (
@@ -796,7 +797,8 @@ export function AccountForm({
           <Button
             data-testid="account-submit-button"
             type="submit"
-            disabled={needsSetup && !currentTrackingMode}
+            // Saving before the new institution is selected would leave it out.
+            disabled={(needsSetup && !currentTrackingMode) || isCreatingInstitution}
           >
             {defaultValues?.id ? (
               <Icons.Save className="h-4 w-4" />
