@@ -18,7 +18,7 @@ import type {
   PlansResponse,
   UserInfo,
 } from "@/features/wealthfolio-connect/types";
-import type { Account, Platform } from "@/lib/types";
+import type { Account } from "@/lib/types";
 import type {
   BackendEnableSyncResult,
   BackendRestoreOperation,
@@ -48,15 +48,6 @@ export async function postLoginBootstrap(): Promise<PostLoginBootstrapResult> {
 
 export async function getSyncedAccounts(): Promise<Account[]> {
   return invoke<Account[]>("get_synced_accounts");
-}
-
-export async function getPlatforms(): Promise<Platform[]> {
-  return invoke<Platform[]>("get_platforms");
-}
-
-/** Creates an institution of the user's own (synced), or returns the one with that name. */
-export async function createPlatform(name: string): Promise<Platform> {
-  return invoke<Platform>("create_platform", { name });
 }
 
 export async function listBrokerConnections(): Promise<BrokerConnection[]> {
