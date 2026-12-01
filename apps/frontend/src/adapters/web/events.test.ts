@@ -188,6 +188,39 @@ it("restores the initial reconnect delay after a stable connection", async () =>
   }
 });
 
+it("does not dispatch buffered frames to a replacement listener after teardown", async () => {
+  const stream = openStream();
+  profileFetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+    Promise.resolve(mockStreamResponse(stream, init)),
+  );
+  let unlistenReplacement: (() => Promise<void>) | undefined;
+  try {
+    const { listenPortfolioUpdateStart } = await import("./events");
+    const first = vi.fn();
+    const replacement = vi.fn();
+    let unlistenFirst!: () => Promise<void>;
+    unlistenFirst = await listenPortfolioUpdateStart(() => {
+      first();
+      void unlistenFirst();
+      void listenPortfolioUpdateStart(replacement).then((unlisten) => {
+        unlistenReplacement = unlisten;
+      });
+    });
+    await Promise.resolve();
+    // One chunk carrying two frames: the first unsubscribes and subscribes
+    // the replacement, the second must never reach it.
+    stream.enqueue(
+      "event: portfolio:update-start\ndata: 1\n\nevent: portfolio:update-start\ndata: 2\n\n",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(replacement).not.toHaveBeenCalled();
+  } finally {
+    await unlistenReplacement?.();
+    profileFetchMock.mockReset();
+  }
+});
+
 it("announces a PROFILE_AUTH_REQUIRED fetch failure once and retries silently", async () => {
   vi.useFakeTimers();
   const errored = vi.fn();

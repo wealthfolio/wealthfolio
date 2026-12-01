@@ -193,21 +193,29 @@ class ServerEventBridge {
   }
 
   /** Read SSE frames from the response body and dispatch them by event name. */
-  private async pump(response: Response, signal: AbortSignal): Promise<void> {
+  private async pump(response: Response, signal: AbortSignal, generation: number): Promise<void> {
     const reader = response.body?.getReader();
     if (!reader) return;
     const decoder = new TextDecoder();
     let buffer = "";
     try {
       for (;;) {
-        if (signal.aborted) return;
+        if (generation !== this.generation || signal.aborted) return;
         const { done, value } = await reader.read();
         if (done) return;
+        // A listener may have torn this generation down while the read was
+        // in flight; never dispatch frames from a dead stream.
+        if (generation !== this.generation || signal.aborted) return;
         // Real fetch bodies yield bytes; tolerate string chunks (tests, and
         // any stream that delivers text) rather than throwing in the decoder.
         buffer += typeof value === "string" ? value : decoder.decode(value, { stream: true });
         let match = /\r?\n\r?\n/.exec(buffer);
         while (match) {
+          // A frame's own callback can unsubscribe the last listener and
+          // subscribe a replacement: teardown aborts this generation, and
+          // the remaining buffered frames must not reach the replacement
+          // through the new listener map.
+          if (generation !== this.generation || signal.aborted) return;
           const frame = buffer.slice(0, match.index);
           buffer = buffer.slice(match.index + match[0].length);
           this.dispatchFrame(frame);
