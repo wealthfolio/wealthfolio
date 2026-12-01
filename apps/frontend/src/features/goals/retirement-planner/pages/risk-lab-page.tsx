@@ -871,6 +871,10 @@ function MonteCarloFanChart({
     [result.ageAxis, result.percentiles],
   );
 
+  // Keep the two captions apart: the earlier line's caption sits on its left,
+  // the later line's on its right.
+  const medianFiBeforeGoal = result.medianFireAge != null && result.medianFireAge < desiredAge;
+
   return (
     <ResponsiveContainer width="100%" height={300}>
       <AreaChart data={chartData} margin={{ top: 18, right: 28, left: 0, bottom: 0 }}>
@@ -908,7 +912,7 @@ function MonteCarloFanChart({
               {...props}
               value={t("goals:risk_lab.chart.goal_at_age", { label: goalLabel, age: desiredAge })}
               fill={CHART.reference}
-              side="left"
+              side={medianFiBeforeGoal ? "right" : "left"}
             />
           )}
         />
@@ -923,7 +927,7 @@ function MonteCarloFanChart({
                 {...props}
                 value={t("goals:risk_lab.chart.median_fi_at_age", { age: result.medianFireAge })}
                 fill={CHART.success}
-                side="right"
+                side={medianFiBeforeGoal ? "left" : "right"}
               />
             )}
           />
