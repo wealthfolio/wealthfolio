@@ -1678,6 +1678,40 @@ mod tests {
         }
     }
 
+    /// An account without a saved mapping gets core's default one, here for a
+    /// file that is not the app's own export.
+    #[tokio::test]
+    async fn test_the_default_mapping_keeps_both_texts() {
+        let mut env = MockEnvironment::new();
+        env.account_service = Arc::new(MockAccountService {
+            accounts: vec![account_with_type(
+                "card-1",
+                "Visa",
+                "USD",
+                account_types::CREDIT_CARD,
+            )],
+        });
+        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+            import_mapping: Some(ImportMappingData::default()),
+            ..Default::default()
+        });
+        let csv = "date,amount,comment,description\n\
+                   2026-01-15,12.40,Weekly shop,CARD TESCO 3021";
+        let tool = ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+        let args = serde_json::from_value(serde_json::json!({
+            "attachmentName": ATTACHMENT_NAME,
+            "accountId": "card-1",
+        }))
+        .unwrap();
+
+        let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+        let fields = &result.applied_mapping.field_mappings;
+        let column = |name: &str| FieldMappingValue::Single(name.to_string());
+        assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column("description")));
+        assert_eq!(fields.get(FIELD_NOTES), Some(&column("comment")));
+        assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+    }
+
     #[tokio::test]
     async fn test_import_csv_credit_card_returns_transaction_mapping() {
         let mut env = MockEnvironment::new();
