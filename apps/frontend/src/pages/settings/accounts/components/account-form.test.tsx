@@ -351,6 +351,49 @@ describe("AccountForm institution", () => {
     expect(institutionSelect()).toHaveValue("bank-new");
   });
 
+  it("can't be saved until the new institution is added, then saves with it", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    let finish: (platform: typeof created) => void = () => undefined;
+    platformAdapters.createPlatform.mockReturnValue(
+      new Promise<typeof created>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderForm({ platformId: "bank-1" });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    expect(screen.getByTestId("account-submit-button")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+    submit();
+
+    platformAdapters.getPlatforms.mockResolvedValue([BANK, BROKER, created]);
+    finish(created);
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeEnabled());
+    expect(mutations.update).not.toHaveBeenCalled();
+
+    submit();
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("can be saved again if adding the institution fails", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    platformAdapters.createPlatform.mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    renderForm({ platformId: "bank-1" });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+
+    fail(new Error("failed"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeEnabled());
+  });
+
   it.each([
     ["composing", { isComposing: true }],
     ["WebKit key code 229", { keyCode: 229 }],

@@ -11,7 +11,10 @@ import { AccountForm } from "./account-form";
 
 const mutations = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
 // The institution picker loads platforms; this test is about error messages.
-vi.mock("./institution-field", () => ({ InstitutionField: () => null }));
+vi.mock("./institution-field", () => ({
+  InstitutionField: () => null,
+  useIsCreatingInstitution: () => false,
+}));
 vi.mock("./use-account-mutations", () => ({
   useAccountMutations: () => ({
     createAccountMutation: { mutate: mutations.create },
