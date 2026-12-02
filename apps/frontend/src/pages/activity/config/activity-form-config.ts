@@ -495,6 +495,13 @@ export const ACTIVITY_FORM_CONFIG: Record<
         sourceCurrency,
         destinationCurrency,
         assetId: transferIsSecurity ? (activity?.assetSymbol ?? activity?.assetId ?? null) : null,
+        // The stored asset itself, so an edit keeps it (a bond stays a bond)
+        // instead of resolving a new one from the symbol.
+        ...(transferIsSecurity && {
+          existingAssetId: activity?.assetId ?? undefined,
+          symbolInstrumentType: activity?.instrumentType ?? undefined,
+          symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
+        }),
         quantity: transferIsSecurity ? (absNum(activity?.quantity) ?? null) : null,
         unitPrice: transferIsSecurity ? (absNum(activity?.unitPrice) ?? null) : null,
         comment: editableNote(activity?.comment, activity) ?? null,

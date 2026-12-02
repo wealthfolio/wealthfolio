@@ -1894,10 +1894,37 @@ pub(crate) mod tests {
                 let activity = self.create_activity(new_activity).await?;
                 created.push(activity);
             }
+            // A paired unlink detaches both legs after the edit, as the SQLite
+            // batch does; only a leg that is still a transfer is marked external.
+            let unlink_pairs: Vec<(String, String)> = updates
+                .iter()
+                .filter_map(|update| {
+                    update
+                        .unlink_transfer_pair_id
+                        .clone()
+                        .map(|other| (update.id.clone(), other))
+                })
+                .collect();
             let mut updated = Vec::new();
             for update in updates {
                 let activity = self.update_activity(update).await?;
                 updated.push(activity);
+            }
+            for (edited, other) in unlink_pairs {
+                let mut activities = self.activities.lock().unwrap();
+                for row in activities
+                    .iter_mut()
+                    .filter(|row| row.id == edited || row.id == other)
+                {
+                    row.source_group_id = None;
+                    if matches!(row.activity_type.as_str(), "TRANSFER_IN" | "TRANSFER_OUT") {
+                        row.metadata = Some(json!({ "flow": { "is_external": true } }));
+                    }
+                    match updated.iter_mut().find(|saved| saved.id == row.id) {
+                        Some(saved) => *saved = row.clone(),
+                        None => updated.push(row.clone()),
+                    }
+                }
             }
             Ok(ActivityBulkMutationResult {
                 created,
@@ -2301,6 +2328,8 @@ pub(crate) mod tests {
         ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
@@ -2600,6 +2629,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-cad".to_string(),
@@ -2661,6 +2692,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-recalc".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -2735,6 +2768,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-cad".to_string(),
@@ -2799,6 +2834,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-mini".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -2992,6 +3029,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-swap".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3054,6 +3093,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-tag".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3119,6 +3160,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-meta".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3313,6 +3356,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3483,6 +3528,8 @@ pub(crate) mod tests {
         let update = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "deposit-draft".to_string(),
             account_id: "acc-usd".to_string(),
@@ -3533,6 +3580,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "deposit-draft".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3588,6 +3637,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-custom".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -3642,6 +3693,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-edited".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -4944,6 +4997,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-custom-econ".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -4999,6 +5054,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-calc-econ".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -5056,6 +5113,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-fee-waived".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -5113,6 +5172,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-reviewed".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -5261,6 +5322,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-edit".to_string(),
                 account_id: "acc-final".to_string(),
@@ -5445,6 +5508,8 @@ pub(crate) mod tests {
         let update = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: stored.id.clone(),
             account_id: "acc-final".to_string(),
@@ -5555,6 +5620,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-legacy".to_string(),
                 account_id: "acc-final".to_string(),
@@ -5777,6 +5844,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: created.id.clone(),
                 account_id: "acc-final".to_string(),
@@ -5837,6 +5906,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-to-jpy".to_string(),
                 account_id: "acc-final".to_string(),
@@ -5889,6 +5960,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: created.id.clone(),
                 account_id: "acc-final".to_string(),
@@ -5939,6 +6012,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-to-crypto".to_string(),
                 account_id: "acc-final".to_string(),
@@ -5996,6 +6071,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "buy-to-option".to_string(),
                 account_id: "acc-usd".to_string(),
@@ -6061,6 +6138,8 @@ pub(crate) mod tests {
                 updates: vec![ActivityUpdate {
                     description: None,
                     unlink_transfer_pair_id: None,
+                    retype: false,
+                    unlink_transfer_group_id: None,
                     split_review: None,
                     id: "grid-row".to_string(),
                     account_id: "acc-usd".to_string(),
@@ -7002,6 +7081,76 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string()
             .contains("positive amount ratio"));
+    }
+
+    #[tokio::test]
+    async fn retyping_a_linked_leg_into_a_split_announces_the_split() {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let fx_service = Arc::new(MockFxService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        let event_sink = Arc::new(MockDomainEventSink::new());
+
+        account_service.add_account(create_test_account("acc-1", "USD"));
+        account_service.add_account(create_test_account("acc-2", "USD"));
+        asset_service.add_asset(create_test_asset("AAPL", "USD"));
+        for (id, account_id, activity_type) in [
+            ("out-1", "acc-1", "TRANSFER_OUT"),
+            ("in-1", "acc-2", "TRANSFER_IN"),
+        ] {
+            let mut leg = create_stored_activity(id, account_id, Some("AAPL"));
+            leg.activity_type = activity_type.to_string();
+            leg.source_group_id = Some("group-1".to_string());
+            leg.metadata = Some(serde_json::json!({ "flow": { "is_external": false } }));
+            activity_repository.add_activity(leg);
+        }
+
+        let activity_service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            asset_service,
+            fx_service,
+            Arc::new(MockQuoteService),
+        )
+        .with_event_sink(event_sink.clone());
+
+        let mut update = create_test_activity_update(
+            "out-1",
+            "acc-1",
+            Some(AssetResolutionInput {
+                id: Some("AAPL".to_string()),
+                ..Default::default()
+            }),
+            "USD",
+        );
+        update.activity_type = "SPLIT".to_string();
+        update.quantity = None;
+        update.unit_price = None;
+        update.amount = Some(Some(dec!(2)));
+        update.unlink_transfer_pair_id = Some("in-1".to_string());
+        update.split_review = Some(Vec::new());
+
+        activity_service
+            .update_activity(update)
+            .await
+            .expect("retype the linked leg");
+
+        // One batch: the edited leg is the split, both legs are detached, and
+        // only the leg still a transfer is marked external.
+        let edited = activity_repository.get_activity("out-1").unwrap();
+        let other = activity_repository.get_activity("in-1").unwrap();
+        assert_eq!(edited.activity_type, "SPLIT");
+        assert!(edited.source_group_id.is_none());
+        assert!(other.source_group_id.is_none());
+        assert_eq!(
+            other.metadata.as_ref().unwrap()["flow"]["is_external"],
+            serde_json::json!(true)
+        );
+        assert!(event_sink.events().iter().any(|event| matches!(
+            event,
+            DomainEvent::AssetSplitActivitiesChanged { asset_ids, .. }
+                if asset_ids == &["AAPL".to_string()]
+        )));
     }
 
     #[tokio::test]
@@ -18247,6 +18396,8 @@ pub(crate) mod tests {
                 updates: vec![ActivityUpdate {
                     description: None,
                     unlink_transfer_pair_id: None,
+                    retype: false,
+                    unlink_transfer_group_id: None,
                     split_review: None,
                     id: "cash-activity".to_string(),
                     account_id: "acc-usd".to_string(),
@@ -20184,6 +20335,8 @@ pub(crate) mod tests {
         let update = crate::activities::ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "transfer-out".to_string(),
             account_id: "acc-out".to_string(),
@@ -20274,6 +20427,8 @@ pub(crate) mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "deposit-1".to_string(),
                 account_id: "acc-1".to_string(),
@@ -20344,6 +20499,8 @@ pub(crate) mod tests {
             .update_activity(crate::activities::ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
@@ -20416,6 +20573,8 @@ pub(crate) mod tests {
             .update_activity(crate::activities::ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
@@ -20489,6 +20648,8 @@ pub(crate) mod tests {
             .update_activity(crate::activities::ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
@@ -22076,6 +22237,8 @@ pub(crate) mod tests {
                 let mut update = ActivityUpdate {
                     description: None,
                     unlink_transfer_pair_id: None,
+                    retype: false,
+                    unlink_transfer_group_id: None,
                     split_review: None,
                     id: primary.id.clone(),
                     account_id: primary.account_id.clone(),
@@ -22202,7 +22365,7 @@ pub(crate) mod tests {
                     let before = stored_snapshot(&repository);
                     let preview = service.preview_activity_update(ActivityUpdate {
                         description: None,
-                        unlink_transfer_pair_id: None,
+                        unlink_transfer_pair_id: None, retype: false, unlink_transfer_group_id: None,
                         split_review: None,
                         id: primary.id.clone(),
                         account_id: primary.account_id.clone(),
@@ -22633,6 +22796,8 @@ pub(crate) mod tests {
         let update = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "pair-out".to_string(),
             account_id: "acc-a".to_string(),
@@ -24536,6 +24701,8 @@ pub(crate) mod tests {
         ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "activity-charges".to_string(),
             account_id: "acc-usd".to_string(),

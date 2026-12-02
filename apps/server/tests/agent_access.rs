@@ -6494,6 +6494,241 @@ async fn reviewed_external_transfer_edit_is_atomic_and_preserves_the_other_legs_
 }
 
 #[tokio::test]
+async fn retyping_a_linked_transfer_leg_unlinks_the_pair_in_the_same_write() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let destination = create_eur_account(&server, &cookie, "Retype destination").await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":destination["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]));
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+    let stored = |row: &serde_json::Value| -> (String, Option<String>, serde_json::Value) {
+        db.query_row(
+            "SELECT activity_type, source_group_id, metadata FROM activities WHERE id=?1",
+            [row["id"].as_str().unwrap()],
+            |r| {
+                let metadata: Option<String> = r.get(2)?;
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    metadata
+                        .and_then(|m| serde_json::from_str(&m).ok())
+                        .unwrap_or(serde_json::Value::Null),
+                ))
+            },
+        )
+        .unwrap()
+    };
+
+    // Without the paired unlink the type change is refused and the pair stays.
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"WITHDRAWAL","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","metadata":"{\"flow\":{}}"});
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&update)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert!(stored(&incoming).1.is_some());
+
+    // A type the save refuses leaves the pair linked: the unlink is part of it.
+    let refused = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"BUY","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","unlinkTransferPairId":incoming["id"],"metadata":"{\"flow\":{}}"});
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&refused)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert!(stored(&incoming).1.is_some());
+    assert_eq!(stored(&outgoing).0, "TRANSFER_OUT");
+
+    update["unlinkTransferPairId"] = incoming["id"].clone();
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    update["splitReview"] = review[0].clone();
+
+    // The editor saw another link group (the pair was linked again since):
+    // the save is refused in the writing transaction and the pair stays.
+    let opened_group = stored(&outgoing).1.unwrap();
+    update["unlinkTransferGroupId"] = serde_json::json!("an-earlier-group");
+    let response = server
+        .client
+        .put(format!("{}/api/v1/activities", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&update)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert!(stored(&outgoing).1.is_some());
+    assert_eq!(stored(&outgoing).0, "TRANSFER_OUT");
+
+    update["unlinkTransferGroupId"] = serde_json::json!(opened_group);
+    api_put(&server, &cookie, "activities", update).await;
+
+    let (edited_type, edited_group, edited_metadata) = stored(&outgoing);
+    assert_eq!(edited_type, "WITHDRAWAL");
+    assert!(edited_group.is_none());
+    // The retyped row is not a transfer, so the unlink leaves it unflagged.
+    assert_ne!(edited_metadata["flow"]["is_external"], true);
+    let (other_type, other_group, other_metadata) = stored(&incoming);
+    assert_eq!(other_type, "TRANSFER_IN");
+    assert!(other_group.is_none());
+    assert_eq!(other_metadata["flow"]["is_external"], true);
+}
+
+#[tokio::test]
+async fn retyping_a_linked_manual_leg_replaces_its_legacy_type_override() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let destination = create_eur_account(&server, &cookie, "Legacy override destination").await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":destination["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]));
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+    // A legacy manual row: stored as FEE, shown as TRANSFER_OUT through an override.
+    db.execute(
+        "UPDATE activities SET activity_type='FEE', activity_type_override='TRANSFER_OUT' WHERE id=?1",
+        [outgoing["id"].as_str().unwrap()],
+    )
+    .unwrap();
+
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":"12.50","unlinkTransferPairId":incoming["id"],"metadata":"{\"flow\":{}}"});
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    update["splitReview"] = review[0].clone();
+    api_put(&server, &cookie, "activities", update).await;
+
+    let (raw, type_override, group): (String, Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT activity_type, activity_type_override, source_group_id FROM activities WHERE id=?1",
+            [outgoing["id"].as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((raw.as_str(), type_override), ("FEE", None));
+    assert!(group.is_none());
+}
+
+#[tokio::test]
+async fn a_chosen_type_replaces_a_legacy_override_that_a_plain_edit_keeps() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let (cash, _, _, _, _) = category_save_fixture(&server, &cookie).await;
+    let profile = api_post(
+        &server,
+        &cookie,
+        "profiles/get_profile_state",
+        serde_json::json!({}),
+    )
+    .await;
+    let path = server
+        ._tmp
+        .path()
+        .join("profiles")
+        .join(profile["session"]["profileId"].as_str().unwrap())
+        .join("app.db");
+    let db = wealthfolio_storage_sqlite::db::DbAccess::plaintext(path.to_str().unwrap())
+        .connect_rusqlite()
+        .unwrap();
+
+    for (retype, expected_override, amount) in
+        [(false, Some("TRANSFER_OUT"), "2.50"), (true, None, "3.50")]
+    {
+        let row = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":amount})).await;
+        // A legacy manual row: stored as FEE, shown as TRANSFER_OUT through an override.
+        db.execute(
+            "UPDATE activities SET activity_type_override='TRANSFER_OUT' WHERE id=?1",
+            [row["id"].as_str().unwrap()],
+        )
+        .unwrap();
+        // Sending the stored type is a plain edit unless the user chose it.
+        api_put(
+            &server,
+            &cookie,
+            "activities",
+            serde_json::json!({"id":row["id"],"accountId":cash["id"],"activityType":"FEE","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","amount":amount,"retype":retype}),
+        )
+        .await;
+        let stored: Option<String> = db
+            .query_row(
+                "SELECT activity_type_override FROM activities WHERE id=?1",
+                [row["id"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored.as_deref(), expected_override, "retype={retype}");
+    }
+}
+
+#[tokio::test]
 async fn transfer_edits_preserve_classification_and_unlink_only_counterpart_fields() {
     let server = spawn_server(true, false).await;
     let cookie = login(&server).await;

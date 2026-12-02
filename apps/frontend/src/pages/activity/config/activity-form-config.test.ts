@@ -127,6 +127,32 @@ describe("fee and tax lines", () => {
   });
 });
 
+describe("securities transfer defaults", () => {
+  it("keeps the stored asset, its kind and quote currency when editing", () => {
+    const defaults = ACTIVITY_FORM_CONFIG.TRANSFER.getDefaults(
+      {
+        activityType: ActivityType.TRANSFER_IN,
+        accountId: "a",
+        assetId: "asset-bond",
+        assetSymbol: "BOND1",
+        instrumentType: InstrumentType.BOND,
+        assetQuoteCcy: "EUR",
+        currency: "EUR",
+        quantity: "10",
+      },
+      [],
+    );
+
+    expect(defaults).toMatchObject({
+      transferMode: "securities",
+      assetId: "BOND1",
+      existingAssetId: "asset-bond",
+      symbolInstrumentType: InstrumentType.BOND,
+      symbolQuoteCcy: "EUR",
+    });
+  });
+});
+
 describe("cash transfer defaults", () => {
   it.each([ActivityType.TRANSFER_OUT, ActivityType.TRANSFER_IN])(
     "derives the execution rate from actual amounts when editing %s",
