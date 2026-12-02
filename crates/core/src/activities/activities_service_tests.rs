@@ -20984,16 +20984,152 @@ pub(crate) mod tests {
         }
     }
 
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored, so sync keeps a bare date as received.
+    /// Day-precision broker feeds (bare YYYY-MM-DD or exact UTC midnight such
+    /// as Schwab's `T00:00:00Z`) land on the broker's calendar day in the
+    /// configured timezone, while real intraday timestamps and non-UTC offsets
+    /// keep their exact instant.
     #[tokio::test]
-    async fn sync_keeps_a_bare_broker_date() {
-        let result = dated_service("America/Toronto")
-            .prepare_activities_for_sync(vec![dated_deposit("2026-04-01")], &bank_account())
+    async fn sync_places_date_only_broker_dates_on_their_day_and_keeps_intraday_timestamps() {
+        for (timezone, received, expected) in [
+            // Bare calendar dates west of UTC move to local midnight.
+            ("America/Toronto", "2026-04-01", "2026-04-01T00:00:00-04:00"),
+            // Schwab-style UTC midnight timestamps west of UTC (DST and standard time).
+            (
+                "America/New_York",
+                "2026-07-15T00:00:00Z",
+                "2026-07-15T00:00:00-04:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00+00:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/Los_Angeles",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-08:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.000Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            // DST spring-forward skipping midnight, extreme west/east offsets,
+            // and minimum supported date boundary.
+            (
+                "America/Santiago",
+                "2024-09-08T00:00:00Z",
+                "2024-09-08T01:00:00-03:00",
+            ),
+            (
+                "Pacific/Honolulu",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-10:00",
+            ),
+            (
+                "Pacific/Kiritimati",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "1970-01-01T00:00:00Z",
+                "1970-01-01T00:00:00-05:00",
+            ),
+            // At or east of UTC, UTC midnight already falls on the same calendar day.
+            ("UTC", "2026-11-25T00:00:00Z", "2026-11-25T00:00:00Z"),
+            (
+                "Europe/Paris",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            ("UTC", "2026-04-01", "2026-04-01"),
+            // Real intraday timestamps, broker-local midnights, subsecond timestamps,
+            // and explicit non-UTC offsets keep their exact instant.
+            (
+                "America/New_York",
+                "2026-11-25T05:00:00Z",
+                "2026-11-25T05:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T14:32:10Z",
+                "2026-11-25T14:32:10Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.123Z",
+                "2026-11-25T00:00:00.123Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00-05:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+        ] {
+            let result = dated_service(timezone)
+                .prepare_activities_for_sync(vec![dated_deposit(received)], &bank_account())
+                .await
+                .unwrap_or_else(|error| panic!("{timezone} {received:?}: {error}"));
+            assert!(
+                result.errors.is_empty(),
+                "{timezone} {received:?}: {:?}",
+                result.errors
+            );
+            assert_eq!(
+                result.prepared[0].activity.activity_date, expected,
+                "{timezone} {received:?}"
+            );
+        }
+    }
+
+    /// Manual entries with an explicit UTC midnight timestamp (e.g. a user in
+    /// Eastern Time selecting 7:00 PM EST / 8:00 PM EDT) keep their instant.
+    #[tokio::test]
+    async fn manual_create_keeps_explicit_utc_midnight_timestamp() {
+        let created = dated_service("America/New_York")
+            .create_activity(dated_deposit("2026-11-25T00:00:00Z"))
             .await
-            .expect("sync preparation");
-        assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert_eq!(result.prepared[0].activity.activity_date, "2026-04-01");
+            .expect("manual create");
+        assert_eq!(created.activity_date, instant("2026-11-25T00:00:00Z"));
+    }
+
+    /// 24/7 crypto accounts can execute legitimately at 00:00:00Z (e.g.
+    /// scheduled recurring buys), so sync keeps explicit UTC midnight instants
+    /// on crypto accounts while still normalizing bare YYYY-MM-DD dates.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_on_crypto_accounts_but_normalizes_bare_dates() {
+        let mut crypto_account = bank_account();
+        crypto_account.account_type = crate::accounts::account_types::CRYPTOCURRENCY.to_string();
+
+        let service = dated_service("America/New_York");
+        let utc_midnight = service
+            .prepare_activities_for_sync(
+                vec![dated_deposit("2026-11-25T00:00:00Z")],
+                &crypto_account,
+            )
+            .await
+            .expect("crypto sync");
+        assert!(utc_midnight.errors.is_empty());
+        assert_eq!(
+            utc_midnight.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
+
+        let bare_date = service
+            .prepare_activities_for_sync(vec![dated_deposit("2026-11-25")], &crypto_account)
+            .await
+            .expect("crypto bare date sync");
+        assert!(bare_date.errors.is_empty());
+        assert_eq!(
+            bare_date.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00-05:00"
+        );
     }
 
     #[tokio::test]

@@ -186,7 +186,7 @@ pub fn project_accounts(
         // Each account folding today, with how far its activities got. The
         // account is taken out and put back once its day is closed: a day's
         // fold reads only its own account, so there is no need to copy it.
-        let mut folds: Vec<(&AccountId, &[&EconomicEvent], usize, Option<AccountState>)> =
+        let mut folds: Vec<(&AccountId, Vec<&EconomicEvent>, usize, Option<AccountState>)> =
             Vec::new();
         for account_id in
             order_by_transfer_dependencies(&eligible, &by_account_day, &facts.transfer_pairs, day)
@@ -195,8 +195,8 @@ pub fn project_accounts(
             let events = by_account_day
                 .get(account_id)
                 .and_then(|days| days.get(&day))
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+                .cloned()
+                .unwrap_or_default();
             if !is_first_day && events.is_empty() {
                 continue;
             }
@@ -209,8 +209,11 @@ pub fn project_accounts(
         // Accounts fold in that order, except that one waits at an incoming
         // security transfer whose outgoing leg another account folds later
         // today: transfers both ways on one day make the order a cycle, and
-        // lots must leave before they arrive. When every account waits (legs
-        // dated against each other), the first goes on regardless.
+        // lots must leave before they arrive. When every account waits, first
+        // promote an independent same-timestamp activity (e.g. an outgoing
+        // transfer of a different asset) ahead of a blocked incoming leg; only
+        // if no independent same-timestamp work exists (a true cycle or legs
+        // dated against each other) does the first account go on regardless.
         let today: BTreeSet<&ActivityId> = folds
             .iter()
             .flat_map(|(_, events, _, _)| events.iter().map(|e| &e.source))
@@ -223,7 +226,7 @@ pub fn project_accounts(
                 let Some(mut account) = slot.take() else {
                     continue;
                 };
-                let events: &[&EconomicEvent] = events;
+                let events: &[&EconomicEvent] = events.as_slice();
                 let end = if std::mem::take(&mut force) {
                     let source = &events[*next].source;
                     *next
@@ -267,7 +270,19 @@ pub fn project_accounts(
                     });
                 state.accounts.insert((*account_id).clone(), closed);
             }
-            force = !moved;
+            force = if moved {
+                false
+            } else {
+                !folds.iter_mut().any(|(_, events, next, slot)| {
+                    slot.is_some()
+                        && promote_independent_same_instant(
+                            &mut events[*next..],
+                            &projector,
+                            &today,
+                            &applied,
+                        )
+                })
+            };
         }
     }
     state.date = range.end;
@@ -279,6 +294,49 @@ pub fn project_accounts(
         closures: run.closures,
         diagnostics: run.diagnostics,
     })
+}
+
+/// When every account is waiting at a blocked incoming security transfer,
+/// promotes the first unblocked same-timestamp activity whose asset footprint
+/// does not overlap any earlier pending event at that timestamp. This breaks
+/// bidirectional same-timestamp security-transfer cycles without dropping
+/// carried-over lots or reordering events on the same asset.
+fn promote_independent_same_instant(
+    events: &mut [&EconomicEvent],
+    projector: &Projector<'_>,
+    today: &BTreeSet<&ActivityId>,
+    applied: &BTreeSet<&ActivityId>,
+) -> bool {
+    let Some(first) = events.first() else {
+        return false;
+    };
+    let head_ts = first.timestamp;
+    let mut blocked_assets: BTreeSet<&AssetId> = BTreeSet::new();
+    let mut i = 0;
+    while i < events.len() && events[i].timestamp == head_ts {
+        let source = &events[i].source;
+        let group_len = events[i..]
+            .iter()
+            .take_while(|e| e.source == *source)
+            .count();
+        let group = &events[i..i + group_len];
+        if i > 0 {
+            let blocked = group
+                .iter()
+                .any(|e| projector.awaits_outgoing_leg(e, today, applied));
+            let overlaps = group
+                .iter()
+                .flat_map(|e| footprint(e))
+                .any(|asset| blocked_assets.contains(asset));
+            if !blocked && !overlaps {
+                events[..i + group_len].rotate_right(group_len);
+                return true;
+            }
+        }
+        blocked_assets.extend(group.iter().flat_map(|e| footprint(e)));
+        i += group_len;
+    }
+    false
 }
 
 /// Kahn topological order: transfer sources before their paired destinations

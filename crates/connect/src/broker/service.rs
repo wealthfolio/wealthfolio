@@ -659,6 +659,13 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             // Parse activity date for idempotency key computation
             let activity_datetime: DateTime<Utc> = DateTime::parse_from_rfc3339(&act.activity_date)
                 .map(|dt| dt.with_timezone(&Utc))
+                .or_else(|_| {
+                    NaiveDate::parse_from_str(&act.activity_date, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                        .map(|dt| dt.and_utc())
+                        .ok_or(())
+                })
                 .unwrap_or_else(|_| Utc::now());
 
             // Collect quote data from BUY/SELL activities with a resolved asset and non-zero price

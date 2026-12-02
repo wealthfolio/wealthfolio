@@ -1924,23 +1924,62 @@ impl ActivityService {
         let activity_date = activity_date.trim();
         let timezone = self.configured_timezone();
         if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
-            validate_activity_date_in_timezone(activity_date, timezone)?;
-            let instant = calendar_day_instant(day, timezone);
-            // At or east of UTC that is UTC midnight: keep the date as given.
-            return Ok(if instant.time() == chrono::NaiveTime::MIN {
-                activity_date.to_string()
-            } else {
-                instant.with_timezone(&timezone).to_rfc3339()
-            });
+            return Self::normalize_calendar_day(day, activity_date, timezone);
         }
         Self::validate_activity_timestamp(activity_date, timezone)
     }
 
-    /// Validates a synced activity date and keeps a bare date as received.
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored that way.
-    fn validate_synced_activity_date(&self, activity_date: &str) -> Result<String> {
-        Self::validate_activity_timestamp(activity_date, self.configured_timezone())
+    /// Validates a synced broker activity date and places date-only broker dates
+    /// (`YYYY-MM-DD`, or exact UTC midnight such as `2026-11-25T00:00:00Z` when
+    /// `treat_utc_midnight_as_date_only` is true) on their calendar day in the
+    /// configured timezone via [`calendar_day_instant`].
+    ///
+    /// Day-precision broker feeds (e.g. Schwab read-only, Edward Jones, Chase,
+    /// Citi) emit calendar dates padded to UTC midnight (`T00:00:00Z`), which
+    /// falls on the previous evening west of UTC (e.g. 7pm EST / 8pm EDT).
+    /// `calendar_day_instant` keeps the same UTC calendar date (`%Y-%m-%d`), so
+    /// idempotency keys and broker quote dates remain unchanged, while landing on
+    /// the broker's trade date in the configured timezone. Real intraday
+    /// timestamps, non-UTC offsets, and 24/7 crypto UTC-midnight timestamps keep
+    /// their exact instant.
+    fn validate_synced_activity_date(
+        &self,
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Result<String> {
+        let activity_date = activity_date.trim();
+        let timezone = self.configured_timezone();
+        if let Some(day) = Self::date_only_utc_day(activity_date, treat_utc_midnight_as_date_only) {
+            return Self::normalize_calendar_day(day, activity_date, timezone);
+        }
+        Self::validate_activity_timestamp(activity_date, timezone)
+    }
+
+    fn date_only_utc_day(
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Option<NaiveDate> {
+        if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
+            return Some(day);
+        }
+        if !treat_utc_midnight_as_date_only {
+            return None;
+        }
+        let dt = DateTime::parse_from_rfc3339(activity_date).ok()?;
+        (dt.offset().local_minus_utc() == 0 && dt.time() == chrono::NaiveTime::MIN)
+            .then(|| dt.date_naive())
+    }
+
+    fn normalize_calendar_day(day: NaiveDate, original: &str, timezone: Tz) -> Result<String> {
+        let day_str = day.format("%Y-%m-%d").to_string();
+        validate_activity_date_in_timezone(&day_str, timezone)?;
+        let instant = calendar_day_instant(day, timezone);
+        // At or east of UTC that is UTC midnight: keep the date as given.
+        Ok(if instant.time() == chrono::NaiveTime::MIN {
+            original.to_string()
+        } else {
+            instant.with_timezone(&timezone).to_rfc3339()
+        })
     }
 
     fn validate_activity_timestamp(activity_date: &str, timezone: Tz) -> Result<String> {
@@ -9622,12 +9661,18 @@ impl ActivityService {
             return Ok(PrepareActivitiesResult::default());
         }
 
+        let is_crypto_account = account
+            .account_type
+            .eq_ignore_ascii_case(account_types::CRYPTOCURRENCY);
         let activities: Vec<NewActivity> = activities
             .into_iter()
             .map(|activity| {
                 let mut activity = Self::normalize_activity_for_preparation(activity);
                 let date = if mode.is_sync() {
-                    self.validate_synced_activity_date(&activity.activity_date)
+                    let is_crypto = is_crypto_account
+                        || Self::parse_instrument_type(activity.get_instrument_type())
+                            == Some(InstrumentType::Crypto);
+                    self.validate_synced_activity_date(&activity.activity_date, !is_crypto)
                 } else {
                     self.validate_and_normalize_activity_date(&activity.activity_date)
                 };

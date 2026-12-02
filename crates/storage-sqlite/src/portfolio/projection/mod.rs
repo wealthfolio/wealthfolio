@@ -2353,6 +2353,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_same_instant_ordering_migration_marks_accounts_with_shared_timestamps() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-shared', 'Shared', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-distinct', 'Distinct', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-draft', 'Draft', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-earlier', 'Earlier dirty', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-archived', 'Archived', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 1)",
+        );
+        for (id, account, date, status) in [
+            ("s1", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s2", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s3", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("s4", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("d1", "acc-distinct", "2026-11-25T14:00:00+00:00", "POSTED"),
+            ("d2", "acc-distinct", "2026-11-25T15:00:00+00:00", "POSTED"),
+            ("dr1", "acc-draft", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("dr2", "acc-draft", "2026-11-25T00:00:00+00:00", "DRAFT"),
+            ("e1", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("e2", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a1", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a2", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, created_at, updated_at) \
+                     VALUES ('{id}', '{account}', NULL, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, '{status}', \
+                     datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+        // acc-earlier is already waiting from an earlier date than its shared timestamp.
+        sql(
+            &db,
+            "INSERT INTO projection_state (scope, dirty_from, version) VALUES ('acc-earlier', '2026-01-01', 1) \
+             ON CONFLICT (scope) DO UPDATE SET dirty_from = '2026-01-01', version = version + 1",
+        );
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-02-000001_reproject_same_instant_activities/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc-shared").as_deref(), Some("2026-11-24"));
+        assert_eq!(dirty(&db, "acc-distinct"), None);
+        assert_eq!(dirty(&db, "acc-draft"), None);
+        assert_eq!(dirty(&db, "acc-earlier").as_deref(), Some("2026-01-01"));
+        assert_eq!(dirty(&db, "acc-archived"), None);
+    }
+
+    #[tokio::test]
     async fn an_fx_asset_arriving_after_its_rates_in_a_sync_batch_marks_its_conversions() {
         use wealthfolio_core::sync::{SyncEntity, SyncOperation};
         let db = setup();
