@@ -263,6 +263,9 @@ export const COMMANDS: CommandMap = {
   merge_payee: { method: "POST", path: "/spending/payees" },
   delete_payee: { method: "DELETE", path: "/spending/payees" },
   get_payee_usage: { method: "GET", path: "/spending/payee-usage" },
+  get_payee_suggestions: { method: "GET", path: "/spending/payee-suggestions" },
+  accept_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions" },
+  undo_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions/undo" },
   set_activity_payees: { method: "PUT", path: "/spending/activity-payees" },
   get_subscriptions: { method: "GET", path: "/spending/subscriptions" },
   decide_subscription: { method: "POST", path: "/spending/subscriptions" },
@@ -1620,6 +1623,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "list_payees":
     case "list_payee_brands":
     case "get_payee_usage":
+    case "get_payee_suggestions":
       break;
     case "get_subscriptions":
       break;
@@ -1647,6 +1651,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "set_activity_payees":
     case "set_unresolved_payees":
     case "resume_activity_payees":
+    case "accept_payee_suggestions":
+    case "undo_payee_suggestions":
       body = JSON.stringify(payload);
       break;
     case "create_payee": {

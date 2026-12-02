@@ -32,8 +32,8 @@ pub enum CashActivityStatusFilter {
     /// Spending and income whose payee was not found yet. One the user cleared
     /// is not here.
     NoPayee,
-    /// What needs the user: to review, uncategorized, or without a payee once
-    /// there are payees.
+    /// What needs the user: to review, uncategorized, or, once there are
+    /// payees, spending without one while another such row has the same text.
     ToReview,
 }
 
@@ -178,6 +178,15 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imported_payee: Option<String>,
+    /// True when the user set or cleared the payee by hand.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub payee_by_hand: bool,
+    /// The payee name proposed from the bank text, while no payee was found.
+    /// Nothing creates it until the user picks it.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_payee_name: Option<String>,
     /// Transfer link state for TRANSFER_IN / TRANSFER_OUT rows. Distinguishes
     /// valid pairs from orphaned or malformed source groups.
     #[serde(default)]
@@ -235,6 +244,45 @@ pub struct PayeeUsage {
     pub imported_names: Vec<String>,
     /// True when an amount has no exchange rate and is left out.
     pub missing_rates: bool,
+}
+
+/// A payee proposed for transactions that have none, grouped by the name
+/// their bank text gives.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeSuggestion {
+    /// What groups the transactions. Sent back to accept the suggestion.
+    pub key: String,
+    pub name: String,
+    /// The shown payee that already has this name.
+    pub payee_id: Option<String>,
+    pub transaction_count: usize,
+    /// The amounts, without their sign, in the caller's base currency, each
+    /// converted at its own date.
+    pub total: f64,
+    /// True when an amount has no exchange rate and is left out.
+    pub missing_rates: bool,
+    /// The bank texts, most frequent first, at most three.
+    pub texts: Vec<String>,
+}
+
+/// A suggestion the user accepted, maybe with another name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedPayeeSuggestion {
+    pub key: String,
+    pub name: String,
+}
+
+/// The payee an accepted suggestion set, and on which transactions. Sent back
+/// to undo it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedPayeeSuggestion {
+    pub payee_id: String,
+    /// True when accepting created the payee.
+    pub created: bool,
+    pub activity_ids: Vec<String>,
 }
 
 /// A signed net in one currency.

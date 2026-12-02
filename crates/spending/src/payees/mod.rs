@@ -11,6 +11,7 @@ mod directory;
 mod model;
 mod resolution;
 mod service;
+mod suggestions;
 #[cfg(test)]
 pub(crate) mod testing;
 mod traits;
@@ -26,6 +27,9 @@ pub use resolution::{
     PayeeHistoryLink,
 };
 pub use service::PayeeService;
+pub use suggestions::{
+    bank_text, suggested_payee_name, suggestion_key, MIN_SUGGESTED_TRANSACTIONS,
+};
 pub use traits::PayeeRepositoryTrait;
 
 /// The form payee names are compared in: trimmed, single-spaced, lowercase.
