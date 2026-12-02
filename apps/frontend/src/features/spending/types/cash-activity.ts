@@ -49,7 +49,10 @@ export type CashActivityStatusFilter =
   | "categorized"
   /** Spending and income whose payee was not found yet. */
   | "no_payee"
-  /** To review, uncategorized, or without a payee once there are payees. */
+  /**
+   * To review, uncategorized, or, once there are payees, spending without one
+   * while another such row has the same text.
+   */
   | "to_review";
 
 export type CashActivitySortField = "date" | "amount";
@@ -98,6 +101,10 @@ export interface CashActivity extends Activity {
   payee?: PayeeSummary | null;
   /** What the bank or file called the other party. Not shown as the payee. */
   importedPayee?: string | null;
+  /** The user set or cleared the payee by hand. */
+  payeeByHand?: boolean;
+  /** The payee name proposed from the bank text while there is no payee. */
+  suggestedPayeeName?: string | null;
   /** Transfer pair validity for effective TRANSFER_IN / TRANSFER_OUT rows. */
   transferLinkStatus?: TransferLinkStatus | null;
   /**
