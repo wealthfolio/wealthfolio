@@ -455,7 +455,7 @@ interface MonthlyReturnsCardProps {
   isMobile: boolean;
   /** The card's menu: duplicate, move, remove. */
   actions?: ReactNode;
-  /** A saved account may have been deleted: until the accounts load, nothing is asked for. */
+  /** A saved account may have been deleted: while the accounts load, nothing is asked for. */
   isAccountsPending?: boolean;
 }
 
