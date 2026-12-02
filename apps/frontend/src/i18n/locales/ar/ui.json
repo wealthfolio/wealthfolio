@@ -127,6 +127,8 @@
     "dateLabel": "التاريخ",
     "nextMonth": "الشهر التالي",
     "nextYear": "السنة التالية",
+    "previousDecade": "العقد السابق",
+    "nextDecade": "العقد التالي",
     "pick": "اختر تاريخًا",
     "time": "الوقت",
     "done": "تم",

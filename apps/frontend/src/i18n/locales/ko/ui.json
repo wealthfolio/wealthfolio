@@ -126,7 +126,9 @@
     "chooseMonth": "월 선택",
     "chooseYear": "연도 선택",
     "previousYear": "이전 연도",
-    "nextYear": "다음 연도"
+    "nextYear": "다음 연도",
+    "previousDecade": "이전 10년",
+    "nextDecade": "다음 10년"
   },
   "dateRange": {
     "pick": "날짜 범위 선택",
