@@ -56,6 +56,10 @@ export interface SubscriptionView extends Subscription {
   lastPayment: SeriesPayment | null;
   /** The same series saved again, which merging deletes, without dismissed ones. */
   duplicateIds: string[];
+  /** The payments found for it, oldest first, from the last two years. */
+  payments: SeriesPayment[];
+  /** What the expected amount comes to in a year, in its currency. */
+  yearlyAmount: number;
 }
 
 /** A recurring payment that was found, with no decision yet. */
@@ -75,6 +79,11 @@ export interface SubscriptionTotals {
   yearly: number | null;
   byCurrency: { currency: string; monthly: number; count: number }[];
   withoutRate: number;
+  /**
+   * This month, in the base currency: what was paid, and what is still
+   * expected before it ends. Null unless every subscription has a rate.
+   */
+  thisMonth: { paid: number; left: number } | null;
 }
 
 export interface SubscriptionsOverview {

@@ -1,8 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Button, Icons } from "@wealthfolio/ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@wealthfolio/ui";
 import { Card } from "@wealthfolio/ui/components/ui/card";
+
+import { cn } from "@/lib/utils";
 
 import { useSubscriptionText } from "../../../hooks/use-subscription-text";
 import { useSubscriptionMutations, useSubscriptions } from "../../../hooks/use-subscriptions";
@@ -18,9 +27,9 @@ import { SubscriptionSheet } from "../../subscription-sheet";
 const SHOWN = 5;
 
 /**
- * Payments that repeat: what the active ones come to and expect next, and
- * those found that wait for a decision. Dismissed ones are kept at the end, to
- * confirm one after all. It is about now, not the period.
+ * Payments that repeat: what the active ones come to and expect next. Those
+ * found that wait for a decision are reviewed apart, and dismissed ones are
+ * kept at the end, to confirm one after all. It is about now, not the period.
  * Shows nothing until there is one.
  */
 export function SubscriptionsCard() {
@@ -53,30 +62,15 @@ export function SubscriptionsCard() {
     />
   );
   return (
-    <Card className="space-y-5 p-5">
+    <Card className="space-y-4 p-5">
       <h2 className="text-base font-semibold tracking-tight">
         {t("spending:subscriptions.title")}
       </h2>
-      {totals.length > 0 && (
-        <dl className="grid gap-4 sm:grid-cols-2">
-          {totals.map((total) => (
-            <Total key={total.direction} total={total} currency={currency} />
-          ))}
-        </dl>
-      )}
-      {proposals.length > 0 && (
-        <section aria-labelledby="subscription-proposals">
-          <h3 id="subscription-proposals" className="text-sm font-medium">
-            {t("spending:subscriptions.proposals")}
-          </h3>
-          <Rows>
-            {proposals.map((proposal) => (
-              <ProposalRow key={keyOf(proposal)} proposal={proposal} />
-            ))}
-          </Rows>
-        </section>
-      )}
+      {totals.map((total) => (
+        <Total key={total.direction} total={total} currency={currency} />
+      ))}
       {active.length > 0 && <Rows>{active.map(row)}</Rows>}
+      {proposals.length > 0 && <FoundPayments proposals={proposals} />}
       {inactive.length > 0 && (
         <Collapsed title={t("spending:subscriptions.inactive", { count: inactive.length })}>
           {inactive.map(row)}
@@ -93,6 +87,37 @@ export function SubscriptionsCard() {
         <SubscriptionSheet key={open.id} subscription={open} onClose={() => setOpenId(undefined)} />
       )}
     </Card>
+  );
+}
+
+/** One line that the found payments wait, and the review of them. */
+function FoundPayments({ proposals }: { proposals: SubscriptionProposal[] }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="bg-muted/40 flex items-center justify-between gap-3 rounded-md px-3 py-2">
+      <p className="text-muted-foreground min-w-0 text-sm">
+        {t("spending:subscriptions.foundCount", { count: proposals.length })}
+      </p>
+      <Button variant="outline" size="sm" className="shrink-0" onClick={() => setOpen(true)}>
+        {t("spending:subscriptions.review")}
+      </Button>
+      <Dialog open={open && proposals.length > 0} onOpenChange={setOpen}>
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("spending:subscriptions.proposals")}</DialogTitle>
+            <DialogDescription>{t("spending:subscriptions.foundDescription")}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto">
+            <Rows>
+              {proposals.map((proposal) => (
+                <ProposalRow key={keyOf(proposal)} proposal={proposal} />
+              ))}
+            </Rows>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 
@@ -127,39 +152,77 @@ function Collapsed({ title, children }: { title: string; children: ReactNode[] }
   );
 }
 
+/**
+ * What a direction's active subscriptions come to a month, and what this
+ * month still expects. The bar shows once something was paid.
+ */
 function Total({ total, currency }: { total: SubscriptionTotals; currency: string }) {
   const { t } = useTranslation();
   const { money } = useSubscriptionText();
-  const perMonth = (amount: number, code: string) =>
-    t("spending:subscriptions.perMonth", { amount: money(amount, code) });
+  const outflow = total.direction === "outflow";
+  const label = (key: string) => <p className="text-muted-foreground text-xs">{t(key)}</p>;
   return (
-    <div>
-      <dt className="text-muted-foreground text-xs">
-        {t(
-          total.direction === "outflow" ? "spending:cashFlow.spending" : "spending:cashFlow.income",
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="tabular-nums">
+        {label(
+          outflow
+            ? "spending:subscriptions.monthlySpending"
+            : "spending:subscriptions.monthlyIncome",
         )}
-      </dt>
-      {total.monthly !== null && total.yearly !== null ? (
-        <dd className="tabular-nums">
-          <span className="block text-lg font-semibold">{perMonth(total.monthly, currency)}</span>
-          <span className="text-muted-foreground block text-xs">
-            {t("spending:subscriptions.perYear", { amount: money(total.yearly, currency) })}
-          </span>
-        </dd>
-      ) : (
-        <dd className="tabular-nums">
-          {total.byCurrency.map((rate) => (
-            <span key={rate.currency} className="block text-sm font-semibold">
-              {perMonth(rate.monthly, rate.currency)}
-            </span>
-          ))}
-          <span className="text-muted-foreground block text-xs">
-            {t("spending:subscriptions.withoutRate", {
-              count: total.withoutRate,
-              total: total.count,
-            })}
-          </span>
-        </dd>
+        {total.monthly !== null && total.yearly !== null ? (
+          <>
+            <p className="text-2xl font-semibold tracking-tight">
+              {money(total.monthly, currency)}
+            </p>
+            <p className="text-muted-foreground text-xs">
+              {t("spending:subscriptions.perYear", { amount: money(total.yearly, currency) })}
+            </p>
+          </>
+        ) : (
+          <>
+            {total.byCurrency.map((rate) => (
+              <p key={rate.currency} className="text-lg font-semibold">
+                {money(rate.monthly, rate.currency)}
+              </p>
+            ))}
+            <p className="text-muted-foreground text-xs">
+              {t("spending:subscriptions.withoutRate", {
+                count: total.withoutRate,
+                total: total.count,
+              })}
+            </p>
+          </>
+        )}
+      </div>
+      {total.thisMonth && (total.thisMonth.left > 0 || total.thisMonth.paid > 0) && (
+        <div className="min-w-36 text-end tabular-nums">
+          {label(
+            outflow
+              ? "spending:subscriptions.leftThisMonth"
+              : "spending:subscriptions.toComeThisMonth",
+          )}
+          <p className="font-semibold">{money(total.thisMonth.left, currency)}</p>
+          {total.thisMonth.paid > 0 && (
+            <>
+              <span className="bg-muted mt-1.5 block h-1 overflow-hidden rounded-full">
+                <span
+                  className="bg-chart-1 block h-full rounded-full"
+                  style={{
+                    width: `${(total.thisMonth.paid / (total.thisMonth.paid + total.thisMonth.left)) * 100}%`,
+                  }}
+                />
+              </span>
+              <p className="text-muted-foreground mt-1 text-xs">
+                {t(
+                  outflow
+                    ? "spending:subscriptions.paidSoFar"
+                    : "spending:subscriptions.receivedSoFar",
+                  { amount: money(total.thisMonth.paid, currency) },
+                )}
+              </p>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
@@ -167,7 +230,7 @@ function Total({ total, currency }: { total: SubscriptionTotals; currency: strin
 
 function ProposalRow({ proposal }: { proposal: SubscriptionProposal }) {
   const { t } = useTranslation();
-  const { date } = useSubscriptionText();
+  const { shortDate } = useSubscriptionText();
   const { decide } = useSubscriptionMutations();
   const { payee, payments, direction, currency, cadence, anchorDate, expectedAmount } = proposal;
   const save = (status: "active" | "dismissed") =>
@@ -185,7 +248,8 @@ function ProposalRow({ proposal }: { proposal: SubscriptionProposal }) {
     <DecisionRow
       series={proposal}
       note={
-        last && t("spending:subscriptions.found", { count: payments.length, date: date(last.date) })
+        last &&
+        t("spending:subscriptions.found", { count: payments.length, date: shortDate(last.date) })
       }
       pending={decide.isPending}
       onConfirm={() => save("active")}
@@ -229,39 +293,45 @@ function DecisionRow({ series, note, pending, onConfirm, onDismiss }: DecisionRo
   const text = useSubscriptionText();
   const { payee } = series;
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
-      <PayeeAvatar payee={payee} className="size-8" />
-      <div className="min-w-40 flex-1">
+    <li className="flex items-start gap-3 py-3">
+      <PayeeAvatar payee={payee} className="mt-0.5 size-8" />
+      <div className="min-w-0 flex-1">
         <p className="flex items-baseline justify-between gap-3 text-sm">
           <span dir="auto" className="min-w-0 truncate font-medium">
             {payee.name}
           </span>
           <Amount {...series} />
         </p>
-        <p className="text-muted-foreground text-xs">{text.schedule(series)}</p>
-        {note && <p className="text-muted-foreground text-xs">{note}</p>}
-      </div>
-      <div className="ms-auto flex gap-2">
-        {onDismiss && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            aria-label={t("spending:subscriptions.dismissNamed", { name: payee.name })}
-            onClick={onDismiss}
-          >
-            {t("spending:subscriptions.dismiss")}
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={pending}
-          aria-label={t("spending:subscriptions.confirmNamed", { name: payee.name })}
-          onClick={onConfirm}
-        >
-          {t("spending:subscriptions.confirm")}
-        </Button>
+        <div className="mt-0.5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <div className="text-muted-foreground min-w-0 text-xs">
+            <p>{text.schedule(series, { short: true })}</p>
+            {note && <p>{note}</p>}
+          </div>
+          <div className="ms-auto flex shrink-0 gap-1.5">
+            {onDismiss && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8"
+                disabled={pending}
+                aria-label={t("spending:subscriptions.dismissNamed", { name: payee.name })}
+                onClick={onDismiss}
+              >
+                {t("spending:subscriptions.dismiss")}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={pending}
+              aria-label={t("spending:subscriptions.confirmNamed", { name: payee.name })}
+              onClick={onConfirm}
+            >
+              {t("spending:subscriptions.confirm")}
+            </Button>
+          </div>
+        </div>
       </div>
     </li>
   );
@@ -274,40 +344,31 @@ function SubscriptionRow({
   subscription: SubscriptionView;
   onOpen: () => void;
 }) {
-  const { t } = useTranslation();
   const text = useSubscriptionText();
-  const { payee, duplicateIds } = subscription;
-  const notes = [
-    text.late(subscription),
-    text.newAmount(subscription),
-    duplicateIds.length > 0 && t("spending:subscriptions.duplicates"),
-  ].filter(Boolean);
+  const { payee } = subscription;
+  const note = text.rowNote(subscription);
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
-        className="hover:bg-muted/40 -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-2.5 text-start transition-colors"
+        className="hover:bg-muted/40 -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-2 text-start transition-colors"
       >
         <PayeeAvatar payee={payee} className="size-8" />
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline justify-between gap-3 text-sm">
-            <span dir="auto" className="min-w-0 truncate font-medium">
-              {payee.name}
-            </span>
-            <Amount {...subscription} />
+          <span dir="auto" className="block truncate text-sm font-medium">
+            {payee.name}
           </span>
-          <span className="text-muted-foreground block text-xs">{text.schedule(subscription)}</span>
-          {notes.map((note) => (
-            <span key={String(note)} className="text-foreground block text-xs">
-              {note}
-            </span>
-          ))}
+          <span
+            className={cn(
+              "block truncate text-xs",
+              note ? "text-warning" : "text-muted-foreground",
+            )}
+          >
+            {note ?? text.schedule(subscription, { short: true })}
+          </span>
         </span>
-        <Icons.ChevronRight
-          className="text-muted-foreground/50 h-4 w-4 shrink-0 rtl:rotate-180"
-          aria-hidden="true"
-        />
+        <Amount {...subscription} />
       </button>
     </li>
   );
@@ -322,7 +383,9 @@ function Amount({
   const { money } = useSubscriptionText();
   const isIncome = direction === "inflow";
   return (
-    <span className={isIncome ? "text-success shrink-0 tabular-nums" : "shrink-0 tabular-nums"}>
+    <span
+      className={cn("shrink-0 text-sm tabular-nums", isIncome ? "text-success" : "font-medium")}
+    >
       {isIncome && "+"}
       {money(expectedAmount, currency)}
     </span>

@@ -17,7 +17,7 @@ use wealthfolio_spending::activity_assignments::ActivityTaxonomyAssignmentServic
 use wealthfolio_spending::cash_activities::CashActivityService;
 use wealthfolio_spending::events::EventsService;
 use wealthfolio_spending::recurring::{
-    Cadence, NewSubscription, PaymentDirection, Subscription, SubscriptionProposal,
+    Cadence, MonthProgress, NewSubscription, PaymentDirection, Subscription, SubscriptionProposal,
     SubscriptionRepositoryTrait, SubscriptionService, SubscriptionStatus, SubscriptionsOverview,
     UpdateSubscription,
 };
@@ -1012,4 +1012,55 @@ async fn a_dismissed_series_can_be_confirmed_later() {
     assert!(view.last_payment.is_some() && view.next_date.is_some());
     assert_eq!(overview.totals[0].count, 1);
     assert_eq!(fixture.stored(), 3);
+}
+
+/// A subscription lists the payments that paid it and its yearly cost, and a
+/// month says what was paid and what is still expected before it ends.
+#[tokio::test]
+async fn a_month_says_what_was_paid_and_what_is_left() {
+    let fixture = Fixture::new().await;
+    fixture.fx.initialize().unwrap();
+    fixture.pay_monthly("netflix", &["2026-01", "2026-02", "2026-03", "2026-04"]);
+    fixture
+        .saved("netflix", "EUR", "10", Cadence::Monthly)
+        .await;
+    fixture.payee("gym");
+    for day in ["2026-01-25", "2026-02-25", "2026-03-25"] {
+        fixture.pay("checking", "WITHDRAWAL", "gym", day, "30");
+    }
+    let gym = NewSubscription {
+        payee_id: "gym".into(),
+        direction: PaymentDirection::Outflow,
+        currency: "EUR".into(),
+        cadence: Cadence::Monthly,
+        anchor_date: "2026-01-25".parse().unwrap(),
+        expected_amount: amount("30"),
+        status: SubscriptionStatus::Active,
+    };
+    fixture.service.decide(gym).await.unwrap();
+
+    let overview = fixture.overview().await;
+    let netflix = overview
+        .subscriptions
+        .iter()
+        .find(|view| view.payee.id == "netflix")
+        .unwrap();
+    let dates: Vec<String> = netflix
+        .payments
+        .iter()
+        .map(|payment| payment.date.to_string())
+        .collect();
+    assert_eq!(
+        dates,
+        ["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"]
+    );
+    assert_eq!(netflix.yearly_amount, amount("120"));
+    // Netflix was paid on April 5; the gym is due on April 25.
+    assert_eq!(
+        overview.totals[0].this_month,
+        Some(MonthProgress {
+            paid: amount("10"),
+            left: amount("30"),
+        })
+    );
 }
