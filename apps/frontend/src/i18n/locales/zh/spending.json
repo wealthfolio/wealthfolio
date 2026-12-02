@@ -1251,5 +1251,23 @@
     "resume": "恢复",
     "markCancelled": "标记为已取消",
     "onlyHere": "这只会更改 Wealthfolio 的预计内容，不会更改您与收款方之间的任何内容。"
+  },
+  "payeeSuggestions": {
+    "promptTitle": "从交易中找到的收款方",
+    "promptBody_one": "为 {{count}} 笔没有收款方的交易找到了名称。",
+    "promptBody_other": "为 {{count}} 笔没有收款方的交易找到了名称。",
+    "review": "查看",
+    "title": "添加收款方",
+    "description": "从没有收款方的交易的银行描述中找到的名称。添加前可以重命名或取消勾选。只出现一次的描述不会列出。",
+    "selected_one": "已选择 {{count}} 项",
+    "selected_other": "已选择 {{count}} 项",
+    "include": "包含 {{name}}",
+    "nameLabel": "{{name}} 的收款方名称",
+    "existing": "已是收款方",
+    "accept_one": "添加到 {{count}} 笔交易",
+    "accept_other": "添加到 {{count}} 笔交易",
+    "undo": "撤销",
+    "undone": "已撤销收款方。",
+    "undoFailed": "无法撤销。你可以在收款方页面合并或删除收款方。"
   }
 }

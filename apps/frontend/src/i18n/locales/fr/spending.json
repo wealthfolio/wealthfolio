@@ -1333,5 +1333,26 @@
     "resume": "Reprendre",
     "markCancelled": "Marquer comme résilié",
     "onlyHere": "Cela change seulement ce que Wealthfolio attend, rien auprès du bénéficiaire."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "Bénéficiaires tirés de vos transactions",
+    "promptBody_one": "Des noms ont été trouvés pour {{count}} transaction sans bénéficiaire.",
+    "promptBody_many": "Des noms ont été trouvés pour {{count}} transactions sans bénéficiaire.",
+    "promptBody_other": "Des noms ont été trouvés pour {{count}} transactions sans bénéficiaire.",
+    "review": "Examiner",
+    "title": "Ajouter des bénéficiaires",
+    "description": "Noms trouvés dans le libellé bancaire de transactions sans bénéficiaire. Renommez-les ou décochez-les avant de les ajouter. Les libellés vus une seule fois sont ignorés.",
+    "selected_one": "{{count}} sélectionné",
+    "selected_many": "{{count}} sélectionnés",
+    "selected_other": "{{count}} sélectionnés",
+    "include": "Inclure {{name}}",
+    "nameLabel": "Nom du bénéficiaire pour {{name}}",
+    "existing": "Déjà un bénéficiaire",
+    "accept_one": "Ajouter à {{count}} transaction",
+    "accept_many": "Ajouter à {{count}} transactions",
+    "accept_other": "Ajouter à {{count}} transactions",
+    "undo": "Annuler",
+    "undone": "Bénéficiaires annulés.",
+    "undoFailed": "Impossible d'annuler. Vous pouvez fusionner ou supprimer des bénéficiaires sur la page Bénéficiaires."
   }
 }

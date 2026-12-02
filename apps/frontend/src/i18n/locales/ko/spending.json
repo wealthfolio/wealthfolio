@@ -1251,5 +1251,23 @@
     "resume": "재개",
     "markCancelled": "해지됨으로 표시",
     "onlyHere": "Wealthfolio에서 예상하는 내용만 바뀌며 수취인과의 계약은 바뀌지 않습니다."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "거래에서 찾은 수취인",
+    "promptBody_one": "수취인이 없는 거래 {{count}}건에서 이름을 찾았습니다.",
+    "promptBody_other": "수취인이 없는 거래 {{count}}건에서 이름을 찾았습니다.",
+    "review": "검토",
+    "title": "수취인 추가",
+    "description": "수취인이 없는 거래의 은행 내역에서 찾은 이름입니다. 추가하기 전에 이름을 바꾸거나 선택을 해제하세요. 한 번만 나온 내역은 제외됩니다.",
+    "selected_one": "{{count}}개 선택됨",
+    "selected_other": "{{count}}개 선택됨",
+    "include": "{{name}} 포함",
+    "nameLabel": "{{name}}의 수취인 이름",
+    "existing": "이미 있는 수취인",
+    "accept_one": "거래 {{count}}건에 추가",
+    "accept_other": "거래 {{count}}건에 추가",
+    "undo": "실행 취소",
+    "undone": "수취인을 되돌렸습니다.",
+    "undoFailed": "되돌리지 못했습니다. 수취인 페이지에서 수취인을 병합하거나 삭제할 수 있습니다."
   }
 }
