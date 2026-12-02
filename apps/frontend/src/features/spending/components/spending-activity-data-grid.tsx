@@ -169,6 +169,15 @@ export function SpendingActivityDataGrid({
     },
     [itemsById],
   );
+  /** Payees are saved at once, apart from the grid's edits. */
+  const changePayees = useCallback(
+    async (ids: string[], change: (ids: string[]) => Promise<boolean>) => {
+      if (ids.length > 0 && (await change(ids))) {
+        sonnerToast.success(t("spending:payees.setCount", { count: ids.length }));
+      }
+    },
+    [t],
+  );
   const serverRows = useMemo(
     () => items.map((item) => toSpendingGridRow(item, accountById.get(item.accountId))),
     [items, accountById],
@@ -489,12 +498,46 @@ export function SpendingActivityDataGrid({
         header: t("spending:payees.payee"),
         size: 160,
         enableSorting: false,
-        meta: { getRenderKey: (row) => payeeNameOf(row.id) },
-        cell: ({ row }) => (
-          <div dir="auto" className="size-full truncate px-2 py-1.5 text-xs">
-            {payeeNameOf(row.original.id)}
-          </div>
-        ),
+        meta: {
+          getRenderKey: (row) => {
+            const item = itemsById.get(row.id);
+            return `${payeeNameOf(row.id)}:${item?.payeeByHand}:${item?.suggestedPayeeName}`;
+          },
+        },
+        cell: ({ row }) => {
+          const item = itemsById.get(row.original.id);
+          const name = payeeNameOf(row.original.id);
+          // A new row gets its payee once saved, and a transfer between the
+          // user's accounts has none.
+          if (row.original.isNew || !item || !hasPayee(item)) {
+            return <div className="size-full" />;
+          }
+          const set = (payee: PayeeValue | null) =>
+            void changePayees([item.id], (ids) => onSetPayee(ids, payee));
+          return (
+            <PayeePopover
+              selectedId={item.payee?.id}
+              canCreate
+              suggestedName={item.suggestedPayeeName}
+              onSelect={set}
+              onClear={() => set(null)}
+              onResume={
+                item.payeeByHand ? () => void changePayees([item.id], onResumePayee) : undefined
+              }
+              trigger={
+                <button
+                  type="button"
+                  aria-label={
+                    name ? t("spending:payees.change", { name }) : t("spending:payees.set")
+                  }
+                  className="hover:bg-muted/40 size-full truncate px-2 py-1.5 text-start text-xs"
+                >
+                  <span dir="auto">{name}</span>
+                </button>
+              }
+            />
+          );
+        },
       },
       {
         accessorKey: "description",
@@ -568,6 +611,9 @@ export function SpendingActivityDataGrid({
       optionsVersion,
       originals,
       payeeNameOf,
+      changePayees,
+      onSetPayee,
+      onResumePayee,
       rowActions,
       t,
     ],
@@ -577,8 +623,19 @@ export function SpendingActivityDataGrid({
   const onDataChange = useCallback(
     (
       nextData: SpendingGridRow[],
-      _writtenCells?: ReadonlyMap<number, readonly Omit<UpdateCell, "rowIndex">[]>,
+      writtenCells?: ReadonlyMap<number, readonly Omit<UpdateCell, "rowIndex">[]>,
     ) => {
+      // Clearing a payee cell clears the payee by hand, saved at once; the
+      // grid's own rows have no payee to change.
+      const clearedPayees = [...(writtenCells?.entries() ?? [])]
+        .filter(([, cells]) => cells.some((cell) => cell.columnId === "payee" && cell.value === ""))
+        .map(([index]) => nextData[index]?.id)
+        .filter((id): id is string => {
+          const item = id ? itemsById.get(id) : undefined;
+          return !!item && hasPayee(item) && !!item.payee;
+        });
+      void changePayees(clearedPayees, (ids) => onSetPayee(ids, null));
+
       const previousById = new Map(rows.map((row) => [row.id, row]));
       for (const next of nextData) {
         const previous = previousById.get(next.id);
@@ -640,8 +697,11 @@ export function SpendingActivityDataGrid({
     [
       accountTypeOf,
       accounts,
+      changePayees,
       fallbackCurrency,
+      itemsById,
       markDirtyBatch,
+      onSetPayee,
       originals,
       resolveTransactionCurrency,
       rows,
@@ -722,14 +782,6 @@ export function SpendingActivityDataGrid({
     });
   // Only a payee the user set or cleared by hand can be reset.
   const handPayeeRowIds = payeeRowIds.filter((id) => itemsById.get(id)?.payeeByHand);
-  const changePayees = async (
-    change: (ids: string[]) => Promise<boolean>,
-    ids: string[] = payeeRowIds,
-  ) => {
-    if (await change(ids)) {
-      sonnerToast.success(t("spending:payees.setCount", { count: ids.length }));
-    }
-  };
 
   const deleteSelectedRows = useCallback(() => {
     const selected = dataGrid.table.getSelectedRowModel().rows;
@@ -904,11 +956,11 @@ export function SpendingActivityDataGrid({
                   ? itemsById.get(payeeRowIds[0])?.suggestedPayeeName
                   : undefined
               }
-              onSelect={(payee) => changePayees((ids) => onSetPayee(ids, payee))}
-              onClear={() => changePayees((ids) => onSetPayee(ids, null))}
+              onSelect={(payee) => changePayees(payeeRowIds, (ids) => onSetPayee(ids, payee))}
+              onClear={() => changePayees(payeeRowIds, (ids) => onSetPayee(ids, null))}
               onResume={
                 handPayeeRowIds.length > 0
-                  ? () => changePayees(onResumePayee, handPayeeRowIds)
+                  ? () => changePayees(handPayeeRowIds, onResumePayee)
                   : undefined
               }
               trigger={
