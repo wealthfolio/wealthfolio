@@ -1622,6 +1622,21 @@ export interface NewBudgetTarget {
   amount: string;
 }
 
+/** One target for `budgets.setTargets`; upserted by its category or group. */
+export type BudgetTargetInput =
+  | {
+      targetType: 'category';
+      categoryId: string;
+      /** Defaults to the spending taxonomy (`spending_categories`). */
+      taxonomyId?: string;
+      amount: number | string;
+    }
+  | {
+      targetType: 'group_buffer';
+      groupId: string;
+      amount: number | string;
+    };
+
 export interface BudgetRolloverSetting {
   id: string;
   targetType: BudgetRolloverTargetType;

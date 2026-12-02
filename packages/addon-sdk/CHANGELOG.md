@@ -8,6 +8,15 @@ and this project adheres to
 
 ### Added
 
+- `ctx.api.budgets` (`BudgetsAPI`) — `getGroups()`, `getTargets(periodKey)`,
+  `setTargets(periodKey, targets)` and `deleteTargets(periodKey, ids)` over the
+  user's native monthly budgets, behind the `budgets` permission. `setTargets`
+  upserts by category or group in one transaction, so it's idempotent, and
+  rejects the whole call if any target is invalid (including one with a field of
+  the other target type); `deleteTargets` removes only targets of the named
+  period. The host's Budget and Insights views refresh after either write. Adds
+  `BudgetTargetInput`. See the
+  [Budgets API reference](https://github.com/wealthfolio/wealthfolio/blob/main/docs/addons/addon-api-reference.md#budgets-api).
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or

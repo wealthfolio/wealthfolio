@@ -15,8 +15,8 @@ use wealthfolio_core::taxonomies::{Category, TaxonomyServiceTrait};
 use super::model::{
     BudgetCategoryRow, BudgetGroup, BudgetGroupRow, BudgetRolloverSetting,
     BudgetRolloverTargetType, BudgetSnapshot, BudgetSnapshotComputed, BudgetSnapshotState,
-    BudgetTarget, BudgetTargetType, BudgetTotals, NewBudgetGroup, NewBudgetGroupAssignment,
-    NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
+    BudgetTarget, BudgetTargetInput, BudgetTargetType, BudgetTotals, NewBudgetGroup,
+    NewBudgetGroupAssignment, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
 };
 use super::traits::BudgetRepositoryTrait;
 use crate::activity_allocations::{group_assignments, group_splits, SplitsByActivity};
@@ -694,6 +694,73 @@ impl BudgetService {
         self.get(period_key, currency, timezone).await
     }
 
+    /// Upserts many targets of one period in a single transaction, keyed like
+    /// `upsert_target`, and returns every target stored for that period.
+    /// Writing a month that already holds these values is a no-op change.
+    pub async fn set_targets(
+        &self,
+        period_key: &str,
+        inputs: Vec<BudgetTargetInput>,
+    ) -> Result<Vec<BudgetTarget>> {
+        validate_period_key(period_key)?;
+        let mut seen = HashSet::new();
+        let mut targets = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let target = target_from_input(period_key, input);
+            validate_budget_target(&target)?;
+            validate_nonnegative_amount(&target.amount)?;
+            if matches!(target.target_type, BudgetTargetType::Category) {
+                self.ensure_budget_category(
+                    target.taxonomy_id.as_deref().unwrap_or_default(),
+                    target.category_id.as_deref().unwrap_or_default(),
+                )?;
+            }
+            let key = (
+                target.target_type.as_str(),
+                target.taxonomy_id.clone(),
+                target.category_id.clone(),
+                target.group_id.clone(),
+            );
+            if !seen.insert(key) {
+                return Err(invalid_budget_input(
+                    "Each category or group may appear only once per call",
+                ));
+            }
+            targets.push(target);
+        }
+        if !targets.is_empty() {
+            self.repo
+                .upsert_targets(targets)
+                .await
+                .map_err(budget_write_error)?;
+        }
+        Ok(self
+            .repo
+            .list_targets()
+            .await?
+            .into_iter()
+            .filter(|t| t.period_key == period_key)
+            .collect())
+    }
+
+    /// Deletes targets of one period. Every id must belong to `period_key`, so
+    /// a caller can't remove another month's (or the default's) targets by
+    /// mistake; nothing is deleted when one doesn't.
+    pub async fn delete_targets(&self, period_key: &str, ids: Vec<String>) -> Result<()> {
+        validate_period_key(period_key)?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // The repository checks every id against the period in the same
+        // transaction as the delete. An id from another period is the
+        // caller's mistake and nothing was deleted, so it surfaces as an
+        // input error rather than a storage failure.
+        self.repo
+            .delete_targets(period_key, ids)
+            .await
+            .map_err(budget_write_error)
+    }
+
     pub async fn delete_target(
         &self,
         id: &str,
@@ -848,6 +915,27 @@ impl BudgetService {
             .await
     }
 
+    /// A category target must name a top-level category of a budgeted
+    /// taxonomy: the snapshot's rows start at top-level categories, so a
+    /// child's target would be stored but never shown.
+    fn ensure_budget_category(&self, taxonomy: &str, id: &str) -> Result<()> {
+        if ![SPENDING_TAXONOMY, INCOME_TAXONOMY, SAVINGS_TAXONOMY].contains(&taxonomy) {
+            return Err(invalid_budget_input(
+                "Budget targets currently support expense, savings, and income categories",
+            ));
+        }
+        if !self
+            .taxonomy_categories(taxonomy)?
+            .iter()
+            .any(|c| c.id == id && c.parent_id.is_none())
+        {
+            return Err(invalid_budget_input(
+                "Select a top-level category in the target taxonomy",
+            ));
+        }
+        Ok(())
+    }
+
     async fn validate_operation(
         &self,
         operation: &super::model::BudgetOperation,
@@ -855,36 +943,12 @@ impl BudgetService {
     ) -> Result<()> {
         use super::model::BudgetOperation::*;
         let has_group = |id: &str| state.groups.iter().any(|g| g.id == id);
-        let category = |taxonomy: &str, id: &str| -> Result<()> {
-            if ![SPENDING_TAXONOMY, INCOME_TAXONOMY, SAVINGS_TAXONOMY].contains(&taxonomy) {
-                return Err(invalid_budget_input(
-                    "Budget targets currently support expense, savings, and income categories",
-                ));
-            }
-            if !self
-                .taxonomy_categories(taxonomy)?
-                .iter()
-                .any(|c| c.id == id && c.parent_id.is_none())
-            {
-                return Err(invalid_budget_input(
-                    "Select a top-level category in the target taxonomy",
-                ));
-            }
-            Ok(())
-        };
+        let category = |taxonomy: &str, id: &str| self.ensure_budget_category(taxonomy, id);
         match operation {
             SetTarget { target } => {
                 validate_period_key(&target.period_key)?;
                 validate_budget_target(target)?;
-                if target
-                    .amount
-                    .parse::<Decimal>()
-                    .map_or(true, |n| n < Decimal::ZERO)
-                {
-                    return Err(invalid_budget_input(
-                        "Target amount must be a nonnegative decimal",
-                    ));
-                }
+                validate_nonnegative_amount(&target.amount)?;
                 match target.target_type {
                     BudgetTargetType::Category => category(
                         target.taxonomy_id.as_deref().unwrap_or(""),
@@ -1747,6 +1811,18 @@ pub(crate) fn validate_period_key(period_key: &str) -> Result<()> {
     }
 }
 
+fn validate_nonnegative_amount(amount: &str) -> Result<()> {
+    if amount
+        .parse::<Decimal>()
+        .map_or(true, |n| n < Decimal::ZERO)
+    {
+        return Err(invalid_budget_input(
+            "Target amount must be a nonnegative decimal",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_budget_target(target: &NewBudgetTarget) -> Result<()> {
     validate_decimal_amount(&target.amount, "budget target")?;
 
@@ -1818,6 +1894,24 @@ fn budget_write_error(error: anyhow::Error) -> anyhow::Error {
             invalid_budget_input(message)
         }
         _ => error,
+    }
+}
+
+fn target_from_input(period_key: &str, input: BudgetTargetInput) -> NewBudgetTarget {
+    let taxonomy_id = match input.target_type {
+        BudgetTargetType::Category => input
+            .taxonomy_id
+            .or_else(|| Some(SPENDING_TAXONOMY.to_string())),
+        BudgetTargetType::GroupBuffer => input.taxonomy_id,
+    };
+    NewBudgetTarget {
+        id: None,
+        period_key: period_key.to_string(),
+        target_type: input.target_type,
+        taxonomy_id,
+        category_id: input.category_id,
+        group_id: input.group_id,
+        amount: input.amount,
     }
 }
 
@@ -2169,6 +2263,70 @@ mod tests {
         };
 
         assert!(validate_budget_target(&target).is_err());
+    }
+
+    #[test]
+    fn bulk_input_defaults_category_taxonomy() {
+        let input = BudgetTargetInput {
+            target_type: BudgetTargetType::Category,
+            taxonomy_id: None,
+            category_id: Some("cat_housing".to_string()),
+            group_id: None,
+            amount: "1200".to_string(),
+        };
+        let target = target_from_input("2026-10", input);
+        assert_eq!(target.period_key, "2026-10");
+        assert_eq!(target.taxonomy_id.as_deref(), Some(SPENDING_TAXONOMY));
+        assert!(validate_budget_target(&target).is_ok());
+        let buffer = target_from_input(
+            "2026-10",
+            BudgetTargetInput {
+                target_type: BudgetTargetType::GroupBuffer,
+                taxonomy_id: None,
+                category_id: None,
+                group_id: Some(BUDGET_GROUP_NEEDS_ID.to_string()),
+                amount: "50".to_string(),
+            },
+        );
+        assert_eq!(buffer.taxonomy_id, None);
+        assert!(validate_budget_target(&buffer).is_ok());
+    }
+
+    #[test]
+    fn bulk_input_keeps_fields_of_the_other_type_so_validation_rejects_them() {
+        let input = |target_type: BudgetTargetType,
+                     taxonomy: Option<&str>,
+                     category: Option<&str>,
+                     group: Option<&str>| BudgetTargetInput {
+            target_type,
+            taxonomy_id: taxonomy.map(str::to_string),
+            category_id: category.map(str::to_string),
+            group_id: group.map(str::to_string),
+            amount: "10".to_string(),
+        };
+        for conflicting in [
+            input(
+                BudgetTargetType::Category,
+                None,
+                Some("cat_housing"),
+                Some(BUDGET_GROUP_NEEDS_ID),
+            ),
+            input(
+                BudgetTargetType::GroupBuffer,
+                None,
+                Some("cat_housing"),
+                Some(BUDGET_GROUP_NEEDS_ID),
+            ),
+            input(
+                BudgetTargetType::GroupBuffer,
+                Some(SPENDING_TAXONOMY),
+                None,
+                Some(BUDGET_GROUP_NEEDS_ID),
+            ),
+        ] {
+            let target = target_from_input("2026-10", conflicting);
+            assert!(validate_budget_target(&target).is_err());
+        }
     }
 
     #[test]
@@ -2558,6 +2716,14 @@ mod tests {
         assert_eq!(rollover_in, Decimal::ZERO);
         assert_eq!(rollover_out, Decimal::new(125, 0));
         assert_eq!(remaining, Decimal::new(125, 0));
+    }
+
+    #[test]
+    fn target_amounts_must_be_nonnegative() {
+        assert!(validate_nonnegative_amount("0").is_ok());
+        assert!(validate_nonnegative_amount("1200.50").is_ok());
+        assert!(validate_nonnegative_amount("-1").is_err());
+        assert!(validate_nonnegative_amount("abc").is_err());
     }
 
     #[test]
