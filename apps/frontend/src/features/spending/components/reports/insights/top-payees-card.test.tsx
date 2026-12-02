@@ -1,9 +1,16 @@
 import { render, screen, within } from "@/test/render";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { TopPayees } from "../../../types/insight";
+import type { PayeeSuggestion } from "../../../types/payee";
 import { TopPayeesCard } from "./top-payees-card";
+
+vi.mock("@/lib/settings-provider", () => ({
+  useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
+}));
 
 const none = { amount: 0, count: 0 };
 const spending: TopPayees = {
@@ -16,22 +23,29 @@ const spending: TopPayees = {
   unassigned: { amount: 7, count: 1 },
 };
 
-function renderCard(spendingPayees?: TopPayees, incomePayees?: TopPayees) {
+function renderCard(
+  spendingPayees?: TopPayees,
+  incomePayees?: TopPayees,
+  suggestions?: PayeeSuggestion[],
+) {
   return render(
-    <MemoryRouter>
-      <TopPayeesCard
-        spending={spendingPayees}
-        income={incomePayees}
-        currency="USD"
-        range={{
-          start: new Date("2026-11-01T05:00:00Z"),
-          end: new Date("2026-12-01T04:59:59Z"),
-          days: 30,
-          months: 1,
-        }}
-        timezone="America/Toronto"
-      />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <TopPayeesCard
+          spending={spendingPayees}
+          income={incomePayees}
+          suggestions={suggestions}
+          currency="USD"
+          range={{
+            start: new Date("2026-11-01T05:00:00Z"),
+            end: new Date("2026-12-01T04:59:59Z"),
+            days: 30,
+            months: 1,
+          }}
+          timezone="America/Toronto"
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -55,7 +69,7 @@ it("shows each direction that has payees, with the rest of its total", () => {
   expect(section.getByText("مخبز الزاوية")).toHaveAttribute("dir", "auto");
 });
 
-it("opens only the section's own transactions of a payee with both", () => {
+it("opens only the section's own transactions of a payee with both", async () => {
   const income: TopPayees = {
     top: [{ payee: { id: "p-1", name: "Corner Cafe" }, amount: 30, count: 1 }],
     other: none,
@@ -67,7 +81,11 @@ it("opens only the section's own transactions of a payee with both", () => {
     within(screen.getByRole("region", { name: section }))
       .getByRole("link", { name })
       .getAttribute("href");
+  // One direction at a time, spending first.
   expect(link("Spending", /Corner Cafe/)).toContain("flows=spending");
+  expect(screen.queryByRole("region", { name: "Income" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Income" }));
+  expect(screen.queryByRole("region", { name: "Spending" })).not.toBeInTheDocument();
   expect(link("Income", /Corner Cafe/)).toContain("flows=income");
   expect(link("Income", /No payee/)).toBe(
     "/activities?tab=spending&payees=__none__&flows=income&from=2026-11-01&to=2026-11-30",
@@ -84,4 +102,27 @@ it("hides the amounts in privacy mode", () => {
   renderCard(spending);
   expect(screen.getAllByText("••••").length).toBeGreaterThanOrEqual(3);
   expect(document.body).not.toHaveTextContent("$");
+});
+
+const suggestion: PayeeSuggestion = {
+  key: "cafe",
+  name: "Cafe",
+  transactionCount: 3,
+  total: 12,
+  missingRates: false,
+  texts: ["CAFE 1"],
+};
+
+it("offers the suggested payees below the list", () => {
+  renderCard(spending, undefined, [suggestion]);
+  expect(screen.getByRole("region", { name: "Spending" })).toBeInTheDocument();
+  expect(screen.getByText("Names found for 3 transactions without a payee.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Income" })).not.toBeInTheDocument();
+});
+
+it("shows the suggestions alone before any transaction has a payee", () => {
+  renderCard(undefined, undefined, [suggestion]);
+  expect(screen.getByText("Top payees")).toBeInTheDocument();
+  expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
 });
