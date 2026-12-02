@@ -17,7 +17,6 @@ import { CategoryTransactionsSheet } from "../components/reports/category-transa
 import { HeatmapCellSheet } from "../components/reports/heatmap-cell-sheet";
 import { localizeReportCategories } from "../components/reports/report-localization";
 import { StageNav, type InsightsStage } from "../components/reports/insights/stage-nav";
-import { PayeeSuggestionsPrompt } from "../components/payee-suggestions";
 import { SubscriptionsCard } from "../components/reports/insights/subscriptions-card";
 import { TopPayeesCard } from "../components/reports/insights/top-payees-card";
 import { WhatChangedStage } from "../components/reports/insights/what-changed-stage";
@@ -27,7 +26,7 @@ import { SpendingPeriodSelector } from "../components/spending-period-toggle";
 import { PeriodNavigation } from "../components/period-navigation";
 import { useCashActivities } from "../hooks/use-cash-activities";
 import { usePayeeFilterOptions } from "../hooks/use-payee-filter-options";
-import { usePayeeIndex } from "../hooks/use-payees";
+import { usePayeeIndex, usePayeeSuggestions } from "../hooks/use-payees";
 import { useEventSpendingSummaries } from "../hooks/use-spending-events";
 import { useSpendingInsight } from "../hooks/use-spending-insight";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
@@ -415,6 +414,8 @@ export default function SpendingInsightsPage({
     .sort()
     .join(",");
   const payeeIds = useMemo(() => (payeesKey ? payeesKey.split(",") : undefined), [payeesKey]);
+  // Read only where they are offered: finding them reads every transaction.
+  const { data: payeeSuggestions } = usePayeeSuggestions(stage === "where" && !payeeIds);
   const setPayeeFilter = useCallback(
     (next: Set<string>) =>
       setSearchParams(
@@ -856,19 +857,21 @@ export default function SpendingInsightsPage({
             onCategoryClick={handleCategoryClick}
           />
         )}
-        {/* Before there are payees, the two cards below show nothing. */}
-        {stage === "where" && !payeeIds && <PayeeSuggestionsPrompt />}
         {stage === "where" && (
-          <TopPayeesCard
-            spending={insight?.spendingPayees}
-            income={insight?.incomePayees}
-            currency={insight?.currency ?? baseCurrency}
-            range={range}
-            timezone={appTimezone}
-          />
+          // Side by side when both show; one alone takes the row.
+          <div className="grid items-start gap-6 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
+            <TopPayeesCard
+              spending={insight?.spendingPayees}
+              income={insight?.incomePayees}
+              currency={insight?.currency ?? baseCurrency}
+              range={range}
+              timezone={appTimezone}
+              suggestions={payeeIds ? undefined : payeeSuggestions}
+            />
+            {/* Its totals are of every payee, as the budgets are. */}
+            {!payeeIds && <SubscriptionsCard />}
+          </div>
         )}
-        {/* Its totals are of every payee, as the budgets are. */}
-        {stage === "where" && !payeeIds && <SubscriptionsCard />}
 
         {stage === "changed" && (
           <WhatChangedStage

@@ -18,6 +18,7 @@ import { Card } from "@wealthfolio/ui/components/ui/card";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
 
 import { useSettingsContext } from "@/lib/settings-provider";
+import { cn } from "@/lib/utils";
 
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
 import { usePayeeSuggestions } from "../hooks/use-payees";
@@ -36,30 +37,43 @@ export const UNDO_BATCH = 1_000;
 
 /**
  * Offers to review the payees found in the bank text of transactions without
- * one. Shows nothing while there are none.
+ * one, as a card. Shows nothing while there are none.
  */
 export function PayeeSuggestionsPrompt() {
   const { t } = useTranslation();
   const { data: suggestions = [] } = usePayeeSuggestions();
+  if (suggestions.length === 0) return null;
+  return (
+    <Card className="p-5">
+      <h2 className="text-base font-semibold tracking-tight">
+        {t("spending:payeeSuggestions.promptTitle")}
+      </h2>
+      <PayeeSuggestionsCallout suggestions={suggestions} className="mt-1" />
+    </Card>
+  );
+}
+
+interface PayeeSuggestionsCalloutProps {
+  suggestions: PayeeSuggestion[];
+  className?: string;
+}
+
+/** How many transactions the suggestions cover, and the way to review them. */
+export function PayeeSuggestionsCallout({ suggestions, className }: PayeeSuggestionsCalloutProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (suggestions.length === 0) return null;
   const count = suggestions.reduce((sum, { transactionCount }) => sum + transactionCount, 0);
-
   return (
-    <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <h2 className="text-base font-semibold tracking-tight">
-          {t("spending:payeeSuggestions.promptTitle")}
-        </h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          {t("spending:payeeSuggestions.promptBody", { count })}
-        </p>
-      </div>
-      <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setOpen(true)}>
+    <div className={cn("flex items-center justify-between gap-3", className)}>
+      <p className="text-muted-foreground min-w-0 text-sm">
+        {t("spending:payeeSuggestions.promptBody", { count })}
+      </p>
+      <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
         {t("spending:payeeSuggestions.review")}
       </Button>
       {open && <PayeeSuggestionsDialog suggestions={suggestions} onClose={() => setOpen(false)} />}
-    </Card>
+    </div>
   );
 }
 
