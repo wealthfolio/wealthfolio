@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   AmountDisplay,
   Button,
+  DateRangeFields,
   FacetedFilter,
   FacetedSearchInput,
   Icons,
@@ -22,7 +23,6 @@ import {
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
-import { DateRangeFilter } from "./date-range-filter";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
 
@@ -222,7 +222,7 @@ export function TransactionsFilterBar({
           onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
         }}
       />
-      <DateRangeFilter value={dateRange} onChange={onDateRangeChange} />
+      <DateRangeFields value={dateRange} onChange={onDateRangeChange} />
       <FacetedFilter
         title={t("common:account")}
         options={accountOptions}

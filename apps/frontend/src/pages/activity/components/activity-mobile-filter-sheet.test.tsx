@@ -8,7 +8,6 @@ import { ActivityMobileFilterSheet } from "./activity-mobile-filter-sheet";
 
 vi.mock("@wealthfolio/ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@wealthfolio/ui")>()),
-  Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   Button: ({
     children,
     onClick,
@@ -18,16 +17,9 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     onClick?: () => void;
     className?: string;
   }) => <button onClick={onClick}>{children}</button>,
-  Calendar: () => <div data-testid="calendar" />,
-  Icons: {
-    PlusCircle: () => <span data-testid="plus-circle-icon" />,
-  },
+  DateRangeFields: () => <div data-testid="date-range-fields" />,
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Separator: () => <span data-testid="separator" />,
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/button", () => ({
