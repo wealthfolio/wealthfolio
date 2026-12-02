@@ -99,18 +99,6 @@ fn with_own_export_texts(
     map
 }
 
-/// The mapping for an account with none saved. Core's default names each
-/// field's own column, which the import screen also reserves first, and those
-/// names let `locate_header_row` find a header below a title. The screen takes
-/// the description from the first text column in file order instead, so it is
-/// left out: the review grid then detects it the same way, and a file imported
-/// from chat and from the screen gets the same duplicate keys.
-fn mapping_without_saved() -> ImportMappingData {
-    let mut mapping = ImportMappingData::default();
-    mapping.field_mappings.remove(FIELD_DESCRIPTION);
-    mapping
-}
-
 /// Drops blank columns, and mappings left with none.
 fn clean_field_mappings(
     map: Option<HashMap<String, FieldMappingValue>>,
@@ -1280,8 +1268,9 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         };
 
         // Fast path: saved template exists for this account. Without one, use
-        // core's default without its description, as `mapping_without_saved`
-        // explains.
+        // core's default: it names each field's own column, which the import
+        // screen also takes first, and those names let `locate_header_row`
+        // find a header below a title.
         let mut used_saved_profile = false;
         let mut mapping: Option<ImportMappingData> = None;
         if let Some(ref account_id) = account_id {
@@ -1296,7 +1285,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                         used_saved_profile = true;
                         mapping = Some(saved);
                     }
-                    Ok(None) => mapping = Some(mapping_without_saved()),
+                    Ok(None) => mapping = Some(ImportMappingData::default()),
                     Err(_) => {}
                 }
             }
@@ -1346,6 +1335,13 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         // mapping from those, else from auto-detect.
         let applied_mapping = if let Some(mut saved) = mapping {
             saved.field_mappings = with_own_export_texts(saved.field_mappings, &headers);
+            if !used_saved_profile {
+                // Core's default, after the header search. The import screen
+                // takes the description from the first text column in file
+                // order, so the review grid detects it the same way: a file
+                // imported from chat and from the screen gets the same keys.
+                saved.field_mappings.remove(FIELD_DESCRIPTION);
+            }
             saved
         } else {
             let llm_field_mappings = clean_field_mappings(args.field_mappings.clone());
@@ -1739,6 +1735,15 @@ mod tests {
                  2026-01-15,WITHDRAWAL,12.40,CARD TESCO 3021",
                 vec![(FIELD_AMOUNT, column("amount"))],
             ),
+            // Only "description" names a column of this header exactly, so the
+            // search needs the description that the output then leaves out.
+            (
+                account_types::CREDIT_CARD,
+                "December statement,,\n\
+                 Date,Amount,description\n\
+                 2026-01-15,12.40,CARD TESCO 3021",
+                vec![],
+            ),
         ] {
             let mut env = MockEnvironment::new();
             env.account_service = Arc::new(MockAccountService {
@@ -1754,7 +1759,10 @@ mod tests {
 
             let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
             assert!(!result.used_saved_profile, "{csv}");
-            assert_eq!(result.detected_headers[0], "date", "{csv}");
+            assert!(
+                result.detected_headers[0].eq_ignore_ascii_case("date"),
+                "{csv}"
+            );
             assert_eq!(result.total_rows, 1, "{csv}");
             let fields = &result.applied_mapping.field_mappings;
             assert_eq!(fields.get(FIELD_DESCRIPTION), None, "{csv}");
@@ -1763,6 +1771,55 @@ mod tests {
                 assert_eq!(fields.get(field), value.as_ref(), "{csv}: {field}");
             }
         }
+    }
+
+    /// The chat saves the mapping of each import without a template, so a
+    /// saved mapping without one keeps its description: dropping it would key
+    /// the rows of a file imported again differently.
+    #[tokio::test]
+    async fn test_a_saved_mapping_without_a_template_keeps_its_description() {
+        let column = |name: &str| FieldMappingValue::Single(name.to_string());
+        let mut env = MockEnvironment::new();
+        env.account_service = Arc::new(MockAccountService {
+            accounts: vec![account_with_type(
+                "card-1",
+                "Visa",
+                "USD",
+                account_types::CREDIT_CARD,
+            )],
+        });
+        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+            import_mapping: Some(ImportMappingData {
+                account_id: "card-1".to_string(),
+                template_id: None,
+                field_mappings: [
+                    (FIELD_DATE, "date"),
+                    (FIELD_AMOUNT, "amount"),
+                    (FIELD_ACTIVITY_TYPE, "activityType"),
+                    (FIELD_DESCRIPTION, "description"),
+                ]
+                .into_iter()
+                .map(|(field, header)| (field.to_string(), column(header)))
+                .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let csv = "date,amount,activityType,Memo,description\n\
+                   2026-01-15,12.40,WITHDRAWAL,CARD TESCO 3021,Groceries";
+        let tool = ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+        let args = serde_json::from_value(serde_json::json!({
+            "attachmentName": ATTACHMENT_NAME,
+            "accountId": "card-1",
+        }))
+        .unwrap();
+
+        let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+        assert!(result.used_saved_profile);
+        assert_eq!(
+            result.applied_mapping.field_mappings.get(FIELD_DESCRIPTION),
+            Some(&column("description"))
+        );
     }
 
     #[tokio::test]
