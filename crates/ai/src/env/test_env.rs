@@ -580,10 +580,16 @@ impl ActivityServiceTrait for MockActivityService {
         _account_id: String,
         _import_type: String,
     ) -> CoreResult<ImportMappingData> {
-        self.import_mapping.clone().ok_or_else(|| {
-            wealthfolio_core::errors::DatabaseError::NotFound("No saved import mapping".to_string())
-                .into()
-        })
+        // As the app's service: the default when none is saved.
+        Ok(self.import_mapping.clone().unwrap_or_default())
+    }
+
+    fn get_saved_import_mapping(
+        &self,
+        _account_id: String,
+        _import_type: String,
+    ) -> CoreResult<Option<ImportMappingData>> {
+        Ok(self.import_mapping.clone())
     }
 
     async fn create_activity(&self, _activity: NewActivity) -> CoreResult<Activity> {
