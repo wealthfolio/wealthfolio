@@ -228,6 +228,51 @@ describe("SpendingActivityDataGrid", () => {
     expect(rows()).toContainEqual(expect.objectContaining({ id: added.id, isNew: true }));
   });
 
+  it("sets and clears a saved row's payee from its own cell, saved at once", async () => {
+    renderGrid([
+      activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
+      activity({ id: "a2", payeeByHand: true, suggestedPayeeName: "Corner" }),
+      activity({
+        id: "moved",
+        activityType: "TRANSFER_OUT",
+        cashFlowBucket: "neutral",
+        transferLinkStatus: "linked",
+        payee: { id: "p-1", name: "Cafe" },
+      }),
+    ]);
+    const column = harness.options.columns.find((item) => item.id === "payee") as unknown as {
+      cell: (context: { row: { original: SpendingGridRow } }) => ReactNode;
+    };
+    const renderCell = (id: string) =>
+      render(<>{column.cell({ row: { original: rows().find((row) => row.id === id)! } })}</>);
+
+    renderCell("moved");
+    expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
+    renderCell("a1");
+    expect(harness.payeePopover.onResume).toBeUndefined();
+    renderCell("a2");
+    expect(harness.payeePopover).toMatchObject({ suggestedName: "Corner" });
+    await act(async () => harness.payeePopover.onSelect({ name: "Corner" }));
+    await act(async () => harness.payeePopover.onResume!());
+    expect(harness.setPayee).toHaveBeenCalledExactlyOnceWith(["a2"], { name: "Corner" });
+    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
+
+    // Delete in the cells clears only a payee there is, and is no grid edit.
+    harness.setPayee.mockClear();
+    const index = (id: string) => rows().findIndex((row) => row.id === id);
+    const cleared = new Map(
+      ["a1", "a2", "moved"].map((id) => [index(id), [{ columnId: "payee", value: "" }]]),
+    );
+    await act(async () =>
+      harness.options.onDataChange?.(
+        rows().map((row) => ({ ...row, payee: "" })),
+        cleared,
+      ),
+    );
+    expect(harness.setPayee).toHaveBeenCalledExactlyOnceWith(["a1"], null);
+    expect(harness.toolbar.hasUnsavedChanges).toBe(false);
+  });
+
   it("saves a category-only edit as one category batch and no activity write", async () => {
     renderGrid([activity()]);
     edit("a1", { categoryId: "rent" });
