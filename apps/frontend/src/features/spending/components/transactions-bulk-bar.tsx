@@ -13,7 +13,8 @@ interface TransactionsBulkBarProps {
   onCategorize: (taxonomyId: string, categoryId: string) => void;
   onTagEvent: (eventId: string | null) => void;
   onSetPayee: (payee: PayeeValue | null) => void;
-  onResumePayee: () => void;
+  /** Offered when a selected transaction's payee was set by hand. */
+  onResumePayee?: () => void;
   onDelete: () => void;
   onClearSelection: () => void;
 }

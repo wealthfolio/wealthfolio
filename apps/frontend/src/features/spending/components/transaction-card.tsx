@@ -103,8 +103,9 @@ function TransactionCardImpl({
   const payeeButton = (className: string) => (
     <ActivityPayeeButton
       payee={payee}
+      suggestedName={a.suggestedPayeeName}
       onSet={(next) => onSetPayee([a.id], next)}
-      onResume={() => onResumePayee([a.id])}
+      onResume={a.payeeByHand ? () => onResumePayee([a.id]) : undefined}
       className={className}
       avatarClassName="size-5"
     />

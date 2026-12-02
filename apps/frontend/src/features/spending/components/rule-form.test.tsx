@@ -128,7 +128,7 @@ describe("rule form payees", () => {
     await user.type(screen.getByLabelText("Rule name"), "Coffee");
     await user.type(screen.getByLabelText("Pattern"), "SQ COFFEE");
     await user.click(screen.getByLabelText("Set payee"));
-    await user.type(await screen.findByPlaceholderText("Search payees"), "New Cafe");
+    await user.type(await screen.findByPlaceholderText("Search or add a payee"), "New Cafe");
     await user.click(await screen.findByText('Add "New Cafe"'));
     await user.click(screen.getByRole("button", { name: "Create rule" }));
 

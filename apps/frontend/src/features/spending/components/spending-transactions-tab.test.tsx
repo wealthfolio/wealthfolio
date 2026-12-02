@@ -93,7 +93,7 @@ const mocks = vi.hoisted(() => {
       | undefined
       | {
           onSetPayee: (payee: { id: string } | null) => Promise<void>;
-          onResumePayee: () => Promise<void>;
+          onResumePayee?: () => Promise<void>;
         },
     translate: undefined as TFunction | undefined,
     filterProps: undefined as
@@ -996,6 +996,7 @@ describe("SpendingTransactionsTab payees", () => {
       activityType: "WITHDRAWAL",
       sourceGroupId: null,
       cashFlowBucket: "spending",
+      payeeByHand: id === "w-2",
     }));
   });
   afterEach(() => {
@@ -1028,6 +1029,8 @@ describe("SpendingTransactionsTab payees", () => {
   });
 
   it("changes the selection's payees in one call, without transfers, and keeps it on failure", async () => {
+    // A transfer between the user's accounts whose payee was set before it was linked.
+    mocks.moreItems.push({ ...mocks.transferOut, id: "out-2", payeeByHand: true });
     render(<SpendingTransactionsTab />);
     const select = async (id: string) => fireEvent.click(await screen.findByTestId(`select-${id}`));
     for (const id of ["out-1", "w-1", "w-2"]) await select(id);
@@ -1044,8 +1047,12 @@ describe("SpendingTransactionsTab payees", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("bulk-bar")).not.toBeInTheDocument();
 
+    // Only a payee set by hand can be reset, also in a mixed selection.
+    await select("w-1");
+    await select("out-2");
+    expect(mocks.bulkProps?.onResumePayee).toBeUndefined();
     await select("w-2");
-    await act(async () => mocks.bulkProps?.onResumePayee());
+    await act(async () => mocks.bulkProps?.onResumePayee?.());
     expect(mocks.resumePayees).toHaveBeenCalledExactlyOnceWith(["w-2"]);
     expect(mocks.offerPayee).not.toHaveBeenCalled();
   });
