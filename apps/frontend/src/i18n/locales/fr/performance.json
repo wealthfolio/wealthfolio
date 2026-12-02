@@ -211,5 +211,22 @@
     "show_less": "Afficher moins",
     "hide_on_chart": "Masquer {{name}} sur le graphique",
     "show_on_chart": "Afficher {{name}} sur le graphique"
+  },
+  "charts": {
+    "add": "Ajouter un graphique",
+    "add_to_chart": "Ajouter au graphique",
+    "search": "Rechercher des comptes et des indices de référence...",
+    "on_this_page": "Sur cette page",
+    "picker_description": "Cochez les comptes et les indices de référence à comparer.",
+    "actions": "Actions du graphique",
+    "duplicate": "Dupliquer",
+    "move_up": "Monter",
+    "move_down": "Descendre",
+    "remove": "Retirer le graphique",
+    "no_results": "Aucun compte ni indice de référence trouvé.",
+    "kind_comparison": "Graphique comparatif",
+    "search_accounts": "Rechercher des comptes...",
+    "choose_account": "Choisissez un compte ou un portefeuille",
+    "change_account": "Changer de compte, actuellement {{name}}"
   }
 }

@@ -210,5 +210,22 @@
     "show_less": "Show less",
     "hide_on_chart": "Hide {{name}} on chart",
     "show_on_chart": "Show {{name}} on chart"
+  },
+  "charts": {
+    "add": "Add chart",
+    "add_to_chart": "Add to chart",
+    "search": "Search accounts and benchmarks...",
+    "on_this_page": "On this page",
+    "picker_description": "Tick the accounts and benchmarks to compare.",
+    "actions": "Chart actions",
+    "duplicate": "Duplicate",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "remove": "Remove chart",
+    "no_results": "No accounts or benchmarks found.",
+    "kind_comparison": "Comparison chart",
+    "search_accounts": "Search accounts...",
+    "choose_account": "Choose an account or portfolio",
+    "change_account": "Change account, now {{name}}"
   }
 }

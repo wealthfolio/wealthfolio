@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MonthlyReturnsCard } from "./monthly-returns-card";
+import { MonthlyReturns, MonthlyReturnsNote } from "./monthly-returns-card";
 
 const mocks = vi.hoisted(() => ({ calculatePerformanceHistory: vi.fn() }));
 vi.mock("@/adapters", () => ({
@@ -95,7 +95,11 @@ async function setup(item: TrackedItem, { width = 1440, locale = "en-US" } = {})
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <FormattingProvider locale={locale}>
-          <MonthlyReturnsCard item={current} today={TODAY} isMobile={width < 768} />
+          {/* As a chart card shows them: the item, the note, then the months. */}
+          <p>
+            <bdi>{current.name}</bdi> · <MonthlyReturnsNote item={current} />
+          </p>
+          <MonthlyReturns item={current} today={TODAY} />
         </FormattingProvider>
       </QueryClientProvider>
     </I18nextProvider>
@@ -112,7 +116,7 @@ function row(year: number) {
   return screen.getByRole("row", { name: new RegExp(`^${year}`) });
 }
 
-describe("MonthlyReturnsCard", () => {
+describe("MonthlyReturns", () => {
   beforeEach(() => {
     intersect = [];
     mocks.calculatePerformanceHistory.mockReset().mockResolvedValue(twoYears);
@@ -120,9 +124,7 @@ describe("MonthlyReturnsCard", () => {
 
   it("asks for the full history once, and only when it comes near the screen", async () => {
     await setup(brokerage);
-    expect(
-      screen.getByText("Monthly returns", { selector: "[data-slot=card-title]" }),
-    ).toBeVisible();
+    expect(screen.getByText(/Full history/)).toBeVisible();
     expect(mocks.calculatePerformanceHistory).not.toHaveBeenCalled();
 
     comeNear();
@@ -138,7 +140,7 @@ describe("MonthlyReturnsCard", () => {
     );
   });
 
-  it("names the item, and says it covers the full history and is time-weighted", async () => {
+  it("says it covers the full history and is time-weighted", async () => {
     await setup(brokerage);
 
     expect(screen.getByText("Brokerage").parentElement).toHaveTextContent(

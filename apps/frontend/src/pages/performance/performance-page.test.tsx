@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PerformancePage from "./performance-page";
+import { MAX_PERFORMANCE_CHARTS } from "./performance-charts";
 import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
 
 const mocks = vi.hoisted(() => ({
@@ -50,35 +51,98 @@ vi.mock("@/hooks/use-platform", () => ({
 vi.mock("./hooks/use-performance-data", () => ({
   useCalculatePerformanceHistory: mocks.performance,
 }));
-vi.mock("@/components/account-filter-selector", () => ({
-  AccountScopeSelector: () => null,
-}));
-vi.mock("@/components/account-selector", () => ({
-  AccountSelector: ({
-    setSelectedAccount,
-    onPortfolioSelect,
-  }: {
-    setSelectedAccount: (account: { id: string; name: string }) => void;
-    onPortfolioSelect: (portfolio: { id: string; name: string }) => void;
-  }) => (
+vi.mock("./comparison-picker", () => ({
+  ComparisonPicker: ({ onToggle }: { onToggle: (item: TrackedItem) => void }) => (
     <>
-      <button onClick={() => setSelectedAccount({ id: "a", name: "Brokerage" })}>
+      <button
+        onClick={() =>
+          onToggle({
+            id: "a",
+            type: "account",
+            name: "Brokerage",
+            accountScope: { type: "account", accountId: "a" },
+          })
+        }
+      >
         Toggle comparison account
       </button>
-      <button onClick={() => onPortfolioSelect({ id: "p", name: "Retirement" })}>
+      <button
+        onClick={() =>
+          onToggle({
+            id: "p",
+            type: "account",
+            name: "Retirement",
+            accountScope: { type: "portfolio", portfolioId: "p" },
+          })
+        }
+      >
         Toggle comparison portfolio
       </button>
     </>
   ),
-}));
-vi.mock("@/components/account-selector-mobile", () => ({
-  AccountSelectorMobile: () => null,
-}));
-vi.mock("@/components/benchmark-symbol-selector", () => ({
-  BenchmarkSymbolSelector: () => null,
-}));
-vi.mock("@/components/benchmark-symbol-selector-mobile", () => ({
-  BenchmarkSymbolSelectorMobile: () => null,
+  AddChartPicker: ({
+    onAdd,
+  }: {
+    onAdd: (items: TrackedItem[], kind: "comparison" | "monthly") => void;
+  }) => (
+    <>
+      <button
+        onClick={() =>
+          onAdd(
+            [
+              { id: "^GSPC", type: "symbol", name: "S&P 500" },
+              {
+                id: "a",
+                type: "account",
+                name: "Brokerage",
+                accountScope: { type: "account", accountId: "a" },
+              },
+            ],
+            "comparison",
+          )
+        }
+      >
+        Add chart
+      </button>
+      <button
+        onClick={() =>
+          onAdd(
+            [
+              {
+                id: "a",
+                type: "account",
+                name: "Brokerage",
+                accountScope: { type: "account", accountId: "a" },
+              },
+            ],
+            "monthly",
+          )
+        }
+      >
+        Add monthly returns
+      </button>
+    </>
+  ),
+  AccountPicker: ({
+    item,
+    onSelect,
+  }: {
+    item: TrackedItem;
+    onSelect: (item: TrackedItem) => void;
+  }) => (
+    <button
+      onClick={() =>
+        onSelect({
+          id: "a",
+          type: "account",
+          name: "Brokerage",
+          accountScope: { type: "account", accountId: "a" },
+        })
+      }
+    >
+      Change monthly account, now {item.name}
+    </button>
+  ),
 }));
 vi.mock("@wealthfolio/ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@wealthfolio/ui")>();
@@ -157,6 +221,29 @@ function setScope(scope: AccountScope) {
   act(() => useAccountScopeStore.getState().setScope(scope));
 }
 
+const brokerageItem: TrackedItem = {
+  id: "a",
+  type: "account",
+  name: "Brokerage",
+  accountScope: { type: "account", accountId: "a" },
+};
+
+/** A first chart saved with these items, the last one highlighted. */
+function saveFirstChart(items: TrackedItem[], selectedItemId = items.at(-1)?.id ?? null) {
+  localStorage.setItem("performance:selectedItems", JSON.stringify(items));
+  localStorage.setItem("performance:selectedItemId", JSON.stringify(selectedItemId));
+}
+
+/** A monthly returns card, found by the account picker in its title. */
+async function monthlyCard(index = 0) {
+  const pickers = await screen.findAllByRole("button", { name: /^Change monthly account/ });
+  return pickers[index].closest<HTMLElement>("[data-slot=card]")!;
+}
+
+function savedExtraCharts(): { id: string; kind?: string; items: TrackedItem[] }[] {
+  return JSON.parse(localStorage.getItem("performance:extraCharts") ?? "[]");
+}
+
 function savedItems(): TrackedItem[] {
   return JSON.parse(localStorage.getItem("performance:selectedItems") ?? "[]");
 }
@@ -185,7 +272,7 @@ function renderPage(seedAccounts = true, i18n?: i18n) {
   };
 }
 
-describe("PerformancePage shared scope", () => {
+describe("PerformancePage comparisons", () => {
   afterEach(() => {
     document.documentElement.removeAttribute("dir");
   });
@@ -206,33 +293,48 @@ describe("PerformancePage shared scope", () => {
   });
 
   describe("monthly returns", () => {
-    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
-    /** What the monthly card asked for: it passes no benchmark scope, as the page does. */
+    /** What a monthly card asked for: it passes no benchmark scope, as a comparison does. */
     const monthlyRequests = () =>
       mocks.performance.mock.calls
         .map(([request]) => request)
         .filter((request) => !("benchmarkScope" in request));
-    const monthlyCard = async () => {
-      // The table's caption has the same text.
-      const title = await screen.findByText(enPerformance.monthly_returns, {
-        selector: "[data-slot=card-title]",
-      });
-      return title.closest<HTMLElement>("[data-slot=card]")!;
-    };
 
     beforeEach(() => {
       mocks.nearScreen = true;
       mocks.performance.mockClear();
     });
 
-    it("follow the account filter", async () => {
+    it("start as a card of All Portfolio's months, below the comparison", async () => {
       renderPage();
-      setScope({ type: "account", accountId: "a" });
 
-      expect(await monthlyCard()).toHaveTextContent("Brokerage · Full history · Time-weighted");
+      const card = await monthlyCard();
+      expect(card).toHaveTextContent("Change monthly account, now All Portfolio");
+      expect(card).toHaveTextContent("Monthly returns · Full history · Time-weighted");
       expect(monthlyRequests().at(-1)).toMatchObject({
-        selectedItems: [{ id: "a", type: "account" }],
+        selectedItems: [{ id: ALL_PORTFOLIO_ITEM.id }],
+        dateRange: undefined,
       });
+      expect(screen.getAllByRole("button", { name: "Toggle comparison account" })).toHaveLength(1);
+    });
+
+    it("ask for nothing while far from the screen", async () => {
+      mocks.nearScreen = false;
+      renderPage();
+
+      await monthlyCard();
+      expect(monthlyRequests()).toEqual([]);
+    });
+
+    it("change their account from their own title, and leave the comparison alone", async () => {
+      saveFirstChart([ALL_PORTFOLIO_ITEM]);
+      renderPage();
+
+      await userEvent.click(await screen.findByRole("button", { name: /^Change monthly account/ }));
+
+      expect(await monthlyCard()).toHaveTextContent("Change monthly account, now Brokerage");
+      expect(monthlyRequests().at(-1)).toMatchObject({ selectedItems: [{ id: "a" }] });
+      expect(savedExtraCharts()[0]).toMatchObject({ kind: "monthly", items: [brokerageItem] });
+      expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
     });
 
     it.each(["twr", "irr"])(
@@ -243,7 +345,6 @@ describe("PerformancePage shared scope", () => {
           defaultReturnMetric,
         } as unknown as typeof mocks.settings;
         renderPage();
-        setScope({ type: "account", accountId: "a" });
         await monthlyCard();
 
         act(() =>
@@ -261,79 +362,33 @@ describe("PerformancePage shared scope", () => {
       },
     );
 
-    const result = (id: string) => ({ ...resultWithWarning, id });
-    /** All Portfolio, then Brokerage, with neither chosen: `chart` is what the page loads. */
-    const compareTwo = (chart: () => object) => {
-      const monthly = {
-        ...resultWithWarning,
-        returns: {
-          ...resultWithWarning.returns,
-          twr: {
-            period: 0.2,
-            series: [
-              { date: "2023-12-31", value: 0 },
-              { date: "2024-12-31", value: 0.1 },
-              { date: "2025-12-31", value: 0.2 },
-            ],
-          },
-        },
-      };
-      mocks.performance.mockImplementation((request) => ({
-        hasErrors: false,
-        errorMessages: [],
-        queries: [],
-        ...("benchmarkScope" in request ? chart() : { data: [monthly], isLoading: false }),
-      }));
-      localStorage.setItem(
-        "performance:selectedItems",
-        JSON.stringify([
-          ALL_PORTFOLIO_ITEM,
-          {
-            id: "a",
-            type: "account",
-            name: "Brokerage",
-            accountScope: { type: "account", accountId: "a" },
-          },
-        ]),
-      );
-      renderPage();
-    };
-
-    it.each([
-      ["no result has loaded", []],
-      ["only the second item has loaded", [{ id: "a" }]],
-    ])("keep the item and the chosen year while %s", async (_, loaded) => {
-      const user = userEvent.setup();
-      let chart = { data: [result(ALL_PORTFOLIO_ITEM.id), result("a")], isLoading: false };
-      compareTwo(() => chart);
-      await user.click(within(await monthlyCard()).getByRole("button", { name: "2024" }));
-      const heading = (await monthlyCard()).querySelector("[data-slot=card-description]")!;
-      const name = heading.textContent;
-
-      chart = { data: loaded.map(({ id }) => result(id)), isLoading: true };
-      act(() => mocks.dateRangeChange?.({ from: new Date(2026, 0, 5), to: new Date(2026, 1, 5) }));
-
-      const card = within(await monthlyCard());
-      expect(card.getByRole("button", { name: "2024" })).toHaveAttribute("aria-pressed", "true");
-      expect(card.getByText(/Full history/)).toHaveTextContent(name!);
-    });
-
-    it("follow the highlighted item when the first one could not load", async () => {
-      compareTwo(() => ({ data: [result("a")], isLoading: false, hasErrors: true }));
-
-      expect(await monthlyCard()).toHaveTextContent("Brokerage · Full history · Time-weighted");
-    });
-
-    it("ask for nothing when a benchmark is selected", async () => {
-      localStorage.setItem(
-        "performance:selectedItems",
-        JSON.stringify([ALL_PORTFOLIO_ITEM, benchmark]),
-      );
-      localStorage.setItem("performance:selectedItemId", JSON.stringify("SPY"));
+    it("add a card of the picked account from the add button", async () => {
+      HTMLElement.prototype.scrollIntoView = vi.fn();
       renderPage();
 
-      expect(await monthlyCard()).toHaveTextContent(enPerformance.monthly.select_account);
-      expect(monthlyRequests()).toEqual([]);
+      await userEvent.click(screen.getByRole("button", { name: "Add monthly returns" }));
+
+      expect(savedExtraCharts().at(-1)).toMatchObject({ kind: "monthly", items: [brokerageItem] });
+      expect(await monthlyCard(1)).toHaveTextContent("Change monthly account, now Brokerage");
+    });
+
+    it("stay monthly when moved to the first place, and ask for no comparison there", async () => {
+      renderPage();
+      await monthlyCard();
+
+      await userEvent.click(screen.getAllByRole("button", { name: "Chart actions" })[1]);
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+
+      expect(JSON.parse(localStorage.getItem("performance:firstCardKind")!)).toBe("monthly");
+      expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
+      expect(savedExtraCharts()).toMatchObject([
+        { kind: "comparison", items: [ALL_PORTFOLIO_ITEM] },
+      ]);
+      expect(await monthlyCard()).toBeInTheDocument();
+      const comparisons = mocks.performance.mock.calls
+        .map(([request]) => request)
+        .filter((request) => "benchmarkScope" in request && request.selectedItems.length > 0);
+      expect(comparisons.at(-1).selectedItems).toEqual([ALL_PORTFOLIO_ITEM]);
     });
   });
 
@@ -570,8 +625,26 @@ describe("PerformancePage shared scope", () => {
     vi.useRealTimers();
   });
 
-  it("retains and requests a hidden account selected elsewhere", async () => {
-    setScope({ type: "account", accountId: "b" });
+  it("keeps the page's own comparison when an account is picked on another page", async () => {
+    renderPage();
+    setScope({ type: "account", accountId: "a" });
+    await screen.findAllByRole("button", { name: "Chart actions" });
+    expect(savedItems().some((item) => item.id === "a")).toBe(false);
+    expect(mocks.performance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedItems: [ALL_PORTFOLIO_ITEM] }),
+    );
+  });
+
+  it("retains and requests a saved hidden account", async () => {
+    saveFirstChart([
+      ALL_PORTFOLIO_ITEM,
+      {
+        id: "b",
+        type: "account",
+        name: "Hidden TFSA",
+        accountScope: { type: "account", accountId: "b" },
+      },
+    ]);
     renderPage();
     await waitFor(() =>
       expect(savedItems().map((item) => item.id)).toEqual([ALL_PORTFOLIO_ITEM.id, "b"]),
@@ -580,24 +653,6 @@ describe("PerformancePage shared scope", () => {
       expect.objectContaining({ selectedItems: savedItems() }),
     );
     expect(JSON.parse(localStorage.getItem("performance:selectedItemId")!)).toBe("b");
-  });
-
-  it("requests mixed scopes and credit-card-only scopes instead of leaving the old focus", async () => {
-    renderPage();
-    setScope({ type: "account", accountId: "a" });
-    setScope({ type: "accounts", accountIds: ["a", "card"] });
-    await waitFor(() =>
-      expect(savedItems().at(-1)?.accountScope).toEqual({
-        type: "accounts",
-        accountIds: ["a", "card"],
-      }),
-    );
-    expect(JSON.parse(localStorage.getItem("performance:selectedItemId")!)).toBe("accounts:a,card");
-    setScope({ type: "account", accountId: "card" });
-    await waitFor(() =>
-      expect(savedItems().map((item) => item.id)).toEqual([ALL_PORTFOLIO_ITEM.id, "card"]),
-    );
-    expect(JSON.parse(localStorage.getItem("performance:selectedItemId")!)).toBe("card");
   });
 
   it("preserves saved comparisons when the account inventory fails to load", async () => {
@@ -616,20 +671,6 @@ describe("PerformancePage shared scope", () => {
     );
     expect(savedItems()).toEqual([selected]);
     expect(JSON.parse(localStorage.getItem("performance:selectedItemId")!)).toBe("b");
-  });
-
-  it("applies the pending scope after the full account inventory loads", async () => {
-    let resolveAccounts!: (value: Account[]) => void;
-    mocks.getAccounts.mockReturnValue(
-      new Promise<Account[]>((resolve) => {
-        resolveAccounts = resolve;
-      }),
-    );
-    setScope({ type: "account", accountId: "b" });
-    renderPage(false);
-    expect(savedItems().some((item) => item.id === "b")).toBe(false);
-    await act(async () => resolveAccounts(accounts));
-    await waitFor(() => expect(savedItems().some((item) => item.id === "b")).toBe(true));
   });
 
   it("removes a saved multi-account comparison after a member is deleted, including on remount", async () => {
@@ -656,7 +697,15 @@ describe("PerformancePage shared scope", () => {
   });
 
   it("prunes a deleted member before requesting performance after inventory refresh", async () => {
-    setScope({ type: "accounts", accountIds: ["a", "b"] });
+    saveFirstChart([
+      ALL_PORTFOLIO_ITEM,
+      {
+        id: "accounts:a,b",
+        type: "account",
+        name: "Brokerage + Hidden TFSA",
+        accountScope: { type: "accounts", accountIds: ["a", "b"] },
+      },
+    ]);
     const { client } = renderPage();
     await waitFor(() => expect(savedItems().at(-1)?.id).toBe("accounts:a,b"));
     mocks.performance.mockClear();
@@ -674,7 +723,15 @@ describe("PerformancePage shared scope", () => {
   });
 
   it("keeps archived members for the backend to filter rather than treating them as deleted", async () => {
-    setScope({ type: "accounts", accountIds: ["a", "b"] });
+    saveFirstChart([
+      ALL_PORTFOLIO_ITEM,
+      {
+        id: "accounts:a,b",
+        type: "account",
+        name: "Brokerage + Hidden TFSA",
+        accountScope: { type: "accounts", accountIds: ["a", "b"] },
+      },
+    ]);
     const { client } = renderPage();
     await waitFor(() => expect(savedItems().at(-1)?.id).toBe("accounts:a,b"));
     const before = savedItems();
@@ -695,66 +752,8 @@ describe("PerformancePage shared scope", () => {
     expect(savedItems()).toEqual(before);
   });
 
-  it.each([
-    {
-      scope: { type: "account", accountId: "a" } as AccountScope,
-      id: "a",
-      picker: "Toggle comparison account",
-      name: "Brokerage",
-    },
-    {
-      scope: { type: "portfolio", portfolioId: "p" } as AccountScope,
-      id: "p",
-      picker: "Toggle comparison portfolio",
-      name: "Retirement",
-    },
-  ])(
-    "preserves a manually re-added $scope.type after removal through its picker",
-    async ({ scope, id, picker }) => {
-      setScope(scope);
-      renderPage();
-      await waitFor(() => expect(savedItems().some((item) => item.id === id)).toBe(true));
-      await userEvent.click(screen.getByRole("button", { name: picker }));
-      expect(useAccountScopeStore.getState().bridgedItemId).toBeNull();
-      expect(useAccountScopeStore.getState().scope).toEqual(scope);
-      await userEvent.click(screen.getByRole("button", { name: picker }));
-      setScope({ type: "account", accountId: "card" });
-      expect(savedItems().map((item) => item.id)).toEqual([ALL_PORTFOLIO_ITEM.id, id, "card"]);
-    },
-  );
-
-  it.each([
-    {
-      scope: { type: "account", accountId: "a" } as AccountScope,
-      id: "a",
-      picker: "Toggle comparison account",
-      name: "Brokerage",
-    },
-    {
-      scope: { type: "portfolio", portfolioId: "p" } as AccountScope,
-      id: "p",
-      picker: "Toggle comparison portfolio",
-      name: "Retirement",
-    },
-  ])(
-    "preserves a manually re-added $scope.type after badge removal and remount",
-    async ({ scope, id, picker, name }) => {
-      setScope(scope);
-      const page = renderPage();
-      await waitFor(() => expect(savedItems().some((item) => item.id === id)).toBe(true));
-      await userEvent.click(screen.getAllByRole("button", { name: `Remove ${name}` })[0]);
-      expect(useAccountScopeStore.getState().bridgedItemId).toBeNull();
-      page.unmount();
-      renderPage();
-      expect(savedItems().some((item) => item.id === id)).toBe(false);
-      await userEvent.click(screen.getByRole("button", { name: picker }));
-      setScope({ type: "account", accountId: "card" });
-      expect(savedItems().map((item) => item.id)).toEqual([ALL_PORTFOLIO_ITEM.id, id, "card"]);
-    },
-  );
-
   it("keeps a comparison badge's select and remove buttons apart", async () => {
-    setScope({ type: "account", accountId: "a" });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem]);
     renderPage();
     await waitFor(() => expect(savedItems().some((item) => item.id === "a")).toBe(true));
 
@@ -776,29 +775,6 @@ describe("PerformancePage shared scope", () => {
         name: new RegExp(`^${ALL_PORTFOLIO_ITEM.name}`),
       })[0],
     ).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("keeps a newly bridged selection when StrictMode replays mount-time pruning", async () => {
-    localStorage.setItem(
-      "performance:selectedItems",
-      JSON.stringify([
-        ALL_PORTFOLIO_ITEM,
-        {
-          id: "accounts:a,deleted",
-          type: "account",
-          name: "Deleted scope",
-          accountScope: { type: "accounts", accountIds: ["a", "deleted"] },
-        },
-      ]),
-    );
-    localStorage.setItem("performance:selectedItemId", JSON.stringify("accounts:a,deleted"));
-    setScope({ type: "account", accountId: "b" });
-    renderPage();
-    await waitFor(() =>
-      expect(savedItems().map((item) => item.id)).toEqual([ALL_PORTFOLIO_ITEM.id, "b"]),
-    );
-    expect(JSON.parse(localStorage.getItem("performance:selectedItemId")!)).toBe("b");
-    expect(useAccountScopeStore.getState().bridgedItemId).toBe("b");
   });
 
   it("opens the TWR calculation notes from the desktop strip warning icon", async () => {
@@ -830,14 +806,14 @@ describe("PerformancePage shared scope", () => {
     // The range asked for starts five years back; the history starts in 2026.
     mocks.performance.mockReturnValue(response("2021-03-01"));
     const { unmount } = renderPage();
-    expect(await screen.findByText(/^Jan 1 – Mar 1, 2026 · /)).toBeVisible();
+    expect(await screen.findByText("Jan 1 – Mar 1, 2026")).toBeVisible();
     expect(screen.queryByText(/Requested range/)).toBeNull();
     unmount();
 
     // History covering the whole range keeps the range's own label.
     mocks.performance.mockReturnValue(response("2026-01-01"));
     const { unmount: unmountFull } = renderPage();
-    expect(await screen.findByText(/^Requested range · /)).toBeVisible();
+    expect(await screen.findByText("Requested range")).toBeVisible();
     unmountFull();
 
     // When income arrived before the first deposit, amounts.startDate opens later
@@ -860,7 +836,7 @@ describe("PerformancePage shared scope", () => {
         formattedStartDate: undefined,
       });
       const { unmount: unmountSheet } = renderPage();
-      expect(await screen.findByText(/^Feb 1 – Mar 1, 2026 · /)).toBeVisible();
+      expect(await screen.findByText("Feb 1 – Mar 1, 2026")).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: /Gain\s*\/\s*loss/i }));
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByText(/Jan 1 – Mar 1, 2026/)).toBeVisible();
@@ -897,7 +873,7 @@ describe("PerformancePage shared scope", () => {
           formattedStartDate: undefined,
         });
         const { unmount: unmountBookCost } = renderPage();
-        expect(await screen.findByText(/^All Time · /)).toBeVisible();
+        expect(await screen.findByText("All Time")).toBeVisible();
         await userEvent.click(screen.getByRole("button", { name: /Gain\s*\/\s*loss/i }));
         const dialog = await screen.findByRole("dialog");
         expect(within(dialog).getByText(/All Time/)).toBeVisible();
@@ -1281,25 +1257,26 @@ describe("PerformancePage built-in display labels", () => {
     ];
     localStorage.setItem("performance:selectedItems", JSON.stringify(items));
     renderPage(true, i18n);
+    // Each card renders its chips once, for the current screen size.
     expect(
       await screen.findAllByRole("button", {
         name: new RegExp(`^${zhPerformance.all_portfolio}`),
       }),
-    ).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: /^All Portfolio/ })).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^All Portfolio/ })).toHaveLength(1);
     expect(
       screen.getAllByRole("button", {
         name: i18n.t("performance:remove_item", {
           name: zhPerformance.all_portfolio,
         }),
       }),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(savedItems()).toEqual(items);
     expect(mocks.performance).toHaveBeenLastCalledWith(
       expect.objectContaining({ selectedItems: items }),
     );
     await act(() => i18n.changeLanguage("en"));
-    expect(screen.getAllByRole("button", { name: /^All Portfolio/ })).toHaveLength(4);
+    expect(screen.getAllByRole("button", { name: /^All Portfolio/ })).toHaveLength(2);
     expect(savedItems()).toEqual(items);
   });
 
@@ -1481,5 +1458,105 @@ describe("PerformancePage period shared with the dashboard", () => {
       from: "2023-03-31",
       to: "2026-03-31",
     });
+  });
+});
+
+describe("PerformancePage chart cards", () => {
+  const extraCharts = () =>
+    JSON.parse(localStorage.getItem("performance:extraCharts") ?? "[]") as {
+      id: string;
+      items: TrackedItem[];
+      selectedItemId: string | null;
+    }[];
+  const ids = (items: TrackedItem[]) => items.map((item) => item.id);
+  const openMenu = async (index: number) =>
+    userEvent.click(screen.getAllByRole("button", { name: "Chart actions" })[index]);
+
+  beforeEach(() => {
+    localStorage.clear();
+    // These tests start from one comparison, without the default monthly card.
+    localStorage.setItem("performance:extraCharts", "[]");
+    useAccountScopeStore.setState(initialState, true);
+    mocks.mobile = false;
+    mocks.nearScreen = false;
+    mocks.settings = { timezone: "Asia/Shanghai" };
+    mocks.performance.mockReturnValue({
+      data: [],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    mocks.getAccounts.mockResolvedValue(accounts);
+  });
+
+  it("adds a chart with the picked items and leaves the first chart alone", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add chart" }));
+
+    // The new chart is added at the bottom, so it is scrolled into view.
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute(
+      "id",
+      `performance-chart-${extraCharts()[0].id}`,
+    );
+
+    expect(ids(savedItems())).toEqual([ALL_PORTFOLIO_ITEM.id]);
+    // Accounts lead, as in the first chart.
+    expect(extraCharts().map((chart) => ids(chart.items))).toEqual([["a", "^GSPC"]]);
+    expect(extraCharts()[0].id).not.toBe("primary");
+    expect(screen.getAllByRole("button", { name: "Toggle comparison account" })).toHaveLength(2);
+    expect(mocks.performance).toHaveBeenCalledWith(
+      expect.objectContaining({ selectedItems: extraCharts()[0].items }),
+    );
+  });
+
+  it("changes only its own chart from a later chart's picker", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add chart" }));
+    await userEvent.click(screen.getAllByRole("button", { name: "Toggle comparison account" })[1]);
+
+    expect(extraCharts().map((chart) => ids(chart.items))).toEqual([["^GSPC"]]);
+    expect(ids(savedItems())).toEqual([ALL_PORTFOLIO_ITEM.id]);
+  });
+
+  it("moves a chart into the first place and its saved selection", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add chart" }));
+    await openMenu(1);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+
+    expect(ids(savedItems())).toEqual(["a", "^GSPC"]);
+    expect(extraCharts().map((chart) => ids(chart.items))).toEqual([[ALL_PORTFOLIO_ITEM.id]]);
+    expect(extraCharts()[0].id).not.toBe("primary");
+  });
+
+  it("removes the first chart by promoting the next, and keeps the last one", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Add chart" }));
+    await openMenu(0);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove chart" }));
+
+    expect(ids(savedItems())).toEqual(["a", "^GSPC"]);
+    expect(extraCharts()).toEqual([]);
+    await openMenu(0);
+    expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Remove chart" })).toBeNull();
+  });
+
+  it("stops adding charts at the limit", async () => {
+    renderPage();
+    for (let count = 1; count < MAX_PERFORMANCE_CHARTS; count++) {
+      await openMenu(0);
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    }
+
+    expect(extraCharts()).toHaveLength(MAX_PERFORMANCE_CHARTS - 1);
+    expect(new Set(extraCharts().map((chart) => chart.id)).size).toBe(MAX_PERFORMANCE_CHARTS - 1);
+    expect(screen.queryByRole("button", { name: "Add chart" })).toBeNull();
+    await openMenu(0);
+    expect(await screen.findByRole("menuitem", { name: "Move down" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
   });
 });

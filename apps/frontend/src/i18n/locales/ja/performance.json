@@ -210,5 +210,22 @@
     "show_less": "表示を減らす",
     "hide_on_chart": "{{name}} をグラフで非表示",
     "show_on_chart": "{{name}} をグラフに表示"
+  },
+  "charts": {
+    "add": "グラフを追加",
+    "add_to_chart": "グラフに追加",
+    "search": "口座とベンチマークを検索...",
+    "on_this_page": "このページで使用中",
+    "picker_description": "比較する口座とベンチマークを選択してください。",
+    "actions": "グラフの操作",
+    "duplicate": "複製",
+    "move_up": "上へ移動",
+    "move_down": "下へ移動",
+    "remove": "グラフを削除",
+    "no_results": "口座やベンチマークが見つかりません。",
+    "kind_comparison": "比較グラフ",
+    "search_accounts": "口座を検索...",
+    "choose_account": "口座またはポートフォリオを選択",
+    "change_account": "口座を変更（現在: {{name}}）"
   }
 }

@@ -210,5 +210,22 @@
     "show_less": "收起",
     "hide_on_chart": "在图表中隐藏 {{name}}",
     "show_on_chart": "在图表中显示 {{name}}"
+  },
+  "charts": {
+    "add": "添加图表",
+    "add_to_chart": "添加到图表",
+    "search": "搜索账户和基准...",
+    "on_this_page": "本页已使用",
+    "picker_description": "勾选要对比的账户和基准。",
+    "actions": "图表操作",
+    "duplicate": "复制",
+    "move_up": "上移",
+    "move_down": "下移",
+    "remove": "移除图表",
+    "no_results": "未找到账户或基准。",
+    "kind_comparison": "对比图表",
+    "search_accounts": "搜索账户...",
+    "choose_account": "选择账户或投资组合",
+    "change_account": "更改账户，当前为 {{name}}"
   }
 }
