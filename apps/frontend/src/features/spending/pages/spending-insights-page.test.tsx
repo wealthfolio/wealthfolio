@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, within } from "@/test/render";
+import { act, cleanup, render, screen, fireEvent, within } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -28,7 +28,10 @@ const {
   stageProps,
   sheetProps,
 } = vi.hoisted(() => ({
-  payees: { list: [] as { id: string; name: string; mergedIds: string[] }[] },
+  payees: {
+    list: [] as { id: string; name: string; mergedIds: string[] }[],
+    suggestions: [] as { key: string; name: string; transactionCount: number }[],
+  },
   cashRows: { items: [] as unknown[] },
   stageProps: { where: {} as Record<string, unknown>, when: {} as Record<string, unknown> },
   sheetProps: { category: {} as Record<string, unknown>, cell: {} as Record<string, unknown> },
@@ -73,6 +76,7 @@ vi.mock("../hooks/use-payees", async () => {
   return {
     usePayees: () => ({ data: payees.list }),
     usePayeeIndex: () => indexPayees(payees.list),
+    usePayeeSuggestions: () => ({ data: payees.suggestions }),
   };
 });
 vi.mock("../components/reports/insights/where-i-am-stage", () => ({
@@ -155,6 +159,7 @@ beforeEach(() => {
   insightQuery.mockReset();
   taxonomyData.categories = [];
   payees.list = [];
+  payees.suggestions = [];
   cashRows.items = [];
 });
 
@@ -183,6 +188,25 @@ describe("payee filter", () => {
     payees.list = [];
     renderWith("stage=where");
     expect(screen.getAllByRole("button", { name: "Payee" })).toHaveLength(1);
+  });
+
+  it("offers the payees found in bank texts where the payee cards are, unless filtered", () => {
+    payees.list = [];
+    renderWith("stage=where");
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    cleanup();
+
+    payees.suggestions = [
+      { key: "cafe", name: "Cafe", transactionCount: 3 },
+      { key: "bakery", name: "Bakery", transactionCount: 2 },
+    ];
+    renderWith("stage=where");
+    expect(screen.getByText("Names found for 5 transactions without a payee.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+    cleanup();
+
+    renderWith("stage=where&payees=p-1");
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
   });
 
   it("limits every figure, naming a merged payee by the one it was merged into", () => {

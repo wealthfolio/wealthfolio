@@ -17,6 +17,7 @@ import { CategoryTransactionsSheet } from "../components/reports/category-transa
 import { HeatmapCellSheet } from "../components/reports/heatmap-cell-sheet";
 import { localizeReportCategories } from "../components/reports/report-localization";
 import { StageNav, type InsightsStage } from "../components/reports/insights/stage-nav";
+import { PayeeSuggestionsPrompt } from "../components/payee-suggestions";
 import { SubscriptionsCard } from "../components/reports/insights/subscriptions-card";
 import { TopPayeesCard } from "../components/reports/insights/top-payees-card";
 import { WhatChangedStage } from "../components/reports/insights/what-changed-stage";
@@ -855,6 +856,8 @@ export default function SpendingInsightsPage({
             onCategoryClick={handleCategoryClick}
           />
         )}
+        {/* Before there are payees, the two cards below show nothing. */}
+        {stage === "where" && !payeeIds && <PayeeSuggestionsPrompt />}
         {stage === "where" && (
           <TopPayeesCard
             spending={insight?.spendingPayees}

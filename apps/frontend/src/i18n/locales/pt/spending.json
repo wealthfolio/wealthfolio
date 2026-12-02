@@ -1332,5 +1332,26 @@
     "resume": "Retomar",
     "markCancelled": "Marcar como cancelada",
     "onlyHere": "Isso só muda o que o Wealthfolio espera, nada com o beneficiário."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "Beneficiários das suas transações",
+    "promptBody_one": "Foram encontrados nomes para {{count}} transação sem beneficiário.",
+    "promptBody_many": "Foram encontrados nomes para {{count}} transações sem beneficiário.",
+    "promptBody_other": "Foram encontrados nomes para {{count}} transações sem beneficiário.",
+    "review": "Rever",
+    "title": "Adicionar beneficiários",
+    "description": "Nomes encontrados no texto bancário de transações sem beneficiário. Mude o nome ou desmarque antes de adicionar. Textos vistos apenas uma vez ficam de fora.",
+    "selected_one": "{{count}} selecionado",
+    "selected_many": "{{count}} selecionados",
+    "selected_other": "{{count}} selecionados",
+    "include": "Incluir {{name}}",
+    "nameLabel": "Nome do beneficiário para {{name}}",
+    "existing": "Já é um beneficiário",
+    "accept_one": "Adicionar a {{count}} transação",
+    "accept_many": "Adicionar a {{count}} transações",
+    "accept_other": "Adicionar a {{count}} transações",
+    "undo": "Desfazer",
+    "undone": "Beneficiários desfeitos.",
+    "undoFailed": "Não foi possível desfazer. Pode unir ou eliminar beneficiários na página Beneficiários."
   }
 }

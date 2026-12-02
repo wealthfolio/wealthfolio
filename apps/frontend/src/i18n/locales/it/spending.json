@@ -1332,5 +1332,26 @@
     "resume": "Riprendi",
     "markCancelled": "Segna come annullato",
     "onlyHere": "Questo cambia solo ciò che Wealthfolio si aspetta, nulla presso il beneficiario."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "Beneficiari dalle tue transazioni",
+    "promptBody_one": "Trovati nomi per {{count}} transazione senza beneficiario.",
+    "promptBody_many": "Trovati nomi per {{count}} transazioni senza beneficiario.",
+    "promptBody_other": "Trovati nomi per {{count}} transazioni senza beneficiario.",
+    "review": "Rivedi",
+    "title": "Aggiungi beneficiari",
+    "description": "Nomi trovati nel testo bancario di transazioni senza beneficiario. Rinominali o deselezionali prima di aggiungerli. I testi visti una sola volta sono esclusi.",
+    "selected_one": "{{count}} selezionato",
+    "selected_many": "{{count}} selezionati",
+    "selected_other": "{{count}} selezionati",
+    "include": "Includi {{name}}",
+    "nameLabel": "Nome del beneficiario per {{name}}",
+    "existing": "Già un beneficiario",
+    "accept_one": "Aggiungi a {{count}} transazione",
+    "accept_many": "Aggiungi a {{count}} transazioni",
+    "accept_other": "Aggiungi a {{count}} transazioni",
+    "undo": "Annulla",
+    "undone": "Beneficiari annullati.",
+    "undoFailed": "Impossibile annullare. Puoi unire o eliminare i beneficiari nella pagina Beneficiari."
   }
 }

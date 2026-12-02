@@ -1261,5 +1261,23 @@
     "resume": "Fortsetzen",
     "markCancelled": "Als gekündigt markieren",
     "onlyHere": "Dies ändert nur, was Wealthfolio erwartet, nichts beim Empfänger."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "Empfänger aus deinen Transaktionen",
+    "promptBody_one": "Namen für {{count}} Transaktion ohne Empfänger gefunden.",
+    "promptBody_other": "Namen für {{count}} Transaktionen ohne Empfänger gefunden.",
+    "review": "Prüfen",
+    "title": "Empfänger hinzufügen",
+    "description": "Namen aus dem Banktext von Transaktionen ohne Empfänger. Benenne sie um oder entferne das Häkchen, bevor du sie hinzufügst. Texte, die nur einmal vorkommen, fehlen.",
+    "selected_one": "{{count}} ausgewählt",
+    "selected_other": "{{count}} ausgewählt",
+    "include": "{{name}} einbeziehen",
+    "nameLabel": "Empfängername für {{name}}",
+    "existing": "Bereits ein Empfänger",
+    "accept_one": "Zu {{count}} Transaktion hinzufügen",
+    "accept_other": "Zu {{count}} Transaktionen hinzufügen",
+    "undo": "Rückgängig",
+    "undone": "Empfänger rückgängig gemacht.",
+    "undoFailed": "Rückgängig machen fehlgeschlagen. Du kannst Empfänger auf der Seite „Empfänger“ zusammenführen oder löschen."
   }
 }

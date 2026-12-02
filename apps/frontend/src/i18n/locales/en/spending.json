@@ -1261,5 +1261,23 @@
     "resume": "Resume",
     "markCancelled": "Mark as cancelled",
     "onlyHere": "This only changes what Wealthfolio expects, nothing with the payee."
+  },
+  "payeeSuggestions": {
+    "promptTitle": "Payees from your transactions",
+    "promptBody_one": "Names found for {{count}} transaction without a payee.",
+    "promptBody_other": "Names found for {{count}} transactions without a payee.",
+    "review": "Review",
+    "title": "Add payees",
+    "description": "Names found in the bank text of transactions without a payee. Rename or untick any before adding them. Texts seen only once are left out.",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "include": "Include {{name}}",
+    "nameLabel": "Payee name for {{name}}",
+    "existing": "Already a payee",
+    "accept_one": "Add to {{count}} transaction",
+    "accept_other": "Add to {{count}} transactions",
+    "undo": "Undo",
+    "undone": "Payees undone.",
+    "undoFailed": "Couldn't undo. You can merge or delete payees on the Payees page."
   }
 }

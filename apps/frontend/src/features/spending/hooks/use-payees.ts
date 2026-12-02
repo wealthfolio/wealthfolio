@@ -8,6 +8,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import {
   createPayee,
   deletePayee,
+  getPayeeSuggestions,
   getPayeeUsage,
   listPayeeBrands,
   listPayees,
@@ -22,6 +23,7 @@ import type {
   NewPayee,
   Payee,
   PayeeBrand,
+  PayeeSuggestion,
   PayeeSummary,
   PayeeUsage,
   PayeeValue,
@@ -52,6 +54,15 @@ export function usePayeeUsage() {
 }
 
 const usageByPayee = (usage: PayeeUsage[]) => new Map(usage.map((row) => [row.payeeId, row]));
+
+/** The payees proposed for transactions without one, by money. */
+export function usePayeeSuggestions() {
+  return useQuery<PayeeSuggestion[], Error>({
+    // Under the payees' key, so what changes payees refreshes this too.
+    queryKey: [QueryKeys.SPENDING_PAYEES, "suggestions"],
+    queryFn: getPayeeSuggestions,
+  });
+}
 
 /** The brands a payee can be given. They change only with the app. */
 export function usePayeeBrands() {
