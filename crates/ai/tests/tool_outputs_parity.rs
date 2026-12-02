@@ -712,6 +712,8 @@ fn fixture_cash_activity(
         event_id: None,
         payee: None,
         imported_payee: None,
+        payee_by_hand: false,
+        suggested_payee_name: None,
         transfer_link_status: None,
         // Matches the -12.50 posted withdrawal above. Unused by the parity
         // assertions, but the fixture should not claim a movement the activity

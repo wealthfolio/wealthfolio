@@ -1,9 +1,12 @@
 import { invoke, logger } from "#platform";
 import type { CashActivity } from "../types/cash-activity";
 import type {
+  AcceptedPayeeSuggestion,
+  AppliedPayeeSuggestion,
   NewPayee,
   Payee,
   PayeeBrand,
+  PayeeSuggestion,
   PayeeSummary,
   PayeeUsage,
   UpdatePayee,
@@ -118,6 +121,37 @@ export const resumeActivityPayees = async (activityIds: string[]): Promise<void>
     await invoke<void>("resume_activity_payees", { activityIds });
   } catch (e) {
     logger.error("Error resuming automatic payees.");
+    throw e;
+  }
+};
+
+/** The payees proposed for transactions without one, by money. */
+export const getPayeeSuggestions = async (): Promise<PayeeSuggestion[]> => {
+  try {
+    return await invoke<PayeeSuggestion[]>("get_payee_suggestions");
+  } catch (e) {
+    logger.error("Error suggesting payees.");
+    throw e;
+  }
+};
+
+/** Creates the accepted payees and sets them on the transactions without one. */
+export const acceptPayeeSuggestions = async (
+  accepted: AcceptedPayeeSuggestion[],
+): Promise<AppliedPayeeSuggestion[]> => {
+  try {
+    return await invoke<AppliedPayeeSuggestion[]>("accept_payee_suggestions", { accepted });
+  } catch (e) {
+    logger.error("Error accepting payee suggestions.");
+    throw e;
+  }
+};
+
+export const undoPayeeSuggestions = async (applied: AppliedPayeeSuggestion[]): Promise<void> => {
+  try {
+    await invoke<void>("undo_payee_suggestions", { applied });
+  } catch (e) {
+    logger.error("Error undoing payee suggestions.");
     throw e;
   }
 };
