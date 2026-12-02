@@ -354,6 +354,18 @@ describe("PerformancePage comparisons", () => {
       }
     });
 
+    it("still load when the accounts fail to load, so their own error and retry show", async () => {
+      mocks.getAccounts.mockRejectedValue(new Error("offline"));
+      renderPage(false);
+
+      await monthlyCard();
+      await waitFor(() =>
+        expect(monthlyRequests().at(-1)).toMatchObject({
+          selectedItems: [{ id: ALL_PORTFOLIO_ITEM.id }],
+        }),
+      );
+    });
+
     it("change their account from their own title, and leave the comparison alone", async () => {
       saveFirstChart([ALL_PORTFOLIO_ITEM]);
       renderPage();

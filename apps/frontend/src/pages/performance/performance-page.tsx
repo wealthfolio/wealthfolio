@@ -313,7 +313,7 @@ export default function PerformancePage() {
                 today={todayISO}
                 isMobile={isMobile}
                 actions={actions}
-                isAccountsPending={isAccountsLoading || isAccountsError}
+                isAccountsPending={isAccountsLoading}
               />
             );
           }
