@@ -4,38 +4,48 @@ import { Link } from "react-router-dom";
 
 import {
   Button,
+  Icons,
   Label,
   MoneyInput,
   Sheet,
   SheetContent,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
+  useDateFormatting,
 } from "@wealthfolio/ui";
 
+import { cn } from "@/lib/utils";
+
+import { usePayeeUsage } from "../hooks/use-payees";
 import { useSubscriptionMutations } from "../hooks/use-subscriptions";
 import { useSubscriptionText } from "../hooks/use-subscription-text";
-import type { SubscriptionView, UpdateSubscription } from "../types/subscription";
+import type { SeriesPayment, SubscriptionView, UpdateSubscription } from "../types/subscription";
 import { PayeeAvatar } from "./payee-avatar";
+
+/** Months shown in a subscription's history. */
+const HISTORY_MONTHS = 12;
+/** Price changes listed, the latest last. */
+const PRICE_CHANGES = 3;
 
 interface SubscriptionSheetProps {
   subscription: SubscriptionView;
   onClose: () => void;
 }
 
-/** What a saved subscription expects, and what can be changed about it. */
+/**
+ * What a saved subscription costs a year, what it paid lately and what it
+ * expects next, and what can be changed about it.
+ */
 export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetProps) {
   const { t } = useTranslation();
-  const id = useId();
   const text = useSubscriptionText();
   const { update, merge } = useSubscriptionMutations();
+  const { data: usage } = usePayeeUsage();
   const pending = update.isPending || merge.isPending;
-  const { payee, currency, status, expectedAmount, lastPayment, newAmount } = subscription;
-  // Until it is edited, the saved amount is shown, also when it changes
-  // elsewhere meanwhile.
-  const [edited, setEdited] = useState<{ amount?: number }>();
-  const amount = edited ? edited.amount : expectedAmount;
-  const canSave = !pending && amount !== undefined && amount > 0 && amount !== expectedAmount;
+  const { payee, currency, status, direction, expectedAmount, yearlyAmount, nextDate, newAmount } =
+    subscription;
+  const history = useHistory(subscription.payments);
+  const transactions = usage?.get(payee.id)?.transactionCount;
 
   const save = async (patch: UpdateSubscription) => {
     try {
@@ -55,139 +65,375 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
   };
 
   const note = "text-muted-foreground text-sm";
+  const late = subscription.late;
+  const outflow = direction === "outflow";
   return (
     <Sheet open onOpenChange={(open) => !open && !pending && onClose()}>
-      <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-md">
+      <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         <SheetHeader className="border-b px-6 py-5">
-          <SheetTitle className="flex min-w-0 items-center gap-3 pe-8">
+          <div className="flex min-w-0 items-center gap-3 pe-8">
             <PayeeAvatar payee={payee} className="size-10" />
-            <span dir="auto" className="min-w-0 truncate">
-              {payee.name}
-            </span>
-          </SheetTitle>
+            <div className="min-w-0">
+              <SheetTitle className="truncate" dir="auto">
+                {payee.name}
+              </SheetTitle>
+              <p className="text-muted-foreground text-xs">
+                {text.schedule({ cadence: subscription.cadence, nextDate: null, status })}
+              </p>
+            </div>
+          </div>
         </SheetHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (canSave) void save({ expectedAmount: amount });
-          }}
-        >
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
-            <section className="space-y-1">
-              <p className="text-sm font-medium">{text.schedule(subscription)}</p>
-              {lastPayment && (
-                <p className={note}>
-                  {t("spending:subscriptions.lastPayment", {
-                    amount: text.money(lastPayment.amount, currency),
-                    date: text.date(lastPayment.date),
-                  })}
-                </p>
+
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          <section>
+            <p className="text-muted-foreground text-xs">
+              {t(
+                outflow
+                  ? "spending:subscriptions.yearlyCostLabel"
+                  : "spending:subscriptions.yearlyIncomeLabel",
               )}
-              {text.late(subscription) && <p className={note}>{text.late(subscription)}</p>}
+            </p>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums">
+              {text.money(yearlyAmount, currency)}
+            </p>
+            <p className="text-muted-foreground text-sm tabular-nums">
+              {text.money(expectedAmount, currency)} ·{" "}
+              {text.schedule({ cadence: subscription.cadence, nextDate: null })}
+            </p>
+          </section>
+
+          <section className="grid grid-cols-2 gap-2">
+            <Figure
+              label={t(
+                outflow
+                  ? "spending:subscriptions.paidLastYear"
+                  : "spending:subscriptions.receivedLastYear",
+              )}
+              value={text.money(history.total, currency)}
+              detail={t("spending:subscriptions.payments", { count: history.count })}
+            />
+            {nextDate ? (
+              <Figure
+                label={t("spending:subscriptions.nextPayment")}
+                value={text.money(newAmount ?? expectedAmount, currency)}
+                detail={text.date(nextDate)}
+              />
+            ) : (
+              <Figure
+                label={t("spending:subscriptions.status")}
+                value={t(
+                  status === "cancelled"
+                    ? "spending:subscriptions.cancelled"
+                    : "spending:subscriptions.paused",
+                )}
+              />
+            )}
+          </section>
+
+          {late && (
+            <p className="border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground flex items-start gap-2 rounded-md border px-3 py-2 text-sm">
+              <Icons.Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{text.late(subscription)}</span>
+            </p>
+          )}
+
+          <History subscription={subscription} history={history} />
+
+          {newAmount !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={note}>{text.newAmount(subscription)}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={() => save({ expectedAmount: newAmount })}
+              >
+                {t("spending:subscriptions.useAmount", { amount: text.money(newAmount, currency) })}
+              </Button>
+            </div>
+          )}
+
+          {subscription.duplicateIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={note}>{t("spending:subscriptions.duplicates")}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={mergeDuplicates}
+              >
+                {t("spending:payees.merge")}
+              </Button>
+            </div>
+          )}
+
+          <section className="divide-border/60 divide-y border-y">
+            <AmountRow
+              subscription={subscription}
+              pending={pending}
+              onSave={(amount) => save({ expectedAmount: amount })}
+            />
+            <div className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span className="text-muted-foreground">{t("spending:payees.transactions")}</span>
               <Link
                 to={`/activities?tab=spending&payees=${payee.id}`}
-                className="text-foreground inline-block pt-1 text-xs font-medium underline-offset-4 hover:underline"
+                className="text-primary inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline"
               >
-                {t("spending:payees.openTransactions")}
+                {transactions
+                  ? t("spending:payees.transactionCount", { count: transactions })
+                  : t("spending:payees.openTransactions")}
+                <Icons.ChevronRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               </Link>
-            </section>
-
-            <section className="space-y-2">
-              <Label htmlFor={`${id}-amount`}>
-                {t("spending:subscriptions.expectedAmount", { currency })}
-              </Label>
-              <MoneyInput
-                id={`${id}-amount`}
-                value={amount}
-                onValueChange={(value, isUserEdit) => {
-                  if (isUserEdit) setEdited({ amount: value });
-                }}
-                disabled={pending}
-              />
-              {newAmount !== null && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className={note}>{text.newAmount(subscription)}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => save({ expectedAmount: newAmount })}
-                  >
-                    {t("spending:subscriptions.useAmount", {
-                      amount: text.money(newAmount, currency),
-                    })}
-                  </Button>
-                </div>
-              )}
-            </section>
-
-            {subscription.duplicateIds.length > 0 && (
-              <section className="flex flex-wrap items-center justify-between gap-2">
-                <p className={note}>{t("spending:subscriptions.duplicates")}</p>
+            </div>
+          </section>
+          <section className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              {status === "active" ? (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={pending}
-                  onClick={mergeDuplicates}
+                  onClick={() => save({ status: "paused" })}
                 >
-                  {t("spending:payees.merge")}
+                  {t("spending:subscriptions.markPaused")}
                 </Button>
-              </section>
-            )}
-
-            <section className="space-y-2 border-t pt-5">
-              <div className="flex flex-wrap gap-2">
-                {status === "active" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => save({ status: "paused" })}
-                  >
-                    {t("spending:subscriptions.pause")}
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => save({ status: "active" })}
-                  >
-                    {t("spending:subscriptions.resume")}
-                  </Button>
-                )}
-                {status !== "cancelled" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => save({ status: "cancelled" })}
-                  >
-                    {t("spending:subscriptions.markCancelled")}
-                  </Button>
-                )}
-              </div>
-              <p className="text-muted-foreground text-xs">
-                {t("spending:subscriptions.onlyHere")}
-              </p>
-            </section>
-          </div>
-          <SheetFooter className="border-t px-6 py-4">
-            <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
-              {t("common:close")}
-            </Button>
-            <Button type="submit" disabled={!canSave}>
-              {t("common:save")}
-            </Button>
-          </SheetFooter>
-        </form>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => save({ status: "active" })}
+                >
+                  {t("spending:subscriptions.markActive")}
+                </Button>
+              )}
+              {status !== "cancelled" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => save({ status: "cancelled" })}
+                >
+                  {t("spending:subscriptions.markCancelled")}
+                </Button>
+              )}
+            </div>
+          </section>
+        </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function Figure({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <div className="bg-muted/50 rounded-md px-3 py-2">
+      <p className="text-muted-foreground truncate text-xs">{label}</p>
+      <p className="font-semibold tabular-nums">{value}</p>
+      {detail && <p className="text-muted-foreground text-xs">{detail}</p>}
+    </div>
+  );
+}
+
+interface AmountRowProps {
+  subscription: SubscriptionView;
+  pending: boolean;
+  onSave: (amount: number) => void;
+}
+
+/** The expected amount, edited in place. */
+function AmountRow({ subscription, pending, onSave }: AmountRowProps) {
+  const { t } = useTranslation();
+  const text = useSubscriptionText();
+  const id = useId();
+  const { currency, expectedAmount } = subscription;
+  const [editing, setEditing] = useState(false);
+  // Until it is edited, the saved amount is shown, also when it changes
+  // elsewhere meanwhile.
+  const [edited, setEdited] = useState<{ amount?: number }>();
+  const amount = edited ? edited.amount : expectedAmount;
+  const canSave = !pending && amount !== undefined && amount > 0 && amount !== expectedAmount;
+  const label = t("spending:subscriptions.expectedAmount", { currency });
+
+  if (!editing) {
+    return (
+      <div className="flex items-center justify-between gap-3 py-3 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="flex items-center gap-3 tabular-nums">
+          {text.money(expectedAmount, currency)}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            aria-label={t("spending:subscriptions.editAmount")}
+            onClick={() => setEditing(true)}
+          >
+            {t("common:edit")}
+          </Button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="space-y-2 py-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSave && amount !== undefined) onSave(amount);
+      }}
+    >
+      <Label htmlFor={`${id}-amount`}>{label}</Label>
+      <MoneyInput
+        id={`${id}-amount`}
+        value={amount}
+        onValueChange={(value, isUserEdit) => {
+          if (isUserEdit) setEdited({ amount: value });
+        }}
+        disabled={pending}
+      />
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending}
+          onClick={() => {
+            setEditing(false);
+            setEdited(undefined);
+          }}
+        >
+          {t("common:cancel")}
+        </Button>
+        <Button type="submit" size="sm" disabled={!canSave}>
+          {t("common:save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+interface HistoryData {
+  /** YYYY-MM, oldest first, ending with this month. */
+  months: string[];
+  /** What each of those months paid. */
+  paid: Map<string, number>;
+  total: number;
+  count: number;
+}
+
+/** The payments of the months shown, by month. */
+function useHistory(payments: SeriesPayment[]): HistoryData {
+  const now = new Date();
+  const months = Array.from({ length: HISTORY_MONTHS }, (_, index) => {
+    const month = new Date(now.getFullYear(), now.getMonth() - HISTORY_MONTHS + 1 + index, 1);
+    return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const shown = new Set(months);
+  const paid = new Map<string, number>();
+  let total = 0;
+  let count = 0;
+  for (const payment of payments) {
+    const month = payment.date.slice(0, 7);
+    if (!shown.has(month)) continue;
+    paid.set(month, (paid.get(month) ?? 0) + payment.amount);
+    total += payment.amount;
+    count += 1;
+  }
+  return { months, paid, total, count };
+}
+
+interface HistoryProps {
+  subscription: SubscriptionView;
+  history: HistoryData;
+}
+
+/**
+ * A block per month: filled when paid, outlined in amber when an expected
+ * payment was not found, dashed when the next one is due. Heights follow the
+ * amounts only when they differ, and the latest price changes are listed.
+ */
+function History({ subscription, history }: HistoryProps) {
+  const { t } = useTranslation();
+  const text = useSubscriptionText();
+  const { formatCalendarDate } = useDateFormatting();
+  const { payments, currency, late, nextDate } = subscription;
+  const { months, paid } = history;
+  const lateMonth = late?.expectedDate.slice(0, 7);
+  const nextMonth = nextDate?.slice(0, 7);
+  const amounts = [...paid.values()];
+  const largest = Math.max(...amounts, 0);
+  const varies = new Set(amounts).size > 1;
+  const changes = payments
+    .flatMap((payment, index) => {
+      const before = payments[index - 1];
+      return before && before.amount !== payment.amount ? [{ before, payment }] : [];
+    })
+    .slice(-PRICE_CHANGES);
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-medium">{t("spending:subscriptions.history")}</h3>
+      </div>
+      <div
+        role="img"
+        aria-label={t("spending:subscriptions.historyLabel", { count: paid.size })}
+        className="flex h-8 items-end gap-1"
+      >
+        {months.map((month) => {
+          const amount = paid.get(month);
+          const height =
+            amount !== undefined && varies && largest > 0
+              ? `${Math.max(25, (amount / largest) * 100)}%`
+              : "100%";
+          return (
+            <span
+              key={month}
+              data-month={month}
+              title={amount === undefined ? undefined : text.money(amount, currency)}
+              style={{ height }}
+              className={cn(
+                "block flex-1 rounded-sm",
+                amount !== undefined
+                  ? "bg-chart-1"
+                  : month === lateMonth
+                    ? "border-warning border border-dashed"
+                    : month === nextMonth
+                      ? "border-muted-foreground/40 border border-dashed"
+                      : "bg-muted",
+              )}
+            />
+          );
+        })}
+      </div>
+      <div aria-hidden="true" className="text-2xs flex gap-1">
+        {months.map((month) => (
+          <span
+            key={month}
+            className={cn(
+              "flex-1 text-center",
+              month === lateMonth && !paid.has(month) ? "text-warning" : "text-muted-foreground",
+            )}
+          >
+            {formatCalendarDate(`${month}-01`, { month: "narrow" })}
+          </span>
+        ))}
+      </div>
+      {changes.map(({ before, payment }) => (
+        <p key={payment.activityId} className="text-muted-foreground text-sm">
+          {t("spending:subscriptions.priceChange", {
+            from: text.money(before.amount, currency),
+            to: text.money(payment.amount, currency),
+            date: text.date(payment.date),
+          })}
+        </p>
+      ))}
+    </section>
   );
 }

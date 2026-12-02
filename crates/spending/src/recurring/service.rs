@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use wealthfolio_core::fx::currency::currency_minor_unit;
 use wealthfolio_core::fx::FxServiceTrait;
@@ -11,7 +11,7 @@ use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezo
 
 use super::detector::{detect, Payment, SavedSchedule};
 use super::model::*;
-use super::schedule::{Cadence, POSTING_GRACE_DAYS};
+use super::schedule::{Cadence, Schedule, POSTING_GRACE_DAYS};
 use super::traits::SubscriptionRepositoryTrait;
 use crate::cash_activities::CashActivityService;
 use crate::payees::{PayeeDirectory, PayeeSummary};
@@ -110,6 +110,11 @@ impl SubscriptionService {
             {
                 let last_paid = membership.last_paid(&payments, schedule, unit);
                 let last_payment = last_paid.map(|(_, index)| &payments[index]);
+                // What paid its slots, and a payment at a new price.
+                let mut paid: Vec<usize> = membership.members.values().copied().collect();
+                paid.extend(last_paid.map(|(_, index)| index));
+                paid.sort_by_key(|index| (payments[*index].date, *index));
+                paid.dedup();
                 if last_payment.is_some_and(|payment| payment.excluded) {
                     continue;
                 }
@@ -119,6 +124,8 @@ impl SubscriptionService {
                     .filter(|duplicate| !duplicate.is_dismissed())
                     .map(|duplicate| duplicate.id)
                     .collect();
+                let yearly_amount = saved.subscription.expected_amount
+                    * Decimal::from(saved.subscription.cadence.payments_per_year());
                 let mut view = SubscriptionView {
                     subscription: saved.subscription,
                     payee: payee.clone(),
@@ -127,6 +134,11 @@ impl SubscriptionService {
                     late: None,
                     new_amount: None,
                     duplicate_ids,
+                    payments: paid
+                        .iter()
+                        .map(|index| (&payments[*index]).into())
+                        .collect(),
+                    yearly_amount,
                 };
                 if view.subscription.status == SubscriptionStatus::Active {
                     view.new_amount = membership.new_amount(&payments, schedule, unit);
@@ -212,14 +224,16 @@ impl SubscriptionService {
         let active = || {
             subscriptions
                 .iter()
-                .map(|view| &view.subscription)
-                .filter(|subscription| subscription.status == SubscriptionStatus::Active)
+                .filter(|view| view.subscription.status == SubscriptionStatus::Active)
         };
         PaymentDirection::ALL
             .into_iter()
             .filter_map(|direction| {
                 let mut by_currency: BTreeMap<&str, CurrencyRunRate> = BTreeMap::new();
-                for subscription in active().filter(|s| s.direction == direction) {
+                let views: Vec<&SubscriptionView> = active()
+                    .filter(|view| view.subscription.direction == direction)
+                    .collect();
+                for subscription in views.iter().map(|view| &view.subscription) {
                     let total = by_currency
                         .entry(&subscription.currency)
                         .or_insert_with(|| CurrencyRunRate {
@@ -252,10 +266,72 @@ impl SubscriptionService {
                     yearly: monthly.map(|amount| amount * Decimal::from(12)),
                     by_currency,
                     without_rate,
+                    this_month: self.this_month(&views, base, as_of),
                 })
             })
             .collect()
     }
+}
+
+impl SubscriptionService {
+    /// What these subscriptions paid in the month of `as_of`, and what they
+    /// expect from their next date to its end, in `base`.
+    fn this_month(
+        &self,
+        views: &[&SubscriptionView],
+        base: &str,
+        as_of: NaiveDate,
+    ) -> Option<MonthProgress> {
+        let start = as_of.with_day(1)?;
+        let end = start.checked_add_months(Months::new(1))?.pred_opt()?;
+        let mut progress = MonthProgress {
+            paid: Decimal::ZERO,
+            left: Decimal::ZERO,
+        };
+        for view in views {
+            let subscription = &view.subscription;
+            let paid: Decimal = view
+                .payments
+                .iter()
+                .filter(|payment| (start..=end).contains(&payment.date))
+                .map(|payment| payment.amount)
+                .sum();
+            let left = view
+                .next_date
+                .map(|next| {
+                    let amount = view.new_amount.unwrap_or(subscription.expected_amount);
+                    amount * Decimal::from(due_between(subscription.schedule(), next, end))
+                })
+                .unwrap_or_default();
+            let convert = |amount| {
+                crate::fx::convert(
+                    self.fx.as_ref(),
+                    amount,
+                    &subscription.currency,
+                    base,
+                    as_of,
+                )
+            };
+            progress.paid += convert(paid)?;
+            progress.left += convert(left)?;
+        }
+        Some(progress)
+    }
+}
+
+/// How many dates of a schedule fall from `next` to `end`, both included.
+fn due_between(schedule: Schedule, next: NaiveDate, end: NaiveDate) -> u32 {
+    let Some((mut index, _)) = schedule.nearest(next) else {
+        return 0;
+    };
+    let mut count = 0;
+    while let Some(date) = schedule.slot(index).filter(|date| *date <= end) {
+        if date >= next {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
 }
 
 fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
@@ -264,4 +340,26 @@ fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
 
 fn monthly_amount(amount: Decimal, cadence: Cadence) -> Decimal {
     amount * Decimal::from(cadence.payments_per_year()) / Decimal::from(12)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dates_left_in_a_month_are_counted_from_the_next_one() {
+        let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let weekly = Schedule {
+            cadence: Cadence::Weekly,
+            anchor: date("2026-04-03"),
+        };
+        let end = date("2026-04-30");
+        assert_eq!(due_between(weekly, date("2026-04-10"), end), 3);
+        assert_eq!(due_between(weekly, date("2026-05-01"), end), 0);
+        let monthly = Schedule {
+            cadence: Cadence::Monthly,
+            anchor: date("2026-01-31"),
+        };
+        assert_eq!(due_between(monthly, date("2026-04-30"), end), 1);
+    }
 }

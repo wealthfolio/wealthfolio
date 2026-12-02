@@ -266,6 +266,10 @@ pub struct SubscriptionView {
     /// The same series saved again, which merging deletes. Dismissed ones are
     /// left out, as there is nothing to decide about them.
     pub duplicate_ids: Vec<String>,
+    /// The payments found for it, oldest first, from the last two years.
+    pub payments: Vec<SeriesPayment>,
+    /// What the expected amount comes to in a year, in its currency.
+    pub yearly_amount: Decimal,
 }
 
 /// A found series the user has not decided about.
@@ -303,6 +307,17 @@ pub struct SubscriptionTotals {
     pub by_currency: Vec<CurrencyRunRate>,
     /// How many have no exchange rate.
     pub without_rate: usize,
+    /// In the base currency. None unless every one has an exchange rate.
+    pub this_month: Option<MonthProgress>,
+}
+
+/// The active subscriptions of a direction in the current month: what they
+/// paid, and what they still expect before it ends.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthProgress {
+    pub paid: Decimal,
+    pub left: Decimal,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

@@ -20,6 +20,20 @@ const mocks = vi.hoisted(() => ({
   merge: vi.fn(),
   toastError: vi.fn(),
 }));
+vi.mock("../../../adapters/payees", () => ({
+  getPayeeUsage: () =>
+    Promise.resolve([
+      {
+        payeeId: "p-netflix",
+        transactionCount: 22,
+        spent: 0,
+        income: 0,
+        lastDate: "2026-11-05T12:00:00Z",
+        importedNames: [],
+        missingRates: false,
+      },
+    ]),
+}));
 vi.mock("../../../adapters/subscriptions", () => ({
   getSubscriptions: mocks.get,
   decideSubscription: mocks.decide,
@@ -50,6 +64,8 @@ const view = (
   newAmount: null,
   lastPayment: { activityId: "a", date: "2026-11-05", amount: 10.5 },
   duplicateIds: [],
+  payments: [],
+  yearlyAmount: 120,
   ...more,
 });
 const found = (
@@ -74,6 +90,7 @@ const total = (more: Partial<SubscriptionTotals>): SubscriptionTotals => ({
   yearly: 120,
   byCurrency: [{ currency: "USD", monthly: 10, count: 1 }],
   withoutRate: 0,
+  thisMonth: null,
   ...more,
 });
 const overview = (more: Partial<SubscriptionsOverview> = {}): SubscriptionsOverview => ({
@@ -101,6 +118,15 @@ function renderCard(...overviews: SubscriptionsOverview[]) {
   const refresh = () => act(() => client.refetchQueries());
   return { container, refresh, user: userEvent.setup() };
 }
+
+/** Opens the review of the payments found. */
+async function openFound(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  return within(await screen.findByRole("dialog"));
+}
+
+/** The figure under a label. */
+const figure = (label: string) => screen.getByText(label).nextElementSibling;
 
 /** Opens the sheet of the subscription with this name. */
 async function openSheet(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -137,21 +163,44 @@ describe("what it shows", () => {
         totals: [total({}), total({ direction: "inflow", monthly: 3000, yearly: 36000 })],
       }),
     );
-    expect(await screen.findByText("$10.00 per month")).toBeInTheDocument();
+    expect(await screen.findByText("Spending per month")).toBeInTheDocument();
+    expect(figure("Spending per month")).toHaveTextContent("$10.00");
     expect(screen.getByText("$120.00 per year")).toBeInTheDocument();
-    expect(screen.getByText("$3,000.00 per month")).toBeInTheDocument();
+    expect(figure("Income per month")).toHaveTextContent("$3,000.00");
 
     expect(screen.getByRole("button", { name: /Netflix/ })).toHaveTextContent(
-      "Every month · Next on Dec 5, 2026",
+      "Every month · Next on Dec 5",
     );
     expect(screen.getByRole("button", { name: /Employer/ })).toHaveTextContent("+$3,000.00");
-    const proposals = within(screen.getByRole("region", { name: "Found in your transactions" }));
-    expect(proposals.getByText("Every 2 weeks · Next on Dec 7, 2026")).toBeInTheDocument();
-    expect(proposals.getByText("3 payments, last on Nov 7, 2026")).toBeInTheDocument();
+    // What was found waits apart, behind one line.
+    expect(screen.queryByText("Cloud")).not.toBeInTheDocument();
+    expect(screen.getByText("1 recurring payment found in your transactions")).toBeInTheDocument();
+    const proposals = await openFound(user);
+    expect(proposals.getByText("Every 2 weeks · Next on Dec 7")).toBeInTheDocument();
+    expect(proposals.getByText("3 payments, last on Nov 7")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     await user.click(screen.getByText("2 paused or cancelled"));
     expect(screen.getByText("Every month · Paused")).toBeVisible();
     expect(screen.getByText("Every year · Cancelled")).toBeVisible();
+  });
+
+  it("says what this month paid and what it still expects", async () => {
+    renderCard(
+      overview({
+        subscriptions: [view("netflix", "Netflix")],
+        totals: [
+          total({ thisMonth: { paid: 4, left: 6 } }),
+          total({ direction: "inflow", thisMonth: { paid: 0, left: 3000 } }),
+        ],
+      }),
+    );
+    expect(await screen.findByText("Left to pay this month")).toBeInTheDocument();
+    expect(figure("Left to pay this month")).toHaveTextContent("$6.00");
+    expect(screen.getByText("$4.00 paid so far")).toBeInTheDocument();
+    // Nothing received yet: no bar and no "$0.00 received".
+    expect(figure("Still to come this month")).toHaveTextContent("$3,000.00");
+    expect(screen.queryByText(/received so far/)).not.toBeInTheDocument();
   });
 
   it("gives each currency's total when one has no exchange rate", async () => {
@@ -172,8 +221,9 @@ describe("what it shows", () => {
         ],
       }),
     );
-    expect(await screen.findByText("€20.00 per month")).toBeInTheDocument();
-    expect(screen.getByText("$10.00 per month")).toBeInTheDocument();
+    expect((await screen.findByText("Spending per month")).parentElement).toHaveTextContent(
+      "Spending per month€20.00$10.00",
+    );
     expect(screen.queryByText(/per year/)).not.toBeInTheDocument();
     expect(screen.getByText("No single total: 1 of 3 has no exchange rate.")).toBeInTheDocument();
   });
@@ -189,10 +239,10 @@ describe("what it shows", () => {
       }),
     );
     expect(await screen.findByRole("button", { name: /Imported/ })).toHaveTextContent(
-      "The payment expected on Nov 5, 2026 was not found.",
+      "Nov 5 payment not found",
     );
     expect(screen.getByRole("button", { name: /Waiting/ })).toHaveTextContent(
-      "Nothing is imported yet since Nov 5, 2026, when the payment was expected.",
+      "Nov 5 not imported yet",
     );
     expect(document.body).not.toHaveTextContent(/missed|unpaid|overdue/i);
   });
@@ -208,7 +258,8 @@ describe("what it shows", () => {
         totals: [total({})],
       }),
     );
-    expect(await screen.findByText("•••• per month")).toBeInTheDocument();
+    expect(await screen.findByText("Spending per month")).toBeInTheDocument();
+    expect(figure("Spending per month")).toHaveTextContent("••••");
     expect(document.body).not.toHaveTextContent("$");
     const sheet = await openSheet(user, "Netflix");
     expect(sheet.getByRole("button", { name: "Use ••••" })).toBeInTheDocument();
@@ -218,10 +269,11 @@ describe("what it shows", () => {
   it("shows the first rows of a long list, and the rest on request", async () => {
     const names = Array.from({ length: 7 }, (_, index) => `Plan ${index + 1}`);
     const { user } = renderCard(overview({ proposals: names.map((name) => found(name, name)) }));
-    await screen.findByText("Plan 5");
-    expect(screen.queryByText("Plan 6")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Show more" }));
-    expect(screen.getByText("Plan 7")).toBeInTheDocument();
+    const proposals = await openFound(user);
+    proposals.getByText("Plan 5");
+    expect(proposals.queryByText("Plan 6")).not.toBeInTheDocument();
+    await user.click(proposals.getByRole("button", { name: "Show more" }));
+    expect(proposals.getByText("Plan 7")).toBeInTheDocument();
   });
 
   it("lays out a name by its own direction", async () => {
@@ -238,7 +290,7 @@ describe("decisions", () => {
     let finish: () => void = () => undefined;
     mocks.decide.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
     const { user } = renderCard(overview({ proposals: [found("cloud", "Cloud")] }), overview());
-    const button = await screen.findByRole("button", { name });
+    const button = (await openFound(user)).getByRole("button", { name });
     await user.click(button);
     expect(button).toBeDisabled();
     await user.click(button);
@@ -277,14 +329,14 @@ describe("decisions", () => {
     expect(await screen.findByText("1 dismissed")).toBeInTheDocument();
     expect(mocks.update).toHaveBeenCalledTimes(2);
     expect(mocks.update).toHaveBeenLastCalledWith("gym", { status: "active" });
-    expect(screen.getByRole("button", { name: /^Gym/ })).toHaveTextContent("Next on Dec 5, 2026");
+    expect(screen.getByRole("button", { name: /^Gym/ })).toHaveTextContent("Next on Dec 5");
     expect(screen.queryByRole("button", { name: "Confirm Gym" })).not.toBeInTheDocument();
   });
 
   it("keeps a proposal when saving fails", async () => {
     mocks.decide.mockRejectedValue(new Error("offline"));
     const { user } = renderCard(overview({ proposals: [found("cloud", "Cloud")] }));
-    const confirm = await screen.findByRole("button", { name: "Confirm Cloud" });
+    const confirm = (await openFound(user)).getByRole("button", { name: "Confirm Cloud" });
     await user.click(confirm);
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
@@ -292,22 +344,21 @@ describe("decisions", () => {
   });
 
   it.each([
-    ["active", "Pause", { status: "paused" }],
+    ["active", "Mark as paused", { status: "paused" }],
     ["active", "Mark as cancelled", { status: "cancelled" }],
-    ["paused", "Resume", { status: "active" }],
+    ["paused", "Mark as active", { status: "active" }],
     ["paused", "Mark as cancelled", { status: "cancelled" }],
-    ["cancelled", "Resume", { status: "active" }],
+    ["cancelled", "Mark as active", { status: "active" }],
   ] as const)("for one that is %s, offers: %s", async (status, action, patch) => {
     mocks.update.mockResolvedValue({});
     const { user } = renderCard(overview({ subscriptions: [view("gym", "Gym", { status })] }));
     if (status !== "active") await user.click(await screen.findByText("1 paused or cancelled"));
     const sheet = await openSheet(user, "Gym");
     expect(
-      sheet.getByText("This only changes what Wealthfolio expects, nothing with the payee."),
-    ).toBeInTheDocument();
-    expect(sheet.queryByRole("button", { name: status === "active" ? "Resume" : "Pause" })).toBe(
-      null,
-    );
+      sheet.queryByRole("button", {
+        name: status === "active" ? "Mark as active" : "Mark as paused",
+      }),
+    ).toBe(null);
     await user.click(sheet.getByRole("button", { name: action }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", patch);
@@ -320,7 +371,7 @@ describe("decisions", () => {
     );
     let sheet = await openSheet(user, "Netflix");
     expect(sheet.getByText("The last payments were about $13.00.")).toBeInTheDocument();
-    expect(sheet.getByText("Last payment: $10.50 on Nov 5, 2026")).toBeInTheDocument();
+    await user.click(sheet.getByRole("button", { name: "Edit expected amount" }));
     const save = sheet.getByRole("button", { name: "Save" });
     const amount = sheet.getByLabelText("Expected amount (USD)");
     expect(save).toBeDisabled();
@@ -344,11 +395,56 @@ describe("decisions", () => {
     expect(mocks.update).toHaveBeenLastCalledWith("netflix", { expectedAmount: 13 });
   });
 
+  it("shows a year of payments, the yearly cost and the price changes", async () => {
+    const monthsAgo = (count: number) => {
+      const now = new Date();
+      const month = new Date(now.getFullYear(), now.getMonth() - count, 5);
+      return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}-05`;
+    };
+    const payments = [
+      { activityId: "old", date: monthsAgo(14), amount: 9 },
+      { activityId: "p1", date: monthsAgo(2), amount: 10 },
+      { activityId: "p2", date: monthsAgo(1), amount: 10 },
+      { activityId: "p3", date: monthsAgo(0), amount: 13 },
+    ];
+    const late = { expectedDate: monthsAgo(4), imported: true };
+    const { user } = renderCard(
+      overview({
+        subscriptions: [view("netflix", "Netflix", { payments, yearlyAmount: 120, late })],
+      }),
+    );
+    const sheet = await openSheet(user, "Netflix");
+    // The yearly cost leads, then what was paid, what comes next and what
+    // was not found.
+    expect(sheet.getByText("Yearly cost").nextElementSibling).toHaveTextContent("$120.00");
+    expect(sheet.getByText("Paid, last 12 months").parentElement).toHaveTextContent(
+      "$33.003 payments",
+    );
+    expect(sheet.getByText("Next payment").parentElement).toHaveTextContent("$10.00Dec 5, 2026");
+    expect(sheet.getByText(/was not found\.$/)).toBeInTheDocument();
+    // With the payee's transaction count once it is known.
+    expect(await sheet.findByRole("link", { name: /22 transactions/ })).toHaveAttribute(
+      "href",
+      "/activities?tab=spending&payees=p-netflix",
+    );
+    const strip = sheet.getByRole("img", { name: "Paid in 3 of the last 12 months" });
+    const cell = (month: string) => strip.querySelector(`[data-month="${month.slice(0, 7)}"]`);
+    expect(cell(monthsAgo(0))).toHaveClass("bg-chart-1");
+    expect(cell(monthsAgo(4))).toHaveClass("border-warning");
+    expect(cell(monthsAgo(3))).toHaveClass("bg-muted");
+    // The amounts differ, so the heights follow them.
+    expect(cell(monthsAgo(1))).not.toHaveStyle({ height: "100%" });
+    const changes = sheet.getAllByText(/^Changed from/).map((line) => line.textContent);
+    expect(changes).toHaveLength(2);
+    expect(changes[1]).toMatch(/^Changed from \$10\.00 to \$13\.00 on /);
+  });
+
   it("follows an amount changed elsewhere until it is edited", async () => {
     const at = (expectedAmount: number) =>
       overview({ subscriptions: [view("netflix", "Netflix", { expectedAmount })] });
     const { refresh, user } = renderCard(at(10), at(12), at(14));
     const sheet = await openSheet(user, "Netflix");
+    await user.click(sheet.getByRole("button", { name: "Edit expected amount" }));
     const amount = sheet.getByLabelText("Expected amount (USD)");
     expect(amount).toHaveValue("10");
     await refresh();
@@ -369,7 +465,7 @@ describe("decisions", () => {
       overview({ subscriptions: [view("netflix", "Netflix")] }),
     );
     expect(await screen.findByRole("button", { name: /Netflix/ })).toHaveTextContent(
-      "This subscription is saved more than once.",
+      "Saved more than once",
     );
     const sheet = await openSheet(user, "Netflix");
     expect(mocks.merge).not.toHaveBeenCalled();
