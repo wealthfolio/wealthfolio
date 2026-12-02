@@ -226,6 +226,7 @@
     "kind_comparison": "비교 차트",
     "search_accounts": "계좌 검색...",
     "choose_account": "계좌 또는 포트폴리오 선택",
-    "change_account": "계좌 변경, 현재 {{name}}"
+    "change_account": "계좌 변경, 현재 {{name}}",
+    "search_market": "시장 데이터에서 \"{{query}}\" 검색"
   }
 }

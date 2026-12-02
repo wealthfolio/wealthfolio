@@ -18,20 +18,17 @@ if (!HTMLElement.prototype.scrollIntoView) {
   HTMLElement.prototype.scrollIntoView = () => {};
 }
 
-const mocks = vi.hoisted(() => ({ searchTicker: vi.fn() }));
+const mocks = vi.hoisted(() => ({ searchTicker: vi.fn(), useAccountsOptions: vi.fn() }));
 vi.mock("@/adapters", () => ({ searchTicker: mocks.searchTicker }));
 vi.mock("@/hooks/use-accounts", () => ({
-  useAccounts: () => ({
-    accounts: [
-      {
-        id: "a",
-        name: "Brokerage",
-        accountType: "SECURITIES",
-        currency: "USD",
-        isActive: true,
-      },
-    ],
-  }),
+  useAccounts: (options: unknown) => {
+    mocks.useAccountsOptions(options);
+    return {
+      accounts: [
+        { id: "a", name: "Brokerage", accountType: "SECURITIES", currency: "USD", isActive: true },
+      ],
+    };
+  },
 }));
 vi.mock("@/hooks/use-portfolios", () => ({ usePortfolios: () => ({ data: [] }) }));
 
@@ -69,6 +66,55 @@ describe("ComparisonPicker", () => {
     expect(onToggle).toHaveBeenCalledWith({ id: "^NDX", type: "symbol", name: "Nasdaq 100" });
     expect(search).toHaveValue("");
     expect(screen.getByRole("option", { name: /Brokerage/ })).toBeInTheDocument();
+  });
+});
+
+describe("PickerList", () => {
+  it("never sends what is typed to market data unless asked", async () => {
+    mocks.searchTicker
+      .mockReset()
+      .mockResolvedValue([
+        { symbol: "AAPL", longName: "Apple Inc.", exchange: "NASDAQ", score: 1 },
+      ]);
+    wrap(
+      <ComparisonPicker
+        selectedIds={new Set()}
+        onToggle={vi.fn()}
+        suggestions={[]}
+        isMobile={false}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to chart" }));
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Search accounts and benchmarks..."),
+      "Brokerage",
+    );
+    expect(screen.getByRole("option", { name: /^Brokerage/ })).toBeInTheDocument();
+    expect(mocks.searchTicker).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("option", { name: "Search market data for “Brokerage”" }),
+    );
+    expect(mocks.searchTicker).toHaveBeenCalledWith("Brokerage");
+    expect(await screen.findByRole("option", { name: /Apple Inc\./ })).toBeInTheDocument();
+  });
+
+  it("lists a benchmark already on the page once, and hidden accounts too", async () => {
+    wrap(
+      <ComparisonPicker
+        selectedIds={new Set()}
+        onToggle={vi.fn()}
+        suggestions={[{ id: "^GSPC", type: "symbol", name: "S&P 500" }]}
+        isMobile={false}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to chart" }));
+
+    expect(screen.getAllByRole("option", { name: /^S&P 500/ })).toHaveLength(1);
+    expect(mocks.useAccountsOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ filterActive: false, includeArchived: false }),
+    );
   });
 });
 

@@ -226,6 +226,7 @@
     "kind_comparison": "Comparison chart",
     "search_accounts": "Search accounts...",
     "choose_account": "Choose an account or portfolio",
-    "change_account": "Change account, now {{name}}"
+    "change_account": "Change account, now {{name}}",
+    "search_market": "Search market data for “{{query}}”"
   }
 }

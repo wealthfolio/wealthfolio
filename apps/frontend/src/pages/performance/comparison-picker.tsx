@@ -71,7 +71,11 @@ interface PickerListProps {
 function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }: PickerListProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const { accounts } = useAccounts({ filterActive: true, includeArchived: false });
+  // The text the person asked to look up: typing alone never leaves the device,
+  // as it may be an account's name.
+  const [lookup, setLookup] = useState("");
+  // Hidden accounts too, as the page's account selector offered them.
+  const { accounts } = useAccounts({ filterActive: false, includeArchived: false });
   const { data: portfolios = [] } = usePortfolios();
   const search = query.trim();
   const needle = search.toLowerCase();
@@ -83,10 +87,11 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
     isLoading: isSearching,
     isError: isSearchError,
   } = useQuery<SymbolSearchResult[], Error>({
-    queryKey: ["benchmark-ticker-search", search],
-    queryFn: () => searchTicker(search),
-    enabled: !accountsOnly && search.length > 2,
+    queryKey: ["benchmark-ticker-search", lookup],
+    queryFn: () => searchTicker(lookup),
+    enabled: !accountsOnly && lookup.length > 2,
   });
+  const showsLookup = !accountsOnly && search.length > 2 && lookup === search;
 
   const accountOptions = useMemo<PickerOption[]>(
     () => [
@@ -122,6 +127,10 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
   const listedSymbols = new Set(BENCHMARKS.flatMap((group) => group.items.map((b) => b.symbol)));
   const searchOptions: PickerOption[] = (searchResults ?? [])
     .filter((result) => !listedSymbols.has(result.symbol))
+    .filter(
+      (result) =>
+        !suggestions.some((item) => item.id === (result.existingAssetId || result.symbol)),
+    )
     .sort((a, b) => b.score - a.score)
     .slice(0, 8)
     .map((result) => ({
@@ -136,15 +145,13 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
         : result.symbol,
     }));
 
-  // A benchmark can be listed twice (on this page and in its group), so each row's
-  // value names its group: two rows with one value confuse keyboard navigation.
-  const renderOption = ({ item, icon: OptionIcon, detail }: PickerOption, group: string) => {
+  const renderOption = ({ item, icon: OptionIcon, detail }: PickerOption) => {
     const isSelected = selectedIds.has(item.id);
     const label = performanceItemLabel(item, t);
     return (
       <CommandItem
         key={item.id}
-        value={`${group}:${item.id}`}
+        value={item.id}
         onSelect={() => {
           onToggle(item);
           // Ready for the next pick: a search usually finds one item.
@@ -173,6 +180,8 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
     .filter((item) => matches(item.name, item.id))
     // A saved benchmark's id can be an internal asset id, so only its name shows.
     .map((item) => ({ item, icon: Icons.TrendingUp }));
+  // A benchmark already listed on this page isn't listed again.
+  const listedIds = new Set(shownSuggestions.map(({ item }) => item.id));
 
   return (
     <Command shouldFilter={false} className="flex h-full flex-col">
@@ -185,29 +194,30 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
       />
       <CommandList className="max-h-none flex-1 overflow-y-auto md:max-h-80">
         {/* A failed search says so in its own group instead. */}
-        {!isSearchError && (
+        {!(showsLookup && isSearchError) && (
           <CommandEmpty>
             {isSearching ? t("common:searching") : t("performance:charts.no_results")}
           </CommandEmpty>
         )}
         {shownSuggestions.length > 0 && (
           <CommandGroup heading={t("performance:charts.on_this_page")} className={GROUP_CLASS}>
-            {shownSuggestions.map((option) => renderOption(option, "page"))}
+            {shownSuggestions.map(renderOption)}
           </CommandGroup>
         )}
         {shownAccounts.length > 0 && (
           <CommandGroup heading={t("common:component.accounts")} className={GROUP_CLASS}>
-            {shownAccounts.map((option) => renderOption(option, "accounts"))}
+            {shownAccounts.map(renderOption)}
           </CommandGroup>
         )}
         {shownPortfolios.length > 0 && (
           <CommandGroup heading={t("common:component.portfolios")} className={GROUP_CLASS}>
-            {shownPortfolios.map((option) => renderOption(option, "portfolios"))}
+            {shownPortfolios.map(renderOption)}
           </CommandGroup>
         )}
         {!accountsOnly &&
           BENCHMARKS.map((group) => {
             const options = group.items
+              .filter((benchmark) => !listedIds.has(benchmark.symbol))
               .filter((benchmark) =>
                 matches(
                   benchmark.name,
@@ -227,16 +237,30 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
                 heading={t(`common:component.${group.groupKey}`)}
                 className={GROUP_CLASS}
               >
-                {options.map((option) => renderOption(option, group.groupKey))}
+                {options.map(renderOption)}
               </CommandGroup>
             );
           })}
-        {!accountsOnly && search.length > 2 && (isSearchError || searchOptions.length > 0) && (
+        {!accountsOnly && search.length > 2 && !showsLookup && (
+          <CommandGroup className={GROUP_CLASS}>
+            <CommandItem
+              value="market-data-lookup"
+              onSelect={() => setLookup(search)}
+              className="flex items-center gap-2 py-1.5"
+            >
+              <Icons.Search className="h-4 w-4 shrink-0 opacity-70" />
+              <span className="min-w-0 truncate">
+                {t("performance:charts.search_market", { query: search })}
+              </span>
+            </CommandItem>
+          </CommandGroup>
+        )}
+        {showsLookup && (isSearchError || searchOptions.length > 0) && (
           <CommandGroup heading={t("common:component.search_results")} className={GROUP_CLASS}>
             {isSearchError ? (
               <div className="text-muted-foreground p-3 text-sm">{t("common:error_searching")}</div>
             ) : (
-              searchOptions.map((option) => renderOption(option, "search"))
+              searchOptions.map(renderOption)
             )}
           </CommandGroup>
         )}

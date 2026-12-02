@@ -227,6 +227,7 @@
     "kind_comparison": "Graphique comparatif",
     "search_accounts": "Rechercher des comptes...",
     "choose_account": "Choisissez un compte ou un portefeuille",
-    "change_account": "Changer de compte, actuellement {{name}}"
+    "change_account": "Changer de compte, actuellement {{name}}",
+    "search_market": "Rechercher « {{query}} » dans les données de marché"
   }
 }

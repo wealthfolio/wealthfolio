@@ -226,6 +226,7 @@
     "kind_comparison": "对比图表",
     "search_accounts": "搜索账户...",
     "choose_account": "选择账户或投资组合",
-    "change_account": "更改账户，当前为 {{name}}"
+    "change_account": "更改账户，当前为 {{name}}",
+    "search_market": "在市场数据中搜索“{{query}}”"
   }
 }

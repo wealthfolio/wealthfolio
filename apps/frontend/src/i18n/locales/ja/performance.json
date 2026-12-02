@@ -226,6 +226,7 @@
     "kind_comparison": "比較グラフ",
     "search_accounts": "口座を検索...",
     "choose_account": "口座またはポートフォリオを選択",
-    "change_account": "口座を変更（現在: {{name}}）"
+    "change_account": "口座を変更（現在: {{name}}）",
+    "search_market": "市場データで「{{query}}」を検索"
   }
 }
