@@ -37,6 +37,66 @@ describe("calendar drill-down", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("lays the years out in three columns, which the arrow keys follow", async () => {
+    const { user, dialog } = await openCalendar();
+
+    await user.click(within(dialog).getByRole("button", { name: /August 2026/ }));
+    await user.click(within(dialog).getByRole("button", { name: /^2026/ }));
+    expect(within(dialog).getByRole("button", { name: "2026" })).toHaveFocus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(within(dialog).getByRole("button", { name: "2029" })).toHaveFocus();
+  });
+
+  it("shows the century's decades by their first year from the decade title, then that decade's years", async () => {
+    const { user, onChange, dialog } = await openCalendar();
+
+    await user.click(within(dialog).getByRole("button", { name: /August 2026/ }));
+    await user.click(within(dialog).getByRole("button", { name: /^2026/ }));
+    await user.click(within(dialog).getByRole("button", { name: /^2020–2029\s*Choose decade$/ }));
+
+    // Titled by the first year of its first and last decades, as BoursoBank does.
+    expect(within(dialog).getByText("2000–2090")).toBeInTheDocument();
+    const decades = within(dialog).getByRole("group", { name: "2000–2090" });
+    expect(
+      within(decades)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "1990",
+      "2000",
+      "2010",
+      "2020",
+      "2030",
+      "2040",
+      "2050",
+      "2060",
+      "2070",
+      "2080",
+      "2090",
+      "2100",
+    ]);
+    expect(within(decades).getByRole("button", { name: "1990–1999" })).toHaveClass(
+      "text-secondary",
+    );
+    expect(within(decades).getByRole("button", { name: "2100–2109" })).toHaveClass(
+      "text-secondary",
+    );
+    expect(within(decades).getByRole("button", { name: "2020–2029" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // The century title steps no higher.
+    expect(within(dialog).queryByRole("button", { name: /2000–2090/ })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Previous century" }));
+    expect(within(dialog).getByRole("group", { name: "1900–1990" })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "1980–1989" }));
+    expect(within(dialog).getByRole("group", { name: "1980–1989" })).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("shows the decade with a greyed year either side, and steps by ten years", async () => {
     const { user, dialog } = await openCalendar();
 
@@ -63,11 +123,6 @@ describe("calendar drill-down", () => {
     ]);
     expect(within(years).getByRole("button", { name: "2019" })).toHaveClass("text-secondary");
     expect(within(years).getByRole("button", { name: "2030" })).toHaveClass("text-secondary");
-    // The decade title steps no higher.
-    expect(
-      within(dialog).queryByRole("button", { name: /2020\s*–\s*2029/ }),
-    ).not.toBeInTheDocument();
-
     await user.click(within(dialog).getByRole("button", { name: "Next decade" }));
     expect(within(dialog).getByRole("group", { name: /^2030\s*–\s*2039$/ })).toBeInTheDocument();
 

@@ -1,9 +1,21 @@
-import { ComponentProps, KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
+import {
+  ComponentProps,
+  createContext,
+  KeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type CalendarDate,
+  type DateFormatter,
   endOfMonth,
   endOfYear,
   getLocalTimeZone,
+  isSameDay,
   isSameMonth,
   isSameYear,
   startOfMonth,
@@ -37,6 +49,19 @@ interface BaseCalendarProps {
   size?: "default" | "large";
 }
 
+/**
+ * Days shown as a range on the single-date calendar, for a range picked
+ * across two fields; either end may be missing.
+ */
+interface CalendarRangeHighlight {
+  start: CalendarDate | null;
+  end: CalendarDate | null;
+  /** The day under the pointer, or null once it leaves the days. */
+  onHoverChange?: (date: CalendarDate | null) => void;
+}
+
+const RangeHighlightContext = createContext<CalendarRangeHighlight | null>(null);
+
 // Single-date selection; ComponentProps of the generic Calendar widens onChange to every selection mode.
 type CalendarProps = CalendarRacProps<DateValue> &
   BaseCalendarProps & {
@@ -45,10 +70,11 @@ type CalendarProps = CalendarRacProps<DateValue> &
      * on open or navigation, so typing carries on; picking a day still selects.
      */
     keepFieldFocus?: boolean;
+    rangeHighlight?: CalendarRangeHighlight;
   };
 type RangeCalendarProps = ComponentProps<typeof RangeCalendarRac> & BaseCalendarProps;
 
-type CalendarView = "day" | "month" | "year";
+type CalendarView = "day" | "month" | "year" | "decade";
 
 function navButtonClassName(large: boolean) {
   return cn(
@@ -88,9 +114,19 @@ function decadeStart(date: CalendarDate) {
   return date.subtract({ years: date.year % 10 });
 }
 
+/** First year of the century around `date`, keeping its month and day. */
+function centuryStart(date: CalendarDate) {
+  return date.subtract({ years: date.year % 100 });
+}
+
+/** "2010–2019": two years, tight enough to fit a grid cell. */
+function yearSpan(formatter: DateFormatter, first: CalendarDate, last: CalendarDate, timeZone: string) {
+  return `${formatter.format(first.toDate(timeZone))}–${formatter.format(last.toDate(timeZone))}`;
+}
+
 /**
  * Header of the single-date calendar: the title steps up a level (days, then
- * months, then years) and the arrows move by the level shown.
+ * months, years and decades) and the arrows move by the level shown.
  */
 function CalendarViewHeader({
   view,
@@ -115,30 +151,73 @@ function CalendarViewHeader({
   const titleClassName = cn("grow text-center text-sm font-medium", large && "text-base font-semibold");
   const focused = state.focusedDate;
   const decade = decadeStart(focused);
-  const decadeEnd = endOfYear(decade.add({ years: 9 }));
+  const century = centuryStart(focused);
 
-  let title: string;
-  if (view === "day") {
-    title = monthYearFormatter.format(state.visibleRange.start.toDate(timeZone));
-  } else if (view === "month") {
-    title = yearFormatter.format(focused.toDate(timeZone));
-  } else {
-    title = yearFormatter.formatRange(startOfYear(decade).toDate(timeZone), decadeEnd.toDate(timeZone));
-  }
+  const titles: Record<CalendarView, string> = {
+    day: monthYearFormatter.format(state.visibleRange.start.toDate(timeZone)),
+    month: yearFormatter.format(focused.toDate(timeZone)),
+    year: yearSpan(yearFormatter, decade, decade.add({ years: 9 }), timeZone),
+    // The first year of its first and last decades, as its cells show them.
+    decade: yearSpan(yearFormatter, century, century.add({ years: 90 }), timeZone),
+  };
+  const levelUp: Partial<Record<CalendarView, { view: CalendarView; label: string }>> = {
+    day: { view: "month", label: t("ui:datePicker.chooseMonth", "Choose month") },
+    month: { view: "year", label: t("ui:datePicker.chooseYear", "Choose year") },
+    year: { view: "decade", label: t("ui:datePicker.chooseDecade", "Choose decade") },
+  };
+  const arrows: Record<Exclude<CalendarView, "day">, { years: number; previous: string; next: string }> = {
+    month: {
+      years: 1,
+      previous: t("ui:datePicker.previousYear", "Previous year"),
+      next: t("ui:datePicker.nextYear", "Next year"),
+    },
+    year: {
+      years: 10,
+      previous: t("ui:datePicker.previousDecade", "Previous decade"),
+      next: t("ui:datePicker.nextDecade", "Next decade"),
+    },
+    decade: {
+      years: 100,
+      previous: t("ui:datePicker.previousCentury", "Previous century"),
+      next: t("ui:datePicker.nextCentury", "Next century"),
+    },
+  };
 
-  const step = view === "month" ? 1 : 10;
-  const previousStart =
-    view === "month" ? startOfYear(focused.subtract({ years: 1 })) : startOfYear(decade.subtract({ years: 10 }));
-  const previousEnd = view === "month" ? endOfYear(previousStart) : endOfYear(decade.subtract({ years: 1 }));
-  const nextStart = view === "month" ? startOfYear(focused.add({ years: 1 })) : startOfYear(decade.add({ years: 10 }));
-  const nextEnd = view === "month" ? endOfYear(nextStart) : endOfYear(decade.add({ years: 19 }));
+  const title = titles[view];
+  const up = levelUp[view];
+  const arrow = view === "day" ? null : arrows[view];
+  const periodStart = view === "decade" ? century : view === "year" ? decade : startOfYear(focused);
+  const span = arrow?.years ?? 1;
   const previousDisabled =
-    state.isDisabled || isOutOfBounds(previousStart, previousEnd, state.minValue, state.maxValue);
-  const nextDisabled = state.isDisabled || isOutOfBounds(nextStart, nextEnd, state.minValue, state.maxValue);
+    state.isDisabled ||
+    isOutOfBounds(
+      startOfYear(periodStart.subtract({ years: span })),
+      endOfYear(periodStart.subtract({ years: 1 })),
+      state.minValue,
+      state.maxValue,
+    );
+  const nextDisabled =
+    state.isDisabled ||
+    isOutOfBounds(
+      startOfYear(periodStart.add({ years: span })),
+      endOfYear(periodStart.add({ years: 2 * span - 1 })),
+      state.minValue,
+      state.maxValue,
+    );
 
   return (
     <header className={cn("flex w-full items-center gap-1 pb-1", large && "pb-3")}>
-      {view === "day" ? (
+      {arrow ? (
+        <button
+          type="button"
+          className={navButton}
+          disabled={previousDisabled}
+          onClick={() => state.setFocusedDate(focused.subtract({ years: span }))}
+          aria-label={arrow.previous}
+        >
+          <Icons.ChevronLeft size={16} className="rtl:rotate-180" />
+        </button>
+      ) : (
         <Button
           slot="previous"
           preventFocusOnPress={keepFieldFocus}
@@ -147,46 +226,38 @@ function CalendarViewHeader({
         >
           <Icons.ChevronLeft size={16} className="rtl:rotate-180" />
         </Button>
-      ) : (
-        <button
-          type="button"
-          className={navButton}
-          disabled={previousDisabled}
-          onClick={() => state.setFocusedDate(focused.subtract({ years: step }))}
-          aria-label={
-            view === "month"
-              ? t("ui:datePicker.previousYear", "Previous year")
-              : t("ui:datePicker.previousDecade", "Previous decade")
-          }
-        >
-          <Icons.ChevronLeft size={16} className="rtl:rotate-180" />
-        </button>
       )}
-      {view === "year" ? (
-        <span className={titleClassName} aria-live="polite">
-          {title}
-        </span>
-      ) : (
+      {up ? (
         <button
           type="button"
           disabled={state.isDisabled}
-          onClick={() => onViewChange(view === "day" ? "month" : "year")}
+          onClick={() => onViewChange(up.view)}
           className={cn(
             titleClassName,
             "hover:bg-accent focus-visible:outline-ring flex h-9 items-center justify-center gap-1 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
             large && "h-11",
           )}
         >
-          <span aria-live={view === "month" ? "polite" : undefined}>{title}</span>
+          <span aria-live={view === "day" ? undefined : "polite"}>{title}</span>
           <Icons.ChevronDown size={14} className="text-muted-foreground" aria-hidden="true" />
-          <span className="sr-only">
-            {view === "day"
-              ? t("ui:datePicker.chooseMonth", "Choose month")
-              : t("ui:datePicker.chooseYear", "Choose year")}
-          </span>
+          <span className="sr-only">{up.label}</span>
         </button>
+      ) : (
+        <span className={titleClassName} aria-live="polite">
+          {title}
+        </span>
       )}
-      {view === "day" ? (
+      {arrow ? (
+        <button
+          type="button"
+          className={navButton}
+          disabled={nextDisabled}
+          onClick={() => state.setFocusedDate(focused.add({ years: span }))}
+          aria-label={arrow.next}
+        >
+          <Icons.ChevronRight size={16} className="rtl:rotate-180" />
+        </button>
+      ) : (
         <Button
           slot="next"
           preventFocusOnPress={keepFieldFocus}
@@ -195,18 +266,6 @@ function CalendarViewHeader({
         >
           <Icons.ChevronRight size={16} className="rtl:rotate-180" />
         </Button>
-      ) : (
-        <button
-          type="button"
-          className={navButton}
-          disabled={nextDisabled}
-          onClick={() => state.setFocusedDate(focused.add({ years: step }))}
-          aria-label={
-            view === "month" ? t("ui:datePicker.nextYear", "Next year") : t("ui:datePicker.nextDecade", "Next decade")
-          }
-        >
-          <Icons.ChevronRight size={16} className="rtl:rotate-180" />
-        </button>
       )}
     </header>
   );
@@ -224,7 +283,7 @@ interface PeriodCell {
   isFocusTarget: boolean;
 }
 
-/** A 3-column grid of months or years; arrow keys move between cells. */
+/** A 3-column grid of months, years or decades; arrow keys move between cells. */
 function PeriodGrid({
   cells,
   label,
@@ -384,10 +443,51 @@ function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
   return (
     <PeriodGrid
       cells={cells}
-      label={yearFormatter.formatRange(
-        startOfYear(decade).toDate(timeZone),
-        endOfYear(decade.add({ years: 9 })).toDate(timeZone),
-      )}
+      label={yearSpan(yearFormatter, decade, decade.add({ years: 9 }), timeZone)}
+      large={large}
+      keepFieldFocus={keepFieldFocus}
+      onPick={(date) => {
+        state.setFocusedDate(date);
+        onPick();
+      }}
+    />
+  );
+}
+
+function DecadeView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
+  const state = useContext(CalendarStateContext);
+  const calendar = state?.focusedDate.calendar.identifier;
+  const timeZone = state?.timeZone ?? getLocalTimeZone();
+  const yearFormatter = useDateFormatter({ year: "numeric", calendar, timeZone });
+  if (!state) return null;
+
+  const focused = state.focusedDate;
+  const century = centuryStart(focused);
+  const selected = selectedDate(state.value);
+  const current = today(timeZone);
+  const within = (date: CalendarDate, start: CalendarDate) => date.year >= start.year && date.year <= start.year + 9;
+  // The century plus the decade either side, greyed like the years outside a decade.
+  const cells = Array.from({ length: 12 }, (_, index): PeriodCell => {
+    const date = century.add({ years: (index - 1) * 10 });
+    return {
+      date,
+      // Each decade by its first year, as the years are by theirs.
+      label: yearFormatter.format(date.toDate(timeZone)),
+      accessibleLabel: yearSpan(yearFormatter, date, date.add({ years: 9 }), timeZone),
+      isSelected: selected != null && within(selected, date),
+      isCurrent: within(current, date),
+      isOutside: index === 0 || index === 11,
+      isDisabled:
+        state.isDisabled ||
+        isOutOfBounds(startOfYear(date), endOfYear(date.add({ years: 9 })), state.minValue, state.maxValue),
+      isFocusTarget: within(focused, date),
+    };
+  });
+
+  return (
+    <PeriodGrid
+      cells={cells}
+      label={yearSpan(yearFormatter, century, century.add({ years: 90 }), timeZone)}
       large={large}
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
@@ -399,8 +499,9 @@ function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
 }
 
 /**
- * Days, months or years of the single-date calendar. Picking a year shows its
- * months and picking a month shows its days; only a day selects a date.
+ * Days, months, years or decades of the single-date calendar. Picking a
+ * decade shows its years, a year its months and a month its days; only a day
+ * selects a date.
  */
 function CalendarViews({ large, keepFieldFocus }: { large: boolean; keepFieldFocus: boolean }) {
   const state = useContext(CalendarStateContext);
@@ -423,15 +524,46 @@ function CalendarViews({ large, keepFieldFocus }: { large: boolean; keepFieldFoc
   return (
     <div className="contents" onKeyDown={handleKeyDown}>
       <CalendarViewHeader view={view} onViewChange={setView} large={large} keepFieldFocus={keepFieldFocus} />
-      {view === "day" && <CalendarGridComponent large={large} />}
+      {view === "day" && <CalendarGridComponent large={large} keepFieldFocus={keepFieldFocus} />}
       {view === "month" && <MonthView large={large} keepFieldFocus={keepFieldFocus} onPick={showDays} />}
       {view === "year" && <YearView large={large} keepFieldFocus={keepFieldFocus} onPick={() => setView("month")} />}
+      {view === "decade" && <DecadeView large={large} keepFieldFocus={keepFieldFocus} onPick={() => setView("year")} />}
     </div>
   );
 }
 
-function CalendarGridComponent({ isRange = false, large = false }: { isRange?: boolean; large?: boolean }) {
+/** Where `date` falls in a highlighted range, if one is shown. */
+function highlightOf(date: CalendarDate, highlight: CalendarRangeHighlight | null) {
+  const { start = null, end = null } = highlight ?? {};
+  const isStart = start != null && isSameDay(date, start);
+  const isEnd = end != null && isSameDay(date, end);
+  const isWithin = start != null && end != null && date.compare(start) > 0 && date.compare(end) < 0;
+  return { isStart, isEnd, isWithin, isEdge: isStart || isEnd, isAlone: (isStart && !end) || (isEnd && !start) };
+}
+
+function rangeHighlightClassName({ isStart, isEnd, isWithin, isEdge, isAlone }: ReturnType<typeof highlightOf>) {
+  return cn(
+    isWithin && "bg-accent text-foreground rounded-none",
+    isEdge &&
+      "bg-primary text-primary-foreground hover:bg-primary group-data-hovered:bg-primary group-data-hovered:text-primary-foreground rounded-none",
+    isStart && "rounded-s-md",
+    isEnd && "rounded-e-md",
+    isAlone && "rounded-md",
+  );
+}
+
+function CalendarGridComponent({
+  isRange = false,
+  large = false,
+  keepFieldFocus = false,
+}: {
+  isRange?: boolean;
+  large?: boolean;
+  keepFieldFocus?: boolean;
+}) {
   const now = today(getLocalTimeZone());
+  const highlight = useContext(RangeHighlightContext);
+  const state = useContext(CalendarStateContext);
   // Up to 44px, and narrower when seven columns don't fit (a 320px screen leaves 288px).
   const largeCell = large && "mx-auto aspect-square size-auto w-full max-w-11 rounded-full text-base";
 
@@ -448,7 +580,24 @@ function CalendarGridComponent({ isRange = false, large = false }: { isRange?: b
       </CalendarGridHeaderRac>
       <CalendarGridBodyRac className={cn("[&_td]:px-0 [&_td]:py-px", large && "[&_td]:py-0.5")}>
         {(date) => (
-          <CalendarCellRac date={date} className="group outline-none">
+          <CalendarCellRac
+            date={date}
+            className="group outline-none"
+            onHoverStart={() => highlight?.onHoverChange?.(date)}
+            onHoverEnd={() => highlight?.onHoverChange?.(null)}
+            // A pressed day takes the focus, which would leave the field;
+            // beside a field a click selects it instead.
+            {...(keepFieldFocus && {
+              onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => event.stopPropagation(),
+              onMouseDownCapture: (event: MouseEvent<HTMLDivElement>) => {
+                event.preventDefault();
+                event.stopPropagation();
+              },
+              onClick: () => {
+                if (state && !state.isCellDisabled(date) && !state.isCellUnavailable(date)) state.selectDate(date);
+              },
+            })}
+          >
             {/* Checks if date is outside currently displaying month and grays out */}
             {({ isOutsideMonth, formattedDate }) =>
               isOutsideMonth ? (
@@ -473,7 +622,9 @@ function CalendarGridComponent({ isRange = false, large = false }: { isRange?: b
                         isRange
                           ? "group-data-selection-end:after:bg-background group-data-selection-start:after:bg-background"
                           : "group-data-selected:after:bg-background",
+                        highlightOf(date, highlight).isEdge && "after:bg-background",
                       ),
+                    rangeHighlightClassName(highlightOf(date, highlight)),
                   )}
                 >
                   {formattedDate}
@@ -487,7 +638,13 @@ function CalendarGridComponent({ isRange = false, large = false }: { isRange?: b
   );
 }
 
-function Calendar({ className, size = "default", keepFieldFocus = false, ...props }: CalendarProps) {
+function Calendar({
+  className,
+  size = "default",
+  keepFieldFocus = false,
+  rangeHighlight = undefined,
+  ...props
+}: CalendarProps) {
   const large = size === "large";
   return (
     <CalendarRac
@@ -495,7 +652,9 @@ function Calendar({ className, size = "default", keepFieldFocus = false, ...prop
       {...(keepFieldFocus && { autoFocus: false })}
       className={composeRenderProps(className, (className) => cn(large ? "w-full" : "w-fit", className))}
     >
-      <CalendarViews large={large} keepFieldFocus={keepFieldFocus} />
+      <RangeHighlightContext.Provider value={rangeHighlight ?? null}>
+        <CalendarViews large={large} keepFieldFocus={keepFieldFocus} />
+      </RangeHighlightContext.Provider>
     </CalendarRac>
   );
 }
@@ -510,3 +669,4 @@ function RangeCalendar({ className, size: _size, ...props }: RangeCalendarProps)
 }
 
 export { Calendar, RangeCalendar };
+export type { CalendarRangeHighlight };
