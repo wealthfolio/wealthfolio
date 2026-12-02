@@ -162,25 +162,36 @@ it("grows the reconnect delay when the server keeps closing the stream at once",
 
 it("restores the initial reconnect delay after a stable connection", async () => {
   vi.useFakeTimers();
-  const first = openStream();
-  const second = openStream();
+  const shortLived = openStream();
+  const stable = openStream();
+  const next = openStream();
   profileFetchMock
     .mockImplementationOnce((_url: string, init?: RequestInit) =>
-      Promise.resolve(mockStreamResponse(first, init)),
+      Promise.resolve(mockStreamResponse(shortLived, init)),
     )
     .mockImplementationOnce((_url: string, init?: RequestInit) =>
-      Promise.resolve(mockStreamResponse(second, init)),
+      Promise.resolve(mockStreamResponse(stable, init)),
+    )
+    .mockImplementationOnce((_url: string, init?: RequestInit) =>
+      Promise.resolve(mockStreamResponse(next, init)),
     );
   try {
     const { listenPortfolioUpdateStart } = await import("./events");
     const unlisten = await listenPortfolioUpdateStart(() => {});
     await vi.advanceTimersByTimeAsync(0);
-    // The stream stays open for 31s: a stable connection.
-    await vi.advanceTimersByTimeAsync(31000);
-    first.close();
-    // The reset delay is 1s, not a grown backoff.
+    // Close the first stream quickly: the retry is scheduled after the
+    // initial 1s delay and the backoff grows to 2s.
+    shortLived.close();
     await vi.advanceTimersByTimeAsync(1100);
     expect(profileFetchMock.mock.calls.length).toBe(2);
+    // The second stream stays open for 31s: a stable connection, so the
+    // backoff resets to the initial 1s delay.
+    await vi.advanceTimersByTimeAsync(31000);
+    stable.close();
+    // The next request starts after the reset 1s delay — before the grown
+    // 2s backoff would expire. Without the reset this assertion fails.
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(profileFetchMock.mock.calls.length).toBe(3);
     await unlisten();
   } finally {
     vi.useRealTimers();
