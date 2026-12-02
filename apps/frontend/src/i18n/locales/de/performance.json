@@ -210,5 +210,22 @@
     "show_less": "Weniger anzeigen",
     "hide_on_chart": "{{name}} im Diagramm ausblenden",
     "show_on_chart": "{{name}} im Diagramm anzeigen"
+  },
+  "charts": {
+    "add": "Diagramm hinzufügen",
+    "add_to_chart": "Zum Diagramm hinzufügen",
+    "search": "Konten und Benchmarks durchsuchen…",
+    "on_this_page": "Auf dieser Seite",
+    "picker_description": "Wähle die Konten und Benchmarks zum Vergleichen aus.",
+    "actions": "Diagrammaktionen",
+    "duplicate": "Duplizieren",
+    "move_up": "Nach oben",
+    "move_down": "Nach unten",
+    "remove": "Diagramm entfernen",
+    "no_results": "Keine Konten oder Benchmarks gefunden.",
+    "kind_comparison": "Vergleichsdiagramm",
+    "search_accounts": "Konten suchen...",
+    "choose_account": "Konto oder Portfolio wählen",
+    "change_account": "Konto ändern, aktuell {{name}}"
   }
 }

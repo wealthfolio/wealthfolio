@@ -210,5 +210,22 @@
     "show_less": "收合",
     "hide_on_chart": "在圖表中隱藏 {{name}}",
     "show_on_chart": "在圖表中顯示 {{name}}"
+  },
+  "charts": {
+    "add": "新增圖表",
+    "add_to_chart": "加入圖表",
+    "search": "搜尋帳戶與基準指標…",
+    "on_this_page": "本頁已使用",
+    "picker_description": "勾選要比較的帳戶與基準指標。",
+    "actions": "圖表操作",
+    "duplicate": "複製",
+    "move_up": "上移",
+    "move_down": "下移",
+    "remove": "移除圖表",
+    "no_results": "找不到帳戶或基準指標。",
+    "kind_comparison": "比較圖表",
+    "search_accounts": "搜尋帳戶...",
+    "choose_account": "選擇帳戶或投資組合",
+    "change_account": "變更帳戶，目前為 {{name}}"
   }
 }

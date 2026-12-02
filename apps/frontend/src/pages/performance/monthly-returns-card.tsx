@@ -22,6 +22,7 @@ import {
 } from "@wealthfolio/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { AccountPicker } from "./comparison-picker";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
 import {
   monthlyReturns,
@@ -30,7 +31,6 @@ import {
   type CalendarReturn,
   type YearReturns,
 } from "./monthly-returns";
-import { performanceItemLabel } from "./performance-view-model";
 
 /** How much of the gain or loss colour the smallest and largest months get. */
 const MIN_SHADE = 8;
@@ -137,9 +137,8 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
   const barScale = yearBarScale(selected);
   const monthNames = useMonthNames();
   return (
-    // WebKit's rows fill this box, which would clip the sides of their outline.
-    <div className="overflow-x-auto px-px">
-      <table className="text-2xs w-full border-separate border-spacing-0.5 whitespace-nowrap tabular-nums lg:text-xs">
+    <div className="overflow-x-auto">
+      <table className="text-2xs isolate w-full border-separate border-spacing-0.5 whitespace-nowrap tabular-nums lg:text-xs">
         <caption className="sr-only">{t("performance:monthly_returns")}</caption>
         <thead className="text-muted-foreground">
           {/* The bars repeat the selected year's row, so only the row is read out. */}
@@ -173,8 +172,9 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
             <tr
               key={year}
               data-state={year === selected.year ? "selected" : undefined}
-              // An outline, as a background would show through and change the shades.
-              className="hover:outline-border data-[state=selected]:outline-foreground/40 h-7 cursor-pointer rounded-sm outline-1 outline-transparent"
+              // One band behind the whole row: a row's own background is painted
+              // cell by cell, with gaps between them.
+              className="group hover:after:bg-muted/50 data-[state=selected]:after:bg-muted relative h-7 cursor-pointer after:absolute after:inset-0 after:-z-10 after:rounded-md"
               onClick={() => onSelect(year)}
             >
               <th scope="row" className="h-7 p-0 font-medium">
@@ -182,8 +182,10 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
                   type="button"
                   aria-pressed={year === selected.year}
                   className={cn(
-                    "focus-visible:ring-ring/50 block size-full cursor-pointer rounded-sm px-2 outline-none focus-visible:ring-2",
-                    year === selected.year && "bg-muted",
+                    "focus-visible:ring-ring/50 block size-full cursor-pointer rounded-sm px-2 transition-colors outline-none focus-visible:ring-2",
+                    year === selected.year
+                      ? "text-foreground font-semibold"
+                      : "text-muted-foreground group-hover:text-foreground",
                   )}
                 >
                   {yearLabel(year, formatting)}
@@ -397,22 +399,32 @@ function TimeWeightedInfo() {
   );
 }
 
+/** Says what the monthly returns are, in the card's description; a benchmark has none. */
+export function MonthlyReturnsNote({ item }: { item: TrackedItem }) {
+  const { t } = useTranslation();
+  if (item.type === "symbol") return null;
+  return (
+    <>
+      {`${t("performance:monthly.full_history")} · `}
+      <TimeWeightedInfo />
+    </>
+  );
+}
+
 /**
- * Every month and year of the selected account or portfolio, always
+ * Every month and year of an account or portfolio, always
  * time-weighted and over its full history, whatever the page's dates and return
  * method. It asks for that history the first time it comes near the visible part
- * of its page, and from then on whenever another item is selected, but never for
- * a benchmark, whose full history can come from a price provider.
+ * of its page, and from then on whenever another item is chosen, but never
+ * for a benchmark, whose full history can come from a price provider.
  */
-export function MonthlyReturnsCard({
+export function MonthlyReturns({
   item,
   today,
-  isMobile,
 }: {
   item: TrackedItem;
   /** The person's current day, as an ISO date. */
   today: string;
-  isMobile: boolean;
 }) {
   const { t } = useTranslation();
   const [isNear, setIsNear] = useState(false);
@@ -430,25 +442,49 @@ export function MonthlyReturnsCard({
     // A new item starts on its own latest year.
     content = <MonthlyReturnsContent key={item.id} item={item} today={today} />;
   }
+  return <div ref={nearRef}>{content}</div>;
+}
 
+interface MonthlyReturnsCardProps {
+  /** The card element's id, so the page can scroll a new card into view. */
+  id?: string;
+  item: TrackedItem;
+  onItemChange: (item: TrackedItem) => void;
+  /** The person's current day, as an ISO date. */
+  today: string;
+  isMobile: boolean;
+  /** The card's menu: duplicate, move, remove. */
+  actions?: ReactNode;
+}
+
+/** A card of one account's or portfolio's monthly returns, chosen in its title. */
+export function MonthlyReturnsCard({
+  id,
+  item,
+  onItemChange,
+  today,
+  isMobile,
+  actions,
+}: MonthlyReturnsCardProps) {
+  const { t } = useTranslation();
   return (
-    <Card ref={nearRef} className="flex flex-col">
+    <Card id={id} className="flex scroll-mt-20 flex-col">
       <CardHeader className={cn("gap-0.5", isMobile ? "px-3 pt-3 pb-2" : "px-6 pt-5 pb-3")}>
-        <CardTitle className={cn("text-lg sm:text-xl", isMobile && "text-base")}>
-          {t("performance:monthly_returns")}
-        </CardTitle>
-        <CardDescription className="text-xs sm:text-sm">
-          <bdi>{performanceItemLabel(item, t)}</bdi>
-          {item.type !== "symbol" && (
-            <>
-              {` · ${t("performance:monthly.full_history")} · `}
-              <TimeWeightedInfo />
-            </>
-          )}
-        </CardDescription>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <CardTitle className={cn("text-lg sm:text-xl", isMobile && "text-base")}>
+              <AccountPicker item={item} onSelect={onItemChange} isMobile={isMobile} />
+            </CardTitle>
+            <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
+              {`${t("performance:monthly_returns")} · `}
+              <MonthlyReturnsNote item={item} />
+            </CardDescription>
+          </div>
+          {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+        </div>
       </CardHeader>
       <CardContent className={cn(isMobile ? "px-3 pb-3" : "px-4 pb-5 sm:px-6")}>
-        {content}
+        <MonthlyReturns item={item} today={today} />
       </CardContent>
     </Card>
   );

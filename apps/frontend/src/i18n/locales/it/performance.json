@@ -211,5 +211,22 @@
     "show_less": "Mostra meno",
     "hide_on_chart": "Nascondi {{name}} nel grafico",
     "show_on_chart": "Mostra {{name}} nel grafico"
+  },
+  "charts": {
+    "add": "Aggiungi grafico",
+    "add_to_chart": "Aggiungi al grafico",
+    "search": "Cerca conti e benchmark...",
+    "on_this_page": "In questa pagina",
+    "picker_description": "Seleziona i conti e i benchmark da confrontare.",
+    "actions": "Azioni del grafico",
+    "duplicate": "Duplica",
+    "move_up": "Sposta su",
+    "move_down": "Sposta giù",
+    "remove": "Rimuovi grafico",
+    "no_results": "Nessun conto o benchmark trovato.",
+    "kind_comparison": "Grafico di confronto",
+    "search_accounts": "Cerca conti...",
+    "choose_account": "Scegli un conto o un portafoglio",
+    "change_account": "Cambia conto, ora {{name}}"
   }
 }
