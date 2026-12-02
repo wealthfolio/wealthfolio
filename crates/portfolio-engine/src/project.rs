@@ -211,9 +211,10 @@ pub fn project_accounts(
         // today: transfers both ways on one day make the order a cycle, and
         // lots must leave before they arrive. When every account waits, first
         // promote an independent same-timestamp activity (e.g. an outgoing
-        // transfer of a different asset) ahead of a blocked incoming leg; only
-        // if no independent same-timestamp work exists (a true cycle or legs
-        // dated against each other) does the first account go on regardless.
+        // transfer of a different asset) ahead of a blocked incoming leg, then
+        // funded outgoing transfers for reciprocal same-security cycles; only
+        // if no such work exists (an unfunded cycle or legs dated against each
+        // other) does the first account go on regardless.
         let today: BTreeSet<&ActivityId> = folds
             .iter()
             .flat_map(|(_, events, _, _)| events.iter().map(|e| &e.source))
@@ -226,21 +227,32 @@ pub fn project_accounts(
                 let Some(mut account) = slot.take() else {
                     continue;
                 };
-                let events: &[&EconomicEvent] = events.as_slice();
-                let end = if std::mem::take(&mut force) {
-                    let source = &events[*next].source;
-                    *next
-                        + events[*next..]
-                            .iter()
-                            .take_while(|e| e.source == *source)
-                            .count()
-                } else {
-                    events[*next..]
-                        .iter()
-                        .position(|e| projector.awaits_outgoing_leg(e, &today, &applied))
-                        .map_or(events.len(), |offset| *next + offset)
-                };
-                if end > *next {
+                loop {
+                    if *next >= events.len() {
+                        break;
+                    }
+                    let end = if std::mem::take(&mut force) {
+                        let source = &events[*next].source;
+                        *next
+                            + events[*next..]
+                                .iter()
+                                .take_while(|e| e.source == *source)
+                                .count()
+                    } else {
+                        promote_same_instant_reversal(&mut events[*next..], &account);
+                        let tail = &events[*next..];
+                        tail.iter()
+                            .enumerate()
+                            .position(|(offset, e)| {
+                                projector.awaits_outgoing_leg(e, &today, &applied)
+                                    || (offset > 0
+                                        && has_same_instant_reversal_leg(e, &tail[offset..]))
+                            })
+                            .map_or(events.len(), |offset| *next + offset)
+                    };
+                    if end == *next {
+                        break;
+                    }
                     account = projector.apply_activities(
                         account,
                         &events[*next..end],
@@ -259,7 +271,7 @@ pub fn project_accounts(
                 let closed = if events.is_empty() {
                     account
                 } else {
-                    projector.close_day(account, events, day, &mut run)
+                    projector.close_day(account, events.as_slice(), day, &mut run)
                 };
                 keyframes
                     .entry((*account_id).clone())
@@ -273,7 +285,7 @@ pub fn project_accounts(
             force = if moved {
                 false
             } else {
-                !folds.iter_mut().any(|(_, events, next, slot)| {
+                let promoted_independent = folds.iter_mut().any(|(_, events, next, slot)| {
                     slot.is_some()
                         && promote_independent_same_instant(
                             &mut events[*next..],
@@ -281,7 +293,26 @@ pub fn project_accounts(
                             &today,
                             &applied,
                         )
-                })
+                });
+                if promoted_independent {
+                    false
+                } else {
+                    let mut promoted_reciprocal = false;
+                    for (_, events, next, slot) in folds.iter_mut() {
+                        if let Some(account) = slot.as_ref() {
+                            if promote_funded_same_instant_outgoing_transfer(
+                                &mut events[*next..],
+                                account,
+                                &projector,
+                                &today,
+                                &applied,
+                            ) {
+                                promoted_reciprocal = true;
+                            }
+                        }
+                    }
+                    !promoted_reciprocal
+                }
             };
         }
     }
@@ -294,6 +325,241 @@ pub fn project_accounts(
         closures: run.closures,
         diagnostics: run.diagnostics,
     })
+}
+
+/// Returns whether `event` is an opening trade that has a later same-timestamp
+/// closing leg on the opposite side of the same asset (so whether it should run
+/// before or after that leg depends on the live position sign when reached).
+fn has_same_instant_reversal_leg(event: &EconomicEvent, tail: &[&EconomicEvent]) -> bool {
+    let head_ts = event.timestamp;
+    let rest = &tail[1..];
+    match &event.action {
+        Action::Trade {
+            side: Side::Sell,
+            asset,
+            intent: Some(Intent::Open),
+            ..
+        } => rest
+            .iter()
+            .take_while(|e| e.timestamp == head_ts)
+            .any(|e| is_long_close_for(e, asset)),
+        Action::Trade {
+            side: Side::Buy,
+            asset,
+            intent,
+            ..
+        } if *intent != Some(Intent::Close) => rest
+            .iter()
+            .take_while(|e| e.timestamp == head_ts)
+            .any(|e| is_short_close_for(e, asset)),
+        _ => false,
+    }
+}
+
+fn is_long_increase_for(event: &EconomicEvent, asset: &AssetId) -> bool {
+    match &event.action {
+        Action::Trade {
+            side: Side::Buy,
+            asset: a,
+            intent,
+            ..
+        } => a == asset && *intent != Some(Intent::Close),
+        Action::SecurityTransfer {
+            direction: Direction::In,
+            asset: a,
+            ..
+        } => a == asset,
+        _ => false,
+    }
+}
+
+fn is_long_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
+    match &event.action {
+        Action::Trade {
+            side: Side::Sell,
+            asset: a,
+            intent,
+            ..
+        } => a == asset && *intent != Some(Intent::Open),
+        Action::SecurityTransfer {
+            direction: Direction::Out,
+            asset: a,
+            ..
+        }
+        | Action::OptionExpiry { asset: a, .. } => a == asset,
+        _ => false,
+    }
+}
+
+fn is_short_increase_for(event: &EconomicEvent, asset: &AssetId) -> bool {
+    matches!(
+        &event.action,
+        Action::Trade {
+            side: Side::Sell,
+            asset: a,
+            intent: Some(Intent::Open),
+            ..
+        } if a == asset
+    )
+}
+
+fn is_short_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
+    match &event.action {
+        Action::Trade {
+            side: Side::Buy,
+            asset: a,
+            intent: Some(Intent::Close),
+            ..
+        } => a == asset,
+        Action::SecurityTransfer {
+            direction: Direction::In,
+            asset: a,
+            ..
+        }
+        | Action::OptionExpiry { asset: a, .. } => a == asset,
+        _ => false,
+    }
+}
+
+/// Preserves valid same-timestamp position reversals (`long -> short` and
+/// `short -> long`): when the head activity opens a position on the opposite
+/// side of an existing holding (which would otherwise be rejected), rotates
+/// the first same-timestamp same-side increase or closing leg for that asset
+/// ahead of it.
+fn promote_same_instant_reversal(events: &mut [&EconomicEvent], account: &AccountState) -> bool {
+    let Some(first) = events.first() else {
+        return false;
+    };
+    let head_ts = first.timestamp;
+    let head_source = &first.source;
+    let head_len = events
+        .iter()
+        .take_while(|e| e.source == *head_source)
+        .count();
+    let head_group = &events[..head_len];
+
+    // Check whether the head activity opens opposite to the currently held side.
+    let target = head_group.iter().find_map(|e| match &e.action {
+        Action::Trade {
+            side: Side::Sell,
+            asset,
+            intent: Some(Intent::Open),
+            ..
+        } => {
+            let qty = account
+                .positions
+                .get(asset)
+                .map(|p| p.quantity)
+                .unwrap_or(Decimal::ZERO);
+            (qty > Decimal::ZERO).then_some((asset, true))
+        }
+        Action::Trade {
+            side: Side::Buy,
+            asset,
+            intent,
+            ..
+        } if *intent != Some(Intent::Close) => {
+            let qty = account
+                .positions
+                .get(asset)
+                .map(|p| p.quantity)
+                .unwrap_or(Decimal::ZERO);
+            (qty < Decimal::ZERO).then_some((asset, false))
+        }
+        _ => None,
+    });
+    let Some((asset, is_long_held)) = target else {
+        return false;
+    };
+
+    // Prefer any remaining same-side increase first, then the first same-side
+    // close at this timestamp so the held side finishes and closes before the
+    // opposite-side opening runs.
+    let mut first_close: Option<(usize, usize)> = None;
+    let mut first_increase: Option<(usize, usize)> = None;
+    let mut i = head_len;
+    while i < events.len() && events[i].timestamp == head_ts {
+        let source = &events[i].source;
+        let group_len = events[i..]
+            .iter()
+            .take_while(|e| e.source == *source)
+            .count();
+        let group = &events[i..i + group_len];
+        if is_long_held {
+            if first_increase.is_none() && group.iter().any(|e| is_long_increase_for(e, asset)) {
+                first_increase = Some((i, group_len));
+            } else if first_close.is_none() && group.iter().any(|e| is_long_close_for(e, asset)) {
+                first_close = Some((i, group_len));
+            }
+        } else if first_increase.is_none() && group.iter().any(|e| is_short_increase_for(e, asset))
+        {
+            first_increase = Some((i, group_len));
+        } else if first_close.is_none() && group.iter().any(|e| is_short_close_for(e, asset)) {
+            first_close = Some((i, group_len));
+        }
+        i += group_len;
+    }
+
+    // Only reorder when a closing leg actually exists at this timestamp; if no
+    // close exists, let the opposite-side opening execute and reject as usual.
+    if first_close.is_none() {
+        return false;
+    }
+    if let Some((pos, group_len)) = first_increase.or(first_close) {
+        events[..pos + group_len].rotate_right(group_len);
+        return true;
+    }
+    false
+}
+
+/// Breaks reciprocal same-security transfer deadlocks (e.g. `A -> B` and
+/// `B -> A` of the same asset at the same timestamp): promotes an unblocked
+/// same-timestamp outgoing transfer when the account already holds enough
+/// quantity to fund it from pre-existing lots.
+fn promote_funded_same_instant_outgoing_transfer(
+    events: &mut [&EconomicEvent],
+    account: &AccountState,
+    projector: &Projector<'_>,
+    today: &BTreeSet<&ActivityId>,
+    applied: &BTreeSet<&ActivityId>,
+) -> bool {
+    let Some(first) = events.first() else {
+        return false;
+    };
+    let head_ts = first.timestamp;
+    let mut i = 0;
+    while i < events.len() && events[i].timestamp == head_ts {
+        let source = &events[i].source;
+        let group_len = events[i..]
+            .iter()
+            .take_while(|e| e.source == *source)
+            .count();
+        let group = &events[i..i + group_len];
+        if i > 0
+            && group_len == 1
+            && !projector.awaits_outgoing_leg(group[0], today, applied)
+            && matches!(
+                &group[0].action,
+                Action::SecurityTransfer {
+                    direction: Direction::Out,
+                    asset,
+                    quantity,
+                    ..
+                } if !quantity.is_zero()
+                    && account
+                        .positions
+                        .get(asset)
+                        .map(|p| p.quantity.abs())
+                        .unwrap_or(Decimal::ZERO)
+                        >= *quantity
+            )
+        {
+            events[..i + group_len].rotate_right(group_len);
+            return true;
+        }
+        i += group_len;
+    }
+    false
 }
 
 /// When every account is waiting at a blocked incoming security transfer,

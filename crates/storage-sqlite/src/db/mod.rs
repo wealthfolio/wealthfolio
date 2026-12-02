@@ -24,6 +24,7 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 const BACKUP_FILENAME_PREFIX: &str = "wealthfolio_backup_";
 const BACKUP_FILENAME_SUFFIX: &str = ".db";
 const BACKUP_FILENAME_TIMESTAMP_FORMAT: &str = "%Y%m%d_%H%M%S";
+const REPROJECT_SAME_INSTANT_MIGRATION_VERSION: &str = "20261202000001";
 
 /// SQLCipher's documented key test. Reading `sqlite_master` forces the first
 /// page to be decrypted: it errors when the key is wrong and returns a count
@@ -320,18 +321,33 @@ impl DbAccess {
             }
         }
 
-        // Refresh query planner statistics only when migrations were actually
-        // applied. `run_pending_migrations` returns the list of applied versions;
+        // Run one-time post-migration backfills and refresh query planner
+        // statistics only when migrations were actually applied.
+        // `run_pending_migrations` returns the list of applied versions;
         // an empty list means the schema was already current, so running ANALYZE
         // (which rewrites sqlite_stat1) on every startup would be wasted work.
-        if migration_result
-            .as_ref()
-            .map(|applied| !applied.is_empty())
-            .unwrap_or(false)
-        {
-            connection
-                .batch_execute("ANALYZE;")
-                .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+        if let Ok(applied) = migration_result.as_ref() {
+            if applied
+                .iter()
+                .any(|v| v.replace('-', "") == REPROJECT_SAME_INSTANT_MIGRATION_VERSION)
+            {
+                match backfill_synced_utc_midnight_dates(&mut connection) {
+                    Ok(0) => {}
+                    Ok(updated) => info!(
+                        "Normalized {} historical date-only broker activity timestamp(s) to configured timezone.",
+                        updated
+                    ),
+                    Err(e) => warn!(
+                        "Historical broker activity date backfill failed: {}",
+                        e
+                    ),
+                }
+            }
+            if !applied.is_empty() {
+                connection
+                    .batch_execute("ANALYZE;")
+                    .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+            }
         }
 
         // Flush WAL to main DB file before pool creation
@@ -353,6 +369,126 @@ impl DbAccess {
 
         Ok(())
     }
+}
+
+/// One-time post-migration backfill for `2026-12-02-000001_reproject_same_instant_activities`:
+/// normalizes historical unmodified non-crypto broker-synced activities that
+/// hold date-only UTC-midnight timestamps (`T00:00:00+00:00`, `T00:00:00Z`, or
+/// bare `YYYY-MM-DD`) onto their broker calendar day in the user's configured
+/// timezone via [`wealthfolio_core::utils::time_utils::calendar_day_instant`].
+///
+/// Updating `activities.activity_date` fires `projection_activity_update`,
+/// marking affected accounts (and paired transfer accounts) dirty while
+/// keeping UTC `%Y-%m-%d` idempotency keys unchanged.
+pub(crate) fn backfill_synced_utc_midnight_dates(
+    connection: &mut SqliteConnection,
+) -> Result<usize> {
+    use chrono::{DateTime, NaiveDate, NaiveTime};
+    use diesel::sql_types::{Nullable, Text};
+    use diesel::{QueryableByName, RunQueryDsl};
+    use wealthfolio_core::utils::time_utils::{
+        calendar_day_instant, parse_user_timezone_or_default,
+    };
+
+    #[derive(QueryableByName)]
+    struct SettingValueRow {
+        #[diesel(sql_type = Nullable<Text>)]
+        setting_value: Option<String>,
+    }
+
+    #[derive(QueryableByName)]
+    struct CandidateRow {
+        #[diesel(sql_type = Text)]
+        id: String,
+        #[diesel(sql_type = Text)]
+        activity_date: String,
+    }
+
+    let tz_raw = diesel::sql_query(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'timezone' LIMIT 1",
+    )
+    .load::<SettingValueRow>(connection)
+    .map_err(StorageError::from)?
+    .into_iter()
+    .next()
+    .and_then(|row| row.setting_value)
+    .unwrap_or_default();
+    let timezone = parse_user_timezone_or_default(&tz_raw);
+
+    // At or east of UTC, `calendar_day_instant` is always UTC midnight —
+    // historical broker UTC-midnight timestamps already land on the same day.
+    let jan_1 = NaiveDate::from_ymd_opt(2026, 1, 1);
+    let jul_1 = NaiveDate::from_ymd_opt(2026, 7, 1);
+    if jan_1.is_some_and(|d| calendar_day_instant(d, timezone).time() == NaiveTime::MIN)
+        && jul_1.is_some_and(|d| calendar_day_instant(d, timezone).time() == NaiveTime::MIN)
+    {
+        return Ok(0);
+    }
+
+    let candidates = diesel::sql_query(
+        "SELECT a.id, a.activity_date
+         FROM activities a
+         INNER JOIN accounts acc ON acc.id = a.account_id
+         LEFT JOIN assets ast ON ast.id = a.asset_id
+         WHERE a.source_system IS NOT NULL
+           AND UPPER(TRIM(a.source_system)) NOT IN ('', 'MANUAL', 'CSV')
+           AND COALESCE(a.is_user_modified, 0) = 0
+           AND UPPER(TRIM(COALESCE(acc.account_type, ''))) <> 'CRYPTOCURRENCY'
+           AND UPPER(TRIM(COALESCE(ast.instrument_type, ''))) NOT IN ('CRYPTO', 'CRYPTOCURRENCY')
+           AND (
+               a.activity_date LIKE '%T00:00:00+00:00'
+               OR a.activity_date LIKE '%T00:00:00Z'
+               OR a.activity_date LIKE '%T00:00:00.000+00:00'
+               OR a.activity_date LIKE '%T00:00:00.000Z'
+               OR LENGTH(TRIM(a.activity_date)) = 10
+           )",
+    )
+    .load::<CandidateRow>(connection)
+    .map_err(StorageError::from)?;
+
+    let mut updates: Vec<(String, String)> = Vec::new();
+    for row in candidates {
+        let raw = row.activity_date.trim();
+        let day = if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+            Some(day)
+        } else {
+            DateTime::parse_from_rfc3339(raw).ok().and_then(|dt| {
+                (dt.offset().local_minus_utc() == 0 && dt.time() == NaiveTime::MIN)
+                    .then(|| dt.date_naive())
+            })
+        };
+        let Some(day) = day else {
+            continue;
+        };
+        let instant = calendar_day_instant(day, timezone);
+        if instant.time() == NaiveTime::MIN {
+            continue;
+        }
+        // Persist in canonical UTC RFC3339 (+00:00), matching `ActivityDB::from`.
+        let normalized = instant.to_rfc3339();
+        if normalized != row.activity_date {
+            updates.push((row.id, normalized));
+        }
+    }
+
+    if updates.is_empty() {
+        return Ok(0);
+    }
+
+    let updated = updates.len();
+    connection
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            for (id, activity_date) in &updates {
+                diesel::sql_query("UPDATE activities SET activity_date = ?1 WHERE id = ?2")
+                    .bind::<Text, _>(activity_date)
+                    .bind::<Text, _>(id)
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .map_err(StorageError::from)?;
+
+    Ok(updated)
 }
 
 /// Opens (or creates) the database at `db_path` and resolves its encryption

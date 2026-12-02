@@ -2412,6 +2412,146 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_historical_broker_date_backfill_normalizes_unmodified_non_crypto_rows_only() {
+        use diesel::sql_types::Text;
+        use diesel::{QueryableByName, RunQueryDsl};
+
+        #[derive(QueryableByName)]
+        struct ActivityDateRow {
+            #[diesel(sql_type = Text)]
+            id: String,
+            #[diesel(sql_type = Text)]
+            activity_date: String,
+        }
+
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO app_settings (setting_key, setting_value) VALUES ('timezone', 'America/New_York') \
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        );
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-schwab', 'Schwab', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-crypto', 'Coinbase', 'CRYPTOCURRENCY', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0)",
+        );
+        sql(
+            &db,
+            "INSERT INTO assets (id, kind, instrument_type, instrument_symbol, quote_ccy, quote_mode, is_active, created_at, updated_at) \
+             VALUES ('asset-btc', 'INVESTMENT', 'CRYPTO', 'BTC', 'USD', 'MARKET', 1, datetime('now'), datetime('now'))",
+        );
+        for (id, account, asset, date, source_system, user_modified) in [
+            (
+                "schwab-est",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edt",
+                "acc-schwab",
+                "NULL",
+                "2026-07-15T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-intraday",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T14:32:10+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edited",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                1,
+            ),
+            (
+                "schwab-btc",
+                "acc-schwab",
+                "'asset-btc'",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "manual-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'MANUAL'",
+                0,
+            ),
+            (
+                "csv-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'CSV'",
+                0,
+            ),
+            (
+                "crypto-acc-row",
+                "acc-crypto",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, source_system, is_user_modified, \
+                     created_at, updated_at) \
+                     VALUES ('{id}', '{account}', {asset}, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, \
+                     'POSTED', {source_system}, {user_modified}, datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        let updated = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(updated, 2);
+
+        let rows: std::collections::HashMap<String, String> = diesel::sql_query(
+            "SELECT id, activity_date FROM activities WHERE account_id IN ('acc-schwab', 'acc-crypto')",
+        )
+        .load::<ActivityDateRow>(&mut conn)
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.id, row.activity_date))
+        .collect();
+
+        assert_eq!(rows["schwab-est"], "2026-11-25T05:00:00+00:00");
+        assert_eq!(rows["schwab-edt"], "2026-07-15T04:00:00+00:00");
+        assert_eq!(rows["schwab-intraday"], "2026-11-25T14:32:10+00:00");
+        assert_eq!(rows["schwab-edited"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["schwab-btc"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["manual-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["csv-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["crypto-acc-row"], "2026-11-25T00:00:00+00:00");
+        // Updating activity_date fires `projection_activity_update` for the affected account.
+        assert_eq!(dirty(&db, "acc-schwab").as_deref(), Some("2026-07-14"));
+        assert_eq!(dirty(&db, "acc-crypto"), None);
+
+        // Second run is a no-op (idempotent).
+        let second = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(second, 0);
+    }
+
+    #[tokio::test]
     async fn an_fx_asset_arriving_after_its_rates_in_a_sync_batch_marks_its_conversions() {
         use wealthfolio_core::sync::{SyncEntity, SyncOperation};
         let db = setup();

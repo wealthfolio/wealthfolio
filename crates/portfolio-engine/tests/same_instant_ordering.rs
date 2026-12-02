@@ -432,3 +432,263 @@ fn same_instant_bidirectional_security_transfers_preserve_basis_and_leave_empty_
         dec!(1500)
     );
 }
+
+#[test]
+fn same_instant_long_to_short_reversal_preserves_close_before_open() {
+    // Existing long position: +10 QQQ @ 100.
+    let mut prior_buy = equity_trade(
+        "0001-prior-long",
+        "BUY",
+        None,
+        "2026-11-24T23:05:19.000Z",
+        dec!(10),
+        dec!(100),
+        dec!(1000),
+    );
+    prior_buy.timestamp = ts("2026-11-24T05:00:00Z");
+
+    // Same-timestamp reversal: close the +10 long @ 110, then open -10 short @ 112.
+    let close_long = equity_trade(
+        "1000-stc",
+        "SELL",
+        Some("SELL_TO_CLOSE"),
+        "2026-11-25T15:00:00.001Z",
+        dec!(10),
+        dec!(110),
+        dec!(1100),
+    );
+    let open_short = equity_trade(
+        "2000-sto",
+        "SELL",
+        Some("SELL_TO_OPEN"),
+        "2026-11-25T15:00:00.002Z",
+        dec!(10),
+        dec!(112),
+        dec!(1120),
+    );
+
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let engine =
+        Engine::new(schwab_facts(vec![prior_buy, close_long, open_short], as_of)).expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    assert!(
+        bundle.diagnostics.is_empty(),
+        "expected no reversal rejection diagnostics, got: {:?}",
+        bundle.diagnostics
+    );
+    let account = &bundle.final_state.accounts[&AccountId::new("schwab-1")];
+    let pos = &account.positions[&AssetId::new("QQQ")];
+    assert_eq!(pos.quantity, dec!(-10), "account must finish short 10");
+    assert_eq!(pos.total_cost_basis, dec!(-1120));
+    let realized: Decimal = bundle.disposals.iter().map(|d| d.realized_pnl).sum();
+    assert_eq!(realized, dec!(100), "closed long must realize +100");
+    // Cash: -1000 (buy) + 1100 (close long) + 1120 (open short) = +1220.
+    assert_eq!(
+        account.cash[&Currency::parse("USD").expect("USD")],
+        dec!(1220)
+    );
+}
+
+#[test]
+fn same_instant_short_to_long_reversal_preserves_cover_before_open() {
+    // Existing short position: -10 QQQ @ 100.
+    let mut prior_short = equity_trade(
+        "0001-prior-short",
+        "SELL",
+        Some("SELL_TO_OPEN"),
+        "2026-11-24T23:05:19.000Z",
+        dec!(10),
+        dec!(100),
+        dec!(1000),
+    );
+    prior_short.timestamp = ts("2026-11-24T05:00:00Z");
+
+    // Same-timestamp reversal: cover -10 short @ 90, then open +10 long @ 92.
+    let cover_short = equity_trade(
+        "1000-btc",
+        "BUY",
+        Some("BUY_TO_CLOSE"),
+        "2026-11-25T15:00:00.001Z",
+        dec!(10),
+        dec!(90),
+        dec!(900),
+    );
+    let open_long = equity_trade(
+        "2000-bto",
+        "BUY",
+        None,
+        "2026-11-25T15:00:00.002Z",
+        dec!(10),
+        dec!(92),
+        dec!(920),
+    );
+
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let engine = Engine::new(schwab_facts(
+        vec![prior_short, cover_short, open_long],
+        as_of,
+    ))
+    .expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    assert!(
+        bundle.diagnostics.is_empty(),
+        "expected no reversal rejection diagnostics, got: {:?}",
+        bundle.diagnostics
+    );
+    let account = &bundle.final_state.accounts[&AccountId::new("schwab-1")];
+    let pos = &account.positions[&AssetId::new("QQQ")];
+    assert_eq!(pos.quantity, dec!(10), "account must finish long 10");
+    assert_eq!(pos.total_cost_basis, dec!(920));
+    let realized: Decimal = bundle.disposals.iter().map(|d| d.realized_pnl).sum();
+    assert_eq!(realized, dec!(100), "covered short must realize +100");
+    // Cash: +1000 (short) - 900 (cover) - 920 (buy long) = -820.
+    assert_eq!(
+        account.cash[&Currency::parse("USD").expect("USD")],
+        dec!(-820)
+    );
+}
+
+#[test]
+fn same_instant_reciprocal_same_security_transfers_preserve_basis_and_leave_empty_cache() {
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let prior_ts = "2026-11-20T05:00:00Z";
+    let transfer_ts = TRADE_DAY_TS;
+
+    let make_activity = |id: &str,
+                         account: &str,
+                         kind: &str,
+                         timestamp: &str,
+                         qty: Decimal,
+                         group: Option<&str>| {
+        RawActivity {
+            id: id.into(),
+            account_id: account.into(),
+            asset_id: Some("AAPL".into()),
+            activity_type: kind.into(),
+            activity_type_override: None,
+            subtype: None,
+            status: "POSTED".into(),
+            timestamp: ts(timestamp),
+            quantity: Some(qty),
+            unit_price: Some(dec!(0)),
+            amount: Some(dec!(0)),
+            fee: Some(dec!(0)),
+            tax: Some(dec!(0)),
+            currency: "USD".into(),
+            fx_rate: None,
+            source_group_id: group.map(str::to_string),
+            external_transfer: Some(false),
+            source_system: None,
+            is_user_modified: false,
+            created_at: ts(timestamp),
+            updated_at: ts(timestamp),
+        }
+    };
+
+    // Account A holds 10 AAPL @ 100 (= 1000 basis); Account B holds 5 AAPL @ 200 (= 1000 basis).
+    let mut buy_a = make_activity("buy-a", "acc-a", "BUY", prior_ts, dec!(10), None);
+    buy_a.unit_price = Some(dec!(100));
+    buy_a.amount = Some(dec!(1000));
+
+    let mut buy_b = make_activity("buy-b", "acc-b", "BUY", prior_ts, dec!(5), None);
+    buy_b.unit_price = Some(dec!(200));
+    buy_b.amount = Some(dec!(1000));
+
+    // Reciprocal same-timestamp transfers of the SAME security (AAPL):
+    // A -> B (10 AAPL @ 100) and B -> A (5 AAPL @ 200).
+    let a_out = make_activity(
+        "t-a-out",
+        "acc-a",
+        "TRANSFER_OUT",
+        transfer_ts,
+        dec!(10),
+        Some("grp-a-to-b"),
+    );
+    let b_in = make_activity(
+        "t-b-in",
+        "acc-b",
+        "TRANSFER_IN",
+        transfer_ts,
+        dec!(10),
+        Some("grp-a-to-b"),
+    );
+    let b_out = make_activity(
+        "t-b-out",
+        "acc-b",
+        "TRANSFER_OUT",
+        transfer_ts,
+        dec!(5),
+        Some("grp-b-to-a"),
+    );
+    let a_in = make_activity(
+        "t-a-in",
+        "acc-a",
+        "TRANSFER_IN",
+        transfer_ts,
+        dec!(5),
+        Some("grp-b-to-a"),
+    );
+
+    let facts = RawFacts {
+        policy: Policy::new(
+            Currency::parse("USD").expect("valid USD currency"),
+            chrono_tz::America::New_York,
+            as_of,
+        ),
+        accounts: vec![
+            RawAccount {
+                id: "acc-a".into(),
+                currency: "USD".into(),
+                account_type: "SECURITIES".into(),
+                tracking_mode: "TRANSACTIONS".into(),
+                is_archived: false,
+                cost_basis_method: Some("FIFO".into()),
+            },
+            RawAccount {
+                id: "acc-b".into(),
+                currency: "USD".into(),
+                account_type: "SECURITIES".into(),
+                tracking_mode: "TRANSACTIONS".into(),
+                is_archived: false,
+                cost_basis_method: Some("FIFO".into()),
+            },
+        ],
+        assets: vec![RawAsset {
+            id: "AAPL".into(),
+            quote_currency: "USD".into(),
+            kind: "INVESTMENT".into(),
+            instrument_type: Some("EQUITY".into()),
+            contract_multiplier: None,
+            alternative: false,
+        }],
+        activities: vec![buy_a, buy_b, a_out, b_in, b_out, a_in],
+        quotes: vec![],
+        fx_rates: vec![],
+        observed_snapshots: vec![],
+    };
+
+    let engine = Engine::new(facts).expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    assert!(
+        bundle.diagnostics.is_empty(),
+        "expected no diagnostics, got: {:?}",
+        bundle.diagnostics
+    );
+    assert!(
+        bundle.final_state.transfer_cache.is_empty(),
+        "transfer_cache must be empty after reciprocal same-security transfers, got: {:?}",
+        bundle.final_state.transfer_cache
+    );
+
+    let acc_a =
+        &bundle.final_state.accounts[&AccountId::new("acc-a")].positions[&AssetId::new("AAPL")];
+    let acc_b =
+        &bundle.final_state.accounts[&AccountId::new("acc-b")].positions[&AssetId::new("AAPL")];
+    assert_eq!(acc_a.quantity, dec!(5));
+    assert_eq!(acc_a.total_cost_basis, dec!(1000));
+    assert_eq!(acc_b.quantity, dec!(10));
+    assert_eq!(acc_b.total_cost_basis, dec!(1000));
+}
