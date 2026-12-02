@@ -918,7 +918,7 @@ describe("CashActivityForm payee", () => {
   }
   const openPayees = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(screen.getByText("Payee").parentElement!.querySelector("button")!);
-    return screen.findByPlaceholderText("Search payees");
+    return screen.findByPlaceholderText("Search or add a payee");
   };
   const save = (user: ReturnType<typeof userEvent.setup>) =>
     user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
@@ -954,17 +954,43 @@ describe("CashActivityForm payee", () => {
     );
   });
 
-  it("clears the payee, or finds it again by the saved text", async () => {
-    const { user, onOpenChange } = renderPayeeForm(charge);
+  it("clears the payee, or resets one set by hand to automatic", async () => {
+    const { user, onOpenChange } = renderPayeeForm({ ...charge, payeeByHand: true } as Activity);
     await openPayees(user);
     await user.click(await screen.findByText("No payee"));
     await openPayees(user);
-    await user.click(await screen.findByText("Set automatically"));
-    expect(screen.getByText("Set when saved")).toBeInTheDocument();
+    await user.click(await screen.findByText("Reset to automatic"));
+    expect(screen.getByText("Select a payee")).toBeInTheDocument();
     await save(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(payeeAdapters.resumeActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"]);
     expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("offers no reset while untouched, and the name its bank text gives", async () => {
+    const { user } = renderPayeeForm({
+      ...charge,
+      payee: null,
+      suggestedPayeeName: "Corner",
+    } as unknown as Activity);
+    await openPayees(user);
+    expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
+    await user.click(await screen.findByText('Add "Corner"'));
+    expect(screen.getByText("Corner")).toBeInTheDocument();
+  });
+
+  it("drops an unsaved choice on an automatic payee, and saves the rest", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await openPayees(user);
+    await user.click(await screen.findByText("Reset to automatic"));
+    expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+    expect(payeeAdapters.resumeActivityPayees).not.toHaveBeenCalled();
   });
 
   it("asks before dropping a changed payee", async () => {
@@ -991,7 +1017,7 @@ describe("CashActivityForm payee", () => {
     const { onOpenChange, user } = renderPayeeForm();
     await openPayees(user);
     expect(screen.queryByText("No payee")).not.toBeInTheDocument();
-    expect(screen.queryByText("Set automatically")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
     await user.click(await screen.findByText("Corner Cafe"));
     await chooseAccount(user, /WS Chequing/);
     await user.type(screen.getByLabelText("Amount"), "12");

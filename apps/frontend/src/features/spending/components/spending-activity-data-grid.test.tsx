@@ -25,7 +25,7 @@ const harness = vi.hoisted(() => ({
   payeePopover: undefined as unknown as {
     onSelect: (payee: PayeeValue) => Promise<void>;
     onClear: () => Promise<void>;
-    onResume: () => Promise<void>;
+    onResume?: () => Promise<void>;
   },
   setPayee: vi.fn(),
   resumePayee: vi.fn(),
@@ -183,7 +183,7 @@ describe("SpendingActivityDataGrid", () => {
   it("changes the payee of saved rows only, and keeps the grid's edits", async () => {
     renderGrid([
       activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
-      activity({ id: "a2" }),
+      activity({ id: "a2", payeeByHand: true }),
       activity({
         id: "moved",
         activityType: "TRANSFER_OUT",
@@ -209,15 +209,19 @@ describe("SpendingActivityDataGrid", () => {
     select([added.id, "moved"]);
     expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
 
+    // Only a payee set by hand can be reset.
+    select(["a1"]);
+    expect(harness.payeePopover.onResume).toBeUndefined();
     select([added.id, "a1", "a2", "moved"]);
     await act(() => harness.payeePopover.onSelect({ id: "p-2" }));
     await act(() => harness.payeePopover.onClear());
-    await act(() => harness.payeePopover.onResume());
+    await act(() => harness.payeePopover.onResume!());
     expect(harness.setPayee.mock.calls).toEqual([
       [["a1", "a2"], { id: "p-2" }],
       [["a1", "a2"], null],
     ]);
-    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a1", "a2"]);
+    // Only the row whose payee was set by hand.
+    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
 
     expect(harness.saveActivities).not.toHaveBeenCalled();
     expect(rows().find((row) => row.id === "a1")?.comment).toBe("Edited");
