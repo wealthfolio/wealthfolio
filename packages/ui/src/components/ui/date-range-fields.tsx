@@ -1,9 +1,10 @@
-import { CalendarDate } from "@internationalized/date";
+import { CalendarDate, getLocalTimeZone } from "@internationalized/date";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "../../lib/utils";
-import { DatePickerInput } from "./date-picker-input";
+import { Calendar, type CalendarRangeHighlight } from "./calendar-rac";
+import { DateTextField } from "./date-text-field";
 import { Icons } from "./icons";
 
 /** Same shape as react-day-picker's `DateRange`, so either side may be open. */
@@ -29,14 +30,23 @@ function isSameDay(a: Date | undefined, b: Date | undefined) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+function isAfter(a: Date | undefined, b: Date | undefined) {
+  return !!a && !!b && a > b;
+}
+
 function toCalendarDate(date: Date | undefined) {
   return date ? new CalendarDate(date.getFullYear(), date.getMonth() + 1, date.getDate()) : undefined;
 }
 
 /**
  * Start and end dates, each typed or picked from a calendar. A date applies as
- * soon as it is complete: the field reports every year digit as it is typed
- * (year 2, 20, 202…), so years before 1000 count as still being typed.
+ * soon as it is complete.
+ *
+ * The calendar picks a range in two clicks, start then end,
+ * the same day twice for that day alone; nothing applies before the second.
+ * Shown from the End field it sets only the end, unless the day falls before
+ * the start, which starts a new range. Closed after one click, that day
+ * becomes the start and the end stays if it still follows.
  */
 export function DateRangeFields({ value, onChange, layout = "inline", disabled, className }: DateRangeFieldsProps) {
   const { t } = useTranslation();
@@ -52,13 +62,60 @@ export function DateRangeFields({ value, onChange, layout = "inline", disabled, 
     setDraft({ from, to });
   }
 
-  const handleChange = (side: Side, date: Date | undefined) => {
-    setDraft((current) => ({ ...current, [side]: date }));
-    if (date && date.getFullYear() < 1000) return;
-    const next = { from, to, [side]: date };
+  const apply = (next: { from: Date | undefined; to: Date | undefined }) => {
     if (next.from && next.to && next.from > next.to) return;
     if (isSameDay(next.from, from) && isSameDay(next.to, to)) return;
     onChange(next.from || next.to ? { from: next.from, to: next.to } : undefined);
+  };
+
+  const handleChange = (side: Side, date: Date | undefined) => {
+    setDraft((current) => ({ ...current, [side]: date }));
+    apply({ from, to, [side]: date });
+  };
+
+  // The start picked by a first click in the calendar, until the end is.
+  const [pendingStart, setPendingStart] = React.useState<Date | null>(null);
+  const pendingRef = React.useRef<Date | null>(null);
+  const [hovered, setHovered] = React.useState<CalendarDate | null>(null);
+  const setPending = (date: Date | null) => {
+    pendingRef.current = date;
+    setPendingStart(date);
+  };
+
+  const pickRange = (next: { from: Date | undefined; to: Date | undefined }) => {
+    setPending(null);
+    setDraft(next);
+    apply(next);
+  };
+
+  const pickDay = (side: Side, value: CalendarDate, close: () => void) => {
+    const day = value.toDate(getLocalTimeZone());
+    const start = pendingRef.current;
+    if (start ? day >= start : side === "to" && (!from || day >= from)) {
+      pickRange({ from: start ?? from, to: day });
+      close();
+      return;
+    }
+    setPending(day);
+  };
+
+  const handleCalendarClose = () => {
+    setHovered(null);
+    const start = pendingRef.current;
+    if (!start) return;
+    pickRange({ from: start, to: to && to >= start ? to : undefined });
+  };
+
+  const highlightFor = (side: Side): CalendarRangeHighlight => {
+    const pending = toCalendarDate(pendingStart ?? undefined);
+    const anchor = pending ?? (side === "to" ? toCalendarDate(from) : undefined);
+    const preview = anchor && hovered && hovered.compare(anchor) >= 0 ? hovered : null;
+    if (pending) return { start: pending, end: preview, onHoverChange: setHovered };
+    return {
+      start: toCalendarDate(from) ?? null,
+      end: preview ?? toCalendarDate(to) ?? null,
+      onHoverChange: setHovered,
+    };
   };
 
   const clear = () => {
@@ -72,9 +129,9 @@ export function DateRangeFields({ value, onChange, layout = "inline", disabled, 
   const clearLabel = t("ui:dateRange.clear", "Clear");
   const labelClassName = cn("text-muted-foreground text-xs font-medium", stacked && "text-sm");
 
-  const fields: { side: Side; label: string; min?: CalendarDate; max?: CalendarDate }[] = [
-    { side: "from", label: startLabel, max: toCalendarDate(to) },
-    { side: "to", label: endLabel, min: toCalendarDate(from) },
+  const fields: { side: Side; label: string }[] = [
+    { side: "from", label: startLabel },
+    { side: "to", label: endLabel },
   ];
 
   return (
@@ -82,21 +139,32 @@ export function DateRangeFields({ value, onChange, layout = "inline", disabled, 
       className={cn(stacked ? "flex flex-col gap-3" : "flex flex-wrap items-center gap-x-2 gap-y-1", className)}
       data-testid="date-range-fields"
     >
-      {fields.map(({ side, label, min, max }) => (
+      {fields.map(({ side, label }) => (
         <div key={side} className={cn("flex items-center gap-1.5", stacked && "flex-col items-stretch")}>
           <span aria-hidden="true" className={labelClassName}>
             {label}
           </span>
-          <DatePickerInput
+          <DateTextField
             aria-label={label}
             value={draft[side]}
             onChange={(date) => handleChange(side, date)}
-            minValue={min}
-            maxValue={max}
             disabled={disabled}
+            isInvalid={side === "from" ? isAfter(draft.from, to) : isAfter(from, draft.to)}
+            emptyMonth={side === "from" ? to : from}
+            onCalendarClose={handleCalendarClose}
             appearance={stacked ? "field" : "filter"}
-            openOnFieldPress
-            className="data-invalid:*:text-destructive"
+            renderCalendar={({ close, keepFieldFocus, focusedValue, onFocusChange }) => (
+              <Calendar
+                aria-label={label}
+                keepFieldFocus={keepFieldFocus}
+                autoFocus={!keepFieldFocus}
+                value={null}
+                focusedValue={focusedValue}
+                onFocusChange={onFocusChange}
+                onChange={(day) => pickDay(side, day as CalendarDate, close)}
+                rangeHighlight={highlightFor(side)}
+              />
+            )}
           />
         </div>
       ))}

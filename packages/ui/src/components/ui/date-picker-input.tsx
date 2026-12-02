@@ -92,17 +92,8 @@ interface DatePickerInputProps extends Omit<
   timeGranularity?: "hour" | "minute" | "second";
   onInteractionEnd?: () => void;
   "data-testid"?: string;
-  /**
-   * "row" drops the field chrome for a phone form row, segments at the row's end;
-   * "filter" matches the compact filter buttons of a toolbar.
-   */
-  appearance?: "field" | "row" | "filter";
-  /**
-   * A click in the field also shows the calendar, on the date's month or the
-   * current one, while the focus stays in the field for typing. Not on phone
-   * sheets, where the calendar takes the whole screen.
-   */
-  openOnFieldPress?: boolean;
+  /** "row" drops the field chrome for a phone form row, segments at the row's end. */
+  appearance?: "field" | "row";
 }
 
 export function DatePickerInput({
@@ -115,7 +106,6 @@ export function DatePickerInput({
   onInteractionEnd,
   "data-testid": testId,
   appearance = "field",
-  openOnFieldPress = false,
   ...props
 }: DatePickerInputProps) {
   const { t } = useTranslation();
@@ -141,109 +131,6 @@ export function DatePickerInput({
   const inSheetNavigation = useInSheetNavigation();
   const [calendarScreenOpen, setCalendarScreenOpen] = React.useState(false);
 
-  // Who opened the calendar: its button moves focus into it; a click in the
-  // field leaves focus in the segments and shows the calendar alongside.
-  const [openedBy, setOpenedBy] = React.useState<"button" | "field" | null>(null);
-  // Kept while the calendar animates out, so it does not switch to the
-  // button's dialog, which would take the focus, as it closes.
-  const [shownBy, setShownBy] = React.useState<"button" | "field">("button");
-  const openFrom = (by: "button" | "field" | null) => {
-    setOpenedBy(by);
-    if (by) setShownBy(by);
-  };
-  const popoverRef = React.useRef<HTMLElement>(null);
-  const opensFromField = openOnFieldPress && !inSheetNavigation;
-  const openedFromField = opensFromField && (openedBy ?? shownBy) === "field";
-
-  const closeFromField = () => {
-    setOpenedBy(null);
-    onInteractionEnd?.();
-  };
-
-  const groupRef = React.useRef<HTMLDivElement>(null);
-  const isInField = React.useCallback(
-    (node: EventTarget | null) =>
-      node instanceof Node && (!!groupRef.current?.contains(node) || !!popoverRef.current?.contains(node)),
-    [],
-  );
-
-  // A press in blank space beside the field puts the caret in its nearest
-  // segment, which focuses it; only a press on the field itself may.
-  React.useEffect(() => {
-    const onMouseDown = (event: MouseEvent) => {
-      if (isInField(event.target)) return;
-      const caret = document.caretPositionFromPoint
-        ? document.caretPositionFromPoint(event.clientX, event.clientY)?.offsetNode
-        : document.caretRangeFromPoint?.(event.clientX, event.clientY)?.startContainer;
-      if (!caret || !groupRef.current?.contains(caret)) return;
-      event.preventDefault();
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    };
-    document.addEventListener("mousedown", onMouseDown, true);
-    return () => document.removeEventListener("mousedown", onMouseDown, true);
-  }, [isInField]);
-
-  // A double-click or Cmd/Ctrl+A selects the whole date: digits then retype
-  // it from its first segment, Backspace or Delete clears it.
-  const [wholeSelected, setWholeSelected] = React.useState(false);
-  const selectWhole = () => {
-    if (disabled || !racValue) return;
-    groupRef.current?.querySelector<HTMLElement>('[data-type]:not([data-type="literal"])')?.focus();
-    setWholeSelected(true);
-  };
-
-  const groupProps: Pick<
-    React.HTMLAttributes<HTMLElement>,
-    "onPointerDownCapture" | "onDoubleClick" | "onKeyDownCapture" | "onBlur"
-  > = {
-    onPointerDownCapture: () => setWholeSelected(false),
-    onDoubleClick: (event) => {
-      if (!(event.target as Element).closest("button")) selectWhole();
-    },
-    onKeyDownCapture: (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        selectWhole();
-        return;
-      }
-      if (!wholeSelected || ["Shift", "Meta", "Control", "Alt"].includes(event.key)) return;
-      setWholeSelected(false);
-      if (event.key === "Backspace" || event.key === "Delete") {
-        event.preventDefault();
-        event.stopPropagation();
-        handleRacChange(null);
-      }
-    },
-    onBlur: (event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setWholeSelected(false);
-    },
-  };
-
-  const fieldPressProps: Pick<
-    React.HTMLAttributes<HTMLElement>,
-    "onClickCapture" | "onBlur" | "onKeyDown"
-  > = opensFromField
-    ? {
-        onClickCapture: (event) => {
-          if (disabled) return;
-          if ((event.target as Element).closest("button")) {
-            // The calendar button takes the focus into an already shown calendar.
-            if (openedBy === "field") openFrom("button");
-            return;
-          }
-          if (openedBy === null) openFrom("field");
-        },
-        onBlur: (event) => {
-          if (openedBy !== "field") return;
-          if (isInField(event.relatedTarget)) return;
-          closeFromField();
-        },
-        onKeyDown: (event) => {
-          if (openedBy === "field" && event.key === "Escape") closeFromField();
-        },
-      }
-    : {};
-
   const calendarButtonClassName = cn(
     "text-muted-foreground/80 hover:text-foreground focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2",
     "flex h-6 w-6 items-center justify-center rounded-sm transition-[color]",
@@ -258,29 +145,15 @@ export function DatePickerInput({
       granularity={actualGranularity}
       aria-label={t("ui:datePicker.dateLabel", "Date")}
       className={cn(`*:not-first:mt-2`, className)}
-      {...(opensFromField && {
-        isOpen: openedBy !== null,
-        onOpenChange: (open: boolean) => openFrom(open ? "button" : null),
-      })}
       {...props}
     >
       <Group
-        ref={groupRef}
-        {...groupProps}
-        {...fieldPressProps}
-        onBlur={(event) => {
-          groupProps.onBlur?.(event);
-          fieldPressProps.onBlur?.(event);
-        }}
-        data-whole-selected={wholeSelected || undefined}
         className={cn(
-          "dark:bg-input/30 border-input bg-input-bg flex w-full flex-nowrap items-center whitespace-nowrap rounded-md border px-3 py-1 text-sm",
+          "dark:bg-input/30 border-input bg-input-bg h-input-height flex w-full flex-nowrap items-center whitespace-nowrap rounded-md border px-3 py-1 text-sm",
           "has-[input:focus-visible]:outline-solid has-[input:focus-visible]:outline-ring has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 pointer-coarse:has-[input:focus-visible]:-outline-offset-2",
-          appearance !== "filter" && "h-input-height",
           disabled && "cursor-not-allowed opacity-50",
           appearance === "row" &&
             "h-auto min-h-14 overflow-visible! rounded-none border-0 bg-transparent px-0 text-base dark:bg-transparent",
-          appearance === "filter" && "bg-muted/90 shadow-inner-xs dark:bg-muted/90 h-8 gap-1 border-none px-2.5",
         )}
         data-testid={testId}
       >
@@ -289,8 +162,6 @@ export function DatePickerInput({
           className={cn(
             "flex-1 border-none bg-transparent ring-0 outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0",
             appearance === "row" && "ms-auto flex-none [&_[data-type]]:px-0.5!",
-            wholeSelected &&
-              "[&_[data-type]]:bg-primary! [&_[data-type]]:text-primary-foreground! [&_[data-type]]:rounded-none",
           )}
         />
         {inSheetNavigation ? (
@@ -315,8 +186,6 @@ export function DatePickerInput({
       {!inSheetNavigation && (
         <Popover
           {...scopeProps}
-          ref={popoverRef}
-          isNonModal={openedFromField}
           className="bg-background text-popover-foreground data-entering:animate-in data-exiting:animate-out data-entering:fade-in-0 data-exiting:fade-out-0 data-entering:zoom-in-95 data-exiting:zoom-out-95 data-[placement=bottom]:slide-in-from-top-2 data-[placement=left]:slide-in-from-right-2 data-[placement=right]:slide-in-from-left-2 data-[placement=top]:slide-in-from-bottom-2 z-50 rounded-lg border shadow-lg outline-hidden"
           offset={4}
           onOpenChange={(isOpen: boolean) => {
@@ -327,25 +196,13 @@ export function DatePickerInput({
         >
           {/* `data-open` marks it as an open popup, as Base UI's are (React Aria
               renders it only while open), so Back closes it first. */}
-          {openedFromField ? (
-            // Pressing inside keeps the focus in the field; a day still takes it.
-            <div
-              data-open=""
-              className="max-h-[inherit] overflow-auto p-2 outline-none"
-              style={{ pointerEvents: "auto" }}
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              <Calendar keepFieldFocus />
-            </div>
-          ) : (
-            <Dialog
-              data-open=""
-              className="max-h-[inherit] overflow-auto p-2 outline-none"
-              style={{ pointerEvents: "auto" }}
-            >
-              <Calendar />
-            </Dialog>
-          )}
+          <Dialog
+            data-open=""
+            className="max-h-[inherit] overflow-auto p-2 outline-none"
+            style={{ pointerEvents: "auto" }}
+          >
+            <Calendar />
+          </Dialog>
         </Popover>
       )}
     </RacDatePicker>
