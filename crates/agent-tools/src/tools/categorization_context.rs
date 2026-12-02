@@ -1077,6 +1077,8 @@ mod tests {
             event_id: None,
             payee: None,
             imported_payee: None,
+            payee_by_hand: false,
+            suggested_payee_name: None,
             transfer_link_status: None,
             net_amount: -10.0,
             net_amount_base: None,

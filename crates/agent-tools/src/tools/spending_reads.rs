@@ -210,7 +210,7 @@ impl AgentTool for SearchSpendingTransactions {
             "activityIds":ids, "accountIds":ids, "categoryIds":ids, "subcategoryIds":ids, "eventIds":ids,
             "payeeIds":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1},"description":"Payee ids, from a row's payee or list_categorization_context. __none__ is the transactions without a payee."},
             "activityTypes":{"type":"array","items":{"type":"string","enum":wealthfolio_spending::cash_activities::CASH_ACTIVITY_TYPES}},
-            "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review","no_payee","to_review"],"description":"no_payee is spending and income whose payee was not found yet, not those the user cleared. to_review is every transaction that needs review, a category or, once there are payees, a payee."},
+            "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review","no_payee","to_review"],"description":"no_payee is spending and income whose payee was not found yet, not those the user cleared. to_review is every transaction that needs review, a category or, once there are payees, spending without a payee whose text another such transaction shares."},
             "startDate":{"type":"string","description":DATE_BOUND_DESCRIPTION}, "endDate":{"type":"string","description":DATE_BOUND_DESCRIPTION},
             "minAmount":{"type":"number","minimum":0}, "maxAmount":{"type":"number","minimum":0},
             "sortBy":{"type":"string","enum":["date","amount"]}, "sortDir":{"type":"string","enum":["asc","desc"]},
@@ -267,7 +267,12 @@ impl AgentTool for SearchSpendingTransactions {
             .map(|row| Transaction {
                 effective_allocations: row.effective_allocations(),
                 has_hidden_assignment: row.has_hidden_assignment(),
-                row,
+                // What the app shows beside a payee is not for the assistant.
+                row: CashActivity {
+                    payee_by_hand: false,
+                    suggested_payee_name: None,
+                    ..row
+                },
             })
             .collect::<Vec<_>>();
         Ok(AgentToolResult {

@@ -29,6 +29,34 @@ export interface PayeeUsage {
   missingRates: boolean;
 }
 
+/** A payee proposed for transactions without one, grouped by their bank text. */
+export interface PayeeSuggestion {
+  /** Groups the transactions; sent back to accept. */
+  key: string;
+  name: string;
+  /** The payee that already has this name. */
+  payeeId?: string | null;
+  transactionCount: number;
+  /** Amounts without their sign, in the base currency. */
+  total: number;
+  /** An amount has no exchange rate and is left out. */
+  missingRates: boolean;
+  /** The bank texts, most frequent first. */
+  texts: string[];
+}
+
+export interface AcceptedPayeeSuggestion {
+  key: string;
+  name: string;
+}
+
+/** What accepting a suggestion set; sent back to undo it. */
+export interface AppliedPayeeSuggestion {
+  payeeId: string;
+  created: boolean;
+  activityIds: string[];
+}
+
 export interface NewPayee {
   name: string;
   icon?: string | null;
