@@ -150,9 +150,10 @@ export default function PerformancePage() {
     }
   }, [isAccountsLoading, isAccountsError, selectedItemId, selectedItems, setSelectedItemId]);
 
-  const [firstCardKind, setFirstCardKind] = usePersistentState<PerformanceCardKind>(
-    "performance:firstCardKind",
-    "comparison",
+  // The first card's id moves with it, so its on-screen state follows when cards move.
+  const [firstCard, setFirstCard] = usePersistentState<{ id: string; kind: PerformanceCardKind }>(
+    "performance:firstCard",
+    { id: PRIMARY_CHART_ID, kind: "comparison" },
   );
 
   const accountNamesById = useMemo(() => {
@@ -193,7 +194,7 @@ export default function PerformancePage() {
     [reconcileChart, storedExtraCharts],
   );
   const charts: PerformanceChartConfig[] = [
-    { id: PRIMARY_CHART_ID, items: selectedItems, selectedItemId, kind: firstCardKind },
+    { id: firstCard.id, items: selectedItems, selectedItemId, kind: firstCard.kind },
     ...extraCharts,
   ];
   // The first chart lives in the page's original keys, so a saved comparison
@@ -203,12 +204,8 @@ export default function PerformancePage() {
     if (!first) return;
     setSelectedItems(first.items);
     setSelectedItemId(first.selectedItemId);
-    setFirstCardKind(first.kind ?? "comparison");
-    setExtraCharts(
-      rest.map((chart) =>
-        chart.id === PRIMARY_CHART_ID ? { ...chart, id: newPerformanceChartId() } : chart,
-      ),
-    );
+    setFirstCard({ id: first.id, kind: first.kind ?? "comparison" });
+    setExtraCharts(rest);
   };
   const updateExtraChart = (
     id: string,
@@ -219,18 +216,9 @@ export default function PerformancePage() {
       current.map((chart) => (chart.id === id ? update(reconcileChart(chart)) : chart)),
     );
 
-  // A monthly card in the first place asks for no comparison.
-  const primaryChart = usePerformanceChartCard({
-    items: firstCardKind === "monthly" ? [] : selectedItems,
-    selectedItemId,
-    setItems: setSelectedItems,
-    setSelectedItemId,
-    dateRange,
-    accountNamesById,
-    ...accountsStatus,
-    isMobile,
-  });
-  const allTimeFrom = primaryChart.allTimeFrom;
+  // The "ALL" calendar starts where the first comparison's history does.
+  const firstComparisonId = charts.find((chart) => chart.kind !== "monthly")?.id;
+  const [allTimeFrom, setAllTimeFrom] = useState<Date | undefined>();
 
   const [chartToReveal, setChartToReveal] = useState<string | null>(null);
   // With one comparison, it fills the window; with several, each keeps a fixed height.
@@ -325,29 +313,34 @@ export default function PerformancePage() {
                 today={todayISO}
                 isMobile={isMobile}
                 actions={actions}
-              />
-            );
-          }
-          if (index === 0) {
-            return (
-              <PerformanceChartCard
-                key={chart.id}
-                card={primaryChart}
-                suggestedBenchmarks={benchmarksOnOtherCharts(charts, 0)}
-                actions={actions}
-                isOneOfSeveral={isOneOfSeveral}
+                isAccountsPending={isAccountsLoading || isAccountsError}
               />
             );
           }
           return (
-            <ExtraPerformanceChart
+            <ComparisonChart
               key={chart.id}
               chart={chart}
+              setItems={
+                index === 0
+                  ? setSelectedItems
+                  : (update) =>
+                      updateExtraChart(chart.id, (current) => ({
+                        ...current,
+                        items: typeof update === "function" ? update(current.items) : update,
+                      }))
+              }
+              setSelectedItemId={
+                index === 0
+                  ? setSelectedItemId
+                  : (id) =>
+                      updateExtraChart(chart.id, (current) => ({ ...current, selectedItemId: id }))
+              }
+              onAllTimeFrom={chart.id === firstComparisonId ? setAllTimeFrom : undefined}
               dateRange={dateRange}
               accountNamesById={accountNamesById}
               {...accountsStatus}
               isMobile={isMobile}
-              onChange={(update) => updateExtraChart(chart.id, update)}
               suggestedBenchmarks={benchmarksOnOtherCharts(charts, index)}
               actions={actions}
               isOneOfSeveral={isOneOfSeveral}
@@ -359,40 +352,42 @@ export default function PerformancePage() {
   );
 }
 
-interface ExtraPerformanceChartProps {
+interface ComparisonChartProps {
   chart: PerformanceChartConfig;
+  setItems: (update: TrackedItem[] | ((items: TrackedItem[]) => TrackedItem[])) => void;
+  setSelectedItemId: (id: string | null) => void;
+  /** Given to the first comparison, which sets where the "ALL" calendar starts. */
+  onAllTimeFrom?: (date: Date | undefined) => void;
   dateRange: DateRange | undefined;
   accountNamesById: Map<string, string>;
   isAccountsLoading: boolean;
   isAccountsError: boolean;
   accountsError: Error | null;
   isMobile: boolean;
-  onChange: (update: (chart: PerformanceChartConfig) => PerformanceChartConfig) => void;
   suggestedBenchmarks: TrackedItem[];
   actions: ReactNode;
   isOneOfSeveral: boolean;
 }
 
-/** A chart after the first: same card, saved in the page's list of charts. */
-function ExtraPerformanceChart({
+/** A comparison card. Keyed by its card's id, its on-screen state moves with it. */
+function ComparisonChart({
   chart,
-  onChange,
+  onAllTimeFrom,
   suggestedBenchmarks,
   actions,
   isOneOfSeveral,
   ...options
-}: ExtraPerformanceChartProps) {
+}: ComparisonChartProps) {
   const card = usePerformanceChartCard({
     ...options,
     items: chart.items,
     selectedItemId: chart.selectedItemId,
-    setItems: (update) =>
-      onChange((current) => ({
-        ...current,
-        items: typeof update === "function" ? update(current.items) : update,
-      })),
-    setSelectedItemId: (selectedItemId) => onChange((current) => ({ ...current, selectedItemId })),
   });
+  // A new Date each render: only a different day is passed on.
+  const allTimeFromTime = card.allTimeFrom?.getTime();
+  useEffect(() => {
+    onAllTimeFrom?.(allTimeFromTime === undefined ? undefined : new Date(allTimeFromTime));
+  }, [allTimeFromTime, onAllTimeFrom]);
   return (
     <PerformanceChartCard
       id={performanceChartElementId(chart.id)}

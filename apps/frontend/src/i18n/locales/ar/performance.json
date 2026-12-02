@@ -230,6 +230,7 @@
     "kind_comparison": "مخطط مقارنة",
     "search_accounts": "ابحث في الحسابات...",
     "choose_account": "اختر حسابًا أو محفظة",
-    "change_account": "تغيير الحساب، الحالي {{name}}"
+    "change_account": "تغيير الحساب، الحالي {{name}}",
+    "search_market": "ابحث في بيانات السوق عن «{{query}}»"
   }
 }

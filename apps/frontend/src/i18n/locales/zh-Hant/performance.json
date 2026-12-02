@@ -226,6 +226,7 @@
     "kind_comparison": "比較圖表",
     "search_accounts": "搜尋帳戶...",
     "choose_account": "選擇帳戶或投資組合",
-    "change_account": "變更帳戶，目前為 {{name}}"
+    "change_account": "變更帳戶，目前為 {{name}}",
+    "search_market": "在市場資料中搜尋「{{query}}」"
   }
 }

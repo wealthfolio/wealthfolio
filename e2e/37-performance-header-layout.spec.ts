@@ -15,15 +15,16 @@ test("Performance filters stay clear of the page tabs at tablet and desktop widt
       const incomeTab = page
         .getByRole("button", { name: "Income", exact: true })
         .filter({ visible: true });
-      const scopeSelector = page
-        .locator('[aria-label^="Select account scope:"]')
+      // The page's add button sits in the same row as the dates.
+      const addChart = page
+        .getByRole("button", { name: "Add chart", exact: true })
         .filter({ visible: true });
       await expect(incomeTab).toBeVisible();
-      await expect(scopeSelector).toBeVisible();
+      await expect(addChart).toBeVisible();
 
       await expect(async () => {
         const navigation = await incomeTab.locator("xpath=..").boundingBox();
-        const controls = await scopeSelector.locator("xpath=..").boundingBox();
+        const controls = await addChart.locator("xpath=..").boundingBox();
         expect(navigation).not.toBeNull();
         expect(controls).not.toBeNull();
         if (!navigation || !controls) return;

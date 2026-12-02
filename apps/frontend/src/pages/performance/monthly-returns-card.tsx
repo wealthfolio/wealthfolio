@@ -455,6 +455,8 @@ interface MonthlyReturnsCardProps {
   isMobile: boolean;
   /** The card's menu: duplicate, move, remove. */
   actions?: ReactNode;
+  /** A saved account may have been deleted: until the accounts load, nothing is asked for. */
+  isAccountsPending?: boolean;
 }
 
 /** A card of one account's or portfolio's monthly returns, chosen in its title. */
@@ -465,6 +467,7 @@ export function MonthlyReturnsCard({
   today,
   isMobile,
   actions,
+  isAccountsPending = false,
 }: MonthlyReturnsCardProps) {
   const { t } = useTranslation();
   return (
@@ -485,7 +488,11 @@ export function MonthlyReturnsCard({
         </div>
       </CardHeader>
       <CardContent className={cn(isMobile ? "px-3 pb-3" : "px-4 pb-5 sm:px-6")}>
-        <MonthlyReturns item={item} today={today} />
+        {isAccountsPending ? (
+          <Skeleton className="h-40 w-full" />
+        ) : (
+          <MonthlyReturns item={item} today={today} />
+        )}
       </CardContent>
     </Card>
   );

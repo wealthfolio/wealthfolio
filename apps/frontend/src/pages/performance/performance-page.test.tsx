@@ -325,6 +325,35 @@ describe("PerformancePage comparisons", () => {
       expect(monthlyRequests()).toEqual([]);
     });
 
+    it("wait for the accounts before asking for a saved account's history", async () => {
+      let resolveAccounts!: (value: Account[]) => void;
+      mocks.getAccounts.mockReturnValue(
+        new Promise<Account[]>((resolve) => {
+          resolveAccounts = resolve;
+        }),
+      );
+      const deleted: TrackedItem = {
+        id: "deleted",
+        type: "account",
+        name: "Deleted",
+        accountScope: { type: "account", accountId: "deleted" },
+      };
+      localStorage.setItem(
+        "performance:extraCharts",
+        JSON.stringify([{ id: "m", kind: "monthly", items: [deleted], selectedItemId: null }]),
+      );
+      renderPage(false);
+
+      await monthlyCard();
+      expect(monthlyRequests()).toEqual([]);
+      await act(async () => resolveAccounts(accounts));
+
+      await waitFor(() => expect(monthlyRequests().length).toBeGreaterThan(0));
+      for (const request of monthlyRequests()) {
+        expect(request.selectedItems).not.toContainEqual(deleted);
+      }
+    });
+
     it("change their account from their own title, and leave the comparison alone", async () => {
       saveFirstChart([ALL_PORTFOLIO_ITEM]);
       renderPage();
@@ -382,7 +411,9 @@ describe("PerformancePage comparisons", () => {
       await userEvent.click(screen.getAllByRole("button", { name: "Chart actions" })[1]);
       await userEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
 
-      expect(JSON.parse(localStorage.getItem("performance:firstCardKind")!)).toBe("monthly");
+      expect(JSON.parse(localStorage.getItem("performance:firstCard")!)).toMatchObject({
+        kind: "monthly",
+      });
       expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
       expect(savedExtraCharts()).toMatchObject([{ kind: "comparison", items: [brokerageItem] }]);
       expect(await monthlyCard()).toBeInTheDocument();
@@ -1517,6 +1548,44 @@ describe("PerformancePage chart cards", () => {
     );
   });
 
+  it("keeps a hidden series with its chart when the chart moves", async () => {
+    const series = [
+      { date: "2026-01-01", value: 0 },
+      { date: "2026-02-01", value: 0.05 },
+      { date: "2026-03-01", value: 0.1 },
+    ];
+    mocks.performance.mockImplementation(({ selectedItems }: { selectedItems: TrackedItem[] }) => ({
+      data: selectedItems.map((item) => ({
+        ...resultWithWarning,
+        id: item.id,
+        returns: { ...resultWithWarning.returns, twr: { period: 0.1, series } },
+      })),
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    }));
+    const both = [ALL_PORTFOLIO_ITEM, brokerageItem];
+    saveFirstChart(both, ALL_PORTFOLIO_ITEM.id);
+    localStorage.setItem(
+      "performance:extraCharts",
+      JSON.stringify([{ id: "second", items: both, selectedItemId: ALL_PORTFOLIO_ITEM.id }]),
+    );
+    renderPage();
+    const card = (index: number) =>
+      within(
+        screen
+          .getAllByRole("button", { name: "Chart actions" })
+          [index].closest("[data-slot=card]")!,
+      );
+
+    await userEvent.click(card(0).getByRole("button", { name: "Hide Brokerage on chart" }));
+    await openMenu(0);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Move down" }));
+
+    expect(card(0).getByRole("button", { name: "Hide Brokerage on chart" })).toBeInTheDocument();
+    expect(card(1).getByRole("button", { name: "Show Brokerage on chart" })).toBeInTheDocument();
+  });
+
   it("edits a later chart from what it shows, without its deleted accounts", async () => {
     localStorage.setItem(
       "performance:extraCharts",
@@ -1561,7 +1630,9 @@ describe("PerformancePage chart cards", () => {
 
     expect(ids(savedItems())).toEqual(["a", "^GSPC"]);
     expect(extraCharts().map((chart) => ids(chart.items))).toEqual([[ALL_PORTFOLIO_ITEM.id]]);
-    expect(extraCharts()[0].id).not.toBe("primary");
+    // Each card keeps its id, so its on-screen state moves with it.
+    expect(extraCharts()[0].id).toBe("primary");
+    expect(JSON.parse(localStorage.getItem("performance:firstCard")!).id).not.toBe("primary");
   });
 
   it("removes the first chart by promoting the next, and keeps the last one", async () => {
