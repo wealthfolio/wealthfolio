@@ -4,6 +4,7 @@ import {
   clearRemoteSessionToken,
   getRemoteSessionToken,
   remoteSessionGeneration,
+  remoteSessionTokenState,
   setRemoteSessionToken,
 } from "@/features/remote-mode/remote-session-token";
 import { cancelRemoteOidc } from "@/features/remote-mode/oidc-return";
@@ -153,6 +154,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
           if (cancelled) return;
           if (meRes.status === 401) {
+            // A 401 only proves the session is dead when the probe carried
+            // the session's credential. In the shell the token read can fail
+            // transiently (keychain hiccup, superseded load) and the probe
+            // goes out bare; wiping the stored token on that 401 logs a
+            // valid session out (seen live: probe 401 → re-login 4s later).
+            // Treat an inconclusive probe as a failed check — Retry re-runs
+            // it — and only invalidate when the probe carried a token or no
+            // token is stored. Browsers have no token by design and keep
+            // the old behaviour.
+            if (
+              !sessionToken &&
+              isTauriShell() &&
+              getRemoteBaseUrl() &&
+              remoteSessionTokenState() === "unknown"
+            ) {
+              throw new Error("Authentication session check failed");
+            }
             invalidateSession();
             setCookieSession(false);
             return;

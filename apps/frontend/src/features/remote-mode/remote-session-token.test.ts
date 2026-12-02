@@ -72,6 +72,25 @@ describe("remote session token", () => {
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 
+  it("reports whether the token is present, absent, or still unknown", async () => {
+    setTauriShell(true);
+    // Failed read: unknown, and the next call retries the store.
+    mocks.invoke.mockRejectedValueOnce(new Error("no store"));
+    let mod = await import("./remote-session-token");
+    await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
+    expect(mod.remoteSessionTokenState()).toBe("unknown");
+    mocks.invoke.mockResolvedValueOnce(session("tok-abc"));
+    await expect(mod.getRemoteSessionToken()).resolves.toBe("tok-abc");
+    expect(mod.remoteSessionTokenState()).toBe("present");
+
+    // No stored session: absent.
+    vi.resetModules();
+    mocks.invoke.mockResolvedValueOnce(null);
+    mod = await import("./remote-session-token");
+    await expect(mod.getRemoteSessionToken()).resolves.toBeNull();
+    expect(mod.remoteSessionTokenState()).toBe("absent");
+  });
+
   it("set persists and caches; clear forgets without re-reading", async () => {
     setTauriShell(true);
     mocks.invoke.mockResolvedValueOnce(session("tok-old"));

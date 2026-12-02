@@ -54,6 +54,19 @@ export function remoteSessionGeneration(): number {
   return generation;
 }
 
+/**
+ * Whether the stored session token is known present, known absent, or
+ * still unknown because a native-store read failed or was superseded by a
+ * newer write. Callers use this to tell "no session" apart from "could
+ * not read the session yet": a 401 on a probe that never carried a token
+ * proves nothing about a session that may still be stored, and wiping the
+ * stored token on it logs a valid session out.
+ */
+export function remoteSessionTokenState(): "present" | "unknown" | "absent" {
+  if (cached === undefined) return "unknown";
+  return cached === null ? "absent" : "present";
+}
+
 export function setRemoteSessionToken(
   token: string,
   request?: { origin: string | null } & ({ previousToken: string | null } | { generation: number }),

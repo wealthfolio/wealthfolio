@@ -7,6 +7,9 @@ import { revokeProfileSession, hasProfileSession } from "@/features/profiles/ses
 import { LoginPage } from "@/pages/auth/login-page";
 import { AuthGate, AuthProvider } from "./auth-context";
 
+const tauriInvoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriInvoke }));
+
 vi.mock("@/lib/reload-application", () => ({ reloadApplication: vi.fn() }));
 vi.mock("@/adapters", () => ({ isWeb: true }));
 vi.mock("@/features/profiles/session", () => ({
@@ -263,6 +266,51 @@ it("retains profile authority and cached queries when a proxy requires navigatio
   expect(queries.getQueryData(["accounts"])).toBe("synthetic cached value");
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("Private portfolio")).not.toBeInTheDocument();
+});
+
+it("does not wipe the stored session when the shell token read fails transiently", async () => {
+  // Fresh module state: earlier tests in this file log out (clearing the
+  // cached token), so re-import the provider chain after resetting the
+  // registry — otherwise the probe would see "no session" instead of the
+  // transient read failure this test exercises.
+  vi.resetModules();
+  const { setRemoteBaseUrl, clearRemoteBaseUrl } = await import("../adapters/web/remote-base-url");
+  const { AuthProvider: FreshAuthProvider, AuthGate: FreshAuthGate } =
+    await import("./auth-context");
+  const queries = new QueryClient();
+  vi.mocked(hasProfileSession).mockReturnValue(true);
+  queries.setQueryData(["accounts"], "synthetic cached value");
+  setRemoteBaseUrl("https://wealth-test.smitpatel.net");
+  Object.defineProperty(window, "__TAURI_INTERNALS__", {
+    value: {},
+    configurable: true,
+  });
+  tauriInvoke.mockRejectedValueOnce(new Error("keychain unavailable"));
+  fetchMock
+    .mockResolvedValueOnce(status())
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  try {
+    render(
+      <QueryClientProvider client={queries}>
+        <FreshAuthProvider>
+          <FreshAuthGate fallback={<div>Sign in</div>}>
+            <div>Private portfolio</div>
+          </FreshAuthGate>
+        </FreshAuthProvider>
+      </QueryClientProvider>,
+    );
+    // An inconclusive probe is a failed check, not a dead session: the
+    // error screen with Retry, not the login screen, and the stored
+    // session and cached queries survive for the retry.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+    expect(screen.queryByText("Sign in")).not.toBeInTheDocument();
+    expect(revokeProfileSession).not.toHaveBeenCalled();
+    expect(queries.getQueryData(["accounts"])).toBe("synthetic cached value");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    clearRemoteBaseUrl();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  }
 });
 
 it("localizes known server login messages without rewriting unknown diagnostics", async () => {
