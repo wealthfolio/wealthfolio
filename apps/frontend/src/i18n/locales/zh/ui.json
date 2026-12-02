@@ -126,7 +126,9 @@
     "chooseMonth": "选择月份",
     "chooseYear": "选择年份",
     "previousYear": "上一年",
-    "nextYear": "下一年"
+    "nextYear": "下一年",
+    "previousDecade": "上一个十年",
+    "nextDecade": "下一个十年"
   },
   "dateRange": {
     "pick": "选择日期范围",
