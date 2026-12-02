@@ -36,6 +36,8 @@ interface PayeeCommandProps {
   onSelect: (payee: PayeeValue) => void;
   /** Offers to add a typed name that no payee has. */
   canCreate?: boolean;
+  /** Offered to add before anything is typed: the name the bank text gives. */
+  suggestedName?: string | null;
   /** Offers "No payee". */
   onClear?: () => void;
   /** Offers to find the payee again from rules and the imported name. */
@@ -48,6 +50,7 @@ export function PayeeCommand({
   excludedId,
   onSelect,
   canCreate = false,
+  suggestedName,
   onClear,
   onResume,
 }: PayeeCommandProps) {
@@ -67,21 +70,53 @@ export function PayeeCommand({
   );
   const exists = payees.some((payee) => normalizePayeeName(payee.name) === needle);
   const showCreate = canCreate && !isLoading && needle !== "" && !exists;
+  // Before anything is typed, the payee the bank text names comes first, or
+  // is offered to add.
+  const suggested = needle === "" ? suggestedName?.trim() : undefined;
+  const suggestedPayee =
+    suggested &&
+    found.find((payee) => normalizePayeeName(payee.name) === normalizePayeeName(suggested));
+  if (suggestedPayee) found.unshift(...found.splice(found.indexOf(suggestedPayee), 1));
+  const showSuggested = canCreate && !isLoading && !!suggested && !suggestedPayee;
   const showClear = onClear && needle === "";
   const showResume = onResume && needle === "";
 
   return (
     <Command shouldFilter={false}>
       <CommandInput
-        placeholder={t("spending:payees.searchPlaceholder")}
+        placeholder={t(
+          canCreate
+            ? "spending:payees.searchOrAddPlaceholder"
+            : "spending:payees.searchPlaceholder",
+        )}
         value={search}
         onValueChange={setSearch}
         maxLength={MAX_PAYEE_NAME_LENGTH}
       />
       <CommandList>
+        {showSuggested && (
+          <CommandGroup>
+            <CommandItem
+              value="__suggested__"
+              onSelect={() => suggested && onSelect({ name: suggested })}
+              className="flex items-center gap-2"
+            >
+              <Icons.Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span dir="auto" className="min-w-0 truncate">
+                {t("spending:payees.add", { name: suggested })}
+              </span>
+            </CommandItem>
+          </CommandGroup>
+        )}
         {found.length === 0 && !showCreate && (
           <p className="text-muted-foreground p-3 text-center text-xs">
-            {t(needle ? "spending:payees.noMatch" : "spending:payees.none")}
+            {t(
+              needle
+                ? "spending:payees.noMatch"
+                : canCreate
+                  ? "spending:payees.noneTypeToAdd"
+                  : "spending:payees.none",
+            )}
           </p>
         )}
         {found.length > 0 && (
@@ -178,8 +213,11 @@ export function PayeePopover({
 
 interface ActivityPayeeButtonProps {
   payee?: PayeeSummary | null;
+  /** The name the bank text gives, offered while there is no payee. */
+  suggestedName?: string | null;
   onSet: (payee: PayeeValue | null) => void;
-  onResume: () => void;
+  /** Offered only when the user set or cleared the payee by hand. */
+  onResume?: () => void;
   className?: string;
   avatarClassName?: string;
   /** Classes of the icon that stands in for an unset payee. */
@@ -189,6 +227,7 @@ interface ActivityPayeeButtonProps {
 /** A transaction's payee in a list, which opens the list to change it. */
 export function ActivityPayeeButton({
   payee,
+  suggestedName,
   onSet,
   onResume,
   className,
@@ -200,6 +239,7 @@ export function ActivityPayeeButton({
     <PayeePopover
       selectedId={payee?.id}
       canCreate
+      suggestedName={suggestedName}
       onSelect={onSet}
       onClear={() => onSet(null)}
       onResume={onResume}
@@ -237,6 +277,8 @@ interface PayeeFieldProps {
   /** Left out of the list. */
   excludedId?: string;
   canCreate?: boolean;
+  /** The name the bank text gives, offered while nothing is typed. */
+  suggestedName?: string | null;
   /** Offers "No payee". By default once there is a payee. */
   canClear?: boolean;
   onResume?: () => void;
@@ -257,6 +299,7 @@ export function PayeeField({
   onChange,
   excludedId,
   canCreate,
+  suggestedName,
   canClear = !!value,
   onResume,
   placeholder,
@@ -276,6 +319,7 @@ export function PayeeField({
       selectedId={payee?.id}
       excludedId={excludedId}
       canCreate={canCreate}
+      suggestedName={suggestedName}
       onSelect={onChange}
       onClear={canClear ? () => onChange(null) : undefined}
       onResume={onResume}
