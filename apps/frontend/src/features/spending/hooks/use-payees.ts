@@ -56,11 +56,12 @@ export function usePayeeUsage() {
 const usageByPayee = (usage: PayeeUsage[]) => new Map(usage.map((row) => [row.payeeId, row]));
 
 /** The payees proposed for transactions without one, by money. */
-export function usePayeeSuggestions() {
+export function usePayeeSuggestions(enabled = true) {
   return useQuery<PayeeSuggestion[], Error>({
     // Under the payees' key, so what changes payees refreshes this too.
     queryKey: [QueryKeys.SPENDING_PAYEES, "suggestions"],
     queryFn: getPayeeSuggestions,
+    enabled,
   });
 }
 
