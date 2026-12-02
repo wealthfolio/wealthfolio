@@ -475,7 +475,8 @@ export function MonthlyReturnsCard({
             <CardTitle className={cn("text-lg sm:text-xl", isMobile && "text-base")}>
               <AccountPicker item={item} onSelect={onItemChange} isMobile={isMobile} />
             </CardTitle>
-            <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
+            {/* Wraps rather than cuts, so the explainer's button stays in reach. */}
+            <CardDescription className="mt-0.5 text-xs sm:text-sm">
               {`${t("performance:monthly_returns")} · `}
               <MonthlyReturnsNote item={item} />
             </CardDescription>

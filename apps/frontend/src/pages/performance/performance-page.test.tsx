@@ -373,22 +373,27 @@ describe("PerformancePage comparisons", () => {
     });
 
     it("stay monthly when moved to the first place, and ask for no comparison there", async () => {
+      // A comparison of Brokerage, then All Portfolio's monthly returns.
+      saveFirstChart([brokerageItem]);
       renderPage();
       await monthlyCard();
+      mocks.performance.mockClear();
 
       await userEvent.click(screen.getAllByRole("button", { name: "Chart actions" })[1]);
       await userEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
 
       expect(JSON.parse(localStorage.getItem("performance:firstCardKind")!)).toBe("monthly");
       expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
-      expect(savedExtraCharts()).toMatchObject([
-        { kind: "comparison", items: [ALL_PORTFOLIO_ITEM] },
-      ]);
+      expect(savedExtraCharts()).toMatchObject([{ kind: "comparison", items: [brokerageItem] }]);
       expect(await monthlyCard()).toBeInTheDocument();
       const comparisons = mocks.performance.mock.calls
         .map(([request]) => request)
         .filter((request) => "benchmarkScope" in request && request.selectedItems.length > 0);
-      expect(comparisons.at(-1).selectedItems).toEqual([ALL_PORTFOLIO_ITEM]);
+      // The first place asks for no comparison of the monthly card's account.
+      for (const request of comparisons) {
+        expect(request.selectedItems).not.toContainEqual(ALL_PORTFOLIO_ITEM);
+      }
+      expect(comparisons.at(-1).selectedItems).toEqual([brokerageItem]);
     });
   });
 
@@ -1510,6 +1515,33 @@ describe("PerformancePage chart cards", () => {
     expect(mocks.performance).toHaveBeenCalledWith(
       expect.objectContaining({ selectedItems: extraCharts()[0].items }),
     );
+  });
+
+  it("edits a later chart from what it shows, without its deleted accounts", async () => {
+    localStorage.setItem(
+      "performance:extraCharts",
+      JSON.stringify([
+        {
+          id: "later",
+          selectedItemId: null,
+          items: [
+            {
+              id: "deleted",
+              type: "account",
+              name: "Deleted",
+              accountScope: { type: "account", accountId: "deleted" },
+            },
+            { id: "SPY", type: "symbol", name: "SPY" },
+          ],
+        },
+      ]),
+    );
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove SPY" }));
+
+    // Not the deleted account, which the next load would swap for All Portfolio.
+    expect(extraCharts()[0].items).toEqual([]);
   });
 
   it("changes only its own chart from a later chart's picker", async () => {

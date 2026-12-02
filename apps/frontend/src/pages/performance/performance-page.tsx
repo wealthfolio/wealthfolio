@@ -23,7 +23,7 @@ import {
   Icons,
 } from "@wealthfolio/ui";
 import { isSameDay, subDays, subMonths } from "date-fns";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AddChartPicker } from "./comparison-picker";
 import { MonthlyReturnsCard } from "./monthly-returns-card";
@@ -172,22 +172,25 @@ export default function PerformancePage() {
     DEFAULT_EXTRA_CHARTS,
   );
   // Each further chart's items, reconciled with the accounts as the first chart's are.
+  const reconcileChart = useCallback(
+    (chart: PerformanceChartConfig): PerformanceChartConfig => {
+      const migrated = migratePerformanceSelectedItems(chart.items);
+      const items =
+        isAccountsLoading || isAccountsError
+          ? migrated
+          : prunePerformanceSelectedItems(migrated, knownAccountIds);
+      const selectedId = migratePerformanceSelectedItemId(chart.selectedItemId);
+      return {
+        ...chart,
+        items,
+        selectedItemId: items.some((item) => item.id === selectedId) ? selectedId : null,
+      };
+    },
+    [isAccountsError, isAccountsLoading, knownAccountIds],
+  );
   const extraCharts = useMemo(
-    () =>
-      storedExtraCharts.map((chart) => {
-        const migrated = migratePerformanceSelectedItems(chart.items);
-        const items =
-          isAccountsLoading || isAccountsError
-            ? migrated
-            : prunePerformanceSelectedItems(migrated, knownAccountIds);
-        const selectedId = migratePerformanceSelectedItemId(chart.selectedItemId);
-        return {
-          ...chart,
-          items,
-          selectedItemId: items.some((item) => item.id === selectedId) ? selectedId : null,
-        };
-      }),
-    [isAccountsError, isAccountsLoading, knownAccountIds, storedExtraCharts],
+    () => storedExtraCharts.map(reconcileChart),
+    [reconcileChart, storedExtraCharts],
   );
   const charts: PerformanceChartConfig[] = [
     { id: PRIMARY_CHART_ID, items: selectedItems, selectedItemId, kind: firstCardKind },
@@ -211,7 +214,10 @@ export default function PerformancePage() {
     id: string,
     update: (chart: PerformanceChartConfig) => PerformanceChartConfig,
   ) =>
-    setExtraCharts((current) => current.map((chart) => (chart.id === id ? update(chart) : chart)));
+    // An edit starts from what the card shows, without deleted accounts.
+    setExtraCharts((current) =>
+      current.map((chart) => (chart.id === id ? update(reconcileChart(chart)) : chart)),
+    );
 
   // A monthly card in the first place asks for no comparison.
   const primaryChart = usePerformanceChartCard({
