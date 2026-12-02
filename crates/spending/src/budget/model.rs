@@ -162,6 +162,22 @@ pub struct NewBudgetTarget {
     pub amount: String,
 }
 
+/// One target in a bulk write for a single period (see
+/// `BudgetService::set_targets`). Category targets default to the spending
+/// taxonomy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetTargetInput {
+    pub target_type: BudgetTargetType,
+    #[serde(default)]
+    pub taxonomy_id: Option<String>,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    pub amount: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BudgetRolloverTargetType {

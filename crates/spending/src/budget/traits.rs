@@ -38,7 +38,12 @@ pub trait BudgetRepositoryTrait: Send + Sync {
 
     async fn list_targets(&self) -> Result<Vec<BudgetTarget>>;
     async fn upsert_target(&self, target: NewBudgetTarget) -> Result<BudgetTarget>;
+    /// `upsert_target` for many rows in one transaction.
+    async fn upsert_targets(&self, targets: Vec<NewBudgetTarget>) -> Result<Vec<BudgetTarget>>;
     async fn delete_target(&self, id: &str) -> Result<()>;
+    /// Deletes all `ids` of `period_key` in one transaction. Fails, deleting
+    /// nothing, when an id is missing or belongs to another period.
+    async fn delete_targets(&self, period_key: &str, ids: Vec<String>) -> Result<()>;
 
     async fn list_rollover_settings(&self) -> Result<Vec<BudgetRolloverSetting>>;
     async fn upsert_rollover_setting(
