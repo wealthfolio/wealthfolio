@@ -876,9 +876,18 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       rows
         .filter((row) => selectedRowIds.has(row.activity.id) && hasPayee(row.activity))
         .map((row) => row.activity.id);
+    /** Only a payee the user set or cleared by hand can be reset. */
+    const handPayeeIds = rows
+      .filter(
+        (row) =>
+          selectedRowIds.has(row.activity.id) && hasPayee(row.activity) && row.activity.payeeByHand,
+      )
+      .map((row) => row.activity.id);
     /** Transfers between the user's accounts have no payee and are left out. */
-    const handleBulkPayee = async (change: (ids: string[]) => Promise<boolean>) => {
-      const ids = bulkPayeeIds();
+    const handleBulkPayee = async (
+      change: (ids: string[]) => Promise<boolean>,
+      ids = bulkPayeeIds(),
+    ) => {
       // Kept on a failure, so the selection can be tried again.
       if (ids.length > 0 && !(await change(ids))) return;
       if (ids.length > 0) toast.success(t("spending:payees.setCount", { count: ids.length }));
@@ -1367,7 +1376,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             onCategorize={handleBulkCategorize}
             onTagEvent={handleBulkSetEvent}
             onSetPayee={(payee) => handleBulkPayee((ids) => handleSetPayee(ids, payee))}
-            onResumePayee={() => handleBulkPayee(handleResumePayee)}
+            onResumePayee={
+              handPayeeIds.length > 0
+                ? () => handleBulkPayee(handleResumePayee, handPayeeIds)
+                : undefined
+            }
             onDelete={handleBulkDelete}
             onClearSelection={clearSelection}
           />

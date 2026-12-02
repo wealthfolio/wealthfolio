@@ -720,9 +720,14 @@ export function SpendingActivityDataGrid({
       const item = itemsById.get(id);
       return item && hasPayee(item);
     });
-  const changePayees = async (change: (ids: string[]) => Promise<boolean>) => {
-    if (await change(payeeRowIds)) {
-      sonnerToast.success(t("spending:payees.setCount", { count: payeeRowIds.length }));
+  // Only a payee the user set or cleared by hand can be reset.
+  const handPayeeRowIds = payeeRowIds.filter((id) => itemsById.get(id)?.payeeByHand);
+  const changePayees = async (
+    change: (ids: string[]) => Promise<boolean>,
+    ids: string[] = payeeRowIds,
+  ) => {
+    if (await change(ids)) {
+      sonnerToast.success(t("spending:payees.setCount", { count: ids.length }));
     }
   };
 
@@ -894,9 +899,18 @@ export function SpendingActivityDataGrid({
           payeeRowIds.length > 0 && (
             <PayeePopover
               canCreate
+              suggestedName={
+                payeeRowIds.length === 1
+                  ? itemsById.get(payeeRowIds[0])?.suggestedPayeeName
+                  : undefined
+              }
               onSelect={(payee) => changePayees((ids) => onSetPayee(ids, payee))}
               onClear={() => changePayees((ids) => onSetPayee(ids, null))}
-              onResume={() => changePayees(onResumePayee)}
+              onResume={
+                handPayeeRowIds.length > 0
+                  ? () => changePayees(onResumePayee, handPayeeRowIds)
+                  : undefined
+              }
               trigger={
                 <Button
                   size="xs"

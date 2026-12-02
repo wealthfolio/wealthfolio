@@ -147,8 +147,9 @@ function TransactionRowImpl({
           {hasPayee(a) && (
             <ActivityPayeeButton
               payee={payee}
+              suggestedName={a.suggestedPayeeName}
               onSet={(next) => onSetPayee([a.id], next)}
-              onResume={() => onResumePayee([a.id])}
+              onResume={a.payeeByHand ? () => onResumePayee([a.id]) : undefined}
               className="-mx-1 max-w-[50%] shrink-0 px-1 text-sm font-medium"
               avatarClassName="size-5"
               emptyClassName={cn("mx-0", HOVER_SLOT)}

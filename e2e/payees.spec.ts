@@ -65,7 +65,7 @@ for (const direction of ["ltr", "rtl"]) {
     await row.hover();
     await row.getByRole("button", { name: "Set payee" }).click();
     const name = `Owl Cafe ${run}`;
-    await page.getByPlaceholder("Search payees").fill(name);
+    await page.getByPlaceholder("Search or add a payee").fill(name);
     await page.getByText(`Add "${name}"`).click();
     await expect(row.getByRole("button", { name: `Change payee: ${name}` })).toBeVisible();
     expect(await payees()).toEqual([null, name].sort());
