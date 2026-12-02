@@ -512,6 +512,13 @@ pub trait ActivityServiceTrait: Send + Sync {
         account_id: String,
         context_kind: String,
     ) -> Result<ImportMappingData>;
+    /// The mapping saved for the account, or `None` where `get_import_mapping`
+    /// fills in the default.
+    fn get_saved_import_mapping(
+        &self,
+        account_id: String,
+        context_kind: String,
+    ) -> Result<Option<ImportMappingData>>;
     fn list_import_templates(&self) -> Result<Vec<ImportTemplateData>>;
     fn get_import_template(&self, template_id: String) -> Result<ImportTemplateData>;
     async fn create_activity(&self, activity: NewActivity) -> Result<Activity>;

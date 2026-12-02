@@ -1267,15 +1267,16 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
             ..Default::default()
         };
 
-        // Fast path: saved template exists for this account.
+        // Fast path: saved template exists for this account. Without one,
+        // detect the columns as the import screen does, not core's default.
         let mut used_saved_profile = false;
         let mut mapping: Option<ImportMappingData> = None;
         if let Some(ref account_id) = account_id {
             if !has_usable_llm_mappings(&args) {
-                if let Ok(saved) = self
+                if let Ok(Some(saved)) = self
                     .env
                     .activity_service()
-                    .get_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
+                    .get_saved_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
                 {
                     debug!("Loaded saved import mapping for account {}", account_id);
                     used_saved_profile = true;
@@ -1678,38 +1679,50 @@ mod tests {
         }
     }
 
-    /// An account without a saved mapping gets core's default one, here for a
-    /// file that is not the app's own export.
+    /// An account without a saved mapping detects its columns, as the import
+    /// screen does, and does not take core's default for a saved one: that
+    /// would read "description" where the screen reads the first text column.
     #[tokio::test]
-    async fn test_the_default_mapping_keeps_both_texts() {
-        let mut env = MockEnvironment::new();
-        env.account_service = Arc::new(MockAccountService {
-            accounts: vec![account_with_type(
-                "card-1",
-                "Visa",
-                "USD",
-                account_types::CREDIT_CARD,
-            )],
-        });
-        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
-            import_mapping: Some(ImportMappingData::default()),
-            ..Default::default()
-        });
-        let csv = "date,amount,comment,description\n\
-                   2026-01-15,12.40,Weekly shop,CARD TESCO 3021";
-        let tool = ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
-        let args = serde_json::from_value(serde_json::json!({
-            "attachmentName": ATTACHMENT_NAME,
-            "accountId": "card-1",
-        }))
-        .unwrap();
+    async fn test_an_account_without_a_saved_mapping_detects_its_columns() {
+        for (csv, description, notes) in [
+            (
+                "date,amount,comment,description\n\
+                 2026-01-15,12.40,Weekly shop,CARD TESCO 3021",
+                "description",
+                Some("comment"),
+            ),
+            (
+                "date,amount,activityType,Memo,description\n\
+                 2026-01-15,12.40,WITHDRAWAL,CARD TESCO 3021,Groceries",
+                "Memo",
+                None,
+            ),
+        ] {
+            let mut env = MockEnvironment::new();
+            env.account_service = Arc::new(MockAccountService {
+                accounts: vec![account_with_type(
+                    "card-1",
+                    "Visa",
+                    "USD",
+                    account_types::CREDIT_CARD,
+                )],
+            });
+            let tool =
+                ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+            let args = serde_json::from_value(serde_json::json!({
+                "attachmentName": ATTACHMENT_NAME,
+                "accountId": "card-1",
+            }))
+            .unwrap();
 
-        let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
-        let fields = &result.applied_mapping.field_mappings;
-        let column = |name: &str| FieldMappingValue::Single(name.to_string());
-        assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column("description")));
-        assert_eq!(fields.get(FIELD_NOTES), Some(&column("comment")));
-        assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+            let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+            assert!(!result.used_saved_profile);
+            let fields = &result.applied_mapping.field_mappings;
+            let column = |name: &str| FieldMappingValue::Single(name.to_string());
+            assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column(description)));
+            assert_eq!(fields.get(FIELD_NOTES), notes.map(column).as_ref());
+            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+        }
     }
 
     #[tokio::test]
