@@ -136,13 +136,15 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
         : result.symbol,
     }));
 
-  const renderOption = ({ item, icon: OptionIcon, detail }: PickerOption) => {
+  // A benchmark can be listed twice (on this page and in its group), so each row's
+  // value names its group: two rows with one value confuse keyboard navigation.
+  const renderOption = ({ item, icon: OptionIcon, detail }: PickerOption, group: string) => {
     const isSelected = selectedIds.has(item.id);
     const label = performanceItemLabel(item, t);
     return (
       <CommandItem
         key={item.id}
-        value={item.id}
+        value={`${group}:${item.id}`}
         onSelect={() => {
           onToggle(item);
           // Ready for the next pick: a search usually finds one item.
@@ -152,7 +154,9 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
         className="flex items-center gap-2 py-1.5"
       >
         <OptionIcon className="h-4 w-4 shrink-0 opacity-70" />
-        <span className="min-w-0 truncate">{label}</span>
+        <span dir="auto" className="min-w-0 truncate rtl:text-right">
+          {label}
+        </span>
         {detail && <span className="text-muted-foreground shrink-0 text-xs">{detail}</span>}
         <Icons.Check
           className={cn("ms-auto h-4 w-4 shrink-0", isSelected ? "opacity-100" : "opacity-0")}
@@ -180,22 +184,25 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
         onValueChange={setQuery}
       />
       <CommandList className="max-h-none flex-1 overflow-y-auto md:max-h-80">
-        <CommandEmpty>
-          {isSearching ? t("common:searching") : t("performance:charts.no_results")}
-        </CommandEmpty>
+        {/* A failed search says so in its own group instead. */}
+        {!isSearchError && (
+          <CommandEmpty>
+            {isSearching ? t("common:searching") : t("performance:charts.no_results")}
+          </CommandEmpty>
+        )}
         {shownSuggestions.length > 0 && (
           <CommandGroup heading={t("performance:charts.on_this_page")} className={GROUP_CLASS}>
-            {shownSuggestions.map(renderOption)}
+            {shownSuggestions.map((option) => renderOption(option, "page"))}
           </CommandGroup>
         )}
         {shownAccounts.length > 0 && (
           <CommandGroup heading={t("common:component.accounts")} className={GROUP_CLASS}>
-            {shownAccounts.map(renderOption)}
+            {shownAccounts.map((option) => renderOption(option, "accounts"))}
           </CommandGroup>
         )}
         {shownPortfolios.length > 0 && (
           <CommandGroup heading={t("common:component.portfolios")} className={GROUP_CLASS}>
-            {shownPortfolios.map(renderOption)}
+            {shownPortfolios.map((option) => renderOption(option, "portfolios"))}
           </CommandGroup>
         )}
         {!accountsOnly &&
@@ -220,7 +227,7 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
                 heading={t(`common:component.${group.groupKey}`)}
                 className={GROUP_CLASS}
               >
-                {options.map(renderOption)}
+                {options.map((option) => renderOption(option, group.groupKey))}
               </CommandGroup>
             );
           })}
@@ -229,7 +236,7 @@ function PickerList({ selectedIds, onToggle, suggestions, accountsOnly = false }
             {isSearchError ? (
               <div className="text-muted-foreground p-3 text-sm">{t("common:error_searching")}</div>
             ) : (
-              searchOptions.map(renderOption)
+              searchOptions.map((option) => renderOption(option, "search"))
             )}
           </CommandGroup>
         )}
@@ -477,7 +484,9 @@ export function AccountPicker({ item, onSelect, isMobile, className }: AccountPi
             className,
           )}
         >
-          <span className="truncate">{name}</span>
+          <span dir="auto" className="truncate rtl:text-right">
+            {name}
+          </span>
           <Icons.ChevronDown className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
         </button>
       }

@@ -1454,7 +1454,11 @@ export function PerformanceChartCard({
       <CardHeader className={cn("gap-3", isMobile ? "px-3 pt-3 pb-1" : "px-6 pt-5 pb-2")}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <CardTitle className={cn("truncate text-lg sm:text-xl", isMobile && "text-base")}>
+            {/* A name keeps its own direction, so its end is what gets cut off. */}
+            <CardTitle
+              dir="auto"
+              className={cn("truncate text-lg sm:text-xl rtl:text-right", isMobile && "text-base")}
+            >
               {title}
             </CardTitle>
             <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
