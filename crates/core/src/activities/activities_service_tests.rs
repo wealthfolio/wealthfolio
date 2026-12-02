@@ -21132,6 +21132,56 @@ pub(crate) mod tests {
         );
     }
 
+    /// An ID-only synced row referencing an existing crypto asset inside a
+    /// non-crypto (SECURITIES) account omits `instrument_type` on the input,
+    /// so crypto detection must consult the resolved asset after `ensure_assets`.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_for_id_only_crypto_asset_in_securities_account() {
+        let mut securities_account = bank_account();
+        securities_account.id = "sec-1".to_string();
+        securities_account.account_type = crate::accounts::account_types::SECURITIES.to_string();
+
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(securities_account.clone());
+
+        let asset_service = Arc::new(MockAssetService::new());
+        let mut btc = create_test_asset("btc-asset-id", "USD");
+        btc.instrument_type = Some(InstrumentType::Crypto);
+        btc.instrument_symbol = Some("BTC".to_string());
+        asset_service.assets.lock().unwrap().push(btc);
+
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+        .with_timezone(Arc::new(std::sync::RwLock::new(
+            "America/New_York".to_string(),
+        )));
+
+        let mut activity = create_test_cash_create("btc-buy", "sec-1", "BUY", "USD");
+        activity.activity_date = "2026-11-25T00:00:00Z".to_string();
+        activity.asset = Some(AssetResolutionInput {
+            id: Some("btc-asset-id".to_string()),
+            ..Default::default()
+        });
+        activity.quantity = Some(dec!(0.5));
+        activity.unit_price = Some(dec!(90000));
+        activity.amount = Some(dec!(45000));
+
+        let prepared = service
+            .prepare_activities_for_sync(vec![activity], &securities_account)
+            .await
+            .expect("id-only crypto sync");
+        assert!(prepared.errors.is_empty(), "{:?}", prepared.errors);
+        assert_eq!(
+            prepared.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
+    }
+
     #[tokio::test]
     async fn import_stores_a_bare_date_on_its_day_in_the_configured_timezone() {
         let (service, repository, account) = qa_import_service("USD", Vec::new());

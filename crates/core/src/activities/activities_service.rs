@@ -9664,15 +9664,20 @@ impl ActivityService {
         let is_crypto_account = account
             .account_type
             .eq_ignore_ascii_case(account_types::CRYPTOCURRENCY);
-        let activities: Vec<NewActivity> = activities
+        let mut activities: Vec<NewActivity> = activities
             .into_iter()
             .map(|activity| {
                 let mut activity = Self::normalize_activity_for_preparation(activity);
                 let date = if mode.is_sync() {
-                    let is_crypto = is_crypto_account
-                        || Self::parse_instrument_type(activity.get_instrument_type())
-                            == Some(InstrumentType::Crypto);
-                    self.validate_synced_activity_date(&activity.activity_date, !is_crypto)
+                    // Defer UTC-midnight broker date normalization until after
+                    // `ensure_assets` resolves ID-only rows, so crypto assets
+                    // in non-crypto accounts keep their exact instant.
+                    if NaiveDate::parse_from_str(activity.activity_date.trim(), "%Y-%m-%d").is_ok()
+                    {
+                        self.validate_synced_activity_date(&activity.activity_date, false)
+                    } else {
+                        Ok(activity.activity_date.clone())
+                    }
                 } else {
                     self.validate_and_normalize_activity_date(&activity.activity_date)
                 };
@@ -9846,6 +9851,27 @@ impl ActivityService {
                         map_key
                     );
                     *entry = None;
+                }
+            }
+        }
+
+        // Now that assets are resolved (including ID-only rows), normalize
+        // date-only UTC-midnight broker timestamps while keeping exact instants
+        // for 24/7 crypto accounts and resolved crypto instruments.
+        if mode.is_sync() {
+            for (idx, activity) in activities.iter_mut().enumerate() {
+                let is_crypto = is_crypto_account
+                    || Self::parse_instrument_type(activity.get_instrument_type())
+                        == Some(InstrumentType::Crypto)
+                    || activity_asset_map
+                        .get(idx)
+                        .and_then(|id| id.as_ref())
+                        .and_then(|asset_id| ensure_result.assets.get(asset_id))
+                        .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto));
+                if let Ok(date) =
+                    self.validate_synced_activity_date(&activity.activity_date, !is_crypto)
+                {
+                    activity.activity_date = date;
                 }
             }
         }
