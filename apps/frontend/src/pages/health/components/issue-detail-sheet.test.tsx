@@ -394,6 +394,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={noop}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
