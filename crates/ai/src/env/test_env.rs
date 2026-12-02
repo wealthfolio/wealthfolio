@@ -585,6 +585,14 @@ impl ActivityServiceTrait for MockActivityService {
         Ok(self.saved_import_mapping.clone().unwrap_or_default())
     }
 
+    fn get_saved_import_mapping(
+        &self,
+        _account_id: String,
+        _import_type: String,
+    ) -> CoreResult<Option<ImportMappingData>> {
+        Ok(self.saved_import_mapping.clone())
+    }
+
     async fn create_activity(&self, _activity: NewActivity) -> CoreResult<Activity> {
         unimplemented!("MockActivityService::create_activity")
     }

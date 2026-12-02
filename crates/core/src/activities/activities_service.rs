@@ -9562,20 +9562,32 @@ impl ActivityServiceTrait for ActivityService {
         account_id: String,
         context_kind: String,
     ) -> Result<ImportMappingData> {
-        let context_kind = normalize_context_kind_value(&context_kind).to_string();
-        let mapping = self
-            .activity_repository
-            .get_import_mapping(&account_id, &context_kind)?;
+        let saved = self.get_saved_import_mapping(account_id.clone(), context_kind.clone())?;
+        Ok(saved.unwrap_or_else(|| ImportMappingData {
+            account_id,
+            context_kind: normalize_context_kind_value(&context_kind).to_string(),
+            ..Default::default()
+        }))
+    }
 
-        let mut result = match mapping {
-            Some(m) => m.to_mapping_data().map_err(|e| {
-                ActivityError::InvalidData(format!("Failed to parse mapping data: {}", e))
-            })?,
-            None => ImportMappingData::default(),
+    fn get_saved_import_mapping(
+        &self,
+        account_id: String,
+        context_kind: String,
+    ) -> Result<Option<ImportMappingData>> {
+        let context_kind = normalize_context_kind_value(&context_kind).to_string();
+        let Some(mapping) = self
+            .activity_repository
+            .get_import_mapping(&account_id, &context_kind)?
+        else {
+            return Ok(None);
         };
+        let mut result = mapping.to_mapping_data().map_err(|e| {
+            ActivityError::InvalidData(format!("Failed to parse mapping data: {}", e))
+        })?;
         result.account_id = account_id;
         result.context_kind = context_kind;
-        Ok(result)
+        Ok(Some(result))
     }
 
     fn list_import_templates(&self) -> Result<Vec<ImportTemplateData>> {
