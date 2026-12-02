@@ -99,6 +99,18 @@ fn with_own_export_texts(
     map
 }
 
+/// The mapping for an account with none saved. Core's default names each
+/// field's own column, which the import screen also reserves first, and those
+/// names let `locate_header_row` find a header below a title. The screen takes
+/// the description from the first text column in file order instead, so it is
+/// left out: the review grid then detects it the same way, and a file imported
+/// from chat and from the screen gets the same duplicate keys.
+fn mapping_without_saved() -> ImportMappingData {
+    let mut mapping = ImportMappingData::default();
+    mapping.field_mappings.remove(FIELD_DESCRIPTION);
+    mapping
+}
+
 /// Drops blank columns, and mappings left with none.
 fn clean_field_mappings(
     map: Option<HashMap<String, FieldMappingValue>>,
@@ -1267,20 +1279,25 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
             ..Default::default()
         };
 
-        // Fast path: saved template exists for this account. Without one,
-        // detect the columns as the import screen does, not core's default.
+        // Fast path: saved template exists for this account. Without one, use
+        // core's default without its description, as `mapping_without_saved`
+        // explains.
         let mut used_saved_profile = false;
         let mut mapping: Option<ImportMappingData> = None;
         if let Some(ref account_id) = account_id {
             if !has_usable_llm_mappings(&args) {
-                if let Ok(Some(saved)) = self
+                match self
                     .env
                     .activity_service()
                     .get_saved_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
                 {
-                    debug!("Loaded saved import mapping for account {}", account_id);
-                    used_saved_profile = true;
-                    mapping = Some(saved);
+                    Ok(Some(saved)) => {
+                        debug!("Loaded saved import mapping for account {}", account_id);
+                        used_saved_profile = true;
+                        mapping = Some(saved);
+                    }
+                    Ok(None) => mapping = Some(mapping_without_saved()),
+                    Err(_) => {}
                 }
             }
         }
@@ -1325,7 +1342,8 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         }
         let sample_rows = Vec::new();
 
-        // If we have no saved template, build the mapping from LLM + auto-detect.
+        // Without an account, or with the model's own mappings, build the
+        // mapping from those, else from auto-detect.
         let applied_mapping = if let Some(mut saved) = mapping {
             saved.field_mappings = with_own_export_texts(saved.field_mappings, &headers);
             saved
@@ -1679,49 +1697,71 @@ mod tests {
         }
     }
 
-    /// An account without a saved mapping detects its columns, as the import
-    /// screen does, and does not take core's default for a saved one: that
-    /// would read "description" where the screen reads the first text column.
+    /// An account without a saved mapping names each field's own column, as
+    /// the import screen's first pass does, and leaves the description for the
+    /// review grid to detect as the screen does: core's default would read
+    /// "description" where the screen reads "Memo".
     #[tokio::test]
-    async fn test_an_account_without_a_saved_mapping_detects_its_columns() {
-        for (csv, description, notes) in [
+    async fn test_an_account_without_a_saved_mapping_maps_as_the_import_screen() {
+        let column = |name: &str| Some(FieldMappingValue::Single(name.to_string()));
+        for (account_type, csv, expected) in [
             (
+                account_types::CREDIT_CARD,
                 "date,amount,comment,description\n\
                  2026-01-15,12.40,Weekly shop,CARD TESCO 3021",
-                "description",
-                Some("comment"),
+                vec![(FIELD_NOTES, column("comment"))],
             ),
             (
+                account_types::CREDIT_CARD,
                 "date,amount,activityType,Memo,description\n\
                  2026-01-15,12.40,WITHDRAWAL,CARD TESCO 3021,Groceries",
-                "Memo",
-                None,
+                vec![],
+            ),
+            // "subtype" holds "type", which detection reads as the activity type.
+            (
+                account_types::SECURITIES,
+                "date,subtype,activityType,symbol,quantity,unitPrice,amount\n\
+                 2026-01-15,,BUY,AAPL,1,10,10",
+                vec![(FIELD_ACTIVITY_TYPE, column("activityType"))],
+            ),
+            // Detection lists every amount-like column, "Market Value" first.
+            (
+                account_types::CREDIT_CARD,
+                "date,activityType,Market Value,amount\n\
+                 2026-01-15,WITHDRAWAL,9000,12.40",
+                vec![(FIELD_AMOUNT, column("amount"))],
+            ),
+            // The header search finds the header below a statement title.
+            (
+                account_types::CREDIT_CARD,
+                "December statement,,,\n\
+                 date,activityType,amount,description\n\
+                 2026-01-15,WITHDRAWAL,12.40,CARD TESCO 3021",
+                vec![(FIELD_AMOUNT, column("amount"))],
             ),
         ] {
             let mut env = MockEnvironment::new();
             env.account_service = Arc::new(MockAccountService {
-                accounts: vec![account_with_type(
-                    "card-1",
-                    "Visa",
-                    "USD",
-                    account_types::CREDIT_CARD,
-                )],
+                accounts: vec![account_with_type("acc-1", "Main", "USD", account_type)],
             });
             let tool =
                 ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
             let args = serde_json::from_value(serde_json::json!({
                 "attachmentName": ATTACHMENT_NAME,
-                "accountId": "card-1",
+                "accountId": "acc-1",
             }))
             .unwrap();
 
             let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
-            assert!(!result.used_saved_profile);
+            assert!(!result.used_saved_profile, "{csv}");
+            assert_eq!(result.detected_headers[0], "date", "{csv}");
+            assert_eq!(result.total_rows, 1, "{csv}");
             let fields = &result.applied_mapping.field_mappings;
-            let column = |name: &str| FieldMappingValue::Single(name.to_string());
-            assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column(description)));
-            assert_eq!(fields.get(FIELD_NOTES), notes.map(column).as_ref());
-            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+            assert_eq!(fields.get(FIELD_DESCRIPTION), None, "{csv}");
+            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT), "{csv}");
+            for (field, value) in expected {
+                assert_eq!(fields.get(field), value.as_ref(), "{csv}: {field}");
+            }
         }
     }
 
