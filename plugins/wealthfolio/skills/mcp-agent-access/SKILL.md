@@ -77,7 +77,7 @@ list). Keep the variable unexported and clear it afterwards:
 
 ```bash
 read -rs WEALTHFOLIO_TOKEN
-export -n WEALTHFOLIO_TOKEN
+typeset +x WEALTHFOLIO_TOKEN
 claude mcp add --scope user --transport http wealthfolio http://127.0.0.1:PORT/mcp --header "Authorization: Bearer $WEALTHFOLIO_TOKEN"
 unset WEALTHFOLIO_TOKEN
 ```
