@@ -774,7 +774,6 @@
     "filterMovers": "Größte Veränderungen",
     "filterNoBudget": "Kein Budget festgelegt",
     "spendingPlan": "Ausgabenplan",
-    "byCategory": "Ausgaben nach Kategorie",
     "budgetedByCategory": "Budgetierte Ausgaben nach Kategorie für {{period}}.",
     "sortBy": "Sortieren nach",
     "sortByLabel": "Sortieren nach {{label}}",
@@ -1197,7 +1196,6 @@
     "missingRates": "Beträge ohne Wechselkurs sind nicht enthalten.",
     "importedNames": "Importiert als",
     "openTransactions": "Transaktionen anzeigen",
-    "openInsights": "Einblicke anzeigen",
     "unused": "Noch keine Transaktionen.",
     "transactionCount_one": "{{count}} Transaktion",
     "transactionCount_other": "{{count}} Transaktionen",
@@ -1305,5 +1303,18 @@
     "undo": "Rückgängig",
     "undone": "Empfänger rückgängig gemacht.",
     "undoFailed": "Rückgängig machen fehlgeschlagen. Du kannst Empfänger auf der Seite „Empfänger“ zusammenführen oder löschen."
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} Transaktion · durchschnittlich {{average}}",
+    "transactionsAverage_other": "{{count}} Transaktionen · durchschnittlich {{average}}",
+    "moreThanBefore": "{{pct}} mehr als im Zeitraum davor",
+    "lessThanBefore": "{{pct}} weniger als im Zeitraum davor",
+    "lastYear": "Letzte 12 Monate",
+    "perMonth": "{{amount}} pro Monat",
+    "allTime": "Gesamt",
+    "monthsLabel_one": "Aktivität in {{count}} der letzten 12 Monate",
+    "monthsLabel_other": "Aktivität in {{count}} der letzten 12 Monate",
+    "categories": "Kategorien",
+    "editPayee": "{{name}} bearbeiten"
   }
 }

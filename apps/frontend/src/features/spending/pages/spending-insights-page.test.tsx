@@ -163,7 +163,7 @@ beforeEach(() => {
   cashRows.items = [];
 });
 
-describe("payee filter", () => {
+describe("payees", () => {
   const renderWith = (search: string) =>
     render(
       <MemoryRouter initialEntries={[`/insights?tab=spending&${search}`]}>
@@ -179,18 +179,16 @@ describe("payee filter", () => {
     ];
   });
 
-  it("is not offered before there is a payee, and then changes nothing until used", () => {
-    renderWith("stage=where");
-    expect(screen.getByRole("button", { name: "Payee" })).toBeInTheDocument();
-    expect(insightQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
-    expect(stageProps.where.showBudget).toBe(true);
-
-    payees.list = [];
-    renderWith("stage=where");
-    expect(screen.getAllByRole("button", { name: "Payee" })).toHaveLength(1);
+  it("filters nothing by payee, also from an old link", () => {
+    renderWith("stage=where&payees=p-1");
+    expect(screen.queryByRole("button", { name: "Payee" })).not.toBeInTheDocument();
+    expect(insightQuery.mock.calls.length).toBeGreaterThan(0);
+    for (const [request] of insightQuery.mock.calls) expect(request.payeeIds).toBeUndefined();
+    expect(eventsQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
+    expect(screen.getByText("Subscriptions")).toBeInTheDocument();
   });
 
-  it("offers the payees found in bank texts where the payee cards are, unless filtered", () => {
+  it("offers the payees found in bank texts where the payee cards are", () => {
     payees.list = [];
     renderWith("stage=where");
     expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
@@ -203,45 +201,6 @@ describe("payee filter", () => {
     renderWith("stage=where");
     expect(screen.getByText("Names found for 5 transactions without a payee.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
-    cleanup();
-
-    renderWith("stage=where&payees=p-1");
-    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
-  });
-
-  it("limits every figure, naming a merged payee by the one it was merged into", () => {
-    cashRows.items = [
-      { id: "cafe", payee: { id: "p-1" } },
-      { id: "bakery", payee: { id: "p-2" } },
-      { id: "none", payee: null },
-    ];
-    renderWith("stage=when&payees=p-old,p-1,__none__");
-    const payeeIds = ["__none__", "p-1"];
-    const limited = expect.objectContaining({ payeeIds });
-    expect(insightQuery.mock.calls.length).toBeGreaterThan(0);
-    for (const [request] of insightQuery.mock.calls) expect(request).toEqual(limited);
-    expect(eventsQuery.mock.lastCall?.[0]).toEqual(limited);
-    expect(
-      (stageProps.when.heatmapActivities as { id: string }[]).map((activity) => activity.id),
-    ).toEqual(["cafe", "none"]);
-    expect(sheetProps.category.payeeIds).toEqual(payeeIds);
-    expect(sheetProps.cell.payeeIds).toEqual(payeeIds);
-  });
-
-  it("is picked into the URL, hides the budget, and is cleared again", async () => {
-    const user = userEvent.setup();
-    renderWith("stage=where");
-    await user.click(screen.getByRole("button", { name: "Payee" }));
-    await user.click(await screen.findByRole("option", { name: "Bakery" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("payees=p-2");
-    expect(insightQuery.mock.lastCall?.[0].payeeIds).toEqual(["p-2"]);
-    expect(stageProps.where.showBudget).toBe(false);
-    expect(screen.queryByText("Subscriptions")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("option", { name: "Bakery" }));
-    expect(screen.getByTestId("location")).not.toHaveTextContent("payees");
-    expect(stageProps.where.showBudget).toBe(true);
-    expect(screen.getByText("Subscriptions")).toBeInTheDocument();
   });
 });
 

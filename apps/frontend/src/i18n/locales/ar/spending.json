@@ -1332,7 +1332,6 @@
     "sortName": "الاسم",
     "sortSpent": "المنفق",
     "spendingPlan": "خطة الإنفاق",
-    "byCategory": "الإنفاق حسب الفئة",
     "spent": "المنفق",
     "spentMonths": "المُنفَق · الأشهر: {{months}}",
     "spentThisMonth": "المنفق هذا الشهر",
@@ -1441,7 +1440,6 @@
     "missingRates": "لا تشمل الإجماليات المبالغ التي ليس لها سعر صرف.",
     "importedNames": "الأسماء المستوردة",
     "openTransactions": "عرض المعاملات",
-    "openInsights": "عرض الرؤى",
     "unused": "لا توجد معاملات بعد.",
     "transactionCount_zero": "لا معاملات",
     "transactionCount_one": "معاملة واحدة",
@@ -1613,5 +1611,26 @@
     "undo": "تراجع",
     "undone": "تم التراجع عن المستفيدين.",
     "undoFailed": "تعذّر التراجع. يمكنك دمج المستفيدين أو حذفهم في صفحة المستفيدين."
+  },
+  "payeeInsight": {
+    "transactionsAverage_zero": "لا معاملات · {{average}} في المتوسط",
+    "transactionsAverage_one": "معاملة واحدة · {{average}} في المتوسط",
+    "transactionsAverage_two": "معاملتان · {{average}} في المتوسط",
+    "transactionsAverage_few": "{{count}} معاملات · {{average}} في المتوسط",
+    "transactionsAverage_many": "{{count}} معاملة · {{average}} في المتوسط",
+    "transactionsAverage_other": "{{count}} معاملة · {{average}} في المتوسط",
+    "moreThanBefore": "أكثر بنسبة {{pct}} من الفترة السابقة",
+    "lessThanBefore": "أقل بنسبة {{pct}} من الفترة السابقة",
+    "lastYear": "آخر 12 شهرًا",
+    "perMonth": "{{amount}} شهريًا",
+    "allTime": "كل الوقت",
+    "monthsLabel_zero": "لا نشاط في آخر 12 شهرًا",
+    "monthsLabel_one": "نشاط في شهر واحد من آخر 12 شهرًا",
+    "monthsLabel_two": "نشاط في شهرين من آخر 12 شهرًا",
+    "monthsLabel_few": "نشاط في {{count}} أشهر من آخر 12 شهرًا",
+    "monthsLabel_many": "نشاط في {{count}} شهرًا من آخر 12 شهرًا",
+    "monthsLabel_other": "نشاط في {{count}} شهر من آخر 12 شهرًا",
+    "categories": "الفئات",
+    "editPayee": "تعديل {{name}}"
   }
 }

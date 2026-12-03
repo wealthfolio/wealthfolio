@@ -10,7 +10,7 @@ import type { DateRange } from "@/lib/types";
 import { formatDateISO } from "@/lib/utils";
 import { useSettingsContext } from "@/lib/settings-provider";
 
-import { FacetedFilter, useAmountFormatting, useDateFormatting } from "@wealthfolio/ui";
+import { useAmountFormatting, useDateFormatting } from "@wealthfolio/ui";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 
 import { CategoryTransactionsSheet } from "../components/reports/category-transactions-sheet";
@@ -18,6 +18,10 @@ import { HeatmapCellSheet } from "../components/reports/heatmap-cell-sheet";
 import { localizeReportCategories } from "../components/reports/report-localization";
 import { StageNav, type InsightsStage } from "../components/reports/insights/stage-nav";
 import { SubscriptionsCard } from "../components/reports/insights/subscriptions-card";
+import {
+  PayeeInsightSheet,
+  type PayeeFlow,
+} from "../components/reports/insights/payee-insight-sheet";
 import { TopPayeesCard } from "../components/reports/insights/top-payees-card";
 import { WhatChangedStage } from "../components/reports/insights/what-changed-stage";
 import { WhenWhereStage } from "../components/reports/insights/when-where-stage";
@@ -25,8 +29,7 @@ import { WhereIAmStage } from "../components/reports/insights/where-i-am-stage";
 import { SpendingPeriodSelector } from "../components/spending-period-toggle";
 import { PeriodNavigation } from "../components/period-navigation";
 import { useCashActivities } from "../hooks/use-cash-activities";
-import { usePayeeFilterOptions } from "../hooks/use-payee-filter-options";
-import { usePayeeIndex, usePayeeSuggestions } from "../hooks/use-payees";
+import { usePayeeSuggestions } from "../hooks/use-payees";
 import { useEventSpendingSummaries } from "../hooks/use-spending-events";
 import { useSpendingInsight } from "../hooks/use-spending-insight";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
@@ -38,7 +41,7 @@ import {
 } from "../lib/year-period";
 import { getActivitySpendingAmount, getVisibleSpendingAmount } from "../lib/constants";
 import { insightToReportProjection, UNCATEGORIZED_CATEGORY_ID } from "../lib/insight-projection";
-import { NO_PAYEE_FILTER } from "../lib/payee";
+import type { PayeeInsight } from "../types/insight";
 import {
   addMonthsToMonthKey,
   currentMonthKey,
@@ -399,36 +402,10 @@ export default function SpendingInsightsPage({
     // A DST transition can make seven calendar days differ in elapsed seconds.
     return period === "1W" ? comparisonRange(range, "prior", appTimezone) : null;
   }, [customRange, presetWindow, todayISO, customYear, customMonth, period, range, appTimezone]);
-  // The payee filter lives in the URL. It may name a payee since merged into
-  // another, which stands for it everywhere below.
-  const payeeIndex = usePayeeIndex();
-  const payeeOptions = usePayeeFilterOptions();
-  const payeesKey = [
-    ...new Set(
-      (searchParams.get("payees") ?? "")
-        .split(",")
-        .filter(Boolean)
-        .map((id) => payeeIndex?.get(id)?.id ?? id),
-    ),
-  ]
-    .sort()
-    .join(",");
-  const payeeIds = useMemo(() => (payeesKey ? payeesKey.split(",") : undefined), [payeesKey]);
   // Read only where they are offered: finding them reads every transaction.
-  const { data: payeeSuggestions } = usePayeeSuggestions(stage === "where" && !payeeIds);
-  const setPayeeFilter = useCallback(
-    (next: Set<string>) =>
-      setSearchParams(
-        (prev) => {
-          const params = new URLSearchParams(prev);
-          if (next.size > 0) params.set("payees", [...next].sort().join(","));
-          else params.delete("payees");
-          return params;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
+  const { data: payeeSuggestions } = usePayeeSuggestions(stage === "where");
+  // A payee's insights open in a sheet from its row in Top payees.
+  const [openPayee, setOpenPayee] = useState<{ row: PayeeInsight; flow: PayeeFlow }>();
   const insightRequest = useMemo(
     () => ({
       startDate: range.start.toISOString(),
@@ -440,9 +417,8 @@ export default function SpendingInsightsPage({
             compareEndDate: customPriorRange.end.toISOString(),
           }
         : {}),
-      payeeIds,
     }),
-    [range, customPriorRange, payeeIds],
+    [range, customPriorRange],
   );
   const {
     data: insight,
@@ -458,9 +434,8 @@ export default function SpendingInsightsPage({
       compareStartDate: whatChangedWindow.prior.start.toISOString(),
       compareEndDate: whatChangedWindow.prior.end.toISOString(),
       compare: "prior" as const,
-      payeeIds,
     };
-  }, [whatChangedWindow, payeeIds]);
+  }, [whatChangedWindow]);
   const {
     data: mtdComparisonInsight,
     isLoading: isMtdComparisonLoading,
@@ -474,8 +449,8 @@ export default function SpendingInsightsPage({
   // Project the reconciled insight into the presentation shapes used by the
   // existing child cards. Every number still flows from one server query.
   const insightProjection = useMemo(
-    () => (insight ? insightToReportProjection(insight, dateFormatting, !payeeIds) : null),
-    [insight, dateFormatting, payeeIds],
+    () => (insight ? insightToReportProjection(insight, dateFormatting) : null),
+    [insight, dateFormatting],
   );
   const whatChangedInsight = whatChangedRequest ? mtdComparisonInsight : insight;
   const whatChangedProjection = useMemo(
@@ -531,22 +506,12 @@ export default function SpendingInsightsPage({
     };
   }, [appTimezone, customRange, customYear, range]);
   const { data: windowActivities } = useCashActivities(heatmapRequest);
-  // These come unfiltered, and the daily totals beside them filtered.
-  const heatmapActivities = useMemo(() => {
-    const activities = windowActivities ?? [];
-    return payeeIds
-      ? activities.filter(({ payee }) => payeeIds.includes(payee?.id ?? NO_PAYEE_FILTER))
-      : activities;
-  }, [windowActivities, payeeIds]);
-  const heatmapInsightRequest = useMemo(
-    () => ({ ...heatmapRequest, payeeIds }),
-    [heatmapRequest, payeeIds],
-  );
+  const heatmapActivities = useMemo(() => windowActivities ?? [], [windowActivities]);
   const {
     data: heatmapInsight,
     isError: heatmapInsightErrored,
     refetch: refetchHeatmapInsight,
-  } = useSpendingInsight(heatmapInsightRequest, stage === "when");
+  } = useSpendingInsight(heatmapRequest, stage === "when");
   const heatmapDailySpendByDate = useMemo(
     () =>
       heatmapInsight
@@ -559,9 +524,8 @@ export default function SpendingInsightsPage({
     () => ({
       startDate: eventsRange.start.toISOString(),
       endDate: eventsRange.end.toISOString(),
-      payeeIds,
     }),
-    [eventsRange, payeeIds],
+    [eventsRange],
   );
   const {
     data: events = [],
@@ -705,19 +669,6 @@ export default function SpendingInsightsPage({
     },
   };
 
-  // Not offered before there is a payee to filter by.
-  const payeeFilter = useMemo(
-    () =>
-      (payeeIds || payeeOptions.length > 1) && (
-        <FacetedFilter
-          title={t("spending:payees.payee")}
-          options={payeeOptions}
-          selectedValues={new Set(payeeIds)}
-          onFilterChange={setPayeeFilter}
-        />
-      ),
-    [payeeIds, payeeOptions, setPayeeFilter, t],
-  );
   const periodToggle = useMemo(
     () => (
       <SpendingPeriodSelector
@@ -756,16 +707,9 @@ export default function SpendingInsightsPage({
   );
 
   useEffect(() => {
-    onToolbarActionsChange?.(
-      isMobile ? null : (
-        <>
-          {payeeFilter}
-          {periodToggle}
-        </>
-      ),
-    );
+    onToolbarActionsChange?.(isMobile ? null : <>{periodToggle}</>);
     return () => onToolbarActionsChange?.(null);
-  }, [isMobile, onToolbarActionsChange, payeeFilter, periodToggle]);
+  }, [isMobile, onToolbarActionsChange, periodToggle]);
 
   // Gate the entire page when tracking is disabled — mirrors spending-budget-page.
   // Without this, disabling tracking from ModuleCard leaves Insights live and
@@ -778,10 +722,7 @@ export default function SpendingInsightsPage({
     <>
       <div className="space-y-5">
         {(isMobile || !onToolbarActionsChange) && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {payeeFilter}
-            {periodToggle}
-          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">{periodToggle}</div>
         )}
         <StageNav
           stage={stage}
@@ -841,7 +782,6 @@ export default function SpendingInsightsPage({
         {stage === "where" && (
           <WhereIAmStage
             range={range}
-            showBudget={!payeeIds}
             priorRange={customPriorRange ?? undefined}
             currentReport={insightProjection?.currentReport}
             priorReport={insightProjection?.priorReport}
@@ -866,11 +806,22 @@ export default function SpendingInsightsPage({
               currency={insight?.currency ?? baseCurrency}
               range={range}
               timezone={appTimezone}
-              suggestions={payeeIds ? undefined : payeeSuggestions}
+              suggestions={payeeSuggestions}
+              onOpenPayee={(row, flow) => setOpenPayee({ row, flow })}
             />
             {/* Its totals are of every payee, as the budgets are. */}
-            {!payeeIds && <SubscriptionsCard />}
+            <SubscriptionsCard />
           </div>
+        )}
+        {stage === "where" && openPayee && (
+          <PayeeInsightSheet
+            key={`${openPayee.flow}:${openPayee.row.payee.id}`}
+            row={openPayee.row}
+            flow={openPayee.flow}
+            range={range}
+            timezone={appTimezone}
+            onClose={() => setOpenPayee(undefined)}
+          />
         )}
 
         {stage === "changed" && (
@@ -917,7 +868,6 @@ export default function SpendingInsightsPage({
             onPrevWindow={() => setEventsWindowOffset(eventsWindowOffset + 1)}
             onNextWindow={() => setEventsWindowOffset(eventsWindowOffset - 1)}
             onHeatmapCellClick={handleHeatmapCellClick}
-            payeeIds={payeeIds}
           />
         )}
       </div>
@@ -936,12 +886,10 @@ export default function SpendingInsightsPage({
         daysElapsed={categorySheetInsight?.headline.pace.daysElapsed ?? 0}
         isStatsLoading={stage === "changed" ? isWhatChangedLoading : isInsightLoading}
         currency={categorySheetInsight?.currency ?? baseCurrency}
-        payeeIds={payeeIds}
       />
 
       <HeatmapCellSheet
         customRange={customRange}
-        payeeIds={payeeIds}
         open={!!heatmapCell}
         onOpenChange={(open) => {
           if (!open) setHeatmapCell(null);

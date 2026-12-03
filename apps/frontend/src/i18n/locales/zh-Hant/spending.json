@@ -774,7 +774,6 @@
     "filterMovers": "變化最大",
     "filterNoBudget": "未設定預算",
     "spendingPlan": "支出計畫",
-    "byCategory": "依類別支出",
     "budgetedByCategory": "{{period}} 依類別編列的預算支出。",
     "sortBy": "排序方式",
     "sortByLabel": "依 {{label}} 排序",
@@ -1197,7 +1196,6 @@
     "missingRates": "不包括沒有匯率的金額。",
     "importedNames": "匯入時的名稱",
     "openTransactions": "檢視交易",
-    "openInsights": "檢視分析",
     "unused": "尚無交易。",
     "transactionCount_one": "{{count}} 筆交易",
     "transactionCount_other": "{{count}} 筆交易",
@@ -1305,5 +1303,18 @@
     "undo": "復原",
     "undone": "已復原收款方。",
     "undoFailed": "無法復原。你可以在收款方頁面合併或刪除收款方。"
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} 筆交易 · 平均 {{average}}",
+    "transactionsAverage_other": "{{count}} 筆交易 · 平均 {{average}}",
+    "moreThanBefore": "比上一期間多 {{pct}}",
+    "lessThanBefore": "比上一期間少 {{pct}}",
+    "lastYear": "最近 12 個月",
+    "perMonth": "每月 {{amount}}",
+    "allTime": "全部時間",
+    "monthsLabel_one": "最近 12 個月中有 {{count}} 個月有交易",
+    "monthsLabel_other": "最近 12 個月中有 {{count}} 個月有交易",
+    "categories": "分類",
+    "editPayee": "編輯 {{name}}"
   }
 }

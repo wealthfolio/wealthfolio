@@ -775,7 +775,6 @@
     "filterMovers": "Largest movers",
     "filterNoBudget": "No budget set",
     "spendingPlan": "Spending plan",
-    "byCategory": "Spending by category",
     "budgetedByCategory": "Budgeted spending by category for {{period}}.",
     "sortBy": "Sort by",
     "sortByLabel": "Sort by {{label}}",
@@ -1197,7 +1196,6 @@
     "missingRates": "Amounts without an exchange rate are left out.",
     "importedNames": "Imported as",
     "openTransactions": "View transactions",
-    "openInsights": "View insights",
     "unused": "No transactions yet.",
     "transactionCount_one": "{{count}} transaction",
     "transactionCount_other": "{{count}} transactions",
@@ -1305,5 +1303,18 @@
     "undo": "Undo",
     "undone": "Payees undone.",
     "undoFailed": "Couldn't undo. You can merge or delete payees on the Payees page."
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} transaction · {{average}} on average",
+    "transactionsAverage_other": "{{count}} transactions · {{average}} on average",
+    "moreThanBefore": "{{pct}} more than the period before",
+    "lessThanBefore": "{{pct}} less than the period before",
+    "lastYear": "Last 12 months",
+    "perMonth": "{{amount}} a month",
+    "allTime": "All time",
+    "monthsLabel_one": "Activity in {{count}} of the last 12 months",
+    "monthsLabel_other": "Activity in {{count}} of the last 12 months",
+    "categories": "Categories",
+    "editPayee": "Edit {{name}}"
   }
 }

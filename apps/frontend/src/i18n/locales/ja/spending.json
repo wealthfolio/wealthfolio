@@ -768,7 +768,6 @@
     "filterMovers": "変動が大きい順",
     "filterNoBudget": "予算未設定",
     "spendingPlan": "支出計画",
-    "byCategory": "カテゴリ別の支出",
     "budgetedByCategory": "{{period}}のカテゴリ別予算。",
     "sortBy": "並び替え",
     "sortByLabel": "{{label}}で並び替え",
@@ -1186,7 +1185,6 @@
     "missingRates": "為替レートがない金額は含まれていません。",
     "importedNames": "インポート時の名前",
     "openTransactions": "取引を表示",
-    "openInsights": "インサイトを表示",
     "unused": "取引はまだありません。",
     "transactionCount_one": "{{count}} 件の取引",
     "transactionCount_other": "{{count}} 件の取引",
@@ -1294,5 +1292,18 @@
     "undo": "元に戻す",
     "undone": "支払先を元に戻しました。",
     "undoFailed": "元に戻せませんでした。支払先ページで支払先を統合または削除できます。"
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} 件の取引 · 平均 {{average}}",
+    "transactionsAverage_other": "{{count}} 件の取引 · 平均 {{average}}",
+    "moreThanBefore": "前の期間より {{pct}} 多い",
+    "lessThanBefore": "前の期間より {{pct}} 少ない",
+    "lastYear": "過去12か月",
+    "perMonth": "月 {{amount}}",
+    "allTime": "全期間",
+    "monthsLabel_one": "過去12か月のうち {{count}} か月に取引あり",
+    "monthsLabel_other": "過去12か月のうち {{count}} か月に取引あり",
+    "categories": "カテゴリ",
+    "editPayee": "{{name}} を編集"
   }
 }

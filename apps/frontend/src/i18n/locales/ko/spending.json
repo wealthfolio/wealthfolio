@@ -768,7 +768,6 @@
     "filterMovers": "변동 큰 항목",
     "filterNoBudget": "예산 미설정",
     "spendingPlan": "지출 계획",
-    "byCategory": "카테고리별 지출",
     "budgetedByCategory": "{{period}}의 카테고리별 예산 지출입니다.",
     "sortBy": "정렬 기준",
     "sortByLabel": "{{label}} 기준 정렬",
@@ -1186,7 +1185,6 @@
     "missingRates": "환율이 없는 금액은 제외됩니다.",
     "importedNames": "가져온 이름",
     "openTransactions": "거래 보기",
-    "openInsights": "인사이트 보기",
     "unused": "아직 거래가 없습니다.",
     "transactionCount_one": "거래 {{count}}건",
     "transactionCount_other": "거래 {{count}}건",
@@ -1294,5 +1292,18 @@
     "undo": "실행 취소",
     "undone": "수취인을 되돌렸습니다.",
     "undoFailed": "되돌리지 못했습니다. 수취인 페이지에서 수취인을 병합하거나 삭제할 수 있습니다."
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "거래 {{count}}건 · 평균 {{average}}",
+    "transactionsAverage_other": "거래 {{count}}건 · 평균 {{average}}",
+    "moreThanBefore": "이전 기간보다 {{pct}} 많음",
+    "lessThanBefore": "이전 기간보다 {{pct}} 적음",
+    "lastYear": "최근 12개월",
+    "perMonth": "월 {{amount}}",
+    "allTime": "전체 기간",
+    "monthsLabel_one": "최근 12개월 중 {{count}}개월에 거래 있음",
+    "monthsLabel_other": "최근 12개월 중 {{count}}개월에 거래 있음",
+    "categories": "카테고리",
+    "editPayee": "{{name}} 편집"
   }
 }

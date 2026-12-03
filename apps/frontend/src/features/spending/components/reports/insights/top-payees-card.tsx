@@ -8,12 +8,13 @@ import { Card } from "@wealthfolio/ui/components/ui/card";
 import { NO_PAYEE_FILTER } from "../../../lib/payee";
 import type { ReportsRange } from "../../../lib/reports-period";
 import { formatZonedDateKey } from "../../../lib/timezone";
-import type { TopPayees } from "../../../types/insight";
+import type { PayeeInsight, TopPayees } from "../../../types/insight";
 import type { PayeeSuggestion } from "../../../types/payee";
 import { PayeeAvatar } from "../../payee-avatar";
 import { PayeeSuggestionsCallout } from "../../payee-suggestions";
+import type { PayeeFlow } from "./payee-insight-sheet";
 
-type Flow = "spending" | "income";
+type Flow = PayeeFlow;
 
 interface TopPayeesCardProps {
   spending?: TopPayees;
@@ -24,6 +25,8 @@ interface TopPayeesCardProps {
   timezone?: string | null;
   /** Payees found in bank texts, offered at the bottom. */
   suggestions?: PayeeSuggestion[];
+  /** Opens a payee's insights from its row. Without it, a row opens its transactions. */
+  onOpenPayee?: (row: PayeeInsight, flow: Flow) => void;
 }
 
 /**
@@ -38,6 +41,7 @@ export function TopPayeesCard({
   range,
   timezone,
   suggestions = [],
+  onOpenPayee,
 }: TopPayeesCardProps) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<Flow>("spending");
@@ -83,6 +87,7 @@ export function TopPayeesCard({
           showTitle={sections.length === 1}
           currency={currency}
           transactionsLink={transactionsLink}
+          onOpenPayee={onOpenPayee}
         />
       )}
       <PayeeSuggestionsCallout
@@ -101,6 +106,7 @@ interface PayeeListProps {
   showTitle: boolean;
   currency: string;
   transactionsLink: (payeeId: string, flow: Flow) => string;
+  onOpenPayee?: (row: PayeeInsight, flow: Flow) => void;
 }
 
 function PayeeList({
@@ -110,6 +116,7 @@ function PayeeList({
   showTitle,
   currency,
   transactionsLink,
+  onOpenPayee,
 }: PayeeListProps) {
   const { t } = useTranslation();
   const largest = Math.max(...top.map((row) => row.amount), 0);
@@ -121,12 +128,10 @@ function PayeeList({
         </h3>
       )}
       <ul>
-        {top.map(({ payee, amount, count }) => (
-          <li key={payee.id}>
-            <Link
-              to={transactionsLink(payee.id, flow)}
-              className="hover:bg-muted/40 -mx-2 flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors"
-            >
+        {top.map((row) => {
+          const { payee, amount, count } = row;
+          const content = (
+            <>
               <PayeeAvatar payee={payee} className="size-8" />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-3 text-sm">
@@ -143,7 +148,7 @@ function PayeeList({
                   {/* A payee with more refunds than spending has no bar. */}
                   <span className="bg-muted h-1 min-w-0 flex-1 overflow-hidden rounded-full">
                     <span
-                      className="bg-primary/60 block h-full rounded-full"
+                      className="bg-chart-1 block h-full rounded-full"
                       style={{
                         width: `${largest > 0 ? Math.max(0, amount / largest) * 100 : 0}%`,
                       }}
@@ -154,9 +159,24 @@ function PayeeList({
                   </span>
                 </span>
               </span>
-            </Link>
-          </li>
-        ))}
+            </>
+          );
+          const rowClass =
+            "hover:bg-muted/40 -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-1.5 text-start transition-colors";
+          return (
+            <li key={payee.id}>
+              {onOpenPayee ? (
+                <button type="button" className={rowClass} onClick={() => onOpenPayee(row, flow)}>
+                  {content}
+                </button>
+              ) : (
+                <Link to={transactionsLink(payee.id, flow)} className={rowClass}>
+                  {content}
+                </Link>
+              )}
+            </li>
+          );
+        })}
       </ul>
       <div className="text-muted-foreground mt-2 space-y-1 text-xs tabular-nums">
         {otherPayees > 0 && (

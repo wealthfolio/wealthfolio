@@ -63,8 +63,6 @@ export interface WhereIAmStageProps {
   incomeCategories: TaxonomyCategory[];
   savingsCategories: TaxonomyCategory[];
   budget: BudgetSnapshot | undefined;
-  /** False hides the comparisons with the budget. */
-  showBudget?: boolean;
   currency: string;
   isLoading: boolean;
   /**
@@ -89,7 +87,6 @@ export function WhereIAmStage({
   incomeCategories,
   savingsCategories,
   budget,
-  showBudget = true,
   currency,
   isLoading,
   reconciledPace,
@@ -104,17 +101,15 @@ export function WhereIAmStage({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className={cn("grid gap-4", showBudget ? "md:grid-cols-3" : "md:grid-cols-2")}>
-        {showBudget && (
-          <PaceCard
-            range={range}
-            spent={currentReport?.current.outflow ?? 0}
-            budget={budget}
-            currency={currency}
-            isLoading={isLoading}
-            reconciledPace={reconciledPace}
-          />
-        )}
+      <div className="grid gap-4 md:grid-cols-3">
+        <PaceCard
+          range={range}
+          spent={currentReport?.current.outflow ?? 0}
+          budget={budget}
+          currency={currency}
+          isLoading={isLoading}
+          reconciledPace={reconciledPace}
+        />
         <SpentThisPeriodCard
           range={range}
           priorRange={priorRange}
@@ -145,7 +140,6 @@ export function WhereIAmStage({
         currentReport={currentReport}
         priorReport={priorReport}
         budget={budget}
-        showBudget={showBudget}
         taxonomyCategories={taxonomyCategories}
         currency={currency}
         range={range}
@@ -889,7 +883,6 @@ interface BreakdownCanvasProps {
   currentReport: MonthlyReport | undefined;
   priorReport: MonthlyReport | undefined;
   budget: BudgetSnapshot | undefined;
-  showBudget: boolean;
   taxonomyCategories: TaxonomyCategory[];
   currency: string;
   range: ReportsRange;
@@ -901,7 +894,6 @@ function BreakdownCanvas({
   currentReport,
   priorReport,
   budget,
-  showBudget,
   taxonomyCategories,
   currency,
   range,
@@ -911,9 +903,7 @@ function BreakdownCanvas({
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
-  const [pickedFilter, setFilter] = useState<BreakdownFilter>("all");
-  const filter =
-    showBudget || (pickedFilter !== "over" && pickedFilter !== "no_budget") ? pickedFilter : "all";
+  const [filter, setFilter] = useState<BreakdownFilter>("all");
   const [sort, setSort] = useState<BreakdownSort>("spent");
 
   // Memoize these so downstream `counts`/`filteredBreakdown` memos stay valid
@@ -979,27 +969,15 @@ function BreakdownCanvas({
   const filterChips = useMemo<{ id: BreakdownFilter; label: string; count: number }[]>(
     () => [
       { id: "all" as const, label: t("spending:whereIAm.filterAll"), count: counts.all },
-      ...(showBudget
-        ? [
-            {
-              id: "over" as const,
-              label: t("spending:whereIAm.filterOver"),
-              count: counts.over,
-            },
-          ]
-        : []),
+      { id: "over" as const, label: t("spending:whereIAm.filterOver"), count: counts.over },
       { id: "movers" as const, label: t("spending:whereIAm.filterMovers"), count: counts.movers },
-      ...(showBudget
-        ? [
-            {
-              id: "no_budget" as const,
-              label: t("spending:whereIAm.filterNoBudget"),
-              count: counts.noBudget,
-            },
-          ]
-        : []),
+      {
+        id: "no_budget" as const,
+        label: t("spending:whereIAm.filterNoBudget"),
+        count: counts.noBudget,
+      },
     ],
-    [counts, showBudget, t],
+    [counts, t],
   );
 
   return (
@@ -1007,12 +985,10 @@ function BreakdownCanvas({
       <header className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="text-foreground text-base font-semibold tracking-tight">
-            {t(showBudget ? "spending:whereIAm.spendingPlan" : "spending:whereIAm.byCategory")}
+            {t("spending:whereIAm.spendingPlan")}
           </h2>
           <p className="text-muted-foreground text-xs">
-            {showBudget
-              ? t("spending:whereIAm.budgetedByCategory", { period: periodLabel })
-              : periodLabel}
+            {t("spending:whereIAm.budgetedByCategory", { period: periodLabel })}
           </p>
         </div>
         <div className="text-muted-foreground/80 hidden items-center gap-1.5 text-xs md:inline-flex">
@@ -1079,7 +1055,6 @@ function BreakdownCanvas({
           priorBreakdown={priorBreakdown}
           budgetRows={budgetRows}
           groupRows={groupRows}
-          showBudget={showBudget}
           taxonomyCategories={taxonomyCategories}
           sort={sort}
           currency={currency}

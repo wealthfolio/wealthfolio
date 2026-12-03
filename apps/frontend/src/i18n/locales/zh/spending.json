@@ -768,7 +768,6 @@
     "filterMovers": "变化最大",
     "filterNoBudget": "未设置预算",
     "spendingPlan": "支出计划",
-    "byCategory": "按类别支出",
     "budgetedByCategory": "{{period}} 按类别的预算支出。",
     "sortBy": "排序方式",
     "sortByLabel": "按 {{label}} 排序",
@@ -1186,7 +1185,6 @@
     "missingRates": "不包括没有汇率的金额。",
     "importedNames": "导入时的名称",
     "openTransactions": "查看交易",
-    "openInsights": "查看洞察",
     "unused": "暂无交易。",
     "transactionCount_one": "{{count}} 笔交易",
     "transactionCount_other": "{{count}} 笔交易",
@@ -1294,5 +1292,18 @@
     "undo": "撤销",
     "undone": "已撤销收款方。",
     "undoFailed": "无法撤销。你可以在收款方页面合并或删除收款方。"
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} 笔交易 · 平均 {{average}}",
+    "transactionsAverage_other": "{{count}} 笔交易 · 平均 {{average}}",
+    "moreThanBefore": "比上一期间多 {{pct}}",
+    "lessThanBefore": "比上一期间少 {{pct}}",
+    "lastYear": "最近 12 个月",
+    "perMonth": "每月 {{amount}}",
+    "allTime": "全部时间",
+    "monthsLabel_one": "最近 12 个月中有 {{count}} 个月有交易",
+    "monthsLabel_other": "最近 12 个月中有 {{count}} 个月有交易",
+    "categories": "分类",
+    "editPayee": "编辑 {{name}}"
   }
 }

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import type { TopPayees } from "../../../types/insight";
+import type { PayeeInsight, TopPayees } from "../../../types/insight";
 import type { PayeeSuggestion } from "../../../types/payee";
 import { TopPayeesCard } from "./top-payees-card";
 
@@ -27,6 +27,7 @@ function renderCard(
   spendingPayees?: TopPayees,
   incomePayees?: TopPayees,
   suggestions?: PayeeSuggestion[],
+  onOpenPayee?: (row: PayeeInsight, flow: "spending" | "income") => void,
 ) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -35,6 +36,7 @@ function renderCard(
           spending={spendingPayees}
           income={incomePayees}
           suggestions={suggestions}
+          onOpenPayee={onOpenPayee}
           currency="USD"
           range={{
             start: new Date("2026-11-01T05:00:00Z"),
@@ -125,4 +127,17 @@ it("shows the suggestions alone before any transaction has a payee", () => {
   expect(screen.getByText("Top payees")).toBeInTheDocument();
   expect(screen.queryByRole("region")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+});
+
+it("opens a payee's insights from its row, and transactions without one from theirs", async () => {
+  const onOpenPayee = vi.fn();
+  renderCard(spending, undefined, undefined, onOpenPayee);
+  const section = within(screen.getByRole("region", { name: "Spending" }));
+  await userEvent.click(section.getByRole("button", { name: /Corner Cafe/ }));
+  expect(onOpenPayee).toHaveBeenCalledExactlyOnceWith(spending.top[0], "spending");
+  expect(section.queryByRole("link", { name: /Corner Cafe/ })).not.toBeInTheDocument();
+  expect(section.getByRole("link", { name: /No payee/ })).toHaveAttribute(
+    "href",
+    "/activities?tab=spending&payees=__none__&flows=spending&from=2026-11-01&to=2026-11-30",
+  );
 });
