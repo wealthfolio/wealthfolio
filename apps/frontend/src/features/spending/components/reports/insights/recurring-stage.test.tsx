@@ -512,6 +512,23 @@ describe("decisions", () => {
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", patch);
   });
 
+  it("saves another cadence, and only what changed", async () => {
+    mocks.update.mockResolvedValue({});
+    const { user } = renderCard(overview({ subscriptions: [view("gym", "Gym")] }));
+    const sheet = await openSheet(user, "Gym");
+    await user.click(sheet.getByRole("button", { name: "Edit schedule" }));
+    const save = sheet.getByRole("button", { name: "Save" });
+    expect(sheet.getByRole("radio", { name: "Every month" })).toBeChecked();
+    // The next day it is due is the one shown.
+    expect(sheet.getByRole("group", { name: "Due on" })).toHaveTextContent(/12.*5.*2026/);
+    expect(save).toBeDisabled();
+
+    await user.click(sheet.getByRole("radio", { name: "Every 3 months" }));
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", { cadence: "quarterly" });
+  });
+
   it("saves a valid, changed amount, or the one the last payments agree on", async () => {
     mocks.update.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
     const { user } = renderCard(
