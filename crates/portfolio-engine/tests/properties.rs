@@ -12,8 +12,9 @@ use serde_json::Value;
 use support::*;
 use wealthfolio_portfolio_engine::model::*;
 use wealthfolio_portfolio_engine::{
-    aggregate_scope, project, project_accounts, value_window, DiagnosticCode, EngineError,
-    QuoteSurface, Resolved, ResolvedSurfaces, ValueInputs, Window,
+    aggregate_scope, measure_account, measure_scope, project, project_accounts, value_window,
+    DiagnosticCode, EngineError, MeasureProfile, QuoteSurface, Resolved, ResolvedSurfaces,
+    ValueInputs, Window,
 };
 
 const DUST: Decimal = Decimal::from_parts(1, 0, 0, false, 8);
@@ -759,7 +760,8 @@ fn p_txf_internal_pairs_cancel_at_portfolio_scope() {
 /// holdings account's observed snapshot, its units carried across the
 /// recorded splits since) and the public surfaces alone. Investments are Σ quantity × latest close (in the
 /// quote currency's major unit) × contract multiplier × FX into the account
-/// currency; cash is Σ bucket × FX. This walks `project` keyframes and
+/// currency, or the position's book cost (as stored, else its cost × FX)
+/// while no quote prices it; cash is Σ bucket × FX. This walks `project` keyframes and
 /// `resolve` surfaces directly, never `value`'s own bookkeeping, so it is an
 /// independent recomputation, not a restatement. Days that are not
 /// `COMPLETE` and assets with adjusted splits (the valuer's split factor is
@@ -793,9 +795,17 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                 if day.value_status != ValueStatus::Complete {
                     continue;
                 }
-                // What the account held: (asset, units, alternative) and cash.
+                // What the account held: (asset, units, alternative, cost, its
+                // currency and its stored book cost) and cash.
                 type Held<'a> = (
-                    Vec<(&'a AssetId, Decimal, bool)>,
+                    Vec<(
+                        &'a AssetId,
+                        Decimal,
+                        bool,
+                        Decimal,
+                        Currency,
+                        Option<Decimal>,
+                    )>,
                     Vec<(&'a Currency, Decimal)>,
                 );
                 let (positions, buckets): Held = if let Some(keyframes) = keyframes {
@@ -807,7 +817,16 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                             .state
                             .positions
                             .iter()
-                            .map(|(asset, p)| (asset, p.quantity, p.alternative))
+                            .map(|(asset, p)| {
+                                (
+                                    asset,
+                                    p.quantity,
+                                    p.alternative,
+                                    p.total_cost_basis,
+                                    p.currency.clone(),
+                                    p.cost_basis_account,
+                                )
+                            })
                             .collect(),
                         frame.state.cash.iter().map(|(c, a)| (c, *a)).collect(),
                     )
@@ -820,11 +839,15 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                             .positions
                             .iter()
                             .map(|(asset, p)| {
-                                let alternative = pipeline
-                                    .facts()
-                                    .assets()
-                                    .get(asset)
-                                    .is_some_and(|a| a.alternative);
+                                let facts = pipeline.facts().assets().get(asset);
+                                let alternative = facts.is_some_and(|a| a.alternative);
+                                let currency = p
+                                    .currency
+                                    .clone()
+                                    .or_else(|| facts.and_then(|a| a.quote_currency.clone()))
+                                    .unwrap_or_else(|| {
+                                        pipeline.facts().accounts()[account].currency.clone()
+                                    });
                                 // Its units, carried across the splits after
                                 // it (rules R1.5).
                                 let split: Decimal = pipeline
@@ -838,7 +861,14 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                                     })
                                     .map(|s| s.ratio)
                                     .product();
-                                (asset, p.quantity * split, alternative)
+                                (
+                                    asset,
+                                    p.quantity * split,
+                                    alternative,
+                                    p.total_cost_basis,
+                                    currency,
+                                    p.cost_basis_account,
+                                )
                             })
                             .collect(),
                         snapshot.cash.iter().map(|(c, a)| (c, *a)).collect(),
@@ -851,15 +881,48 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                     continue;
                 }
                 let mut investment = Decimal::ZERO;
-                for (asset, quantity, alternative) in &positions {
+                for (asset, quantity, alternative, cost, cost_currency, book_cost) in &positions {
                     if *alternative || quantity.is_zero() {
                         continue;
                     }
-                    let quote = pipeline
+                    let Some(quote) = pipeline
                         .surfaces()
                         .quotes
                         .latest_on_or_before(asset, day.date)
-                        .expect("a COMPLETE day prices every held position");
+                    else {
+                        // No quote yet: the position is worth its book cost,
+                        // as stored or else its cost at the day's rate, unless
+                        // it is an option contract (architecture §4.5).
+                        let option = pipeline
+                            .facts()
+                            .assets()
+                            .get(*asset)
+                            .is_some_and(|a| a.instrument == InstrumentClass::Option);
+                        assert!(
+                            !option,
+                            "{}: {account} {}: a COMPLETE day holds the option {asset} without a quote",
+                            scenario.id,
+                            day.date
+                        );
+                        // The engine's rule: the stored book cost first, else
+                        // the cost at the day's rate (none without a cost).
+                        let at_cost = book_cost.unwrap_or_else(|| {
+                            if cost.is_zero() {
+                                return Decimal::ZERO;
+                            }
+                            *cost
+                                * fx.rate(cost_currency.as_str(), account_currency, day.date)
+                                    .expect("a COMPLETE day converts every cost it values")
+                        });
+                        assert!(
+                            !at_cost.is_zero(),
+                            "{}: {account} {}: a COMPLETE day holds {asset} without a quote or a cost to stand in",
+                            scenario.id,
+                            day.date
+                        );
+                        investment += at_cost;
+                        continue;
+                    };
                     let (quote_major, unit) = policy.normalize_currency(quote.currency.as_str());
                     let rate = fx
                         .rate(quote_major, account_currency, day.date)
@@ -2465,5 +2528,89 @@ fn p_txf_legs_transfers_carry_their_lots() {
     assert!(
         filtered() || checked > 5,
         "only {checked} security transfer pairs checked"
+    );
+}
+
+/// P-CURVE: a return curve is the headline drawn through time. For every
+/// account and for the portfolio, over every window of every scenario, each
+/// curve ends on its headline; and a close the engine could not value, which
+/// carries a partial value, never moves an account's curve.
+#[test]
+fn p_curve_ends_on_its_headline_and_ignores_unvalued_closes() {
+    let mut curves = 0usize;
+    let mut unvalued_points = 0usize;
+    for scenario in corpus() {
+        let pipeline = Pipeline::from_scenario(&scenario);
+        let lots = pipeline.lots();
+        let inputs = pipeline.measure_inputs(&lots);
+        let scope = pipeline.portfolio_scope();
+        for spec in all_windows(&scenario) {
+            let window = Window {
+                start: spec.start,
+                end: spec.end,
+            };
+            let mut results = Vec::new();
+            for account in pipeline.series.keys() {
+                if let Ok(result) =
+                    measure_account(&inputs, account, window, MeasureProfile::Full, true)
+                {
+                    results.push((Some(account), result));
+                }
+            }
+            if let Ok(result) = measure_scope(
+                &inputs,
+                "portfolio",
+                &scope,
+                window,
+                MeasureProfile::Full,
+                true,
+            ) {
+                results.push((None, result));
+            }
+            for (account, result) in results {
+                let who = account.map_or("portfolio", |a| a.as_str());
+                let id = format!("{} {} {who}", scenario.id, spec.label);
+                let unvalued: BTreeSet<NaiveDate> = account
+                    .and_then(|a| pipeline.series.get(a))
+                    .map(|series| {
+                        series
+                            .days
+                            .iter()
+                            .filter(|day| day.value_status.is_unavailable_for_returns())
+                            .map(|day| day.date)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for (name, view) in [
+                    ("time-weighted", &result.returns.twr),
+                    ("money-weighted", &result.returns.money_weighted),
+                    ("return on cost", &result.returns.return_on_cost),
+                ] {
+                    let (Some(period), Some(last)) = (view.period, view.series.last()) else {
+                        continue;
+                    };
+                    curves += 1;
+                    assert_eq!(
+                        last.value, period,
+                        "{id}: the {name} curve does not end on its headline"
+                    );
+                    for pair in view.series.windows(2) {
+                        if unvalued.contains(&pair[1].date) {
+                            unvalued_points += 1;
+                            assert_eq!(
+                                pair[1].value, pair[0].value,
+                                "{id}: the {name} curve moves on {}, an unvalued close",
+                                pair[1].date
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(filtered() || curves > 500, "only {curves} curves checked");
+    assert!(
+        filtered() || unvalued_points > 0,
+        "no curve crosses an unvalued close"
     );
 }

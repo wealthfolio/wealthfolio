@@ -1312,6 +1312,23 @@ impl QuoteServiceTrait for InMemoryQuoteService {
             .collect())
     }
 
+    fn get_quote_bounds_for_assets(
+        &self,
+        asset_ids: &[String],
+    ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+        Ok(asset_ids
+            .iter()
+            .filter_map(|asset_id| {
+                let series = self.series(asset_id);
+                let day = |quote: &Quote| quote.timestamp.date_naive();
+                Some((
+                    asset_id.clone(),
+                    (series.first().map(day)?, series.last().map(day)?),
+                ))
+            })
+            .collect())
+    }
+
     fn get_sparse_asset_market_facts(
         &self,
         requests: &[(String, NaiveDate)],
@@ -1495,14 +1512,15 @@ impl QuoteServiceTrait for InMemoryQuoteService {
         not_needed!("QuoteServiceTrait::fetch_quotes_from_provider")
     }
 
+    /// The stored quotes of an asset over the range: no provider here.
     async fn fetch_quotes_for_symbol(
         &self,
-        _asset_id: &str,
+        asset_id: &str,
         _currency: &str,
-        _start: NaiveDate,
-        _end: NaiveDate,
+        start: NaiveDate,
+        end: NaiveDate,
     ) -> Result<Vec<Quote>> {
-        not_needed!("QuoteServiceTrait::fetch_quotes_for_symbol")
+        self.get_quotes_in_range(&HashSet::from([asset_id.to_string()]), start, end)
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

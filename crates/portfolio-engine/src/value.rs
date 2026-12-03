@@ -755,12 +755,63 @@ impl<'a> Valuer<'a> {
             }
             basis_status = basis_status.combine(position.basis_status());
             let Some(quote) = surfaces.quotes.latest_on_or_before(asset, day) else {
-                unpriced += 1;
+                // No observation yet: the position is worth its book cost,
+                // the cost basis the day reports for it, until a quote prices
+                // it (architecture §4.5). Without a cost, or a rate for it, it
+                // stays unpriced, and so does an option contract: its cost
+                // outlives its expiry.
+                let option = self
+                    .resolved
+                    .facts
+                    .assets
+                    .get(asset)
+                    .is_some_and(|a| a.instrument == InstrumentClass::Option);
+                // A cost outside the kernel range makes the day unavailable,
+                // as a quoted value outside it does.
+                let at_cost = if option {
+                    None
+                } else {
+                    match position_book_cost(
+                        &self.fx,
+                        false,
+                        position.currency.as_str(),
+                        position.total_cost_basis,
+                        position.cost_basis_account,
+                        &account_currency,
+                        day,
+                    ) {
+                        Ok(cost) => Some(cost),
+                        Err((DiagnosticCode::ValueOutOfRange, reason)) => {
+                            unpriced += 1;
+                            unavailable = true;
+                            self.report(
+                                DiagnosticCode::ValueOutOfRange,
+                                format!("{}:value:{asset}", self.account),
+                                format!("{reason}; {asset} unpriced"),
+                            );
+                            continue;
+                        }
+                        Err(_) => None,
+                    }
+                }
+                .filter(|cost| !cost.is_zero());
+                let Some(at_cost) = at_cost else {
+                    unpriced += 1;
+                    self.report(
+                        DiagnosticCode::MissingQuote,
+                        format!("{}:{asset}", self.account),
+                        format!("no quote on or before {day} for {asset}; position unpriced"),
+                    );
+                    continue;
+                };
                 self.report(
                     DiagnosticCode::MissingQuote,
-                    format!("{}:{asset}", self.account),
-                    format!("no quote on or before {day} for {asset}; position unpriced"),
+                    format!("{}:{asset}:cost", self.account),
+                    format!("no quote on or before {day} for {asset}; position valued at its cost"),
                 );
+                investment += at_cost;
+                eligible += at_cost;
+                priced += 1;
                 continue;
             };
             let age = (day - quote.day).num_days();
@@ -1682,9 +1733,16 @@ fn priced_events(
                     } => valuer.transfer_units(event, *direction, *quantity),
                     _ => Decimal::ZERO,
                 };
+                let unclassified = match &event.flow.value {
+                    FlowValue::Cash(gross) if priced_as == ScopeBoundary::Unknown => {
+                        Some(*gross).filter(|gross| !gross.is_zero())
+                    }
+                    _ => None,
+                };
                 Some(PricedFlow {
                     amount,
                     source,
+                    unclassified,
                     outflow: match security_outflow {
                         Some(outflow) => outflow,
                         None => {
@@ -1865,6 +1923,23 @@ fn scope_flows(
         stored.source = stored.source.combine(flow.source);
     }
     flows
+}
+
+/// The money that crossed into `scope` on `date`: each account's
+/// activities that day priced as flows, less transfers between the scope's
+/// accounts. A history's first row opens it and carries no flow, so a
+/// measure opening on that row reads the day's deposits and withdrawals
+/// here.
+pub(crate) fn day_flow(
+    effects: &Effects,
+    scope: &[AccountId],
+    date: NaiveDate,
+) -> Option<DailyFlow> {
+    let day = Window {
+        start: Some(date),
+        end: Some(date),
+    };
+    scope_flows(effects, scope, day).remove(&date)
 }
 
 /// Legacy `internal_transfer_adjustments_from_scoped_inputs`: both legs of

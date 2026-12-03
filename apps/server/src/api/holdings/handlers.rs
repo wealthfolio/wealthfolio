@@ -445,7 +445,7 @@ pub async fn get_current_valuation(
         state.account_service.as_ref(),
         state.snapshot_service.as_ref(),
         state.asset_service.as_ref(),
-        state.quote_service.as_ref(),
+        state.quote_service.clone(),
         state.fx_service.as_ref(),
     );
     let valuation = service
