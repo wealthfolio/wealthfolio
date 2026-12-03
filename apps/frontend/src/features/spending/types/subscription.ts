@@ -60,6 +60,10 @@ export interface SubscriptionView extends Subscription {
   payments: SeriesPayment[];
   /** What the expected amount comes to in a year, in its currency. */
   yearlyAmount: number;
+  /** The category of the last payment, if it has one. */
+  categoryId: string | null;
+  /** For an active one, YYYY-MM-DD days it is due from the first of this month, for a year. */
+  dueDates: string[];
 }
 
 /** A recurring payment that was found, with no decision yet. */

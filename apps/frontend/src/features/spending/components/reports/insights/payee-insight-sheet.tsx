@@ -15,6 +15,7 @@ import {
 
 import { useSettingsContext } from "@/lib/settings-provider";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
+import { cn } from "@/lib/utils";
 
 import { usePayeeIndex, usePayeeUsage } from "../../../hooks/use-payees";
 import { useSpendingInsight } from "../../../hooks/use-spending-insight";
@@ -274,7 +275,7 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
                       }
                       className={
                         value > 0
-                          ? "bg-chart-1 block flex-1 rounded-sm"
+                          ? "bg-foreground/60 block flex-1 rounded-sm"
                           : "bg-muted block h-0.5 flex-1 rounded-sm"
                       }
                     />
@@ -309,11 +310,15 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
                       </span>
                       <span className="shrink-0 tabular-nums">{money(category.spent)}</span>
                     </span>
-                    <span className="bg-muted ms-9 block h-1 overflow-hidden rounded-full">
+                    <span className="bg-foreground/5 ms-9 block h-1.5 overflow-hidden rounded-full">
                       <span
-                        className="bg-chart-1 block h-full rounded-full"
+                        className={cn(
+                          "block h-full rounded-full",
+                          !category.color && "bg-foreground/40",
+                        )}
                         style={{
                           width: `${categoryTotal > 0 ? (category.spent / categoryTotal) * 100 : 0}%`,
+                          backgroundColor: category.color ?? undefined,
                         }}
                       />
                     </span>

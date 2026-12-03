@@ -96,7 +96,7 @@ vi.mock("../components/reports/insights/what-changed-stage", () => ({
   ),
 }));
 vi.mock("../components/reports/insights/when-where-stage", () => ({
-  WhenWhereStage: (props: { taxonomyCategories: TaxonomyCategory[] }) => {
+  WhenWhereStage: (props: { taxonomyCategories: TaxonomyCategory[]; payees?: ReactNode }) => {
     stageProps.when = { ...props };
     return (
       <div>
@@ -104,12 +104,13 @@ vi.mock("../components/reports/insights/when-where-stage", () => ({
         <output data-testid="report-category-names">
           {props.taxonomyCategories.map((row) => row.name).join(" / ")}
         </output>
+        {props.payees}
       </div>
     );
   },
 }));
-vi.mock("../components/reports/insights/subscriptions-card", () => ({
-  SubscriptionsCard: () => <div>Subscriptions</div>,
+vi.mock("../components/reports/insights/recurring-stage", () => ({
+  RecurringStage: () => <div>Recurring stage</div>,
 }));
 vi.mock("../components/reports/category-transactions-sheet", () => ({
   CategoryTransactionsSheet: (props: Record<string, unknown>) => {
@@ -185,12 +186,31 @@ describe("payees", () => {
     expect(insightQuery.mock.calls.length).toBeGreaterThan(0);
     for (const [request] of insightQuery.mock.calls) expect(request.payeeIds).toBeUndefined();
     expect(eventsQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
-    expect(screen.getByText("Subscriptions")).toBeInTheDocument();
+  });
+
+  it("shows top payees in When & where, and payments that repeat in their own tab", async () => {
+    const user = userEvent.setup();
+    payees.suggestions = [{ key: "cafe", name: "Cafe", transactionCount: 3 }];
+    renderWith("stage=where");
+    expect(screen.queryByText("Top payees")).not.toBeInTheDocument();
+    expect(screen.queryByText("Recurring stage")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "When & where" }));
+    expect(screen.getByText("Top payees")).toBeInTheDocument();
+    expect(screen.queryByText("Recurring stage")).not.toBeInTheDocument();
+
+    // A period means nothing for them, so none is picked there.
+    expect(screen.getByTestId("spending-period-header")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Recurring" }));
+    expect(screen.getByText("Recurring stage")).toBeInTheDocument();
+    expect(screen.queryByText("Top payees")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("spending-period-header")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("stage=recurring");
   });
 
   it("offers the payees found in bank texts where the payee cards are", () => {
     payees.list = [];
-    renderWith("stage=where");
+    renderWith("stage=when");
     expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
     cleanup();
 
@@ -198,7 +218,7 @@ describe("payees", () => {
       { key: "cafe", name: "Cafe", transactionCount: 3 },
       { key: "bakery", name: "Bakery", transactionCount: 2 },
     ];
-    renderWith("stage=where");
+    renderWith("stage=when");
     expect(screen.getByText("Names found for 5 transactions without a payee.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
   });

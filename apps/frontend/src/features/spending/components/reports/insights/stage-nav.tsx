@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { cn } from "@/lib/utils";
 
-export type InsightsStage = "where" | "changed" | "when";
+export type InsightsStage = "where" | "changed" | "when" | "recurring";
 
 interface StageNavProps {
   stage: InsightsStage;
@@ -19,6 +19,7 @@ export function StageNav({ stage, onStageChange, actions }: StageNavProps) {
       { id: "where", label: t("spending:insights.stageWhere") },
       { id: "changed", label: t("spending:insights.stageChanged") },
       { id: "when", label: t("spending:insights.stageWhen") },
+      { id: "recurring", label: t("spending:insights.stageRecurring") },
     ],
     [t],
   );

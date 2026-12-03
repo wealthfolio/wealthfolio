@@ -3,7 +3,7 @@ import { PrivacyProvider } from "@/context/privacy-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   SubscriptionProposal,
@@ -11,7 +11,7 @@ import type {
   SubscriptionTotals,
   SubscriptionView,
 } from "../../../types/subscription";
-import { SubscriptionsCard } from "./subscriptions-card";
+import { RecurringStage } from "./recurring-stage";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -41,6 +41,30 @@ vi.mock("../../../adapters/subscriptions", () => ({
   mergeSubscriptionDuplicates: mocks.merge,
 }));
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
+vi.mock("@/hooks/use-taxonomies", () => ({
+  useTaxonomy: () => ({
+    data: {
+      categories: [
+        {
+          id: "cat_entertainment",
+          taxonomyId: "spending_categories",
+          parentId: null,
+          name: "Entertainment",
+          icon: null,
+          color: "#ff0000",
+        },
+        {
+          id: "cat_streaming",
+          taxonomyId: "spending_categories",
+          parentId: "cat_entertainment",
+          name: "Streaming",
+          icon: null,
+          color: null,
+        },
+      ],
+    },
+  }),
+}));
 
 const terms = {
   direction: "outflow",
@@ -66,6 +90,8 @@ const view = (
   duplicateIds: [],
   payments: [],
   yearlyAmount: 120,
+  categoryId: null,
+  dueDates: [],
   ...more,
 });
 const found = (
@@ -110,7 +136,7 @@ function renderCard(...overviews: SubscriptionsOverview[]) {
     <QueryClientProvider client={client}>
       <PrivacyProvider>
         <MemoryRouter>
-          <SubscriptionsCard />
+          <RecurringStage />
         </MemoryRouter>
       </PrivacyProvider>
     </QueryClientProvider>,
@@ -128,17 +154,36 @@ async function openFound(user: ReturnType<typeof userEvent.setup>) {
 /** The figure under a label. */
 const figure = (label: string) => screen.getByText(label).nextElementSibling;
 
-/** Opens the sheet of the subscription with this name. */
+/** Opens the sheet of the subscription with this name, from where it is first. */
 async function openSheet(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(await screen.findByRole("button", { name: new RegExp(name) }));
+  const [first] = await screen.findAllByRole("button", { name: new RegExp(name) });
+  await user.click(first);
   return within(await screen.findByRole("dialog"));
 }
 
 beforeEach(() => {
+  // Only the date: what is upcoming counts from today.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 1, 12));
   // Not every mock: the setup's own are still needed.
   for (const mock of Object.values(mocks)) mock.mockReset();
   localStorage.clear();
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** The rows of a group, in order, without the avatars. */
+const group = (name: string) =>
+  within(screen.getByRole("region", { name }))
+    .getAllByRole("button")
+    .map((row) =>
+      [...row.children]
+        .slice(1)
+        .map((part) => part.textContent)
+        .join(""),
+    );
 
 describe("what it shows", () => {
   it("is empty without subscriptions, and can be tried again after a failure", async () => {
@@ -147,10 +192,11 @@ describe("what it shows", () => {
     // Queued before the overview, so the first read fails.
     expect(await screen.findByText("Subscriptions could not load.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(await screen.findByText("No recurring payments yet")).toBeInTheDocument();
+    expect(container).not.toHaveTextContent("$");
   });
 
-  it("shows totals, then what was found, what is expected and what is not", async () => {
+  it("sums them up, names what was found, and lists what is expected and what is not", async () => {
     const { user } = renderCard(
       overview({
         subscriptions: [
@@ -163,44 +209,142 @@ describe("what it shows", () => {
         totals: [total({}), total({ direction: "inflow", monthly: 3000, yearly: 36000 })],
       }),
     );
-    expect(await screen.findByText("Spending per month")).toBeInTheDocument();
-    expect(figure("Spending per month")).toHaveTextContent("$10.00");
-    expect(screen.getByText("$120.00 per year")).toBeInTheDocument();
-    expect(figure("Income per month")).toHaveTextContent("$3,000.00");
+    expect(await screen.findByText("$120.00 per year · 1 active")).toBeInTheDocument();
+    expect(figure("Per month")).toHaveTextContent("$10.00/ mo");
+    expect(screen.getByText("+$3,000.00 income a month")).toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: /Netflix/ })).toHaveTextContent(
-      "Every month · Next on Dec 5",
-    );
-    expect(screen.getByRole("button", { name: /Employer/ })).toHaveTextContent("+$3,000.00");
-    // What was found waits apart, behind one line.
+    // Income keeps its sign, and inactive ones wait at the end.
+    expect(group("Coming up")).toEqual([
+      "EmployerEvery month · Dec 5 · In 4 days+$3,000.00",
+      "NetflixEvery month · Dec 5 · In 4 days$10.00",
+    ]);
+    await user.click(screen.getByText("2 paused or cancelled"));
+    expect(screen.getByText("Every month · Paused")).toBeVisible();
+
+    // What was found is named, and reviewed apart.
     expect(screen.queryByText("Cloud")).not.toBeInTheDocument();
-    expect(screen.getByText("1 recurring payment found in your transactions")).toBeInTheDocument();
+    expect(screen.getByText("Spotted 1 more in your transactions: Cloud")).toBeInTheDocument();
     const proposals = await openFound(user);
     expect(proposals.getByText("Every 2 weeks · Next on Dec 7")).toBeInTheDocument();
     expect(proposals.getByText("3 payments, last on Nov 7")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-
-    await user.click(screen.getByText("2 paused or cancelled"));
-    expect(screen.getByText("Every month · Paused")).toBeVisible();
-    expect(screen.getByText("Every year · Cancelled")).toBeVisible();
   });
 
-  it("says what this month paid and what it still expects", async () => {
-    renderCard(
+  it("groups them by this month, and orders them by date or size", async () => {
+    const { user } = renderCard(
       overview({
-        subscriptions: [view("netflix", "Netflix")],
-        totals: [
-          total({ thisMonth: { paid: 4, left: 6 } }),
-          total({ direction: "inflow", thisMonth: { paid: 0, left: 3000 } }),
+        subscriptions: [
+          view("small", "Small", { nextDate: "2026-12-20", yearlyAmount: 120 }),
+          view("large", "Large", { nextDate: "2026-12-03", yearlyAmount: 600 }),
+          view("done", "Done", {
+            nextDate: "2027-01-01",
+            payments: [{ activityId: "p", date: "2026-12-01", amount: 10 }],
+          }),
+          view("yearly", "Yearly", { nextDate: "2027-03-01", cadence: "yearly" }),
+          // Due last month, and still in its grace days.
+          view("past", "Past", { nextDate: "2026-11-28" }),
+        ],
+        totals: [total({ thisMonth: { paid: 10, left: 60 } })],
+      }),
+    );
+    await screen.findByText("Coming up");
+    expect(group("Coming up").map((row) => row?.split("Every")[0])).toEqual([
+      "Past",
+      "Large",
+      "Small",
+    ]);
+    expect(group("Coming up")[0]).toBe("PastEvery month · Nov 28$10.00");
+    expect(group("Paid this month")).toEqual(["DoneEvery month · Paid Dec 1$10.00"]);
+    expect(group("Later").map((row) => row?.split("Every")[0])).toEqual(["Yearly"]);
+    expect(screen.getByText("1 of 4 paid")).toBeInTheDocument();
+    expect(screen.getByText("$60.00 left to pay")).toBeInTheDocument();
+    expect(screen.getByText("$10.00 paid so far")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Biggest" }));
+    expect(group("Coming up").map((row) => row?.split("Every")[0])).toEqual([
+      "Large",
+      "Past",
+      "Small",
+    ]);
+    await user.click(screen.getByRole("button", { name: "Soonest" }));
+  });
+
+  it("marks the days they are paid and due, a month at a time", async () => {
+    const { user } = renderCard(
+      overview({
+        subscriptions: [
+          view("netflix", "Netflix", { dueDates: ["2026-12-05", "2027-01-05"] }),
+          view("done", "Done", {
+            nextDate: "2027-01-01",
+            dueDates: ["2027-01-01"],
+            payments: [{ activityId: "p", date: "2026-12-01", amount: 10 }],
+          }),
         ],
       }),
     );
-    expect(await screen.findByText("Left to pay this month")).toBeInTheDocument();
-    expect(figure("Left to pay this month")).toHaveTextContent("$6.00");
-    expect(screen.getByText("$4.00 paid so far")).toBeInTheDocument();
-    // Nothing received yet: no bar and no "$0.00 received".
-    expect(figure("Still to come this month")).toHaveTextContent("$3,000.00");
-    expect(screen.queryByText(/received so far/)).not.toBeInTheDocument();
+    const day = (key: string) => document.querySelector(`[data-day="${key}"]`);
+    expect(await screen.findByText("December 2026")).toBeInTheDocument();
+    expect(day("2026-12-05")).toHaveClass("border-foreground/40");
+    expect(day("2026-12-01")).toHaveClass("bg-success/15");
+    // A day without payments is not a button.
+    expect(day("2026-12-02")?.tagName).toBe("SPAN");
+
+    // A day lists what falls on it.
+    await user.click(screen.getByRole("button", { name: "December 5, 2026: Netflix" }));
+    const popover = within(await screen.findByRole("dialog"));
+    expect(popover.getByText("Netflix").closest("li")).toHaveTextContent("NetflixDue$10.00");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Next month" }));
+    expect(screen.getByText("January 2027")).toBeInTheDocument();
+    expect(day("2027-01-05")).toHaveClass("border-foreground/40");
+    expect(day("2027-01-01")).toHaveAttribute("aria-label", "January 1, 2027: Done");
+  });
+
+  it("goes back a year, with what was paid, also by one stopped since", async () => {
+    const { user } = renderCard(
+      overview({
+        subscriptions: [
+          view("gym", "Gym", {
+            status: "cancelled",
+            nextDate: null,
+            dueDates: [],
+            payments: [
+              { activityId: "a", date: "2025-12-03", amount: 40 },
+              { activityId: "b", date: "2026-11-03", amount: 45 },
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText("December 2026")).toBeInTheDocument();
+    const previous = screen.getByRole("button", { name: "Previous month" });
+    await user.click(previous);
+    await user.click(screen.getByRole("button", { name: "November 3, 2026: Gym" }));
+    expect(within(await screen.findByRole("dialog")).getByText("Paid")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    for (let month = 1; month < 12; month++) await user.click(previous);
+    expect(screen.getByText("December 2025")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "December 3, 2025: Gym" })).toBeInTheDocument();
+    expect(previous).toBeDisabled();
+  });
+
+  it("says where the money goes, by top category a month", async () => {
+    renderCard(
+      overview({
+        subscriptions: [
+          view("netflix", "Netflix", { categoryId: "cat_streaming", yearlyAmount: 120 }),
+          view("gym", "Gym", { categoryId: null, yearlyAmount: 240 }),
+          view("job", "Employer", { direction: "inflow", categoryId: "cat_streaming" }),
+        ],
+      }),
+    );
+    const where = within(
+      (await screen.findByRole("heading", { name: "Where it goes" })).closest("section")!,
+    );
+    expect(where.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Uncategorized$20.00 / mo",
+      "Entertainment$10.00 / mo",
+    ]);
   });
 
   it("gives each currency's total when one has no exchange rate", async () => {
@@ -221,11 +365,9 @@ describe("what it shows", () => {
         ],
       }),
     );
-    expect((await screen.findByText("Spending per month")).parentElement).toHaveTextContent(
-      "Spending per month€20.00$10.00",
+    expect((await screen.findByText("Per month")).parentElement).toHaveTextContent(
+      "Per month€20.00$10.00No single total: 1 of 3 has no exchange rate. · 3 active",
     );
-    expect(screen.queryByText(/per year/)).not.toBeInTheDocument();
-    expect(screen.getByText("No single total: 1 of 3 has no exchange rate.")).toBeInTheDocument();
   });
 
   it("never says a missing payment was not made", async () => {
@@ -238,12 +380,11 @@ describe("what it shows", () => {
         ],
       }),
     );
-    expect(await screen.findByRole("button", { name: /Imported/ })).toHaveTextContent(
-      "Nov 5 payment not found",
-    );
-    expect(screen.getByRole("button", { name: /Waiting/ })).toHaveTextContent(
-      "Nov 5 not imported yet",
-    );
+    await screen.findByText("Coming up");
+    expect(group("Coming up")).toEqual([
+      "ImportedEvery month · Dec 5 · In 4 daysNov 5 payment not found$10.00",
+      "WaitingEvery month · Dec 5 · In 4 daysNov 5 not imported yet$10.00",
+    ]);
     expect(document.body).not.toHaveTextContent(/missed|unpaid|overdue/i);
   });
 
@@ -258,8 +399,8 @@ describe("what it shows", () => {
         totals: [total({})],
       }),
     );
-    expect(await screen.findByText("Spending per month")).toBeInTheDocument();
-    expect(figure("Spending per month")).toHaveTextContent("••••");
+    expect(await screen.findByText("Per month")).toBeInTheDocument();
+    expect(figure("Per month")).toHaveTextContent("••••");
     expect(document.body).not.toHaveTextContent("$");
     const sheet = await openSheet(user, "Netflix");
     expect(sheet.getByRole("button", { name: "Use ••••" })).toBeInTheDocument();
@@ -269,6 +410,9 @@ describe("what it shows", () => {
   it("shows the first rows of a long list, and the rest on request", async () => {
     const names = Array.from({ length: 7 }, (_, index) => `Plan ${index + 1}`);
     const { user } = renderCard(overview({ proposals: names.map((name) => found(name, name)) }));
+    expect(
+      await screen.findByText("Spotted 7 more in your transactions: Plan 1, Plan 2, Plan 3, …"),
+    ).toBeInTheDocument();
     const proposals = await openFound(user);
     proposals.getByText("Plan 5");
     expect(proposals.queryByText("Plan 6")).not.toBeInTheDocument();
@@ -278,7 +422,9 @@ describe("what it shows", () => {
 
   it("lays out a name by its own direction", async () => {
     renderCard(overview({ subscriptions: [view("a", "مخبز الزاوية")] }));
-    expect(await screen.findByText("مخبز الزاوية")).toHaveAttribute("dir", "auto");
+    for (const name of await screen.findAllByText("مخبز الزاوية")) {
+      expect(name).toHaveAttribute("dir", "auto");
+    }
   });
 });
 
@@ -329,7 +475,7 @@ describe("decisions", () => {
     expect(await screen.findByText("1 dismissed")).toBeInTheDocument();
     expect(mocks.update).toHaveBeenCalledTimes(2);
     expect(mocks.update).toHaveBeenLastCalledWith("gym", { status: "active" });
-    expect(screen.getByRole("button", { name: /^Gym/ })).toHaveTextContent("Next on Dec 5");
+    expect(group("Coming up")[0]).toMatch(/^Gym/);
     expect(screen.queryByRole("button", { name: "Confirm Gym" })).not.toBeInTheDocument();
   });
 
@@ -429,7 +575,7 @@ describe("decisions", () => {
     );
     const strip = sheet.getByRole("img", { name: "Paid in 3 of the last 12 months" });
     const cell = (month: string) => strip.querySelector(`[data-month="${month.slice(0, 7)}"]`);
-    expect(cell(monthsAgo(0))).toHaveClass("bg-chart-1");
+    expect(cell(monthsAgo(0))).toHaveClass("bg-success/65");
     expect(cell(monthsAgo(4))).toHaveClass("border-warning");
     expect(cell(monthsAgo(3))).toHaveClass("bg-muted");
     // The amounts differ, so the heights follow them.
@@ -464,16 +610,13 @@ describe("decisions", () => {
       overview({ subscriptions: [view("netflix", "Netflix", { duplicateIds: ["b"] })] }),
       overview({ subscriptions: [view("netflix", "Netflix")] }),
     );
-    expect(await screen.findByRole("button", { name: /Netflix/ })).toHaveTextContent(
-      "Saved more than once",
-    );
+    await screen.findByText("Coming up");
+    expect(group("Coming up")[0]).toContain("Saved more than once");
     const sheet = await openSheet(user, "Netflix");
     expect(mocks.merge).not.toHaveBeenCalled();
     await user.click(sheet.getByRole("button", { name: "Merge" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(mocks.merge.mock.calls[0][0]).toBe("netflix");
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Netflix/ })).not.toHaveTextContent("more than"),
-    );
+    await waitFor(() => expect(group("Coming up")[0]).not.toContain("more than"));
   });
 });

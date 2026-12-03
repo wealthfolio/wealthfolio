@@ -139,8 +139,11 @@ impl SubscriptionService {
                         .map(|index| (&payments[*index]).into())
                         .collect(),
                     yearly_amount,
+                    category_id: last_payment.and_then(|payment| payment.category_id.clone()),
+                    due_dates: Vec::new(),
                 };
                 if view.subscription.status == SubscriptionStatus::Active {
+                    view.due_dates = due_dates(view.subscription.schedule(), as_of);
                     view.new_amount = membership.new_amount(&payments, schedule, unit);
                     let last_slot = last_paid.map(|(slot, _)| slot);
                     if let Some(due) = view.subscription.schedule().next_due(last_slot, as_of) {
@@ -319,6 +322,29 @@ impl SubscriptionService {
     }
 }
 
+/// The dates of a schedule from the first of `as_of`'s month, for twelve
+/// months.
+fn due_dates(schedule: Schedule, as_of: NaiveDate) -> Vec<NaiveDate> {
+    let Some(start) = as_of.with_day(1) else {
+        return Vec::new();
+    };
+    let Some(end) = start.checked_add_months(Months::new(12)) else {
+        return Vec::new();
+    };
+    let Some((first, _)) = schedule.nearest(start) else {
+        return Vec::new();
+    };
+    let mut dates = Vec::new();
+    let mut index = first - 1;
+    while let Some(date) = schedule.slot(index).filter(|date| *date < end) {
+        if date >= start {
+            dates.push(date);
+        }
+        index += 1;
+    }
+    dates
+}
+
 /// How many dates of a schedule fall from `next` to `end`, both included.
 fn due_between(schedule: Schedule, next: NaiveDate, end: NaiveDate) -> u32 {
     let Some((mut index, _)) = schedule.nearest(next) else {
@@ -345,6 +371,24 @@ fn monthly_amount(amount: Decimal, cadence: Cadence) -> Decimal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_due_dates_run_twelve_months_from_the_first_of_the_month() {
+        let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let monthly = Schedule {
+            cadence: Cadence::Monthly,
+            anchor: date("2026-01-31"),
+        };
+        let dates = due_dates(monthly, date("2026-04-10"));
+        assert_eq!(dates.len(), 12);
+        assert_eq!(dates[0], date("2026-04-30"));
+        assert_eq!(dates[11], date("2027-03-31"));
+        let yearly = Schedule {
+            cadence: Cadence::Yearly,
+            anchor: date("2025-04-01"),
+        };
+        assert_eq!(due_dates(yearly, date("2026-04-10")), [date("2026-04-01")]);
+    }
 
     #[test]
     fn the_dates_left_in_a_month_are_counted_from_the_next_one() {

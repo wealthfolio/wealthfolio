@@ -270,6 +270,11 @@ pub struct SubscriptionView {
     pub payments: Vec<SeriesPayment>,
     /// What the expected amount comes to in a year, in its currency.
     pub yearly_amount: Decimal,
+    /// The category of the last payment, if it has one.
+    pub category_id: Option<String>,
+    /// For an active one, the days it is due from the first of this month,
+    /// for twelve months.
+    pub due_dates: Vec<NaiveDate>,
 }
 
 /// A found series the user has not decided about.
