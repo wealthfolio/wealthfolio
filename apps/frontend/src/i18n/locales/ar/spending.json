@@ -1120,6 +1120,10 @@
     "deleteTitle_zero": "حذف المعاملات",
     "deselect": "إلغاء تحديد المعاملة",
     "duplicate": "تكرار",
+    "makeRecurring": "اجعلها متكررة…",
+    "confirmRecurring": "تأكيد كدفعة متكررة",
+    "viewRecurring": "عرض الدفعة المتكررة",
+    "nowRecurring": "أصبحت {{name}} دفعة متكررة",
     "linkTransfer": "ربط التحويل...",
     "markReimbursement": "وضع علامة كمبلغ مسترد",
     "neutral": "محايد",
@@ -1672,5 +1676,15 @@
     "legendPaid": "مدفوعة",
     "legendDue": "مستحقة",
     "whereItGoes": "أين تذهب"
+  },
+  "makeRecurring": {
+    "title": "اجعلها متكررة",
+    "description": "سيتوقع Wealthfolio هذه الدفعة مجددًا ويطابق الدفعات التالية.",
+    "payee": "المستفيد",
+    "choosePayee": "اختر مستفيدًا",
+    "payeeNeeded": "تُحفظ الدفعات المتكررة حسب المستفيد. وستحصل هذه المعاملة على المستفيد أيضًا.",
+    "howOften": "كم مرة",
+    "from": "بدءًا من {{date}}، يوم هذه المعاملة.",
+    "save": "تتبعها كدفعة متكررة"
   }
 }
