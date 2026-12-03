@@ -68,11 +68,6 @@ export function DateRangeFields({ value, onChange, layout = "inline", disabled, 
     onChange(next.from || next.to ? { from: next.from, to: next.to } : undefined);
   };
 
-  const handleChange = (side: Side, date: Date | undefined) => {
-    setDraft((current) => ({ ...current, [side]: date }));
-    apply({ from, to, [side]: date });
-  };
-
   // The start picked by a first click in the calendar, until the end is.
   const [pendingStart, setPendingStart] = React.useState<Date | null>(null);
   const pendingRef = React.useRef<Date | null>(null);
@@ -80,6 +75,16 @@ export function DateRangeFields({ value, onChange, layout = "inline", disabled, 
   const setPending = (date: Date | null) => {
     pendingRef.current = date;
     setPendingStart(date);
+  };
+
+  // A typed date pairs with what the other field shows, which may be a date
+  // typed there and refused while it was out of order; it also replaces a
+  // first click in the calendar.
+  const handleChange = (side: Side, date: Date | undefined) => {
+    const next = { ...draft, [side]: date };
+    setPending(null);
+    setDraft(next);
+    apply(next);
   };
 
   const pickRange = (next: { from: Date | undefined; to: Date | undefined }) => {
