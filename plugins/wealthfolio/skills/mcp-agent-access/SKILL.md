@@ -35,7 +35,10 @@ Design notes: `docs/architecture/cli-mcp-agent-access.md`
    Self-hosted: set `WF_MCP_ENABLED=true` (see `.env.web.example`; default
    `false`). Non-loopback listen addresses require app auth
    (`WF_AUTH_PASSWORD_HASH` or OIDC). Optional: `WF_MCP_ALLOWED_HOSTS`,
-   `WF_MCP_AUDIT_ENABLED`.
+   `WF_MCP_AUDIT_ENABLED`. Compose already forwards `WF_MCP_ENABLED` and
+   `WF_MCP_AUDIT_ENABLED`; add `WF_MCP_ALLOWED_HOSTS` yourself (compose override
+   / environment entry) if you want Host pinning — unset disables host
+   validation in the server.
 3. Create a Personal Access Token. Prefer the **Read-only** preset unless writes
    are required. Copy the token once; the UI also offers ready-to-paste Claude
    Code / Codex / JSON snippets.
@@ -107,10 +110,12 @@ token.
 }
 ```
 
-Self-hosted users point `url` at their server origin’s `/mcp`. Keep any
-`X-WF-Profile-Id` header from the UI-generated snippet: omission selects the
-default profile, so a token minted in a non-default profile will not
-authenticate against that profile without the header.
+Self-hosted users point `url` at their server origin’s `/mcp`. Remote origins
+must use HTTPS or a trusted encrypted tunnel; plain HTTP applies only to
+loopback addresses. Keep any `X-WF-Profile-Id` header from the UI-generated
+snippet: omission selects the default profile, so a token minted in a
+non-default profile will not authenticate against that profile without the
+header.
 
 ## Agent behavior
 
