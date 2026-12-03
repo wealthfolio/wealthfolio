@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { DateRange } from "react-day-picker";
 import { useTranslation } from "react-i18next";
 import { performanceViewSeries } from "@/lib/performance";
+import { ALL_TIME_START_DATE } from "@/lib/performance-date-range";
 import { earliestPerformanceStartDate } from "../performance-chart-series";
 
 /** The first date of a loaded result's series. */
@@ -130,11 +131,16 @@ export function useCalculatePerformanceHistory({
   // or it failed or has no history), a bounded benchmark starts with the range
   // and an all-time one where the other accounts start: without a start date
   // the backend gives a symbol only its last year, so its line would be short.
+  // All-time benchmarks compared without any account load their whole history.
   const settled = (query: UseQueryResult<PerformanceResult>) => query.isSuccess || query.isError;
   const startAccountIndex = accountItems.findIndex((item) => item.id === benchmarkStartItemId);
   const startAccountQuery = accountQueries[Math.max(startAccountIndex, 0)];
   const startAccountDate = seriesStartDate(startAccountQuery);
-  const fallbackStartDate = isAllTime ? earliestSeriesDate(accountQueries) : startDate;
+  const fallbackStartDate = !isAllTime
+    ? startDate
+    : accountItems.length > 0
+      ? earliestSeriesDate(accountQueries)
+      : ALL_TIME_START_DATE;
   // An incomplete range sends no request, so nothing is waited for.
   const waitingForAccounts =
     enabled &&
