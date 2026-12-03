@@ -1425,6 +1425,8 @@ pub(crate) mod tests {
         description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
         /// The payee names the stored rows' sources gave, by activity.
         imported_payees: Arc<Mutex<HashMap<String, String>>>,
+        /// User edits committed after the service read a row and before its next write.
+        notes_before_update: Arc<Mutex<HashMap<String, String>>>,
     }
 
     impl MockActivityRepository {
@@ -1701,6 +1703,14 @@ pub(crate) mod tests {
                 .iter_mut()
                 .find(|activity| activity.id == activity_update.id)
                 .ok_or_else(|| Error::Unexpected("Activity not found".to_string()))?;
+            if let Some(note) = self
+                .notes_before_update
+                .lock()
+                .unwrap()
+                .remove(&existing.id)
+            {
+                existing.notes = Some(note);
+            }
             let asset_id_patch = activity_update.asset.as_ref().map(|asset| asset.id.clone());
 
             existing.account_id = activity_update.account_id;
@@ -2478,6 +2488,11 @@ pub(crate) mod tests {
             timezone: Some("America/Toronto".to_string()),
         };
 
+        activity_repository
+            .notes_before_update
+            .lock()
+            .unwrap()
+            .insert("exp".into(), "Reviewed expiry".into());
         let moved = match_option_expiry_contracts(
             activity_service.clone(),
             account_service.clone(),
@@ -2495,7 +2510,7 @@ pub(crate) mod tests {
         assert_eq!(stored.quantity, Some(dec!(2)));
         assert_eq!(stored.subtype.as_deref(), Some("OPTION_EXPIRY"));
         assert_eq!(stored.activity_date, at);
-        assert_eq!(stored.notes.as_deref(), Some("Option expired: RGLD"));
+        assert_eq!(stored.notes.as_deref(), Some("Reviewed expiry"));
         assert!(!stored.needs_review);
 
         // The engine now closes the contracts at zero proceeds: the premium
@@ -16792,6 +16807,11 @@ pub(crate) mod tests {
             .expect("a withdrawal has candidates");
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].activity.id, "deposit");
+        repository
+            .notes_before_update
+            .lock()
+            .unwrap()
+            .insert("deposit".into(), "Confirmed deposit".into());
 
         let pair = service
             .convert_to_internal_transfer(ConvertToTransferRequest {
@@ -16805,6 +16825,7 @@ pub(crate) mod tests {
             .expect("conversion should succeed");
 
         assert_eq!(pair.transfer_in.id, "deposit");
+        assert_eq!(pair.transfer_in.notes.as_deref(), Some("Confirmed deposit"));
         assert_eq!(pair.transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
         // The deposit keeps its own posting date.
         assert_eq!(
@@ -25292,7 +25313,6 @@ pub(crate) mod tests {
             "activityType": stored.activity_type,
             "activityDate": stored.activity_date.to_rfc3339(),
             "currency": stored.currency,
-            "notes": stored.notes,
             "description": description,
         }))
         .expect("update")

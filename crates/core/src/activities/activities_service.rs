@@ -2329,7 +2329,7 @@ impl ActivityService {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some(activity.notes.clone()),
+            notes: None,
             description: None,
             fx_rate: None,
             metadata: Self::internal_transfer_metadata(),
