@@ -46,8 +46,6 @@ export interface WhenWhereStageProps {
   onNextWindow: () => void;
   /** Fired when a heatmap cell is clicked. Weekday is Mon=0..Sun=6, hours are [start, end). */
   onHeatmapCellClick?: (weekday: number, startHour: number, endHour: number) => void;
-  /** The payees the events are limited to. */
-  payeeIds?: string[];
 }
 
 export function WhenWhereStage({
@@ -68,7 +66,6 @@ export function WhenWhereStage({
   onPrevWindow,
   onNextWindow,
   onHeatmapCellClick,
-  payeeIds,
 }: WhenWhereStageProps) {
   // Derived: user's pick wins if it's still in the list; otherwise fall back to
   // the first event. Avoids the prop-mirror useEffect pattern.
@@ -149,7 +146,6 @@ export function WhenWhereStage({
                 accountTypeById={accountTypeById}
                 dailySpendByDate={dailySpendByDate}
                 onSelect={setOverride}
-                payeeIds={payeeIds}
               />
             )}
           </>

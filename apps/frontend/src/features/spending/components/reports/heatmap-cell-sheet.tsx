@@ -43,8 +43,6 @@ interface HeatmapCellSheetProps {
   timezone?: string | null;
   currency: string;
   customRange?: SpendingDateRange;
-  /** The payees `activities` is limited to. */
-  payeeIds?: string[];
 }
 
 /**
@@ -62,7 +60,6 @@ export function HeatmapCellSheet({
   timezone,
   currency,
   customRange,
-  payeeIds,
 }: HeatmapCellSheetProps) {
   const localizationSettings = useLocalizationSettings();
   const amountFormatting = useAmountFormatting();
@@ -129,9 +126,8 @@ export function HeatmapCellSheet({
     params.set("tab", "spending");
     params.set("from", formatDateISO(customRange?.from ?? start));
     params.set("to", formatDateISO(customRange?.to ?? end));
-    if (payeeIds) params.set("payees", payeeIds.join(","));
     return `/activities?${params.toString()}`;
-  }, [customRange, payeeIds]);
+  }, [customRange]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

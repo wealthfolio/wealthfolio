@@ -310,9 +310,6 @@ function PayeeDetails({
         <Link to={`/activities?tab=spending&payees=${payee.id}`} className={link}>
           {t("spending:payees.openTransactions")}
         </Link>
-        <Link to={`/insights?tab=spending&stage=where&payees=${payee.id}`} className={link}>
-          {t("spending:payees.openInsights")}
-        </Link>
       </div>
     </section>
   );
