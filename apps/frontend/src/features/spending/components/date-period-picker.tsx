@@ -23,7 +23,7 @@ import {
 import { Calendar as PeriodCalendar } from "@wealthfolio/ui/components/ui/calendar-rac";
 
 import { monthKeyFromParts, monthRange, parseMonthKey } from "../lib/month-period";
-import { yearRange } from "../lib/year-period";
+import { MIN_CALENDAR_YEAR, yearRange } from "../lib/year-period";
 
 function monthStart(monthKey: string | null | undefined): CalendarDate | null {
   const parts = parseMonthKey(monthKey);
@@ -182,6 +182,7 @@ export function DatePeriodPicker({
             pickLevel="year"
             value={customYear !== null ? new CalendarDate(customYear, 1, 1) : null}
             defaultFocusedValue={new CalendarDate(customYear ?? maxYear, 1, 1)}
+            minValue={new CalendarDate(MIN_CALENDAR_YEAR, 1, 1)}
             maxValue={new CalendarDate(maxYear, 12, 31)}
             onPickPeriod={(start) => {
               onCustomYearChange(start.year);
@@ -204,7 +205,16 @@ export function DatePeriodPicker({
         {onCustomRangeChange && (
           <button
             type="button"
-            onClick={() => setMode(mode === "range" ? "month" : "range")}
+            onClick={() => {
+              // The panel reopens on the last complete dates, so Apply follows them.
+              if (mode !== "range") {
+                setDraft(({ range }) => ({
+                  range,
+                  canApply: canApplyDateRange(range, allowOpenEnded),
+                }));
+              }
+              setMode(mode === "range" ? "month" : "range");
+            }}
             className="text-muted-foreground hover:text-foreground focus-visible:ring-ring me-auto rounded-sm text-xs whitespace-nowrap underline decoration-current/40 underline-offset-4 transition-colors focus-visible:ring-2 focus-visible:outline-none"
           >
             {t(

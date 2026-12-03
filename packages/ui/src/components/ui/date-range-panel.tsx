@@ -61,7 +61,7 @@ export function canApplyDateRange(draft: DateRangePanelValue | undefined, allowO
  * Start and End fields over a calendar, editing a draft range. In the calendar
  * a first click picks the start and a second the end, the same day twice for
  * that day alone; once the End field has been used, a click sets only the end,
- * unless the day falls before the start.
+ * with no start or one on or before it, and otherwise starts a new range.
  */
 export function DateRangePanel({
   defaultValue,
@@ -79,6 +79,8 @@ export function DateRangePanel({
   const [draft, setDraft] = React.useState<Draft>({ from: defaultValue?.from, to: defaultValue?.to });
   // Fields holding text that does not read as a date, such as a date half typed.
   const [unreadable, setUnreadable] = React.useState<Record<Side, boolean>>({ from: false, to: false });
+  // Bumped when a calendar click rewrites both fields, even with an unchanged date.
+  const [resetKey, setResetKey] = React.useState(0);
   // After a first click in the calendar, the next one at or after it is the end.
   const [awaitingEnd, setAwaitingEnd] = React.useState(false);
   const [activeSide, setActiveSide] = React.useState<Side>("from");
@@ -110,7 +112,8 @@ export function DateRangePanel({
     const day = value.toDate(timeZone);
     const readable = { from: false, to: false };
     const from = draft.from;
-    if (from && day >= from && (awaitingEnd || activeSide === "to")) {
+    setResetKey((key) => key + 1);
+    if (from ? day >= from && (awaitingEnd || activeSide === "to") : activeSide === "to") {
       setAwaitingEnd(false);
       update({ from, to: day }, readable);
       return;
@@ -169,6 +172,7 @@ export function DateRangePanel({
               onTypedMonth={setFocused}
               onFocus={() => setActiveSide(side)}
               onKeyDown={(event) => handleKeyDown(side, event)}
+              resetKey={resetKey}
               isInvalid={reversed}
             />
           </div>

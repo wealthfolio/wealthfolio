@@ -140,6 +140,8 @@ interface DateTextFieldProps {
   onReadableChange?: (readable: boolean) => void;
   onFocus?: () => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  /** A new value rewrites the text from `value`, even when the date is the same. */
+  resetKey?: number;
   id?: string;
   "aria-label"?: string;
   disabled?: boolean;
@@ -159,6 +161,7 @@ export function DateTextField({
   onReadableChange,
   onFocus,
   onKeyDown,
+  resetKey,
   id,
   "aria-label": ariaLabel,
   disabled,
@@ -173,12 +176,17 @@ export function DateTextField({
 
   const [text, setText] = React.useState(() => (value ? formatDate(value, pattern) : ""));
   const [shown, setShown] = React.useState(value);
-  // The text is read in the current pattern, so a new locale order rewrites it.
+  // The text is read in the current pattern, so a new locale order rewrites it;
+  // an edit that is not a date yet stays as typed, still flagged to the caller.
   const [shownPattern, setShownPattern] = React.useState(pattern);
-  if (!sameDay(shown, value) || shownPattern !== pattern) {
+  const [shownReset, setShownReset] = React.useState(resetKey);
+  if (!sameDay(shown, value) || shownPattern !== pattern || shownReset !== resetKey) {
+    const onlyPattern = sameDay(shown, value) && shownReset === resetKey;
+    const editing = text !== "" && !(typedDate(readTyped(text, shownPattern), shownPattern) instanceof CalendarDate);
     setShown(value);
     setShownPattern(pattern);
-    setText(value ? formatDate(value, pattern) : "");
+    setShownReset(resetKey);
+    if (!(onlyPattern && editing)) setText(value ? formatDate(value, pattern) : "");
   }
 
   const inputRef = React.useRef<HTMLInputElement>(null);

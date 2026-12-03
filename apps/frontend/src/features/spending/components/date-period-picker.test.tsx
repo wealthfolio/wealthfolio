@@ -52,6 +52,22 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     expect(onYear).toHaveBeenLastCalledWith(null);
   });
 
+  it("stops the years at 1970", async () => {
+    const user = userEvent.setup();
+    render(
+      <DatePeriodPicker
+        customMonth={null}
+        customYear={1975}
+        maxYear={2025}
+        onCustomMonthChange={vi.fn()}
+        onCustomYearChange={vi.fn()}
+      />,
+    );
+    await open(user);
+    expect(screen.getByRole("button", { name: "1970" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "1969" })).toBeDisabled();
+  });
+
   it("shows the selected period on the picker and restores focus after browsing", async () => {
     const user = userEvent.setup();
     render(
@@ -213,6 +229,19 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
       from: new Date(2025, 5, 10),
       to: undefined,
     });
+  });
+
+  it("enables Apply on the restored dates after leaving a half-typed date for the months", async () => {
+    const { user, onCustomRangeChange } = setup(range);
+    await open(user);
+    await user.tripleClick(screen.getByLabelText("Start date"));
+    await user.keyboard("0601");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Choose a month" }));
+    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onCustomRangeChange).toHaveBeenCalledWith(range);
   });
 
   it("reopens the active range in its fields, and keeps it when switching to the months and back", async () => {

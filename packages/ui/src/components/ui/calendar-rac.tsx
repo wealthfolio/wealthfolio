@@ -15,6 +15,7 @@ import {
   endOfMonth,
   endOfYear,
   getLocalTimeZone,
+  GregorianCalendar,
   isSameDay,
   isSameMonth,
   isSameYear,
@@ -223,8 +224,8 @@ function CalendarViewHeader({
 
   const spacer = <span className={cn("size-9 shrink-0", large && "size-11")} aria-hidden="true" />;
   const showUp = () => {
-    // The title of the second month opens the months around that one.
-    if (view === "day" && monthOffset > 0) state.setFocusedDate(state.visibleRange.start.add({ months: monthOffset }));
+    // Each month's title opens the months around that one, wherever the focus is.
+    if (view === "day") state.setFocusedDate(state.visibleRange.start.add({ months: monthOffset }));
     if (up) onViewChange(up.view);
   };
 
@@ -747,6 +748,8 @@ function Calendar({
       {...props}
       {...(visibleMonths === 2 && { visibleDuration: { months: 2 }, pageBehavior: "single" as const })}
       {...(keepFieldFocus && { autoFocus: false })}
+      // A picked month or year is a Gregorian one, whatever calendar the locale uses.
+      {...(pickLevel !== "day" && !props.createCalendar && { createCalendar: () => new GregorianCalendar() })}
       className={composeRenderProps(className, (className) => cn(large ? "w-full" : "w-fit", className))}
     >
       <RangeHighlightContext.Provider value={rangeHighlight ?? null}>
