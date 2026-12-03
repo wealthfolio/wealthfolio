@@ -149,6 +149,70 @@ describe("DateRangeFields typing", () => {
   });
 });
 
+describe("DateRangeFields review fixes", () => {
+  it("pairs a typed date with the date typed in the other field, even one refused while out of order", async () => {
+    const { user, onChange, field } = renderFields({
+      from: day("2026-03-01"),
+      to: day("2026-03-31"),
+    });
+
+    await user.tripleClick(field("Start"));
+    await user.keyboard("01042026");
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.tripleClick(field("End"));
+    await user.keyboard("30042026");
+    expect(onChange).toHaveBeenCalledWith({ from: day("2026-04-01"), to: day("2026-04-30") });
+    expect(field("Start")).toHaveValue("01/04/2026");
+  });
+
+  it("drops a first click in the calendar once a date is typed instead", async () => {
+    const { user, onChange, field } = renderFields({
+      from: day("2026-01-01"),
+      to: day("2026-01-20"),
+    });
+
+    await user.click(field("Start"));
+    await user.click(await screen.findByRole("button", { name: dayName("5 January 2026") }));
+    await user.tripleClick(field("Start"));
+    await user.keyboard("10012026");
+    expect(onChange).toHaveBeenLastCalledWith({ from: day("2026-01-10"), to: day("2026-01-20") });
+
+    await user.click(document.body);
+    await waitFor(() => expect(screen.queryByRole("grid")).not.toBeInTheDocument());
+    expect(onChange).toHaveBeenLastCalledWith({ from: day("2026-01-10"), to: day("2026-01-20") });
+  });
+
+  it("rewrites the date in the new order when the locale changes", () => {
+    const value = { from: day("2026-03-15"), to: undefined };
+    const { rerender } = render(
+      <FormattingProvider locale="en-GB" uiLocale="en">
+        <DateRangeFields value={value} onChange={vi.fn()} />
+      </FormattingProvider>,
+    );
+    expect(screen.getByRole("textbox", { name: "Start" })).toHaveValue("15/03/2026");
+
+    rerender(
+      <FormattingProvider locale="en-US" uiLocale="en">
+        <DateRangeFields value={value} onChange={vi.fn()} />
+      </FormattingProvider>,
+    );
+    expect(screen.getByRole("textbox", { name: "Start" })).toHaveValue("03/15/2026");
+  });
+
+  it("keeps the focus in the field while moving through the calendar's levels", async () => {
+    const { user, field } = renderFields({ from: day("2026-01-10"), to: undefined });
+
+    await user.click(field("Start"));
+    await user.click(await screen.findByRole("button", { name: /^January 2026\s*Choose month$/ }));
+    expect(field("Start")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Next year" }));
+    await user.click(screen.getByRole("button", { name: "March 2027" }));
+    expect(field("Start")).toHaveFocus();
+    expect(screen.getByRole("button", { name: /^March 2027\s*Choose month$/ })).toBeInTheDocument();
+  });
+});
+
 describe("DateRangeFields calendar", () => {
   it("shows the current month on a click, leaving the focus in the field for typing", async () => {
     const { user, onChange, field } = renderFields();

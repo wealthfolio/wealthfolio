@@ -186,8 +186,11 @@ export function DateTextField({
 
   const [text, setText] = React.useState(() => (value ? formatDate(value, pattern) : ""));
   const [shown, setShown] = React.useState(value);
-  if (!sameDay(shown, value)) {
+  // The text is read in the current pattern, so a new locale order rewrites it.
+  const [shownPattern, setShownPattern] = React.useState(pattern);
+  if (!sameDay(shown, value) || shownPattern !== pattern) {
     setShown(value);
+    setShownPattern(pattern);
     setText(value ? formatDate(value, pattern) : "");
   }
 
@@ -275,6 +278,15 @@ export function DateTextField({
     pattern,
   );
 
+  // Wide enough for a whole date as well as the placeholder, which can be one
+  // character a part (年/月/日).
+  const fieldWidth = Math.max(
+    placeholder.length,
+    pattern.order.reduce((width, part) => width + DIGITS[part], 0) +
+      pattern.separators[0].length +
+      pattern.separators[1].length,
+  );
+
   return (
     <>
       <div
@@ -324,7 +336,7 @@ export function DateTextField({
           onBlur={(event) => {
             if (!isInside(event.relatedTarget)) close();
           }}
-          style={appearance === "filter" ? { width: `${placeholder.length + 1}ch` } : undefined}
+          style={appearance === "filter" ? { width: `${fieldWidth + 1}ch` } : undefined}
           className={cn(
             "placeholder:text-muted-foreground/70 min-w-0 bg-transparent text-start tabular-nums outline-none",
             appearance === "field" && "flex-1",
