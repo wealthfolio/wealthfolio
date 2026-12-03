@@ -136,7 +136,7 @@ const INTERVAL_DESCRIPTIONS: Record<SpendingDashboardPeriod, string> = {
   "1Y": "spending:tabContent.interval1Y",
 };
 
-// The three insights stages, surfaced as a "Dig deeper" strip under Recent
+// The insights stages, surfaced as a "Dig deeper" strip under Recent
 // activity. Mirrors the StageNav on the /insights spending tab.
 const INSIGHT_STAGES = [
   {
@@ -157,6 +157,12 @@ const INSIGHT_STAGES = [
     subKey: "spending:tabContent.stageWhenSub",
     Icon: Icons.Calendar,
   },
+  {
+    stage: "recurring",
+    labelKey: "spending:tabContent.stageRecurringLabel",
+    subKey: "spending:tabContent.stageRecurringSub",
+    Icon: Icons.RefreshCw,
+  },
 ] as const;
 
 // No period in these links: insights shows the period shown on the tab, which
@@ -165,6 +171,7 @@ const dashboardInsightHref = {
   where: "/insights?tab=spending&stage=where",
   changed: "/insights?tab=spending&stage=changed",
   when: "/insights?tab=spending&stage=when",
+  recurring: "/insights?tab=spending&stage=recurring",
   cashflow: "/insights?tab=spending&stage=where#cashflow",
 } satisfies Record<(typeof INSIGHT_STAGES)[number]["stage"] | "cashflow", string>;
 
@@ -1508,7 +1515,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 <h2 className="pb-2 text-sm font-semibold tracking-tight">
                   {t("spending:tabContent.digDeeper")}
                 </h2>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   {INSIGHT_STAGES.map((s) => (
                     <Link
                       key={s.stage}

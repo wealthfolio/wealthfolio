@@ -401,7 +401,7 @@ function History({ subscription, history }: HistoryProps) {
               className={cn(
                 "block flex-1 rounded-sm",
                 amount !== undefined
-                  ? "bg-chart-1"
+                  ? "bg-success/65"
                   : month === lateMonth
                     ? "border-warning border border-dashed"
                     : month === nextMonth
