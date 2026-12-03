@@ -295,7 +295,15 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
     Some((period * factor).round_dp(STORED_PRECISION))
 }
 
-pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<NaiveDate>) -> Risk {
+/// `annualization_start` and `annualization_end` bound the days the scope's
+/// reported annualised return covers, so the drawdown ratios annualise over
+/// the same days.
+pub(super) fn risk_from_samples(
+    samples: &[RiskSample],
+    opening_date: Option<NaiveDate>,
+    annualization_start: NaiveDate,
+    annualization_end: NaiveDate,
+) -> Risk {
     let returns: Vec<Decimal> = samples.iter().map(|sample| sample.simple_return).collect();
     let mut sorted_returns = returns.clone();
     sorted_returns.sort();
@@ -366,14 +374,18 @@ pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<Nai
         .and_then(|sum| (sum / Decimal::from(samples.len())).sqrt())
         .map(|value| value.round_dp(STORED_PRECISION));
     // Calmar and Sterling annualise the series the drawdown was measured on, so
-    // both halves of each ratio come from one series. Windows too short to
-    // annualise honestly have neither, on the threshold the reported annualised
-    // returns already use.
-    let start_date = opening_date.unwrap_or(samples[0].date);
-    let end_date = samples[samples.len() - 1].date;
-    if (end_date - start_date).num_days() >= MIN_ANNUALIZATION_DAYS {
-        if let Some(annualized) = annualized_return(start_date, end_date, cumulative - Decimal::ONE)
-        {
+    // both halves of each ratio come from one series, and over the days the
+    // reported annualised return covers: for an account funded after the
+    // window opens they start later than the window does, and dormant days
+    // at its end, which add no sample, still count. Windows too short to
+    // annualise honestly have neither, on the threshold the reported
+    // annualised returns already use.
+    if (annualization_end - annualization_start).num_days() >= MIN_ANNUALIZATION_DAYS {
+        if let Some(annualized) = annualized_return(
+            annualization_start,
+            annualization_end,
+            cumulative - Decimal::ONE,
+        ) {
             let (calmar, sterling) = drawdown_ratios(annualized, max_drawdown);
             risk.calmar_ratio = calmar;
             risk.sterling_ratio = sterling;

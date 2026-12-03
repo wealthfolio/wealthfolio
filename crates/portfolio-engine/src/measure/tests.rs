@@ -1436,6 +1436,13 @@ fn date(value: &str) -> NaiveDate {
     NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
 }
 
+/// Risk over samples whose window opens on `opening_date` and ends on the
+/// last sample, as the reported returns of a window with no dormant days do.
+fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
+    let end = samples.last().map_or(opening_date, |sample| sample.date);
+    risk_from_samples(samples, Some(opening_date), opening_date, end)
+}
+
 fn risk_samples_from(returns: &[Decimal], opening_date: NaiveDate) -> Vec<RiskSample> {
     returns
         .iter()
@@ -1454,7 +1461,7 @@ fn historical_var_reads_the_worst_observation_in_the_tail() {
     returns.extend(std::iter::repeat_n(dec!(0.01), 19));
     let samples = risk_samples_from(&returns, date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     // One observation in twenty falls in the 95% tail, so the threshold and the
     // mean beyond it are both the single worst return.
@@ -1472,7 +1479,7 @@ fn conditional_var_averages_the_whole_tail() {
     returns.extend(std::iter::repeat_n(dec!(0.01), 38));
     let samples = risk_samples_from(&returns, date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     // Two of forty observations reach the 95% tail: VaR is the better of the
     // two, CVaR the mean of both.
@@ -1486,7 +1493,7 @@ fn each_var_level_sizes_its_own_tail() {
     returns.extend(std::iter::repeat_n(dec!(0.001), 96));
     let samples = risk_samples_from(&returns, date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.var_99, Some(dec!(-0.08)));
     assert_eq!(risk.cvar_99, Some(dec!(-0.08)));
@@ -1501,7 +1508,7 @@ fn each_var_level_sizes_its_own_tail() {
 fn var_is_absent_when_no_observation_reaches_the_tail() {
     let samples = risk_samples_from(&[dec!(-0.01); 19], date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.var_95, None);
     assert_eq!(risk.cvar_95, None);
@@ -1525,8 +1532,8 @@ fn ulcer_index_weights_a_drawdown_by_its_duration() {
         opening,
     );
 
-    let short = risk_from_samples(&short_decline, Some(opening));
-    let long = risk_from_samples(&long_decline, Some(opening));
+    let short = risk_of(&short_decline, opening);
+    let long = risk_of(&long_decline, opening);
 
     // Identical depth, different time spent under water. Volatility cannot tell
     // these apart; the ulcer index is the figure that can.
@@ -1550,7 +1557,7 @@ fn calmar_and_sterling_divide_annualized_return_by_drawdown_depth() {
         },
     ];
 
-    let risk = risk_from_samples(&samples, Some(date("2025-01-01")));
+    let risk = risk_of(&samples, date("2025-01-01"));
 
     // 1.2 x 0.9 compounds to 1.08, which over 365 days annualises to 8.0057%,
     // against a 10% drawdown.
@@ -1565,7 +1572,7 @@ fn calmar_is_absent_without_a_drawdown_to_divide_by() {
     // A year of flat days: long enough to annualise, with nothing lost.
     let samples = risk_samples_from(&[Decimal::ZERO; 365], date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
     assert_eq!(risk.ulcer_index, Some(Decimal::ZERO));
@@ -1589,11 +1596,89 @@ fn drawdown_ratios_need_a_window_long_enough_to_annualize() {
         },
     ];
 
-    let risk = risk_from_samples(&samples, Some(date("2026-05-01")));
+    let risk = risk_of(&samples, date("2026-05-01"));
 
     assert!(risk.max_drawdown.is_some());
     assert_eq!(risk.calmar_ratio, None);
     assert_eq!(risk.sterling_ratio, None);
+}
+
+/// Calmar is the reported annualised return over the drawdown depth, so the
+/// two can only disagree if they annualise over different days.
+fn assert_calmar_divides_the_reported_annualized_return(result: &PerformanceResult) {
+    let annualized = result
+        .returns
+        .twr
+        .annualized
+        .expect("a year of returns annualises");
+    let depth = result
+        .risk
+        .max_drawdown
+        .expect("returns have a drawdown")
+        .abs();
+    let calmar = result
+        .risk
+        .calmar_ratio
+        .expect("a year of returns has a Calmar ratio");
+    assert!(
+        (calmar * depth - annualized).abs() < dec!(0.000001),
+        "calmar {calmar} x depth {depth} != annualized {annualized}"
+    );
+}
+
+#[test]
+fn drawdown_ratios_annualize_from_where_a_late_funded_return_chain_starts() {
+    let z = Decimal::ZERO;
+    // Seven empty months before the first deposit: the annualised TWR counts
+    // from the deposit, and so must the ratios.
+    let history = vec![
+        unfunded("2024-06-01", z),
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        funded("2026-01-03", dec!(1080), z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_calmar_divides_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn drawdown_ratios_annualize_to_the_end_of_the_window_like_its_return() {
+    let z = Decimal::ZERO;
+    // Withdrawn in full two days short of a year of returns, then dormant
+    // into the next: the annualised TWR runs to the end of the window, and
+    // so must the ratios.
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        funded("2025-12-30", dec!(1080), z),
+        dated("2025-12-31", z, z, dec!(1080)),
+        dated("2026-01-04", z, z, z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_calmar_divides_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
+    let z = Decimal::ZERO;
+    // The window opens six months before the account holds anything; the
+    // holdings TWR still annualises over the whole window.
+    let history = vec![
+        dated("2025-01-01", z, z, z),
+        dated("2025-07-01", dec!(1000), z, z),
+        dated("2025-12-01", dec!(1200), z, z),
+        dated("2026-01-02", dec!(1080), z, z),
+    ];
+
+    let result = holdings_measured(&history, Some("2025-01-01"));
+
+    assert_calmar_divides_the_reported_annualized_return(&result);
 }
 
 #[test]
@@ -1636,7 +1721,7 @@ fn a_return_too_large_to_square_declines_the_moments_instead_of_panicking() {
     ];
     let samples = risk_samples_from(&returns, date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.skewness, None);
     assert_eq!(risk.excess_kurtosis, None);
@@ -1651,7 +1736,7 @@ fn a_drawdown_too_deep_to_square_declines_the_ulcer_index_instead_of_panicking()
     // reachable; this one's drawdown fits the engine's range, its square does not.
     let samples = risk_samples_from(&[dec!(-1000000000000000)], date("2026-01-01"));
 
-    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+    let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.ulcer_index, None);
     assert_eq!(risk.max_drawdown, Some(dec!(-1000000000000000)));

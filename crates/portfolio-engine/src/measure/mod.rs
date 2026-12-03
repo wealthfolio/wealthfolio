@@ -636,7 +636,13 @@ pub(super) fn performance_core(
     }
 
     let risk = if full {
-        risk_from_samples(&risk_samples, Some(actual_start))
+        // From where the annualised TWR below counts.
+        risk_from_samples(
+            &risk_samples,
+            Some(actual_start),
+            twr.start.unwrap_or(actual_start),
+            actual_end,
+        )
     } else {
         Risk::default()
     };
