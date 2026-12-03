@@ -31,6 +31,7 @@ function renderPanel(
   return { user, onChange, field, draft };
 }
 
+const monthYear = () => new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const day = (iso: string) => new Date(`${iso}T00:00:00`);
 const dayButton = (date: string) =>
   screen.getByRole("button", { name: new RegExp(`(^|\\s)${date}`) });
@@ -125,6 +126,26 @@ describe("DateRangePanel typing", () => {
     });
   });
 
+  it("keeps a date being typed when the formatting region changes", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const panel = (locale: string) => (
+      <FormattingProvider locale={locale} uiLocale="en">
+        <DateRangePanel
+          defaultValue={{ from: day("2026-03-15"), to: undefined }}
+          allowOpenEnded
+          onChange={onChange}
+        />
+      </FormattingProvider>
+    );
+    const { rerender } = render(panel("en-GB"));
+    await user.tripleClick(screen.getByRole("textbox", { name: "Start" }));
+    await user.keyboard("1");
+    expect(onChange.mock.lastCall?.[0].canApply).toBe(false);
+    rerender(panel("en-US"));
+    expect(screen.getByRole("textbox", { name: "Start" })).toHaveValue("1");
+  });
+
   it("rewrites the dates in the new order when the formatting region changes", () => {
     const value = { from: day("2026-03-15"), to: undefined };
     const { rerender } = render(
@@ -215,6 +236,33 @@ describe("DateRangePanel calendar", () => {
     expect(draft()?.range).toEqual({ from: day("2026-01-05"), to: day("2026-01-08") });
   });
 
+  it("rewrites a half-typed field from a calendar click, even on the same date", async () => {
+    const { user, field, draft } = renderPanel({
+      from: day("2026-01-10"),
+      to: day("2026-01-20"),
+    });
+
+    await user.tripleClick(field("Start"));
+    await user.keyboard("1");
+    expect(draft()?.canApply).toBe(false);
+    await user.click(dayButton("10 January 2026"));
+    await user.click(dayButton("25 January 2026"));
+    expect(field("Start")).toHaveValue("10/01/2026");
+    expect(draft()).toEqual({
+      range: { from: day("2026-01-10"), to: day("2026-01-25") },
+      canApply: true,
+    });
+  });
+
+  it("sets only the end from the End field when there is no start", async () => {
+    const { user, field, draft } = renderPanel({ from: undefined, to: undefined });
+
+    await user.click(field("End"));
+    await user.click(dayButton(`20 ${monthYear()}`));
+    expect(draft()?.range).toEqual({ from: undefined, to: expect.any(Date) });
+    expect(field("Start")).toHaveValue("");
+  });
+
   it("shows two months side by side, each title opening its own months", async () => {
     const { user } = renderPanel({ from: day("2026-01-10"), to: undefined }, { visibleMonths: 2 });
 
@@ -222,6 +270,21 @@ describe("DateRangePanel calendar", () => {
     expect(screen.getAllByRole("button", { name: /(^|\s)1 February 2026/ })).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: /^February 2026\s*Choose month$/ }));
     expect(screen.getByRole("button", { name: "February 2026" })).toHaveAttribute("tabindex", "0");
+  });
+
+  it("opens the months of the first title's year while the focus is in the second month", async () => {
+    const { user, field } = renderPanel(
+      { from: day("2025-12-10"), to: undefined },
+      { visibleMonths: 2 },
+    );
+
+    await user.click(field("End"));
+    await user.keyboard("15012026");
+    expect(
+      screen.getByRole("button", { name: /^December 2025\s*Choose month$/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^December 2025\s*Choose month$/ }));
+    expect(screen.getByRole("group", { name: "2025" })).toBeInTheDocument();
   });
 
   it("keeps the focus in the field while moving through the calendar's levels", async () => {
