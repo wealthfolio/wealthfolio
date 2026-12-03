@@ -495,6 +495,8 @@ describe("decisions", () => {
     ["paused", "Mark as active", { status: "active" }],
     ["paused", "Mark as cancelled", { status: "cancelled" }],
     ["cancelled", "Mark as active", { status: "active" }],
+    ["active", "Not a recurring payment", { status: "dismissed" }],
+    ["cancelled", "Not a recurring payment", { status: "dismissed" }],
   ] as const)("for one that is %s, offers: %s", async (status, action, patch) => {
     mocks.update.mockResolvedValue({});
     const { user } = renderCard(overview({ subscriptions: [view("gym", "Gym", { status })] }));

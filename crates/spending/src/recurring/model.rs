@@ -186,9 +186,6 @@ pub struct UpdateSubscription {
 
 impl UpdateSubscription {
     pub fn validate(&self) -> Result<(), SpendingError> {
-        if self.status == Some(SubscriptionStatus::Dismissed) {
-            return Err(invalid("Cancel a saved subscription instead"));
-        }
         self.expected_amount.map_or(Ok(()), validate_amount)
     }
 }

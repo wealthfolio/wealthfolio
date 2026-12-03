@@ -29,7 +29,7 @@ export interface NewSubscription extends SeriesTerms {
 
 /** An omitted field is left as it is. */
 export interface UpdateSubscription {
-  status?: Exclude<SubscriptionStatus, "dismissed">;
+  status?: SubscriptionStatus;
   expectedAmount?: number;
 }
 

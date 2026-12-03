@@ -198,25 +198,31 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                 let stored = load(tx.conn())?;
                 let payees = load_directory(tx.conn())?;
                 let mut subscription = require(stored.clone(), &id)?;
+                let duplicates = resolve_subscriptions(stored, &payees)
+                    .into_iter()
+                    .find(|saved| saved.subscription.id == id)
+                    .map(|saved| saved.duplicates)
+                    .unwrap_or_default();
                 if let Some(status) = patch.status {
                     // Without its payee it would be active and not shown.
                     if status == SubscriptionStatus::Active {
                         require_payee(&payees, &subscription.payee_id)?;
+                    }
+                    // A duplicate that is not dismissed would count in its place.
+                    if status == SubscriptionStatus::Dismissed {
+                        delete_all(tx, duplicates.clone())?;
                     }
                     subscription.status = status;
                 }
                 if let Some(amount) = patch.expected_amount {
                     // Its dismissed duplicates would not be duplicates of the
                     // new amount, and would be listed beside it.
-                    let duplicates = resolve_subscriptions(stored, &payees)
-                        .into_iter()
-                        .find(|saved| saved.subscription.id == id)
-                        .map(|saved| saved.duplicates)
-                        .unwrap_or_default();
-                    delete_all(
-                        tx,
-                        duplicates.into_iter().filter(Subscription::is_dismissed),
-                    )?;
+                    if patch.status != Some(SubscriptionStatus::Dismissed) {
+                        delete_all(
+                            tx,
+                            duplicates.into_iter().filter(Subscription::is_dismissed),
+                        )?;
+                    }
                     subscription.expected_amount = amount;
                 }
                 subscription.updated_at = Utc::now();
