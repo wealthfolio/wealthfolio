@@ -47,6 +47,8 @@ export interface PerformanceChartSeries {
   returns: ReturnData[];
   /** The series' colour on the page; it keeps its colour while others are hidden. */
   color?: string;
+  /** A symbol's line keeps its last value on days its market is closed. */
+  type?: "account" | "symbol";
 }
 
 interface PerformanceChartProps {
@@ -93,18 +95,21 @@ export function chartRows(
     const first = points[0]?.date;
     const last = points.at(-1)?.date;
     if (!first || !last) continue;
-    // While a line runs, a date it has no point for (a benchmark on a market
-    // holiday) carries its last value, so the tooltip still lists it.
+    // While a benchmark's line runs, a closed market day carries its last value,
+    // so the tooltip still lists it. An account's missing day stays empty.
+    const carries = series.type === "symbol";
     let next = 0;
     let value: number | undefined;
     for (const row of rows) {
       const date = String(row.date);
       if (date < first || date > last) continue;
+      let exact = false;
       while (next < points.length && points[next].date <= date) {
         value = Number(points[next].value);
+        exact = points[next].date === date;
         next += 1;
       }
-      if (value != null) row[series.id] = value;
+      if (value != null && (exact || carries)) row[series.id] = value;
     }
   }
   return { plotted, rows };

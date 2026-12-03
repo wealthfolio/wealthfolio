@@ -13,12 +13,14 @@ export interface ComparableChartDataItem {
   id: string;
   name: string;
   returns: ReturnData[];
+  type?: "account" | "symbol";
 }
 
 interface CurveSeries {
   id: string;
   name: string;
   series: ReturnData[];
+  type?: "account" | "symbol";
 }
 
 /**
@@ -47,6 +49,8 @@ export function chartViewFor(
  * Lines for the chart in the chosen return method, the selected item first.
  * Each line keeps its own start, where its history in the period begins, so it
  * ends on the return its figure shows. A younger line starts part way across.
+ * A line whose dates don't overlap the selected one's is left out: the chart
+ * spaces its dates evenly, so the gap between them would vanish.
  */
 export function comparablePerformanceChartData(
   performanceData: (ComparablePerformanceSeries | null)[] | undefined,
@@ -70,24 +74,41 @@ export function comparablePerformanceChartData(
         id: item.id,
         name: item.name,
         series: [...series].sort((a, b) => a.date.localeCompare(b.date)),
+        type: item.type,
       };
     })
     .filter((item) => item.series.length >= 2);
   if (!curves.length) return [];
 
   const anchor = curves.find((item) => item.id === selectedItemId) ?? curves[0];
-  return [anchor, ...curves.filter((item) => item.id !== anchor.id)].map((item) => ({
-    id: item.id,
-    name: item.name,
-    returns: item.series,
-  }));
+  const anchorFirst = anchor.series[0].date;
+  const anchorLast = anchor.series[anchor.series.length - 1].date;
+  const overlapsAnchor = (item: CurveSeries) =>
+    item.series[0].date <= anchorLast && item.series[item.series.length - 1].date >= anchorFirst;
+  return [anchor, ...curves.filter((item) => item.id !== anchor.id && overlapsAnchor(item))].map(
+    (item) => ({
+      id: item.id,
+      name: item.name,
+      returns: item.series,
+      ...(item.type ? { type: item.type } : {}),
+    }),
+  );
 }
 
 /**
- * A line's value on a date: its last point on or before it, while the line runs.
- * Benchmarks have no points on days the market is closed.
+ * A line's value on a date. A benchmark has no point on days its market is
+ * closed, so while its line runs it keeps its last price's return. An account
+ * with no point that day has no known return.
  */
-export function seriesValueOn(returns: ReturnData[], date: string): number | null {
+export function seriesValueOn(
+  series: { returns: ReturnData[]; type?: "account" | "symbol" },
+  date: string,
+): number | null {
+  const { returns } = series;
+  if (series.type !== "symbol") {
+    const point = returns.find((item) => item.date === date);
+    return point ? Number(point.value) : null;
+  }
   if (!returns.length || date < returns[0].date || date > returns[returns.length - 1].date) {
     return null;
   }

@@ -1265,7 +1265,7 @@ export function usePerformanceChartCard({
     if (!isMobile || !scrubDate) return null;
     const values = new Map<string, number>();
     for (const series of visibleChartData) {
-      const value = seriesValueOn(series.returns, scrubDate);
+      const value = seriesValueOn(series, scrubDate);
       if (value != null) values.set(series.id, value);
     }
     return values.size ? values : null;
@@ -1283,8 +1283,9 @@ export function usePerformanceChartCard({
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
+  // The range is the highlighted line's, so only while it runs on the scrubbed date.
   const scrubRangeLabel =
-    scrubValues && scrubDate && chartStartDate
+    scrubValues && scrubDate && chartStartDate && scrubValues.has(activeChartAnchorId ?? "")
       ? `${dateFormatting.formatCalendarDate(chartStartDate)} – ${scrubDateLabel}`
       : null;
 

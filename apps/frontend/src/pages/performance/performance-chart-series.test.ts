@@ -168,7 +168,7 @@ describe("comparablePerformanceChartData", () => {
     expect(data.map((item) => item.returns)).toEqual([portfolio, spy]);
   });
 
-  it("charts a line that does not overlap the selected one", () => {
+  it("leaves out a line whose dates don't overlap the selected one's", () => {
     const data = comparablePerformanceChartData(
       [
         result("portfolio", { twr: 0.03 }, [
@@ -179,31 +179,41 @@ describe("comparablePerformanceChartData", () => {
           { date: "2025-02-01", value: 0 },
           { date: "2025-02-02", value: 0.01 },
         ]),
+        result("older", { twr: 0.05 }, [
+          { date: "2025-12-01", value: 0 },
+          { date: "2026-01-01", value: 0.05 },
+        ]),
       ],
       "twr",
       "portfolio",
     );
 
-    expect(data.map((item) => item.id)).toEqual(["portfolio", "closed"]);
+    expect(data.map((item) => item.id)).toEqual(["portfolio", "older"]);
   });
 });
 
 describe("seriesValueOn", () => {
-  const spy = [
+  const returns = [
     { date: "2026-01-02", value: 0.01 },
     { date: "2026-01-05", value: 0.03 },
   ];
+  const spy = { returns, type: "symbol" as const };
 
-  it("gives the last value on or before the date while the line runs", () => {
+  it("keeps a benchmark's last value on days its market is closed", () => {
     expect(seriesValueOn(spy, "2026-01-02")).toBe(0.01);
     expect(seriesValueOn(spy, "2026-01-03")).toBe(0.01);
     expect(seriesValueOn(spy, "2026-01-05")).toBe(0.03);
   });
 
-  it("gives nothing before the line starts or after it ends", () => {
+  it("gives nothing before a line starts or after it ends", () => {
     expect(seriesValueOn(spy, "2026-01-01")).toBeNull();
     expect(seriesValueOn(spy, "2026-01-06")).toBeNull();
-    expect(seriesValueOn([], "2026-01-02")).toBeNull();
+    expect(seriesValueOn({ returns: [], type: "symbol" }, "2026-01-02")).toBeNull();
+  });
+
+  it("gives an account nothing on a day it has no point", () => {
+    expect(seriesValueOn({ returns }, "2026-01-02")).toBe(0.01);
+    expect(seriesValueOn({ returns }, "2026-01-03")).toBeNull();
   });
 });
 
