@@ -9669,15 +9669,11 @@ impl ActivityService {
             .map(|activity| {
                 let mut activity = Self::normalize_activity_for_preparation(activity);
                 let date = if mode.is_sync() {
-                    // Defer UTC-midnight broker date normalization until after
-                    // `ensure_assets` resolves ID-only rows, so crypto assets
-                    // in non-crypto accounts keep their exact instant.
-                    if NaiveDate::parse_from_str(activity.activity_date.trim(), "%Y-%m-%d").is_ok()
-                    {
-                        self.validate_synced_activity_date(&activity.activity_date, false)
-                    } else {
-                        Ok(activity.activity_date.clone())
-                    }
+                    // Normalize bare dates and non-UTC offsets before
+                    // `activity.validate()`, while deferring crypto-dependent
+                    // UTC-midnight date-only rewriting until after
+                    // `ensure_assets` resolves ID-only rows.
+                    self.validate_synced_activity_date(&activity.activity_date, false)
                 } else {
                     self.validate_and_normalize_activity_date(&activity.activity_date)
                 };

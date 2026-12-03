@@ -692,3 +692,130 @@ fn same_instant_reciprocal_same_security_transfers_preserve_basis_and_leave_empt
     assert_eq!(acc_b.quantity, dec!(10));
     assert_eq!(acc_b.total_cost_basis, dec!(1000));
 }
+
+#[test]
+fn same_instant_reversal_preserves_notional_distribution_before_closing_sale() {
+    // Existing long: 10 QQQ @ 100 (= 1000 basis).
+    let mut prior_buy = equity_trade(
+        "0001-prior-long",
+        "BUY",
+        None,
+        "2026-11-24T23:05:19.000Z",
+        dec!(10),
+        dec!(100),
+        dec!(1000),
+    );
+    prior_buy.timestamp = ts("2026-11-24T05:00:00Z");
+
+    // Same timestamp: notional distribution (+50 basis -> 1050), close long @ 110
+    // (realized PnL = 1100 - 1050 = +50), then open short -10 @ 112.
+    let mut notional = equity_trade(
+        "1000-notional",
+        "ADJUSTMENT",
+        Some("NOTIONAL_DISTRIBUTION"),
+        "2026-11-25T15:00:00.001Z",
+        dec!(0),
+        dec!(0),
+        dec!(50),
+    );
+    notional.quantity = None;
+    notional.unit_price = None;
+
+    let close_long = equity_trade(
+        "2000-stc",
+        "SELL",
+        Some("SELL_TO_CLOSE"),
+        "2026-11-25T15:00:00.002Z",
+        dec!(10),
+        dec!(110),
+        dec!(1100),
+    );
+    let open_short = equity_trade(
+        "3000-sto",
+        "SELL",
+        Some("SELL_TO_OPEN"),
+        "2026-11-25T15:00:00.003Z",
+        dec!(10),
+        dec!(112),
+        dec!(1120),
+    );
+
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let engine = Engine::new(schwab_facts(
+        vec![prior_buy, notional, close_long, open_short],
+        as_of,
+    ))
+    .expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    assert!(
+        bundle.diagnostics.is_empty(),
+        "expected no diagnostics, got: {:?}",
+        bundle.diagnostics
+    );
+    let pos =
+        &bundle.final_state.accounts[&AccountId::new("schwab-1")].positions[&AssetId::new("QQQ")];
+    assert_eq!(pos.quantity, dec!(-10));
+    let realized: Decimal = bundle.disposals.iter().map(|d| d.realized_pnl).sum();
+    assert_eq!(
+        realized,
+        dec!(50),
+        "notional distribution (+50 basis) must apply before closing sale"
+    );
+}
+
+#[test]
+fn same_instant_drip_stays_atomic_when_buy_leg_rejects_alongside_buy_to_close() {
+    // A DRIP (dividend + buy sharing one source) alongside a same-timestamp
+    // BUY_TO_CLOSE must never be split across application chunks: if the buy
+    // leg rejects (e.g. missing FX rate for EUR asset in USD account), the
+    // dividend cash leg must also roll back cleanly.
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let mut drip = equity_trade(
+        "1000-drip",
+        "DIVIDEND",
+        Some("DRIP"),
+        "2026-11-25T15:00:00.001Z",
+        dec!(1),
+        dec!(100),
+        dec!(100),
+    );
+    drip.asset_id = Some("EUR_ETF".into());
+    drip.currency = "EUR".into();
+
+    let mut btc = equity_trade(
+        "2000-btc",
+        "BUY",
+        Some("BUY_TO_CLOSE"),
+        "2026-11-25T15:00:00.002Z",
+        dec!(1),
+        dec!(100),
+        dec!(100),
+    );
+    btc.asset_id = Some("EUR_ETF".into());
+    btc.currency = "EUR".into();
+
+    let mut facts = schwab_facts(vec![drip, btc], as_of);
+    facts.assets.push(RawAsset {
+        id: "EUR_ETF".into(),
+        quote_currency: "EUR".into(),
+        kind: "INVESTMENT".into(),
+        instrument_type: Some("EQUITY".into()),
+        contract_multiplier: None,
+        alternative: false,
+    });
+    let engine = Engine::new(facts).expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    let account = &bundle.final_state.accounts[&AccountId::new("schwab-1")];
+    let eur_cash = account
+        .cash
+        .get(&Currency::parse("EUR").expect("EUR"))
+        .copied()
+        .unwrap_or(Decimal::ZERO);
+    assert_eq!(
+        eur_cash,
+        Decimal::ZERO,
+        "rejected DRIP must roll back both dividend and buy legs atomically"
+    );
+}

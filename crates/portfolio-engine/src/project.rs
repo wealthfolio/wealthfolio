@@ -246,7 +246,8 @@ pub fn project_accounts(
                             .position(|(offset, e)| {
                                 projector.awaits_outgoing_leg(e, &today, &applied)
                                     || (offset > 0
-                                        && has_same_instant_reversal_leg(e, &tail[offset..]))
+                                        && tail[offset].source != tail[offset - 1].source
+                                        && group_has_same_instant_reversal_leg(tail, offset))
                             })
                             .map_or(events.len(), |offset| *next + offset)
                     };
@@ -327,50 +328,42 @@ pub fn project_accounts(
     })
 }
 
-/// Returns whether `event` is an opening trade that has a later same-timestamp
-/// closing leg on the opposite side of the same asset (so whether it should run
-/// before or after that leg depends on the live position sign when reached).
-fn has_same_instant_reversal_leg(event: &EconomicEvent, tail: &[&EconomicEvent]) -> bool {
-    let head_ts = event.timestamp;
-    let rest = &tail[1..];
-    match &event.action {
-        Action::Trade {
-            side: Side::Sell,
-            asset,
-            intent: Some(Intent::Open),
-            ..
-        } => rest
-            .iter()
-            .take_while(|e| e.timestamp == head_ts)
-            .any(|e| is_long_close_for(e, asset)),
-        Action::Trade {
-            side: Side::Buy,
-            asset,
-            intent,
-            ..
-        } if *intent != Some(Intent::Close) => rest
-            .iter()
-            .take_while(|e| e.timestamp == head_ts)
-            .any(|e| is_short_close_for(e, asset)),
-        _ => false,
-    }
-}
-
-fn is_long_increase_for(event: &EconomicEvent, asset: &AssetId) -> bool {
-    match &event.action {
-        Action::Trade {
-            side: Side::Buy,
-            asset: a,
-            intent,
-            ..
-        } => a == asset && *intent != Some(Intent::Close),
-        Action::SecurityTransfer {
-            direction: Direction::In,
-            asset: a,
-            ..
-        } => a == asset,
-        _ => false,
-    }
+/// Returns whether the complete source-activity group starting at `offset` in
+/// `tail` contains an opening trade that has a later same-timestamp closing leg
+/// on the opposite side of the same asset (so pausing before this source group
+/// lets `promote_same_instant_reversal` inspect live position state without
+/// ever splitting a multi-leg activity such as a DRIP).
+fn group_has_same_instant_reversal_leg(tail: &[&EconomicEvent], offset: usize) -> bool {
+    let source = &tail[offset].source;
+    let group_len = tail[offset..]
+        .iter()
+        .take_while(|e| e.source == *source)
+        .count();
+    let head_ts = tail[offset].timestamp;
+    let rest = &tail[offset + group_len..];
+    tail[offset..offset + group_len]
+        .iter()
+        .any(|event| match &event.action {
+            Action::Trade {
+                side: Side::Sell,
+                asset,
+                intent: Some(Intent::Open),
+                ..
+            } => rest
+                .iter()
+                .take_while(|e| e.timestamp == head_ts)
+                .any(|e| is_long_close_for(e, asset)),
+            Action::Trade {
+                side: Side::Buy,
+                asset,
+                intent,
+                ..
+            } if *intent != Some(Intent::Close) => rest
+                .iter()
+                .take_while(|e| e.timestamp == head_ts)
+                .any(|e| is_short_close_for(e, asset)),
+            _ => false,
+        })
 }
 
 fn is_long_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
@@ -389,18 +382,6 @@ fn is_long_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
         | Action::OptionExpiry { asset: a, .. } => a == asset,
         _ => false,
     }
-}
-
-fn is_short_increase_for(event: &EconomicEvent, asset: &AssetId) -> bool {
-    matches!(
-        &event.action,
-        Action::Trade {
-            side: Side::Sell,
-            asset: a,
-            intent: Some(Intent::Open),
-            ..
-        } if a == asset
-    )
 }
 
 fn is_short_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
@@ -472,11 +453,11 @@ fn promote_same_instant_reversal(events: &mut [&EconomicEvent], account: &Accoun
         return false;
     };
 
-    // Prefer any remaining same-side increase first, then the first same-side
-    // close at this timestamp so the held side finishes and closes before the
-    // opposite-side opening runs.
+    // Find the first same-side closing leg at this timestamp (plus the first
+    // opposite-side closing leg for `asset`, if one happens to sort before it
+    // within rank 3).
     let mut first_close: Option<(usize, usize)> = None;
-    let mut first_increase: Option<(usize, usize)> = None;
+    let mut first_opposite_close: Option<usize> = None;
     let mut i = head_len;
     while i < events.len() && events[i].timestamp == head_ts {
         let source = &events[i].source;
@@ -485,31 +466,43 @@ fn promote_same_instant_reversal(events: &mut [&EconomicEvent], account: &Accoun
             .take_while(|e| e.source == *source)
             .count();
         let group = &events[i..i + group_len];
-        if is_long_held {
-            if first_increase.is_none() && group.iter().any(|e| is_long_increase_for(e, asset)) {
-                first_increase = Some((i, group_len));
-            } else if first_close.is_none() && group.iter().any(|e| is_long_close_for(e, asset)) {
-                first_close = Some((i, group_len));
-            }
-        } else if first_increase.is_none() && group.iter().any(|e| is_short_increase_for(e, asset))
-        {
-            first_increase = Some((i, group_len));
-        } else if first_close.is_none() && group.iter().any(|e| is_short_close_for(e, asset)) {
+        let is_same_side_close = if is_long_held {
+            group.iter().any(|e| is_long_close_for(e, asset))
+        } else {
+            group.iter().any(|e| is_short_close_for(e, asset))
+        };
+        let is_opposite_close = if is_long_held {
+            group.iter().any(|e| is_short_close_for(e, asset))
+        } else {
+            group.iter().any(|e| is_long_close_for(e, asset))
+        };
+        if is_same_side_close {
             first_close = Some((i, group_len));
+            break;
+        }
+        if first_opposite_close.is_none() && is_opposite_close {
+            first_opposite_close = Some(i);
         }
         i += group_len;
     }
 
     // Only reorder when a closing leg actually exists at this timestamp; if no
     // close exists, let the opposite-side opening execute and reject as usual.
-    if first_close.is_none() {
+    let Some((close_pos, close_len)) = first_close else {
         return false;
-    }
-    if let Some((pos, group_len)) = first_increase.or(first_close) {
-        events[..pos + group_len].rotate_right(group_len);
-        return true;
-    }
-    false
+    };
+
+    // Keep same-side increases and rank-2 adjustments (return of capital,
+    // notional distribution) ahead of the closing leg, and keep any opposite-side
+    // close (which closes the *new* position) after the opposite-side opening.
+    let end_after_close = if let Some(opp_pos) = first_opposite_close {
+        events[opp_pos..close_pos + close_len].rotate_right(close_len);
+        opp_pos + close_len
+    } else {
+        close_pos + close_len
+    };
+    events[..end_after_close].rotate_left(head_len);
+    true
 }
 
 /// Breaks reciprocal same-security transfer deadlocks (e.g. `A -> B` and
