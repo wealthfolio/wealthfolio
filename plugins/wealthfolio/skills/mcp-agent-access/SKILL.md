@@ -47,9 +47,17 @@ budgets, accounts, holdings, or market data depending on what you tick.
 
 ### Claude Code
 
+Avoid typing the token on the command line (shell history). Read it silently,
+then reference the variable:
+
 ```bash
-claude mcp add --scope user --transport http wealthfolio http://127.0.0.1:PORT/mcp --header "Authorization: Bearer YOUR_TOKEN"
+read -rs WEALTHFOLIO_TOKEN && export WEALTHFOLIO_TOKEN
+claude mcp add --scope user --transport http wealthfolio http://127.0.0.1:PORT/mcp --header "Authorization: Bearer $WEALTHFOLIO_TOKEN"
 ```
+
+The shell expands `$WEALTHFOLIO_TOKEN` before the client runs, so history stores
+only the variable reference. The client may still write the resolved header into
+its own config.
 
 ### Codex / ChatGPT desktop (`~/.codex/config.toml`)
 
@@ -77,7 +85,10 @@ token.
 }
 ```
 
-Self-hosted users point `url` at their server origin’s `/mcp`.
+Self-hosted users point `url` at their server origin’s `/mcp`. Keep any
+`X-WF-Profile-Id` header from the UI-generated snippet: omission selects the
+default profile, so a token minted in a non-default profile will not
+authenticate against that profile without the header.
 
 ## Agent behavior
 

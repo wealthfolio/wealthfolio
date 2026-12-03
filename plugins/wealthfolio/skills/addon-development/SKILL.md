@@ -68,7 +68,11 @@ authorization so an installed copy of the same addon can load again.
 | Dev tools / CLI | `packages/addon-dev-tools` |
 | Shared UI       | `packages/ui`              |
 
-Root helpers: `pnpm addon:dev` starts the addon-dev-tools server;
+Root helpers: `pnpm addon:dev /absolute/path/to/addon` starts the
+addon-dev-tools server (path required; without it the script looks for
+`manifest.json` under `packages/addon-dev-tools` and exits). Prefer an absolute
+path because the root script `cd`s into that package first. Alternatively, from
+the addon directory run `pnpm dev:server` (maps to `wealthfolio-addon dev`).
 `pnpm publish:sdk` / `publish:ui` / `publish:addon-dev-tools` publish the
 packages (maintainers only). Addon sandbox E2E: `pnpm test:e2e:addon-sandbox`
 (read the `run-e2e-tests` skill first).

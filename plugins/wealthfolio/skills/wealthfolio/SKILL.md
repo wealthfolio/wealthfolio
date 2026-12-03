@@ -21,10 +21,15 @@ pnpm version in `package.json` (`packageManager`), and the Rust toolchain in
 ```bash
 pnpm install --frozen-lockfile
 pnpm build:types
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
 ```
 
-Desktop: `pnpm tauri dev` (persistent). Web: `pnpm dev:web` (persistent).
+Desktop: `pnpm tauri dev` (persistent).
+
+Web (see README **Web Mode** → Quick Start): create `.env.web` from
+`.env.web.example`, set `WF_SECRET_KEY` (e.g. `openssl rand -base64 32`) or
+`WF_SECRET_KEY_FILE`, keep a local listen address such as
+`WF_LISTEN_ADDR=127.0.0.1:8088` for local dev, then `pnpm dev:web` (persistent).
 
 Optional Connect setup: `docs/connect-source-builds.md`. Desktop development
 uses a separate app identity (`apps/tauri/tauri.dev.conf.json`); set
