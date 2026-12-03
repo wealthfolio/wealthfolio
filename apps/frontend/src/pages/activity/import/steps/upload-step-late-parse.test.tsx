@@ -336,6 +336,24 @@ describe("UploadStep with an earlier parse that finishes last", () => {
     await screen.findByText("1 row");
     expect(screen.queryByRole("alert")).toBeNull();
   });
+  it("drops the previous file's rows when the next file can't be read", async () => {
+    const drop = renderUploadStep();
+
+    drop(rightFile());
+    (await nextParse("right-export.csv", 0))();
+    await screen.findByText("1 row");
+
+    drop(new File(["locked"], "statement.xlsx"));
+    await nextParse("statement.xlsx", 1);
+    // The refused file has no rows of its own, so none may be previewed or imported under its name.
+    expect(screen.getByTestId("parsed-data")).toHaveTextContent('{"headers":[],"rows":[]}');
+    await act(async () => pending[1].reject(new BackendError("SPREADSHEET_PASSWORD_PROTECTED")));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("selected-file")).toHaveTextContent("statement.xlsx");
+    expect(previewHeaders()).toEqual([]);
+    expect(screen.getByTestId("parsed-data")).toHaveTextContent('{"headers":[],"rows":[]}');
+  });
   it("drops the raw text of a file replaced by another with the same name, size and date", async () => {
     const drop = renderUploadStep();
     const sameDetails = { type: "text/csv", lastModified: 1_700_000_000_000 };

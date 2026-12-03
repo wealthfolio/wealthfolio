@@ -915,12 +915,13 @@ export function UploadStep() {
       const isLatestParse = startParse();
       // A refusal belongs to the file it was for, not to the next one.
       setParseError(null);
+      // So do the parsed rows: a file that is refused must not keep the last file's rows.
+      dispatch(setParsedData([], []));
       if (file) {
         dispatch(setFile(file));
         parseFile({ file, isLatestParse });
       } else {
         dispatch(setFile(null as unknown as File));
-        dispatch(setParsedData([], []));
       }
     },
     [dispatch, parseFile, startParse],
