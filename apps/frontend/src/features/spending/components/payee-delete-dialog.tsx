@@ -44,6 +44,7 @@ export function PayeeDeleteDialog({ payee, onClose, onDeleted }: PayeeDeleteDial
           <AlertDialogDescription render={<div className="space-y-2" />}>
             <p>{t("spending:payees.deleteTransactions")}</p>
             <p>{t("spending:payees.deleteRules")}</p>
+            <p>{t("spending:payees.deleteRecurring")}</p>
             {payee.mergedIds.length > 0 && (
               <p>{t("spending:payees.deleteMerged", { count: payee.mergedIds.length })}</p>
             )}

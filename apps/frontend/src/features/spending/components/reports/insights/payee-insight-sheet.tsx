@@ -173,7 +173,7 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
               <PayeeAvatar payee={payee} className="size-10" />
             )}
             <div className="min-w-0 flex-1">
-              <SheetTitle className="truncate" dir="auto">
+              <SheetTitle className="truncate rtl:text-right" dir="auto">
                 {payee.name}
               </SheetTitle>
               <p className="text-muted-foreground text-xs">
