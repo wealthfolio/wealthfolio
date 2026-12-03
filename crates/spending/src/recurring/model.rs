@@ -182,6 +182,9 @@ impl NewSubscription {
 pub struct UpdateSubscription {
     pub status: Option<SubscriptionStatus>,
     pub expected_amount: Option<Decimal>,
+    pub cadence: Option<Cadence>,
+    /// Any day it is due; the others follow from it.
+    pub anchor_date: Option<NaiveDate>,
 }
 
 impl UpdateSubscription {

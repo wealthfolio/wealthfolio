@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import {
   Button,
+  DatePickerInput,
   Icons,
   Label,
   MoneyInput,
@@ -14,12 +15,13 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
-import { cn } from "@/lib/utils";
+import { cn, formatDateISO, parseLocalDate } from "@/lib/utils";
 
 import { usePayeeUsage } from "../hooks/use-payees";
 import { useSubscriptionMutations } from "../hooks/use-subscriptions";
 import { useSubscriptionText } from "../hooks/use-subscription-text";
 import type { SeriesPayment, SubscriptionView, UpdateSubscription } from "../types/subscription";
+import { CadencePicker } from "./make-recurring";
 import { PayeeAvatar } from "./payee-avatar";
 
 /** Months shown in a subscription's history. */
@@ -175,6 +177,7 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
               pending={pending}
               onSave={(amount) => save({ expectedAmount: amount })}
             />
+            <ScheduleRow subscription={subscription} pending={pending} onSave={save} />
             <div className="flex items-center justify-between gap-3 py-3 text-sm">
               <span className="text-muted-foreground">{t("spending:payees.transactions")}</span>
               <Link
@@ -247,6 +250,95 @@ function Figure({ label, value, detail }: { label: string; value: string; detail
       <p className="font-semibold tabular-nums">{value}</p>
       {detail && <p className="text-muted-foreground text-xs">{detail}</p>}
     </div>
+  );
+}
+
+interface ScheduleRowProps {
+  subscription: SubscriptionView;
+  pending: boolean;
+  onSave: (patch: UpdateSubscription) => void;
+}
+
+/** How often it comes and a day it is due, edited in place. */
+function ScheduleRow({ subscription, pending, onSave }: ScheduleRowProps) {
+  const { t } = useTranslation();
+  const text = useSubscriptionText();
+  const id = useId();
+  const { cadence: savedCadence, anchorDate, nextDate, status } = subscription;
+  // Any day it is due will do; the next one is the one people know.
+  const savedDay = nextDate ?? anchorDate;
+  const [editing, setEditing] = useState(false);
+  const [cadence, setCadence] = useState(savedCadence);
+  const [day, setDay] = useState<Date | undefined>(() => parseLocalDate(savedDay));
+  const dayKey = day ? formatDateISO(day) : undefined;
+  const patch: UpdateSubscription = {
+    ...(cadence !== savedCadence && { cadence }),
+    ...(dayKey && dayKey !== savedDay && { anchorDate: dayKey }),
+  };
+  const canSave = !pending && !!dayKey && Object.keys(patch).length > 0;
+  const label = t("spending:subscriptions.schedule");
+
+  if (!editing) {
+    return (
+      <div className="flex items-center justify-between gap-3 py-3 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="flex items-center gap-3">
+          {text.schedule({ cadence: savedCadence, nextDate, status })}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            aria-label={t("spending:subscriptions.editSchedule")}
+            onClick={() => {
+              setCadence(savedCadence);
+              setDay(parseLocalDate(savedDay));
+              setEditing(true);
+            }}
+          >
+            {t("common:edit")}
+          </Button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="space-y-4 py-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSave) onSave(patch);
+      }}
+    >
+      <div className="space-y-2">
+        <Label id={`${id}-cadence`}>{t("spending:makeRecurring.howOften")}</Label>
+        <CadencePicker value={cadence} onChange={setCadence} labelledBy={`${id}-cadence`} />
+      </div>
+      <div className="space-y-2">
+        <Label id={`${id}-day`}>{t("spending:subscriptions.dueOn")}</Label>
+        <DatePickerInput
+          aria-label={t("spending:subscriptions.dueOn")}
+          value={day}
+          onChange={(date: Date | undefined) => setDay(date)}
+          disabled={pending}
+        />
+        <p className="text-muted-foreground text-xs">{t("spending:subscriptions.dueOnHint")}</p>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending}
+          onClick={() => setEditing(false)}
+        >
+          {t("common:cancel")}
+        </Button>
+        <Button type="submit" size="sm" disabled={!canSave}>
+          {t("common:save")}
+        </Button>
+      </div>
+    </form>
   );
 }
 

@@ -433,6 +433,7 @@ async fn a_decision_needs_a_payee_and_valid_values() {
         let patch = UpdateSubscription {
             status,
             expected_amount,
+            ..Default::default()
         };
         fixture.service.update(&id, patch)
     };
@@ -456,6 +457,41 @@ async fn a_decision_needs_a_payee_and_valid_values() {
         assert!(view.last_payment.is_some());
         assert!(overview.totals.is_empty() && overview.proposals.is_empty());
     }
+}
+
+/// How often it comes and a day it is due can be changed: the days it is due
+/// follow from them.
+#[tokio::test]
+async fn a_subscription_takes_another_cadence_and_day() {
+    use SubscriptionStatus::Active;
+    let fixture = Fixture::new().await;
+    fixture.pay_monthly("netflix", &["2026-01", "2026-02", "2026-03"]);
+    let found = fixture.proposal().await;
+    let id = fixture
+        .service
+        .decide(decision(&found, Active))
+        .await
+        .unwrap()
+        .id;
+    let patch = UpdateSubscription {
+        cadence: Some(Cadence::Quarterly),
+        anchor_date: Some("2026-03-20".parse().unwrap()),
+        ..Default::default()
+    };
+    let updated = fixture.service.update(&id, patch).await.unwrap();
+    assert_eq!(updated.cadence, Cadence::Quarterly);
+    assert_eq!(fixture.sent().last().unwrap().2["cadence"], "quarterly");
+
+    let overview = fixture.overview_on("2026-03-10").await;
+    let view = &overview.subscriptions[0];
+    assert_eq!(view.subscription.anchor_date.to_string(), "2026-03-20");
+    let due: Vec<_> = view
+        .due_dates
+        .iter()
+        .take(3)
+        .map(|day| day.to_string())
+        .collect();
+    assert_eq!(due, ["2026-03-20", "2026-06-20", "2026-09-20"]);
 }
 
 /// One saved by mistake is not a recurring payment after all: it joins the
@@ -484,7 +520,7 @@ async fn a_saved_subscription_can_be_dismissed_and_confirmed_again() {
 
     let patch = |status| UpdateSubscription {
         status: Some(status),
-        expected_amount: None,
+        ..Default::default()
     };
     fixture.service.update(&id, patch(Dismissed)).await.unwrap();
     let overview = fixture.overview().await;
@@ -980,6 +1016,7 @@ async fn a_dismissed_duplicate_does_not_hide_a_saved_subscription() {
             let patch = UpdateSubscription {
                 status,
                 expected_amount,
+                ..Default::default()
             };
             fixture.service.update(&saved, patch)
         };
