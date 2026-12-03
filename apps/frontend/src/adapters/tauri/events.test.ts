@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 const listeners = vi.hoisted(() => new Map<string, (event: unknown) => void>());
 vi.mock("@tauri-apps/api/event", () => ({

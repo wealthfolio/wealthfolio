@@ -91,9 +91,9 @@
       "message": "部分持仓快照日期没有生成的估值记录。请在修复缺失的价格、手动估值或汇率后重建账户历史记录。"
     },
     "data_incomplete_valuation_value": {
-      "title_one": "估值覆盖不完整",
-      "title_other": "{{count}} 行估值记录的市场价值不完整",
-      "message": "部分生成的估值记录的市场价值覆盖不完整。为保证正确性，业绩会将受影响的收益标记为不可用或已降级；请检查缺失的价格或手动估值。"
+      "title_one": "价格或估值需要检查",
+      "title_other": "{{count}} 个价格或估值需要检查",
+      "message": "部分持仓在持有期间的某些日期没有可以使用的价格。为 0 的价格不会使用。如果自动获取的价格为 0，可能是代码有误，或价格太小，提供商无法提供。在这些日期，相关持仓按成本计价。期权，以及没有成本或缺少成本换算汇率的持仓，不计入估值，因此部分收益可能不完整或不可用。请重新获取自动更新的价格，或自行添加缺失的价格。"
     },
     "data_incomplete_valuation_basis": {
       "title_one": "成本基础覆盖不完整",
@@ -209,7 +209,9 @@
     "update_value": "更新估值",
     "review_transaction": "检查交易",
     "review_entry": "查看记录",
-    "match_option_expiry_contracts": "使用匹配的合约"
+    "match_option_expiry_contracts": "使用匹配的合约",
+    "undo": "撤销",
+    "restore": "恢复"
   },
   "updatedAt": "更新于 {{time}}",
   "healthy": {
@@ -221,9 +223,8 @@
     "retry": "重试"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio 对这些日期使用了顺延价格。请为真实交易日重新获取或添加价格；如果这些日期是节假日或非交易日，请忽略此问题。",
     "pricesByInvestment": "按投资项目分类的价格",
-    "pricesByInvestmentHint": "打开某项投资以重新获取或添加价格。如果这些日期是节假日或非交易日，请忽略此问题。",
+    "pricesByInvestmentHint": "打开某项投资以重新获取或添加价格。",
     "priceHistoryNeedsReview": "价格历史需要检查",
     "missingTradingDay_one": "缺失 1 个交易日：{{dates}}",
     "missingTradingDay_other": "缺失 {{count}} 个交易日：{{dates}}",
@@ -299,5 +300,11 @@
     "insufficient_quantity": "此交易减少{{requested}}单位的{{asset}}，但仅持有{{held}}单位。剩余{{excess}}单位没有成本基础。",
     "missing_final_cash": "此已入账交易没有最终现金金额，因此未改变现金余额。",
     "option_expiry_not_option": "此期权到期记录指向的{{asset}}不是期权合约，因此没有任何变更。请将其关联到已到期的合约。"
+  },
+  "dismissed": {
+    "filter": "已忽略",
+    "note": "你已忽略此问题。如果相关数据发生变化，它会重新出现。",
+    "noOpenTitle": "没有待处理的问题",
+    "show_other": "显示 {{count}} 个已忽略的问题"
   }
 }

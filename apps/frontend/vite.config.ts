@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import fs from "node:fs";
 import path from "path";
 import { defineConfig } from "vitest/config";
 
@@ -45,10 +46,51 @@ const intendedMixedImports = [
   "/src/i18n/locales/en/taxonomies.json",
 ];
 
+// Classify pure .ts/.js test files (without DOM usage) into fast (shared module
+// cache) vs isolated Node projects. All .tsx tests, @vitest-environment jsdom
+// tests, and any newly created files during `test:watch` fall through to the
+// wildcard `dom` project (jsdom + isolate: true).
+interface NodeTests {
+  nodeFast: string[];
+  nodeIsolated: string[];
+}
+
+const ISOLATION_TRIGGER_RE =
+  /\bvi\.(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers)\b|\bi18n\.(init|changeLanguage)\(|\binstallFakeAddonDom\b|@vitest-isolate|Object\.defineProperty\(\s*(?:window|globalThis|navigator|document)/;
+
+function classifyNodeTests(srcDir: string): NodeTests {
+  const result: NodeTests = { nodeFast: [], nodeIsolated: [] };
+  const stack = [srcDir];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (/\.(test|spec)\.(js|mjs|cjs|ts|mts|cts)$/.test(entry.name)) {
+        const content = fs.readFileSync(fullPath, "utf8");
+        if (content.slice(0, 256).includes("@vitest-environment jsdom")) {
+          continue;
+        }
+        const rel = path.relative(import.meta.dirname, fullPath).replaceAll(path.sep, "/");
+        (ISOLATION_TRIGGER_RE.test(content) ? result.nodeIsolated : result.nodeFast).push(rel);
+      }
+    }
+  }
+  result.nodeFast.sort();
+  result.nodeIsolated.sort();
+  return result;
+}
+
+const isVitest = Boolean(process.env.VITEST);
+const nodeTests = isVitest
+  ? classifyNodeTests(path.resolve(import.meta.dirname, "src"))
+  : { nodeFast: [], nodeIsolated: [] };
+
 // https://vitejs.dev/config/
 export default defineConfig({
   envDir: "../..",
-  plugins: [react(), tailwindcss()],
+  plugins: isVitest ? [react()] : [react(), tailwindcss()],
   publicDir: "public",
   optimizeDeps: {
     include: ["lucide-react", "recharts", "@tauri-apps/plugin-barcode-scanner"],
@@ -136,11 +178,76 @@ export default defineConfig({
   },
   test: {
     globals: true,
-    environment: "jsdom",
-    setupFiles: "./src/test/setup.ts",
-    include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
     // Vitest 5 clears mock calls before every test by default; keep Vitest 4's
     // behaviour so tests that count calls made in beforeAll or at module load hold.
     clearMocks: false,
+    deps: {
+      optimizer: {
+        client: {
+          enabled: true,
+          // Pre-bundle heavy third-party packages that tests never vi.mock().
+          // Packages mocked by tests (react-router-dom, recharts, react-i18next,
+          // @tanstack/react-query, sonner) stay out of the optimizer so partial
+          // mocks do not trigger CJS default-export errors.
+          include: [
+            "@testing-library/react",
+            "@testing-library/user-event",
+            "@testing-library/jest-dom",
+            "@base-ui/react",
+            "react-aria-components",
+            "@tanstack/react-table",
+            "lucide-react",
+            "@phosphor-icons/react",
+            "motion",
+            "date-fns",
+            "i18next",
+            "react-hook-form",
+            "zod",
+            "cmdk",
+            "react-day-picker",
+          ],
+        },
+      },
+    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node-fast",
+          environment: "node",
+          isolate: false,
+          setupFiles: "./src/test/setup-i18n.ts",
+          include: nodeTests.nodeFast,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "node-isolated",
+          environment: "node",
+          isolate: true,
+          setupFiles: "./src/test/setup-i18n.ts",
+          include: nodeTests.nodeIsolated,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "dom",
+          environment: "jsdom",
+          isolate: true,
+          setupFiles: "./src/test/setup.ts",
+          // Wildcard include keeps newly created/renamed test files discoverable
+          // during `pnpm test:watch` without requiring a Vitest restart.
+          include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+          exclude: [
+            "**/node_modules/**",
+            "**/.git/**",
+            ...nodeTests.nodeFast,
+            ...nodeTests.nodeIsolated,
+          ],
+        },
+      },
+    ],
   },
 } as unknown as import("vitest/config").UserConfigExport);

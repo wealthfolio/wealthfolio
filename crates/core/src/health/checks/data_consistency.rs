@@ -60,9 +60,10 @@ pub enum ConsistencyIssueType {
 /// remediation action shown to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValuationIssueReason {
-    /// A held asset has no market quotes at all (unresolved symbol / provider gap).
+    /// A held asset has no usable market quote (unresolved or wrong symbol,
+    /// provider gap, or only zero closes).
     MissingMarketQuote,
-    /// A manual/custom asset has no manual valuation entered.
+    /// A manual/custom asset has no usable manual valuation entered.
     MissingManualValuation,
     /// A required FX rate is missing for the account/base currency conversion.
     MissingFxRate,
@@ -1051,7 +1052,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Price date needs review",
             plural_title: "price dates need review",
-            message: "Some trading days are missing exact market prices. Wealthfolio can carry forward the last available price, but syncing or adding the missing prices keeps daily values and returns accurate. If a date was a market holiday or the investment did not trade, dismiss this issue.",
+            message: "Some holdings had no price to use on days you held them. Prices of 0 don't count: the symbol may be wrong, or the price may be too small for the provider to report. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         };
     }
 
@@ -1059,7 +1060,7 @@ fn value_issue_copy(issues: &[&ConsistencyIssueInfo]) -> IssueCopy {
         return IssueCopy {
             title: "Manual price date needs review",
             plural_title: "manual price dates need review",
-            message: "Some manual holdings are missing values on days they were held. Wealthfolio can carry forward the last value, but adding the missing dates keeps daily values and returns accurate. If a separate value is not needed for the date, dismiss this issue.",
+            message: "Some manual holdings had no price to use on days you held them. Prices of 0 don't count. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out. For each one, add a price above 0 for its first affected day or an earlier one.",
         };
     }
 
@@ -1532,14 +1533,19 @@ fn valuation_diagnostic(
 
     let (title, explanation) = match reason {
         ValuationIssueReason::MissingMarketQuote => (
-            "No price found",
-            "Wealthfolio is missing the exact market price for this holding on the affected date. \
-             It can carry forward the last available price, but syncing or adding the exact price keeps daily returns accurate. \
-             If this was a market holiday or the investment did not trade, dismiss this issue.",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             The symbol may be wrong, or the price may be too small for the provider to report. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price.",
         ),
         ValuationIssueReason::MissingManualValuation => (
-            "No value entered",
-            "This manual holding has no value entered for the affected date. Wealthfolio can carry forward the last value, but adding this date keeps daily returns accurate. If a separate value is not needed for this date, dismiss this issue.",
+            "No price to use",
+            "There's no price to use on or before the affected dates, and prices of 0 don't count. \
+             On those dates, this holding is valued at its cost if possible. \
+             It's left out if it's an option, or has no cost or no exchange rate for it. \
+             Add a price above 0 for the first affected date or an earlier one.",
         ),
         ValuationIssueReason::MissingFxRate => (
             "No exchange rate",

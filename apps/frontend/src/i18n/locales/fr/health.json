@@ -109,10 +109,10 @@
       "message": "Certaines dates de capture de positions n'ont pas de lignes de valorisation générées. Reconstruisez l'historique du compte après avoir corrigé les cours manquants, les valorisations manuelles ou les taux de change."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La couverture de valorisation est incomplète",
-      "title_other": "{{count}} lignes de valorisation ont une valeur de marché incomplète",
-      "title_many": "{{count}} lignes de valorisation ont une valeur de marché incomplète",
-      "message": "Certaines lignes de valorisation générées ont une couverture de valeur de marché incomplète. La performance protège l'exactitude en marquant les rendements concernés comme indisponibles ou dégradés ; vérifiez les cours manquants ou les valorisations manuelles."
+      "title_one": "Un prix ou une valeur à vérifier",
+      "title_other": "{{count}} prix ou valeurs à vérifier",
+      "title_many": "{{count}} prix ou valeurs à vérifier",
+      "message": "Certaines positions n'avaient aucun cours à utiliser certains jours où vous les déteniez. Les zéros ne comptent pas. Pour les cours automatiques, un 0 peut signifier que le symbole est incorrect ou que le cours est trop faible pour que le fournisseur puisse le communiquer. Ces jours-là, ces positions sont valorisées à leur coût de revient. Les options, ainsi que les positions sans coût de revient ou sans taux de change pour le convertir, sont exclues. Certains rendements peuvent donc être incomplets ou indisponibles. Rechargez les cours automatiques, ou ajoutez vous-même les cours manquants."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La couverture du coût de revient est incomplète",
@@ -241,7 +241,9 @@
     "update_value": "Actualiser la valeur",
     "review_transaction": "Vérifier la transaction",
     "review_entry": "Examiner l’entrée",
-    "match_option_expiry_contracts": "Utiliser les contrats trouvés"
+    "match_option_expiry_contracts": "Utiliser les contrats trouvés",
+    "undo": "Annuler",
+    "restore": "Restaurer"
   },
   "updatedAt": "Mis à jour à {{time}}",
   "healthy": {
@@ -253,9 +255,8 @@
     "retry": "Réessayer"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio utilise des cours reportés pour ces dates. Actualisez ou ajoutez les cours des jours de bourse réels ; ignorez le problème si ces dates étaient des jours fériés ou non ouvrés.",
     "pricesByInvestment": "Cours par investissement",
-    "pricesByInvestmentHint": "Ouvrez un investissement pour actualiser ou ajouter des cours. Si ces dates étaient des jours fériés ou non ouvrés, ignorez le problème.",
+    "pricesByInvestmentHint": "Ouvrez un investissement pour actualiser ou ajouter des cours.",
     "priceHistoryNeedsReview": "L'historique des cours doit être vérifié",
     "missingTradingDay_one": "1 jour de bourse manquant : {{dates}}",
     "missingTradingDay_other": "{{count}} jours de bourse manquants : {{dates}}",
@@ -336,5 +337,13 @@
     "insufficient_quantity": "Cette opération retire {{requested}} unités de {{asset}}, mais seules {{held}} étaient détenues. Les {{excess}} unités restantes n’ont pas de prix de revient.",
     "missing_final_cash": "Cette opération comptabilisée n’a pas de montant final en espèces et n’a donc pas modifié le solde de trésorerie.",
     "option_expiry_not_option": "Cette expiration d’option porte sur {{asset}}, qui n’est pas un contrat d’option ; elle n’a donc rien modifié. Associez-la au contrat arrivé à expiration."
+  },
+  "dismissed": {
+    "filter": "Ignorés",
+    "note": "Vous avez ignoré ce problème. Il réapparaîtra si ses données changent.",
+    "noOpenTitle": "Aucun problème ouvert",
+    "show_one": "Afficher {{count}} problème ignoré",
+    "show_many": "Afficher {{count}} problèmes ignorés",
+    "show_other": "Afficher {{count}} problèmes ignorés"
   }
 }

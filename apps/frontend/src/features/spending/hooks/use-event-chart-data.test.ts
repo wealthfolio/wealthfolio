@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderHook } from "@/test/render";
 import { expect, it } from "vitest";
 import type { EventSpendingSummary } from "../types/event";

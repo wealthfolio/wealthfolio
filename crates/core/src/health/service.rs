@@ -10,6 +10,7 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use wealthfolio_portfolio_engine::is_usable_close;
 
 use crate::portfolio::coordinator::{blocking, ProjectionFreshnessTrait};
 use crate::portfolio::projection::{ActivityIssue, ActivityIssueKind};
@@ -350,10 +351,11 @@ impl HealthService {
         ));
 
         // Filter out dismissed issues (unless data has changed)
-        let filtered_issues = self.filter_dismissed_issues(all_issues).await?;
+        let (filtered_issues, dismissed_issues) = self.filter_dismissed_issues(all_issues).await?;
 
         // Build status
-        let status = HealthStatus::from_issues(filtered_issues);
+        let mut status = HealthStatus::from_issues(filtered_issues);
+        status.dismissed_issues = dismissed_issues;
 
         // Cache the result
         let cached = CachedStatus {
@@ -890,14 +892,19 @@ impl HealthService {
         .await
     }
 
-    /// Filters out issues that have been dismissed (unless their data has changed).
-    async fn filter_dismissed_issues(&self, issues: Vec<HealthIssue>) -> Result<Vec<HealthIssue>> {
+    /// Splits issues into active and dismissed ones. A dismissed issue whose
+    /// data has changed since is active again.
+    async fn filter_dismissed_issues(
+        &self,
+        issues: Vec<HealthIssue>,
+    ) -> Result<(Vec<HealthIssue>, Vec<HealthIssue>)> {
         let dismissals = self.dismissal_store.get_dismissals().await?;
 
         let dismissed_map: std::collections::HashMap<String, &IssueDismissal> =
             dismissals.iter().map(|d| (d.issue_id.clone(), d)).collect();
 
         let mut filtered = Vec::new();
+        let mut dismissed = Vec::new();
 
         for issue in issues {
             if let Some(dismissal) = dismissed_map.get(&issue.id) {
@@ -909,14 +916,15 @@ impl HealthService {
                         warn!("Failed to remove stale dismissal: {}", e);
                     }
                     filtered.push(issue);
+                } else {
+                    dismissed.push(issue);
                 }
-                // Otherwise, skip the dismissed issue
             } else {
                 filtered.push(issue);
             }
         }
 
-        Ok(filtered)
+        Ok((filtered, dismissed))
     }
 }
 
@@ -1877,7 +1885,7 @@ impl SnapshotHistoryView for HoldingsTimeline {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn gather_valuation_quality_issues(
+pub(crate) async fn gather_valuation_quality_issues(
     valuation_service: &dyn ValuationServiceTrait,
     snapshot_service: &dyn SnapshotServiceTrait,
     asset_service: &dyn AssetServiceTrait,
@@ -1912,7 +1920,7 @@ async fn gather_valuation_quality_issues(
     }
     let mut source_asset_ids: Vec<String> = source_asset_ids.into_iter().collect();
     source_asset_ids.sort();
-    let quote_bounds = match quote_service.get_quote_bounds_for_assets(&source_asset_ids) {
+    let quote_bounds = match usable_quote_bounds(quote_service, &source_asset_ids) {
         Ok(bounds) => Some(bounds),
         Err(error) => {
             warn!(
@@ -1952,6 +1960,43 @@ async fn gather_valuation_quality_issues(
     issues
 }
 
+/// Each asset's quote dates, starting at the first close the engine uses: it
+/// drops a zero, so an asset without a usable close has none. One sparse read
+/// finds the assets whose first close is unusable, and only their histories
+/// are read. The stored dates stay as they are for loans, whose value can be
+/// zero.
+fn usable_quote_bounds(
+    quote_service: &dyn QuoteServiceTrait,
+    asset_ids: &[String],
+) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+    let mut bounds = quote_service.get_quote_bounds_for_assets(asset_ids)?;
+    let first_days: Vec<(String, NaiveDate)> = bounds
+        .iter()
+        .map(|(asset_id, (first_day, _))| (asset_id.clone(), *first_day))
+        .collect();
+    let first_quotes = quote_service
+        .get_sparse_asset_market_facts(&first_days)?
+        .quotes_by_request;
+    for ((asset_id, _), quote) in first_quotes {
+        if is_usable_close(quote.close) {
+            continue;
+        }
+        let first_usable = quote_service
+            .get_historical_quotes(&asset_id)?
+            .iter()
+            .filter(|quote| is_usable_close(quote.close))
+            .map(|quote| quote.timestamp.date_naive())
+            .min();
+        match (first_usable, bounds.get_mut(&asset_id)) {
+            (Some(day), Some((first_day, _))) => *first_day = day,
+            _ => {
+                bounds.remove(&asset_id);
+            }
+        }
+    }
+    Ok(bounds)
+}
+
 /// A held asset that could not be priced across one or more valuation dates.
 #[derive(Debug)]
 struct ValueAssetIssue {
@@ -1964,7 +2009,7 @@ struct ValueAssetIssue {
 }
 
 /// Attributes incomplete generated values to saved holdings whose quote history
-/// starts after the holding became active (or has no quotes at all).
+/// starts after the holding became active (or has no usable quotes at all).
 async fn valuation_value_issues_from_snapshots<S: SnapshotHistoryView>(
     snapshots_by_account: &HashMap<String, S>,
     account_name_map: &HashMap<String, String>,
@@ -4563,7 +4608,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(status.total_count(), 1);
+        assert!(status.dismissed_issues.is_empty());
         let issue = &status.issues[0];
+        let dismissed_id = issue.id.clone();
 
         // Dismiss the issue
         service
@@ -4593,6 +4640,35 @@ mod tests {
             .unwrap();
 
         assert_eq!(status.total_count(), 0);
+        assert!(status.issue_counts.is_empty());
+        assert_eq!(status.overall_severity, crate::health::Severity::Info);
+        // The dismissed issue is still reported, apart, so it can be restored.
+        assert_eq!(status.dismissed_issues.len(), 1);
+        assert_eq!(status.dismissed_issues[0].id, dismissed_id);
+
+        service.restore_issue(&dismissed_id).await.unwrap();
+        let status = service
+            .run_checks_with_data(
+                "USD",
+                100_000.0,
+                &holdings,
+                &quote_times,
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &None,
+                &[],
+                Some("UTC"),
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(status.total_count(), 1);
+        assert!(status.dismissed_issues.is_empty());
     }
 
     fn stale(asset_id: &str, days_stale: i64) -> StaleAssetInfo {

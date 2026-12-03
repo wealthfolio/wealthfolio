@@ -91,9 +91,9 @@
       "message": "Some holdings snapshot dates do not have generated valuation rows. Rebuild account history after fixing missing prices, manual valuations, or exchange rates."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "Valuation coverage is incomplete",
-      "title_other": "{{count}} valuation rows have incomplete market value",
-      "message": "Some generated valuation rows have incomplete market value coverage. Performance protects correctness by marking affected returns unavailable or degraded; review missing prices or manual valuations."
+      "title_one": "A price or value needs review",
+      "title_other": "{{count}} prices or values need review",
+      "message": "Some holdings had no price to use on days you held them. Zeros don't count. For automatic prices, a 0 can mean the symbol is wrong or the price is too small for the provider to report. On those days, these holdings are valued at their cost. Options, and holdings with no cost or no exchange rate for it, are left out, so some returns may be incomplete or unavailable. Refetch automatic prices, or add the missing prices yourself."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Cost basis coverage is incomplete",
@@ -209,7 +209,9 @@
     "update_value": "Update Value",
     "review_transaction": "Review Transaction",
     "review_entry": "Review entry",
-    "match_option_expiry_contracts": "Use Matched Contracts"
+    "match_option_expiry_contracts": "Use Matched Contracts",
+    "undo": "Undo",
+    "restore": "Restore"
   },
   "updatedAt": "Updated {{time}}",
   "healthy": {
@@ -221,9 +223,8 @@
     "retry": "Retry"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio is using carried-forward prices for these dates. Refetch or add prices for real trading days; dismiss the issue if the dates were holidays or non-trading days.",
     "pricesByInvestment": "Prices by investment",
-    "pricesByInvestmentHint": "Open an investment to refetch or add prices. If the dates were holidays or non-trading days, dismiss the issue.",
+    "pricesByInvestmentHint": "Open an investment to refetch or add prices.",
     "priceHistoryNeedsReview": "Price history needs review",
     "missingTradingDay_one": "1 missing trading day: {{dates}}",
     "missingTradingDay_other": "{{count}} missing trading days: {{dates}}",
@@ -300,5 +301,12 @@
     "insufficient_quantity": "This transaction removes {{requested}} units of {{asset}}, but only {{held}} were held. The remaining {{excess}} units have no cost basis.",
     "missing_final_cash": "This posted transaction has no final cash amount, so it did not change the cash balance.",
     "option_expiry_not_option": "This option expiry names {{asset}}, which is not an option contract, so it changed nothing. Link it to the contract that expired."
+  },
+  "dismissed": {
+    "filter": "Dismissed",
+    "note": "You dismissed this issue. It comes back if its data changes.",
+    "noOpenTitle": "No open issues",
+    "show_one": "Show {{count}} dismissed issue",
+    "show_other": "Show {{count}} dismissed issues"
   }
 }

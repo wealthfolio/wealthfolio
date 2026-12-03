@@ -135,6 +135,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => {
       try {
         appearanceGeneration += 1;
+        themeGeneration += 1;
+        followingSystemTheme = false;
         cleanupSystemThemeListeners();
       } catch {
         // noop
@@ -244,6 +246,10 @@ export function useSettingsContext() {
 }
 // Keep references to system theme listeners so we can clean up when switching modes
 let appearanceGeneration = 0;
+// Whether the page and window already follow the system theme, and the
+// generation that retires the listeners and window calls of earlier modes.
+let followingSystemTheme = false;
+let themeGeneration = 0;
 let tauriThemeUnlisten: (() => void) | null = null;
 let mediaQueryList: MediaQueryList | null = null;
 let mediaQueryUnsubscribe: (() => void) | null = null;
@@ -349,7 +355,14 @@ const applySettingsToDocument = async (newSettings: Settings) => {
     // noop – localStorage may be unavailable
   }
 
-  // Always clean up previous listeners before applying a new theme mode
+  // Every settings save reapplies the settings. Once the window follows the
+  // system, leave it: on Linux each of those window calls waits on the desktop
+  // portal. An explicit theme costs no portal read and is set again, since on
+  // Linux a desktop theme change can override it (tao #1382).
+  const followSystem = newSettings.theme === "system";
+  if (followSystem && followingSystemTheme) return;
+  followingSystemTheme = followSystem;
+  const themeApplication = ++themeGeneration;
   cleanupSystemThemeListeners();
 
   // Handle theme mode
@@ -380,21 +393,23 @@ const applySettingsToDocument = async (newSettings: Settings) => {
     (async () => {
       try {
         const currentWindow = await getDesktopWindow();
-        if (!currentWindow || application !== appearanceGeneration) return;
+        if (!currentWindow || themeApplication !== themeGeneration) return;
         await currentWindow.setTheme(null);
         const current = await currentWindow.theme();
-        if (application !== appearanceGeneration) return;
+        if (themeApplication !== themeGeneration) return;
         if (current === "dark" || current === "light") {
           applyResolvedTheme(current);
         }
         const unlisten = await currentWindow.onThemeChanged(({ payload }) => {
-          if (application !== appearanceGeneration) return;
+          if (themeApplication !== themeGeneration) return;
           const next = payload === "dark" ? "dark" : "light";
           applyResolvedTheme(next);
         });
-        if (application !== appearanceGeneration) unlisten();
+        if (themeApplication !== themeGeneration) unlisten();
         else tauriThemeUnlisten = unlisten;
       } catch {
+        // Let the next save try again.
+        if (themeApplication === themeGeneration) followingSystemTheme = false;
         logger.error("Error setting window theme.");
       }
     })();
@@ -411,7 +426,7 @@ const applySettingsToDocument = async (newSettings: Settings) => {
   (async () => {
     try {
       const currentWindow = await getDesktopWindow();
-      if (!currentWindow || application !== appearanceGeneration) return;
+      if (!currentWindow || themeApplication !== themeGeneration) return;
       await currentWindow.setTheme(explicit);
     } catch {
       logger.error("Error setting window theme.");

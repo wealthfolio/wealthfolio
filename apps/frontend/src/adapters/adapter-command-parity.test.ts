@@ -231,6 +231,25 @@ describe("adapter command parity", () => {
     expect(await invoke("rerun_categorization_rules", { onlyUncategorized: true })).toBe(1);
   });
 
+  it("links and unlinks a liability through the server's link-liability route", async () => {
+    const url = "/api/v1/alternative-assets/loan%2Fone/link-liability";
+
+    const link = stubFetch(null);
+    await invoke("link_liability", {
+      liabilityId: "loan/one",
+      request: { targetAssetId: "home" },
+    });
+    expect(lastCall(link)).toEqual({
+      url,
+      method: "POST",
+      body: JSON.stringify({ targetAssetId: "home" }),
+    });
+
+    const unlink = stubFetch(null);
+    await invoke("unlink_liability", { liabilityId: "loan/one" });
+    expect(lastCall(unlink)).toMatchObject({ url, method: "DELETE" });
+  });
+
   it("registers every command reachable from the web adapter", () => {
     const files = [
       ...collectSourceFiles(path.join(frontendSrcDir, "adapters/shared")),
