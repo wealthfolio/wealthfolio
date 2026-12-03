@@ -135,7 +135,8 @@ export function DateRangePanel({
   // Enter applies the draft when it can be; otherwise, from a typed start, it
   // moves on to the end.
   const handleKeyDown = (side: Side, event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter") return;
+    // An Enter that confirms an input method composition is not a submit.
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canApplyDateRange(draft, allowOpenEnded, unreadable.from || unreadable.to)) {
       onSubmit?.();

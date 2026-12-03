@@ -224,7 +224,11 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     await open(user);
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
     await user.click(screen.getByLabelText("Start date"));
-    await user.keyboard("06102025{Enter}");
+    await user.keyboard("06102025");
+    // An Enter that confirms an input method composition leaves the picker open.
+    fireEvent.keyDown(screen.getByLabelText("Start date"), { key: "Enter", isComposing: true });
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
     expect(onCustomRangeChange).toHaveBeenCalledWith({
       from: new Date(2025, 5, 10),
       to: undefined,
