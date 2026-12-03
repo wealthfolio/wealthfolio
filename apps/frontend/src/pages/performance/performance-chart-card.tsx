@@ -54,7 +54,11 @@ import {
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
-import { chartViewFor, comparablePerformanceChartData } from "./performance-chart-series";
+import {
+  chartViewFor,
+  comparablePerformanceChartData,
+  seriesValueOn,
+} from "./performance-chart-series";
 import {
   buildSelectedItemData,
   chartExclusion,
@@ -1245,8 +1249,8 @@ export function usePerformanceChartCard({
     [activeChartAnchorId, chartColorMap, chartData, hiddenSeriesIds],
   );
 
-  // Comparing restarts every line where all series have data, so the active line's
-  // end can differ from its Return tile. Label it only when the two agree.
+  // The active line's end and its Return tile come from different fields of the
+  // result and can disagree. Label it only when the two agree.
   const endLabelMatchesReturn = useMemo(() => {
     const returns = visibleChartData[0]?.returns;
     const lastValue = returns?.[returns.length - 1]?.value;
@@ -1256,13 +1260,13 @@ export function usePerformanceChartCard({
     );
   }, [selectedItemData?.selectedMetricValue, visibleChartData]);
 
-  // Values on the scrubbed date come from the drawn lines, so they count from the chart's start.
+  // Values on the scrubbed date come from the drawn lines, each counted from its own start.
   const scrubValues = useMemo(() => {
     if (!isMobile || !scrubDate) return null;
     const values = new Map<string, number>();
     for (const series of visibleChartData) {
-      const point = series.returns.find((item) => item.date === scrubDate);
-      if (point) values.set(series.id, Number(point.value));
+      const value = seriesValueOn(series.returns, scrubDate);
+      if (value != null) values.set(series.id, value);
     }
     return values.size ? values : null;
   }, [isMobile, scrubDate, visibleChartData]);
