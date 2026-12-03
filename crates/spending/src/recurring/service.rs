@@ -110,8 +110,9 @@ impl SubscriptionService {
             {
                 let last_paid = membership.last_paid(&payments, schedule, unit);
                 let last_payment = last_paid.map(|(_, index)| &payments[index]);
-                // What paid its slots, and a payment at a new price.
+                // What paid its slots, at the expected amount or another price.
                 let mut paid: Vec<usize> = membership.members.values().copied().collect();
+                paid.extend(membership.at_other_prices(&payments, unit));
                 paid.extend(last_paid.map(|(_, index)| index));
                 paid.sort_by_key(|index| (payments[*index].date, *index));
                 paid.dedup();

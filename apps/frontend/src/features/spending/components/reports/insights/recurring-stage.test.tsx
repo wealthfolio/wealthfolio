@@ -242,6 +242,12 @@ describe("what it shows", () => {
           view("yearly", "Yearly", { nextDate: "2027-03-01", cadence: "yearly" }),
           // Due last month, and still in its grace days.
           view("past", "Past", { nextDate: "2026-11-28" }),
+          // Received, which is not one of the payments made.
+          view("salary", "Salary", {
+            direction: "inflow",
+            nextDate: "2027-01-01",
+            payments: [{ activityId: "s", date: "2026-12-01", amount: 10 }],
+          }),
         ],
         totals: [total({ thisMonth: { paid: 10, left: 60 } })],
       }),
@@ -253,7 +259,10 @@ describe("what it shows", () => {
       "Small",
     ]);
     expect(group("Coming up")[0]).toBe("PastEvery month · Nov 28$10.00");
-    expect(group("Paid this month")).toEqual(["DoneEvery month · Paid Dec 1$10.00"]);
+    expect(group("Paid this month")).toEqual([
+      "DoneEvery month · Paid Dec 1$10.00",
+      "SalaryEvery month · Paid Dec 1+$10.00",
+    ]);
     expect(group("Later").map((row) => row?.split("Every")[0])).toEqual(["Yearly"]);
     expect(screen.getByText("1 of 4 paid")).toBeInTheDocument();
     expect(screen.getByText("$60.00 left to pay")).toBeInTheDocument();
@@ -278,6 +287,19 @@ describe("what it shows", () => {
             dueDates: ["2027-01-01"],
             payments: [{ activityId: "p", date: "2026-12-01", amount: 10 }],
           }),
+          // Due on the 5th and posted a day later: paid, and due no more.
+          view("posted", "Posted", {
+            nextDate: "2027-01-05",
+            dueDates: ["2026-12-05", "2027-01-05"],
+            payments: [{ activityId: "q", date: "2026-12-06", amount: 10 }],
+          }),
+          // Not paid on the 2nd: still due that day, at its new price.
+          view("missed", "Missed", {
+            nextDate: "2027-01-02",
+            late: { expectedDate: "2026-12-02", imported: true },
+            newAmount: 12,
+            dueDates: ["2026-12-02", "2027-01-02"],
+          }),
         ],
       }),
     );
@@ -285,8 +307,17 @@ describe("what it shows", () => {
     expect(await screen.findByText("December 2026")).toBeInTheDocument();
     expect(day("2026-12-05")).toHaveClass("border-foreground/40");
     expect(day("2026-12-01")).toHaveClass("bg-success/15");
+    expect(day("2026-12-06")).toHaveAttribute("aria-label", "December 6, 2026: Posted");
+    expect(day("2026-12-06")).toHaveClass("bg-success/15");
     // A day without payments is not a button.
-    expect(day("2026-12-02")?.tagName).toBe("SPAN");
+    expect(day("2026-12-03")?.tagName).toBe("SPAN");
+    await user.click(screen.getByRole("button", { name: "December 2, 2026: Missed" }));
+    expect(
+      within(await screen.findByRole("dialog"))
+        .getByText("Missed")
+        .closest("li"),
+    ).toHaveTextContent("MissedDue$12.00");
+    await user.keyboard("{Escape}");
 
     // A day lists what falls on it.
     await user.click(screen.getByRole("button", { name: "December 5, 2026: Netflix" }));
@@ -339,12 +370,22 @@ describe("what it shows", () => {
       }),
     );
     const where = within(
-      (await screen.findByRole("heading", { name: "Where it goes" })).closest("section")!,
+      (await screen.findByRole("heading", { name: "Where it goes" })).parentElement!,
     );
     expect(where.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
       "Uncategorized$20.00 / mo",
       "Entertainment$10.00 / mo",
     ]);
+  });
+
+  it("leaves out where the money goes when nothing is paid out", async () => {
+    renderCard(overview({ subscriptions: [view("job", "Employer", { direction: "inflow" })] }));
+    await screen.findByText("Employer");
+    expect(screen.queryByRole("heading", { name: "Where it goes" })).not.toBeInTheDocument();
+    // The calendar's card is the only one beside the list.
+    expect(screen.getByText("December 2026").closest("[data-slot=card]")?.nextElementSibling).toBe(
+      null,
+    );
   });
 
   it("gives each currency's total when one has no exchange rate", async () => {
@@ -512,7 +553,7 @@ describe("decisions", () => {
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", patch);
   });
 
-  it("saves another cadence, and only what changed", async () => {
+  it("saves another cadence with the day shown, so the dates follow from it", async () => {
     mocks.update.mockResolvedValue({});
     const { user } = renderCard(overview({ subscriptions: [view("gym", "Gym")] }));
     const sheet = await openSheet(user, "Gym");
@@ -526,7 +567,10 @@ describe("decisions", () => {
     await user.click(sheet.getByRole("radio", { name: "Every 3 months" }));
     await user.click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", { cadence: "quarterly" });
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("gym", {
+      cadence: "quarterly",
+      anchorDate: "2026-12-05",
+    });
   });
 
   it("saves a valid, changed amount, or the one the last payments agree on", async () => {
