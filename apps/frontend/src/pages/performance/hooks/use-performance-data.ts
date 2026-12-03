@@ -218,6 +218,8 @@ export function useCalculatePerformanceHistory({
     queries: performanceQueries,
     formattedStartDate: startDate,
     formattedEndDate: endDate,
+    /** The start benchmarks were requested from, when they have one. */
+    benchmarkStartDate: symbolStartDate,
     displayDateRange,
   };
 }

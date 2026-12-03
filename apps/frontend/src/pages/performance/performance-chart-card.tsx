@@ -990,6 +990,7 @@ export function usePerformanceChartCard({
     errorMessages,
     displayDateRange,
     formattedStartDate: requestedStartDate,
+    benchmarkStartDate,
   } = useCalculatePerformanceHistory({
     selectedItems: isAccountsPending ? [] : selectedItems,
     dateRange: getPerformanceDateRangeForRequest(dateRange),
@@ -1277,9 +1278,10 @@ export function usePerformanceChartCard({
         result: selectedPerformanceData?.result,
         isSymbol: Boolean(selectedPerformanceData?.isSymbol),
         requestedStartDate,
+        benchmarkStartDate,
         formatCalendarDateRange: dateFormatting.formatCalendarDateRange,
       }),
-    [dateFormatting, requestedStartDate, selectedPerformanceData],
+    [benchmarkStartDate, dateFormatting, requestedStartDate, selectedPerformanceData],
   );
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =
