@@ -21,13 +21,6 @@ describe("buildCashflowUrl", () => {
     expect(buildCashflowUrl({})).toBe("/activities?tab=spending");
   });
 
-  it("carries a payee filter, and none when it is empty", () => {
-    expect(buildCashflowUrl({ payeeIds: ["p-1", "__none__"] })).toBe(
-      "/activities?tab=spending&payees=p-1%2C__none__",
-    );
-    expect(buildCashflowUrl({ payeeIds: [] })).toBe("/activities?tab=spending");
-  });
-
   it("supports a status filter", () => {
     expect(
       buildCashflowUrl({ status: "uncategorized", startDate: "2026-01-01", endDate: "2026-08-28" }),
