@@ -21173,6 +21173,46 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn sourced_transfer_counterpart_patch_preserves_a_newer_note() {
+        for primary_id in ["pair-out", "pair-in"] {
+            let repository = Arc::new(MockActivityRepository::new());
+            seed_sourced_cash_transfer_pair(&repository);
+            let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
+            let primary = repository.get_activity(primary_id).unwrap();
+            let mut update = create_test_activity_update(
+                primary_id,
+                &primary.account_id,
+                None,
+                &primary.currency,
+            );
+            update.activity_type = primary.activity_type.clone();
+            update.activity_date = primary.activity_date.to_rfc3339();
+            update.quantity = None;
+            update.unit_price = None;
+            update.notes = Some(Some("Edited note".into()));
+            update.amount = Some(Some(dec!(125)));
+            let preview = service.preview_activity_update(update.clone()).unwrap();
+            assert_eq!(preview.activity.update.notes, update.notes);
+            let counterpart_patch = preview.linked.unwrap().update;
+            assert!(
+                serde_json::to_value(&counterpart_patch)
+                    .unwrap()
+                    .get("notes")
+                    .is_none(),
+                "the untouched imported leg must omit notes"
+            );
+
+            // Another edit lands after the service has built the counterpart patch.
+            let mut newer_edit = counterpart_patch.clone();
+            newer_edit.notes = Some(Some("Newer note".into()));
+            repository.update_activity(newer_edit).await.unwrap();
+            let saved = repository.update_activity(counterpart_patch).await.unwrap();
+            assert_eq!(saved.notes.as_deref(), Some("Newer note"));
+            assert_eq!(saved.amount, Some(dec!(125)));
+        }
+    }
+
+    #[tokio::test]
     async fn sourced_transfer_leg_edits_preserve_counterpart_details_in_preview_and_commit() {
         for bulk in [false, true] {
             for primary_id in ["pair-out", "pair-in"] {
@@ -21219,7 +21259,7 @@ pub(crate) mod tests {
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 let linked = preview.linked.unwrap();
                 assert_eq!(linked.activity_date, counterpart.activity_date);
-                assert_eq!(linked.update.notes, Some(counterpart.notes.clone()));
+                assert_eq!(linked.update.notes, None);
                 assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                 assert_eq!(linked.update.needs_review, Some(false));
                 assert_eq!(
@@ -21340,12 +21380,12 @@ pub(crate) mod tests {
                     proptest::prop_assert_eq!(preview.activity.activity_date, utc("2026-01-22T00:00:00Z"));
                     proptest::prop_assert_eq!(&preview.activity.update.notes, &Some(edited_notes.clone()));
                     let (expected_date, expected_notes) = if sourced {
-                        (counterpart.activity_date, &counterpart.notes)
+                        (counterpart.activity_date, None)
                     } else {
-                        (utc("2026-01-22T00:00:00Z"), &edited_notes)
+                        (utc("2026-01-22T00:00:00Z"), Some(edited_notes.clone()))
                     };
                     proptest::prop_assert_eq!(linked.activity_date, expected_date);
-                    proptest::prop_assert_eq!(&linked.update.notes, &Some(expected_notes.clone()));
+                    proptest::prop_assert_eq!(&linked.update.notes, &expected_notes);
                     proptest::prop_assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                     proptest::prop_assert_eq!(linked.update.needs_review, Some(false));
                     proptest::prop_assert_eq!(stored_snapshot(&repository), before);
@@ -21705,10 +21745,7 @@ pub(crate) mod tests {
                     preview.linked.as_ref().unwrap().activity_date,
                     utc(&update.activity_date)
                 );
-                assert_eq!(
-                    preview.linked.unwrap().update.notes,
-                    Some(counterpart.notes.clone())
-                );
+                assert_eq!(preview.linked.unwrap().update.notes, None);
                 assert_eq!(stored_snapshot(&repository), before);
                 if bulk {
                     let saved = service
