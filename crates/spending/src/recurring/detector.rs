@@ -20,6 +20,8 @@ pub struct Payment {
     pub amount: Decimal,
     /// Whether its category is left out of the Spending reports.
     pub excluded: bool,
+    /// The category most of it is in, if any.
+    pub category_id: Option<String>,
 }
 
 /// A saved subscription of the same payee, direction and currency, whatever
@@ -478,6 +480,7 @@ mod tests {
                 date: date(day),
                 amount,
                 excluded: false,
+                category_id: None,
             })
             .collect()
     }

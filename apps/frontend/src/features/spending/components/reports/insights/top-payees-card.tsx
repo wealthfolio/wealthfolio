@@ -146,9 +146,9 @@ function PayeeList({
                 </span>
                 <span className="mt-1 flex items-center gap-3">
                   {/* A payee with more refunds than spending has no bar. */}
-                  <span className="bg-muted h-1 min-w-0 flex-1 overflow-hidden rounded-full">
+                  <span className="bg-foreground/5 h-1.5 min-w-0 flex-1 overflow-hidden rounded-full">
                     <span
-                      className="bg-chart-1 block h-full rounded-full"
+                      className="bg-foreground/60 block h-full rounded-full"
                       style={{
                         width: `${largest > 0 ? Math.max(0, amount / largest) * 100 : 0}%`,
                       }}

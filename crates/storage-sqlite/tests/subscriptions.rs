@@ -1039,12 +1039,22 @@ async fn a_month_says_what_was_paid_and_what_is_left() {
     };
     fixture.service.decide(gym).await.unwrap();
 
+    // Its last payment is in a category.
+    fixture.execute(
+        "INSERT INTO activity_taxonomy_assignments (id, activity_id, taxonomy_id, category_id, \
+         weight, source, created_at, updated_at) SELECT id, id, 'spending_categories', \
+         'cat_entertainment', 10000, 'manual', '2026', '2026' FROM activities \
+         WHERE id LIKE 'netflix-%2026-04-05%'",
+    );
     let overview = fixture.overview().await;
     let netflix = overview
         .subscriptions
         .iter()
         .find(|view| view.payee.id == "netflix")
         .unwrap();
+    assert_eq!(netflix.category_id.as_deref(), Some("cat_entertainment"));
+    assert_eq!(netflix.due_dates.len(), 12);
+    assert_eq!(netflix.due_dates[0].to_string(), "2026-04-05");
     let dates: Vec<String> = netflix
         .payments
         .iter()
