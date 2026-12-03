@@ -428,13 +428,18 @@ describe("useCalculatePerformanceHistory benchmark start", () => {
     expect(symbolStarts()).toEqual([YEAR_AGO]);
   });
 
-  it("keeps the backend default when only benchmarks are selected", async () => {
-    backend({ "^GSPC": benchmarkFrom("2020-01-01") });
+  it("loads each benchmark's whole history when only benchmarks are selected", async () => {
+    backend({ "^GSPC": benchmarkFrom("2020-01-01"), "^NDX": benchmarkFrom("2021-01-01") });
 
-    renderHistory([BENCHMARK]);
+    const { result } = renderHistory([BENCHMARK, BENCHMARK_2]);
 
-    await waitFor(() => expect(symbolStarts()).toHaveLength(1));
-    expect(symbolStarts()).toEqual([undefined]);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual(["1970-01-01", "1970-01-01"]);
+    expect(result.current.data.map((item) => item?.returns.twr.series?.[0]?.date)).toEqual([
+      "2020-01-01",
+      "2021-01-01",
+    ]);
+    expect(result.current.allTimeFrom).toEqual(new Date(2020, 0, 1));
   });
 
   it("reports loading while the benchmark waits for the accounts and while it loads", async () => {
