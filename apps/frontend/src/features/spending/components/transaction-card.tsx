@@ -18,6 +18,7 @@ import { ActionPalette } from "@/components/action-palette";
 import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
 
 import { CategoryIcon } from "./category-chips";
+import { ExcludedBadge } from "./excluded-badge";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
@@ -51,6 +52,8 @@ interface TransactionCardProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Flips the row's "Exclude from Spending" switch. */
+  onToggleSpendingExclusion?: (row: TransactionRowVM) => void;
 }
 
 /**
@@ -82,12 +85,16 @@ function TransactionCardImpl({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onToggleSpendingExclusion,
 }: TransactionCardProps) {
   const { formatTime } = useDateFormatting();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { t } = useTranslation();
   const a = row.activity;
+  const isExcluded = a.excludedFromSpending === true;
+  // An excluded row counts nowhere, so it has nothing to review.
+  const needsReview = row.needsReview && !isExcluded;
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -112,11 +119,11 @@ function TransactionCardImpl({
   return (
     <Card
       data-state={isSelected ? "selected" : undefined}
-      className={cn("relative overflow-hidden p-2.5", row.needsReview && NEEDS_REVIEW_CARD_CLASS)}
+      className={cn("relative overflow-hidden p-2.5", needsReview && NEEDS_REVIEW_CARD_CLASS)}
     >
       {/* Same leading marker the table row uses, so review state costs no width
           in the name and no height in the card. */}
-      {row.needsReview && <NeedsReviewStripe />}
+      {needsReview && <NeedsReviewStripe />}
       {/* Centred rather than top-aligned: on a two-line card the selection
           control and the row menu read as belonging to the whole row, which is
           also how the investment activity card places them. */}
@@ -136,21 +143,29 @@ function TransactionCardImpl({
             {/* See the table row: the amber stripe is decorative, so the state
                 needs a form that survives both a screen reader and a reader who
                 cannot separate the colours. */}
-            {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
-            <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
+            {needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-sm font-medium",
+                isExcluded ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
               {/* The form saves no notes as "", which must not leave a blank title. */}
               {a.notes?.trim() ? a.notes : <span className="text-muted-foreground italic">—</span>}
             </span>
+            {isExcluded && <ExcludedBadge />}
             <span
               className={cn(
                 "shrink-0 text-sm font-medium tabular-nums",
-                isSaving
-                  ? "text-[#6B8E54]"
-                  : isOutflow
-                    ? "text-destructive"
-                    : isNeutral
-                      ? "text-muted-foreground"
-                      : "text-success",
+                isExcluded
+                  ? "text-muted-foreground"
+                  : isSaving
+                    ? "text-[#6B8E54]"
+                    : isOutflow
+                      ? "text-destructive"
+                      : isNeutral
+                        ? "text-muted-foreground"
+                        : "text-success",
               )}
             >
               {sign}
@@ -346,6 +361,17 @@ function TransactionCardImpl({
                         icon: Icons.Link,
                         label: t("asset:loanPayments.menu"),
                         onClick: () => onLoanPayment(row),
+                      },
+                    ]
+                  : []),
+                ...(onToggleSpendingExclusion
+                  ? [
+                      {
+                        icon: isExcluded ? Icons.Eye : Icons.EyeOff,
+                        label: isExcluded
+                          ? t("spending:exclusion.include")
+                          : t("spending:exclusion.exclude"),
+                        onClick: () => onToggleSpendingExclusion(row),
                       },
                     ]
                   : []),

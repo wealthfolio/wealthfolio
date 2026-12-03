@@ -1126,5 +1126,15 @@
     "saveCategoryFirst": "先にカテゴリを保存してから、タイプまたは口座を変更してください。",
     "typeNotForAccount": "このタイプはこの口座では使用できません。",
     "amountRequired": "金額は必須です。"
+  },
+  "exclusion": {
+    "exclude": "支出から除外",
+    "include": "支出に含める",
+    "badge": "除外",
+    "badgeHint": "支出の合計には含まれません。口座残高には引き続き反映されます。",
+    "statusFilter": "支出から除外",
+    "excluded": "支出から除外しました",
+    "included": "支出に再び含めました",
+    "failed": "支出からの除外を更新できませんでした。"
   }
 }
