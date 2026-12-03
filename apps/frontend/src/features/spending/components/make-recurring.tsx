@@ -39,11 +39,14 @@ const CADENCES: SubscriptionCadence[] = ["weekly", "biweekly", "monthly", "quart
 
 /**
  * Which way a transaction pays, as recurring payments count them: posted
- * spending that goes out, or posted income that comes in.
+ * spending that goes out, or posted income that comes in. Spending in an
+ * excluded category is left out, as its recurring payment would be hidden.
  */
 export function recurringDirection(activity: CashActivity): PaymentDirection | null {
   if (activity.status !== ActivityStatus.POSTED) return null;
-  if (activity.cashFlowBucket === "spending" && activity.netAmount < 0) return "outflow";
+  if (activity.cashFlowBucket === "spending" && activity.netAmount < 0) {
+    return activity.visibleSpendingAmount === 0 ? null : "outflow";
+  }
   if (activity.cashFlowBucket === "income" && activity.netAmount > 0) return "inflow";
   return null;
 }
@@ -228,11 +231,7 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
 
             <div className="space-y-2">
               <Label id={`${id}-cadence`}>{t("spending:makeRecurring.howOften")}</Label>
-              <CadencePicker
-                value={cadence}
-                onChange={setCadence}
-                labelledBy={`${id}-cadence`}
-              />
+              <CadencePicker value={cadence} onChange={setCadence} labelledBy={`${id}-cadence`} />
               <p className="text-muted-foreground text-xs">
                 {t("spending:makeRecurring.from", { date: text.date(anchorDate) })}
               </p>
