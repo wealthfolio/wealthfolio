@@ -1,7 +1,7 @@
 {
   "name": "wealthfolio",
   "version": "3.13.1",
-  "description": "Skills for developing Wealthfolio — the local-first portfolio tracker — and for connecting AI agents to its Streamable HTTP MCP server.",
+  "description": "Skills for developing Wealthfolio \u2014 the local-first portfolio tracker \u2014 and for connecting AI agents to its Streamable HTTP MCP server.",
   "author": {
     "name": "Teymz Inc.",
     "url": "https://wealthfolio.app"
@@ -25,10 +25,13 @@
   "interface": {
     "displayName": "Wealthfolio",
     "shortDescription": "Local-first finance app skills",
-    "longDescription": "Wealthfolio is an open-source, local-first portfolio tracker (investments, net worth, spending, and planning) with a React frontend, Tauri desktop/mobile runtime, and Axum web server. This plugin teaches coding agents how to work in the monorepo: architecture boundaries, the real pnpm/cargo commands from AGENTS.md and package.json, validation by change type, Playwright E2E setup, React Effect pitfalls, and building addons with @wealthfolio/addon-sdk. It also explains the shipped MCP server (Streamable HTTP on desktop and self-hosted /mcp, authenticated with scoped Personal Access Tokens from Settings → AI agent access). There is no standalone stdio MCP binary to launch from a plugin .mcp.json; connect clients to the running app or server instead. Prefer the narrowest token scopes, and follow AGENTS.md for branch naming and architecture impact notes.",
+    "longDescription": "Wealthfolio is an open-source, local-first portfolio tracker (investments, net worth, spending, and planning) with a React frontend, Tauri desktop/mobile runtime, and Axum web server. This plugin teaches coding agents how to work in the monorepo: architecture boundaries, the real pnpm/cargo commands from AGENTS.md and package.json, validation by change type, Playwright E2E setup, and building addons with @wealthfolio/addon-sdk. It also explains the shipped MCP server (Streamable HTTP on desktop and self-hosted /mcp, authenticated with scoped Personal Access Tokens from Settings \u2192 AI agent access). There is no standalone stdio MCP binary to launch from a plugin .mcp.json; connect clients to the running app or server instead. Prefer the narrowest token scopes, and follow AGENTS.md for branch naming and architecture impact notes.",
     "developerName": "Teymz Inc.",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "websiteURL": "https://wealthfolio.app",
     "supportURL": "https://github.com/wealthfolio/wealthfolio/issues",
     "logo": "./.codex-plugin/assets/logo.png",

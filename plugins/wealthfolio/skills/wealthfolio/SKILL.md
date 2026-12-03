@@ -98,4 +98,3 @@ agrees to `CLA.md`; nothing separate to sign.
 - `run-e2e-tests` — Playwright setup and runners
 - `addon-development` — `@wealthfolio/addon-sdk` and addon-dev-tools
 - `mcp-agent-access` — connect external agents to the portfolio MCP server
-- `react-useeffect` — when not to use Effect in React UI work
