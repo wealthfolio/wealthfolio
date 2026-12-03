@@ -2425,6 +2425,12 @@ mod tests {
         }
 
         let db = setup();
+        // Reset the one-time completion marker set during `setup()` so this
+        // test simulates upgrading an existing pre-backfill database.
+        sql(
+            &db,
+            "DELETE FROM app_settings WHERE setting_key = 'migration.synced_utc_midnight_backfill_v1'",
+        );
         sql(
             &db,
             "INSERT INTO app_settings (setting_key, setting_value) VALUES ('timezone', 'America/New_York') \

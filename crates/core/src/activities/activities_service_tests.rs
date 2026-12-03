@@ -21041,6 +21041,11 @@ pub(crate) mod tests {
                 "1970-01-01T00:00:00Z",
                 "1970-01-01T00:00:00-05:00",
             ),
+            (
+                "UTC",
+                "1969-12-31T23:30:00-01:00",
+                "1970-01-01T00:30:00+00:00",
+            ),
             // At or east of UTC, UTC midnight already falls on the same calendar day.
             ("UTC", "2026-11-25T00:00:00Z", "2026-11-25T00:00:00Z"),
             (
@@ -21084,6 +21089,11 @@ pub(crate) mod tests {
             assert_eq!(
                 result.prepared[0].activity.activity_date, expected,
                 "{timezone} {received:?}"
+            );
+            assert_ne!(
+                result.prepared[0].activity.needs_review,
+                Some(true),
+                "{timezone} {received:?} must not be held for review"
             );
         }
     }
