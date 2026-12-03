@@ -324,7 +324,9 @@ pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<Nai
     let mut trough_date = samples[0].date;
     let mut recovery_date = None;
     let mut in_max_drawdown = false;
-    let mut sum_squared_drawdown = Decimal::ZERO;
+    // `None` once a drawdown is too deep to square: the Ulcer index is then
+    // declined, and the rest of the pass still runs.
+    let mut sum_squared_drawdown = Some(Decimal::ZERO);
     for sample in samples {
         // A path outside the kernel range has no drawdown to report.
         let Some(next) = arith::mul(cumulative, Decimal::ONE + sample.simple_return) else {
@@ -340,7 +342,9 @@ pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<Nai
         }
         if peak_value > Decimal::ZERO {
             let drawdown = (cumulative - peak_value) / peak_value;
-            sum_squared_drawdown += drawdown * drawdown;
+            sum_squared_drawdown = sum_squared_drawdown
+                .zip(arith::mul(drawdown, drawdown))
+                .map(|(sum, square)| sum + square);
             if drawdown < max_drawdown {
                 max_drawdown = drawdown;
                 max_peak_date = peak_date;
@@ -358,8 +362,8 @@ pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<Nai
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
     // Every sample contributes a drawdown term: `peak_value` starts at one and
     // only ever rises, so the guard above never skips one.
-    risk.ulcer_index = (sum_squared_drawdown / Decimal::from(samples.len()))
-        .sqrt()
+    risk.ulcer_index = sum_squared_drawdown
+        .and_then(|sum| (sum / Decimal::from(samples.len())).sqrt())
         .map(|value| value.round_dp(STORED_PRECISION));
     // Calmar and Sterling annualise the series the drawdown was measured on, so
     // both halves of each ratio come from one series. Windows too short to
@@ -422,18 +426,15 @@ fn drawdown_ratios(
 
 /// Sample standard deviation of the raw returns, on an n-1 divisor. `None` for
 /// a flat series, where the standardised moments below have nothing to divide
-/// by.
+/// by, and for one whose deviations are too wide to square.
 fn sample_standard_deviation(returns: &[Decimal], mean: Decimal) -> Option<Decimal> {
     if returns.len() < 2 {
         return None;
     }
-    let sum_squared_diff: Decimal = returns
-        .iter()
-        .map(|value| {
-            let diff = *value - mean;
-            diff * diff
-        })
-        .sum();
+    let sum_squared_diff = returns.iter().try_fold(Decimal::ZERO, |sum, value| {
+        let diff = *value - mean;
+        arith::mul(diff, diff).map(|square| sum + square)
+    })?;
     let variance = sum_squared_diff / (Decimal::from(returns.len()) - Decimal::ONE);
     if variance.is_sign_negative() {
         return None;

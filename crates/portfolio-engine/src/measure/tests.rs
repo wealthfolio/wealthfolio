@@ -1623,3 +1623,36 @@ fn moments_need_enough_observations_and_some_dispersion() {
     assert_eq!(skewness(&[Decimal::ZERO; 5]), None);
     assert_eq!(excess_kurtosis(&[Decimal::ZERO; 5]), None);
 }
+
+#[test]
+fn a_return_too_large_to_square_declines_the_moments_instead_of_panicking() {
+    // 10^15 sits inside the engine's range, but its deviation from the mean,
+    // squared, does not fit a Decimal.
+    let returns = [
+        dec!(1000000000000000),
+        Decimal::ZERO,
+        Decimal::ZERO,
+        Decimal::ZERO,
+    ];
+    let samples = risk_samples_from(&returns, date("2026-01-01"));
+
+    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+
+    assert_eq!(risk.skewness, None);
+    assert_eq!(risk.excess_kurtosis, None);
+    // The figures that can be measured still are.
+    assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
+    assert_eq!(risk.period_count, Some(4));
+}
+
+#[test]
+fn a_drawdown_too_deep_to_square_declines_the_ulcer_index_instead_of_panicking() {
+    // A holdings account can close negative, so a return below -100% is
+    // reachable; this one's drawdown fits the engine's range, its square does not.
+    let samples = risk_samples_from(&[dec!(-1000000000000000)], date("2026-01-01"));
+
+    let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
+
+    assert_eq!(risk.ulcer_index, None);
+    assert_eq!(risk.max_drawdown, Some(dec!(-1000000000000000)));
+}
