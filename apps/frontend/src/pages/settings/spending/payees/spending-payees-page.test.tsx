@@ -141,10 +141,7 @@ it("lists payees by name with their totals, and shows one with its details", asy
     "href",
     "/activities?tab=spending&payees=p-1",
   );
-  expect(sheet.getByRole("link", { name: "View insights" })).toHaveAttribute(
-    "href",
-    "/insights?tab=spending&stage=where&payees=p-1",
-  );
+  expect(sheet.queryByRole("link", { name: "View insights" })).not.toBeInTheDocument();
 });
 
 it("hides the amounts in privacy mode", async () => {

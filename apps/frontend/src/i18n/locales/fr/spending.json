@@ -815,7 +815,6 @@
     "filterMovers": "Plus fortes variations",
     "filterNoBudget": "Aucun budget défini",
     "spendingPlan": "Plan de dépenses",
-    "byCategory": "Dépenses par catégorie",
     "budgetedByCategory": "Dépenses budgétées par catégorie pour {{period}}.",
     "sortBy": "Trier par",
     "sortByLabel": "Trier par {{label}}",
@@ -1259,7 +1258,6 @@
     "missingRates": "Les montants sans taux de change ne sont pas inclus.",
     "importedNames": "Importé sous",
     "openTransactions": "Voir les transactions",
-    "openInsights": "Voir les analyses",
     "unused": "Aucune transaction pour le moment.",
     "transactionCount_one": "{{count}} transaction",
     "transactionCount_many": "{{count}} transactions",
@@ -1383,5 +1381,20 @@
     "undo": "Annuler",
     "undone": "Bénéficiaires annulés.",
     "undoFailed": "Impossible d'annuler. Vous pouvez fusionner ou supprimer des bénéficiaires sur la page Bénéficiaires."
+  },
+  "payeeInsight": {
+    "transactionsAverage_one": "{{count}} transaction · {{average}} en moyenne",
+    "transactionsAverage_many": "{{count}} transactions · {{average}} en moyenne",
+    "transactionsAverage_other": "{{count}} transactions · {{average}} en moyenne",
+    "moreThanBefore": "{{pct}} de plus que la période précédente",
+    "lessThanBefore": "{{pct}} de moins que la période précédente",
+    "lastYear": "12 derniers mois",
+    "perMonth": "{{amount}} par mois",
+    "allTime": "Depuis toujours",
+    "monthsLabel_one": "Activité sur {{count}} des 12 derniers mois",
+    "monthsLabel_many": "Activité sur {{count}} des 12 derniers mois",
+    "monthsLabel_other": "Activité sur {{count}} des 12 derniers mois",
+    "categories": "Catégories",
+    "editPayee": "Modifier {{name}}"
   }
 }
