@@ -211,11 +211,6 @@
     "hide_on_chart": "{{name}} をグラフで非表示",
     "show_on_chart": "{{name}} をグラフに表示"
   },
-  "chart_start": {
-    "label": "線の開始点",
-    "own": "個別の開始",
-    "same": "同じ開始"
-  },
   "charts": {
     "add": "グラフを追加",
     "add_to_chart": "グラフに追加",

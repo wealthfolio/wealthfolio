@@ -211,11 +211,6 @@
     "hide_on_chart": "Hide {{name}} on chart",
     "show_on_chart": "Show {{name}} on chart"
   },
-  "chart_start": {
-    "label": "Where lines start",
-    "own": "Own start",
-    "same": "Same start"
-  },
   "charts": {
     "add": "Add chart",
     "add_to_chart": "Add to chart",

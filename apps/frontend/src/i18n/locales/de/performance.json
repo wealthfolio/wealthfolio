@@ -211,11 +211,6 @@
     "hide_on_chart": "{{name}} im Diagramm ausblenden",
     "show_on_chart": "{{name}} im Diagramm anzeigen"
   },
-  "chart_start": {
-    "label": "Startpunkt der Linien",
-    "own": "Eigener Start",
-    "same": "Gleicher Start"
-  },
   "charts": {
     "add": "Diagramm hinzufügen",
     "add_to_chart": "Zum Diagramm hinzufügen",

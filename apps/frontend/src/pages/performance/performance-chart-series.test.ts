@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PerformanceResult } from "@/lib/types";
 import {
-  alignToSelectedStart,
   chartViewFor,
   comparablePerformanceChartData,
   earliestPerformanceStartDate,
@@ -190,117 +189,6 @@ describe("comparablePerformanceChartData", () => {
     );
 
     expect(data.map((item) => item.id)).toEqual(["portfolio", "older"]);
-  });
-});
-
-describe("alignToSelectedStart", () => {
-  const account = {
-    id: "account",
-    name: "account",
-    returns: [
-      { date: "2026-01-02", value: 0 },
-      { date: "2026-01-05", value: 0.02 },
-    ],
-  };
-
-  it("restarts an older benchmark on the selected line's first day", () => {
-    const spy = {
-      id: "SPY",
-      name: "SPY",
-      type: "symbol" as const,
-      returns: [
-        { date: "2026-01-01", value: 0 },
-        { date: "2026-01-02", value: 0.1 },
-        { date: "2026-01-05", value: 0.21 },
-      ],
-    };
-    const [selected, benchmark] = alignToSelectedStart([account, spy]);
-
-    expect(selected).toBe(account);
-    expect(benchmark.returns.map((point) => point.date)).toEqual(["2026-01-02", "2026-01-05"]);
-    expect(benchmark.returns[0].value).toBeCloseTo(0);
-    expect(benchmark.returns[1].value).toBeCloseTo(0.1);
-  });
-
-  it("starts a benchmark closed that day from its last price's return", () => {
-    const spy = {
-      id: "SPY",
-      name: "SPY",
-      type: "symbol" as const,
-      returns: [
-        { date: "2026-01-01", value: 0.1 },
-        { date: "2026-01-05", value: 0.21 },
-      ],
-    };
-    const [, benchmark] = alignToSelectedStart([account, spy]);
-
-    expect(benchmark.returns.map((point) => point.date)).toEqual(["2026-01-02", "2026-01-05"]);
-    expect(benchmark.returns[0].value).toBeCloseTo(0);
-    expect(benchmark.returns[1].value).toBeCloseTo(0.1);
-  });
-
-  it("starts at the selected line's value when that line doesn't begin at 0%", () => {
-    const selected = {
-      ...account,
-      returns: [{ date: "2026-01-02", value: 0.02 }, ...account.returns.slice(1)],
-    };
-    const spy = {
-      id: "SPY",
-      name: "SPY",
-      type: "symbol" as const,
-      returns: [
-        { date: "2026-01-01", value: 0 },
-        { date: "2026-01-02", value: 0.1 },
-        { date: "2026-01-05", value: 0.21 },
-      ],
-    };
-    const [, benchmark] = alignToSelectedStart([selected, spy]);
-
-    expect(benchmark.returns[0].value).toBeCloseTo(0.02);
-    expect(benchmark.returns[1].value).toBeCloseTo(1.02 * 1.1 - 1);
-  });
-
-  it("restarts an older account on its first point from that day, without adding one", () => {
-    const older = {
-      id: "older",
-      name: "older",
-      returns: [
-        { date: "2026-01-01", value: 0.5 },
-        { date: "2026-01-03", value: 0.65 },
-        { date: "2026-01-05", value: 0.815 },
-      ],
-    };
-    const [, line] = alignToSelectedStart([account, older]);
-
-    expect(line.returns.map((point) => point.date)).toEqual(["2026-01-03", "2026-01-05"]);
-    expect(line.returns[0].value).toBeCloseTo(0);
-    expect(line.returns[1].value).toBeCloseTo(0.1);
-  });
-
-  it("keeps a younger line's own start", () => {
-    const younger = {
-      id: "younger",
-      name: "younger",
-      returns: [
-        { date: "2026-01-03", value: 0 },
-        { date: "2026-01-05", value: 0.01 },
-      ],
-    };
-
-    expect(alignToSelectedStart([account, younger])).toEqual([account, younger]);
-  });
-
-  it("leaves out a line with fewer than two points from that day", () => {
-    const older = {
-      id: "older",
-      name: "older",
-      returns: [
-        { date: "2026-01-01", value: 0 },
-        { date: "2026-01-05", value: 0.1 },
-      ],
-    };
-
-    expect(alignToSelectedStart([account, older]).map((item) => item.id)).toEqual(["account"]);
   });
 });
 

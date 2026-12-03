@@ -211,11 +211,6 @@
     "hide_on_chart": "차트에서 {{name}} 숨기기",
     "show_on_chart": "차트에 {{name}} 표시"
   },
-  "chart_start": {
-    "label": "선 시작점",
-    "own": "개별 시작",
-    "same": "같은 시작"
-  },
   "charts": {
     "add": "차트 추가",
     "add_to_chart": "차트에 추가",
