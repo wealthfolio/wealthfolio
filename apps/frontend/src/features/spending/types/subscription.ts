@@ -31,6 +31,9 @@ export interface NewSubscription extends SeriesTerms {
 export interface UpdateSubscription {
   status?: SubscriptionStatus;
   expectedAmount?: number;
+  cadence?: SubscriptionCadence;
+  /** YYYY-MM-DD: any day it is due; the others follow from it. */
+  anchorDate?: string;
 }
 
 export interface SeriesPayment {
