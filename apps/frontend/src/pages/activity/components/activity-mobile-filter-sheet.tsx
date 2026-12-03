@@ -11,9 +11,10 @@ import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
+import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
 import { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DateRangeFields, ScrollArea } from "@wealthfolio/ui";
+import { ScrollArea } from "@wealthfolio/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
@@ -197,11 +198,7 @@ export const ActivityMobileFilterSheet = ({
             {/* Date Filter Section */}
             <div>
               <h4 className="mb-3 font-medium">{t("activity:field_date")}</h4>
-              <DateRangeFields
-                layout="stacked"
-                value={localDateRange}
-                onChange={setLocalDateRange}
-              />
+              <DateRangeFilter value={localDateRange} onChange={setLocalDateRange} />
             </div>
 
             {/* Account Filter Section */}

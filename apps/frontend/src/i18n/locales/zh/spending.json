@@ -254,8 +254,6 @@
     "year": "年",
     "previousPeriod": "上一个期间",
     "nextPeriod": "下一个期间",
-    "previousYears": "更早年份",
-    "nextYears": "更晚年份",
     "thisMonth": "本月",
     "mtdShort": "MTD",
     "lastMonth": "上月",
@@ -268,7 +266,6 @@
     "selectDates": "选择日期",
     "startDate": "开始日期",
     "chooseCustomDates": "选择自定义日期",
-    "invalidRange": "结束日期必须等于或晚于开始日期",
     "endDate": "结束日期"
   },
   "presets": {

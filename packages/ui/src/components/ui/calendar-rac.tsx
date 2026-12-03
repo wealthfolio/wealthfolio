@@ -71,7 +71,15 @@ type CalendarProps = CalendarRacProps<DateValue> &
      */
     keepFieldFocus?: boolean;
     rangeHighlight?: CalendarRangeHighlight;
+    /**
+     * The level that selects: "month" or "year" opens on that grid and picks a
+     * whole month or year, reported by `onPickPeriod` with its first day; the
+     * title still climbs to the levels above.
+     */
+    pickLevel?: PickLevel;
+    onPickPeriod?: (start: CalendarDate) => void;
   };
+type PickLevel = "day" | "month" | "year";
 type RangeCalendarProps = ComponentProps<typeof RangeCalendarRac> & BaseCalendarProps;
 
 type CalendarView = "day" | "month" | "year" | "decade";
@@ -367,7 +375,7 @@ function PeriodGrid({
 interface PeriodViewProps {
   large: boolean;
   keepFieldFocus: boolean;
-  onPick: () => void;
+  onPick: (date: CalendarDate) => void;
 }
 
 function MonthView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
@@ -407,7 +415,7 @@ function MonthView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
-        onPick();
+        onPick(date);
       }}
     />
   );
@@ -448,7 +456,7 @@ function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
-        onPick();
+        onPick(date);
       }}
     />
   );
@@ -492,7 +500,7 @@ function DecadeView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
-        onPick();
+        onPick(date);
       }}
     />
   );
@@ -501,32 +509,54 @@ function DecadeView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
 /**
  * Days, months, years or decades of the single-date calendar. Picking a
  * decade shows its years, a year its months and a month its days; only a day
- * selects a date.
+ * selects a date, unless `pickLevel` makes months or years select.
  */
-function CalendarViews({ large, keepFieldFocus }: { large: boolean; keepFieldFocus: boolean }) {
+function CalendarViews({
+  large,
+  keepFieldFocus,
+  pickLevel,
+  onPickPeriod,
+}: {
+  large: boolean;
+  keepFieldFocus: boolean;
+  pickLevel: PickLevel;
+  onPickPeriod?: (start: CalendarDate) => void;
+}) {
   const state = useContext(CalendarStateContext);
-  const [view, setView] = useState<CalendarView>("day");
+  const [view, setView] = useState<CalendarView>(pickLevel);
 
-  const showDays = () => {
-    setView("day");
+  const showBase = () => {
+    setView(pickLevel);
     // Puts focus back on the focused day, as the cell that had it is gone.
-    if (!keepFieldFocus) state?.setFocused(true);
+    if (pickLevel === "day" && !keepFieldFocus) state?.setFocused(true);
   };
 
-  // Escape goes back to the days rather than closing the popover or sheet.
+  // Escape goes back to the level that selects rather than closing the popover or sheet.
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (view === "day" || event.key !== "Escape") return;
+    if (view === pickLevel || event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    showDays();
+    showBase();
   };
 
   return (
     <div className="contents" onKeyDown={handleKeyDown}>
       <CalendarViewHeader view={view} onViewChange={setView} large={large} keepFieldFocus={keepFieldFocus} />
       {view === "day" && <CalendarGridComponent large={large} keepFieldFocus={keepFieldFocus} />}
-      {view === "month" && <MonthView large={large} keepFieldFocus={keepFieldFocus} onPick={showDays} />}
-      {view === "year" && <YearView large={large} keepFieldFocus={keepFieldFocus} onPick={() => setView("month")} />}
+      {view === "month" && (
+        <MonthView
+          large={large}
+          keepFieldFocus={keepFieldFocus}
+          onPick={(date) => (pickLevel === "month" ? onPickPeriod?.(startOfMonth(date)) : showBase())}
+        />
+      )}
+      {view === "year" && (
+        <YearView
+          large={large}
+          keepFieldFocus={keepFieldFocus}
+          onPick={(date) => (pickLevel === "year" ? onPickPeriod?.(startOfYear(date)) : setView("month"))}
+        />
+      )}
       {view === "decade" && <DecadeView large={large} keepFieldFocus={keepFieldFocus} onPick={() => setView("year")} />}
     </div>
   );
@@ -643,6 +673,8 @@ function Calendar({
   size = "default",
   keepFieldFocus = false,
   rangeHighlight = undefined,
+  pickLevel = "day",
+  onPickPeriod,
   ...props
 }: CalendarProps) {
   const large = size === "large";
@@ -653,7 +685,12 @@ function Calendar({
       className={composeRenderProps(className, (className) => cn(large ? "w-full" : "w-fit", className))}
     >
       <RangeHighlightContext.Provider value={rangeHighlight ?? null}>
-        <CalendarViews large={large} keepFieldFocus={keepFieldFocus} />
+        <CalendarViews
+          large={large}
+          keepFieldFocus={keepFieldFocus}
+          pickLevel={pickLevel}
+          onPickPeriod={onPickPeriod}
+        />
       </RangeHighlightContext.Provider>
     </CalendarRac>
   );

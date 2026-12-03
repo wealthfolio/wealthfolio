@@ -6,6 +6,10 @@ import type { InputHTMLAttributes, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ActivityMobileFilterSheet } from "./activity-mobile-filter-sheet";
 
+vi.mock("@/features/spending/components/date-range-filter", () => ({
+  DateRangeFilter: () => <div data-testid="date-range-filter" />,
+}));
+
 vi.mock("@wealthfolio/ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@wealthfolio/ui")>()),
   Button: ({
@@ -17,7 +21,6 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     onClick?: () => void;
     className?: string;
   }) => <button onClick={onClick}>{children}</button>,
-  DateRangeFields: () => <div data-testid="date-range-fields" />,
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));

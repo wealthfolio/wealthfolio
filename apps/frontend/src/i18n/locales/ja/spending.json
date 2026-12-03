@@ -254,8 +254,6 @@
     "year": "年",
     "previousPeriod": "前の期間",
     "nextPeriod": "次の期間",
-    "previousYears": "過去の年",
-    "nextYears": "以降の年",
     "thisMonth": "今月",
     "mtdShort": "月初来",
     "lastMonth": "先月",
@@ -268,7 +266,6 @@
     "selectDates": "日付を選択",
     "startDate": "開始日",
     "chooseCustomDates": "任意の日付を選択",
-    "invalidRange": "終了日は開始日以降にしてください",
     "endDate": "終了日"
   },
   "presets": {
