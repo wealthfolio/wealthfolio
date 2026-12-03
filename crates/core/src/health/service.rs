@@ -4765,6 +4765,7 @@ mod tests {
                 Some("UTC"),
                 None,
                 &[],
+                &[],
             )
             .await
             .unwrap();
