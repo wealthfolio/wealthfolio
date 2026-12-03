@@ -193,6 +193,10 @@
     "markReimbursement": "立替精算としてマーク",
     "splitTransaction": "取引を分割",
     "duplicate": "複製",
+    "makeRecurring": "定期的な支払いにする…",
+    "confirmRecurring": "定期的な支払いとして確定",
+    "viewRecurring": "定期的な支払いを表示",
+    "nowRecurring": "{{name}} を定期的な支払いにしました",
     "unlinkTransfer": "振替のリンクを解除",
     "linkTransfer": "振替をリンク...",
     "deleteConfirmMany_other": "{{count}}件の取引を削除してもよろしいですか?",
@@ -1332,5 +1336,15 @@
     "legendPaid": "支払い済み",
     "legendDue": "支払予定",
     "whereItGoes": "使い道"
+  },
+  "makeRecurring": {
+    "title": "定期的な支払いにする",
+    "description": "Wealthfolio はこの支払いを再び見込み、以降の支払いを照合します。",
+    "payee": "支払先",
+    "choosePayee": "支払先を選択",
+    "payeeNeeded": "定期的な支払いは支払先ごとに管理されます。この取引にも支払先が設定されます。",
+    "howOften": "頻度",
+    "from": "この取引の日 {{date}} から。",
+    "save": "定期的な支払いとして追跡"
   }
 }

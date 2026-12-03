@@ -193,6 +193,10 @@
     "markReimbursement": "標記為費用核銷",
     "splitTransaction": "拆分交易",
     "duplicate": "複製",
+    "makeRecurring": "設為定期…",
+    "confirmRecurring": "確認為定期",
+    "viewRecurring": "查看定期付款",
+    "nowRecurring": "{{name}} 現已設為定期",
     "unlinkTransfer": "取消連結轉帳",
     "linkTransfer": "連結轉帳……",
     "deleteConfirmMany_other": "確定要刪除 {{count}} 筆交易嗎？",
@@ -1343,5 +1347,15 @@
     "legendPaid": "已付",
     "legendDue": "到期",
     "whereItGoes": "去向"
+  },
+  "makeRecurring": {
+    "title": "設為定期",
+    "description": "Wealthfolio 將再次預期這筆付款，並比對之後的付款。",
+    "payee": "收款方",
+    "choosePayee": "選擇收款方",
+    "payeeNeeded": "定期付款依收款方記錄。這筆交易也會設定該收款方。",
+    "howOften": "頻率",
+    "from": "從這筆交易的日期 {{date}} 開始。",
+    "save": "作為定期付款追蹤"
   }
 }
