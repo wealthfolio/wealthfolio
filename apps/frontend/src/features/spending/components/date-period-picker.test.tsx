@@ -1,13 +1,13 @@
 import { render, screen, fireEvent } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { vi, describe, it, expect } from "vitest";
-import { SpendingDatePicker } from "./spending-date-picker";
+import { DatePeriodPicker } from "./date-period-picker";
 
 function setup(customRange?: { from: Date; to: Date }, customMonth: string | null = null) {
   const onCustomMonthChange = vi.fn();
   const onCustomRangeChange = vi.fn();
   render(
-    <SpendingDatePicker
+    <DatePeriodPicker
       customMonth={customMonth}
       customRange={customRange}
       maxMonth="2026-08"
@@ -25,13 +25,13 @@ const day = (name: string) => screen.getByRole("button", { name: new RegExp(`(^|
 
 // Role queries scan the open calendar, so on shared CI runners a test can
 // exceed the default 5s.
-describe("SpendingDatePicker", { timeout: 15_000 }, () => {
+describe("DatePeriodPicker", { timeout: 15_000 }, () => {
   it("selects a completed year from the decades, and clears the year", async () => {
     const user = userEvent.setup();
     const onYear = vi.fn();
     const onMonth = vi.fn();
     render(
-      <SpendingDatePicker
+      <DatePeriodPicker
         customMonth={null}
         customYear={2025}
         maxYear={2025}
@@ -55,7 +55,7 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
   it("shows the selected period on the picker and restores focus after browsing", async () => {
     const user = userEvent.setup();
     render(
-      <SpendingDatePicker
+      <DatePeriodPicker
         customMonth={null}
         customYear={2025}
         maxYear={2025}
@@ -77,7 +77,7 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
     const user = userEvent.setup();
     const onMonth = vi.fn();
     render(
-      <SpendingDatePicker
+      <DatePeriodPicker
         customMonth={null}
         customYear={2024}
         maxYear={2025}
@@ -118,34 +118,100 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
     expect(onCustomMonthChange).toHaveBeenCalledWith("1994-03");
   });
 
-  it("picks a custom range in two clicks, without an Apply step", async () => {
+  it("picks a custom range in two clicks over two months, applied with Apply", async () => {
     const { user, onCustomRangeChange } = setup(range);
     await open(user);
-    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^January 2025\s*Choose month$/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^February 2025\s*Choose month$/ }),
+    ).toBeInTheDocument();
     await user.click(day("January 10, 2025"));
+    await user.click(day("February 20, 2025"));
+    expect(screen.getByLabelText("End date")).toHaveValue("02/20/2025");
     expect(onCustomRangeChange).not.toHaveBeenCalled();
-    await user.click(day("January 20, 2025"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(onCustomRangeChange).toHaveBeenCalledWith({
       from: new Date(2025, 0, 10),
-      to: new Date(2025, 0, 20),
+      to: new Date(2025, 1, 20),
     });
     expect(screen.queryByRole("grid")).not.toBeInTheDocument();
   });
 
-  it("applies typed dates once both are complete and in order, a single day included", async () => {
+  it("drops the edits on Cancel", async () => {
+    const { user, onCustomRangeChange } = setup(range);
+    await open(user);
+    await user.click(day("January 10, 2025"));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    await open(user);
+    expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
+  });
+
+  it("opens the months of the second calendar from its title", async () => {
+    const { user } = setup(range);
+    await open(user);
+    await user.click(screen.getByRole("button", { name: /^February 2025\s*Choose month$/ }));
+    await user.click(screen.getByRole("button", { name: "June 2025" }));
+    expect(screen.getAllByRole("grid")).toHaveLength(2);
+    expect(day("June 15, 2025")).toBeInTheDocument();
+  });
+
+  it("enables Apply once both typed dates are complete and in order, a single day included", async () => {
     const { user, onCustomRangeChange } = setup();
     await open(user);
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    const apply = () => screen.getByRole("button", { name: "Apply" });
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-06-10" } });
     expect(screen.getByLabelText("Start date")).toHaveValue("06/10/2025");
-    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    expect(apply()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-09" } });
     expect(screen.getByLabelText("End date")).toHaveAttribute("aria-invalid", "true");
-    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    expect(apply()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-10" } });
+    await user.click(apply());
     expect(onCustomRangeChange).toHaveBeenCalledWith({
       from: new Date(2025, 5, 10),
       to: new Date(2025, 5, 10),
+    });
+  });
+
+  it("applies with Enter once both dates are typed, moving from Start to End before", async () => {
+    const { user, onCustomRangeChange } = setup();
+    await open(user);
+    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByLabelText("Start date"));
+    await user.keyboard("06102025{Enter}");
+    expect(screen.getByLabelText("End date")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    await user.keyboard("06202025{Enter}");
+    expect(onCustomRangeChange).toHaveBeenCalledWith({
+      from: new Date(2025, 5, 10),
+      to: new Date(2025, 5, 20),
+    });
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+  });
+
+  it("applies a start date alone with Enter when the range may stay open", async () => {
+    const user = userEvent.setup();
+    const onCustomRangeChange = vi.fn();
+    render(
+      <DatePeriodPicker
+        customMonth={null}
+        onCustomMonthChange={vi.fn()}
+        onCustomRangeChange={onCustomRangeChange}
+        allowOpenEnded
+      />,
+    );
+    await open(user);
+    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByLabelText("Start date"));
+    await user.keyboard("06102025{Enter}");
+    expect(onCustomRangeChange).toHaveBeenCalledWith({
+      from: new Date(2025, 5, 10),
+      to: undefined,
     });
   });
 

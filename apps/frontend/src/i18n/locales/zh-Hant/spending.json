@@ -21,6 +21,7 @@
     "min": "最小",
     "max": "最大",
     "until": "截至 {{date}}",
+    "from": "自 {{date}} 起",
     "saving": "正在儲存……",
     "saveChanges": "儲存變更",
     "creating": "正在建立……",

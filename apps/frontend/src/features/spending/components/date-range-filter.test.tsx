@@ -43,6 +43,29 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
     await user.click(screen.getByRole("button", { name: /Date/ }));
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-06-10" } });
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(onChange).toHaveBeenCalledWith({ from: new Date(2025, 5, 10), to: undefined });
+  });
+
+  it("shows the range in the formatting region's words, with both years when they differ", () => {
+    const { rerender } = render(
+      <DateRangeFilter
+        value={{ from: new Date(2026, 2, 3), to: new Date(2026, 2, 17) }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Mar 3 – 17")).toBeInTheDocument();
+
+    rerender(
+      <DateRangeFilter
+        value={{ from: new Date(2025, 11, 20), to: new Date(2026, 0, 5) }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Dec 20, 2025 – Jan 5, 2026")).toBeInTheDocument();
+
+    rerender(<DateRangeFilter value={{ from: new Date(2025, 5, 10) }} onChange={vi.fn()} />);
+    expect(screen.getByText("From Jun 10, 2025").tagName).toBe("BDI");
   });
 });

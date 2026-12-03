@@ -15,7 +15,7 @@ import {
 
 import { monthRange } from "../lib/month-period";
 import { yearRange } from "../lib/year-period";
-import { SpendingDatePicker } from "./spending-date-picker";
+import { DatePeriodPicker } from "./date-period-picker";
 
 interface DateRangeFilterProps {
   value: DateRange | undefined;
@@ -23,23 +23,33 @@ interface DateRangeFilterProps {
   title?: string;
 }
 
+/** The range in the formatting region's own words, with both years when they differ. */
 function summarize(
   range: DateRange | undefined,
   t: TFunction,
-  formatting: Pick<FormattingApi, "formatCalendarDate">,
+  formatting: Pick<FormattingApi, "formatCalendarDate" | "formatCalendarDateRange">,
 ): string | null {
-  if (!range?.from && !range?.to) return null;
-  if (range.from && range.to) {
-    return `${formatting.formatCalendarDate(calendarDateFromLocalDate(range.from), { month: "short", day: "numeric" })} – ${formatting.formatCalendarDate(calendarDateFromLocalDate(range.to), { month: "short", day: "numeric" })}`;
+  const { from, to } = range ?? {};
+  if (from && to) {
+    return formatting.formatCalendarDateRange(
+      calendarDateFromLocalDate(from),
+      calendarDateFromLocalDate(to),
+      from.getFullYear() === to.getFullYear()
+        ? { month: "short", day: "numeric" }
+        : { month: "short", day: "numeric", year: "numeric" },
+    );
   }
-  if (range.from) {
-    return formatting.formatCalendarDate(calendarDateFromLocalDate(range.from));
+  if (from) {
+    return t("spending:common.from", {
+      date: formatting.formatCalendarDate(calendarDateFromLocalDate(from)),
+    });
   }
-  return range.to
-    ? t("spending:common.until", {
-        date: formatting.formatCalendarDate(calendarDateFromLocalDate(range.to)),
-      })
-    : null;
+  if (to) {
+    return t("spending:common.until", {
+      date: formatting.formatCalendarDate(calendarDateFromLocalDate(to)),
+    });
+  }
+  return null;
 }
 
 /**
@@ -54,7 +64,7 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
   const label = title ?? t("common:date");
 
   return (
-    <SpendingDatePicker
+    <DatePeriodPicker
       customMonth={null}
       customRange={isActive ? { from: value?.from, to: value?.to } : undefined}
       customYear={null}
@@ -79,7 +89,8 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
             <>
               <Separator orientation="vertical" className="mx-2 h-4" />
               <Badge variant="secondary" className="text-foreground rounded-sm px-1 font-normal">
-                {summary}
+                {/* Isolated, so a right-to-left page keeps the range in its own order. */}
+                <bdi>{summary}</bdi>
               </Badge>
             </>
           )}

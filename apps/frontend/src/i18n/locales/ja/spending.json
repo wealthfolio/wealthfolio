@@ -21,6 +21,7 @@
     "min": "最小",
     "max": "最大",
     "until": "{{date}}まで",
+    "from": "{{date}}から",
     "saving": "保存中...",
     "saveChanges": "変更を保存",
     "creating": "作成中...",

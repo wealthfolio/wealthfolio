@@ -1,9 +1,9 @@
 import { CalendarDate, getLocalTimeZone } from "@internationalized/date";
-import { useLocale } from "@react-aria/i18n";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "../../lib/utils";
+import { useLocalizationSettings } from "../formatting-provider";
 
 type Part = "day" | "month" | "year";
 
@@ -136,7 +136,10 @@ interface DateTextFieldProps {
   onChange: (date: Date | undefined) => void;
   /** Called once the typed digits name a month, so a calendar can follow them. */
   onTypedMonth?: (month: CalendarDate) => void;
+  /** Called when the text starts or stops reading as a date: empty, or a whole valid date. */
+  onReadableChange?: (readable: boolean) => void;
   onFocus?: () => void;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
   id?: string;
   "aria-label"?: string;
   disabled?: boolean;
@@ -153,7 +156,9 @@ export function DateTextField({
   value,
   onChange,
   onTypedMonth,
+  onReadableChange,
   onFocus,
+  onKeyDown,
   id,
   "aria-label": ariaLabel,
   disabled,
@@ -161,7 +166,9 @@ export function DateTextField({
   className,
 }: DateTextFieldProps) {
   const { t } = useTranslation();
-  const { locale } = useLocale();
+  // The formatting region sets the order, as it does for every date shown;
+  // the interface language may read dates the other way.
+  const { locale } = useLocalizationSettings();
   const pattern = React.useMemo(() => datePattern(locale), [locale]);
 
   const [text, setText] = React.useState(() => (value ? formatDate(value, pattern) : ""));
@@ -206,6 +213,8 @@ export function DateTextField({
     setText(nextText);
 
     const date = typedDate(next, pattern);
+    const readable = nextText === "" || date instanceof CalendarDate;
+    if (readable !== (text === "" || complete instanceof CalendarDate)) onReadableChange?.(readable);
     const month = date instanceof CalendarDate ? date : typedMonth(next, pattern);
     if (month) onTypedMonth?.(month);
     if (date instanceof CalendarDate) {
@@ -245,6 +254,7 @@ export function DateTextField({
       disabled={disabled}
       onChange={handleChange}
       onFocus={onFocus}
+      onKeyDown={onKeyDown}
       className={cn(
         // 16px text keeps phones from zooming in on focus.
         "dark:bg-input/30 border-input bg-input-bg placeholder:text-muted-foreground/70 h-9 w-full min-w-0 rounded-md border px-3 text-start text-base tabular-nums outline-none sm:text-sm",

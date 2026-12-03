@@ -21,6 +21,7 @@
     "min": "최소",
     "max": "최대",
     "until": "{{date}}까지",
+    "from": "{{date}}부터",
     "saving": "저장 중...",
     "saveChanges": "변경사항 저장",
     "creating": "생성 중...",

@@ -21,6 +21,7 @@
     "min": "Mín.",
     "max": "Máx.",
     "until": "Hasta {{date}}",
+    "from": "Desde {{date}}",
     "saving": "Guardando...",
     "saveChanges": "Guardar cambios",
     "creating": "Creando...",
