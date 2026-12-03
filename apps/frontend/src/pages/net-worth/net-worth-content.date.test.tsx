@@ -52,8 +52,8 @@ vi.mock("./components/velocity-card", () => ({
   ),
 }));
 vi.mock("./net-worth-chart", () => ({ NetWorthChart: () => null }));
-vi.mock("@/features/spending/components/spending-date-picker", () => ({
-  SpendingDatePicker: () => null,
+vi.mock("@/features/spending/components/date-period-picker", () => ({
+  DatePeriodPicker: () => null,
 }));
 vi.mock("@wealthfolio/ui", async () => {
   const { getInitialIntervalData } =

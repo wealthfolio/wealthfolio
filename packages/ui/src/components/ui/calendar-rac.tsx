@@ -78,6 +78,8 @@ type CalendarProps = CalendarRacProps<DateValue> &
      */
     pickLevel?: PickLevel;
     onPickPeriod?: (start: CalendarDate) => void;
+    /** Months shown side by side over the days; the levels above take their width. */
+    visibleMonths?: 1 | 2;
   };
 type PickLevel = "day" | "month" | "year";
 type RangeCalendarProps = ComponentProps<typeof RangeCalendarRac> & BaseCalendarProps;
@@ -141,11 +143,17 @@ function CalendarViewHeader({
   onViewChange,
   large,
   keepFieldFocus,
+  monthOffset = 0,
+  side = "both",
 }: {
   view: CalendarView;
   onViewChange: (view: CalendarView) => void;
   large: boolean;
   keepFieldFocus: boolean;
+  /** Over the days, which visible month the title names. */
+  monthOffset?: number;
+  /** Over the first of two months, only the previous arrow; over the second, only the next. */
+  side?: "both" | "start" | "end";
 }) {
   const { t } = useTranslation();
   const state = useContext(CalendarStateContext);
@@ -162,7 +170,7 @@ function CalendarViewHeader({
   const century = centuryStart(focused);
 
   const titles: Record<CalendarView, string> = {
-    day: monthYearFormatter.format(state.visibleRange.start.toDate(timeZone)),
+    day: monthYearFormatter.format(state.visibleRange.start.add({ months: monthOffset }).toDate(timeZone)),
     month: yearFormatter.format(focused.toDate(timeZone)),
     year: yearSpan(yearFormatter, decade, decade.add({ years: 9 }), timeZone),
     // The first year of its first and last decades, as its cells show them.
@@ -213,9 +221,18 @@ function CalendarViewHeader({
       state.maxValue,
     );
 
+  const spacer = <span className={cn("size-9 shrink-0", large && "size-11")} aria-hidden="true" />;
+  const showUp = () => {
+    // The title of the second month opens the months around that one.
+    if (view === "day" && monthOffset > 0) state.setFocusedDate(state.visibleRange.start.add({ months: monthOffset }));
+    if (up) onViewChange(up.view);
+  };
+
   return (
     <header className={cn("flex w-full items-center gap-1 pb-1", large && "pb-3")}>
-      {arrow ? (
+      {side === "end" ? (
+        spacer
+      ) : arrow ? (
         <button
           type="button"
           className={navButton}
@@ -239,7 +256,7 @@ function CalendarViewHeader({
         <button
           type="button"
           disabled={state.isDisabled}
-          onClick={() => onViewChange(up.view)}
+          onClick={showUp}
           className={cn(
             titleClassName,
             "hover:bg-accent focus-visible:outline-ring flex h-9 items-center justify-center gap-1 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
@@ -255,7 +272,9 @@ function CalendarViewHeader({
           {title}
         </span>
       )}
-      {arrow ? (
+      {side === "start" ? (
+        spacer
+      ) : arrow ? (
         <button
           type="button"
           className={navButton}
@@ -296,12 +315,14 @@ function PeriodGrid({
   cells,
   label,
   large,
+  fill,
   keepFieldFocus,
   onPick,
 }: {
   cells: PeriodCell[];
   label: string;
   large: boolean;
+  fill: boolean;
   keepFieldFocus: boolean;
   onPick: (date: CalendarDate) => void;
 }) {
@@ -342,7 +363,7 @@ function PeriodGrid({
       role="group"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className={cn("grid w-63 grid-cols-3 gap-1", large && "w-full")}
+      className={cn("grid w-63 grid-cols-3 gap-1", (large || fill) && "w-full")}
     >
       {cells.map((cell) => (
         <button
@@ -374,11 +395,13 @@ function PeriodGrid({
 
 interface PeriodViewProps {
   large: boolean;
+  /** Takes the width of the calendar, as when it shows two months. */
+  fill: boolean;
   keepFieldFocus: boolean;
   onPick: (date: CalendarDate) => void;
 }
 
-function MonthView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
+function MonthView({ large, fill, keepFieldFocus, onPick }: PeriodViewProps) {
   const state = useContext(CalendarStateContext);
   const calendar = state?.focusedDate.calendar.identifier;
   const timeZone = state?.timeZone ?? getLocalTimeZone();
@@ -412,6 +435,7 @@ function MonthView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       cells={cells}
       label={yearFormatter.format(focused.toDate(timeZone))}
       large={large}
+      fill={fill}
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
@@ -421,7 +445,7 @@ function MonthView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
   );
 }
 
-function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
+function YearView({ large, fill, keepFieldFocus, onPick }: PeriodViewProps) {
   const state = useContext(CalendarStateContext);
   const calendar = state?.focusedDate.calendar.identifier;
   const timeZone = state?.timeZone ?? getLocalTimeZone();
@@ -453,6 +477,7 @@ function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       cells={cells}
       label={yearSpan(yearFormatter, decade, decade.add({ years: 9 }), timeZone)}
       large={large}
+      fill={fill}
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
@@ -462,7 +487,7 @@ function YearView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
   );
 }
 
-function DecadeView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
+function DecadeView({ large, fill, keepFieldFocus, onPick }: PeriodViewProps) {
   const state = useContext(CalendarStateContext);
   const calendar = state?.focusedDate.calendar.identifier;
   const timeZone = state?.timeZone ?? getLocalTimeZone();
@@ -497,6 +522,7 @@ function DecadeView({ large, keepFieldFocus, onPick }: PeriodViewProps) {
       cells={cells}
       label={yearSpan(yearFormatter, century, century.add({ years: 90 }), timeZone)}
       large={large}
+      fill={fill}
       keepFieldFocus={keepFieldFocus}
       onPick={(date) => {
         state.setFocusedDate(date);
@@ -516,11 +542,13 @@ function CalendarViews({
   keepFieldFocus,
   pickLevel,
   onPickPeriod,
+  visibleMonths,
 }: {
   large: boolean;
   keepFieldFocus: boolean;
   pickLevel: PickLevel;
   onPickPeriod?: (start: CalendarDate) => void;
+  visibleMonths: 1 | 2;
 }) {
   const state = useContext(CalendarStateContext);
   const [view, setView] = useState<CalendarView>(pickLevel);
@@ -539,13 +567,35 @@ function CalendarViews({
     showBase();
   };
 
+  const fill = visibleMonths === 2;
+  if (view === "day" && fill) {
+    return (
+      <div className="flex gap-4" onKeyDown={handleKeyDown}>
+        {([0, 1] as const).map((offset) => (
+          <div key={offset} className="flex flex-col">
+            <CalendarViewHeader
+              view="day"
+              onViewChange={setView}
+              large={large}
+              keepFieldFocus={keepFieldFocus}
+              monthOffset={offset}
+              side={offset === 0 ? "start" : "end"}
+            />
+            <CalendarGridComponent large={large} keepFieldFocus={keepFieldFocus} offset={offset} hideOutsideDays />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="contents" onKeyDown={handleKeyDown}>
+    <div className={fill ? "w-130" : "contents"} onKeyDown={handleKeyDown}>
       <CalendarViewHeader view={view} onViewChange={setView} large={large} keepFieldFocus={keepFieldFocus} />
       {view === "day" && <CalendarGridComponent large={large} keepFieldFocus={keepFieldFocus} />}
       {view === "month" && (
         <MonthView
           large={large}
+          fill={fill}
           keepFieldFocus={keepFieldFocus}
           onPick={(date) => (pickLevel === "month" ? onPickPeriod?.(startOfMonth(date)) : showBase())}
         />
@@ -553,11 +603,14 @@ function CalendarViews({
       {view === "year" && (
         <YearView
           large={large}
+          fill={fill}
           keepFieldFocus={keepFieldFocus}
           onPick={(date) => (pickLevel === "year" ? onPickPeriod?.(startOfYear(date)) : setView("month"))}
         />
       )}
-      {view === "decade" && <DecadeView large={large} keepFieldFocus={keepFieldFocus} onPick={() => setView("year")} />}
+      {view === "decade" && (
+        <DecadeView large={large} fill={fill} keepFieldFocus={keepFieldFocus} onPick={() => setView("year")} />
+      )}
     </div>
   );
 }
@@ -586,10 +639,16 @@ function CalendarGridComponent({
   isRange = false,
   large = false,
   keepFieldFocus = false,
+  offset = 0,
+  hideOutsideDays = false,
 }: {
   isRange?: boolean;
   large?: boolean;
   keepFieldFocus?: boolean;
+  /** Which visible month this grid shows, when there are several. */
+  offset?: number;
+  /** Leaves the days of the months around blank, as the month beside shows them. */
+  hideOutsideDays?: boolean;
 }) {
   const now = today(getLocalTimeZone());
   const highlight = useContext(RangeHighlightContext);
@@ -598,7 +657,7 @@ function CalendarGridComponent({
   const largeCell = large && "mx-auto aspect-square size-auto w-full max-w-11 rounded-full text-base";
 
   return (
-    <CalendarGridRac className={cn(large && "w-full")}>
+    <CalendarGridRac className={cn(large && "w-full")} offset={offset ? { months: offset } : undefined}>
       <CalendarGridHeaderRac>
         {(day) => (
           <CalendarHeaderCellRac
@@ -609,60 +668,64 @@ function CalendarGridComponent({
         )}
       </CalendarGridHeaderRac>
       <CalendarGridBodyRac className={cn("[&_td]:px-0 [&_td]:py-px", large && "[&_td]:py-0.5")}>
-        {(date) => (
-          <CalendarCellRac
-            date={date}
-            className="group outline-none"
-            onHoverStart={() => highlight?.onHoverChange?.(date)}
-            onHoverEnd={() => highlight?.onHoverChange?.(null)}
-            // A pressed day takes the focus, which would leave the field;
-            // beside a field a click selects it instead.
-            {...(keepFieldFocus && {
-              onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => event.stopPropagation(),
-              onMouseDownCapture: (event: MouseEvent<HTMLDivElement>) => {
-                event.preventDefault();
-                event.stopPropagation();
-              },
-              onClick: () => {
-                if (state && !state.isCellDisabled(date) && !state.isCellUnavailable(date)) state.selectDate(date);
-              },
-            })}
-          >
-            {/* Checks if date is outside currently displaying month and grays out */}
-            {({ isOutsideMonth, formattedDate }) =>
-              isOutsideMonth ? (
-                <div
-                  className={cn(
-                    "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 cursor-default items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none",
-                    largeCell,
-                  )}
-                >
-                  {formattedDate}
-                </div>
-              ) : (
-                <div
-                  className={cn(
-                    "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-foreground hover:bg-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none transition-colors duration-150",
-                    largeCell,
-                    isRange &&
-                      "group-data-selected:bg-accent group-data-selected:text-foreground group-data-invalid:group-data-selection-end:bg-destructive group-data-invalid:group-data-selection-start:bg-destructive group-data-selection-end:bg-primary group-data-selection-start:bg-primary group-data-selection-end:text-primary-foreground group-data-selection-start:text-primary-foreground group-data-invalid:bg-destructive-subtle group-data-selected:rounded-none group-data-selection-end:rounded-e-md group-data-invalid:group-data-selection-end:text-white group-data-selection-start:rounded-s-md group-data-invalid:group-data-selection-start:text-white",
-                    date.compare(now) === 0 &&
-                      cn(
-                        "after:bg-primary after:pointer-events-none after:absolute after:bottom-1 after:left-1/2 after:z-10 after:size-[3px] after:-translate-x-1/2 after:rounded-full",
-                        isRange
-                          ? "group-data-selection-end:after:bg-background group-data-selection-start:after:bg-background"
-                          : "group-data-selected:after:bg-background",
-                        highlightOf(date, highlight).isEdge && "after:bg-background",
-                      ),
-                    rangeHighlightClassName(highlightOf(date, highlight)),
-                  )}
-                >
-                  {formattedDate}
-                </div>
-              )
-            }
-          </CalendarCellRac>
-        )}
+        {(date) =>
+          hideOutsideDays && state && !isSameMonth(date, state.visibleRange.start.add({ months: offset })) ? (
+            <td aria-hidden="true" />
+          ) : (
+            <CalendarCellRac
+              date={date}
+              className="group outline-none"
+              onHoverStart={() => highlight?.onHoverChange?.(date)}
+              onHoverEnd={() => highlight?.onHoverChange?.(null)}
+              // A pressed day takes the focus, which would leave the field;
+              // beside a field a click selects it instead.
+              {...(keepFieldFocus && {
+                onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => event.stopPropagation(),
+                onMouseDownCapture: (event: MouseEvent<HTMLDivElement>) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                },
+                onClick: () => {
+                  if (state && !state.isCellDisabled(date) && !state.isCellUnavailable(date)) state.selectDate(date);
+                },
+              })}
+            >
+              {/* Checks if date is outside currently displaying month and grays out */}
+              {({ isOutsideMonth, formattedDate }) =>
+                isOutsideMonth ? (
+                  <div
+                    className={cn(
+                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 cursor-default items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none",
+                      largeCell,
+                    )}
+                  >
+                    {formattedDate}
+                  </div>
+                ) : (
+                  <div
+                    className={cn(
+                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-foreground hover:bg-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none transition-colors duration-150",
+                      largeCell,
+                      isRange &&
+                        "group-data-selected:bg-accent group-data-selected:text-foreground group-data-invalid:group-data-selection-end:bg-destructive group-data-invalid:group-data-selection-start:bg-destructive group-data-selection-end:bg-primary group-data-selection-start:bg-primary group-data-selection-end:text-primary-foreground group-data-selection-start:text-primary-foreground group-data-invalid:bg-destructive-subtle group-data-selected:rounded-none group-data-selection-end:rounded-e-md group-data-invalid:group-data-selection-end:text-white group-data-selection-start:rounded-s-md group-data-invalid:group-data-selection-start:text-white",
+                      date.compare(now) === 0 &&
+                        cn(
+                          "after:bg-primary after:pointer-events-none after:absolute after:bottom-1 after:left-1/2 after:z-10 after:size-[3px] after:-translate-x-1/2 after:rounded-full",
+                          isRange
+                            ? "group-data-selection-end:after:bg-background group-data-selection-start:after:bg-background"
+                            : "group-data-selected:after:bg-background",
+                          highlightOf(date, highlight).isEdge && "after:bg-background",
+                        ),
+                      rangeHighlightClassName(highlightOf(date, highlight)),
+                    )}
+                  >
+                    {formattedDate}
+                  </div>
+                )
+              }
+            </CalendarCellRac>
+          )
+        }
       </CalendarGridBodyRac>
     </CalendarGridRac>
   );
@@ -675,12 +738,14 @@ function Calendar({
   rangeHighlight = undefined,
   pickLevel = "day",
   onPickPeriod,
+  visibleMonths = 1,
   ...props
 }: CalendarProps) {
   const large = size === "large";
   return (
     <CalendarRac
       {...props}
+      {...(visibleMonths === 2 && { visibleDuration: { months: 2 }, pageBehavior: "single" as const })}
       {...(keepFieldFocus && { autoFocus: false })}
       className={composeRenderProps(className, (className) => cn(large ? "w-full" : "w-fit", className))}
     >
@@ -690,6 +755,7 @@ function Calendar({
           keepFieldFocus={keepFieldFocus}
           pickLevel={pickLevel}
           onPickPeriod={onPickPeriod}
+          visibleMonths={visibleMonths}
         />
       </RangeHighlightContext.Provider>
     </CalendarRac>

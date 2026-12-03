@@ -8,6 +8,8 @@ import {
   Button,
   DateRangePanel,
   Icons,
+  canApplyDateRange,
+  type DateRangePanelDraft,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -28,7 +30,7 @@ function monthStart(monthKey: string | null | undefined): CalendarDate | null {
   return parts ? new CalendarDate(parts.year, parts.month, 1) : null;
 }
 
-interface SpendingDatePickerProps {
+interface DatePeriodPickerProps {
   customMonth: string | null;
   customRange?: DateRange;
   customYear?: number | null;
@@ -48,7 +50,7 @@ interface SpendingDatePickerProps {
   align?: "start" | "end";
 }
 
-export function SpendingDatePicker({
+export function DatePeriodPicker({
   customMonth,
   customRange,
   customYear = null,
@@ -62,28 +64,34 @@ export function SpendingDatePicker({
   appearance = "chart",
   trigger: customTrigger,
   align = "end",
-}: SpendingDatePickerProps) {
+}: DatePeriodPickerProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("month");
-  const [range, setRange] = useState<DateRange | undefined>();
+  // The custom range being edited, applied only with Apply.
+  const [draft, setDraft] = useState<DateRangePanelDraft>({ range: undefined, canApply: false });
   const active = !!customMonth || !!customRange || customYear !== null;
   const maxMonthStart = monthStart(maxMonth);
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
       setMode(customRange ? "range" : customYear !== null ? "year" : "month");
-      setRange(
+      const seed =
         customRange ??
-          (customYear !== null
-            ? yearRange(customYear)
-            : customMonth
-              ? monthRange(customMonth)
-              : undefined),
-      );
+        (customYear !== null
+          ? yearRange(customYear)
+          : customMonth
+            ? monthRange(customMonth)
+            : undefined);
+      setDraft({ range: seed, canApply: canApplyDateRange(seed, allowOpenEnded) });
     }
     setOpen(next);
+  };
+  const apply = () => {
+    const { range } = draft;
+    onCustomRangeChange?.(range ? { from: range.from, to: range.to } : undefined);
+    setOpen(false);
   };
   const clear = () => {
     if (customYear !== null) onCustomYearChange?.(null);
@@ -184,15 +192,12 @@ export function SpendingDatePicker({
       ) : (
         <DateRangePanel
           className="p-4"
-          value={range}
+          defaultValue={draft.range}
           allowOpenEnded={allowOpenEnded}
+          visibleMonths={isMobile ? 1 : 2}
           labels={{ start: t("spending:period.startDate"), end: t("spending:period.endDate") }}
-          onChange={(next) => {
-            const nextRange = next ? { from: next.from, to: next.to } : undefined;
-            setRange(nextRange);
-            onCustomRangeChange?.(nextRange);
-          }}
-          onPicked={() => setOpen(false)}
+          onChange={setDraft}
+          onSubmit={apply}
         />
       )}
       <div className="border-border/60 flex items-center gap-1 border-t px-4 py-3">
@@ -220,6 +225,28 @@ export function SpendingDatePicker({
             {t("common:clear")}
           </Button>
         )}
+        {mode === "range" && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2 text-xs"
+              onClick={() => setOpen(false)}
+            >
+              {t("common:cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 px-3 text-xs"
+              disabled={!draft.canApply}
+              onClick={apply}
+            >
+              {t("common:apply")}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -244,7 +271,7 @@ export function SpendingDatePicker({
         align={align}
         className={cn(
           "max-h-[var(--available-height)] overflow-y-auto p-0",
-          mode === "range" ? "w-80" : "w-72",
+          mode === "range" ? "w-auto" : "w-72",
         )}
       >
         {content}

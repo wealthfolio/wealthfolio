@@ -17,7 +17,7 @@ import {
   useNumberFormatting,
   type TimePeriod,
 } from "@wealthfolio/ui";
-import { SpendingDatePicker } from "@/features/spending/components/spending-date-picker";
+import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
 import { PeriodNavigation } from "@/features/spending/components/period-navigation";
 import { useDashboardPeriod } from "@/pages/dashboard/use-dashboard-period";
 import { yearRange } from "@/features/spending/lib/year-period";
@@ -357,7 +357,7 @@ export function NetWorthContent() {
                   isLoading={isHistoryLoading}
                   value={period.selectedPreset}
                 />
-                <SpendingDatePicker
+                <DatePeriodPicker
                   customMonth={period.customMonth}
                   customRange={period.customRange}
                   customYear={period.customYear}
