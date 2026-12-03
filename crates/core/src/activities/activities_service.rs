@@ -3565,7 +3565,7 @@ impl ActivityService {
                     if request.from_account_id != request.to_account_id {
                         update.activity_date = leg.activity_date.to_rfc3339();
                     }
-                    update.notes = Some(leg.notes.clone());
+                    update.notes = None;
                 }
             }
         }
@@ -3706,7 +3706,8 @@ impl ActivityService {
             if !Self::transfer_pair_shares_date(pair) {
                 counterpart_update.activity_date = counterpart.activity_date.to_rfc3339();
             }
-            counterpart_update.notes = Some(counterpart.notes.clone());
+            // Omit notes so a newer edit to the untouched record survives.
+            counterpart_update.notes = None;
         }
 
         let Some(Some(amount)) = update.amount else {
