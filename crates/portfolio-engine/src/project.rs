@@ -239,7 +239,7 @@ pub fn project_accounts(
                                 .take_while(|e| e.source == *source)
                                 .count()
                     } else {
-                        promote_same_instant_reversal(&mut events[*next..], &account);
+                        while promote_same_instant_reversal(&mut events[*next..], &account) {}
                         let tail = &events[*next..];
                         tail.iter()
                             .enumerate()
@@ -402,6 +402,24 @@ fn is_short_close_for(event: &EconomicEvent, asset: &AssetId) -> bool {
     }
 }
 
+fn is_opposite_opening_for(event: &EconomicEvent, asset: &AssetId, is_long_held: bool) -> bool {
+    match &event.action {
+        Action::Trade {
+            side: Side::Sell,
+            asset: a,
+            intent: Some(Intent::Open),
+            ..
+        } => is_long_held && a == asset,
+        Action::Trade {
+            side: Side::Buy,
+            asset: a,
+            intent,
+            ..
+        } => !is_long_held && a == asset && *intent != Some(Intent::Close),
+        _ => false,
+    }
+}
+
 /// Preserves valid same-timestamp position reversals (`long -> short` and
 /// `short -> long`): when the head activity opens a position on the opposite
 /// side of an existing holding (which would otherwise be rejected), rotates
@@ -495,13 +513,29 @@ fn promote_same_instant_reversal(events: &mut [&EconomicEvent], account: &Accoun
     // Keep same-side increases and rank-2 adjustments (return of capital,
     // notional distribution) ahead of the closing leg, and keep any opposite-side
     // close (which closes the *new* position) after the opposite-side opening.
-    let end_after_close = if let Some(opp_pos) = first_opposite_close {
+    let mut insert_end = if let Some(opp_pos) = first_opposite_close {
         events[opp_pos..close_pos + close_len].rotate_right(close_len);
         opp_pos + close_len
     } else {
         close_pos + close_len
     };
-    events[..end_after_close].rotate_left(head_len);
+    // Preserve relative order when multiple opposite-side openings are deferred
+    // behind the same closing leg (e.g. split short fills `open 4`, `open 6`).
+    while insert_end < events.len() && events[insert_end].timestamp == head_ts {
+        let source = &events[insert_end].source;
+        let group_len = events[insert_end..]
+            .iter()
+            .take_while(|e| e.source == *source)
+            .count();
+        let is_deferred_opening = events[insert_end..insert_end + group_len]
+            .iter()
+            .any(|e| is_opposite_opening_for(e, asset, is_long_held));
+        if !is_deferred_opening {
+            break;
+        }
+        insert_end += group_len;
+    }
+    events[..insert_end].rotate_left(head_len);
     true
 }
 

@@ -399,7 +399,7 @@ pub(crate) fn backfill_synced_utc_midnight_dates(
     use diesel::sql_types::{Nullable, Text};
     use diesel::{QueryableByName, RunQueryDsl};
     use wealthfolio_core::utils::time_utils::{
-        calendar_day_instant, parse_user_timezone_or_default,
+        calendar_day_instant, parse_user_timezone_or_default, DEFAULT_VALUATION_TZ,
     };
 
     #[derive(QueryableByName)]
@@ -440,16 +440,11 @@ pub(crate) fn backfill_synced_utc_midnight_dates(
     .unwrap_or_default();
     let timezone = parse_user_timezone_or_default(&tz_raw);
 
-    // At or east of UTC, `calendar_day_instant` is always UTC midnight —
-    // historical broker UTC-midnight timestamps already land on the same day.
-    let jan_1 = NaiveDate::from_ymd_opt(2026, 1, 1);
-    let jul_1 = NaiveDate::from_ymd_opt(2026, 7, 1);
-    let is_west_of_utc = !(jan_1
-        .is_some_and(|d| calendar_day_instant(d, timezone).time() == NaiveTime::MIN)
-        && jul_1.is_some_and(|d| calendar_day_instant(d, timezone).time() == NaiveTime::MIN));
-
+    // In pure UTC, `calendar_day_instant` is always UTC midnight for every
+    // historical date; any other IANA timezone may have current or historical
+    // negative UTC offsets (e.g. Pacific/Apia pre-2011) so scan candidates once.
     let mut updates: Vec<(String, String)> = Vec::new();
-    if is_west_of_utc {
+    if timezone != DEFAULT_VALUATION_TZ {
         let candidates = diesel::sql_query(
             "SELECT a.id, a.activity_date
              FROM activities a

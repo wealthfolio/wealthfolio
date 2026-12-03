@@ -796,9 +796,11 @@ fn same_instant_drip_stays_atomic_when_buy_leg_rejects_alongside_buy_to_close() 
     btc.currency = "EUR".into();
 
     let mut facts = schwab_facts(vec![drip, btc], as_of);
+    // Quote in USD while the DRIP activity is denominated in EUR with no FX
+    // rate so the buy leg genuinely rejects and exercises atomic rollback.
     facts.assets.push(RawAsset {
         id: "EUR_ETF".into(),
-        quote_currency: "EUR".into(),
+        quote_currency: "USD".into(),
         kind: "INVESTMENT".into(),
         instrument_type: Some("EQUITY".into()),
         contract_multiplier: None,
@@ -807,7 +809,22 @@ fn same_instant_drip_stays_atomic_when_buy_leg_rejects_alongside_buy_to_close() 
     let engine = Engine::new(facts).expect("engine");
     let bundle = engine.project().expect("projection");
 
+    assert!(
+        bundle.diagnostics.iter().any(|d| {
+            d.code == wealthfolio_portfolio_engine::DiagnosticCode::ActivityRejected
+                && d.source == "1000-drip"
+        }),
+        "expected DRIP buy leg to reject on missing EUR->USD FX rate, got: {:?}",
+        bundle.diagnostics
+    );
+
     let account = &bundle.final_state.accounts[&AccountId::new("schwab-1")];
+    let eur_qty = account
+        .positions
+        .get(&AssetId::new("EUR_ETF"))
+        .map(|p| p.quantity)
+        .unwrap_or(Decimal::ZERO);
+    assert_eq!(eur_qty, Decimal::ZERO, "rejected DRIP must not create lots");
     let eur_cash = account
         .cash
         .get(&Currency::parse("EUR").expect("EUR"))
@@ -818,4 +835,82 @@ fn same_instant_drip_stays_atomic_when_buy_leg_rejects_alongside_buy_to_close() 
         Decimal::ZERO,
         "rejected DRIP must roll back both dividend and buy legs atomically"
     );
+}
+
+#[test]
+fn same_instant_multi_fill_reversal_defers_all_openings_in_order_behind_close() {
+    // Existing long: +10 QQQ @ 100.
+    let mut prior_buy = equity_trade(
+        "0001-prior-long",
+        "BUY",
+        None,
+        "2026-11-24T23:05:19.000Z",
+        dec!(10),
+        dec!(100),
+        dec!(1000),
+    );
+    prior_buy.timestamp = ts("2026-11-24T05:00:00Z");
+
+    // Same-timestamp reversal with two split short-opening fills (4 @ 112, then
+    // 6 @ 114), a long close (10 @ 110), and a partial cover (4 @ 108) that
+    // must close the first short fill (4 @ 112 -> +16 PnL) under FIFO.
+    let open_1 = equity_trade(
+        "1000-sto-1",
+        "SELL",
+        Some("SELL_TO_OPEN"),
+        "2026-11-25T15:00:00.001Z",
+        dec!(4),
+        dec!(112),
+        dec!(448),
+    );
+    let open_2 = equity_trade(
+        "2000-sto-2",
+        "SELL",
+        Some("SELL_TO_OPEN"),
+        "2026-11-25T15:00:00.002Z",
+        dec!(6),
+        dec!(114),
+        dec!(684),
+    );
+    let close_long = equity_trade(
+        "3000-stc",
+        "SELL",
+        Some("SELL_TO_CLOSE"),
+        "2026-11-25T15:00:00.003Z",
+        dec!(10),
+        dec!(110),
+        dec!(1100),
+    );
+    let cover_partial = equity_trade(
+        "4000-btc",
+        "BUY",
+        Some("BUY_TO_CLOSE"),
+        "2026-11-25T15:00:00.004Z",
+        dec!(4),
+        dec!(108),
+        dec!(432),
+    );
+
+    let as_of = NaiveDate::from_ymd_opt(2026, 11, 25).expect("valid date");
+    let engine = Engine::new(schwab_facts(
+        vec![prior_buy, open_1, open_2, close_long, cover_partial],
+        as_of,
+    ))
+    .expect("engine");
+    let bundle = engine.project().expect("projection");
+
+    assert!(
+        bundle.diagnostics.is_empty(),
+        "expected no diagnostics on multi-fill reversal, got: {:?}",
+        bundle.diagnostics
+    );
+    let pos =
+        &bundle.final_state.accounts[&AccountId::new("schwab-1")].positions[&AssetId::new("QQQ")];
+    assert_eq!(pos.quantity, dec!(-6));
+    // Remaining 6 short shares must come from `open_2` (6 @ 114 = -684 basis),
+    // proving `open_1` (4 @ 112) remained ahead of `open_2` and was covered first.
+    assert_eq!(pos.total_cost_basis, dec!(-684));
+    let realized: Decimal = bundle.disposals.iter().map(|d| d.realized_pnl).sum();
+    // Long close: +100; short cover of 4 @ 112 covered @ 108: +16 => +116 total.
+    assert_eq!(realized, dec!(116));
 }
