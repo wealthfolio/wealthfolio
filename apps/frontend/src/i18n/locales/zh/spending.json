@@ -1183,6 +1183,7 @@
     "deleteTitle": "删除 {{name}}？",
     "deleteTransactions": "其交易会保留，但不再有收款方。",
     "deleteRules": "规则不再设置或匹配它。",
+    "deleteRecurring": "其定期付款不再跟踪。",
     "deleteImports": "之后的导入可能会再次添加它。",
     "deleteMerged_one": "合并到它的收款方也会被删除。",
     "deleteMerged_other": "合并到它的 {{count}} 个收款方也会被删除。",

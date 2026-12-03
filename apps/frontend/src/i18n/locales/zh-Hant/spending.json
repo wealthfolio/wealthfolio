@@ -1194,6 +1194,7 @@
     "deleteTitle": "刪除 {{name}}？",
     "deleteTransactions": "其交易會保留，但不再有收款方。",
     "deleteRules": "規則不再設定或比對它。",
+    "deleteRecurring": "其定期付款不再追蹤。",
     "deleteImports": "之後的匯入可能會再次新增它。",
     "deleteMerged_one": "合併到它的收款方也會被刪除。",
     "deleteMerged_other": "合併到它的 {{count}} 個收款方也會被刪除。",

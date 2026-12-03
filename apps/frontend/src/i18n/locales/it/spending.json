@@ -1254,6 +1254,7 @@
     "deleteTitle": "Eliminare {{name}}?",
     "deleteTransactions": "Le sue transazioni restano, senza beneficiario.",
     "deleteRules": "Le regole non lo impostano e non lo cercano più.",
+    "deleteRecurring": "I suoi pagamenti ricorrenti non vengono più seguiti.",
     "deleteImports": "Un'importazione successiva può aggiungerlo di nuovo.",
     "deleteMerged_one": "Viene eliminato anche il beneficiario unito a esso.",
     "deleteMerged_many": "Vengono eliminati anche i {{count}} beneficiari uniti a esso.",

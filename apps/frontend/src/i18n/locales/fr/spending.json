@@ -1254,6 +1254,7 @@
     "deleteTitle": "Supprimer {{name}} ?",
     "deleteTransactions": "Ses transactions sont conservées, sans bénéficiaire.",
     "deleteRules": "Les règles ne l'attribuent plus et ne le recherchent plus.",
+    "deleteRecurring": "Ses paiements récurrents ne sont plus suivis.",
     "deleteImports": "Une importation ultérieure peut l'ajouter à nouveau.",
     "deleteMerged_one": "Le bénéficiaire fusionné avec lui est aussi supprimé.",
     "deleteMerged_many": "Les {{count}} bénéficiaires fusionnés avec lui sont aussi supprimés.",

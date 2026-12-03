@@ -1194,6 +1194,7 @@
     "deleteTitle": "{{name}} löschen?",
     "deleteTransactions": "Die Transaktionen bleiben erhalten, aber ohne Empfänger.",
     "deleteRules": "Regeln weisen ihn nicht mehr zu und suchen nicht mehr nach ihm.",
+    "deleteRecurring": "Seine wiederkehrenden Zahlungen werden nicht mehr verfolgt.",
     "deleteImports": "Ein späterer Import kann ihn erneut anlegen.",
     "deleteMerged_one": "Der damit zusammengeführte Empfänger wird ebenfalls gelöscht.",
     "deleteMerged_other": "Die {{count}} damit zusammengeführten Empfänger werden ebenfalls gelöscht.",

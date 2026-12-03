@@ -189,7 +189,10 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
                       )
                     }
                   />
-                  <p className="text-muted-foreground mt-1 truncate text-xs" dir="auto">
+                  <p
+                    className="text-muted-foreground mt-1 truncate text-xs rtl:text-right"
+                    dir="auto"
+                  >
                     {existing && (
                       <span className="text-foreground me-2">
                         {t("spending:payeeSuggestions.existing")}

@@ -1254,6 +1254,7 @@
     "deleteTitle": "Excluir {{name}}?",
     "deleteTransactions": "As transações continuam, sem beneficiário.",
     "deleteRules": "As regras não o definem nem o procuram mais.",
+    "deleteRecurring": "Os pagamentos recorrentes deixam de ser acompanhados.",
     "deleteImports": "Uma importação futura pode adicioná-lo novamente.",
     "deleteMerged_one": "O beneficiário mesclado nele também é excluído.",
     "deleteMerged_many": "Os {{count}} beneficiários mesclados nele também são excluídos.",

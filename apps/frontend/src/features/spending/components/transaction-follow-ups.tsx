@@ -207,7 +207,7 @@ function ApplyDialog({ payee, category, activities, onClose }: Offer & { onClose
                 <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                   {formatDate(activity.activityDate)}
                 </span>
-                <span dir="auto" className="min-w-0 flex-1 truncate text-start">
+                <span dir="auto" className="min-w-0 flex-1 truncate rtl:text-right">
                   {description ?? note ?? "—"}
                 </span>
                 <PrivacyAmount

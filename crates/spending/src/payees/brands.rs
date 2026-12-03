@@ -2,6 +2,7 @@
 //! brand key is stored, on the payee; the catalog itself is never in the
 //! database and the frontend has no copy.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,18 @@ static CATALOG: LazyLock<Vec<Brand>> = LazyLock::new(|| {
     })
 });
 
+/// Each brand by its names, as names are compared. Built once: bank text is
+/// matched against it for every transaction without a payee.
+static BY_NAME: LazyLock<HashMap<String, &'static Brand>> = LazyLock::new(|| {
+    let mut by_name = HashMap::new();
+    for brand in CATALOG.iter() {
+        for name in std::iter::once(&brand.name).chain(&brand.names) {
+            by_name.entry(normalize_payee_name(name)).or_insert(brand);
+        }
+    }
+    by_name
+});
+
 pub fn all() -> &'static [Brand] {
     &CATALOG
 }
@@ -40,12 +53,7 @@ pub fn find(key: &str) -> Option<&'static Brand> {
 /// The brand whose name this is. Whole names only: raw bank text such as
 /// `NETFLIX.COM 866-579` is not a brand's name.
 pub fn match_name(name: &str) -> Option<&'static Brand> {
-    let normalized = normalize_payee_name(name);
-    CATALOG.iter().find(|brand| {
-        std::iter::once(&brand.name)
-            .chain(&brand.names)
-            .any(|candidate| normalize_payee_name(candidate) == normalized)
-    })
+    BY_NAME.get(&normalize_payee_name(name)).copied()
 }
 
 #[cfg(test)]
