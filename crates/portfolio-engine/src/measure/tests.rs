@@ -1544,25 +1544,26 @@ fn calmar_and_sterling_divide_annualized_return_by_drawdown_depth() {
             period_days: 181,
         },
         RiskSample {
-            date: date("2025-12-31"),
+            date: date("2026-01-01"),
             simple_return: dec!(-0.1),
-            period_days: 183,
+            period_days: 184,
         },
     ];
 
     let risk = risk_from_samples(&samples, Some(date("2025-01-01")));
 
-    // 1.2 x 0.9 compounds to 1.08, which over 364 days annualises to 8.0285%,
+    // 1.2 x 0.9 compounds to 1.08, which over 365 days annualises to 8.0057%,
     // against a 10% drawdown.
     assert_eq!(risk.max_drawdown, Some(dec!(-0.1)));
-    assert_eq!(risk.calmar_ratio.unwrap().round_dp(6), dec!(0.802855));
+    assert_eq!(risk.calmar_ratio.unwrap().round_dp(6), dec!(0.800569));
     // Sterling adds ten points to the same denominator, doubling it here.
-    assert_eq!(risk.sterling_ratio.unwrap().round_dp(6), dec!(0.401427));
+    assert_eq!(risk.sterling_ratio.unwrap().round_dp(6), dec!(0.400285));
 }
 
 #[test]
 fn calmar_is_absent_without_a_drawdown_to_divide_by() {
-    let samples = risk_samples_from(&[Decimal::ZERO; 40], date("2026-01-01"));
+    // A year of flat days: long enough to annualise, with nothing lost.
+    let samples = risk_samples_from(&[Decimal::ZERO; 365], date("2026-01-01"));
 
     let risk = risk_from_samples(&samples, Some(date("2026-01-01")));
 
