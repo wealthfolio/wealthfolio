@@ -1184,6 +1184,7 @@
     "deleteTitle": "{{name}} を削除しますか？",
     "deleteTransactions": "取引は残りますが、支払先はなくなります。",
     "deleteRules": "ルールでの設定や条件として使われなくなります。",
+    "deleteRecurring": "定期的な支払いは追跡されなくなります。",
     "deleteImports": "今後のインポートで再び追加されることがあります。",
     "deleteMerged_one": "統合された支払先も削除されます。",
     "deleteMerged_other": "統合された支払先（{{count}} 件）も削除されます。",

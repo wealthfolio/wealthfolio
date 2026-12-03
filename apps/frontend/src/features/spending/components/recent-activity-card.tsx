@@ -188,7 +188,10 @@ export function RecentActivityCard({
                   className="-mx-2 flex-nowrap border-0 px-2 py-1.5"
                 >
                   <ItemContent className="min-w-0">
-                    <ItemTitle className="text-foreground/90 block w-full truncate text-xs font-medium">
+                    <ItemTitle
+                      dir="auto"
+                      className="text-foreground/90 block w-full truncate text-xs font-medium rtl:text-right"
+                    >
                       {title || (
                         <span className="text-muted-foreground italic">
                           {t("spending:dashboard.noPayee")}

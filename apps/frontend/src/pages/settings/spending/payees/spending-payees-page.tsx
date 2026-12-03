@@ -252,7 +252,7 @@ function PayeeRow({
     >
       <PayeeAvatar payee={payee} className="size-8" />
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="block truncate text-start text-sm font-medium">
+        <span dir="auto" className="block truncate text-sm font-medium rtl:text-right">
           {payee.name}
         </span>
         {usage && (
