@@ -280,7 +280,7 @@ function positionChangeAmount(
  * recorded has no price here, and the core reports the line instead.
  */
 function unitPriceFor(position: WorksheetPosition): number | undefined {
-  if (position.quantity <= 0 || position.value <= 0) return undefined;
+  if (position.isUnpriced || position.quantity <= 0 || position.value <= 0) return undefined;
   return position.value / position.quantity;
 }
 
@@ -337,6 +337,8 @@ function buildPositions(
     const value = Number(holding.marketValue.base) || 0;
     current.value += value;
     current.quantity += holding.quantity;
+    // A holding with no quote is valued at its cost and carries no price.
+    if (holding.price == null) current.isUnpriced = true;
     const accountHolding = current.accountHoldings.find(
       (item) => item.accountId === holding.accountId,
     );

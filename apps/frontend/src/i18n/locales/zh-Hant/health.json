@@ -91,9 +91,9 @@
       "message": "部分持有部位快照日期沒有系統產生的估值紀錄。請在修正缺少的價格、手動估值或匯率後重建帳戶歷史紀錄。"
     },
     "data_incomplete_valuation_value": {
-      "title_one": "估值市值資料不完整",
-      "title_other": "{{count}} 筆估值紀錄的市值不完整",
-      "message": "部分系統產生的估值紀錄缺少完整市值。為確保結果正確，受影響的報酬率會標示為不可用或可信度降低；請檢查缺少的價格或手動估值。"
+      "title_one": "價格或估值需要檢查",
+      "title_other": "{{count}} 筆價格或估值需要檢查",
+      "message": "部分部位在持有期間的某些日期沒有可以使用的價格。為 0 的價格不會使用。如果自動取得的價格為 0，可能是代號有誤，或價格太小，資料供應商無法提供。在這些日期，相關部位會以成本計價。選擇權，以及沒有成本或缺少成本換算匯率的部位，不計入估值，因此部分報酬率可能不完整或無法提供。請重新取得自動更新的價格，或自行新增缺少的價格。"
     },
     "data_incomplete_valuation_basis": {
       "title_one": "成本基礎資料不完整",
@@ -209,7 +209,9 @@
     "update_value": "更新估值",
     "review_transaction": "檢查交易",
     "review_entry": "查看紀錄",
-    "match_option_expiry_contracts": "使用相符的合約"
+    "match_option_expiry_contracts": "使用相符的合約",
+    "undo": "復原",
+    "restore": "還原"
   },
   "updatedAt": "更新於 {{time}}",
   "healthy": {
@@ -221,9 +223,8 @@
     "retry": "重試"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio 在這些日期沿用了前一個交易日的價格。若為實際交易日，請重新取得或新增價格；若為假日或非交易日，則可忽略此問題。",
     "pricesByInvestment": "依投資項目分類的價格",
-    "pricesByInvestmentHint": "開啟某項投資以重新取得或新增價格。如果這些日期是假日或非交易日，請忽略此問題。",
+    "pricesByInvestmentHint": "開啟某項投資以重新取得或新增價格。",
     "priceHistoryNeedsReview": "價格歷史需要檢查",
     "missingTradingDay_one": "缺少 1 個交易日：{{dates}}",
     "missingTradingDay_other": "缺少 {{count}} 個交易日：{{dates}}",
@@ -300,5 +301,12 @@
     "insufficient_quantity": "此交易減少{{requested}}單位的{{asset}}，但僅持有{{held}}單位。剩餘{{excess}}單位沒有成本基礎。",
     "missing_final_cash": "此已入帳交易沒有最終現金金額，因此未改變現金餘額。",
     "option_expiry_not_option": "此選擇權到期紀錄指向的{{asset}}不是選擇權合約，因此沒有任何變更。請將其連結到已到期的合約。"
+  },
+  "dismissed": {
+    "filter": "已忽略",
+    "note": "你已忽略此問題。如果相關資料有所變更，它會重新出現。",
+    "noOpenTitle": "沒有待處理的問題",
+    "show_one": "顯示 {{count}} 個已忽略的問題",
+    "show_other": "顯示 {{count}} 個已忽略的問題"
   }
 }

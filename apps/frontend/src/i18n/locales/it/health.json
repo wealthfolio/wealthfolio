@@ -109,10 +109,10 @@
       "message": "Alcune date delle istantanee delle posizioni non hanno righe di valutazione generate. Ricostruisci la cronologia del conto dopo aver corretto i prezzi mancanti, le valutazioni manuali o i tassi di cambio."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La copertura della valutazione è incompleta",
-      "title_many": "{{count}} righe di valutazione hanno un valore di mercato incompleto",
-      "title_other": "{{count}} righe di valutazione hanno un valore di mercato incompleto",
-      "message": "Alcune righe di valutazione generate hanno una copertura del valore di mercato incompleta. Il modulo Performance tutela la correttezza contrassegnando i rendimenti interessati come non disponibili o degradati; controlla i prezzi mancanti o le valutazioni manuali."
+      "title_one": "Un prezzo o valore da verificare",
+      "title_many": "{{count}} prezzi o valori da verificare",
+      "title_other": "{{count}} prezzi o valori da verificare",
+      "message": "Alcune posizioni non avevano un prezzo da usare in giorni in cui le detenevi. Gli zeri non contano. Per i prezzi automatici, uno 0 può indicare che il simbolo è errato o che il prezzo è troppo piccolo per essere riportato dal provider. In quei giorni, queste posizioni sono valutate al costo di carico. Le opzioni e le posizioni senza costo di carico, o senza un tasso di cambio per convertirlo, vengono escluse, quindi alcuni rendimenti potrebbero essere incompleti o non disponibili. Recupera nuovamente i prezzi automatici oppure aggiungi tu i prezzi mancanti."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La copertura del costo di carico è incompleta",
@@ -241,7 +241,9 @@
     "update_value": "Aggiorna valore",
     "review_transaction": "Verifica transazione",
     "review_entry": "Esamina voce",
-    "match_option_expiry_contracts": "Usa i contratti trovati"
+    "match_option_expiry_contracts": "Usa i contratti trovati",
+    "undo": "Annulla",
+    "restore": "Ripristina"
   },
   "updatedAt": "Aggiornato {{time}}",
   "healthy": {
@@ -253,9 +255,8 @@
     "retry": "Riprova"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio sta utilizzando prezzi riportati per queste date. Recupera nuovamente o aggiungi i prezzi per i giorni di negoziazione effettivi; ignora il problema se le date erano festivi o giorni non lavorativi.",
     "pricesByInvestment": "Prezzi per investimento",
-    "pricesByInvestmentHint": "Apri un investimento per recuperare nuovamente o aggiungere prezzi. Se le date erano festivi o giorni non lavorativi, ignora il problema.",
+    "pricesByInvestmentHint": "Apri un investimento per recuperare nuovamente o aggiungere prezzi.",
     "priceHistoryNeedsReview": "Lo storico dei prezzi richiede revisione",
     "missingTradingDay_one": "1 giorno di negoziazione mancante: {{dates}}",
     "missingTradingDay_many": "{{count}} giorni di negoziazione mancanti: {{dates}}",
@@ -336,5 +337,13 @@
     "insufficient_quantity": "Questa transazione rimuove {{requested}} unità di {{asset}}, ma ne erano detenute solo {{held}}. Le {{excess}} unità rimanenti non hanno una base di costo.",
     "missing_final_cash": "Questa transazione contabilizzata non ha un importo finale in contanti, quindi non ha modificato il saldo di liquidità.",
     "option_expiry_not_option": "Questa scadenza di opzione indica {{asset}}, che non è un contratto di opzione, quindi non ha modificato nulla. Collegala al contratto scaduto."
+  },
+  "dismissed": {
+    "filter": "Ignorati",
+    "note": "Hai ignorato questo problema. Riapparirà se i suoi dati cambiano.",
+    "noOpenTitle": "Nessun problema aperto",
+    "show_one": "Mostra {{count}} problema ignorato",
+    "show_many": "Mostra {{count}} problemi ignorati",
+    "show_other": "Mostra {{count}} problemi ignorati"
   }
 }

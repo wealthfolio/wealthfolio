@@ -138,7 +138,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
     lastCalculatedAt?: string;
     notices?: string[];
   }) => (
-    <div>
+    <div data-testid="account-update-trigger">
       <div data-testid="account-as-of">{lastCalculatedAt ?? ""}</div>
       <div data-testid="account-notices">{JSON.stringify(notices ?? [])}</div>
       {children}
@@ -148,6 +148,13 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
 
 vi.mock("@/pages/holdings/components/holdings-edit-mode", () => ({
   HoldingsEditMode: () => <div>holdings-edit-mode</div>,
+}));
+
+// The popover has its own tests; here only the result the page hands it.
+vi.mock("@/components/return-percent", () => ({
+  ReturnPercent: ({ result }: { result: PerformanceResult | null }) => (
+    <span>{result ? `return-percent:${result.returns.twr.period}` : "return-percent:none"}</span>
+  ),
 }));
 
 vi.mock("@/pages/performance/hooks/use-performance-data", () => ({
@@ -421,12 +428,26 @@ describe("AccountPage", () => {
         isFetching: false,
         error: null,
       } as unknown as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
+          },
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
       render(<AccountPage />);
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
       expect(Boolean(screen.queryByText("gain-amount:25"))).toBe(accountValueStatus === "complete");
-      expect(Boolean(screen.queryByText("gain-percent:0.25"))).toBe(
-        accountValueStatus === "complete",
+      const accountReturn = screen.getByText(
+        accountValueStatus === "complete" ? "return-percent:0.25" : "return-percent:none",
       );
+      // The return opens its own popover: it is not part of the value's update
+      // card, which opens on hover.
+      expect(screen.getByTestId("account-update-trigger").contains(accountReturn)).toBe(false);
     },
   );
 
@@ -810,8 +831,7 @@ function createCurrentSummary(overrides: {
 function createPerformanceResult(): PerformanceResult {
   return {
     scope: { id: "account-1", currency: "USD" },
-    mode: "valueReturn",
-    returns: { valueReturn: null },
+    returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
     attribution: {
       contributions: 0,
       distributions: 0,
@@ -825,7 +845,6 @@ function createPerformanceResult(): PerformanceResult {
     },
     risk: {},
     dataQuality: { status: "ok", warnings: [] },
-    series: [],
     period: { startDate: null, endDate: null },
   };
 }

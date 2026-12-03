@@ -112,11 +112,13 @@ test("the Performance Plus button stays on screen next to two badges", async ({ 
 
   // All Portfolio is there by default; add the account as a second badge.
   const plus = page
-    .getByRole("button", { name: "Add item", exact: true })
-    .filter({ visible: true });
+    .getByRole("button", { name: "Add to chart", exact: true })
+    .filter({ visible: true })
+    .first();
   await plus.click();
-  await page.getByRole("menuitem", { name: "Add account", exact: true }).click();
   await page.getByRole("dialog").getByText(name, { exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: `Remove ${name}`, exact: true }).filter({ visible: true }),
   ).toBeVisible();

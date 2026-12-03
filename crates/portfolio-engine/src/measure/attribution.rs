@@ -1,0 +1,799 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+
+use crate::arith;
+use crate::model::*;
+use crate::value::Window;
+
+use super::{
+    push_residual_diagnostic, refresh_quality_status, refresh_summary, total_value_delta,
+    unreconciled_delta, Baseline, Effect, EffectSet, MeasureInputs, Seed,
+};
+
+pub(super) fn finalize_attribution(
+    inputs: &MeasureInputs<'_>,
+    result: &mut PerformanceResult,
+    scope: &[AccountId],
+    history: &[DailyValuation],
+    baseline: Baseline,
+    seed: Seed,
+) {
+    let mut effects = base_effects(result, seed.include_base_market_movement);
+    effects.extend(seed.effects);
+    let mut warnings = seed.warnings;
+
+    // Cash revaluation survives a scoped investment seed replacing the base
+    // market movement. Conversions' execution differences are separate from
+    // holding FX and count once, including same-account pairs on direct reads.
+    let cash_fx = cash_fx_attribution(inputs, result, scope);
+    effects.extend(cash_fx.effects);
+    warnings.extend(cash_fx.warnings);
+    let transfers = transfer_pair_effects(inputs, result, scope, baseline);
+    effects.extend(transfers.effects);
+    warnings.extend(transfers.warnings);
+
+    let activity = activity_effects(inputs, result, scope, baseline);
+    effects.extend(activity.effects);
+    warnings.extend(activity.warnings);
+
+    let disposals = period_disposals(inputs, result, scope, baseline);
+    let realized = realized_effects(inputs, &disposals);
+    effects.extend(realized.effects);
+    warnings.extend(realized.warnings);
+
+    let charges = trade_charge_effects(inputs, result, scope, baseline, &disposals);
+    effects.extend(charges.effects);
+    warnings.extend(charges.warnings);
+
+    result.attribution = attribution_from_effects(&effects);
+    result.data_quality.warnings.extend(warnings);
+    if result.coverage_unavailable {
+        gate_breakdown(result);
+    } else {
+        recompute_residual(result, history, baseline);
+    }
+    refresh_summary(result);
+}
+
+fn cash_fx_attribution(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+) -> EffectSet {
+    let (Some(start), Some(end)) = (result.period_start, result.period_end) else {
+        return EffectSet::default();
+    };
+    let mut set = EffectSet::default();
+    let mut total = Decimal::ZERO;
+    // Keep known daily FX when another day is unavailable. The warning marks
+    // the result Partial; completeness is not used to substitute a fallback
+    // here, unlike the scoped investment seed.
+    for account in scope {
+        let mut warned = false;
+        for day in inputs
+            .cash_fx
+            .as_ref()
+            .and_then(|fx| fx.get(account))
+            .into_iter()
+            .flatten()
+            .filter(|day| day.date > start && day.date <= end)
+        {
+            match day.amount {
+                Some(amount) => total += amount,
+                None if !warned => {
+                    set.warnings.push(QualityNote::CashFxUnavailable {
+                        account: account.as_str().to_string(),
+                        date: day.date,
+                    });
+                    warned = true;
+                }
+                None => {}
+            }
+        }
+    }
+    if !total.is_zero() {
+        set.effects.push(Effect {
+            fx_effect: total,
+            ..Effect::default()
+        });
+    }
+    set
+}
+
+/// With an UNAVAILABLE period endpoint the P&L has no value to break down:
+/// only the flows (contributions, distributions) are known, every
+/// value-derived component is reported as zero alongside the coverage
+/// reason, and no residual is computed against a partial delta.
+pub(super) fn gate_breakdown(result: &mut PerformanceResult) {
+    result.attribution = Attribution {
+        contributions: result.attribution.contributions,
+        distributions: result.attribution.distributions,
+        ..Attribution::default()
+    };
+}
+
+fn base_effects(result: &PerformanceResult, include_market_movement: bool) -> Vec<Effect> {
+    let attribution = &result.attribution;
+    let mut effects = Vec::new();
+    if !attribution.contributions.is_zero() {
+        effects.push(Effect {
+            external_flow: attribution.contributions,
+            ..Effect::default()
+        });
+    }
+    if !attribution.distributions.is_zero() {
+        effects.push(Effect {
+            external_flow: -attribution.distributions,
+            ..Effect::default()
+        });
+    }
+    if include_market_movement
+        && (!attribution.unrealized_pnl_change.is_zero() || !attribution.fx_effect.is_zero())
+    {
+        effects.push(Effect {
+            unrealized: attribution.unrealized_pnl_change,
+            fx_effect: attribution.fx_effect,
+            ..Effect::default()
+        });
+    }
+    effects
+}
+
+fn attribution_from_effects(effects: &[Effect]) -> Attribution {
+    let mut a = Attribution::default();
+    for effect in effects {
+        if effect.external_flow.is_sign_positive() {
+            a.contributions += effect.external_flow;
+        } else if effect.external_flow.is_sign_negative() {
+            a.distributions += effect.external_flow.abs();
+        }
+        a.income += effect.income;
+        a.realized_pnl += effect.realized_pnl;
+        a.unrealized_pnl_change += effect.unrealized;
+        a.fx_effect += effect.fx_effect;
+        a.fees += effect.fee;
+        a.taxes += effect.tax;
+    }
+    let r = |v: Decimal| v.round_dp(STORED_PRECISION);
+    Attribution {
+        contributions: r(a.contributions),
+        distributions: r(a.distributions),
+        income: r(a.income),
+        realized_pnl: r(a.realized_pnl),
+        unrealized_pnl_change: r(a.unrealized_pnl_change),
+        fx_effect: r(a.fx_effect),
+        fees: r(a.fees),
+        taxes: r(a.taxes),
+        residual: Decimal::ZERO,
+    }
+}
+
+fn recompute_residual(
+    result: &mut PerformanceResult,
+    history: &[DailyValuation],
+    baseline: Baseline,
+) {
+    let (Some(start), Some(end)) = (history.first(), history.last()) else {
+        return;
+    };
+    let end_value = end.total_value_base;
+    let delta_total_value = total_value_delta(start, end, baseline);
+    result.attribution.residual = Decimal::ZERO;
+    let unreconciled = unreconciled_delta(delta_total_value, &result.attribution);
+    push_residual_diagnostic(
+        &mut result.data_quality,
+        unreconciled,
+        delta_total_value,
+        end_value,
+    );
+    refresh_quality_status(&mut result.data_quality);
+}
+
+/// The days whose events a window attributes. Against a period-start
+/// baseline the start row already holds that day's activity, so counting
+/// starts the day after; against an inception baseline the delta runs from
+/// zero, so the first day's fees, income and trades count too.
+#[derive(Debug, Clone, Copy)]
+struct Period {
+    start: NaiveDate,
+    end: NaiveDate,
+    includes_start: bool,
+}
+
+impl Period {
+    fn of(result: &PerformanceResult, baseline: Baseline) -> Option<Self> {
+        Some(Self {
+            start: result.period_start?,
+            end: result.period_end?,
+            includes_start: baseline == Baseline::Inception,
+        })
+    }
+
+    fn contains(self, date: NaiveDate) -> bool {
+        let after_start = if self.includes_start {
+            date >= self.start
+        } else {
+            date > self.start
+        };
+        after_start && date <= self.end
+    }
+}
+
+/// Income, fees and taxes of the period's events, as `compile` decided them
+/// (`EconomicEvent::attribution`), priced in base on the event date.
+fn activity_effects(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> EffectSet {
+    let Some(period) = Period::of(result, baseline) else {
+        return EffectSet::default();
+    };
+    let mut set = EffectSet::default();
+    for event in inputs
+        .effects
+        .events
+        .iter()
+        .filter(|e| scope.contains(&e.account) && period.contains(e.date))
+    {
+        let mut effect = Effect::default();
+        let mut has_effect = false;
+        for (component, priced, slot) in [
+            (Component::Income, event.income, &mut effect.income),
+            (Component::Fee, event.fee, &mut effect.fee),
+            (Component::Tax, event.tax, &mut effect.tax),
+        ] {
+            if priced.is_some_and(|amount| amount.is_zero()) {
+                continue;
+            }
+            match priced {
+                Some(amount) => {
+                    *slot = amount;
+                    has_effect = true;
+                }
+                None => set.warnings.push(QualityNote::AttributionSkipped {
+                    component,
+                    activity: event.source.as_str().to_string(),
+                }),
+            }
+        }
+        if has_effect {
+            set.effects.push(effect);
+        }
+    }
+    set
+}
+
+/// Disposals of the period whose disposing event realizes (a trade, an
+/// option's expiry, units a transfer delivered into a short, or a return of
+/// capital, rules R7.4) and is dated inside the period. The previous
+/// calculator kept trades only, which left out the P&L of an expiry or a
+/// transfer cover.
+fn period_disposals<'a>(
+    inputs: &'a MeasureInputs<'a>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> Vec<&'a LotDisposal> {
+    let Some(period) = Period::of(result, baseline) else {
+        return Vec::new();
+    };
+    let realizing: HashSet<&str> = inputs
+        .effects
+        .events
+        .iter()
+        .filter(|e| e.realizes && scope.contains(&e.account) && period.contains(e.date))
+        .map(|e| e.id.as_str())
+        .collect();
+    inputs
+        .disposals
+        .iter()
+        .filter(|d| scope.contains(&d.account) && period.contains(d.date))
+        .filter(|d| realizing.contains(d.event.as_str()))
+        .collect()
+}
+
+fn realized_effects(inputs: &MeasureInputs<'_>, disposals: &[&LotDisposal]) -> EffectSet {
+    let base = inputs.base().as_str();
+    // Adjustments can legitimately exhaust foreign book cost while local
+    // cost remains. The lot's acquisition FX distinguishes that known zero
+    // from a disposal whose original basis never converted.
+    let known_acquisition: HashSet<_> = inputs
+        .lots
+        .iter()
+        .filter(|lot| lot.fx_rate_to_base > Decimal::ZERO)
+        .map(|lot| (&lot.account, lot.id.as_str()))
+        .collect();
+    let mut set = EffectSet::default();
+    for disposal in disposals {
+        let foreign = !disposal.currency.as_str().eq_ignore_ascii_case(base);
+        if foreign && disposal.fx_rate_to_base <= Decimal::ZERO {
+            set.warnings.push(QualityNote::RealizedSkipped {
+                disposal: disposal.id.clone(),
+            });
+            continue;
+        }
+        let sign_mismatch = (disposal.cost_basis.is_sign_positive()
+            && disposal.cost_basis_base.is_sign_negative())
+            || (disposal.cost_basis.is_sign_negative()
+                && disposal.cost_basis_base.is_sign_positive());
+        if foreign
+            && !disposal.cost_basis.is_zero()
+            && ((disposal.cost_basis_base.is_zero()
+                && !known_acquisition.contains(&(&disposal.account, disposal.lot_id.as_str())))
+                || (!disposal.cost_basis_base.is_zero() && sign_mismatch))
+        {
+            set.warnings
+                .push(QualityNote::RealizedSkippedAcquisitionFx {
+                    disposal: disposal.id.clone(),
+                });
+            continue;
+        }
+        if disposal.realized_pnl_base.is_zero() {
+            continue;
+        }
+        set.effects.push(Effect {
+            realized_pnl: disposal.realized_pnl_base,
+            ..Effect::default()
+        });
+    }
+    set
+}
+
+/// Legacy `collect_trade_charge_pnl_gross_up_event_effects`: trade charges
+/// capitalized into lots are re-expressed as realized/unrealized P&L so
+/// reported fees reconcile with value changes.
+fn trade_charge_effects(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+    disposals: &[&LotDisposal],
+) -> EffectSet {
+    let Some(period) = Period::of(result, baseline) else {
+        return EffectSet::default();
+    };
+    struct Charge {
+        charge: Decimal,
+        quantity: Decimal,
+    }
+    let mut charge_by_activity: HashMap<&str, Charge> = HashMap::new();
+    let mut fallback_buy_charge: HashMap<&str, Decimal> = HashMap::new();
+    for (event, trade) in inputs
+        .effects
+        .events
+        .iter()
+        .filter(|e| scope.contains(&e.account) && period.contains(e.date))
+        .filter_map(|e| e.trade_charge.map(|trade| (e, trade)))
+    {
+        if trade.buy {
+            fallback_buy_charge.insert(event.source.as_str(), trade.charge);
+        }
+        charge_by_activity.insert(
+            event.source.as_str(),
+            Charge {
+                charge: trade.charge,
+                quantity: trade.quantity,
+            },
+        );
+    }
+    if charge_by_activity.is_empty() {
+        return EffectSet::default();
+    }
+
+    let lots: Vec<&LotRecord> = inputs
+        .lots
+        .iter()
+        .filter(|lot| scope.contains(&lot.account))
+        .collect();
+    let lot_by_id: HashMap<(&AccountId, &str), &LotRecord> = lots
+        .iter()
+        .map(|lot| ((&lot.account, lot.id.as_str()), *lot))
+        .collect();
+
+    // A lot a transfer moved within the scope keeps the purchase charges it
+    // was bought with (its original date and allocation): they were counted
+    // where they were paid, so the lot gives them back like the lot its
+    // purchase opened (rules R3.5).
+    let moved_pairs: Vec<&PairEffect> = inputs
+        .effects
+        .pairs
+        .iter()
+        .filter(|pair| {
+            pair.security && scope.contains(&pair.in_account) && scope.contains(&pair.out_account)
+        })
+        .collect();
+    let moved_in: HashSet<&str> = moved_pairs
+        .iter()
+        .map(|pair| pair.transfer_in.as_str())
+        .collect();
+    let charged = |lot: &LotRecord| {
+        lot.open_activity.as_ref().is_some_and(|activity| {
+            charge_by_activity.contains_key(activity.as_str())
+                || moved_in.contains(activity.as_str())
+        }) && period.contains(lot.open_date)
+    };
+    // The share of a lot's charges `units` of it carry.
+    let charge_share = |lot: &LotRecord, units: Decimal, cost_base: Decimal| {
+        let charge = lot.fee_allocated_base + lot.tax_allocated_base;
+        let original_quantity = lot.original_quantity.abs();
+        if original_quantity > Decimal::ZERO {
+            arith::proportional(charge, units.abs(), original_quantity).unwrap_or(Decimal::ZERO)
+        } else if lot.original_cost_basis_base.abs() > Decimal::ZERO {
+            arith::proportional(charge, cost_base.abs(), lot.original_cost_basis_base.abs())
+                .unwrap_or(Decimal::ZERO)
+        } else {
+            Decimal::ZERO
+        }
+    };
+
+    let mut period_open_charge_by_activity: HashMap<&str, Decimal> = HashMap::new();
+    let mut saw_period_open_lots = false;
+    let mut remaining_open_from_lots = Decimal::ZERO;
+    for lot in lots.iter().copied() {
+        let Some(open_activity) = lot.open_activity.as_ref() else {
+            continue;
+        };
+        if !charged(lot) {
+            continue;
+        }
+        let moved = moved_in.contains(open_activity.as_str());
+        if !moved {
+            saw_period_open_lots = true;
+        }
+        let full_charge = lot.fee_allocated_base + lot.tax_allocated_base;
+        if full_charge.is_zero() {
+            continue;
+        }
+        // A moved lot's charges were counted at the lot its purchase opened.
+        if !moved {
+            *period_open_charge_by_activity
+                .entry(open_activity.as_str())
+                .or_default() += full_charge;
+        }
+        if lot.remaining_quantity.is_zero() {
+            continue;
+        }
+        let original_quantity = lot.original_quantity.abs();
+        // A share outside the kernel range attributes nothing.
+        let remaining_charge = if original_quantity > Decimal::ZERO {
+            arith::proportional(full_charge, lot.remaining_quantity.abs(), original_quantity)
+                .unwrap_or(Decimal::ZERO)
+        } else if lot.original_cost_basis_base.abs() > Decimal::ZERO {
+            arith::proportional(
+                full_charge,
+                lot.remaining_cost_basis_base.abs(),
+                lot.original_cost_basis_base.abs(),
+            )
+            .unwrap_or(Decimal::ZERO)
+        } else {
+            full_charge
+        };
+        remaining_open_from_lots += remaining_charge;
+    }
+
+    let mut acquisition_charges_disposed = Decimal::ZERO;
+    let mut disposal_activity_ids: HashSet<&str> = HashSet::new();
+    let mut disposed_quantity_by_activity: HashMap<&str, Decimal> = HashMap::new();
+    for disposal in disposals {
+        disposal_activity_ids.insert(disposal.event.as_str());
+        *disposed_quantity_by_activity
+            .entry(disposal.event.as_str())
+            .or_default() += disposal.quantity.abs();
+        let Some(lot) = lot_by_id.get(&(&disposal.account, disposal.lot_id.as_str())) else {
+            continue;
+        };
+        if charged(lot) {
+            acquisition_charges_disposed +=
+                charge_share(lot, disposal.quantity, disposal.cost_basis_base);
+        }
+    }
+    // Charges a moved lot carried into a cover leave no lot behind: they are
+    // what the transfer out took from charged lots less what its lots opened
+    // with on arrival.
+    for pair in &moved_pairs {
+        let sent: Decimal = inputs
+            .disposals
+            .iter()
+            .filter(|d| {
+                d.account == pair.out_account
+                    && d.event.as_str() == pair.transfer_out.as_str()
+                    && period.contains(d.date)
+            })
+            .filter_map(|d| {
+                let lot = lot_by_id.get(&(&d.account, d.lot_id.as_str()))?;
+                charged(lot).then(|| charge_share(lot, d.quantity, d.cost_basis_base))
+            })
+            .sum();
+        let arrived: Decimal = lots
+            .iter()
+            .filter(|lot| {
+                lot.open_activity
+                    .as_ref()
+                    .is_some_and(|activity| activity.as_str() == pair.transfer_in.as_str())
+                    && period.contains(lot.open_date)
+            })
+            .map(|lot| lot.fee_allocated_base + lot.tax_allocated_base)
+            .sum();
+        acquisition_charges_disposed += (sent - arrived).max(Decimal::ZERO);
+    }
+
+    // A WAC account's purchases pool (rules R7.2): a pooled purchase has no
+    // lot of its own, so its charge (what of it opened units) counts here,
+    // and a sale from a pool relieves the pool's charge per unit, of these
+    // charges at most.
+    let wac = |account: &AccountId| {
+        inputs
+            .effects
+            .account(account)
+            .is_some_and(|profile| profile.cost_basis_method == CostBasisMethod::Wac)
+    };
+    let lot_activities: HashSet<&str> = lots
+        .iter()
+        .filter_map(|lot| lot.open_activity.as_ref().map(ActivityId::as_str))
+        .collect();
+    let mut pooled_charges = Decimal::ZERO;
+    for (event, trade) in inputs
+        .effects
+        .events
+        .iter()
+        .filter(|e| scope.contains(&e.account) && period.contains(e.date) && wac(&e.account))
+        .filter_map(|e| e.trade_charge.map(|trade| (e, trade)))
+        .filter(|(e, trade)| trade.buy && !lot_activities.contains(e.source.as_str()))
+    {
+        let covered = disposed_quantity_by_activity
+            .get(event.source.as_str())
+            .copied()
+            .unwrap_or_default();
+        pooled_charges += if trade.quantity > Decimal::ZERO {
+            let opened = (trade.quantity - covered).max(Decimal::ZERO);
+            arith::proportional(trade.charge, opened, trade.quantity).unwrap_or(Decimal::ZERO)
+        } else {
+            trade.charge
+        };
+    }
+    let mut pool_charges_relieved = Decimal::ZERO;
+    for disposal in disposals.iter().filter(|d| wac(&d.account)) {
+        let Some(pool) = lot_by_id.get(&(&disposal.account, disposal.lot_id.as_str())) else {
+            continue;
+        };
+        if pool.open_activity.is_some() {
+            continue;
+        }
+        let units = arith::mul(pool.original_quantity, pool.split_ratio)
+            .unwrap_or(Decimal::ZERO)
+            .abs();
+        if units > Decimal::ZERO {
+            pool_charges_relieved += arith::proportional(
+                pool.fee_allocated_base + pool.tax_allocated_base,
+                disposal.quantity.abs(),
+                units,
+            )
+            .unwrap_or(Decimal::ZERO);
+        }
+    }
+    let pooled_relieved = pool_charges_relieved.min(pooled_charges);
+
+    let r = |v: Decimal| v.round_dp(STORED_PRECISION);
+    let mut period_open_charges = r(period_open_charge_by_activity.values().copied().sum());
+    if period_open_charges.is_zero() && !saw_period_open_lots {
+        // The window's purchases, pooled ones included.
+        period_open_charges = r(fallback_buy_charge
+            .iter()
+            .filter(|(id, _)| !disposal_activity_ids.contains(*id))
+            .map(|(_, charge)| *charge)
+            .sum());
+    } else {
+        period_open_charges = r(period_open_charges + pooled_charges);
+        remaining_open_from_lots += pooled_charges - pooled_relieved;
+    }
+    acquisition_charges_disposed += pooled_relieved;
+    let period_disposal_charges = r(disposed_quantity_by_activity
+        .iter()
+        .filter_map(|(id, disposed)| {
+            let input = charge_by_activity.get(id)?;
+            Some(if input.quantity > Decimal::ZERO {
+                arith::proportional(input.charge, *disposed, input.quantity)
+                    .map_or(input.charge, |charge| charge.min(input.charge))
+            } else {
+                input.charge
+            })
+        })
+        .sum());
+    let acquisition_charges_disposed = r(acquisition_charges_disposed.min(period_open_charges));
+    let remaining_period_open = if saw_period_open_lots {
+        r(remaining_open_from_lots.min(period_open_charges))
+    } else {
+        r(period_open_charges - acquisition_charges_disposed)
+    };
+
+    let mut set = EffectSet::default();
+    if !period_disposal_charges.is_zero() || !acquisition_charges_disposed.is_zero() {
+        set.effects.push(Effect {
+            realized_pnl: r(period_disposal_charges + acquisition_charges_disposed),
+            ..Effect::default()
+        });
+    }
+    if !remaining_period_open.is_zero() {
+        set.effects.push(Effect {
+            unrealized: r(remaining_period_open),
+            ..Effect::default()
+        });
+    }
+    set
+}
+
+/// Legacy `scoped_unrealized_attribution_components` over per-account rows.
+pub(super) fn scoped_unrealized_effects(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> EffectSet {
+    let (Some(start), Some(end)) = (result.period_start, result.period_end) else {
+        return EffectSet::default();
+    };
+    let window = Window {
+        start: Some(start),
+        end: Some(end),
+    };
+    let mut unrealized = Decimal::ZERO;
+    let mut fx_effect = Decimal::ZERO;
+    let mut warnings = Vec::new();
+    let mut saw_account = false;
+    let mut complete = true;
+    for account in scope {
+        let history = inputs.history(account, window);
+        if history.is_empty() {
+            continue;
+        }
+        let start_point = if baseline == Baseline::Inception {
+            None
+        } else {
+            history.iter().rev().find(|d| d.date <= start)
+        };
+        let Some(end_point) = history.iter().rev().find(|d| d.date <= end) else {
+            continue;
+        };
+        let end_fx = if inputs.account_is_base(account) {
+            Decimal::ONE
+        } else {
+            end_point.fx_rate_to_base
+        };
+        if end_fx <= Decimal::ZERO {
+            complete = false;
+            warnings.push(QualityNote::ScopedFxSkippedRate {
+                account: account.as_str().to_string(),
+            });
+            continue;
+        }
+        let local = |d: &DailyValuation| d.investment_market_value - d.cost_basis;
+        let base = |d: &DailyValuation| d.investment_market_value_base - d.cost_basis_base;
+        let local_change = local(end_point) - start_point.map_or(Decimal::ZERO, local);
+        let base_change = base(end_point) - start_point.map_or(Decimal::ZERO, base);
+        let Some(local_at_end_fx) = arith::mul(local_change, end_fx) else {
+            complete = false;
+            warnings.push(QualityNote::ScopedFxSkippedRange {
+                account: account.as_str().to_string(),
+            });
+            continue;
+        };
+        unrealized += local_at_end_fx;
+        fx_effect += base_change - local_at_end_fx;
+        saw_account = true;
+    }
+    let complete = complete && saw_account;
+    if !complete {
+        return EffectSet {
+            effects: Vec::new(),
+            warnings,
+            complete: false,
+        };
+    }
+    let unrealized = unrealized.round_dp(STORED_PRECISION);
+    let fx_effect = fx_effect.round_dp(STORED_PRECISION);
+    let effects = if unrealized.is_zero() && fx_effect.is_zero() {
+        Vec::new()
+    } else {
+        vec![Effect {
+            unrealized,
+            fx_effect,
+            ..Effect::default()
+        }]
+    };
+    EffectSet {
+        effects,
+        warnings,
+        complete: true,
+    }
+}
+
+/// Legacy `collect_scoped_transfer_pair_attribution_event_effects`: the FX
+/// gap between the two legs of cross-currency pairs inside the scope.
+fn transfer_pair_effects(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> EffectSet {
+    let Some(period) = Period::of(result, baseline) else {
+        return EffectSet::default();
+    };
+    let by_source: HashMap<&str, &EventEffect> = inputs
+        .effects
+        .events
+        .iter()
+        .map(|e| (e.source.as_str(), e))
+        .collect();
+    let mut warnings = Vec::new();
+    let mut fx_total = Decimal::ZERO;
+    for pair in &inputs.effects.pairs {
+        if !scope.contains(&pair.in_account) || !scope.contains(&pair.out_account) {
+            continue;
+        }
+        // Holdings attribution already derives its entire P&L from snapshots
+        // and inferred flows; transaction legs must not be added to it.
+        if inputs.tracking(&pair.in_account) == TrackingMode::Holdings
+            || inputs.tracking(&pair.out_account) == TrackingMode::Holdings
+        {
+            continue;
+        }
+        // Unmarked same-account pairs already put their execution difference
+        // into net contribution (and fallback flows), so it is not P&L too.
+        if pair.in_account == pair.out_account && !pair.contribution_neutral {
+            continue;
+        }
+        let (Some(transfer_in), Some(transfer_out)) = (
+            by_source.get(pair.transfer_in.as_str()),
+            by_source.get(pair.transfer_out.as_str()),
+        ) else {
+            continue;
+        };
+        let touches_period = [transfer_in, transfer_out]
+            .iter()
+            .any(|leg| scope.contains(&leg.account) && period.contains(leg.date));
+        if !touches_period {
+            continue;
+        }
+        if transfer_in.marked_external || transfer_out.marked_external {
+            warnings.push(QualityNote::ExternalMarkerIgnored {
+                group: pair.group.clone(),
+            });
+        }
+        if transfer_in
+            .currency
+            .as_str()
+            .eq_ignore_ascii_case(transfer_out.currency.as_str())
+        {
+            continue;
+        }
+        // A cut pair leaves principal in transit under the valuation rules.
+        // It is an unreconciled delta, not an execution FX gain or loss.
+        // Only a window containing both legs can attribute their difference.
+        if !period.contains(transfer_in.date) || !period.contains(transfer_out.date) {
+            continue;
+        }
+        let priced = |leg: &EventEffect| leg.flow.map_or(Decimal::ZERO, |flow| flow.amount);
+        let (in_base, out_base) = (priced(transfer_in), priced(transfer_out));
+        if in_base.is_zero() && out_base.is_zero() {
+            continue;
+        }
+        fx_total += in_base - out_base;
+    }
+    let effects = if fx_total.is_zero() {
+        Vec::new()
+    } else {
+        vec![Effect {
+            fx_effect: fx_total.round_dp(STORED_PRECISION),
+            ..Effect::default()
+        }]
+    };
+    EffectSet {
+        effects,
+        warnings,
+        complete: true,
+    }
+}

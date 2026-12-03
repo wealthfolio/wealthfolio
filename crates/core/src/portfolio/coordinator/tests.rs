@@ -1101,6 +1101,285 @@ async fn a_price_change_revalues_from_its_day_only() {
     );
 }
 
+/// The accounts of a scenario: all the current valuation asks of the service.
+struct ScenarioAccounts(Vec<crate::accounts::Account>);
+
+#[async_trait::async_trait]
+impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
+    async fn create_account(
+        &self,
+        _: crate::accounts::NewAccount,
+    ) -> Result<crate::accounts::Account> {
+        unimplemented!()
+    }
+    async fn update_account(
+        &self,
+        _: crate::accounts::AccountUpdate,
+    ) -> Result<crate::accounts::Account> {
+        unimplemented!()
+    }
+    async fn delete_account(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    fn get_account(&self, _: &str) -> Result<crate::accounts::Account> {
+        unimplemented!()
+    }
+    fn list_accounts(
+        &self,
+        _: Option<bool>,
+        _: Option<bool>,
+        _: Option<&[String]>,
+    ) -> Result<Vec<crate::accounts::Account>> {
+        unimplemented!()
+    }
+    fn get_all_accounts(&self) -> Result<Vec<crate::accounts::Account>> {
+        unimplemented!()
+    }
+    fn get_active_accounts(&self) -> Result<Vec<crate::accounts::Account>> {
+        unimplemented!()
+    }
+    fn get_accounts_by_ids(&self, ids: &[String]) -> Result<Vec<crate::accounts::Account>> {
+        Ok(self
+            .0
+            .iter()
+            .filter(|account| ids.contains(&account.id))
+            .cloned()
+            .collect())
+    }
+    fn get_non_archived_accounts(&self) -> Result<Vec<crate::accounts::Account>> {
+        unimplemented!()
+    }
+    fn get_active_non_archived_accounts(&self) -> Result<Vec<crate::accounts::Account>> {
+        unimplemented!()
+    }
+    fn get_base_currency(&self) -> Option<String> {
+        unimplemented!()
+    }
+}
+
+/// The engine takes a close of zero or less for a broken row, not a price. The
+/// current total and the holdings list read the same stored quotes, so they
+/// value the position as the latest day does.
+#[tokio::test]
+async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
+    use crate::assets::AssetService;
+    use crate::portfolio::holdings::{
+        Holding, HoldingType, HoldingsValuationService, HoldingsValuationServiceTrait, Instrument,
+        MonetaryValue,
+    };
+    use crate::portfolio::valuation::{CurrentAccountValuationService, ValuationStatus};
+
+    // Twenty shares that cost 2110, quoted 100, 110, 120, 125, 130: which
+    // closes become zero, the value and the day change.
+    let cases = [
+        ("valid closes", vec![], dec!(2600), Some(dec!(100))),
+        // A zero reads as a day without a quote, its day change included.
+        ("latest missing", vec![], dec!(2500), Some(dec!(100))),
+        ("latest zero", vec![4], dec!(2500), Some(dec!(100))),
+        ("previous zero", vec![3], dec!(2600), Some(dec!(200))),
+        ("every close zero", vec![0, 1, 2, 3, 4], dec!(2110), None),
+    ];
+    for (case, zeros, value, day_change) in cases {
+        // Only a position without any usable close says it is at cost.
+        let notices = if zeros.len() == 5 {
+            vec!["Some holdings have no market price yet and are valued at their cost."]
+        } else {
+            vec![]
+        };
+        // One currency, so no exchange rate can explain a difference.
+        let mut facts = scenario("NOM-TRADE-01").facts();
+        facts.base_currency = "USD".to_string();
+        facts.accounts[0].currency = "USD".to_string();
+        facts.activities.retain(|a| !a.id.starts_with("sell"));
+        facts.quotes.sort_by_key(|quote| quote.timestamp);
+        if case == "latest missing" {
+            facts.quotes.pop();
+        }
+        for index in zeros {
+            facts.quotes[index].close = Decimal::ZERO;
+        }
+        let account = facts.accounts[0].clone();
+        let ids = [account.id.clone()];
+        let as_of = facts.as_of;
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        let day = h.rows(&account.id).pop().unwrap();
+        assert_eq!(day.value_status, ValuationStatus::Complete, "{case}");
+        assert_eq!(day.investment_market_value_base, value, "{case}: history");
+
+        let fx = Arc::new(FxService::new(h.fx_repo.clone()));
+        fx.initialize().unwrap();
+        let accounts = ScenarioAccounts(vec![account.clone()]);
+        let snapshots = SnapshotService::new(
+            h.timezone.clone(),
+            h.account_repo.clone(),
+            h.snapshot_repo.clone(),
+            h.activity_repo.clone(),
+        );
+        let assets = AssetService::new(h.sources.assets.clone(), h.quote_service.clone()).unwrap();
+        let current = CurrentAccountValuationService::new(
+            &accounts,
+            &snapshots,
+            &assets,
+            h.quote_service.clone(),
+            fx.as_ref(),
+        )
+        .get_current_valuation_for_scope("all", &ids, "USD", as_of, true)
+        .await
+        .unwrap();
+        let summary = &current.summary;
+        assert_eq!(summary.value_status, ValuationStatus::Complete, "{case}");
+        assert_eq!(
+            summary.investment_market_value_base, value,
+            "{case}: current total"
+        );
+        assert_eq!(summary.total_value_base, day.total_value_base, "{case}");
+        assert_eq!(summary.warnings, notices, "{case}");
+
+        let snapshot = snapshots
+            .get_latest_snapshots_as_of(&ids, as_of)
+            .unwrap()
+            .remove(&account.id)
+            .unwrap();
+        let position = snapshot.positions.values().next().unwrap();
+        let mut holdings = vec![Holding {
+            id: "held".to_string(),
+            account_id: account.id.clone(),
+            holding_type: HoldingType::Security,
+            is_closed: false,
+            quantity: position.quantity,
+            local_currency: "USD".to_string(),
+            base_currency: "USD".to_string(),
+            cost_basis: Some(MonetaryValue::new(
+                position.total_cost_basis,
+                position.total_cost_basis,
+            )),
+            instrument: Some(Instrument {
+                id: position.asset_id.clone(),
+                symbol: position.asset_id.clone(),
+                name: None,
+                currency: "USD".to_string(),
+                notes: None,
+                pricing_mode: "MARKET".to_string(),
+                preferred_provider: None,
+                exchange_mic: None,
+                instrument_type: None,
+                classifications: None,
+            }),
+            asset_kind: None,
+            open_date: None,
+            lots: None,
+            contract_multiplier: Decimal::ONE,
+            weight: None,
+            as_of_date: as_of,
+            market_value: MonetaryValue::unavailable(),
+            price: None,
+            purchase_price: None,
+            translate_observed_basis: false,
+            fx_rate: None,
+            unrealized_gain: None,
+            unrealized_gain_pct: None,
+            day_change: None,
+            day_change_pct: None,
+            prev_close_value: None,
+            realized_gain: None,
+            realized_gain_pct: None,
+            total_gain: None,
+            total_gain_pct: None,
+            income: None,
+            total_return: None,
+            total_return_pct: None,
+            return_basis: None,
+            source_account_ids: vec![],
+            metadata: None,
+        }];
+        HoldingsValuationService::new(fx, h.quote_service.clone())
+            .calculate_holdings_live_valuation(&mut holdings)
+            .await
+            .unwrap();
+        let held = &holdings[0];
+        assert_eq!(held.market_value.base, Some(value), "{case}: holdings list");
+        assert_eq!(
+            held.unrealized_gain.as_ref().and_then(|gain| gain.base),
+            Some(value - dec!(2110)),
+            "{case}"
+        );
+        assert_eq!(
+            held.day_change.as_ref().and_then(|change| change.base),
+            day_change,
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unusable_quotes_give_way_to_the_last_usable_ones() {
+    use crate::quotes::LatestQuotePair;
+    use std::collections::HashMap;
+
+    let template = scenario("NOM-TRADE-01").facts().quotes[0].clone();
+    let first = template.timestamp;
+    let quote = |asset: &str, day: i64, close: Decimal| Quote {
+        id: format!("{asset}-{day}"),
+        asset_id: asset.to_string(),
+        timestamp: first + chrono::Duration::days(day),
+        close,
+        ..template.clone()
+    };
+    let no_currency = Quote {
+        currency: String::new(),
+        ..quote("no-currency", 1, dec!(12))
+    };
+    let stored = vec![
+        quote("cutoff", 0, dec!(10)),
+        quote("cutoff", 1, dec!(-1)),
+        quote("cutoff", 2, dec!(99)),
+        quote("no-currency", 0, dec!(11)),
+        no_currency,
+        quote("loan", 0, dec!(500)),
+        quote("loan", 1, Decimal::ZERO),
+        quote("worthless", 1, Decimal::ZERO),
+    ];
+    let quotes: Arc<dyn QuoteServiceTrait> = Arc::new(InMemoryQuoteService::new(stored, vec![]));
+    let today = (first + chrono::Duration::days(1)).date_naive();
+    let ids = ["cutoff", "no-currency", "loan", "worthless", "never-quoted"].map(String::from);
+    let mut pairs: HashMap<String, LatestQuotePair> = quotes
+        .get_latest_quotes_as_of(&ids, today)
+        .unwrap()
+        .into_iter()
+        .map(|(id, latest)| {
+            let pair = LatestQuotePair {
+                latest,
+                previous: None,
+            };
+            (id, pair)
+        })
+        .collect();
+    // Every asset but the loan, whose zero is its value.
+    let securities: Vec<String> = ids.iter().filter(|id| *id != "loan").cloned().collect();
+    replace_unusable_quotes(&quotes, &securities, Some(today), &mut pairs)
+        .await
+        .unwrap();
+
+    let latest: BTreeMap<&str, Decimal> = pairs
+        .iter()
+        .map(|(id, pair)| (id.as_str(), pair.latest.close))
+        .collect();
+    assert_eq!(
+        latest,
+        BTreeMap::from([
+            // Not the 99 quoted after the cutoff.
+            ("cutoff", dec!(10)),
+            // The kernel reads a missing currency from the asset.
+            ("no-currency", dec!(12)),
+            ("loan", Decimal::ZERO),
+        ])
+    );
+}
+
 #[tokio::test]
 async fn a_running_job_is_not_reported_as_stale_history() {
     let scenario = scenario("NOM-TRADE-01");
@@ -1570,6 +1849,128 @@ async fn scope_reads(
     (history, performance)
 }
 
+/// A benchmark asked to replay an account's money withholds its
+/// money-weighted view, with its reason, when the account has none to
+/// replay (here an unmatched transfer, or a scope that resolved to no
+/// account): it is not the price return presented as what the account's
+/// money would have earned.
+#[tokio::test]
+async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
+    use crate::portfolio::performance::{
+        PerformanceResult, PerformanceService, PerformanceServiceTrait,
+    };
+    use chrono::TimeZone;
+    let replay = |facts: ScenarioFacts, accounts: Vec<String>| async move {
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+        PerformanceService::new(
+            h.base_currency.clone(),
+            h.timezone.clone(),
+            h.sources.clone(),
+            h.valuation_repo.clone(),
+            h.lot_repo.clone(),
+        )
+        .calculate_symbol_performance_replayed("msft", day(2), day(16), &accounts)
+        .await
+        .unwrap()
+    };
+    let account = || vec!["acc-1".to_string()];
+    let withheld_code = |result: &PerformanceResult| {
+        result
+            .returns
+            .money_weighted
+            .unavailable_reason_code
+            .clone()
+    };
+    let facts = scenario("NOM-TRADE-01").facts();
+    let replayed = replay(facts.clone(), account()).await;
+    assert!(replayed.returns.money_weighted.period.is_some());
+
+    // The account's first deposit is invested from the benchmark's close
+    // before it, read from before the asked window; the price return keeps
+    // the window and the replay curve opens on the account's first day.
+    let mut earlier = facts.clone();
+    let mut quote = earlier.quotes[0].clone();
+    quote.id = "msft-before-the-window".to_string();
+    quote.timestamp = chrono::Utc
+        .with_ymd_and_hms(2024, 12, 31, 0, 0, 0)
+        .single()
+        .expect("valid date");
+    earlier.quotes.push(quote);
+    // A zero quote closer to the window must not shadow the positive close before it.
+    let mut zero_quote = earlier.quotes[0].clone();
+    zero_quote.id = "msft-zero-before-the-window".to_string();
+    zero_quote.close = rust_decimal::Decimal::ZERO;
+    zero_quote.open = rust_decimal::Decimal::ZERO;
+    zero_quote.high = rust_decimal::Decimal::ZERO;
+    zero_quote.low = rust_decimal::Decimal::ZERO;
+    zero_quote.adjclose = rust_decimal::Decimal::ZERO;
+    zero_quote.timestamp = chrono::Utc
+        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .single()
+        .expect("valid date");
+    earlier.quotes.push(zero_quote);
+    let from_the_close_before = replay(earlier, account()).await;
+    let opens = |result: &PerformanceResult, view: &str| {
+        let series = match view {
+            "twr" => &result.returns.twr.series,
+            _ => &result.returns.money_weighted.series,
+        };
+        series.first().map(|point| point.date.to_string())
+    };
+    assert_eq!(
+        opens(&from_the_close_before, "moneyWeighted").as_deref(),
+        Some("2025-01-02")
+    );
+    assert_eq!(
+        opens(&from_the_close_before, "twr"),
+        opens(&replayed, "twr")
+    );
+    assert_eq!(
+        opens(&replayed, "moneyWeighted").as_deref(),
+        Some("2025-01-03")
+    );
+
+    // A scope that resolved to no account has nothing to replay either.
+    let unresolved = replay(facts.clone(), Vec::new()).await;
+    assert!(unresolved.returns.twr.period.is_some());
+    assert_eq!(unresolved.returns.money_weighted.period, None);
+    assert_eq!(
+        withheld_code(&unresolved).as_deref(),
+        Some("BENCHMARK_REPLAY_UNAVAILABLE")
+    );
+
+    let mut unmatched = facts;
+    let mut transfer = unmatched
+        .activities
+        .iter()
+        .find(|a| a.activity_type == "DEPOSIT")
+        .expect("deposit")
+        .clone();
+    transfer.id = "unmatched-transfer".to_string();
+    transfer.activity_type = "TRANSFER_IN".to_string();
+    transfer.activity_date += chrono::Duration::days(5);
+    unmatched.activities.push(transfer);
+    let withheld = replay(unmatched, account()).await;
+    assert!(
+        withheld.returns.twr.period.is_some(),
+        "the price return stays"
+    );
+    assert_eq!(withheld.returns.money_weighted.period, None);
+    assert_eq!(
+        withheld
+            .returns
+            .money_weighted
+            .unavailable_reason_code
+            .as_deref(),
+        Some("BENCHMARK_REPLAY_UNAVAILABLE")
+    );
+}
+
 /// A holdings account without a snapshot has not started: the portfolio
 /// reads as it does without it, with no history gap and no mix of tracking
 /// modes.
@@ -1600,7 +2001,7 @@ async fn a_holdings_account_without_a_snapshot_changes_no_figure() {
         values(history.expect("history with the account")),
         values(reference_history.unwrap())
     );
-    assert!(reference.returns.twr.is_some());
+    assert!(reference.returns.twr.period.is_some());
     assert_eq!(
         serde_json::to_value(&performance.returns).unwrap(),
         serde_json::to_value(&reference.returns).unwrap()

@@ -390,24 +390,16 @@ pub fn normalize_quotes(
             ));
             continue;
         };
-        // A zero or negative close is a broken row, not a price: using it
-        // would value the position at nothing while reporting Complete.
-        if quote.close <= Decimal::ZERO {
+        if !is_usable_close(quote.close) {
+            let (code, problem) = if quote.close <= Decimal::ZERO {
+                (DiagnosticCode::InvalidQuote, "not positive")
+            } else {
+                (DiagnosticCode::ValueOutOfRange, "outside the kernel range")
+            };
             diagnostics.push(Diagnostic::warning(
-                DiagnosticCode::InvalidQuote,
+                code,
                 format!("{}@{}", quote.asset_id, quote.day),
-                format!("quote close {} is not positive; ignored", quote.close),
-            ));
-            continue;
-        }
-        if quote.close > MAX_MAGNITUDE {
-            diagnostics.push(Diagnostic::warning(
-                DiagnosticCode::ValueOutOfRange,
-                format!("{}@{}", quote.asset_id, quote.day),
-                format!(
-                    "quote close {} is outside the kernel range; ignored",
-                    quote.close
-                ),
+                format!("quote close {} is {problem}; ignored", quote.close),
             ));
             continue;
         }
@@ -434,6 +426,13 @@ pub fn normalize_quotes(
     });
     quotes.dedup_by(|later, earlier| later.asset == earlier.asset && later.day == earlier.day);
     quotes
+}
+
+/// Whether a close is a price the kernel uses. A zero or negative one is a
+/// broken row: using it would value the position at nothing while reporting
+/// Complete. One beyond the kernel range cannot be computed with.
+pub fn is_usable_close(close: Decimal) -> bool {
+    close > Decimal::ZERO && close <= MAX_MAGNITUDE
 }
 
 fn source_rank(source: &str) -> u8 {
