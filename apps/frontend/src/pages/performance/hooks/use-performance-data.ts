@@ -9,17 +9,23 @@ import { useTranslation } from "react-i18next";
 import { performanceViewSeries } from "@/lib/performance";
 import { earliestPerformanceStartDate } from "../performance-chart-series";
 
+/** The first date of a loaded result's series. */
+function seriesStartDate(query: UseQueryResult<PerformanceResult> | undefined): string | undefined {
+  if (!query?.isSuccess) return undefined;
+  // A holdings account over its full history has no curve; its period
+  // still says where it starts.
+  return (
+    performanceViewSeries(query.data, "twr")[0]?.date ??
+    performanceViewSeries(query.data, "moneyWeighted")[0]?.date ??
+    query.data.period?.startDate ??
+    undefined
+  );
+}
+
 /** The first date of the earliest series among the loaded results. */
 function earliestSeriesDate(queries: UseQueryResult<PerformanceResult>[]): string | undefined {
   const firstDates = queries.flatMap((query) => {
-    if (!query.isSuccess) return [];
-    // A holdings account over its full history has no curve; its period
-    // still says where it starts.
-    const first =
-      performanceViewSeries(query.data, "twr")[0]?.date ??
-      performanceViewSeries(query.data, "moneyWeighted")[0]?.date ??
-      query.data.period?.startDate ??
-      undefined;
+    const first = seriesStartDate(query);
     return first ? [first] : [];
   });
   return firstDates.length
@@ -48,12 +54,18 @@ export function useCalculatePerformanceHistory({
   dateRange,
   trackingMode,
   benchmarkScope,
+  benchmarkStartItemId,
 }: {
   selectedItems: TrackedItem[];
   dateRange: DateRange | undefined;
   trackingMode?: "HOLDINGS" | "TRANSACTIONS";
   /** Benchmarks replay this scope's deposits and withdrawals for their money-weighted view. */
   benchmarkScope?: AccountScope;
+  /**
+   * Benchmarks start on this account's first day, the first account's when it
+   * names none or a benchmark, so they show what they did over its days.
+   */
+  benchmarkStartItemId?: string | null;
 }) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
@@ -112,11 +124,22 @@ export function useCalculatePerformanceHistory({
     queries: accountItems.map((item) => performanceQuery(item, startDate, enabled)),
   });
 
-  // All-time benchmarks start where the accounts' history starts. Without a start
-  // date the backend gives a symbol only its last year, so its line would be short.
+  // Benchmarks start where the highlighted account starts, in every period, and
+  // load again when another account is highlighted: the line and its figure
+  // then cover the same days as the account's. Without that start (no account,
+  // or it failed or has no history), a bounded benchmark starts with the range
+  // and an all-time one where the other accounts start: without a start date
+  // the backend gives a symbol only its last year, so its line would be short.
+  const settled = (query: UseQueryResult<PerformanceResult>) => query.isSuccess || query.isError;
+  const startAccountIndex = accountItems.findIndex((item) => item.id === benchmarkStartItemId);
+  const startAccountQuery = accountQueries[Math.max(startAccountIndex, 0)];
+  const startAccountDate = seriesStartDate(startAccountQuery);
+  const fallbackStartDate = isAllTime ? earliestSeriesDate(accountQueries) : startDate;
   const waitingForAccounts =
-    isAllTime && !accountQueries.every((query) => query.isSuccess || query.isError);
-  const symbolStartDate = isAllTime ? earliestSeriesDate(accountQueries) : startDate;
+    startAccountQuery !== undefined &&
+    (!settled(startAccountQuery) ||
+      (startAccountDate === undefined && isAllTime && !accountQueries.every(settled)));
+  const symbolStartDate = startAccountDate ?? fallbackStartDate;
 
   const symbolQueries = useQueries({
     queries: symbolItems.map((item) =>

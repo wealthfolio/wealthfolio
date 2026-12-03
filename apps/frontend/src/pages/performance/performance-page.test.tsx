@@ -351,67 +351,6 @@ describe("PerformancePage comparisons", () => {
     expect(range()).toBeInTheDocument();
   });
 
-  it("restarts an older line on the highlighted line's first day when asked", async () => {
-    mocks.mobile = true;
-    const line = (id: string, name: string, period: number, points: [string, number][]) => ({
-      ...resultWithWarning,
-      id,
-      name,
-      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
-      returns: {
-        ...resultWithWarning.returns,
-        twr: { period, series: points.map(([date, value]) => ({ date, value })) },
-      },
-    });
-    mocks.performance.mockReturnValue({
-      data: [
-        // Restarted on Feb 1, this line is at +50% on Feb 15 (3 / 2), the
-        // figure its row already shows, so scrubbing changes no animated
-        // figure (jsdom can't animate one). Its own start would read +200%.
-        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, 0.5, [
-          ["2026-01-01", 0],
-          ["2026-01-15", 0.5],
-          ["2026-02-01", 1],
-          ["2026-02-15", 2],
-        ]),
-        line("a", "Brokerage", 0.02, [
-          ["2026-02-01", 0],
-          ["2026-02-15", 0.02],
-        ]),
-      ],
-      isLoading: false,
-      hasErrors: false,
-      errorMessages: [],
-    });
-    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], "a");
-    renderPage();
-
-    const start = await screen.findByRole("group", { name: "Where lines start" });
-    await userEvent.click(within(start).getByRole("button", { name: "Same start" }));
-    await userEvent.click(screen.getByRole("button", { name: "scrub 2026-02-15" }));
-
-    const portfolioRow = within(screen.getByRole("table")).getByText("All Portfolio").closest("tr");
-    expect(portfolioRow).toHaveTextContent("50.00%");
-    expect(portfolioRow).not.toHaveTextContent("200.00%");
-  });
-
-  it("offers no start choice when no compared line starts before the highlighted one", async () => {
-    mocks.performance.mockReturnValue({
-      data: [
-        { ...resultWithWarning, id: ALL_PORTFOLIO_ITEM.id, name: ALL_PORTFOLIO_ITEM.name },
-        { ...resultWithWarning, id: "a", name: "Brokerage" },
-      ],
-      isLoading: false,
-      hasErrors: false,
-      errorMessages: [],
-    });
-    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], "a");
-    renderPage();
-
-    await screen.findAllByText("Brokerage");
-    expect(screen.queryByRole("group", { name: "Where lines start" })).not.toBeInTheDocument();
-  });
-
   describe("monthly returns", () => {
     /** What a monthly card asked for: it passes no benchmark scope, as a comparison does. */
     const monthlyRequests = () =>
@@ -769,6 +708,23 @@ describe("PerformancePage comparisons", () => {
     await screen.findAllByText(ALL_PORTFOLIO_ITEM.name);
     expect(mocks.performance).toHaveBeenLastCalledWith(
       expect.objectContaining({ benchmarkScope: expect.anything() }),
+    );
+  });
+
+  it("starts benchmarks on the highlighted account's first day, time-weighted too", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      defaultReturnMetric: "twr",
+    } as unknown as typeof mocks.settings;
+    const tfsa: TrackedItem = { id: "a", type: "account", name: "TFSA" };
+    const rrsp: TrackedItem = { id: "b", type: "account", name: "RRSP" };
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    saveFirstChart([tfsa, rrsp, benchmark], "b");
+    renderPage();
+    await screen.findAllByText("RRSP");
+
+    expect(mocks.performance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ benchmarkScope: undefined, benchmarkStartItemId: "b" }),
     );
   });
 

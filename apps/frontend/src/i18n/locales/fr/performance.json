@@ -212,11 +212,6 @@
     "hide_on_chart": "Masquer {{name}} sur le graphique",
     "show_on_chart": "Afficher {{name}} sur le graphique"
   },
-  "chart_start": {
-    "label": "Point de départ des courbes",
-    "own": "Départ propre",
-    "same": "Même départ"
-  },
   "charts": {
     "add": "Ajouter un graphique",
     "add_to_chart": "Ajouter au graphique",
