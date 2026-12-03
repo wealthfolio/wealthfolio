@@ -31,6 +31,7 @@ describe("chartRows", () => {
         {
           id: "SPY",
           name: "SPY",
+          type: "symbol",
           returns: [
             { date: "2026-01-02", value: 0.1 },
             { date: "2026-01-04", value: 0.2 },
@@ -41,6 +42,25 @@ describe("chartRows", () => {
     );
 
     expect(rows.map((row) => row.SPY)).toEqual([undefined, 0.1, 0.1, 0.2, undefined]);
+  });
+
+  it("leaves an account's missing day empty rather than repeat its last return", () => {
+    const { rows } = chartRows(
+      [
+        { id: "benchmark", name: "SPY", type: "symbol", returns: days("2026-01-01", 3) },
+        {
+          id: "account",
+          name: "Account",
+          returns: [
+            { date: "2026-01-01", value: 0 },
+            { date: "2026-01-03", value: 0.2 },
+          ],
+        },
+      ],
+      false,
+    );
+
+    expect(rows.map((row) => row.account)).toEqual([0, undefined, 0.2]);
   });
 
   it("keeps each line's first and last date when a phone thins the points", () => {
