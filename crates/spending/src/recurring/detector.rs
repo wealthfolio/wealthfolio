@@ -73,6 +73,25 @@ impl Membership {
             .map(|pair| pair[1])
     }
 
+    /// The payments at another price, before the members or after them: those
+    /// that agree with the one next to them. One alone can be anything, such
+    /// as a purchase.
+    pub fn at_other_prices(&self, payments: &[Payment], unit: Decimal) -> Vec<usize> {
+        let adjacent: Vec<usize> = self.adjacent.values().copied().collect();
+        let agree = |a: usize, b: usize| agree(payments[a].amount, payments[b].amount, unit);
+        (0..adjacent.len())
+            .filter(|position| {
+                let before = position.checked_sub(1).map(|before| adjacent[before]);
+                let after = adjacent.get(position + 1).copied();
+                before
+                    .into_iter()
+                    .chain(after)
+                    .any(|other| agree(adjacent[*position], other))
+            })
+            .map(|position| adjacent[position])
+            .collect()
+    }
+
     /// The last slot that was paid for, at the expected amount or a new price,
     /// and what paid for it.
     pub fn last_paid(

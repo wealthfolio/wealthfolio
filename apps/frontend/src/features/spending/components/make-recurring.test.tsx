@@ -125,6 +125,7 @@ describe("Make recurring", () => {
     ["a transfer", activity({ cashFlowBucket: "neutral" })],
     ["a pending payment", activity({ status: "PENDING" } as Partial<CashActivity>)],
     ["a refund", activity({ netAmount: 15.99 })],
+    ["spending in an excluded category", activity({ visibleSpendingAmount: 0 })],
   ])("is not offered for %s", async (_, row) => {
     const user = renderMenu(row);
     await openMenu(user);
