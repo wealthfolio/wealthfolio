@@ -51,8 +51,8 @@ import { generateId } from "../../lib/id";
 import { localizeDecimalString, parseDateTimeInTimezone, parseLocalizedDecimalString } from "../../lib/formatting";
 import { cn, isKeyboardEventComposing } from "../../lib/utils";
 import { DataGridCellWrapper } from "./data-grid-cell-wrapper";
-import type { DataGridCellProps, FileCellData, SymbolSearchResult } from "./data-grid-types";
-import { getCellKey, getLineCount } from "./data-grid-utils";
+import type { CustomCellContext, DataGridCellProps, FileCellData, SymbolSearchResult } from "./data-grid-types";
+import { flexRender, getCellKey, getLineCount } from "./data-grid-utils";
 import { useDateFormatting, useLocalizationSettings, useNumberFormatting } from "../formatting-provider";
 
 export function ShortTextCell<TData>({
@@ -3161,6 +3161,83 @@ export function CurrencyCell<TData>({
           </PopoverContent>
         )}
       </Popover>
+    </DataGridCellWrapper>
+  );
+}
+
+/**
+ * A cell the column draws itself. The grid keeps its focus, selection, copy
+ * and clear; the column's `cell` shows the value and, while the cell is
+ * edited, its own editor.
+ */
+export function CustomCell<TData>({
+  cell,
+  tableMeta,
+  rowIndex,
+  columnId,
+  rowHeight,
+  isFocused,
+  isEditing,
+  isSelected,
+  isSearchMatch,
+  isActiveSearchMatch,
+  readOnly,
+  cellState,
+}: DataGridCellProps<TData>) {
+  const cellOpts = cell.column.columnDef.meta?.cell;
+  const isDisabled = cellOpts?.variant === "custom" && !!cellOpts.isDisabled?.(cell.row.original);
+  const effectiveReadOnly = readOnly || isDisabled;
+
+  const onEditingChange = React.useCallback(
+    (editing: boolean) => {
+      if (editing && !effectiveReadOnly) {
+        tableMeta?.onCellEditingStart?.(rowIndex, columnId);
+      } else {
+        tableMeta?.onCellEditingStop?.();
+      }
+    },
+    [tableMeta, rowIndex, columnId, effectiveReadOnly],
+  );
+
+  const onWrapperKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (isEditing && event.key === "Escape") {
+        event.preventDefault();
+        tableMeta?.onCellEditingStop?.();
+      } else if (!isEditing && isFocused && event.key === "Tab") {
+        event.preventDefault();
+        tableMeta?.onCellEditingStop?.({
+          direction: event.shiftKey ? "previous" : "next",
+        });
+      }
+    },
+    [isEditing, isFocused, tableMeta],
+  );
+
+  const context: CustomCellContext<TData> = {
+    ...cell.getContext(),
+    isEditing: isEditing && !effectiveReadOnly,
+    onEditingChange,
+  };
+
+  return (
+    <DataGridCellWrapper<TData>
+      cell={cell}
+      tableMeta={tableMeta}
+      rowIndex={rowIndex}
+      columnId={columnId}
+      rowHeight={rowHeight}
+      isEditing={isEditing}
+      isFocused={isFocused}
+      isSelected={isSelected}
+      isSearchMatch={isSearchMatch}
+      isActiveSearchMatch={isActiveSearchMatch}
+      readOnly={effectiveReadOnly}
+      cellState={cellState}
+      onKeyDown={onWrapperKeyDown}
+      className="relative"
+    >
+      {flexRender(cell.column.columnDef.cell, context)}
     </DataGridCellWrapper>
   );
 }
