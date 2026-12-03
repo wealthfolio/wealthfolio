@@ -129,7 +129,9 @@ export function PayeeCommand({
                 className="flex items-center gap-2"
               >
                 <PayeeAvatar payee={payee} />
-                <span className="min-w-0 flex-1 truncate">{payee.name}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate rtl:text-right">
+                  {payee.name}
+                </span>
                 {payee.id === selectedId && (
                   <Icons.Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
@@ -334,6 +336,7 @@ export function PayeeField({
           <span className={cn("flex min-w-0 items-center gap-2", rowLabel && "ms-auto")}>
             {payee && <PayeeAvatar payee={payee} className="size-5" />}
             <span
+              dir="auto"
               className={cn(
                 "min-w-0 truncate",
                 (!name || rowLabel) && "text-muted-foreground",

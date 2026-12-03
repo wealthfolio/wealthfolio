@@ -299,7 +299,7 @@ function PayeeDetails({
           <h3 className="text-muted-foreground">{t("spending:payees.importedNames")}</h3>
           <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
             {usage.importedNames.map((name) => (
-              <li key={name} dir="auto" className="break-words">
+              <li key={name} dir="auto" className="break-words rtl:text-right">
                 {name}
               </li>
             ))}

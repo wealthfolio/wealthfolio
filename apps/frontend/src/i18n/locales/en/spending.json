@@ -1195,6 +1195,7 @@
     "deleteTitle": "Delete {{name}}?",
     "deleteTransactions": "Its transactions stay, without a payee.",
     "deleteRules": "Rules no longer set it or match it.",
+    "deleteRecurring": "Its recurring payments are no longer tracked.",
     "deleteImports": "A later import can add it again.",
     "deleteMerged_one": "The payee merged into it is deleted too.",
     "deleteMerged_other": "The {{count}} payees merged into it are deleted too.",
