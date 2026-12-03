@@ -785,8 +785,14 @@ pub struct ActivityUpdate {
     /// Review is independent from lifecycle status. Omitted updates preserve the stored flag.
     #[serde(default)]
     pub needs_review: Option<bool>,
-    #[serde(alias = "comment")]
-    pub notes: Option<String>,
+    /// Omit to preserve notes, null to clear, or a string (including empty) to replace.
+    #[serde(
+        default,
+        alias = "comment",
+        deserialize_with = "deserialize_notes_patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub notes: Option<Option<String>>,
     /// Patch, as `subtype` is: omit to keep the stored description; null or
     /// blank clears it. Left out of JSON while omitted, since null clears.
     #[serde(
@@ -801,6 +807,12 @@ pub struct ActivityUpdate {
     )]
     pub fx_rate: Option<Option<Decimal>>,
     pub metadata: Option<String>, // JSON blob for metadata (e.g., flow.is_external)
+}
+
+fn deserialize_notes_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl ActivityUpdate {

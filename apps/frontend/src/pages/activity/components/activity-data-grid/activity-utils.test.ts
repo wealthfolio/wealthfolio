@@ -645,6 +645,30 @@ describe("activity-utils", () => {
     const dirtyCurrencyLookup = new Map<string, string>();
     const assetCurrencyLookup = new Map<string, string>();
 
+    it.each(["", "   "])("sends notes: null when a saved note is cleared to %j", (comment) => {
+      const transaction = createMockTransaction({ comment: "Stored note", isNew: false });
+      const edited = applyTransactionUpdate({
+        transaction,
+        field: "comment",
+        value: comment,
+        accountLookup: new Map(),
+        assetCurrencyLookup,
+        fallbackCurrency: "USD",
+        resolveTransactionCurrency: mockResolveTransactionCurrency,
+      });
+      const payload = buildSavePayload(
+        [edited],
+        new Set([edited.id]),
+        new Set(),
+        mockResolveTransactionCurrency,
+        dirtyCurrencyLookup,
+        assetCurrencyLookup,
+        "USD",
+      );
+
+      expect(JSON.parse(JSON.stringify(payload.updates[0]))).toHaveProperty("notes", null);
+    });
+
     it("should separate new and existing transactions", () => {
       const transactions: LocalTransaction[] = [
         createMockTransaction({ id: "existing-1", isNew: false }),
