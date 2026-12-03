@@ -198,6 +198,10 @@
     "markReimbursement": "Marcar como reembolso",
     "splitTransaction": "Dividir transação",
     "duplicate": "Duplicar",
+    "makeRecurring": "Tornar recorrente…",
+    "confirmRecurring": "Confirmar como recorrente",
+    "viewRecurring": "Ver pagamento recorrente",
+    "nowRecurring": "{{name}} agora é recorrente",
     "unlinkTransfer": "Desvincular transferência",
     "linkTransfer": "Vincular transferência...",
     "deleteConfirmMany_one": "Tem certeza que deseja excluir {{count}} transação?",
@@ -1426,5 +1430,15 @@
     "legendPaid": "Pago",
     "legendDue": "A vencer",
     "whereItGoes": "Para onde vai"
+  },
+  "makeRecurring": {
+    "title": "Tornar recorrente",
+    "description": "O Wealthfolio vai esperar este pagamento de novo e associar os seguintes.",
+    "payee": "Beneficiário",
+    "choosePayee": "Escolha um beneficiário",
+    "payeeNeeded": "Os pagamentos recorrentes são guardados por beneficiário. Esta transação também o recebe.",
+    "howOften": "Com que frequência",
+    "from": "A partir de {{date}}, o dia desta transação.",
+    "save": "Acompanhar como recorrente"
   }
 }

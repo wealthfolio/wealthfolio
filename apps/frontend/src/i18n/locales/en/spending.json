@@ -194,6 +194,10 @@
     "markReimbursement": "Mark as reimbursement",
     "splitTransaction": "Split transaction",
     "duplicate": "Duplicate",
+    "makeRecurring": "Make recurring…",
+    "confirmRecurring": "Confirm as recurring",
+    "viewRecurring": "View recurring",
+    "nowRecurring": "{{name}} is now recurring",
     "unlinkTransfer": "Unlink transfer",
     "linkTransfer": "Link transfer...",
     "deleteConfirmMany_one": "Are you sure you want to delete {{count}} transaction?",
@@ -1344,5 +1348,15 @@
     "legendPaid": "Paid",
     "legendDue": "Due",
     "whereItGoes": "Where it goes"
+  },
+  "makeRecurring": {
+    "title": "Make recurring",
+    "description": "Wealthfolio will expect this payment again and match the ones that follow.",
+    "payee": "Payee",
+    "choosePayee": "Choose a payee",
+    "payeeNeeded": "Recurring payments are kept by payee. This transaction gets the payee too.",
+    "howOften": "How often",
+    "from": "Starting from {{date}}, the day of this transaction.",
+    "save": "Track as recurring"
   }
 }

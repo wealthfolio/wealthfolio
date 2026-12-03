@@ -194,6 +194,10 @@
     "markReimbursement": "환급으로 표시",
     "splitTransaction": "거래 분할",
     "duplicate": "복제",
+    "makeRecurring": "정기 결제로 만들기…",
+    "confirmRecurring": "정기 결제로 확인",
+    "viewRecurring": "정기 결제 보기",
+    "nowRecurring": "{{name}}을(를) 정기 결제로 설정했습니다",
     "unlinkTransfer": "이체 연결 해제",
     "linkTransfer": "이체 연결...",
     "deleteConfirmMany_other": "거래 {{count}}건을 삭제하시겠습니까?",
@@ -1333,5 +1337,15 @@
     "legendPaid": "지불함",
     "legendDue": "예정",
     "whereItGoes": "어디에 쓰이나"
+  },
+  "makeRecurring": {
+    "title": "정기 결제로 만들기",
+    "description": "Wealthfolio가 이 결제를 다시 예상하고 이후 결제를 연결합니다.",
+    "payee": "수취인",
+    "choosePayee": "수취인 선택",
+    "payeeNeeded": "정기 결제는 수취인별로 관리됩니다. 이 거래에도 수취인이 지정됩니다.",
+    "howOften": "빈도",
+    "from": "이 거래일인 {{date}}부터.",
+    "save": "정기 결제로 추적"
   }
 }
