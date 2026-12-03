@@ -2,7 +2,7 @@
 //! FX rates and observed snapshots are loaded whole; quotes are loaded per
 //! window (`window_quotes`), plus the few around split dates up front.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -23,7 +23,7 @@ use crate::portfolio::projection::ProjectionStoreTrait;
 use crate::portfolio::snapshot::{
     snapshot_date_requires_remediation, SnapshotRepositoryTrait, SnapshotSource,
 };
-use crate::quotes::QuoteServiceTrait;
+use crate::quotes::{LatestQuotePair, QuoteServiceTrait};
 
 /// The repositories every kernel run reads its facts from.
 #[derive(Clone)]
@@ -423,6 +423,62 @@ pub fn window_quotes(
         }
     }
     Ok(quotes)
+}
+
+/// Gives each of `asset_ids` whose latest or previous close the kernel would
+/// drop its last usable quotes, on or before `as_of` when given, so a current
+/// value reads the price the day's valuation does. An asset with none is left
+/// out, as one that was never quoted. Only those assets' histories are read,
+/// once each (a wrong ticker can hold years of zero closes), off the async
+/// workers.
+pub(crate) async fn replace_unusable_quotes(
+    quotes: &Arc<dyn QuoteServiceTrait>,
+    asset_ids: &[String],
+    as_of: Option<NaiveDate>,
+    pairs: &mut HashMap<String, LatestQuotePair>,
+) -> Result<()> {
+    let unusable: BTreeSet<String> = asset_ids
+        .iter()
+        .filter(|id| {
+            pairs.get(*id).is_some_and(|pair| {
+                std::iter::once(&pair.latest)
+                    .chain(&pair.previous)
+                    .any(|quote| !engine::is_usable_close(quote.close))
+            })
+        })
+        .cloned()
+        .collect();
+    if unusable.is_empty() {
+        return Ok(());
+    }
+    let quotes = quotes.clone();
+    let replacements = super::blocking(move || {
+        unusable
+            .into_iter()
+            .map(|asset_id| {
+                let mut history = quotes.get_historical_quotes(&asset_id)?;
+                history.retain(|quote| {
+                    as_of.is_none_or(|day| quote.timestamp.date_naive() <= day)
+                        && engine::is_usable_close(quote.close)
+                });
+                history.sort_by_key(|quote| std::cmp::Reverse(quote.timestamp));
+                let mut newest = history.into_iter();
+                let pair = newest.next().map(|latest| LatestQuotePair {
+                    latest,
+                    previous: newest.next(),
+                });
+                Ok((asset_id, pair))
+            })
+            .collect::<Result<Vec<_>>>()
+    })
+    .await?;
+    for (asset_id, pair) in replacements {
+        match pair {
+            Some(pair) => pairs.insert(asset_id, pair),
+            None => pairs.remove(&asset_id),
+        };
+    }
+    Ok(())
 }
 
 /// SPLIT rows of `assets` recorded outside `activities` (any account,

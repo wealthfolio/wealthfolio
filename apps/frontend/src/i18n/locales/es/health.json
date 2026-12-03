@@ -109,10 +109,10 @@
       "message": "Algunas fechas de instantánea de posiciones no tienen filas de valoración generadas. Reconstruye el historial de la cuenta tras corregir precios faltantes, valoraciones manuales o tipos de cambio."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La cobertura de valoración está incompleta",
-      "title_other": "{{count}} filas de valoración tienen un valor de mercado incompleto",
-      "title_many": "{{count}} filas de valoración tienen un valor de mercado incompleto",
-      "message": "Algunas filas de valoración generadas tienen una cobertura de valor de mercado incompleta. El rendimiento protege la exactitud marcando las rentabilidades afectadas como no disponibles o degradadas; revisa los precios faltantes o las valoraciones manuales."
+      "title_one": "Un precio o valor requiere revisión",
+      "title_other": "{{count}} precios o valores requieren revisión",
+      "title_many": "{{count}} precios o valores requieren revisión",
+      "message": "Algunas posiciones no tenían ningún precio que se pudiera usar en días en los que las tenías. Los ceros no cuentan. En los precios automáticos, un 0 puede significar que el símbolo es incorrecto o que el precio es demasiado pequeño para que el proveedor lo indique. En esos días, estas posiciones se valoran a su coste. Las opciones y las posiciones sin coste, o sin tipo de cambio para convertirlo, se excluyen, por lo que algunas rentabilidades pueden estar incompletas o no estar disponibles. Vuelve a obtener los precios automáticos o añade tú los precios que falten."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La cobertura del coste base está incompleta",
@@ -241,7 +241,9 @@
     "update_value": "Actualizar valor",
     "review_transaction": "Revisar transacción",
     "review_entry": "Revisar entrada",
-    "match_option_expiry_contracts": "Usar los contratos encontrados"
+    "match_option_expiry_contracts": "Usar los contratos encontrados",
+    "undo": "Deshacer",
+    "restore": "Restaurar"
   },
   "updatedAt": "Actualizado {{time}}",
   "healthy": {
@@ -253,9 +255,8 @@
     "retry": "Reintentar"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio está usando precios arrastrados para estas fechas. Vuelve a obtener o añade precios para días de negociación reales; descarta el problema si las fechas eran festivos o días no hábiles.",
     "pricesByInvestment": "Precios por inversión",
-    "pricesByInvestmentHint": "Abre una inversión para volver a obtener o añadir precios. Si las fechas eran festivos o días no hábiles, descarta el problema.",
+    "pricesByInvestmentHint": "Abre una inversión para volver a obtener o añadir precios.",
     "priceHistoryNeedsReview": "El historial de precios necesita revisión",
     "missingTradingDay_one": "1 día de negociación faltante: {{dates}}",
     "missingTradingDay_other": "{{count}} días de negociación faltantes: {{dates}}",
@@ -336,5 +337,13 @@
     "insufficient_quantity": "Esta transacción retira {{requested}} unidades de {{asset}}, pero solo había {{held}}. Las {{excess}} unidades restantes no tienen base de coste.",
     "missing_final_cash": "Esta transacción contabilizada no tiene un importe final en efectivo, por lo que no modificó el saldo de efectivo.",
     "option_expiry_not_option": "Este vencimiento de opción indica {{asset}}, que no es un contrato de opción, por lo que no cambió nada. Vincúlelo al contrato que venció."
+  },
+  "dismissed": {
+    "filter": "Descartados",
+    "note": "Descartaste este problema. Volverá a aparecer si cambian sus datos.",
+    "noOpenTitle": "No hay problemas abiertos",
+    "show_one": "Mostrar {{count}} problema descartado",
+    "show_many": "Mostrar {{count}} problemas descartados",
+    "show_other": "Mostrar {{count}} problemas descartados"
   }
 }

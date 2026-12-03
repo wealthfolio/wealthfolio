@@ -119,23 +119,26 @@ PR and native build workflows select Node from `.node-version` and pnpm from
 separately installed Go toolchain is required. The Docker frontend stage also
 installs the tools from the same lockfile, using its Node 24 image.
 
-The PR workflow builds package declarations before typed linting, and its
-existing script-test step runs the tooling regression tests. The formatting
-job's `pnpm install --frozen-lockfile --ignore-scripts` remains supported
-because the formatter uses prebuilt platform binaries. Keep optional
-dependencies and development dependencies enabled in jobs that run frontend
-checks.
+The PR workflow builds package declarations before running typed linting,
+package type checks, theme verification, and the frontend production build in
+parallel, followed by the script-test suite (which runs the tooling regression
+tests). The formatting job's
+`pnpm install --frozen-lockfile --ignore-scripts --filter .` installs only the
+root devDependencies containing Oxfmt, avoiding a full workspace install. Keep
+optional dependencies and development dependencies enabled in jobs that run
+frontend checks.
 
 PR checks do not run the net-worth layout browser suite. Run
 `pnpm test:e2e:net-worth` locally for relevant layout changes; see
 [browser test setup](../e2e/README.md#ci-coverage-and-local-gates).
 
-The existing Frontend Check job installs Chromium, Firefox, and WebKit and runs
-the addon sandbox suite only when the `addon_sandbox` file filter is true. That
-filter covers addon code, shared UI/SDK/dev-tool packages, sandbox styles and
-localization, browser tests, build scripts/configuration, and dependencies. CI
-workflow/helper changes also run it. Ordinary application pages and docs do not
-require browsers. The exact paths live in
+The **Addon Sandbox E2E** job runs in parallel with Frontend Check and Frontend
+Tests when the `addon_sandbox` file filter is true. It installs Chromium,
+Firefox, and WebKit while building the frontend, then runs the addon sandbox
+suite. That filter covers addon code, shared UI/SDK/dev-tool packages, sandbox
+styles and localization, browser tests, build scripts/configuration, and
+dependencies. CI workflow/helper changes also run it. Ordinary application pages
+and docs do not require browsers. The exact paths live in
 [the CI classifier](../.github/scripts/ci_changes.py); unit tests cover both
-matching and unrelated paths. When requested, a failed sandbox suite still fails
-Frontend Check and the required Build Status gate.
+matching and unrelated paths. When requested, a failed sandbox suite fails the
+required Build Status gate.

@@ -22,7 +22,7 @@ import { useTranslation } from "react-i18next";
 // Predefined benchmarks with canonical asset IDs
 // exchangeMic is undefined for indices (will use "INDEX" as pseudo-MIC)
 // exchangeMic is set for ETFs that trade on real exchanges
-const BENCHMARKS = [
+export const BENCHMARKS = [
   {
     groupKey: "benchmark_group_us_indices",
     items: [
