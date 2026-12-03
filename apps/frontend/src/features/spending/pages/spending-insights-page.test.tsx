@@ -340,7 +340,7 @@ describe("custom range in Spending Insights", () => {
     await user.click(screen.getByRole("button", { name: "Select dates" }));
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-01-01" } });
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-12-31" } });
-    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await user.keyboard("{Escape}");
     expect(sharedPick()).toEqual({ kind: "range", from: "2025-01-01", to: "2025-12-31" });
     expect(screen.getByTestId("location")).not.toHaveTextContent("spendingFrom");
     await user.click(screen.getByRole("button", { name: "Select dates" }));
@@ -679,7 +679,7 @@ describe("period shared with the dashboard", () => {
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-03-08" } });
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-03-10" } });
-    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Previous period" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next period" })).toBeDisabled();
   });

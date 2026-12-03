@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
+import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
@@ -9,7 +10,6 @@ import type { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import {
   AnimatedToggleGroup,
   Button,
-  DateRangeFields,
   FacetedFilter,
   FacetedSearchInput,
   Icons,
@@ -237,7 +237,7 @@ export function ActivityViewControls({
           }}
         />
 
-        <DateRangeFields value={dateRange} onChange={onDateRangeChange} />
+        <DateRangeFilter value={dateRange} onChange={onDateRangeChange} />
 
         <FacetedFilter
           title={t("activity:filter_account")}

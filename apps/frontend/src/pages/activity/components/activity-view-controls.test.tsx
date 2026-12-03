@@ -5,9 +5,12 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ActivityViewControls } from "./activity-view-controls";
 
+vi.mock("@/features/spending/components/date-range-filter", () => ({
+  DateRangeFilter: () => <div data-testid="date-range-filter" />,
+}));
+
 vi.mock("@wealthfolio/ui", () => ({
   AnimatedToggleGroup: () => <div data-testid="view-toggle" />,
-  DateRangeFields: () => <div data-testid="date-range-filter" />,
   Button: ({
     children,
     onClick,

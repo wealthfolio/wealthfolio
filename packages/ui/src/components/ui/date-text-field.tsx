@@ -1,12 +1,9 @@
-import { CalendarDate, getLocalTimeZone, today } from "@internationalized/date";
+import { CalendarDate, getLocalTimeZone } from "@internationalized/date";
 import { useLocale } from "@react-aria/i18n";
 import * as React from "react";
-import { Popover } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "../../lib/utils";
-import { Icons } from "./icons";
-import { usePortalScopeProps } from "./portal-scope";
 
 type Part = "day" | "month" | "year";
 
@@ -128,60 +125,43 @@ function toDate(date: CalendarDate) {
   return date.toDate(getLocalTimeZone());
 }
 
-function toCalendarDate(date: Date) {
-  return new CalendarDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
-}
-
 function sameDay(a: Date | undefined, b: Date | undefined) {
   if (!a || !b) return a === b;
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-export interface DateTextFieldCalendar {
-  close: () => void;
-  /** Whether the calendar shows beside the field, which keeps the focus for typing. */
-  keepFieldFocus: boolean;
-  focusedValue: CalendarDate;
-  onFocusChange: (date: CalendarDate) => void;
 }
 
 interface DateTextFieldProps {
   value: Date | undefined;
   /** Called with a complete date, or `undefined` once the field is emptied. */
   onChange: (date: Date | undefined) => void;
-  "aria-label": string;
+  /** Called once the typed digits name a month, so a calendar can follow them. */
+  onTypedMonth?: (month: CalendarDate) => void;
+  onFocus?: () => void;
+  id?: string;
+  "aria-label"?: string;
   disabled?: boolean;
   isInvalid?: boolean;
-  /** The month the calendar opens on while the field is empty; the current one otherwise. */
-  emptyMonth?: Date;
-  renderCalendar: (calendar: DateTextFieldCalendar) => React.ReactNode;
-  onCalendarClose?: () => void;
-  /** "filter" matches a toolbar's compact filter buttons; "field" a form field, full width. */
-  appearance?: "filter" | "field";
   className?: string;
 }
 
 /**
  * A date typed as plain text in the locale's order: separators appear as the
- * digits come, so 15032026 reads 15/03/2026. A click shows the calendar
- * beside it; its button or Arrow Down moves the focus into the calendar. A
- * tap only brings up the keyboard, which the calendar would sit under.
+ * digits come, so 15032026 reads 15/03/2026, and the whole text can be
+ * selected and replaced like any other field.
  */
 export function DateTextField({
   value,
   onChange,
+  onTypedMonth,
+  onFocus,
+  id,
   "aria-label": ariaLabel,
   disabled,
   isInvalid,
-  emptyMonth,
-  renderCalendar,
-  onCalendarClose,
-  appearance = "filter",
   className,
 }: DateTextFieldProps) {
   const { t } = useTranslation();
   const { locale } = useLocale();
-  const scopeProps = usePortalScopeProps();
   const pattern = React.useMemo(() => datePattern(locale), [locale]);
 
   const [text, setText] = React.useState(() => (value ? formatDate(value, pattern) : ""));
@@ -195,8 +175,6 @@ export function DateTextField({
   }
 
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const groupRef = React.useRef<HTMLDivElement>(null);
-  const popoverRef = React.useRef<HTMLElement>(null);
   const caretRef = React.useRef<number | null>(null);
   React.useLayoutEffect(() => {
     if (caretRef.current == null || !inputRef.current) return;
@@ -204,35 +182,7 @@ export function DateTextField({
     caretRef.current = null;
   }, [text]);
 
-  const [open, setOpen] = React.useState(false);
-  // Kept while the calendar animates out, so it does not switch modes as it closes.
-  const [mode, setMode] = React.useState<"field" | "calendar">("field");
-  const [focused, setFocused] = React.useState<CalendarDate>(() => today(getLocalTimeZone()));
-  const pointerTypeRef = React.useRef("mouse");
-
-  const typed = readTyped(text, pattern);
-  const complete = typedDate(typed, pattern);
-
-  const show = (nextMode: "field" | "calendar") => {
-    if (disabled) return;
-    if (!open) {
-      const typedValue = complete instanceof CalendarDate ? complete : typedMonth(typed, pattern);
-      const shownValue = value ?? emptyMonth;
-      setFocused(typedValue ?? (shownValue ? toCalendarDate(shownValue) : today(getLocalTimeZone())));
-    }
-    setMode(nextMode);
-    setOpen(true);
-  };
-
-  const close = () => {
-    if (!open) return;
-    setOpen(false);
-    onCalendarClose?.();
-    if (mode === "calendar") inputRef.current?.focus();
-  };
-
-  const isInside = (node: EventTarget | null) =>
-    node instanceof Node && (!!groupRef.current?.contains(node) || !!popoverRef.current?.contains(node));
+  const complete = typedDate(readTyped(text, pattern), pattern);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const input = event.target.value;
@@ -257,7 +207,7 @@ export function DateTextField({
 
     const date = typedDate(next, pattern);
     const month = date instanceof CalendarDate ? date : typedMonth(next, pattern);
-    if (month) setFocused(month);
+    if (month) onTypedMonth?.(month);
     if (date instanceof CalendarDate) {
       const nextValue = toDate(date);
       if (!sameDay(nextValue, value)) {
@@ -278,129 +228,30 @@ export function DateTextField({
     pattern,
   );
 
-  // Wide enough for a whole date as well as the placeholder, which can be one
-  // character a part (年/月/日).
-  const fieldWidth = Math.max(
-    placeholder.length,
-    pattern.order.reduce((width, part) => width + DIGITS[part], 0) +
-      pattern.separators[0].length +
-      pattern.separators[1].length,
-  );
-
   return (
-    <>
-      <div
-        ref={groupRef}
-        className={cn(
-          "flex items-center gap-1 rounded-md",
-          appearance === "filter" && "bg-muted/90 shadow-inner-xs dark:bg-muted/90 h-8 px-2.5 text-sm",
-          // 16px text keeps phones from zooming in on focus.
-          appearance === "field" &&
-            "dark:bg-input/30 border-input bg-input-bg h-input-height w-full border ps-3 text-base sm:text-sm",
-          "has-[input:focus-visible]:outline-solid has-[input:focus-visible]:outline-ring has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2",
-          disabled && "cursor-not-allowed opacity-50",
-          className,
-        )}
-      >
-        <input
-          ref={inputRef}
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          spellCheck={false}
-          // Digits and separators keep their typing order in a right-to-left page.
-          dir="ltr"
-          aria-label={ariaLabel}
-          aria-invalid={isInvalid || complete === "invalid" || undefined}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          placeholder={placeholder}
-          value={text}
-          disabled={disabled}
-          onChange={handleChange}
-          onPointerDown={(event) => {
-            pointerTypeRef.current = event.pointerType;
-          }}
-          onClick={() => {
-            if (pointerTypeRef.current !== "touch") show("field");
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown" && !event.altKey) {
-              event.preventDefault();
-              show("calendar");
-            } else if (event.key === "Escape" && open) {
-              event.preventDefault();
-              close();
-            }
-          }}
-          onBlur={(event) => {
-            if (!isInside(event.relatedTarget)) close();
-          }}
-          style={appearance === "filter" ? { width: `${fieldWidth + 1}ch` } : undefined}
-          className={cn(
-            "placeholder:text-muted-foreground/70 min-w-0 bg-transparent text-start tabular-nums outline-none",
-            appearance === "field" && "flex-1",
-            "aria-invalid:text-destructive",
-          )}
-        />
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label={t("ui:datePicker.pick", "Pick a date")}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => (open && mode === "calendar" ? close() : show("calendar"))}
-          className={cn(
-            "text-muted-foreground/80 hover:text-foreground focus-visible:outline-ring flex size-6 items-center justify-center rounded-sm transition-[color] outline-none focus-visible:outline-2 focus-visible:outline-solid",
-            // A full touch target at the field's end; in the compact filter, an
-            // invisible one around the icon.
-            appearance === "field" && "size-11 rounded-full",
-            appearance === "filter" && "pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 relative",
-          )}
-        >
-          <Icons.CalendarIcon size={16} />
-        </button>
-      </div>
-      <Popover
-        {...scopeProps}
-        ref={popoverRef}
-        triggerRef={groupRef}
-        isOpen={open}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) close();
-        }}
-        isNonModal
-        placement="bottom start"
-        offset={4}
-        className="bg-background text-popover-foreground data-entering:animate-in data-exiting:animate-out data-entering:fade-in-0 data-exiting:fade-out-0 data-entering:zoom-in-95 data-exiting:zoom-out-95 data-[placement=bottom]:slide-in-from-top-2 data-[placement=top]:slide-in-from-bottom-2 z-50 rounded-lg border shadow-lg outline-hidden"
-      >
-        {/* `data-open` marks it as an open popup, so Back closes it first. */}
-        <div
-          data-open=""
-          className="max-h-[inherit] overflow-auto p-2 outline-none"
-          style={{ pointerEvents: "auto" }}
-          // Beside the field, pressing inside leaves the focus in it for typing.
-          onMouseDown={(event) => {
-            if (mode === "field") event.preventDefault();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              close();
-            }
-          }}
-          onBlur={(event) => {
-            if (mode === "calendar" && !isInside(event.relatedTarget)) close();
-          }}
-        >
-          {renderCalendar({
-            close,
-            keepFieldFocus: mode === "field",
-            focusedValue: focused,
-            onFocusChange: setFocused,
-          })}
-        </div>
-      </Popover>
-    </>
+    <input
+      ref={inputRef}
+      id={id}
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      spellCheck={false}
+      // Digits and separators keep their typing order in a right-to-left page.
+      dir="ltr"
+      aria-label={ariaLabel}
+      aria-invalid={isInvalid || complete === "invalid" || undefined}
+      placeholder={placeholder}
+      value={text}
+      disabled={disabled}
+      onChange={handleChange}
+      onFocus={onFocus}
+      className={cn(
+        // 16px text keeps phones from zooming in on focus.
+        "dark:bg-input/30 border-input bg-input-bg placeholder:text-muted-foreground/70 h-9 w-full min-w-0 rounded-md border px-3 text-start text-base tabular-nums outline-none sm:text-sm",
+        "focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
+        "aria-invalid:border-destructive aria-invalid:text-destructive disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+    />
   );
 }

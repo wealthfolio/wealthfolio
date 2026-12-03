@@ -1,16 +1,13 @@
-import { useId, useState } from "react";
+import { CalendarDate, endOfMonth } from "@internationalized/date";
+import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import type { DateRange as CalendarRange } from "react-day-picker";
 
 import type { DateRange } from "@/lib/types";
-import { cn, formatDateISO } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   Button,
-  Calendar,
+  DateRangePanel,
   Icons,
-  Input,
-  Label,
-  MonthYearPicker,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -21,16 +18,15 @@ import {
   SheetTrigger,
   useIsMobile,
 } from "@wealthfolio/ui";
+import { Calendar as PeriodCalendar } from "@wealthfolio/ui/components/ui/calendar-rac";
 
-import {
-  parseSpendingDate,
-  spendingRangeFromParams,
-  SPENDING_RANGE_FROM_PARAM,
-  SPENDING_RANGE_TO_PARAM,
-} from "../lib/date-range-params";
-import { monthRange } from "../lib/month-period";
+import { monthKeyFromParts, monthRange, parseMonthKey } from "../lib/month-period";
 import { yearRange } from "../lib/year-period";
-import { CalendarYearPicker } from "./calendar-year-picker";
+
+function monthStart(monthKey: string | null | undefined): CalendarDate | null {
+  const parts = parseMonthKey(monthKey);
+  return parts ? new CalendarDate(parts.year, parts.month, 1) : null;
+}
 
 interface SpendingDatePickerProps {
   customMonth: string | null;
@@ -39,11 +35,17 @@ interface SpendingDatePickerProps {
   maxYear?: number;
   onCustomYearChange?: (year: number | null) => void;
   selectionLabel?: string;
-  maxMonth: string;
+  /** The last month that can be picked; none for no limit. */
+  maxMonth?: string;
   onCustomMonthChange: (month: string | null) => void;
   onCustomRangeChange?: (range: DateRange | undefined) => void;
+  /** Whether a custom range may keep one end only, as a filter's can. */
+  allowOpenEnded?: boolean;
   /** "header" draws the trigger as the page-header date selector does: a plain icon button. */
   appearance?: "chart" | "header";
+  /** Replaces the built-in trigger button. */
+  trigger?: ReactElement;
+  align?: "start" | "end";
 }
 
 export function SpendingDatePicker({
@@ -56,39 +58,30 @@ export function SpendingDatePicker({
   maxMonth,
   onCustomMonthChange,
   onCustomRangeChange,
+  allowOpenEnded = false,
   appearance = "chart",
+  trigger: customTrigger,
+  align = "end",
 }: SpendingDatePickerProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const id = useId();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("month");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [viewMonth, setViewMonth] = useState<Date>();
+  const [range, setRange] = useState<DateRange | undefined>();
   const active = !!customMonth || !!customRange || customYear !== null;
-  const selected = {
-    from: parseSpendingDate(from) ?? undefined,
-    to: parseSpendingDate(to) ?? undefined,
-  };
-  const completeRange = spendingRangeFromParams(
-    new URLSearchParams({ [SPENDING_RANGE_FROM_PARAM]: from, [SPENDING_RANGE_TO_PARAM]: to }),
-  );
-  const reversed = !!selected.from && !!selected.to && selected.from > selected.to;
+  const maxMonthStart = monthStart(maxMonth);
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
-      const initial =
-        customRange ??
-        (customYear !== null
-          ? yearRange(customYear)
-          : customMonth
-            ? monthRange(customMonth)
-            : undefined);
       setMode(customRange ? "range" : customYear !== null ? "year" : "month");
-      setFrom(initial?.from ? formatDateISO(initial.from) : "");
-      setTo(initial?.to ? formatDateISO(initial.to) : "");
-      setViewMonth(initial?.from ?? new Date());
+      setRange(
+        customRange ??
+          (customYear !== null
+            ? yearRange(customYear)
+            : customMonth
+              ? monthRange(customMonth)
+              : undefined),
+      );
     }
     setOpen(next);
   };
@@ -98,7 +91,7 @@ export function SpendingDatePicker({
     else onCustomMonthChange(null);
     setOpen(false);
   };
-  const trigger = (
+  const trigger = customTrigger ?? (
     <Button
       type="button"
       data-no-swipe-drag
@@ -154,86 +147,53 @@ export function SpendingDatePicker({
         </div>
       )}
       {mode === "month" ? (
-        <div className="p-4">
-          <MonthYearPicker
-            value={customMonth ?? (customYear !== null ? `${customYear}-01` : maxMonth)}
-            highlightSelection={customYear === null}
-            maxDate={maxMonth}
-            className="w-full max-w-none p-0 [&_.grid_button]:h-11"
-            onChange={(month) => {
-              onCustomMonthChange(month);
+        <div className="flex justify-center p-3">
+          <PeriodCalendar
+            // One per mode, so each opens on its own level.
+            key="month"
+            aria-label={t("spending:period.month")}
+            pickLevel="month"
+            value={customYear === null ? monthStart(customMonth) : null}
+            defaultFocusedValue={
+              monthStart(customMonth) ??
+              (customYear !== null ? new CalendarDate(customYear, 1, 1) : maxMonthStart) ??
+              undefined
+            }
+            maxValue={maxMonthStart ? endOfMonth(maxMonthStart) : undefined}
+            onPickPeriod={(start) => {
+              onCustomMonthChange(monthKeyFromParts(start));
               setOpen(false);
             }}
           />
         </div>
       ) : mode === "year" && onCustomYearChange && maxYear !== undefined ? (
-        <CalendarYearPicker
-          value={customYear}
-          maxYear={maxYear}
-          onChange={(year) => {
-            onCustomYearChange(year);
-            setOpen(false);
-          }}
-        />
-      ) : (
-        <div>
-          <div className="grid grid-cols-2 gap-4 px-5 pt-5">
-            <div className="min-w-0 space-y-1">
-              <Label className="text-muted-foreground text-xs font-normal" htmlFor={`${id}-from`}>
-                {t("spending:period.startDate")}
-              </Label>
-              <Input
-                id={`${id}-from`}
-                type="date"
-                value={from}
-                className="h-9 min-w-0 bg-transparent text-sm shadow-none"
-                aria-invalid={reversed}
-                onChange={(event) => {
-                  setFrom(event.target.value);
-                  const date = parseSpendingDate(event.target.value);
-                  if (date) setViewMonth(date);
-                }}
-              />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <Label className="text-muted-foreground text-xs font-normal" htmlFor={`${id}-to`}>
-                {t("spending:period.endDate")}
-              </Label>
-              <Input
-                id={`${id}-to`}
-                type="date"
-                value={to}
-                className="h-9 min-w-0 bg-transparent text-sm shadow-none"
-                aria-invalid={reversed}
-                onChange={(event) => {
-                  setTo(event.target.value);
-                  const date = parseSpendingDate(event.target.value);
-                  if (date) setViewMonth(date);
-                }}
-              />
-            </div>
-          </div>
-          {reversed && (
-            <p role="alert" className="text-destructive px-4 pt-2 text-xs">
-              {t("spending:period.invalidRange")}
-            </p>
-          )}
-          <div className="flex justify-center px-2 pt-3 pb-2">
-            <Calendar
-              mode="range"
-              className="bg-transparent"
-              showOutsideDays={false}
-              month={viewMonth}
-              onMonthChange={setViewMonth}
-              selected={selected as CalendarRange}
-              numberOfMonths={isMobile ? 1 : 2}
-              onSelect={(range) => {
-                setFrom(range?.from ? formatDateISO(range.from) : "");
-                setTo(range?.to ? formatDateISO(range.to) : "");
-              }}
-            />
-          </div>
+        <div className="flex justify-center p-3">
+          <PeriodCalendar
+            key="year"
+            aria-label={t("spending:period.year")}
+            pickLevel="year"
+            value={customYear !== null ? new CalendarDate(customYear, 1, 1) : null}
+            defaultFocusedValue={new CalendarDate(customYear ?? maxYear, 1, 1)}
+            maxValue={new CalendarDate(maxYear, 12, 31)}
+            onPickPeriod={(start) => {
+              onCustomYearChange(start.year);
+              setOpen(false);
+            }}
+          />
         </div>
+      ) : (
+        <DateRangePanel
+          className="p-4"
+          value={range}
+          allowOpenEnded={allowOpenEnded}
+          labels={{ start: t("spending:period.startDate"), end: t("spending:period.endDate") }}
+          onChange={(next) => {
+            const nextRange = next ? { from: next.from, to: next.to } : undefined;
+            setRange(nextRange);
+            onCustomRangeChange?.(nextRange);
+          }}
+          onPicked={() => setOpen(false)}
+        />
       )}
       <div className="border-border/60 flex items-center gap-1 border-t px-4 py-3">
         {onCustomRangeChange && (
@@ -260,33 +220,6 @@ export function SpendingDatePicker({
             {t("common:clear")}
           </Button>
         )}
-        {mode === "range" && (
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-xs"
-              onClick={() => setOpen(false)}
-            >
-              {t("common:cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 px-3 text-xs"
-              disabled={!completeRange}
-              onClick={() => {
-                if (completeRange) {
-                  onCustomRangeChange?.(completeRange);
-                  setOpen(false);
-                }
-              }}
-            >
-              {t("common:apply")}
-            </Button>
-          </>
-        )}
       </div>
     </div>
   );
@@ -308,10 +241,10 @@ export function SpendingDatePicker({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger render={trigger} />
       <PopoverContent
-        align="end"
+        align={align}
         className={cn(
           "max-h-[var(--available-height)] overflow-y-auto p-0",
-          mode === "range" ? "w-auto" : "w-72",
+          mode === "range" ? "w-80" : "w-72",
         )}
       >
         {content}

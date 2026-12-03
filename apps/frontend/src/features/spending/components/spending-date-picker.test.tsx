@@ -21,11 +21,12 @@ function setup(customRange?: { from: Date; to: Date }, customMonth: string | nul
 const range = { from: new Date(2025, 0, 1), to: new Date(2025, 11, 31) };
 const open = async (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole("button", { name: "Select dates" }));
+const day = (name: string) => screen.getByRole("button", { name: new RegExp(`(^|\\s)${name}`) });
 
-// Role queries scan the open two-month range calendar, so on shared CI runners
-// a test can exceed the default 5s.
+// Role queries scan the open calendar, so on shared CI runners a test can
+// exceed the default 5s.
 describe("SpendingDatePicker", { timeout: 15_000 }, () => {
-  it("selects a completed year, pages older years, and clears the year intent", async () => {
+  it("selects a completed year from the decades, and clears the year", async () => {
     const user = userEvent.setup();
     const onYear = vi.fn();
     const onMonth = vi.fn();
@@ -41,9 +42,8 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
     );
     await open(user);
     expect(screen.getByRole("button", { name: "2025" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", { name: "2026" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Earlier years" }));
-    expect(screen.getByRole("button", { name: "Earlier years" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "2026" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Previous decade" }));
     await user.click(screen.getByRole("button", { name: "2016" }));
     expect(onYear).toHaveBeenCalledWith(2016);
     expect(onMonth).not.toHaveBeenCalled();
@@ -88,65 +88,76 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
     );
     await open(user);
     await user.click(screen.getByRole("button", { name: /^Month$/ }));
-    expect(screen.getByRole("button", { name: "January" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "January 2024" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
-    expect(screen.getByRole("button", { name: "February" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    await user.click(screen.getByRole("button", { name: "February" }));
+    await user.click(screen.getByRole("button", { name: "February 2024" }));
     expect(onMonth).toHaveBeenCalledWith("2024-02");
   });
-  it("selects a month immediately through the existing picker", async () => {
+
+  it("selects a month in one click, months after the last one being disabled", async () => {
     const { user, onCustomMonthChange } = setup();
     await open(user);
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Choose custom dates" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "July" }));
+    expect(screen.getByRole("button", { name: "September 2026" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "July 2026" }));
     expect(onCustomMonthChange).toHaveBeenCalledWith("2026-07");
     expect(screen.queryByRole("button", { name: "Choose custom dates" })).not.toBeInTheDocument();
   });
 
-  it("requires complete ordered dates, accepts a single day, and applies only on Apply", async () => {
+  it("climbs from the months to the years and the decades to reach an old month", async () => {
+    const { user, onCustomMonthChange } = setup();
+    await open(user);
+    await user.click(screen.getByRole("button", { name: /^2026\s*Choose year$/ }));
+    await user.click(screen.getByRole("button", { name: /^2020–2029\s*Choose decade$/ }));
+    await user.click(screen.getByRole("button", { name: "1990–1999" }));
+    await user.click(screen.getByRole("button", { name: "1994" }));
+    await user.click(screen.getByRole("button", { name: "March 1994" }));
+    expect(onCustomMonthChange).toHaveBeenCalledWith("1994-03");
+  });
+
+  it("picks a custom range in two clicks, without an Apply step", async () => {
+    const { user, onCustomRangeChange } = setup(range);
+    await open(user);
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    await user.click(day("January 10, 2025"));
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    await user.click(day("January 20, 2025"));
+    expect(onCustomRangeChange).toHaveBeenCalledWith({
+      from: new Date(2025, 0, 10),
+      to: new Date(2025, 0, 20),
+    });
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+  });
+
+  it("applies typed dates once both are complete and in order, a single day included", async () => {
     const { user, onCustomRangeChange } = setup();
     await open(user);
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
-    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-06-10" } });
-    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-09" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("End date must be on or after start date");
-    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-10" } });
+    expect(screen.getByLabelText("Start date")).toHaveValue("06/10/2025");
     expect(onCustomRangeChange).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-09" } });
+    expect(screen.getByLabelText("End date")).toHaveAttribute("aria-invalid", "true");
+    expect(onCustomRangeChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-06-10" } });
     expect(onCustomRangeChange).toHaveBeenCalledWith({
       from: new Date(2025, 5, 10),
       to: new Date(2025, 5, 10),
     });
   });
 
-  it("reopens the active range and discards cancelled edits", async () => {
-    const { user, onCustomRangeChange } = setup(range);
-    await open(user);
-    expect(screen.getByRole("button", { name: "Choose a month" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-02-01" } });
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onCustomRangeChange).not.toHaveBeenCalled();
-    await open(user);
-    expect(screen.getByLabelText("Start date")).toHaveValue("2025-01-01");
-  });
-
-  it("uses one switching link and preserves draft dates when switching back", async () => {
+  it("reopens the active range in its fields, and keeps it when switching to the months and back", async () => {
     const { user } = setup(range);
     await open(user);
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-02-01" } });
+    expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
+    expect(screen.getByLabelText("End date")).toHaveValue("12/31/2025");
     await user.click(screen.getByRole("button", { name: "Choose a month" }));
     expect(screen.queryByRole("button", { name: "Choose a month" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
-    expect(screen.getByLabelText("Start date")).toHaveValue("2025-02-01");
+    expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
@@ -161,12 +172,12 @@ describe("SpendingDatePicker", { timeout: 15_000 }, () => {
   it("seeds range fields from a selected month", async () => {
     const { user } = setup(undefined, "2024-02");
     await open(user);
-    expect(screen.getByRole("button", { name: "February" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "February 2024" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
-    expect(screen.getByLabelText("Start date")).toHaveValue("2024-02-01");
-    expect(screen.getByLabelText("End date")).toHaveValue("2024-02-29");
+    expect(screen.getByLabelText("Start date")).toHaveValue("02/01/2024");
+    expect(screen.getByLabelText("End date")).toHaveValue("02/29/2024");
   });
 });

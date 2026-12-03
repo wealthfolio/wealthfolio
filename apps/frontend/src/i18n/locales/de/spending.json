@@ -256,8 +256,6 @@
     "year": "Jahr",
     "previousPeriod": "Vorheriger Zeitraum",
     "nextPeriod": "Nächster Zeitraum",
-    "previousYears": "Frühere Jahre",
-    "nextYears": "Spätere Jahre",
     "thisMonth": "Dieser Monat",
     "mtdShort": "Monat",
     "lastMonth": "Letzter Monat",
@@ -270,7 +268,6 @@
     "selectDates": "Daten auswählen",
     "startDate": "Startdatum",
     "chooseCustomDates": "Benutzerdefinierte Daten auswählen",
-    "invalidRange": "Das Enddatum muss am oder nach dem Startdatum liegen",
     "endDate": "Enddatum"
   },
   "presets": {
