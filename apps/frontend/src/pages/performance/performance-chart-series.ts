@@ -21,83 +21,6 @@ interface CurveSeries {
   series: ReturnData[];
 }
 
-const ONE = 1;
-
-function comparableDateIntersection(series: CurveSeries[]): string[] {
-  if (!series.length) return [];
-
-  const [firstSeries, ...rest] = series.map((item) =>
-    [...item.series].sort((a, b) => a.date.localeCompare(b.date)),
-  );
-  if (!firstSeries.length) return [];
-
-  const commonDates = new Set(firstSeries.map((point) => point.date));
-  for (const returnSeries of rest) {
-    const dates = new Set(returnSeries.map((point) => point.date));
-    for (const date of commonDates) {
-      if (!dates.has(date)) commonDates.delete(date);
-    }
-  }
-
-  return [...commonDates].sort((a, b) => a.localeCompare(b));
-}
-
-function comparableDateIntersectionLength(series: CurveSeries[]): number {
-  return comparableDateIntersection(series).length;
-}
-
-function selectComparableSeries(
-  series: CurveSeries[],
-  selectedItemId: string | null,
-): CurveSeries[] {
-  if (!series.length) return [];
-
-  const anchor = selectedItemId
-    ? (series.find((item) => item.id === selectedItemId) ?? series[0])
-    : series[0];
-  if (!anchor || anchor.series.length < 2) return [];
-
-  const candidates = series
-    .filter((item) => item.id !== anchor.id)
-    .sort(
-      (a, b) =>
-        comparableDateIntersectionLength([anchor, b]) -
-        comparableDateIntersectionLength([anchor, a]),
-    );
-
-  const selected = [anchor];
-  let commonDates = comparableDateIntersection(selected);
-
-  for (const candidate of candidates) {
-    const next = [...selected, candidate];
-    const nextCommonDates = comparableDateIntersection(next);
-    if (nextCommonDates.length >= 2) {
-      selected.push(candidate);
-      commonDates = nextCommonDates;
-    }
-  }
-
-  return commonDates.length >= 2 ? selected : [];
-}
-
-function rebaseSeriesToDates(series: ReturnData[], dates: string[]): ReturnData[] | null {
-  const valuesByDate = new Map(series.map((point) => [point.date, Number(point.value)]));
-  const baseValue = valuesByDate.get(dates[0]);
-  const base = baseValue == null ? null : ONE + baseValue;
-  if (base == null || !Number.isFinite(base) || base === 0) return null;
-
-  const rebased = dates.map((date) => {
-    const value = valuesByDate.get(date);
-    if (value == null || !Number.isFinite(value)) return null;
-    return {
-      date,
-      value: (ONE + value) / base - ONE,
-    };
-  });
-
-  return rebased.every((point): point is ReturnData => point !== null) ? rebased : null;
-}
-
 /**
  * The view the chart draws: the chosen method when the selected item has its
  * curve, else the item's labelled stand-in (return on investment, then the
@@ -122,9 +45,8 @@ export function chartViewFor(
 
 /**
  * Lines for the chart in the chosen return method, the selected item first.
- * Time-weighted curves compound, so they are rebased to the dates every line
- * shares and start together at 0%. Money-weighted curves cannot be rebased:
- * each keeps its own start, where its money was first invested.
+ * Each line keeps its own start, where its history in the period begins, so it
+ * ends on the return its figure shows. A younger line starts part way across.
  */
 export function comparablePerformanceChartData(
   performanceData: (ComparablePerformanceSeries | null)[] | undefined,
@@ -153,30 +75,28 @@ export function comparablePerformanceChartData(
     .filter((item) => item.series.length >= 2);
   if (!curves.length) return [];
 
-  // Only compounding curves rebase; a money-weighted or return-on-investment
-  // curve keeps its own start.
-  if (view !== "twr") {
-    const anchor = curves.find((item) => item.id === selectedItemId) ?? curves[0];
-    return [anchor, ...curves.filter((item) => item.id !== anchor.id)].map((item) => ({
-      id: item.id,
-      name: item.name,
-      returns: item.series,
-    }));
+  const anchor = curves.find((item) => item.id === selectedItemId) ?? curves[0];
+  return [anchor, ...curves.filter((item) => item.id !== anchor.id)].map((item) => ({
+    id: item.id,
+    name: item.name,
+    returns: item.series,
+  }));
+}
+
+/**
+ * A line's value on a date: its last point on or before it, while the line runs.
+ * Benchmarks have no points on days the market is closed.
+ */
+export function seriesValueOn(returns: ReturnData[], date: string): number | null {
+  if (!returns.length || date < returns[0].date || date > returns[returns.length - 1].date) {
+    return null;
   }
-
-  const selectedComparableSeries = selectComparableSeries(curves, selectedItemId);
-  const commonDates = comparableDateIntersection(selectedComparableSeries);
-  if (commonDates.length < 2) return [];
-
-  return selectedComparableSeries.flatMap((item) => {
-    const returns = rebaseSeriesToDates(item.series, commonDates);
-    if (!returns) return [];
-    return {
-      id: item.id,
-      name: item.name,
-      returns,
-    };
-  });
+  let value: number | null = null;
+  for (const point of returns) {
+    if (point.date > date) break;
+    value = Number(point.value);
+  }
+  return value;
 }
 
 /**
