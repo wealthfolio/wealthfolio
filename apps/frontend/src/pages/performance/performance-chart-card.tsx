@@ -19,6 +19,7 @@ import { DateRange, PerformanceResult, TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   AlertFeedback,
+  AnimatedToggleGroup,
   Badge,
   Button,
   Card,
@@ -55,8 +56,10 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
 import {
+  alignToSelectedStart,
   chartViewFor,
   comparablePerformanceChartData,
+  type ChartStart,
   seriesValueOn,
 } from "./performance-chart-series";
 import {
@@ -959,6 +962,8 @@ export function usePerformanceChartCard({
   const [hiddenSeriesIds, setHiddenSeriesIds] = useState<string[]>([]);
   // Phones: the chart date under the finger, or null.
   const [scrubDate, setScrubDate] = useState<string | null>(null);
+  // Compared lines start on their own first day, or on the highlighted line's.
+  const [chartStart, setChartStart] = useState<ChartStart>("own");
 
   // Benchmarks replay the money of the selected account or portfolio (the
   // first one when a benchmark is selected) for their money-weighted view.
@@ -1020,13 +1025,32 @@ export function usePerformanceChartCard({
   );
 
   // Calculate derived chart data
-  const chartData = useMemo(() => {
+  const ownStartChartData = useMemo(() => {
     return comparablePerformanceChartData(
       performanceData,
       selectedChartMetric,
       activeChartAnchorId ?? null,
     ).map((item) => ({ ...item, name: performanceItemLabel(item, t) }));
   }, [activeChartAnchorId, performanceData, selectedChartMetric, t]);
+
+  // Starting together only changes a time-weighted chart where a compared
+  // line begins before the highlighted one.
+  const canStartTogether = useMemo(() => {
+    if (selectedChartMetric !== "twr") return false;
+    const [anchor, ...others] = ownStartChartData;
+    const anchorStart = anchor?.returns[0]?.date;
+    return (
+      anchorStart != null && others.some((item) => (item.returns[0]?.date ?? "") < anchorStart)
+    );
+  }, [ownStartChartData, selectedChartMetric]);
+
+  const chartData = useMemo(
+    () =>
+      canStartTogether && chartStart === "same"
+        ? alignToSelectedStart(ownStartChartData)
+        : ownStartChartData,
+    [canStartTogether, chartStart, ownStartChartData],
+  );
 
   // A selected item with a return but no line (e.g. a mixed portfolio whose
   // accounts start inside the period) says so, instead of asking for accounts.
@@ -1260,7 +1284,7 @@ export function usePerformanceChartCard({
     );
   }, [selectedItemData?.selectedMetricValue, visibleChartData]);
 
-  // Values on the scrubbed date come from the drawn lines, each counted from its own start.
+  // Values on the scrubbed date come from the drawn lines, each counted from where it starts.
   const scrubValues = useMemo(() => {
     if (!isMobile || !scrubDate) return null;
     const values = new Map<string, number>();
@@ -1367,6 +1391,9 @@ export function usePerformanceChartCard({
     handleBadgeDelete,
     toggleSeriesHidden,
     toggleItem,
+    canStartTogether,
+    chartStart,
+    setChartStart,
   };
 }
 
@@ -1428,6 +1455,9 @@ export function PerformanceChartCard({
     handleBadgeDelete,
     toggleSeriesHidden,
     toggleItem,
+    canStartTogether,
+    chartStart,
+    setChartStart,
   } = card;
 
   const selectedIds = useMemo(() => new Set(selectedItems.map((item) => item.id)), [selectedItems]);
@@ -1504,6 +1534,19 @@ export function PerformanceChartCard({
             suggestions={suggestedBenchmarks}
             isMobile={isMobile}
           />
+          {canStartTogether && (
+            <AnimatedToggleGroup<ChartStart>
+              items={[
+                { value: "own", label: t("performance:chart_start.own") },
+                { value: "same", label: t("performance:chart_start.same") },
+              ]}
+              value={chartStart}
+              onValueChange={setChartStart}
+              size="compact"
+              className="ms-auto shrink-0"
+              aria-label={t("performance:chart_start.label")}
+            />
+          )}
         </div>
 
         {performanceData && performanceData.length > 0 && isMobile && (

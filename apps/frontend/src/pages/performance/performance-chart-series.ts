@@ -3,6 +3,9 @@ import type { PerformanceResult, PerformanceReturnViewKey, ReturnData } from "@/
 
 export type PerformanceMetric = ChosenReturnView | "volatility" | "drawdown";
 
+/** Where compared lines start: each on its own first day, or on the selected line's. */
+export type ChartStart = "own" | "same";
+
 export interface ComparablePerformanceSeries extends PerformanceResult {
   id: string;
   name: string;
@@ -93,6 +96,47 @@ export function comparablePerformanceChartData(
       ...(item.type ? { type: item.type } : {}),
     }),
   );
+}
+
+/**
+ * Lines restarted on the selected line's first day, at its value there, so a
+ * benchmark shows what it did over the same days as the selected line. The
+ * selected line keeps its points and ends on its figure; a line that starts
+ * later keeps its own start. Only time-weighted curves compound, so only they
+ * can be restarted.
+ */
+export function alignToSelectedStart(data: ComparableChartDataItem[]): ComparableChartDataItem[] {
+  const [anchor, ...others] = data;
+  if (!anchor?.returns.length) return data;
+  const start = anchor.returns[0];
+  const startGrowth = 1 + Number(start.value);
+
+  const aligned = others.flatMap((item) => {
+    if (!item.returns.length || item.returns[0].date >= start.date) return [item];
+    const fromStart = item.returns.filter((point) => point.date >= start.date);
+    // A benchmark keeps its last price's return over a closed market, so it
+    // has a value on the selected line's first day. An account restarts on
+    // its first point from that day.
+    const startValue =
+      item.type === "symbol" ? seriesValueOn(item, start.date) : (fromStart[0]?.value ?? null);
+    if (startValue == null) return [];
+    const points =
+      item.type !== "symbol" || fromStart[0]?.date === start.date
+        ? fromStart
+        : [{ date: start.date, value: startValue }, ...fromStart];
+    const base = 1 + Number(startValue);
+    if (points.length < 2 || !Number.isFinite(base) || base === 0) return [];
+    return [
+      {
+        ...item,
+        returns: points.map((point) => ({
+          date: point.date,
+          value: ((1 + Number(point.value)) / base) * startGrowth - 1,
+        })),
+      },
+    ];
+  });
+  return [anchor, ...aligned];
 }
 
 /**

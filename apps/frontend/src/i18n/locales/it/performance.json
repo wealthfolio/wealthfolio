@@ -212,6 +212,11 @@
     "hide_on_chart": "Nascondi {{name}} nel grafico",
     "show_on_chart": "Mostra {{name}} nel grafico"
   },
+  "chart_start": {
+    "label": "Inizio delle linee",
+    "own": "Inizio proprio",
+    "same": "Stesso inizio"
+  },
   "charts": {
     "add": "Aggiungi grafico",
     "add_to_chart": "Aggiungi al grafico",

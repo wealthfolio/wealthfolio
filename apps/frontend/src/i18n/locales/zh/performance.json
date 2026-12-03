@@ -211,6 +211,11 @@
     "hide_on_chart": "在图表中隐藏 {{name}}",
     "show_on_chart": "在图表中显示 {{name}}"
   },
+  "chart_start": {
+    "label": "曲线起点",
+    "own": "各自起点",
+    "same": "相同起点"
+  },
   "charts": {
     "add": "添加图表",
     "add_to_chart": "添加到图表",
