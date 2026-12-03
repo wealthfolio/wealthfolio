@@ -135,7 +135,9 @@ export function useCalculatePerformanceHistory({
   const startAccountQuery = accountQueries[Math.max(startAccountIndex, 0)];
   const startAccountDate = seriesStartDate(startAccountQuery);
   const fallbackStartDate = isAllTime ? earliestSeriesDate(accountQueries) : startDate;
+  // An incomplete range sends no request, so nothing is waited for.
   const waitingForAccounts =
+    enabled &&
     startAccountQuery !== undefined &&
     (!settled(startAccountQuery) ||
       (startAccountDate === undefined && isAllTime && !accountQueries.every(settled)));

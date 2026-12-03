@@ -404,6 +404,18 @@ describe("useCalculatePerformanceHistory benchmark start", () => {
     expect(symbolStarts()).toEqual(["2023-03-28"]);
   });
 
+  it("does not report a benchmark as loading while the range is incomplete", async () => {
+    backend({ "acc-1": accountFrom("2023-03-28"), "^GSPC": benchmarkFrom("2010-01-01") });
+
+    const { result } = renderHistory([ACCOUNT, BENCHMARK], {
+      from: new Date(2026, 2, 4),
+      to: undefined,
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(mocks.calculatePerformanceHistory).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["no account is compared", [BENCHMARK], {}],
     ["the account fails", [ACCOUNT, BENCHMARK], { "acc-1": new Error("account failed") }],
