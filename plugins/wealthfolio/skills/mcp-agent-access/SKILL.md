@@ -47,17 +47,39 @@ budgets, accounts, holdings, or market data depending on what you tick.
 
 ### Claude Code
 
-Avoid typing the token on the command line (shell history). Read it silently,
-then reference the variable:
+Prefer a `.mcp.json` (or user MCP config) entry that expands the token from the
+environment at runtime, so it never appears in process arguments:
 
-```bash
-read -rs WEALTHFOLIO_TOKEN && export WEALTHFOLIO_TOKEN
-claude mcp add --scope user --transport http wealthfolio http://127.0.0.1:PORT/mcp --header "Authorization: Bearer $WEALTHFOLIO_TOKEN"
+```json
+{
+  "mcpServers": {
+    "wealthfolio": {
+      "type": "http",
+      "url": "http://127.0.0.1:PORT/mcp",
+      "headers": {
+        "Authorization": "Bearer ${WEALTHFOLIO_TOKEN}"
+      }
+    }
+  }
+}
 ```
 
-The shell expands `$WEALTHFOLIO_TOKEN` before the client runs, so history stores
-only the variable reference. The client may still write the resolved header into
-its own config.
+Export `WEALTHFOLIO_TOKEN` in the environment that launches Claude Code (Claude
+Code expands `${VAR}` in `url` and `headers`; see
+https://code.claude.com/docs/en/mcp). Unset it when finished.
+
+One-shot CLI registration (known limit: the shell expands `$WEALTHFOLIO_TOKEN`
+into `claude`'s argv, so the token is briefly visible in that process's argument
+list). Keep the variable unexported and clear it afterwards:
+
+```bash
+read -rs WEALTHFOLIO_TOKEN
+claude mcp add --scope user --transport http wealthfolio http://127.0.0.1:PORT/mcp --header "Authorization: Bearer $WEALTHFOLIO_TOKEN"
+unset WEALTHFOLIO_TOKEN
+```
+
+Avoid typing the token on the command line (shell history). The client may still
+write the resolved header into its own config.
 
 ### Codex / ChatGPT desktop (`~/.codex/config.toml`)
 
