@@ -1250,6 +1250,7 @@
     "markPaused": "일시 중지됨으로 표시",
     "markActive": "활성으로 표시",
     "markCancelled": "해지됨으로 표시",
+    "markNotRecurring": "정기 결제가 아님",
     "history": "최근 12개월",
     "historyLabel_one": "최근 12개월 중 {{count}}개월 지불",
     "historyLabel_other": "최근 12개월 중 {{count}}개월 지불",

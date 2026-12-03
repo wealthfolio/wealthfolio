@@ -1261,6 +1261,7 @@
     "markPaused": "標記為已暫停",
     "markActive": "標記為有效",
     "markCancelled": "標記為已取消",
+    "markNotRecurring": "不是定期付款",
     "history": "最近 12 個月",
     "historyLabel_one": "最近 12 個月中有 {{count}} 個月付款",
     "historyLabel_other": "最近 12 個月中有 {{count}} 個月付款",
