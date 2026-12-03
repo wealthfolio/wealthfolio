@@ -228,25 +228,11 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
 
             <div className="space-y-2">
               <Label id={`${id}-cadence`}>{t("spending:makeRecurring.howOften")}</Label>
-              <RadioGroup
+              <CadencePicker
                 value={cadence}
-                onValueChange={(value) => setCadence(value as SubscriptionCadence)}
-                aria-labelledby={`${id}-cadence`}
-                className="grid gap-2"
-              >
-                {CADENCES.map((option) => (
-                  <label
-                    key={option}
-                    className={cn(
-                      "hover:bg-muted/40 flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
-                      cadence === option && "border-foreground/40 bg-muted/40",
-                    )}
-                  >
-                    <RadioGroupItem value={option} />
-                    {text.schedule({ cadence: option, nextDate: null })}
-                  </label>
-                ))}
-              </RadioGroup>
+                onChange={setCadence}
+                labelledBy={`${id}-cadence`}
+              />
               <p className="text-muted-foreground text-xs">
                 {t("spending:makeRecurring.from", { date: text.date(anchorDate) })}
               </p>
@@ -263,5 +249,38 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
         </form>
       </SheetContent>
     </Sheet>
+  );
+}
+
+interface CadencePickerProps {
+  value: SubscriptionCadence;
+  onChange: (cadence: SubscriptionCadence) => void;
+  /** The id of the label that names it. */
+  labelledBy: string;
+}
+
+/** How often a recurring payment comes, one of the cadences detection knows. */
+export function CadencePicker({ value, onChange, labelledBy }: CadencePickerProps) {
+  const text = useSubscriptionText();
+  return (
+    <RadioGroup
+      value={value}
+      onValueChange={(next) => onChange(next as SubscriptionCadence)}
+      aria-labelledby={labelledBy}
+      className="grid gap-2"
+    >
+      {CADENCES.map((option) => (
+        <label
+          key={option}
+          className={cn(
+            "hover:bg-muted/40 flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
+            value === option && "border-foreground/40 bg-muted/40",
+          )}
+        >
+          <RadioGroupItem value={option} />
+          {text.schedule({ cadence: option, nextDate: null })}
+        </label>
+      ))}
+    </RadioGroup>
   );
 }

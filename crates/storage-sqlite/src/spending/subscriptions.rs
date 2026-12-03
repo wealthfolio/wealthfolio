@@ -214,16 +214,25 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     }
                     subscription.status = status;
                 }
+                let terms_change = patch.expected_amount.is_some()
+                    || patch.cadence.is_some()
+                    || patch.anchor_date.is_some();
+                // Its dismissed duplicates would not be duplicates of the new
+                // amount or schedule, and would be listed beside it.
+                if terms_change && patch.status != Some(SubscriptionStatus::Dismissed) {
+                    delete_all(
+                        tx,
+                        duplicates.into_iter().filter(Subscription::is_dismissed),
+                    )?;
+                }
                 if let Some(amount) = patch.expected_amount {
-                    // Its dismissed duplicates would not be duplicates of the
-                    // new amount, and would be listed beside it.
-                    if patch.status != Some(SubscriptionStatus::Dismissed) {
-                        delete_all(
-                            tx,
-                            duplicates.into_iter().filter(Subscription::is_dismissed),
-                        )?;
-                    }
                     subscription.expected_amount = amount;
+                }
+                if let Some(cadence) = patch.cadence {
+                    subscription.cadence = cadence;
+                }
+                if let Some(anchor_date) = patch.anchor_date {
+                    subscription.anchor_date = anchor_date;
                 }
                 subscription.updated_at = Utc::now();
                 save_changed(tx, &subscription)?;
