@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
@@ -21,6 +22,9 @@ import {
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
 import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
+import type { SubscriptionView } from "../types/subscription";
+import { MakeRecurringSheet, RecurringMenuItem, recurringDirection } from "./make-recurring";
+import { SubscriptionSheet } from "./subscription-sheet";
 
 export interface TransactionRowActionsProps {
   row: TransactionRowVM;
@@ -63,8 +67,11 @@ export function TransactionRowActions({
   // Loans take payments only as withdrawals from a cash account.
   const canPayLoan =
     !!onLoanPayment && activityType === "WITHDRAWAL" && account?.accountType === AccountType.CASH;
+  const direction = recurringDirection(a);
+  const [recurring, setRecurring] = useState<SubscriptionView | "new" | null>(null);
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -94,6 +101,13 @@ export function TransactionRowActions({
             <Icons.SplitHorizontal className="me-2 h-4 w-4" aria-hidden="true" />
             {t("spending:transactions.splitTransaction")}
           </DropdownMenuItem>
+        )}
+        {direction && (
+          <RecurringMenuItem
+            activity={a}
+            onView={setRecurring}
+            onMake={() => setRecurring("new")}
+          />
         )}
         <DropdownMenuItem onClick={() => onDuplicate(row)}>
           <Icons.Copy className="me-2 h-4 w-4" aria-hidden="true" />
@@ -132,5 +146,11 @@ export function TransactionRowActions({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    {recurring === "new" && direction ? (
+      <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
+    ) : recurring && recurring !== "new" ? (
+      <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+    ) : null}
+    </>
   );
 }
