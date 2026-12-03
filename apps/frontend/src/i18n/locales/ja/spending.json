@@ -1249,6 +1249,7 @@
     "markPaused": "一時停止中にする",
     "markActive": "有効にする",
     "markCancelled": "解約済みにする",
+    "markNotRecurring": "定期的な支払いではない",
     "history": "過去12か月",
     "historyLabel_one": "過去12か月のうち {{count}} か月で支払い",
     "historyLabel_other": "過去12か月のうち {{count}} か月で支払い",

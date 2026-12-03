@@ -1331,6 +1331,7 @@
     "markPaused": "Marcar como em pausa",
     "markActive": "Marcar como ativa",
     "markCancelled": "Marcar como cancelada",
+    "markNotRecurring": "Não é um pagamento recorrente",
     "history": "Últimos 12 meses",
     "historyLabel_one": "Pago em {{count}} dos últimos 12 meses",
     "historyLabel_many": "Pago em {{count}} dos últimos 12 meses",

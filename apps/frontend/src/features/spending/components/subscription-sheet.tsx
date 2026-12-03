@@ -222,6 +222,16 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
                   {t("spending:subscriptions.markCancelled")}
                 </Button>
               )}
+              {/* Saved by mistake: it goes with the dismissed ones and is not found again. */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => save({ status: "dismissed" })}
+              >
+                {t("spending:subscriptions.markNotRecurring")}
+              </Button>
             </div>
           </section>
         </div>

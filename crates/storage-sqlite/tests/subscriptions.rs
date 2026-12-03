@@ -394,7 +394,7 @@ async fn a_decision_is_saved_once_and_the_last_one_counts() {
 
 #[tokio::test]
 async fn a_decision_needs_a_payee_and_valid_values() {
-    use SubscriptionStatus::{Active, Cancelled, Dismissed, Paused};
+    use SubscriptionStatus::{Active, Cancelled, Paused};
     let fixture = Fixture::new().await;
     fixture.pay_monthly("netflix", &["2026-01", "2026-02", "2026-03"]);
     let found = fixture.proposal().await;
@@ -436,7 +436,6 @@ async fn a_decision_needs_a_payee_and_valid_values() {
         };
         fixture.service.update(&id, patch)
     };
-    assert!(update(Some(Dismissed), None).await.is_err());
     assert!(update(None, Some(amount("-1"))).await.is_err());
     let missing = fixture
         .service
@@ -457,6 +456,51 @@ async fn a_decision_needs_a_payee_and_valid_values() {
         assert!(view.last_payment.is_some());
         assert!(overview.totals.is_empty() && overview.proposals.is_empty());
     }
+}
+
+/// One saved by mistake is not a recurring payment after all: it joins the
+/// dismissed ones, with its duplicates gone so none counts in its place, and
+/// is not found again. Confirmed again, it is back.
+#[tokio::test]
+async fn a_saved_subscription_can_be_dismissed_and_confirmed_again() {
+    use SubscriptionStatus::{Active, Dismissed};
+    let fixture = Fixture::new().await;
+    fixture.pay_monthly("netflix", &["2026-01", "2026-02", "2026-03"]);
+    let found = fixture.proposal().await;
+    let id = fixture
+        .service
+        .decide(decision(&found, Active))
+        .await
+        .unwrap()
+        .id;
+    // The same series, saved on another device.
+    fixture.execute(&format!(
+        "INSERT INTO spending_subscriptions VALUES ('other', 'netflix', 'outflow', 'EUR', \
+         'monthly', '{}', '{}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        found.anchor_date, found.expected_amount
+    ));
+    let overview = fixture.overview().await;
+    assert_eq!(overview.subscriptions[0].duplicate_ids, vec!["other"]);
+
+    let patch = |status| UpdateSubscription {
+        status: Some(status),
+        expected_amount: None,
+    };
+    fixture.service.update(&id, patch(Dismissed)).await.unwrap();
+    let overview = fixture.overview().await;
+    assert!(overview.subscriptions.is_empty() && overview.proposals.is_empty());
+    assert!(overview.totals.is_empty());
+    assert_eq!(overview.dismissed[0].subscription.id, id);
+    assert_eq!(fixture.stored(), 1);
+    assert!(fixture
+        .sent()
+        .iter()
+        .any(|sent| sent.0 == op(SyncOperation::Delete) && sent.1 == "other"));
+
+    fixture.service.update(&id, patch(Active)).await.unwrap();
+    let overview = fixture.overview().await;
+    assert!(overview.dismissed.is_empty());
+    assert_eq!(overview.subscriptions[0].subscription.id, id);
 }
 
 /// Without its payee, a subscription has no effect, whatever its status, and

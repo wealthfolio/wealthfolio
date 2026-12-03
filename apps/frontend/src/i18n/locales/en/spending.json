@@ -1260,6 +1260,7 @@
     "markPaused": "Mark as paused",
     "markActive": "Mark as active",
     "markCancelled": "Mark as cancelled",
+    "markNotRecurring": "Not a recurring payment",
     "history": "Last 12 months",
     "historyLabel_one": "Paid in {{count}} of the last 12 months",
     "historyLabel_other": "Paid in {{count}} of the last 12 months",

@@ -1544,6 +1544,7 @@
     "markPaused": "وضع علامة متوقف مؤقتًا",
     "markActive": "وضع علامة نشط",
     "markCancelled": "وضع علامة ملغى",
+    "markNotRecurring": "ليست دفعة متكررة",
     "history": "آخر 12 شهرًا",
     "historyLabel_zero": "لم يُدفع في أي من آخر 12 شهرًا",
     "historyLabel_one": "دُفع في شهر واحد من آخر 12 شهرًا",
