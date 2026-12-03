@@ -8930,27 +8930,16 @@ mod tests {
         let mut row = described_deposit("edited", Some("CARD TESCO 3021"));
         row.idempotency_key = Some("import-key".to_string());
         let id = repo.create_activity(row).await.expect("create").id;
-        let edit = |description: &str| ActivityUpdate {
-            description: Some(description.to_string()),
-            unlink_transfer_pair_id: None,
-            split_review: None,
-            id: id.clone(),
-            account_id: "acc-floor".to_string(),
-            asset: None,
-            activity_type: "DEPOSIT".to_string(),
-            subtype: None,
-            activity_date: "2024-03-01T00:00:00Z".to_string(),
-            quantity: None,
-            unit_price: None,
-            currency: "USD".to_string(),
-            fee: None,
-            tax: None,
-            amount: None,
-            status: None,
-            needs_review: None,
-            notes: None,
-            fx_rate: None,
-            metadata: None,
+        let edit = |description: &str| -> ActivityUpdate {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": "acc-floor",
+                "activityType": "DEPOSIT",
+                "activityDate": "2024-03-01T00:00:00Z",
+                "currency": "USD",
+                "description": description,
+            }))
+            .expect("description-only update")
         };
         let last_payload = |conn: &mut SqliteConnection| {
             let payloads = sync_outbox::table
@@ -8967,10 +8956,22 @@ mod tests {
                 .expect("payload")
         };
 
-        let updated = repo.update_activity(edit("Tesco")).await.expect("edit");
-        assert_eq!(updated.description.as_deref(), Some("Tesco"));
-        assert_eq!(updated.idempotency_key.as_deref(), Some("import-key"));
+        repo.update_activity(edit("Tesco")).await.expect("edit");
+        let assert_stored = |description: &str| {
+            let stored = repo.get_activity(&id).expect("read edited activity");
+            assert_eq!(stored.description.as_deref(), Some(description));
+            assert_eq!(stored.notes.as_deref(), Some("My note"));
+            assert_eq!(stored.idempotency_key.as_deref(), Some("import-key"));
+        };
+        assert_stored("Tesco");
         assert_eq!(last_payload(&mut conn)["description"], "Tesco");
+
+        let bulk = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("Tesco Express")], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert!(bulk.errors.is_empty());
+        assert_stored("Tesco Express");
 
         let cleared = repo
             .bulk_mutate_activities(Vec::new(), vec![edit("  ")], Vec::new())
@@ -8981,7 +8982,9 @@ mod tests {
         assert_eq!(cleared.description, None);
         assert_eq!(cleared.idempotency_key.as_deref(), Some("import-key"));
         assert_eq!(last_payload(&mut conn)["description"], "");
-        assert_eq!(repo.get_activity(&id).expect("read").description, None);
+        let stored = repo.get_activity(&id).expect("read bulk update");
+        assert_eq!(stored.description, None);
+        assert_eq!(stored.notes.as_deref(), Some("My note"));
     }
 
     /// A manual activity without a description leaves the field out of its

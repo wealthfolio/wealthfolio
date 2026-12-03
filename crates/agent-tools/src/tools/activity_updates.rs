@@ -222,8 +222,7 @@ fn parse_row(raw: &Value) -> Result<(String, UpdateRow), String> {
 }
 
 /// The core update for `row`: what the row names, and the stored value of
-/// each required field it omits. `notes` is filled too, because core stores
-/// the notes as given.
+/// each required field it omits.
 fn build_update(row: &UpdateRow, existing: &Activity) -> Result<ActivityUpdate, String> {
     let activity_type = match non_empty(&row.activity_type, "activityType")? {
         Some(activity_type) => validate_activity_type(&activity_type)

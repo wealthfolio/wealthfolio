@@ -904,6 +904,27 @@ describe("Spending integration grant separation", () => {
 });
 
 describe("addon activity update payload boundary", () => {
+  it("forwards description-only edits without adding notes", async () => {
+    const updateActivity = vi.fn();
+    const saveActivities = vi.fn();
+    const api = createSDKHostAPIBridge({
+      updateActivity,
+      saveActivities,
+    } as unknown as InternalHostAPI);
+    const update = {
+      id: "a",
+      accountId: "account",
+      activityType: "DEPOSIT",
+      activityDate: "2026-04-01",
+      currency: "USD",
+      description: "Corrected bank text",
+    };
+    await api.activities.update(update);
+    await api.activities.saveMany({ updates: [update] });
+    expect(updateActivity.mock.calls[0][0]).toStrictEqual(update);
+    expect(saveActivities.mock.calls[0][0]).toStrictEqual({ updates: [update] });
+  });
+
   it.each(["update", "array", "object"] as const)(
     "does not forward native controls through %s with only that method granted",
     async (shape) => {
