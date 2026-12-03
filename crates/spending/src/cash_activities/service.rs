@@ -503,9 +503,14 @@ impl CashActivityService {
                 CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
                 _ => continue,
             };
-            let Some(payee) = row.payee else {
+            let Some(payee) = row.payee.clone() else {
                 continue;
             };
+            let category_id = row
+                .effective_allocations()
+                .into_iter()
+                .max_by(|a, b| a.amount.abs().cmp(&b.amount.abs()))
+                .map(|allocation| allocation.category_id);
             found.payments.push(PayeePayment {
                 payee,
                 direction,
@@ -518,6 +523,7 @@ impl CashActivityService {
                     // Only spending can be excluded. In part, it still shows.
                     excluded: direction == PaymentDirection::Outflow
                         && row.visible_spending_amount == 0.0,
+                    category_id,
                 },
             });
         }
