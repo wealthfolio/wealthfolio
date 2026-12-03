@@ -271,9 +271,12 @@ function ScheduleRow({ subscription, pending, onSave }: ScheduleRowProps) {
   const [cadence, setCadence] = useState(savedCadence);
   const [day, setDay] = useState<Date | undefined>(() => parseLocalDate(savedDay));
   const dayKey = day ? formatDateISO(day) : undefined;
+  const cadenceChanged = cadence !== savedCadence;
+  // With another cadence the day shown is saved too: the dates then follow
+  // from it, not from the day it was first due.
   const patch: UpdateSubscription = {
-    ...(cadence !== savedCadence && { cadence }),
-    ...(dayKey && dayKey !== savedDay && { anchorDate: dayKey }),
+    ...(cadenceChanged && { cadence }),
+    ...(dayKey && (cadenceChanged || dayKey !== savedDay) && { anchorDate: dayKey }),
   };
   const canSave = !pending && !!dayKey && Object.keys(patch).length > 0;
   const label = t("spending:subscriptions.schedule");

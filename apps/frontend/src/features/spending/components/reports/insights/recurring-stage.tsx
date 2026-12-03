@@ -166,9 +166,7 @@ export function RecurringStage() {
           <Card className="p-5">
             <DueCalendar subscriptions={subscriptions} />
           </Card>
-          <Card className="p-5">
-            <WhereItGoes active={active} currency={currency} />
-          </Card>
+          <WhereItGoes active={active} currency={currency} />
         </div>
       </div>
       {open && (
@@ -195,7 +193,8 @@ function Summary({
   const income = totals.find(({ direction }) => direction === "inflow");
   const month = dayKey(new Date()).slice(0, 7);
   const groups = groupByMonth(active, month);
-  const paidCount = groups.paid.length;
+  // Of what is paid out, as the bar and what is left are.
+  const paidCount = groups.paid.filter(isSpending).length;
   const dueCount = paidCount + groups.comingUp.filter(isSpending).length;
   const progress = spending?.thisMonth;
   const share =
@@ -440,11 +439,13 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
     for (const { date, amount } of subscription.payments) {
       if (date.startsWith(month)) add(date, { subscription, amount, paid: true });
     }
+    const { nextDate, late, newAmount, expectedAmount } = subscription;
     for (const date of subscription.dueDates) {
-      // A due day paid already shows as paid.
-      const settled = days.get(date)?.some((entry) => entry.subscription === subscription);
-      if (date.startsWith(month) && !settled) {
-        add(date, { subscription, amount: subscription.expectedAmount, paid: false });
+      // A due day before the next one was paid, on it or a day near it, which
+      // shows as paid; or it was missed.
+      const open = !nextDate || date >= nextDate || date === late?.expectedDate;
+      if (date.startsWith(month) && open) {
+        add(date, { subscription, amount: newAmount ?? expectedAmount, paid: false });
       }
     }
   }
@@ -517,9 +518,7 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
               </span>
             );
           }
-          return (
-            <CalendarDay key={day} day={day} entries={entries} className={className} />
-          );
+          return <CalendarDay key={day} day={day} entries={entries} className={className} />;
         })}
       </div>
       <p className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -571,7 +570,9 @@ function CalendarDay({ day, entries, className }: CalendarDayProps) {
                 <span dir="auto" className="block truncate font-medium">
                   {subscription.payee.name}
                 </span>
-                <span className={cn("block text-xs", paid ? "text-success" : "text-muted-foreground")}>
+                <span
+                  className={cn("block text-xs", paid ? "text-success" : "text-muted-foreground")}
+                >
                   {paid ? t("spending:recurring.legendPaid") : t("spending:recurring.legendDue")}
                 </span>
               </span>
@@ -606,7 +607,7 @@ function WhereItGoes({ active, currency }: { active: SubscriptionView[]; currenc
   const largest = Math.max(...rows.map(([, amount]) => amount), 0);
   if (rows.length === 0) return null;
   return (
-    <section className="space-y-3">
+    <Card className="space-y-3 p-5">
       <h2 className="text-base font-semibold tracking-tight">
         {t("spending:recurring.whereItGoes")}
       </h2>
@@ -643,7 +644,7 @@ function WhereItGoes({ active, currency }: { active: SubscriptionView[]; currenc
           );
         })}
       </ul>
-    </section>
+    </Card>
   );
 }
 

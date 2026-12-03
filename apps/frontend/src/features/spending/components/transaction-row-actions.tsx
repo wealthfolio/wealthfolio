@@ -72,85 +72,85 @@ export function TransactionRowActions({
 
   return (
     <>
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className={triggerClassName}
-            aria-label={t("spending:transactions.rowActions")}
-          />
-        }
-      >
-        <Icons.MoreVertical className="h-4 w-4" aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => onEdit(row)}>
-          <Icons.Pencil className="me-2 h-4 w-4" aria-hidden="true" />
-          {t("common:edit")}
-        </DropdownMenuItem>
-        {canMarkReimbursement && (
-          <DropdownMenuItem onClick={() => onMarkReimbursement(row)}>
-            <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />
-            {t("spending:transactions.markReimbursement")}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className={triggerClassName}
+              aria-label={t("spending:transactions.rowActions")}
+            />
+          }
+        >
+          <Icons.MoreVertical className="h-4 w-4" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={() => onEdit(row)}>
+            <Icons.Pencil className="me-2 h-4 w-4" aria-hidden="true" />
+            {t("common:edit")}
           </DropdownMenuItem>
-        )}
-        {!isNeutral && (
-          <DropdownMenuItem onClick={() => onEditSplits(row)}>
-            <Icons.SplitHorizontal className="me-2 h-4 w-4" aria-hidden="true" />
-            {t("spending:transactions.splitTransaction")}
+          {canMarkReimbursement && (
+            <DropdownMenuItem onClick={() => onMarkReimbursement(row)}>
+              <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />
+              {t("spending:transactions.markReimbursement")}
+            </DropdownMenuItem>
+          )}
+          {!isNeutral && (
+            <DropdownMenuItem onClick={() => onEditSplits(row)}>
+              <Icons.SplitHorizontal className="me-2 h-4 w-4" aria-hidden="true" />
+              {t("spending:transactions.splitTransaction")}
+            </DropdownMenuItem>
+          )}
+          {direction && (
+            <RecurringMenuItem
+              activity={a}
+              onView={setRecurring}
+              onMake={() => setRecurring("new")}
+            />
+          )}
+          <DropdownMenuItem onClick={() => onDuplicate(row)}>
+            <Icons.Copy className="me-2 h-4 w-4" aria-hidden="true" />
+            {t("spending:transactions.duplicate")}
           </DropdownMenuItem>
-        )}
-        {direction && (
-          <RecurringMenuItem
-            activity={a}
-            onView={setRecurring}
-            onMake={() => setRecurring("new")}
-          />
-        )}
-        <DropdownMenuItem onClick={() => onDuplicate(row)}>
-          <Icons.Copy className="me-2 h-4 w-4" aria-hidden="true" />
-          {t("spending:transactions.duplicate")}
-        </DropdownMenuItem>
-        {isTransfer && (onLinkTransfer || onUnlinkTransfer) ? (
-          transferLinkStatus === "linked" ? (
-            onUnlinkTransfer ? (
-              <DropdownMenuItem onClick={() => onUnlinkTransfer(row)}>
-                <Icons.Unlink className="me-2 h-4 w-4" aria-hidden="true" />
-                {t("spending:transactions.unlinkTransfer")}
+          {isTransfer && (onLinkTransfer || onUnlinkTransfer) ? (
+            transferLinkStatus === "linked" ? (
+              onUnlinkTransfer ? (
+                <DropdownMenuItem onClick={() => onUnlinkTransfer(row)}>
+                  <Icons.Unlink className="me-2 h-4 w-4" aria-hidden="true" />
+                  {t("spending:transactions.unlinkTransfer")}
+                </DropdownMenuItem>
+              ) : null
+            ) : onLinkTransfer ? (
+              <DropdownMenuItem onClick={() => onLinkTransfer(row)}>
+                <Icons.Link className="me-2 h-4 w-4" aria-hidden="true" />
+                {t("spending:transactions.linkTransfer")}
               </DropdownMenuItem>
             ) : null
-          ) : onLinkTransfer ? (
+          ) : null}
+          {onLinkTransfer && canConvertToTransfer(a, account?.accountType) ? (
             <DropdownMenuItem onClick={() => onLinkTransfer(row)}>
-              <Icons.Link className="me-2 h-4 w-4" aria-hidden="true" />
-              {t("spending:transactions.linkTransfer")}
+              <Icons.ArrowLeftRight className="me-2 h-4 w-4" aria-hidden="true" />
+              {t("spending:transactions.convertToTransfer")}
             </DropdownMenuItem>
-          ) : null
-        ) : null}
-        {onLinkTransfer && canConvertToTransfer(a, account?.accountType) ? (
-          <DropdownMenuItem onClick={() => onLinkTransfer(row)}>
-            <Icons.ArrowLeftRight className="me-2 h-4 w-4" aria-hidden="true" />
-            {t("spending:transactions.convertToTransfer")}
+          ) : null}
+          {canPayLoan && (
+            <DropdownMenuItem onClick={() => onLoanPayment(row)}>
+              <Icons.Link className="me-2 h-4 w-4" aria-hidden="true" />
+              {t("asset:loanPayments.menu")}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem className="text-destructive" onClick={() => onDelete(row)}>
+            <Icons.Trash className="me-2 h-4 w-4" aria-hidden="true" />
+            {t("common:delete")}
           </DropdownMenuItem>
-        ) : null}
-        {canPayLoan && (
-          <DropdownMenuItem onClick={() => onLoanPayment(row)}>
-            <Icons.Link className="me-2 h-4 w-4" aria-hidden="true" />
-            {t("asset:loanPayments.menu")}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem className="text-destructive" onClick={() => onDelete(row)}>
-          <Icons.Trash className="me-2 h-4 w-4" aria-hidden="true" />
-          {t("common:delete")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    {recurring === "new" && direction ? (
-      <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
-    ) : recurring && recurring !== "new" ? (
-      <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
-    ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {recurring === "new" && direction ? (
+        <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
+      ) : recurring && recurring !== "new" ? (
+        <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+      ) : null}
     </>
   );
 }

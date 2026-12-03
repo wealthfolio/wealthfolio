@@ -17,9 +17,9 @@ use wealthfolio_spending::activity_assignments::ActivityTaxonomyAssignmentServic
 use wealthfolio_spending::cash_activities::CashActivityService;
 use wealthfolio_spending::events::EventsService;
 use wealthfolio_spending::recurring::{
-    Cadence, MonthProgress, NewSubscription, PaymentDirection, Subscription, SubscriptionProposal,
-    SubscriptionRepositoryTrait, SubscriptionService, SubscriptionStatus, SubscriptionsOverview,
-    UpdateSubscription,
+    Cadence, MonthProgress, NewSubscription, PaymentDirection, SeriesPayment, Subscription,
+    SubscriptionProposal, SubscriptionRepositoryTrait, SubscriptionService, SubscriptionStatus,
+    SubscriptionView, SubscriptionsOverview, UpdateSubscription,
 };
 use wealthfolio_spending::settings::{SpendingSettingsService, SpendingSettingsUpdate};
 use wealthfolio_storage_sqlite::accounts::AccountRepository;
@@ -764,14 +764,25 @@ async fn a_new_price_is_offered_and_kept_with_its_subscription() {
         .saved("netflix", "EUR", "10", Cadence::Monthly)
         .await;
     let pay = |day| fixture.pay("checking", "WITHDRAWAL", "netflix", day, "13");
+    let paid = |view: &SubscriptionView| -> Vec<String> {
+        let month = |payment: &SeriesPayment| payment.date.format("%m").to_string();
+        view.payments.iter().map(month).collect()
+    };
     pay("2026-03-05");
-    assert_eq!(fixture.overview().await.subscriptions[0].new_amount, None);
+    let overview = fixture.overview().await;
+    assert_eq!(overview.subscriptions[0].new_amount, None);
+    assert_eq!(
+        paid(&overview.subscriptions[0]),
+        ["12", "01", "02"],
+        "one of another amount can be anything"
+    );
     pay("2026-04-05");
     let overview = fixture.overview().await;
     let view = &overview.subscriptions[0];
     assert_eq!(view.new_amount, Some(amount("13")));
     assert_eq!(view.subscription.expected_amount, amount("10"));
     assert_eq!(view.late, None, "it was paid");
+    assert_eq!(paid(view), ["12", "01", "02", "03", "04"]);
 
     let patch = UpdateSubscription {
         expected_amount: Some(amount("13")),
@@ -781,6 +792,11 @@ async fn a_new_price_is_offered_and_kept_with_its_subscription() {
     let overview = fixture.overview().await;
     assert_eq!(overview.subscriptions[0].new_amount, None);
     assert!(overview.proposals.is_empty());
+    assert_eq!(
+        paid(&overview.subscriptions[0]),
+        ["12", "01", "02", "03", "04"],
+        "those at the old price stay"
+    );
 }
 
 /// An amount set by hand may never be paid. Two payments after that offer the
