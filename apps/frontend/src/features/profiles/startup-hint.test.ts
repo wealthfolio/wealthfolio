@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it } from "vitest";
 import { clearOpeningProfile, openingProfileHint, rememberOpeningProfile } from "./startup-hint";
 beforeEach(() => sessionStorage.clear());

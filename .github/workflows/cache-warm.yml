@@ -12,7 +12,7 @@ name: Warm Rust Cache
 # macOS release jobs (~18 min cold) are deliberately not warmed to stay under
 # the 10 GB per-repo cache limit; Linux and Windows are the expensive ones.
 #
-# warm-pr-check seeds the cache that pr-check.yml's Rust Check restores; PR
+# warm-pr-check seeds the cache that pr-check.yml's Rust jobs restore; PR
 # runs restore it without saving.
 #
 # warm-docker-deps exports the Dockerfile's dependency layers to the
@@ -142,7 +142,8 @@ jobs:
 
   warm-pr-check:
     # Keep runs-on, env, toolchain setup, cache inputs and cargo builds in sync
-    # with the rust-check job in pr-check.yml; any drift makes PRs build cold.
+    # with the Rust jobs (rust-lint, rust-tests, rust-server-check) in
+    # pr-check.yml; any drift makes PRs build cold.
     runs-on: ubuntu-latest
     env:
       CARGO_INCREMENTAL: 0
@@ -173,7 +174,7 @@ jobs:
           dist/index.html
 
       - name: Build PR check dependencies
-        # Rust Check's builds without running tests. Lint and test flags only
+        # PR Rust jobs' builds without running tests. Lint and test flags only
         # affect workspace crates, which rust-cache prunes.
         run: |
           cargo clippy --locked --workspace --all-targets --all-features

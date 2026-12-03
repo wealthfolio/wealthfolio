@@ -72,7 +72,6 @@
         "dragDropEnabled": false,
         "fullscreen": false,
         "resizable": true,
-        "theme": "Light",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "title": "Wealthfolio",

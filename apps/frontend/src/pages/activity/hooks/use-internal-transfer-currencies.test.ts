@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, renderHook } from "@/test/render";
 import { useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";

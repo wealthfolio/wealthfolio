@@ -76,8 +76,8 @@ impl PriceStalenessCheck {
 
         // Only check assets that use market pricing
         // Note: We check all market-priced holdings, not just those with market_value > 0,
-        // because assets with no quotes will have market_value = 0 (price * quantity = 0)
-        // and we want to detect those as "missing price" issues.
+        // because assets with no quotes have no market price (their value, if any, is their
+        // cost) and we want to detect those as "missing price" issues.
         let market_priced: Vec<_> = holdings.iter().filter(|h| h.uses_market_pricing).collect();
         let manual_without_value: Vec<_> = holdings
             .iter()
@@ -264,8 +264,10 @@ impl PriceStalenessCheck {
                     latest_quote_times,
                     "MISSING_MARKET_QUOTE",
                     "No market price",
-                    "These holdings have no market price on record, so their value can't be \
-                     computed. The symbol may be unresolved or the data provider has no data.",
+                    "These holdings have no market price on record. Until one is available a \
+                     holding is valued at its cost; an option contract, a holding without a \
+                     cost, or one whose cost has no exchange rate is left out. The symbol may be \
+                     unresolved or the data provider has no data.",
                 ));
             }
             if !stale_assets.is_empty() {

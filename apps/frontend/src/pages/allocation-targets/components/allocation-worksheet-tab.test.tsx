@@ -146,6 +146,7 @@ function holdingsFor(accountId: string): Holding[] {
       holdingType: HoldingType.SECURITY,
       instrument: { id: "vti", symbol: "VTI", name: "Total market", currency: "USD" },
       quantity: 10,
+      price: 100,
       marketValue: { local: 1000, base: 1000 },
     } as Holding,
   ];
@@ -1564,6 +1565,25 @@ describe("AllocationWorksheetTab account allocation (§6)", () => {
     expect(screen.getByRole("button", { name: "2 accounts" })).toBeInTheDocument();
   });
 
+  it.each([
+    { label: "a quote", price: 100, steps: true },
+    { label: "only its cost", price: null, steps: false },
+  ])(
+    "steps by units for a holding valued at $label only with a price",
+    async ({ price, steps }) => {
+      // The core prices a line only from a quote, so it resolves none here and
+      // the controls fall back to the holding.
+      accountsRef.current = [account("acc-1", "Brokerage")];
+      holdingsRef.current = { "acc-1": [{ ...holdingsFor("acc-1")[0], price }] };
+      previewMock.mockResolvedValue({ ...previewResult, lines: [] });
+      const user = await renderWorksheet();
+      await calculateFromTarget(user);
+
+      expect(screen.getByLabelText("Adjustment for VTI")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add one unit of VTI" }) !== null).toBe(steps);
+    },
+  );
+
   it("lets a change placed whole in one account follow its total there", async () => {
     accountsRef.current = [account("acc-1", "Brokerage"), account("acc-2", "Retirement")];
     heldAccountIds.current = ["acc-1"];
@@ -2510,6 +2530,7 @@ describe("AllocationWorksheetTab Amounts panel", () => {
               currency: "USD",
             },
             quantity: 10,
+            price: security.value / 10,
             marketValue: { local: security.value, base: security.value },
           }) as Holding,
       ),
@@ -2956,6 +2977,7 @@ describe("AllocationWorksheetTab Setup", () => {
       holdingType: HoldingType.SECURITY,
       instrument: { id: assetId, symbol, name: symbol, currency: "USD" },
       quantity: 10,
+      price: value / 10,
       marketValue: { local: value, base: value },
     }) as Holding;
 

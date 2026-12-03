@@ -1,8 +1,9 @@
-use crate::assets::AssetKind;
+use crate::assets::{AssetKind, InstrumentType};
 use crate::errors::Result;
 use crate::fx::currency::{normalize_amount, normalize_currency_code};
 use crate::fx::currency_converter::CurrencyConverter;
 use crate::fx::FxServiceTrait;
+use crate::portfolio::coordinator::replace_unusable_quotes;
 use crate::portfolio::holdings::{Holding, HoldingType, MonetaryValue};
 use crate::quotes::{LatestQuotePair, QuoteServiceTrait};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
@@ -144,12 +145,27 @@ impl HoldingsValuationService {
             })
             .collect();
 
-        let latest_quote_pairs = if !required_asset_ids.is_empty() {
+        let mut latest_quote_pairs = if !required_asset_ids.is_empty() {
             self.quote_service
                 .get_latest_quotes_pair(&required_asset_ids)?
         } else {
             HashMap::new()
         };
+
+        // Securities only: zero can be an alternative asset's value (a loan
+        // paid off).
+        let security_ids: Vec<String> = holdings
+            .iter()
+            .filter(|holding| holding.holding_type == HoldingType::Security)
+            .filter_map(|holding| holding.instrument.as_ref().map(|inst| inst.id.clone()))
+            .collect();
+        replace_unusable_quotes(
+            &self.quote_service,
+            &security_ids,
+            None,
+            &mut latest_quote_pairs,
+        )
+        .await?;
 
         Ok(latest_quote_pairs)
     }
@@ -461,17 +477,48 @@ impl HoldingsValuationService {
                 holding.prev_close_value = None;
             }
         } else {
-            warn!(
-                "{}: Quote pair data missing. Market valuation incomplete.",
-                context_msg
-            );
-            holding.market_value = MonetaryValue::unavailable();
+            // No quote yet: the holding is worth its cost until a quote prices
+            // it, as the account valuation and the engine value it
+            // (architecture §4.5). Without a cost it stays unpriced, and so
+            // does an option contract: its cost outlives its expiry.
+            let is_option = instrument.instrument_type == Some(InstrumentType::Option);
+            let cost_local = holding
+                .cost_basis
+                .as_ref()
+                .and_then(|cost_basis| cost_basis.local)
+                .filter(|cost| !cost.is_zero() && !is_option);
             holding.price = None;
-            holding.unrealized_gain = None;
-            holding.unrealized_gain_pct = None;
             holding.day_change = None;
             holding.day_change_pct = None;
             holding.prev_close_value = None;
+            match cost_local {
+                Some(cost_local) => {
+                    debug!(
+                        "{}: Quote pair data missing. Valued at its cost.",
+                        context_msg
+                    );
+                    let value_base = fx_rate_local_to_base.map(|rate| cost_local * rate);
+                    holding.market_value = MonetaryValue::new(cost_local, value_base);
+                    let cost_base = holding
+                        .cost_basis
+                        .as_ref()
+                        .and_then(|cost_basis| cost_basis.base);
+                    holding.unrealized_gain = Some(MonetaryValue::new(
+                        Decimal::ZERO,
+                        value_base.zip(cost_base).map(|(value, cost)| value - cost),
+                    ));
+                    holding.unrealized_gain_pct = Some(Decimal::ZERO);
+                }
+                None => {
+                    warn!(
+                        "{}: Quote pair data missing. Market valuation incomplete.",
+                        context_msg
+                    );
+                    holding.market_value = MonetaryValue::unavailable();
+                    holding.unrealized_gain = None;
+                    holding.unrealized_gain_pct = None;
+                }
+            }
         }
 
         holding.realized_gain = None;

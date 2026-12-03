@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { runInNewContext } from "node:vm";
 import html from "../../../index.html?raw";
 import { afterEach, expect, it, vi } from "vitest";
