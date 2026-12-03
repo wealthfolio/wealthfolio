@@ -2289,7 +2289,7 @@ impl ActivityService {
             amount: None,
             status: None,
             needs_review: None,
-            notes: activity.notes.clone(),
+            notes: None,
             description: None,
             fx_rate: None,
             metadata: Self::internal_transfer_metadata(),
@@ -3490,7 +3490,7 @@ impl ActivityService {
                 amount: Some(Some(values.source_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
                 description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_out,
@@ -3516,7 +3516,7 @@ impl ActivityService {
                 amount: Some(Some(values.destination_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
                 description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_in,
@@ -3545,7 +3545,7 @@ impl ActivityService {
                     if request.from_account_id != request.to_account_id {
                         update.activity_date = leg.activity_date.to_rfc3339();
                     }
-                    update.notes = leg.notes.clone();
+                    update.notes = None;
                 }
             }
         }
@@ -3688,7 +3688,8 @@ impl ActivityService {
             if !Self::transfer_pair_shares_date(pair) {
                 counterpart_update.activity_date = counterpart.activity_date.to_rfc3339();
             }
-            counterpart_update.notes = counterpart.notes.clone();
+            // Omit notes so a newer edit to the untouched record survives.
+            counterpart_update.notes = None;
         }
 
         let Some(Some(amount)) = update.amount else {

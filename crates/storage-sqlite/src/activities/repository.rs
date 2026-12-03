@@ -323,6 +323,7 @@ fn project_activity_update(
         tax,
         status,
         needs_review,
+        notes,
         ..
     } = existing;
 
@@ -330,6 +331,7 @@ fn project_activity_update(
     if !asset_patch_supplied {
         activity_to_update.asset_id = asset_id;
     }
+    activity_to_update.notes = update.notes.clone().unwrap_or(notes);
     activity_to_update.quantity = apply_decimal_patch(quantity, update.quantity);
     activity_to_update.unit_price = apply_decimal_patch(unit_price, update.unit_price);
     activity_to_update.amount = apply_decimal_patch(amount, update.amount);
@@ -4271,7 +4273,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("User note".to_string()),
+            notes: Some(Some("User note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4878,7 +4880,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4917,7 +4919,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4973,7 +4975,7 @@ mod tests {
             amount: Some(Some(Decimal::new(6000, 2))),
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("Broker note".to_string()),
+            notes: Some(Some("Broker note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -5416,6 +5418,63 @@ mod tests {
         let approved = repo.update_activity(patch).await.expect("approve activity");
         assert_eq!(approved.status, ActivityStatus::Posted);
         assert!(!approved.needs_review);
+    }
+
+    #[tokio::test]
+    async fn update_activity_patches_notes_in_single_and_bulk_updates() {
+        for bulk in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-notes");
+            insert_activity_with_subtype(
+                &mut conn,
+                "activity-notes",
+                "acc-notes",
+                "DIVIDEND",
+                None,
+                None,
+            );
+            drop(conn);
+
+            for (comment, expected) in [
+                (Some(serde_json::json!("original")), Some("original")),
+                (None, Some("original")),
+                (Some(serde_json::json!("replacement")), Some("replacement")),
+                (Some(serde_json::Value::Null), None),
+                (Some(serde_json::json!("")), Some("")),
+                (None, Some("")),
+            ] {
+                let mut input = serde_json::json!({
+                    "id": "activity-notes", "accountId": "acc-notes",
+                    "activityType": "DIVIDEND", "activityDate": "2024-01-15",
+                    "currency": "USD"
+                });
+                if let Some(comment) = comment {
+                    input["comment"] = comment;
+                }
+                let patch: ActivityUpdate = serde_json::from_value(input).expect("notes patch");
+                let updated = if bulk {
+                    repo.bulk_mutate_activities(Vec::new(), vec![patch], Vec::new())
+                        .await
+                        .expect("bulk notes update")
+                        .updated
+                        .into_iter()
+                        .next()
+                        .expect("bulk update result")
+                } else {
+                    repo.update_activity(patch).await.expect("notes update")
+                };
+                assert_eq!(updated.notes.as_deref(), expected, "bulk={bulk}");
+                assert_eq!(
+                    repo.get_activity("activity-notes")
+                        .expect("stored activity")
+                        .notes
+                        .as_deref(),
+                    expected
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -6169,7 +6228,7 @@ mod tests {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some("Edited".to_string()),
+            notes: Some(Some("Edited".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -7198,7 +7257,7 @@ mod tests {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some("PAYMENT - THANK YOU".to_string()),
+            notes: Some(Some("PAYMENT - THANK YOU".to_string())),
             fx_rate: None,
             metadata: Some(r#"{"flow":{"is_external":true}}"#.to_string()),
         })
@@ -8425,7 +8484,7 @@ mod tests {
             amount: Some(Some(Decimal::new(1240, 2))),
             status: None,
             needs_review: None,
-            notes: Some("Edited note".to_string()),
+            notes: Some(Some("Edited note".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -8663,7 +8722,7 @@ mod tests {
             amount: Some(Some(Decimal::new(1240, 2))),
             status: None,
             needs_review: None,
-            notes: Some("Edited".to_string()),
+            notes: Some(Some("Edited".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -8722,27 +8781,16 @@ mod tests {
         let mut row = described_deposit("edited", Some("CARD TESCO 3021"));
         row.idempotency_key = Some("import-key".to_string());
         let id = repo.create_activity(row).await.expect("create").id;
-        let edit = |description: &str| ActivityUpdate {
-            description: Some(description.to_string()),
-            unlink_transfer_pair_id: None,
-            split_review: None,
-            id: id.clone(),
-            account_id: "acc-floor".to_string(),
-            asset: None,
-            activity_type: "DEPOSIT".to_string(),
-            subtype: None,
-            activity_date: "2024-03-01T00:00:00Z".to_string(),
-            quantity: None,
-            unit_price: None,
-            currency: "USD".to_string(),
-            fee: None,
-            tax: None,
-            amount: None,
-            status: None,
-            needs_review: None,
-            notes: None,
-            fx_rate: None,
-            metadata: None,
+        let edit = |description: &str| -> ActivityUpdate {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": "acc-floor",
+                "activityType": "DEPOSIT",
+                "activityDate": "2024-03-01T00:00:00Z",
+                "currency": "USD",
+                "description": description,
+            }))
+            .expect("description-only update")
         };
         let last_payload = |conn: &mut SqliteConnection| {
             let payloads = sync_outbox::table
@@ -8759,10 +8807,22 @@ mod tests {
                 .expect("payload")
         };
 
-        let updated = repo.update_activity(edit("Tesco")).await.expect("edit");
-        assert_eq!(updated.description.as_deref(), Some("Tesco"));
-        assert_eq!(updated.idempotency_key.as_deref(), Some("import-key"));
+        repo.update_activity(edit("Tesco")).await.expect("edit");
+        let assert_stored = |description: &str| {
+            let stored = repo.get_activity(&id).expect("read edited activity");
+            assert_eq!(stored.description.as_deref(), Some(description));
+            assert_eq!(stored.notes.as_deref(), Some("My note"));
+            assert_eq!(stored.idempotency_key.as_deref(), Some("import-key"));
+        };
+        assert_stored("Tesco");
         assert_eq!(last_payload(&mut conn)["description"], "Tesco");
+
+        let bulk = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("Tesco Express")], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert!(bulk.errors.is_empty());
+        assert_stored("Tesco Express");
 
         let cleared = repo
             .bulk_mutate_activities(Vec::new(), vec![edit("  ")], Vec::new())
@@ -8773,7 +8833,9 @@ mod tests {
         assert_eq!(cleared.description, None);
         assert_eq!(cleared.idempotency_key.as_deref(), Some("import-key"));
         assert_eq!(last_payload(&mut conn)["description"], "");
-        assert_eq!(repo.get_activity(&id).expect("read").description, None);
+        let stored = repo.get_activity(&id).expect("read bulk update");
+        assert_eq!(stored.description, None);
+        assert_eq!(stored.notes.as_deref(), Some("My note"));
     }
 
     /// A manual activity without a description leaves the field out of its
