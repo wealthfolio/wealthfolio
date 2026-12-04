@@ -747,6 +747,7 @@ export function buildSavePayload(
       // own review, so it attests explicitly.
       const updatePayload: ActivityUpdatePayload = {
         ...basePayload,
+        notes: basePayload.notes ?? null,
         amount: sendsAmount ? basePayload.amount : undefined,
         subtype: transaction.subtype ?? "",
         needsReview: attestsCustomTotal

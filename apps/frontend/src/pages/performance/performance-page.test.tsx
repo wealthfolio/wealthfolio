@@ -48,6 +48,24 @@ vi.mock("@/hooks/use-platform", () => ({
     isTauri: false,
   }),
 }));
+// The chart draws nothing measurable in jsdom; these buttons stand in for a finger
+// on a date.
+vi.mock("@/components/performance-chart", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/performance-chart")>();
+  return {
+    ...actual,
+    PerformanceChart: (props: Parameters<typeof actual.PerformanceChart>[0]) => (
+      <>
+        <actual.PerformanceChart {...props} />
+        {["2026-01-15", "2026-02-15"].map((date) => (
+          <button key={date} onClick={() => props.onScrub?.(date)}>
+            {`scrub ${date}`}
+          </button>
+        ))}
+      </>
+    ),
+  };
+});
 vi.mock("./hooks/use-performance-data", () => ({
   useCalculatePerformanceHistory: mocks.performance,
 }));
@@ -290,6 +308,47 @@ describe("PerformancePage comparisons", () => {
       errorMessages: [],
     });
     mocks.getAccounts.mockResolvedValue(accounts);
+  });
+
+  it("shows the highlighted line's range on a phone only once that line has started", async () => {
+    mocks.mobile = true;
+    const line = (id: string, name: string, dates: string[]) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      returns: {
+        ...resultWithWarning.returns,
+        twr: {
+          period: 0.02,
+          // Every point after the first equals the period figure, so scrubbing
+          // never changes an animated figure (jsdom can't animate one).
+          series: dates.map((date, index) => ({ date, value: index === 0 ? 0 : 0.02 })),
+        },
+      },
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, [
+          "2026-01-01",
+          "2026-01-15",
+          "2026-02-15",
+        ]),
+        line("a", "Brokerage", ["2026-02-01", "2026-02-15", "2026-03-01"]),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], "a");
+    renderPage();
+    const range = () => screen.queryByText((text) => text.includes(" – "));
+
+    await userEvent.click(await screen.findByRole("button", { name: "scrub 2026-01-15" }));
+    expect(range()).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "scrub 2026-02-15" }));
+    expect(range()).toBeInTheDocument();
   });
 
   describe("monthly returns", () => {

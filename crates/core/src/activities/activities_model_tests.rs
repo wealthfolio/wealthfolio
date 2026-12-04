@@ -674,6 +674,35 @@ mod tests {
     }
 
     #[test]
+    fn test_activity_update_notes_patch_round_trip() {
+        for key in ["comment", "notes"] {
+            for (value, expected) in [
+                (None, None),
+                (Some(serde_json::Value::Null), Some(None)),
+                (
+                    Some(serde_json::json!("new notes")),
+                    Some(Some("new notes".to_string())),
+                ),
+                (Some(serde_json::json!("")), Some(Some(String::new()))),
+            ] {
+                let mut input = serde_json::to_value(create_test_activity_update()).unwrap();
+                assert!(input.get("notes").is_none());
+                if let Some(value) = value {
+                    input[key] = value;
+                }
+                let parsed: ActivityUpdate = serde_json::from_value(input).unwrap();
+                assert_eq!(parsed.notes, expected);
+                let serialized = serde_json::to_value(&parsed).unwrap();
+                if expected.is_none() {
+                    assert!(serialized.get("notes").is_none());
+                }
+                let round_trip: ActivityUpdate = serde_json::from_value(serialized).unwrap();
+                assert_eq!(round_trip.notes, expected);
+            }
+        }
+    }
+
+    #[test]
     fn test_activity_update_validation_success() {
         let update = create_test_activity_update();
         let result = update.validate();

@@ -8,6 +8,13 @@ import useGlobalEventListener from "./use-global-event-listener";
 const mocks = vi.hoisted(() => ({
   updatePortfolio: vi.fn(),
   error: vi.fn(),
+  toast: {
+    loading: vi.fn(),
+    dismiss: vi.fn(),
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }));
 
@@ -24,6 +31,7 @@ vi.mock("@/adapters", () => {
     ...Object.fromEntries(
       [
         "listenAssetClassificationsChanged",
+        "listenBrokerSyncStart",
         "listenBrokerSyncComplete",
         "listenBrokerSyncError",
         "listenDatabaseRestored",
@@ -43,7 +51,7 @@ vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
 vi.mock("@/lib/asset-logo-registry", () => ({ assetLogoRegistry: { reset: vi.fn() } }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("sonner", () => ({ toast: { loading: vi.fn(), dismiss: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: mocks.toast }));
 
 function fire(name: string, payload: unknown = {}) {
   act(() => mocks.listeners.get(name)?.({ payload }));
@@ -132,5 +140,44 @@ describe("day-advance recovery through the existing portfolio job", () => {
     unmount();
     act(() => client.setQueryData([QueryKeys.HOLDINGS, "after-unmount"], dayAdvance));
     expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("broker sync toast lifecycle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+  });
+
+  it("shows loading toast on broker:sync-start and dismisses it on complete or error", async () => {
+    await setup();
+
+    fire("listenBrokerSyncStart");
+    expect(mocks.toast.loading).toHaveBeenCalledWith("connect:sync.syncingBrokerData", {
+      id: "broker-sync-start",
+    });
+
+    fire("listenBrokerSyncComplete", { success: true, message: "done" });
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("broker-sync-start");
+    expect(mocks.toast.success).toHaveBeenCalledWith(
+      "common:globalEvents.brokerSyncComplete",
+      expect.any(Object),
+    );
+
+    mocks.toast.dismiss.mockClear();
+    fire("listenBrokerSyncStart");
+    fire("listenBrokerSyncError", { error: "boom" });
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("broker-sync-start");
+  });
+
+  it("dismisses an active broker sync toast on unmount", async () => {
+    const { unmount } = await setup();
+
+    fire("listenBrokerSyncStart");
+    mocks.toast.dismiss.mockClear();
+    unmount();
+
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("broker-sync-start");
   });
 });
