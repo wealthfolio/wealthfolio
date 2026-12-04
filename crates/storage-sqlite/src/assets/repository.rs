@@ -667,6 +667,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_batch_returns_only_inserted_assets() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AssetRepository::new(pool, writer);
+        let new_asset = |id: Option<&str>, symbol: &str, name: &str| NewAsset {
+            id: id.map(str::to_string),
+            name: Some(name.to_string()),
+            instrument_symbol: Some(symbol.to_string()),
+            instrument_type: Some(wealthfolio_core::assets::InstrumentType::Equity),
+            quote_ccy: "USD".to_string(),
+            is_active: true,
+            ..Default::default()
+        };
+        repo.create(new_asset(Some("existing"), "TSTOLD", "User name"))
+            .await
+            .expect("seed existing asset");
+
+        let inserted = repo
+            .create_batch(vec![
+                new_asset(Some("existing"), "TSTOLD", "Broker name"),
+                new_asset(None, "TSTNEW", "New position"),
+            ])
+            .await
+            .expect("insert batch");
+
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].instrument_key.as_deref(), Some("EQUITY:TSTNEW"));
+        let existing = repo.get_by_id("existing").expect("reload existing asset");
+        assert_eq!(existing.name.as_deref(), Some("User name"));
+        let persisted = repo.get_by_id(&inserted[0].id).expect("reload new asset");
+        assert_eq!(persisted.instrument_key, inserted[0].instrument_key);
+    }
+
+    #[tokio::test]
     async fn metadata_update_preserves_asset_identity() {
         let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
