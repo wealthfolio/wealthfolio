@@ -199,7 +199,17 @@ pub(super) fn annualize(
     end: NaiveDate,
     value: Option<Decimal>,
 ) -> Option<Decimal> {
-    if (end - start).num_days() < MIN_ANNUALIZATION_DAYS {
+    annualize_from(MIN_ANNUALIZATION_DAYS, start, end, value)
+}
+
+/// `annualize` with the shortest span that counts as a year given.
+pub(super) fn annualize_from(
+    min_days: i64,
+    start: NaiveDate,
+    end: NaiveDate,
+    value: Option<Decimal>,
+) -> Option<Decimal> {
+    if (end - start).num_days() < min_days {
         return None;
     }
     value.and_then(|v| annualized_return(start, end, v).map(|a| a.round_dp(STORED_PRECISION)))
