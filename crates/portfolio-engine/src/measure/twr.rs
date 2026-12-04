@@ -313,14 +313,14 @@ fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
     Some((period * factor).round_dp(STORED_PRECISION))
 }
 
-/// `annualization_start` and `annualization_end` bound the days the scope's
-/// reported annualised return covers, so the ratios annualise over the same
-/// days.
+/// `annualized_return` is the annualised return the caller reports for the
+/// same window. Calmar, Sharpe and Sortino divide it, so they agree with it
+/// and are absent whenever it is: when the return is unknown, or the window
+/// is too short to annualise.
 pub(super) fn risk_from_samples(
     samples: &[RiskSample],
     opening_date: Option<NaiveDate>,
-    annualization_start: NaiveDate,
-    annualization_end: NaiveDate,
+    annualized_return: Option<Decimal>,
 ) -> Risk {
     let mut risk = Risk {
         volatility: volatility(samples),
@@ -368,23 +368,11 @@ pub(super) fn risk_from_samples(
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
-    // The ratios annualise the series the drawdown and volatility were measured
-    // on, so both halves of each come from one series, and over the days the
-    // reported annualised return covers: for an account funded after the window
-    // opens they start later than the window does, and dormant days at its end,
-    // which add no sample, still count. Windows too short to annualise honestly
-    // have none, on the threshold the reported annualised returns already use.
     // Sharpe and Sortino take the risk-free rate as zero.
-    if (annualization_end - annualization_start).num_days() >= MIN_ANNUALIZATION_DAYS {
-        if let Some(annualized) = annualized_return(
-            annualization_start,
-            annualization_end,
-            cumulative - Decimal::ONE,
-        ) {
-            risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
-            risk.sharpe_ratio = return_over(annualized, risk.volatility);
-            risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
-        }
+    if let Some(annualized) = annualized_return {
+        risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
+        risk.sharpe_ratio = return_over(annualized, risk.volatility);
+        risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
     }
     risk
 }

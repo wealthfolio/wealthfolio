@@ -117,7 +117,11 @@ pub fn measure_price_series(
         ReturnMethod::SymbolPriceBased,
         price_returns(start_date, end_date, total_return, series),
         Attribution::default(),
-        risk_from_samples(&risk_samples, Some(start_date), start_date, end_date),
+        risk_from_samples(
+            &risk_samples,
+            Some(start_date),
+            annualize(start_date, end_date, Some(total_return)),
+        ),
         data_quality(vec![QualityNote::SymbolPriceOnly], Vec::new(), false),
         false,
         false,

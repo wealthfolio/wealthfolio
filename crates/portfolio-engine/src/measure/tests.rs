@@ -1437,10 +1437,17 @@ fn date(value: &str) -> NaiveDate {
 }
 
 /// Risk over samples whose window opens on `opening_date` and ends on the
-/// last sample, as the reported returns of a window with no dormant days do.
+/// last sample, with the annualised return such a window reports.
 fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
     let end = samples.last().map_or(opening_date, |sample| sample.date);
-    risk_from_samples(samples, Some(opening_date), opening_date, end)
+    let growth = samples.iter().fold(Decimal::ONE, |growth, sample| {
+        growth * (Decimal::ONE + sample.simple_return)
+    }) - Decimal::ONE;
+    risk_from_samples(
+        samples,
+        Some(opening_date),
+        annualize(opening_date, end, Some(growth)),
+    )
 }
 
 fn risk_samples_from(returns: &[Decimal], opening_date: NaiveDate) -> Vec<RiskSample> {
@@ -1635,6 +1642,54 @@ fn drawdown_ratios_annualize_to_the_end_of_the_window_like_its_return() {
 
     let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
 
+    assert_ratios_divide_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn ratios_are_withheld_with_the_return_they_divide() {
+    let z = Decimal::ZERO;
+    // A flow of unknown amount withholds the TWR, though the returns around it
+    // still give a drawdown and a volatility.
+    let mut unknown_flow = funded("2025-10-01", dec!(1150), z);
+    unknown_flow.flow = DailyFlow {
+        inflow_base: dec!(50),
+        outflow_base: z,
+        source: FlowSource::Unknown,
+    };
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        unknown_flow,
+        funded("2026-01-03", dec!(1080), z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_eq!(result.returns.twr.annualized, None);
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+}
+
+#[test]
+fn price_series_ratios_divide_the_return_it_reports() {
+    let currency = Currency::parse("USD").unwrap();
+    // A zero close breaks the return samples, but the reported return still
+    // runs from the first close to the last: a 55% loss, though the samples
+    // left compound to a gain.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(100)),
+        ("2025-04-01", dec!(120)),
+        ("2025-07-01", Decimal::ZERO),
+        ("2025-10-01", dec!(50)),
+        ("2026-01-02", dec!(45)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.returns.twr.annualized.unwrap().is_sign_negative());
     assert_ratios_divide_the_reported_annualized_return(&result);
 }
 
