@@ -513,4 +513,134 @@ mod tests {
             json!([{ "kind": "skipped", "sourceRow": 1, "reason": "mappedToSkip" }])
         );
     }
+
+    /// Rows the TypeScript converter produced for the same inputs, under two
+    /// timezones. Written by `statement-parity.generate.test.ts` before that
+    /// converter was removed.
+    #[test]
+    fn matches_the_typescript_converter() {
+        use serde_json::Value;
+        use std::collections::BTreeMap;
+        use wealthfolio_statement_import::generic::GenericMapper;
+
+        const NUMERIC: [&str; 6] = ["quantity", "unitPrice", "amount", "fee", "tax", "fxRate"];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/statement-import-parity");
+        let read = |name: &str| -> Value {
+            let text = std::fs::read_to_string(dir.join(name)).expect("fixture exists");
+            serde_json::from_str(&text).expect("fixture is JSON")
+        };
+        let cases = read("cases.json");
+        let reference = NaiveDateTime::parse_from_str(
+            cases["reference"].as_str().expect("reference"),
+            "%Y-%m-%dT%H:%M:%S",
+        )
+        .expect("reference date");
+
+        let mut mismatches = Vec::new();
+        let mut number_text = BTreeMap::<String, usize>::new();
+        let mut compared = 0usize;
+        for file in [
+            "expected-America_Toronto.json",
+            "expected-Europe_Berlin.json",
+        ] {
+            let expected = read(file);
+            let tz: Tz = expected["timezone"]
+                .as_str()
+                .and_then(|name| name.parse().ok())
+                .expect("timezone");
+            for case in cases["cases"].as_array().expect("cases") {
+                let name = case["name"].as_str().expect("name");
+                let mut config: GenericMapperConfig =
+                    serde_json::from_value(case["mapping"].clone()).expect("mapping");
+                config.parse_config =
+                    serde_json::from_value(case["parseConfig"].clone()).expect("parse config");
+                let headers: Vec<String> =
+                    serde_json::from_value(case["headers"].clone()).expect("headers");
+                let rows: Vec<Vec<String>> =
+                    serde_json::from_value(case["rows"].clone()).expect("rows");
+                let table = StatementTable {
+                    headers: &headers,
+                    rows: &rows,
+                };
+                let actual: Vec<Value> = GenericMapper::new(config, reference)
+                    .interpret(&StatementInput::Table(table))
+                    .rows
+                    .into_iter()
+                    .map(|row| {
+                        let source_row = row.source_row;
+                        let (activity, _) = to_activity_import(row, Some(tz));
+                        let mut value =
+                            serde_json::to_value(InterpretedActivity::new(source_row, activity))
+                                .expect("serializes");
+                        if let Value::Object(map) = &mut value {
+                            map.retain(|key, field| !field.is_null() && key != "lineNumber");
+                        }
+                        value
+                    })
+                    .collect();
+                let wanted = expected["expected"][name]
+                    .as_array()
+                    .expect("expected rows");
+                if actual.len() != wanted.len() {
+                    mismatches.push(format!(
+                        "{file} {name}: {} rows, expected {}",
+                        actual.len(),
+                        wanted.len()
+                    ));
+                    continue;
+                }
+                for (got, want) in actual.iter().zip(wanted) {
+                    compared += 1;
+                    let (Value::Object(got), Value::Object(want)) = (got, want) else {
+                        unreachable!("rows are objects");
+                    };
+                    let keys: std::collections::BTreeSet<&String> =
+                        got.keys().chain(want.keys()).collect();
+                    for key in keys {
+                        let (g, w) = (got.get(key), want.get(key));
+                        if g == w {
+                            continue;
+                        }
+                        let as_decimal = |v: Option<&Value>| {
+                            v.and_then(Value::as_str).and_then(|t| {
+                                Decimal::from_str(t)
+                                    .or_else(|_| Decimal::from_scientific(t))
+                                    .ok()
+                            })
+                        };
+                        if NUMERIC.contains(&key.as_str())
+                            && as_decimal(g).is_some()
+                            && as_decimal(g) == as_decimal(w)
+                        {
+                            let pair = format!(
+                                "{} -> {}",
+                                w.unwrap_or(&Value::Null),
+                                g.unwrap_or(&Value::Null)
+                            );
+                            *number_text.entry(pair).or_default() += 1;
+                            continue;
+                        }
+                        mismatches.push(format!(
+                            "{file} {name} row {}: {key}: rust {:?}, ts {:?}",
+                            want["sourceRow"], g, w
+                        ));
+                    }
+                }
+            }
+        }
+        // Equal decimals written differently, e.g. "+5" read as "5".
+        eprintln!("compared {compared} rows; number text normalized: {number_text:?}");
+        assert!(
+            mismatches.is_empty(),
+            "{} differences:\n{}",
+            mismatches.len(),
+            mismatches
+                .iter()
+                .take(80)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
 }
