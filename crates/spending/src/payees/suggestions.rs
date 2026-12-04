@@ -175,6 +175,30 @@ mod tests {
     }
 
     #[test]
+    fn a_brand_is_named_as_banks_write_it() {
+        for (text, name) in [
+            ("AMZN MKTP US*2K4AB1", "Amazon"),
+            ("WM SUPERCENTER #1234 AUSTIN TX", "Walmart"),
+            ("WAL-MART #0512", "Walmart"),
+            ("TESCO STORES 6521", "Tesco"),
+            ("APPLE.COM/BILL ICLOUD", "Apple"),
+            ("ITUNES.COM/BILL 866-712-7753", "Apple"),
+            ("SOUTHWES 5262345678", "Southwest Airlines"),
+            ("MICROSOFT*XBOX", "Xbox"),
+            ("DELTA AIR LINES 0062", "Delta Air Lines"),
+            // A word that also leads other payees' text is no brand alone.
+            ("DELTA DENTAL OF CA", "Delta Dental Of"),
+            ("E-TRANSFER ROSS SMITH", "Ross Smith"),
+        ] {
+            assert_eq!(
+                suggested_payee_name(text).as_deref(),
+                Some(name),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_name_too_long_for_a_payee_is_not_proposed() {
         let word = "a".repeat(MAX_PAYEE_NAME_CHARS);
         assert_eq!(
