@@ -98,6 +98,7 @@ impl RuleRun {
                 payee_id: None,
                 imported_name: None,
                 source: String::new(),
+                subscription_id: None,
             });
             link.payee_id = payee_id;
             link.source = source;

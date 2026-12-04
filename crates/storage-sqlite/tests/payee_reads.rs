@@ -231,7 +231,7 @@ impl Fixture {
             |value: Option<&str>| value.map_or("NULL".to_string(), |value| format!("'{value}'"));
         self.execute(&format!(
             "INSERT INTO spending_activity_payees VALUES ('{id}', {}, {}, '{source}', \
-             '2026-06-10T12:00:00+00:00', '2026-06-10T12:00:00+00:00')",
+             NULL, '2026-06-10T12:00:00+00:00', '2026-06-10T12:00:00+00:00')",
             text(payee),
             text(imported)
         ));

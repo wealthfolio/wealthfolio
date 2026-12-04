@@ -44,6 +44,11 @@ impl ActivityPayees {
             .is_some_and(|link| link.source == PAYEE_SOURCE_MANUAL)
     }
 
+    /// The recurring payment the transaction is kept with, as stored.
+    pub fn subscription_id(&self, activity_id: &str) -> Option<&str> {
+        self.links.get(activity_id)?.subscription_id.as_deref()
+    }
+
     /// The name the transaction's source gave its payee.
     pub fn imported_name(&self, activity_id: &str) -> Option<&str> {
         self.links.get(activity_id)?.imported_name.as_deref()

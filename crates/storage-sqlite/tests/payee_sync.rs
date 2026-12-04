@@ -128,6 +128,15 @@ impl Device {
             .unwrap()
     }
 
+    /// The recurring payment an activity's row is kept with.
+    fn kept_with(&self, activity_id: &str) -> Option<String> {
+        spending_activity_payees::table
+            .find(activity_id)
+            .select(spending_activity_payees::subscription_id)
+            .first(&mut self.conn())
+            .unwrap()
+    }
+
     fn merges(&self) -> Vec<(String, String)> {
         spending_payee_merges::table
             .select((
@@ -229,7 +238,7 @@ fn link(payee_id: Option<&str>, imported_name: Option<&str>, source: &str, minut
         minute,
         json!({
             "activityId": COFFEE, "payeeId": payee_id, "importedName": imported_name,
-            "source": source,
+            "source": source, "subscriptionId": "sub-1",
             "createdAt": "2026-04-01T09:00:00Z", "updatedAt": "2026-04-01T09:00:00Z",
         }),
     )
@@ -307,6 +316,7 @@ async fn references_arriving_before_their_payee_are_kept_and_the_activity_is_unt
             device.link(COFFEE),
             Some((Some(CAFE.into()), Some("CAFE*3021".into()), "import".into()))
         );
+        assert_eq!(device.kept_with(COFFEE).as_deref(), Some("sub-1"));
         assert_eq!(device.merges(), [(ROASTER.into(), CAFE.into())]);
         assert_eq!(device.rule().unwrap().2.as_deref(), Some(CAFE));
         let subscriptions: i64 = spending_subscriptions::table
@@ -524,7 +534,7 @@ async fn a_snapshot_round_trip_keeps_payees_and_what_names_them() {
         .conn()
         .batch_execute(&format!(
             "INSERT INTO spending_activity_payees VALUES \
-             ('{BROKER_ROW}', '{CAFE}', NULL, 'manual', '2026-04-01', '2026-04-01');
+             ('{BROKER_ROW}', '{CAFE}', NULL, 'manual', 'sub-1', '2026-04-01', '2026-04-01');
              INSERT INTO spending_subscriptions VALUES \
              ('sub-1', '{CAFE}', 'outflow', 'USD', 'monthly', '2026-03-10', '4.5', \
              'dismissed', '2026-04-01', '2026-04-01');"
@@ -540,6 +550,7 @@ async fn a_snapshot_round_trip_keeps_payees_and_what_names_them() {
     }
     assert_eq!(restored.merges(), source.merges());
     assert_eq!(restored.rule(), source.rule());
+    assert_eq!(restored.kept_with(BROKER_ROW).as_deref(), Some("sub-1"));
     let status: String = spending_subscriptions::table
         .find("sub-1")
         .select(spending_subscriptions::status)

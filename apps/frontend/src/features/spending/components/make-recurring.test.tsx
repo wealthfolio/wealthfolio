@@ -154,6 +154,7 @@ describe("Make recurring", () => {
       cadence: "yearly",
       anchorDate: "2026-11-09",
       status: "active",
+      activityIds: ["tx-1"],
     });
     expect(mocks.setActivityPayees).not.toHaveBeenCalled();
   });
@@ -200,6 +201,7 @@ describe("Make recurring", () => {
       ...terms,
       payeeId: "p-netflix",
       status: "active",
+      activityIds: ["tx-1"],
     });
     expect(screen.queryByRole("dialog")).toBe(null);
   });
