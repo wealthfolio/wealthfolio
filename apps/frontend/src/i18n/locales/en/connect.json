@@ -317,7 +317,7 @@
     "nothingToReview": "No accounts to review.",
     "limitationsFor": "For {{broker}}:",
     "ledgerTitle": "Transactions mode needs an accurate ledger",
-    "ledgerBody": "This account's value and performance will be rebuilt from its activities, and its holdings snapshots deleted. After the next sync, review the activities: a missing or wrong one gives wrong balances and returns."
+    "ledgerBody": "This account's value and performance will be rebuilt from its activities. After the next sync, review the activities: a missing or wrong one gives wrong balances and returns."
   },
   "errors": {
     "unknown": "Unknown error"

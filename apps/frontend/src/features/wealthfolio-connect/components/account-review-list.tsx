@@ -157,7 +157,8 @@ export function AccountReviewList({
       name: setup.name,
       accountType: acc.accountType,
       currency: acc.currency,
-      group: setup.group || undefined,
+      // Left out, the stored group stays; null clears it.
+      ...(setup.group !== (acc.group ?? "") ? { group: setup.group || null } : {}),
       isDefault: acc.isDefault,
       isActive: acc.isActive,
       isArchived: acc.isArchived,
@@ -184,18 +185,8 @@ export function AccountReviewList({
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      let trackingModeChanged = false;
-      for (const acc of accounts) {
-        const setup = setupFor(acc);
-        const modeChanged = setup.trackingMode !== acc.trackingMode;
-        const detailsChanged = setup.name !== acc.name || setup.group !== (acc.group ?? "");
-        // An account that is unchanged and already reviewed is left alone.
-        if (!modeChanged && !detailsChanged && !isPendingReview(acc)) continue;
-
-        await saveAccount(acc, setup);
-        trackingModeChanged ||= modeChanged;
-      }
-
+      // Spending goes first: saving an account clears its mark, which takes it off this
+      // list, so a failed Spending write must still leave the account here to retry.
       const reviewedIds = new Set(accounts.map((acc) => acc.id));
       const nextSpendingIds = [
         ...spendingAccountIds.filter((id) => !reviewedIds.has(id) || isInSpending(id)),
@@ -208,6 +199,18 @@ export function AccountReviewList({
         nextSpendingIds.some((id) => !spendingAccountIds.includes(id))
       ) {
         await spendingMutation.mutateAsync({ accountIds: nextSpendingIds });
+      }
+
+      let trackingModeChanged = false;
+      for (const acc of accounts) {
+        const setup = setupFor(acc);
+        const modeChanged = setup.trackingMode !== acc.trackingMode;
+        const detailsChanged = setup.name !== acc.name || setup.group !== (acc.group ?? "");
+        // An account that is unchanged and already reviewed is left alone.
+        if (!modeChanged && !detailsChanged && !isPendingReview(acc)) continue;
+
+        await saveAccount(acc, setup);
+        trackingModeChanged ||= modeChanged;
       }
 
       finish(trackingModeChanged);

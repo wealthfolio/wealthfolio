@@ -660,6 +660,18 @@ pub struct SyncResult {
     pub new_accounts: Option<Vec<NewAccountInfo>>,
 }
 
+impl SyncResult {
+    /// Payload of the sync error event for a run that ended with failures: its message,
+    /// and the accounts it had already created, so the app can still ask for their review.
+    pub fn error_event_payload(&self) -> serde_json::Value {
+        let created: &[NewAccountInfo] = self
+            .accounts_synced
+            .as_ref()
+            .map_or(&[], |accounts| accounts.new_accounts_info.as_slice());
+        serde_json::json!({ "error": self.message, "newAccounts": created })
+    }
+}
+
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
 
@@ -797,7 +809,9 @@ fn map_broker_account_type(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{map_broker_account_type, BrokerAccount};
+    use super::{
+        map_broker_account_type, BrokerAccount, NewAccountInfo, SyncAccountsResponse, SyncResult,
+    };
 
     #[test]
     fn maps_direct_account_type_to_supported_constant() {
@@ -819,6 +833,44 @@ mod tests {
         };
 
         assert_eq!(account.get_account_type(), "CRYPTOCURRENCY");
+    }
+
+    #[test]
+    fn error_event_payload_carries_the_accounts_the_failed_run_created() {
+        let failed = SyncResult {
+            success: false,
+            message: "Sync completed. 1 accounts created (1 failed).".to_string(),
+            accounts_synced: Some(SyncAccountsResponse {
+                synced: 1,
+                created: 1,
+                updated: 0,
+                skipped: 0,
+                created_accounts: vec![("local-card".to_string(), "USD".to_string())],
+                new_accounts_info: vec![NewAccountInfo {
+                    local_account_id: "local-card".to_string(),
+                    provider_account_id: "broker-card".to_string(),
+                    default_name: "Credit card".to_string(),
+                    currency: "USD".to_string(),
+                    institution_name: Some("Citi".to_string()),
+                }],
+            }),
+            ..Default::default()
+        };
+
+        let payload = failed.error_event_payload();
+        assert_eq!(payload["error"], failed.message);
+        assert_eq!(payload["newAccounts"][0]["localAccountId"], "local-card");
+        assert_eq!(payload["newAccounts"][0]["institutionName"], "Citi");
+
+        // A run that failed before the accounts step has none to report.
+        let early = SyncResult {
+            message: "boom".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            early.error_event_payload(),
+            serde_json::json!({ "error": "boom", "newAccounts": [] })
+        );
     }
 
     #[test]

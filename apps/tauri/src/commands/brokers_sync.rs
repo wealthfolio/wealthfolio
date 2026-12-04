@@ -95,7 +95,15 @@ impl SyncProgressReporter for TauriProgressReporter {
                 error!("Failed to emit broker:sync-complete event: {}", e);
             });
         } else {
-            emit_broker_sync_error(&self.app_handle, &self.context, &result.message);
+            crate::events::emit_for_profile(
+                &self.app_handle,
+                &self.context,
+                BROKER_SYNC_ERROR,
+                result.error_event_payload(),
+            )
+            .unwrap_or_else(|e| {
+                error!("Failed to emit broker:sync-error event: {}", e);
+            });
         }
     }
 }

@@ -17,7 +17,10 @@ import {
   updatePortfolio,
 } from "@/adapters";
 import { usePortfolioSyncOptional } from "@/context/portfolio-sync-context";
-import { NewAccountsToast } from "@/features/wealthfolio-connect/components/new-accounts-toast";
+import {
+  NewAccountsToast,
+  type NewSyncedAccount,
+} from "@/features/wealthfolio-connect/components/new-accounts-toast";
 import {
   newAccountsNotice,
   REVIEW_ACCOUNTS_URL,
@@ -276,6 +279,33 @@ const useGlobalEventListener = () => {
       });
     };
 
+    // Tells the user about synced accounts waiting for a review. On a Connect page the
+    // user is waiting for the sync, so the review opens, but only when this run created
+    // accounts: ones left for later must not reopen it on every sync. Elsewhere a toast
+    // leaves the user where they are.
+    const announceNewAccounts = (accounts: NewSyncedAccount[], createdByThisRun: boolean) => {
+      const openReview = () => {
+        toast.dismiss(TOAST_IDS.newAccounts);
+        navigateRef.current(REVIEW_ACCOUNTS_URL);
+      };
+      const notice = newAccountsNotice(pathnameRef.current);
+      if (notice === "none") return;
+      if (notice === "open" && createdByThisRun) {
+        openReview();
+        return;
+      }
+      toast.custom(
+        () =>
+          createElement(NewAccountsToast, {
+            accounts,
+            onReview: openReview,
+            onDismiss: () => toast.dismiss(TOAST_IDS.newAccounts),
+          }),
+        // Stays until the user reviews or closes it.
+        { id: TOAST_IDS.newAccounts, duration: Infinity },
+      );
+    };
+
     const handleBrokerSyncComplete = (event: {
       payload: {
         success: boolean;
@@ -312,27 +342,7 @@ const useGlobalEventListener = () => {
 
       if (success) {
         if (newAccounts && newAccounts.length > 0) {
-          const openReview = () => {
-            toast.dismiss(TOAST_IDS.newAccounts);
-            navigateRef.current(REVIEW_ACCOUNTS_URL);
-          };
-          // On a Connect page the user is waiting for this result; elsewhere a
-          // toast leaves them where they are.
-          const notice = newAccountsNotice(pathnameRef.current);
-          if (notice === "open") {
-            openReview();
-          } else if (notice === "toast") {
-            toast.custom(
-              () =>
-                createElement(NewAccountsToast, {
-                  accounts: newAccounts,
-                  onReview: openReview,
-                  onDismiss: () => toast.dismiss(TOAST_IDS.newAccounts),
-                }),
-              // Stays until the user reviews or closes it.
-              { id: TOAST_IDS.newAccounts, duration: Infinity },
-            );
-          }
+          announceNewAccounts(newAccounts, (accountsSynced?.created ?? 0) > 0);
         } else {
           // Build description with key numbers
           const accountsCreated = accountsSynced?.created ?? 0;
@@ -405,8 +415,10 @@ const useGlobalEventListener = () => {
       }
     };
 
-    const handleBrokerSyncError = (event: { payload: { error: string } }) => {
-      const { error } = event.payload || {
+    const handleBrokerSyncError = (event: {
+      payload: { error: string; newAccounts?: NewSyncedAccount[] };
+    }) => {
+      const { error, newAccounts } = event.payload || {
         error: translationRef.current("common:globalEvents.unknownError"),
       };
       // Dismiss the loading toast
@@ -416,6 +428,12 @@ const useGlobalEventListener = () => {
         duration: 10000,
       });
       logger.error("Broker sync error: " + error);
+
+      // A run can create accounts and then fail on their data: they still need a review.
+      if (newAccounts && newAccounts.length > 0) {
+        queryClientRef.current.invalidateQueries();
+        announceNewAccounts(newAccounts, true);
+      }
     };
 
     const setupListeners = async () => {
