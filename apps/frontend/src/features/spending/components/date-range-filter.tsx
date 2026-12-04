@@ -6,16 +6,16 @@ import { cn } from "@/lib/utils";
 import {
   Badge,
   Button,
-  Calendar,
   Icons,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Separator,
   calendarDateFromLocalDate,
   useDateFormatting,
   type FormattingApi,
 } from "@wealthfolio/ui";
+
+import { monthRange } from "../lib/month-period";
+import { yearRange } from "../lib/year-period";
+import { DatePeriodPicker } from "./date-period-picker";
 
 interface DateRangeFilterProps {
   value: DateRange | undefined;
@@ -23,25 +23,39 @@ interface DateRangeFilterProps {
   title?: string;
 }
 
+/** The range in the formatting region's own words, with both years when they differ. */
 function summarize(
   range: DateRange | undefined,
   t: TFunction,
-  formatting: Pick<FormattingApi, "formatCalendarDate">,
+  formatting: Pick<FormattingApi, "formatCalendarDate" | "formatCalendarDateRange">,
 ): string | null {
-  if (!range?.from && !range?.to) return null;
-  if (range.from && range.to) {
-    return `${formatting.formatCalendarDate(calendarDateFromLocalDate(range.from), { month: "short", day: "numeric" })} – ${formatting.formatCalendarDate(calendarDateFromLocalDate(range.to), { month: "short", day: "numeric" })}`;
+  const { from, to } = range ?? {};
+  if (from && to) {
+    return formatting.formatCalendarDateRange(
+      calendarDateFromLocalDate(from),
+      calendarDateFromLocalDate(to),
+      from.getFullYear() === to.getFullYear()
+        ? { month: "short", day: "numeric" }
+        : { month: "short", day: "numeric", year: "numeric" },
+    );
   }
-  if (range.from) {
-    return formatting.formatCalendarDate(calendarDateFromLocalDate(range.from));
+  if (from) {
+    return t("spending:common.from", {
+      date: formatting.formatCalendarDate(calendarDateFromLocalDate(from)),
+    });
   }
-  return range.to
-    ? t("spending:common.until", {
-        date: formatting.formatCalendarDate(calendarDateFromLocalDate(range.to)),
-      })
-    : null;
+  if (to) {
+    return t("spending:common.until", {
+      date: formatting.formatCalendarDate(calendarDateFromLocalDate(to)),
+    });
+  }
+  return null;
 }
 
+/**
+ * The Date filter of a toolbar: a button that opens the period picker, where a
+ * whole month or year, or a custom range with either end open, can be chosen.
+ */
 export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
@@ -50,51 +64,38 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
   const label = title ?? t("common:date");
 
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(
-              "h-8 gap-1.5 rounded-md border-[1.5px] border-none px-3 py-1 text-sm font-medium",
-              isActive ? "bg-muted/40" : "shadow-inner-xs bg-muted/90",
-            )}
-          />
-        }
-      >
-        <Icons.PlusCircle className="me-2 h-4 w-4" />
-        {label}
-        {isActive && summary && (
-          <>
-            <Separator orientation="vertical" className="mx-2 h-4" />
-            <Badge variant="secondary" className="text-foreground rounded-sm px-1 font-normal">
-              {summary}
-            </Badge>
-          </>
-        )}
-      </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
-        <Calendar
-          mode="range"
-          defaultMonth={value?.from ?? value?.to}
-          selected={value}
-          onSelect={onChange}
-          numberOfMonths={2}
-        />
-        {isActive && (
-          <div className="border-border border-t p-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onChange(undefined)}
-              className="text-destructive hover:bg-destructive-subtle hover:text-destructive-subtle-foreground w-full"
-            >
-              {t("common:clear")}
-            </Button>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
+    <DatePeriodPicker
+      customMonth={null}
+      customRange={isActive ? { from: value?.from, to: value?.to } : undefined}
+      customYear={null}
+      maxYear={new Date().getFullYear()}
+      allowOpenEnded
+      align="start"
+      onCustomMonthChange={(month) => onChange(month ? monthRange(month) : undefined)}
+      onCustomYearChange={(year) => onChange(year !== null ? yearRange(year) : undefined)}
+      onCustomRangeChange={(range) => onChange(range?.from || range?.to ? range : undefined)}
+      trigger={
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            "h-8 gap-1.5 rounded-md border-[1.5px] border-none px-3 py-1 text-sm font-medium",
+            isActive ? "bg-muted/40" : "shadow-inner-xs bg-muted/90",
+          )}
+        >
+          <Icons.PlusCircle className="me-2 h-4 w-4" />
+          {label}
+          {isActive && summary && (
+            <>
+              <Separator orientation="vertical" className="mx-2 h-4" />
+              <Badge variant="secondary" className="text-foreground rounded-sm px-1 font-normal">
+                {/* Isolated, so a right-to-left page keeps the range in its own order. */}
+                <bdi>{summary}</bdi>
+              </Badge>
+            </>
+          )}
+        </Button>
+      }
+    />
   );
 }

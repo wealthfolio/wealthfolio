@@ -13,6 +13,9 @@ import {
 } from "./activity-split-review-provider";
 import type { TransactionRowVM } from "../lib/transactions-helpers";
 import { SpendingTransactionsTab } from "./spending-transactions-tab";
+import { profilePreferenceKey } from "@/hooks/use-persistent-state";
+import { ACTIVITY_DATE_RANGE_KEY } from "@/pages/activity/utils/date-range-filter";
+import type { DateRange } from "react-day-picker";
 
 const USD_ACCOUNT = "acct-usd";
 const EUR_ACCOUNT = "acct-eur";
@@ -81,9 +84,13 @@ const mocks = vi.hoisted(() => {
           subcategoryOptions: FilterOption[];
           viewToggle?: React.ReactNode;
           selectedNet: { byCurrency: unknown[] };
+          dateRange: DateRange | undefined;
+          onDateRangeChange: (next: DateRange | undefined) => void;
         }
       | undefined,
     compactViewport: false,
+    searchParams: new URLSearchParams(),
+    setSearchParams: vi.fn(),
     gridProps: undefined as
       | undefined
       | { pageIndex: number; onPageChange: (index: number) => void },
@@ -123,7 +130,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
-  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  useSearchParams: () => [mocks.searchParams, mocks.setSearchParams],
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -400,6 +407,34 @@ describe("SpendingTransactionsTab transfer edit", () => {
       expect(source.notes).toBe(notes);
     },
   );
+
+  it("duplicates an interest with its withholding tax and its lines (#2747)", async () => {
+    render(<SpendingTransactionsTab />);
+    const duplicateOptions = mocks.useMutation.mock.calls[0][0] as {
+      mutationFn: (row: TransactionRowVM) => Promise<unknown>;
+    };
+    const charges = [{ category: "tax", label: "TDS", amount: "100" }];
+
+    await duplicateOptions.mutationFn({
+      activity: {
+        ...mocks.transferOut,
+        id: "interest-1",
+        activityType: ActivityType.INTEREST,
+        status: ActivityStatus.POSTED,
+        amount: "900",
+        tax: "100",
+        metadata: { charges },
+        cashFlowBucket: "income",
+      },
+      category: null,
+      splitCount: 0,
+      needsReview: false,
+    });
+
+    expect(mocks.createActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amount: "900", tax: "100", metadata: { charges } }),
+    );
+  });
 
   it("loads the counterpart leg when editing a linked transfer (#1563)", async () => {
     mocks.getTransferPairForActivity.mockResolvedValue({
@@ -787,5 +822,75 @@ describe("SpendingTransactionsTab view switch", () => {
     // The mocked search has one page.
     act(() => mocks.gridProps?.onPageChange(3));
     await waitFor(() => expect(mocks.gridProps?.pageIndex).toBe(0));
+  });
+});
+
+describe("SpendingTransactionsTab date filter", () => {
+  const storageKey = profilePreferenceKey(ACTIVITY_DATE_RANGE_KEY);
+
+  beforeEach(() => {
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.searchParams = new URLSearchParams();
+    mocks.setSearchParams.mockReset();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    mocks.searchParams = new URLSearchParams();
+  });
+
+  it("shows all dates when nothing is stored or linked", () => {
+    render(<SpendingTransactionsTab />);
+
+    expect(mocks.filterProps?.dateRange).toBeUndefined();
+  });
+
+  it("restores the date the Investments tab stores", () => {
+    localStorage.setItem(storageKey, JSON.stringify({ from: "2026-03-01", to: "2026-03-31" }));
+
+    render(<SpendingTransactionsTab />);
+
+    expect(mocks.filterProps?.dateRange).toEqual({
+      from: new Date(2026, 2, 1),
+      to: new Date(2026, 2, 31),
+    });
+  });
+
+  it("lets dates from a link win over the stored date", () => {
+    localStorage.setItem(storageKey, JSON.stringify({ from: "2026-03-01", to: "2026-03-31" }));
+    mocks.searchParams = new URLSearchParams("tab=spending&from=2026-05-01&to=2026-05-31");
+
+    render(<SpendingTransactionsTab />);
+
+    expect(mocks.filterProps?.dateRange).toEqual({
+      from: new Date(2026, 4, 1),
+      to: new Date(2026, 4, 31),
+    });
+  });
+
+  it("stores a changed date for both tabs and drops the link's dates", () => {
+    mocks.searchParams = new URLSearchParams("tab=spending&from=2026-05-01&to=2026-05-31&q=rent");
+    render(<SpendingTransactionsTab />);
+
+    act(() => mocks.filterProps?.onDateRangeChange({ from: new Date(2026, 6, 1), to: undefined }));
+
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual({ from: "2026-07-01" });
+    const update = mocks.setSearchParams.mock.calls.at(-1)?.[0] as (
+      prev: URLSearchParams,
+    ) => URLSearchParams;
+    expect(update(mocks.searchParams).toString()).toBe("tab=spending&q=rent");
+  });
+
+  it("changes a stored date without touching the URL", async () => {
+    mocks.searchParams = new URLSearchParams("tab=spending");
+    render(<SpendingTransactionsTab />);
+
+    act(() => mocks.filterProps?.onDateRangeChange({ from: undefined, to: new Date(2026, 7, 15) }));
+
+    await waitFor(() =>
+      expect(mocks.filterProps?.dateRange).toEqual({ from: undefined, to: new Date(2026, 7, 15) }),
+    );
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual({ to: "2026-08-15" });
+    expect(mocks.setSearchParams).not.toHaveBeenCalled();
   });
 });

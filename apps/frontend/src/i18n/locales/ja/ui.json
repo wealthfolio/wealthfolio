@@ -125,8 +125,16 @@
     "nextMonth": "次の月",
     "chooseMonth": "月を選択",
     "chooseYear": "年を選択",
+    "chooseDecade": "10年単位を選択",
     "previousYear": "前年",
-    "nextYear": "翌年"
+    "nextYear": "翌年",
+    "previousDecade": "前の10年",
+    "nextDecade": "次の10年",
+    "previousCentury": "前の世紀",
+    "nextCentury": "次の世紀",
+    "dayPlaceholder": "日",
+    "monthPlaceholder": "月",
+    "yearPlaceholder": "年"
   },
   "dateRange": {
     "pick": "期間を選択",

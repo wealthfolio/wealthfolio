@@ -27,13 +27,13 @@ import {
   InternalTransferPairRequest,
   InternalTransferPairResponse,
 } from "@/lib/types";
+import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { isSecuritiesTransfer } from "@/lib/activity-utils";
 import { ActivityType, InstrumentType } from "@/lib/constants";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { NewActivityFormValues } from "../components/forms/schemas";
-import { buildConversionDuplicate } from "../utils/conversion-counterpart";
-import { buildSameAccountFxDuplicate } from "../utils/duplicate-fx-transfer";
+import { useDuplicateActivity } from "./use-duplicate-activity";
 
 export function useActivityMutations(
   onSuccess?: (activity: { accountId?: string | null }) => void,
@@ -110,7 +110,7 @@ export function useActivityMutations(
       queryClient.invalidateQueries();
       if (onSuccess) onSuccess(activity);
     },
-    onError: (error: string) => {
+    onError: (error: string | Error) => {
       if (isActivityEditCancelled(error)) return;
       logger.error(`Error ${action} activity: ${String(error)}`);
       toast.error(i18n.t(`common:notifications.activity_failed_${action}`), {
@@ -364,29 +364,7 @@ export function useActivityMutations(
     },
   });
 
-  const duplicateActivity = async (activityToDuplicate: ActivityDetails) => {
-    const conversion = await buildConversionDuplicate(activityToDuplicate);
-    if (conversion) {
-      const result = await saveActivities({ creates: conversion });
-      if (result.errors.length)
-        throw new Error(result.errors.map((error) => error.message).join("; "));
-      const duplicated = result.created.find((row) => row.subtype === activityToDuplicate.subtype);
-      if (!duplicated || result.created.length !== 2)
-        throw new Error("Failed duplicating conversion.");
-      return duplicated;
-    }
-    const exchange = await buildSameAccountFxDuplicate(activityToDuplicate);
-    if (exchange) {
-      const result = await saveActivities({ creates: exchange });
-      if (result.errors.length)
-        throw new Error(result.errors.map((error) => error.message).join("; "));
-      const duplicated = result.created.find(
-        (leg) => leg.activityType === activityToDuplicate.activityType,
-      );
-      if (!duplicated || result.created.length !== 2)
-        throw new Error("Failed duplicating transfer pair.");
-      return duplicated;
-    }
+  const buildSingleCopy = (activityToDuplicate: ActivityDetails): ActivityCreate => {
     const {
       id: _id,
       createdAt: _createdAt,
@@ -417,9 +395,11 @@ export function useActivityMutations(
       supportsBoundary && typeof flow?.is_external === "boolean"
         ? { flow: { is_external: flow.is_external } }
         : undefined;
+    const chargeLines = chargeLinesForCopy(activityToDuplicate);
+    const metadata =
+      boundaryMetadata || chargeLines ? { ...boundaryMetadata, ...chargeLines } : undefined;
 
-    // For duplicating, use nested asset object
-    const createPayload: ActivityCreate = {
+    return {
       idempotencyKey: generateId("manual-duplicate"),
       accountId: restOfActivityData.accountId,
       activityType: restOfActivityData.activityType,
@@ -433,7 +413,7 @@ export function useActivityMutations(
       fxRate: restOfActivityData.fxRate ?? undefined,
       activityDate: new Date(),
       comment,
-      metadata: boundaryMetadata,
+      metadata,
       asset: buildAssetResolutionInput({
         id: _assetId,
         symbol: assetSymbol,
@@ -442,12 +422,12 @@ export function useActivityMutations(
         instrumentType: activityToDuplicate.instrumentType,
       }),
     };
-
-    return await createActivity(createPayload);
   };
 
-  const duplicateActivityMutation = useMutation({
-    mutationFn: duplicateActivity,
+  const duplicateActivityMutation = useDuplicateActivity({
+    getActivityDetails: (activity: ActivityDetails) => activity,
+    buildSingleCopy,
+    duplicateConversions: true,
     ...createMutationOptions("duplicating"),
   });
 

@@ -21,6 +21,7 @@
     "min": "Min",
     "max": "Max",
     "until": "Fino al {{date}}",
+    "from": "Dal {{date}}",
     "saving": "Salvataggio...",
     "saveChanges": "Salva modifiche",
     "creating": "Creazione...",
@@ -263,8 +264,6 @@
     "year": "Anno",
     "previousPeriod": "Periodo precedente",
     "nextPeriod": "Periodo successivo",
-    "previousYears": "Anni precedenti",
-    "nextYears": "Anni successivi",
     "thisMonth": "Questo mese",
     "mtdShort": "MTD",
     "lastMonth": "Mese scorso",
@@ -277,7 +276,6 @@
     "selectDates": "Seleziona le date",
     "startDate": "Data di inizio",
     "chooseCustomDates": "Scegli date personalizzate",
-    "invalidRange": "La data di fine deve coincidere con o essere successiva alla data di inizio",
     "endDate": "Data di fine"
   },
   "presets": {

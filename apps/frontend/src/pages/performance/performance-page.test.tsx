@@ -711,6 +711,23 @@ describe("PerformancePage comparisons", () => {
     );
   });
 
+  it("starts benchmarks on the highlighted account's first day, time-weighted too", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      defaultReturnMetric: "twr",
+    } as unknown as typeof mocks.settings;
+    const tfsa: TrackedItem = { id: "a", type: "account", name: "TFSA" };
+    const rrsp: TrackedItem = { id: "b", type: "account", name: "RRSP" };
+    const benchmark: TrackedItem = { id: "SPY", type: "symbol", name: "SPY" };
+    saveFirstChart([tfsa, rrsp, benchmark], "b");
+    renderPage();
+    await screen.findAllByText("RRSP");
+
+    expect(mocks.performance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ benchmarkScope: undefined, benchmarkStartItemId: "b" }),
+    );
+  });
+
   it("updates the default range when settings arrive after the initial render", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-31T16:30:00Z"));

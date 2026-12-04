@@ -127,8 +127,16 @@
     "nextMonth": "Próximo mês",
     "chooseMonth": "Escolher mês",
     "chooseYear": "Escolher ano",
+    "chooseDecade": "Escolher década",
     "previousYear": "Ano anterior",
-    "nextYear": "Próximo ano"
+    "nextYear": "Próximo ano",
+    "previousDecade": "Década anterior",
+    "nextDecade": "Próxima década",
+    "previousCentury": "Século anterior",
+    "nextCentury": "Próximo século",
+    "dayPlaceholder": "dd",
+    "monthPlaceholder": "mm",
+    "yearPlaceholder": "aaaa"
   },
   "dateRange": {
     "pick": "Escolha um intervalo de datas",
