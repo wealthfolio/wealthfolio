@@ -424,6 +424,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_repeated_header_as_a_csv_does() {
+        // The import reads the last of two same-named columns, so both stay.
+        let workbook = workbook(
+            &[(
+                "Sheet1",
+                r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>1</v></c></row>
+<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>1</v></c><c r="C2"><v>2</v></c></row>"#,
+            )],
+            &["Date", "Amount", "2025-01-15"],
+        );
+        let csv = b"Date,Amount,Amount\n2025-01-15,1,2".to_vec();
+
+        for content in [workbook, csv] {
+            let result = parse_csv(&content, &ParseConfig::default()).unwrap();
+            assert_eq!(result.headers, vec!["Date", "Amount", "Amount"]);
+            assert_eq!(result.rows, vec![vec!["2025-01-15", "1", "2"]]);
+            assert!(result.errors.is_empty());
+        }
+    }
+
+    #[test]
     fn refuses_an_empty_sheet() {
         let content = workbook(&[("Sheet1", "")], &[]);
 
