@@ -205,7 +205,8 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
               // it had before a merge, else creates one with the brand of its
               // name. The found name comes with the payee it resolves to.
               const existing =
-                name.trim() === suggestion.name && suggestion.payeeId
+                normalizePayeeName(name) === normalizePayeeName(suggestion.name) &&
+                suggestion.payeeId
                   ? payeeIndex?.get(suggestion.payeeId)
                   : name.trim()
                     ? payeeNamed(payees, name)
