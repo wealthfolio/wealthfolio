@@ -426,7 +426,14 @@ impl CustomScraperProvider {
                     .as_deref()
                     .and_then(|selector| extract_html_text(&body, selector))
                     .and_then(|date| parse_date(&date, source.date_format.as_deref()))
-                    .and_then(|date| parse_date_to_utc(date, source.date_timezone.as_deref()))
+                    .and_then(|date| {
+                        // Quote IDs and storage days use the UTC calendar date.
+                        let start = date.and_hms_opt(0, 0, 0)?.and_utc();
+                        let end = date.and_hms_opt(23, 59, 59)?.and_utc();
+                        let timestamp = parse_date_to_utc(date, source.date_timezone.as_deref())
+                            .or_else(|| parse_date_to_utc(date, None))?;
+                        Some(timestamp.clamp(start, end))
+                    })
                     .unwrap_or_else(Utc::now);
                 let src = format!("{}:{}", DATA_SOURCE_CUSTOM_SCRAPER, source.provider_id);
                 let mut quote = MarketQuote::new(timestamp, to_decimal(close), currency, src);
