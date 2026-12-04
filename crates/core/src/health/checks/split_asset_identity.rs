@@ -396,6 +396,9 @@ fn confirm_message(pair: &SplitAssetPair, preview: &AssetMergePreview) -> String
                 .map(|trade| format!("• {}", describe_trade(trade))),
         );
     }
+    lines.push(format!(
+        "The {new} record's name and profile are refreshed from the market-data provider, replacing any edits made to them."
+    ));
     lines.push("Affected accounts are recalculated after the merge.".to_string());
     lines.join("\n")
 }
@@ -872,5 +875,8 @@ mod tests {
         assert!(message.contains("1 transaction will move from the XNEO record"));
         assert!(message.contains("Price history: no overlapping days."));
         assert!(message.contains("• TFSA · Mar 2, 2026 · BUY · 10 @ 31.5"));
+        assert!(message.contains(
+            "The NEOE record's name and profile are refreshed from the market-data provider"
+        ));
     }
 }
