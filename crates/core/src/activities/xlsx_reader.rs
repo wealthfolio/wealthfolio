@@ -286,7 +286,11 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(result.headers, vec!["", "Date", "Description", "Amount"]);
+        // A blank header is named after its column, as in a CSV.
+        assert_eq!(
+            result.headers,
+            vec!["Column1", "Date", "Description", "Amount"]
+        );
         assert_eq!(
             result.rows,
             vec![
@@ -453,7 +457,7 @@ mod tests {
 
     #[test]
     fn keeps_a_repeated_header_as_a_csv_does() {
-        // The import reads the last of two same-named columns, so both stay.
+        // Repeated names become unique; the last copy keeps the plain name.
         let workbook = workbook(
             &[(
                 "Sheet1",
@@ -466,7 +470,7 @@ mod tests {
 
         for content in [workbook, csv] {
             let result = parse_csv(&content, &ParseConfig::default()).unwrap();
-            assert_eq!(result.headers, vec!["Date", "Amount", "Amount"]);
+            assert_eq!(result.headers, vec!["Date", "Amount (1)", "Amount"]);
             assert_eq!(result.rows, vec![vec!["2025-01-15", "1", "2"]]);
             assert!(result.errors.is_empty());
         }
