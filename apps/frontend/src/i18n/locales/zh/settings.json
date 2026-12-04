@@ -563,7 +563,7 @@
     "form_archive_label": "归档此账户",
     "form_archive_hint": "——从投资组合中移除，可稍后恢复",
     "mode_switch_title": "切换到交易模式",
-    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照将被删除。",
+    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照会保留，但在账户按交易跟踪期间不会使用；切换回持仓模式后会再次使用。",
     "mode_switch_checklist_title": "请确保您的交易记录完整",
     "mode_switch_checklist_recorded": "所有买入、卖出、存入和取出均已记录",
     "mode_switch_checklist_accurate": "日期、数量和价格均准确无误",

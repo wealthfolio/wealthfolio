@@ -568,7 +568,7 @@
     "form_archive_label": "Archiver ce compte",
     "form_archive_hint": "— retiré du portefeuille, restaurable plus tard",
     "mode_switch_title": "Passer en mode Transactions",
-    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants seront supprimés.",
+    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants sont conservés, mais ne sont pas utilisés tant que le compte suit les transactions ; revenir en mode Positions les réutilise.",
     "mode_switch_checklist_title": "Assurez-vous que vos transactions sont complètes",
     "mode_switch_checklist_recorded": "Tous les achats, ventes, dépôts et retraits sont enregistrés",
     "mode_switch_checklist_accurate": "Les dates, quantités et prix sont exacts",
