@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -12,9 +12,7 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
-import { topCategoryId } from "../lib/category-rollup";
-import type { BudgetCategoryRow } from "../types/budget";
-import type { DayBucket } from "../types/report";
+import type { BudgetCategoryRow, BudgetPace, PaceStatus } from "../types/budget";
 import { CategoryIcon, type CategoryMetaMap } from "./category-chips";
 
 type Status = "ok" | "warn" | "over";
@@ -28,8 +26,14 @@ interface BudgetToday {
   day: number;
 }
 
-const MIN_HISTORICAL_PACE_MONTHS = 2;
 const SPENDING_TAXONOMY = "spending_categories";
+// The status comes from the backend pace (`budget::pacing`), shared with the
+// rings, the Insights page and the health status — never re-derived here.
+const STATUS_FROM_PACE: Record<PaceStatus, Status> = {
+  on_track: "ok",
+  approaching: "warn",
+  over: "over",
+};
 
 function parseMonthKey(value: string | null | undefined): { year: number; month: number } | null {
   if (!value || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return null;
@@ -78,15 +82,11 @@ export function BudgetLineChartCard({
   onNextMonth,
   canGoNextMonth,
   activityRange,
-  target,
-  spent,
+  pace,
+  planned,
   currency,
-  historicalDailyAvg,
   allocations,
-  spendingBreakdown,
   categoriesMeta,
-  monthByDay,
-  historicalByDay,
 }: {
   monthKey: string;
   today: BudgetToday;
@@ -95,21 +95,26 @@ export function BudgetLineChartCard({
   onNextMonth: () => void;
   canGoNextMonth: boolean;
   activityRange: { from: string; to: string };
-  target: number;
-  spent: number;
+  /** Month pace from the budget snapshot (`computed.pace`). */
+  pace: BudgetPace | null;
+  /**
+   * The month's planned spending, before rollover. Decides whether the month
+   * has a budget at all; `pace.available` (which a negative carry can bring to
+   * zero or below) drives the status and amounts.
+   */
+  planned?: number;
   currency: string;
-  historicalDailyAvg: number;
   allocations: BudgetCategoryRow[];
-  spendingBreakdown: { categoryId: string; amount: number; count: number }[];
   categoriesMeta: CategoryMetaMap;
-  monthByDay: DayBucket[];
-  historicalByDay: DayBucket[];
 }) {
   const amountFormatting = useAmountFormatting();
   const dateFormatting = useDateFormatting();
   const { isBalanceHidden } = useBalancePrivacy();
 
   const { t } = useTranslation();
+  const target = pace?.available ?? 0;
+  const spent = pace?.spent ?? 0;
+  const live = pace?.live ?? isCurrentMonth;
   // All hooks must run unconditionally — the `target <= 0` early return below
   // sits between hooks otherwise, which trips "Rendered more hooks than during
   // the previous render" when a target is added or cleared.
@@ -117,12 +122,12 @@ export function BudgetLineChartCard({
     const parts = parseMonthKey(monthKey) ?? today;
     const year = parts.year;
     const month = parts.month;
-    const daysInMonth = new Date(year, month, 0).getDate();
-    const dayOfMonth = isCurrentMonth ? Math.min(today.day, daysInMonth) : daysInMonth;
+    const daysInMonth = pace?.totalDays ?? new Date(year, month, 0).getDate();
+    const dayOfMonth =
+      pace?.elapsedDays ?? (isCurrentMonth ? Math.min(today.day, daysInMonth) : daysInMonth);
     return {
       dayOfMonth,
       daysInMonth,
-      daysRemaining: isCurrentMonth ? Math.max(0, daysInMonth - dayOfMonth) : 0,
       shortLabel: dateFormatting
         .formatCalendarDate(
           { year, month, day: 1 },
@@ -130,30 +135,15 @@ export function BudgetLineChartCard({
         )
         .toUpperCase(),
     };
-  }, [monthKey, isCurrentMonth, dateFormatting, today]);
-  const { dayOfMonth, daysInMonth, daysRemaining } = monthMeta;
+  }, [monthKey, isCurrentMonth, dateFormatting, today, pace?.totalDays, pace?.elapsedDays]);
+  const { dayOfMonth, daysInMonth } = monthMeta;
 
-  const cumulative = useMemo(() => {
-    const byDay = new Map<number, number>();
-    for (const b of monthByDay) {
-      const d = parseInt(b.date.split("-")[2], 10);
-      if (Number.isFinite(d)) byDay.set(d, (byDay.get(d) ?? 0) + b.outflow);
-    }
-    let running = 0;
-    const out: { day: number; value: number }[] = [];
-    for (let d = 1; d <= dayOfMonth; d++) {
-      running += byDay.get(d) ?? 0;
-      out.push({ day: d, value: running });
-    }
-    return out;
-  }, [monthByDay, dayOfMonth]);
+  const cumulative = useMemo(
+    () => (pace?.spentCurve ?? []).map((value, index) => ({ day: index + 1, value })),
+    [pace?.spentCurve],
+  );
 
   const rings = useMemo(() => {
-    const spentByTop = new Map<string, number>();
-    for (const row of spendingBreakdown) {
-      const topId = topCategoryId(row.categoryId, categoriesMeta);
-      spentByTop.set(topId, (spentByTop.get(topId) ?? 0) + row.amount);
-    }
     // Rings measure spending against its budget; savings goals are not limits.
     return allocations
       .filter((al) => al.taxonomyId === SPENDING_TAXONOMY)
@@ -161,21 +151,29 @@ export function BudgetLineChartCard({
         const t = al.target || 0;
         if (t <= 0) return null;
         const meta = categoriesMeta.get(al.categoryId);
-        const s = spentByTop.get(al.categoryId) ?? 0;
+        const s = Math.max(0, al.actual);
+        // Rollover carried in changes what the month can spend, as `remaining` does.
+        const available = t + al.rolloverIn;
+        // Before a once-a-month category's due day, the ring says when it's due.
+        const dueDay =
+          al.pacing === "monthly_on_day" && al.dueDay ? Math.min(al.dueDay, daysInMonth) : null;
         return {
           id: al.categoryId,
           categoryId: al.categoryId,
           name: meta?.name ?? al.categoryId,
           color: meta?.color ?? null,
           icon: meta?.icon ?? null,
-          target: t,
-          spent: Math.max(0, s),
-          pct: Math.max(0, s) / t,
+          available,
+          spent: s,
+          remaining: al.remaining,
+          pct: available > 0 ? s / available : 1,
+          status: al.paceStatus ?? "on_track",
+          dueDay: live && dueDay !== null && dayOfMonth < dueDay ? dueDay : null,
         };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null)
       .sort((x, y) => y.pct - x.pct);
-  }, [allocations, spendingBreakdown, categoriesMeta]);
+  }, [allocations, categoriesMeta, daysInMonth, dayOfMonth, live]);
 
   // Chart geometry derived from target — captured here so actualPath useMemo
   // can depend on stable primitives instead of recomputing each render.
@@ -187,48 +185,41 @@ export function BudgetLineChartCard({
   const padB = 14;
   const innerW = chartW - padL - padR;
   const innerH = chartH - padT - padB;
-  const yMax = Math.max(target, spent) * 1.05;
-
-  const actualPath = useMemo(() => {
-    if (!cumulative.length) return "";
-    const xForDay = (day: number) => padL + ((day - 1) / Math.max(1, daysInMonth - 1)) * innerW;
-    const yForVal = (v: number) => padT + (1 - v / yMax) * innerH;
-    return (
-      "M " +
-      cumulative
-        .map((p) => `${xForDay(p.day).toFixed(2)} ${yForVal(p.value).toFixed(2)}`)
-        .join(" L ")
-    );
-  }, [cumulative, daysInMonth, innerW, innerH, padL, padT, yMax]);
-
-  const historicalPace = useMemo(
-    () => buildHistoricalPaceCurve(historicalByDay, daysInMonth),
-    [historicalByDay, daysInMonth],
+  const expectedCurve = pace?.expectedCurve;
+  // A negative carry with no spending can leave every value at zero; keep a
+  // positive scale so the chart's coordinates stay finite.
+  // The spent curve can peak above the month's net total (a purchase later
+  // refunded), so its points bound the scale too.
+  const yMax =
+    Math.max(target, spent, ...cumulative.map((point) => point.value), ...(expectedCurve ?? [0])) *
+      1.05 || 1;
+  // Refunds can take cumulative spending below zero; the scale reaches down
+  // to the lowest plotted value so the spent line stays inside the chart.
+  const yMin = Math.min(0, ...cumulative.map((point) => point.value), ...(expectedCurve ?? [0]));
+  const yForVal = useCallback(
+    (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * innerH,
+    [padT, yMin, yMax, innerH],
   );
 
-  const targetPacePath = useMemo(() => {
-    if (!historicalPace || target <= 0) return "";
+  const actualPath = useMemo(() => {
+    if (!cumulative.length || yMax <= 0) return "";
     const xForDay = (day: number) => padL + ((day - 1) / Math.max(1, daysInMonth - 1)) * innerW;
-    const yForVal = (v: number) => padT + (1 - v / yMax) * innerH;
-    return toSvgPath(
-      historicalPace.points.map((p) => ({
-        day: p.day,
-        value: p.value * target,
-      })),
-      xForDay,
-      yForVal,
-    );
-  }, [historicalPace, target, daysInMonth, innerW, innerH, padL, padT, yMax]);
+    return toSvgPath(cumulative, xForDay, yForVal);
+  }, [cumulative, daysInMonth, innerW, padL, yMax, yForVal]);
 
-  const haveHistory = historicalDailyAvg > 0;
-  const forecast =
-    target > 0 && isCurrentMonth
-      ? haveHistory
-        ? spent + historicalDailyAvg * daysRemaining
-        : dayOfMonth > 0
-          ? (spent / dayOfMonth) * daysInMonth
-          : 0
-      : 0;
+  // The expected line steps up on each once-a-month due day and follows the
+  // historical (or even) curve for the rest. The backend gives one value per
+  // day, so it is drawn as steps: a bill due on day 15 rises on day 15, not
+  // along a slope from day 14.
+  const targetPacePath = useMemo(() => {
+    // Drawn whenever the backend sends a curve, even when carry leaves nothing
+    // available: the bills it schedules are still due.
+    if (!expectedCurve?.length || yMax <= 0) return "";
+    const xForDay = (day: number) => padL + ((day - 1) / Math.max(1, daysInMonth - 1)) * innerW;
+    return toSvgPath(expectedStepPoints(expectedCurve), xForDay, yForVal);
+  }, [expectedCurve, daysInMonth, innerW, padL, yMax, yForVal]);
+
+  const forecast = pace?.projected ?? 0;
   const headerAction = (
     <BudgetCardHeaderActions
       monthLabel={monthMeta.shortLabel}
@@ -239,7 +230,7 @@ export function BudgetLineChartCard({
     />
   );
 
-  if (target <= 0) {
+  if ((planned ?? target) <= 0) {
     return (
       <DashboardCard
         title={t("spending:budgetChart.monthlyBudget")}
@@ -259,26 +250,23 @@ export function BudgetLineChartCard({
 
   const remaining = Math.max(0, target - spent);
   const overBy = spent - target;
-  const isOver = overBy > 0;
-  const forecastReliable = isCurrentMonth && (haveHistory || dayOfMonth >= 7);
+  const status: Status = pace ? STATUS_FROM_PACE[pace.status] : "ok";
+  const isOver = status === "over";
+  const forecastReliable = live && (pace?.projectionReliable ?? false);
   const forecastDelta = forecast - target;
   const willOverspend = forecastReliable && forecastDelta > 0;
 
-  const historicalPaceAtToday = historicalPace?.pctByDay[dayOfMonth];
-  const paceAtToday =
-    target *
-    (historicalPaceAtToday !== undefined ? historicalPaceAtToday : dayOfMonth / daysInMonth);
-  const gapVsPace = spent - paceAtToday;
-  const aheadOfPace = gapVsPace < 0;
+  // The badge compares spending so far with the expected line at today, so a
+  // future-dated activity doesn't count yet.
+  const spentToDate = pace?.spentCurve.at(-1) ?? spent;
+  const gapVsPace = spentToDate - (pace?.expectedToDate ?? 0);
+  const aheadOfPace = gapVsPace <= 0;
 
-  const status: Status = isOver ? "over" : isCurrentMonth && !aheadOfPace ? "warn" : "ok";
   const a = STATUS_ACCENTS[status];
   const { Icon } = a;
-  const statusLabel =
-    !isCurrentMonth && !isOver ? t("spending:budgetChart.underBudget") : t(a.labelKey);
+  const statusLabel = !live && !isOver ? t("spending:budgetChart.underBudget") : t(a.labelKey);
 
   const xForDay = (day: number) => padL + ((day - 1) / Math.max(1, daysInMonth - 1)) * innerW;
-  const yForVal = (v: number) => padT + (1 - v / yMax) * innerH;
 
   const paceX1 = xForDay(1);
   const paceY1 = yForVal(0);
@@ -291,7 +279,7 @@ export function BudgetLineChartCard({
   const gapAbs = Math.abs(gapVsPace);
   const pillAmount = (value: number) =>
     isBalanceHidden ? "••••" : amountFormatting.formatCompactAmount(value, currency);
-  const gapLabel = isCurrentMonth
+  const gapLabel = live
     ? isOver
       ? t("spending:budgetChart.overBudgetAmount", { amount: pillAmount(overBy) })
       : aheadOfPace
@@ -314,14 +302,14 @@ export function BudgetLineChartCard({
         <Icon className="h-4 w-4 shrink-0" style={{ color: a.accent }} />
         <span className="text-foreground text-sm font-semibold">{statusLabel}</span>
         <span className="text-muted-foreground/70 ms-auto text-xs tabular-nums">
-          {isCurrentMonth
+          {live
             ? t("spending:budgetChart.dayOf", { day: dayOfMonth, total: daysInMonth })
             : t("spending:budgetChart.closed")}
         </span>
       </div>
 
       <div className="mt-3">
-        {isCurrentMonth && willOverspend && forecastDelta > target * 0.05 ? (
+        {live && willOverspend && forecastDelta > target * 0.05 ? (
           <>
             <div className="text-foreground text-2xl font-bold tracking-tight tabular-nums">
               <PrivacyAmount value={forecast} currency={currency} />{" "}
@@ -341,7 +329,7 @@ export function BudgetLineChartCard({
               {t("spending:budgetChart.budgetedThisMonth")}
             </div>
           </>
-        ) : !isCurrentMonth ? (
+        ) : !live ? (
           <>
             <div className="text-foreground text-2xl font-bold tracking-tight tabular-nums">
               <PrivacyAmount value={spent} currency={currency} />{" "}
@@ -463,9 +451,7 @@ export function BudgetLineChartCard({
       <div className="border-border mt-4 grid grid-cols-2 gap-3 border-t pt-3 text-xs">
         <div>
           <div className="text-muted-foreground/70 text-2xs tracking-wide uppercase">
-            {isCurrentMonth
-              ? t("spending:budgetChart.spentSoFar")
-              : t("spending:budgetChart.spentUpper")}
+            {live ? t("spending:budgetChart.spentSoFar") : t("spending:budgetChart.spentUpper")}
           </div>
           <div className="text-foreground text-sm font-semibold tabular-nums">
             <PrivacyAmount value={spent} currency={currency} />
@@ -473,11 +459,9 @@ export function BudgetLineChartCard({
         </div>
         <div className="text-end">
           <div className="text-muted-foreground/70 text-2xs tracking-wide uppercase">
-            {isCurrentMonth
-              ? t("spending:budgetChart.forecastUpper")
-              : t("spending:budgetChart.result")}
+            {live ? t("spending:budgetChart.forecastUpper") : t("spending:budgetChart.result")}
           </div>
-          {isCurrentMonth ? (
+          {live ? (
             <div
               className={cn(
                 "text-sm font-semibold tabular-nums",
@@ -501,11 +485,9 @@ export function BudgetLineChartCard({
             </div>
           )}
           <div className="text-muted-foreground/60 text-2xs">
-            {isCurrentMonth
+            {live
               ? forecastReliable
-                ? haveHistory
-                  ? t("spending:budgetChart.vsLast3Months")
-                  : t("spending:budgetChart.atCurrentPace")
+                ? t("spending:budgetChart.atCurrentPace")
                 : t("spending:budgetChart.moreDataNeeded")
               : isOver
                 ? t("spending:budgetChart.overBudgetLower")
@@ -551,71 +533,16 @@ export function BudgetLineChartCard({
   );
 }
 
-function buildHistoricalPaceCurve(
-  byDay: DayBucket[],
-  currentDaysInMonth: number,
-): { points: PacePoint[]; pctByDay: number[] } | null {
-  const months = new Map<
-    string,
-    { daysInMonth: number; outflowByDay: Map<number, number>; total: number }
-  >();
-
-  for (const bucket of byDay) {
-    const parsed = parseDayBucketDate(bucket.date);
-    if (!parsed) continue;
-    const outflow = Number.isFinite(bucket.outflow) ? bucket.outflow : 0;
-
-    const key = `${parsed.year}-${String(parsed.month).padStart(2, "0")}`;
-    const month = months.get(key) ?? {
-      daysInMonth: new Date(parsed.year, parsed.month, 0).getDate(),
-      outflowByDay: new Map<number, number>(),
-      total: 0,
-    };
-    month.outflowByDay.set(parsed.day, (month.outflowByDay.get(parsed.day) ?? 0) + outflow);
-    month.total += outflow;
-    months.set(key, month);
-  }
-
-  const eligibleMonths = Array.from(months.values())
-    .filter((month) => month.total > 0)
-    .map((month) => {
-      const cumulativeByDay = Array.from({ length: month.daysInMonth + 1 }, () => 0);
-      let running = 0;
-      for (let day = 1; day <= month.daysInMonth; day++) {
-        running += month.outflowByDay.get(day) ?? 0;
-        cumulativeByDay[day] = Math.max(cumulativeByDay[day - 1], clamp(running, 0, month.total));
-      }
-      return { ...month, cumulativeByDay };
-    });
-
-  if (eligibleMonths.length < MIN_HISTORICAL_PACE_MONTHS) return null;
-
-  const pctByDay = Array.from({ length: currentDaysInMonth + 1 }, () => 0);
-  const points: PacePoint[] = [];
-  for (let day = 1; day <= currentDaysInMonth; day++) {
-    const values = eligibleMonths.map((month) => {
-      const historyDay = Math.min(
-        month.daysInMonth,
-        Math.max(1, Math.ceil((day / currentDaysInMonth) * month.daysInMonth)),
-      );
-      return clamp(month.cumulativeByDay[historyDay] / month.total, 0, 1);
-    });
-    const value = median(values);
-    pctByDay[day] = value;
-    points.push({ day, value });
-  }
-
-  return { points, pctByDay };
-}
-
-function parseDayBucketDate(date: string): { year: number; month: number; day: number } | null {
-  const [yearRaw, monthRaw, dayRaw] = date.split("-");
-  const year = Number(yearRaw);
-  const month = Number(monthRaw);
-  const day = Number(dayRaw);
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  return { year, month, day };
+/** Day-by-day values as a step line: each day holds the previous value, then rises. */
+function expectedStepPoints(curve: number[]): PacePoint[] {
+  return curve.flatMap((value, index) =>
+    index === 0
+      ? [{ day: 1, value }]
+      : [
+          { day: index + 1, value: curve[index - 1] },
+          { day: index + 1, value },
+        ],
+  );
 }
 
 function toSvgPath(
@@ -628,17 +555,6 @@ function toSvgPath(
     "M " +
     points.map((p) => `${xForDay(p.day).toFixed(2)} ${yForVal(p.value).toFixed(2)}`).join(" L ")
   );
-}
-
-function median(values: number[]): number {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 function BudgetCardHeaderActions({
@@ -706,9 +622,15 @@ function BudgetRing({
     name: string;
     color: string | null;
     icon: string | null;
-    target: number;
+    /** Target + rollover carried in. */
+    available: number;
     spent: number;
+    /** Target + rollover carried in − spent, as the budget snapshot reports it. */
+    remaining: number;
     pct: number;
+    status: PaceStatus;
+    /** Set while a once-a-month category's due day is still ahead. */
+    dueDay: number | null;
   };
   currency: string;
   activityRange: { from: string; to: string };
@@ -716,14 +638,13 @@ function BudgetRing({
   const formatting = useAmountFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
-  const isOver = ring.spent > ring.target;
-  const remaining = ring.target - ring.spent;
+  const isOver = ring.status === "over";
   const ringColor = isOver
     ? "var(--destructive)"
-    : ring.pct > 0.85
+    : ring.status === "approaching"
       ? "var(--status-warn)"
       : "var(--success)";
-  const displayAmount = Math.abs(isOver ? ring.spent - ring.target : remaining);
+  const displayAmount = Math.abs(ring.remaining);
 
   const size = 56;
   const stroke = 4;
@@ -741,7 +662,7 @@ function BudgetRing({
       title={`${ring.name}: ${
         isBalanceHidden
           ? "•••• / ••••"
-          : `${formatting.formatAmount(ring.spent, currency, false)} / ${formatting.formatAmount(ring.target, currency, false)}`
+          : `${formatting.formatAmount(ring.spent, currency, false)} / ${formatting.formatAmount(ring.available, currency, false)}`
       }`}
     >
       <div className="relative" style={{ width: size, height: size }}>
@@ -782,7 +703,11 @@ function BudgetRing({
           isOver ? "text-destructive" : "text-muted-foreground/70",
         )}
       >
-        {isOver ? t("spending:budgetChart.overLower") : t("spending:budgetChart.leftLower")}
+        {isOver
+          ? t("spending:budgetChart.overLower")
+          : ring.dueDay !== null
+            ? t("spending:budgetChart.dueOn", { day: ring.dueDay })
+            : t("spending:budgetChart.leftLower")}
       </div>
     </Link>
   );

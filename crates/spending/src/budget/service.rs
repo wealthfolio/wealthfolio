@@ -13,10 +13,14 @@ use wealthfolio_core::activities::{Activity, ActivityRepositoryTrait};
 use wealthfolio_core::taxonomies::{Category, TaxonomyServiceTrait};
 
 use super::model::{
-    BudgetCategoryRow, BudgetGroup, BudgetGroupRow, BudgetRolloverSetting,
+    BudgetCategoryRow, BudgetGroup, BudgetGroupRow, BudgetPacing, BudgetRolloverSetting,
     BudgetRolloverTargetType, BudgetSnapshot, BudgetSnapshotComputed, BudgetSnapshotState,
     BudgetTarget, BudgetTargetType, BudgetTotals, NewBudgetGroup, NewBudgetGroupAssignment,
     NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
+};
+use super::pacing::{
+    category_pace, historical_curve, history_from_daily, history_months, window_pace, BudgetPace,
+    FixedLine, PaceClock, PaceCurve, PacingRule, WindowPaceInput,
 };
 use super::traits::BudgetRepositoryTrait;
 use crate::activity_allocations::{group_assignments, group_splits, SplitsByActivity};
@@ -198,6 +202,16 @@ struct ActualsMeta<'a> {
     savings: &'a HashMap<String, Category>,
 }
 
+/// Spending (FX-converted) on one user-local day for one top-level spending
+/// category; `None` is uncategorized spend.
+type DailySpend = (NaiveDate, Option<String>, Decimal);
+
+#[derive(Default)]
+struct BudgetActuals {
+    by_month: HashMap<String, MonthActuals>,
+    daily_spending: Vec<DailySpend>,
+}
+
 pub struct BudgetService {
     repo: Arc<dyn BudgetRepositoryTrait>,
     activity_repo: Arc<dyn ActivityRepositoryTrait>,
@@ -291,14 +305,23 @@ impl BudgetService {
         let top_income_categories = top_level_categories(&income_categories);
 
         let is_month_view = period_key != DEFAULT_PERIOD_KEY;
-        let (actuals_by_month, calculation_quality) = if is_month_view {
+        let (actuals, calculation_quality) = if is_month_view {
+            // Load back to the earliest of the rollover chain start and the
+            // pace history window. Missing FX rates are reported only from the
+            // rollover chain start on: earlier months feed the pace curve, not
+            // any amount the budget shows.
+            let (year, month) = parse_month(&period_key)?;
+            let (history_year, history_month) = history_months(year, month)[0];
+            let history_start = format!("{history_year:04}-{history_month:02}");
             let earliest_rollover_month = rollover_settings
                 .iter()
                 .filter(|s| s.enabled && s.start_month <= period_key)
                 .map(|s| s.start_month.clone())
                 .min()
                 .unwrap_or_else(|| period_key.clone());
-            self.actuals_by_month(
+            let start_month = earliest_rollover_month.clone().min(history_start);
+            self.load_actuals(
+                &start_month,
                 &earliest_rollover_month,
                 &period_key,
                 &ActualsMeta {
@@ -311,8 +334,9 @@ impl BudgetService {
             )
             .await?
         } else {
-            (HashMap::new(), Default::default())
+            (BudgetActuals::default(), Default::default())
         };
+        let actuals_by_month = &actuals.by_month;
         let current_actuals = actuals_by_month
             .get(&period_key)
             .cloned()
@@ -330,6 +354,53 @@ impl BudgetService {
         let top_savings_categories = top_level_categories(&savings_categories);
         let spending_group_of = group_assignment_map(&assignments, SPENDING_TAXONOMY);
         let savings_group_of = group_assignment_map(&assignments, SAVINGS_TAXONOMY);
+
+        // Pacing inputs for a month view. The pace covers spending only, like
+        // the budget totals and the insight headline: savings categories are
+        // goals and get no pace. A spending category paced on its due day is
+        // "fixed"; everything else is flexible spend that feeds the run rate
+        // and the historical curve.
+        let fixed_category_ids: HashSet<String> = top_spending_categories
+            .iter()
+            .filter(|c| {
+                target_index
+                    .effective_category_rule(&period_key, SPENDING_TAXONOMY, &c.id)
+                    .is_fixed()
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        let month_pace_inputs = if is_month_view {
+            let (year, month) = parse_month(&period_key)?;
+            let today = wealthfolio_core::utils::time_utils::activity_date_in_user_timezone(
+                Utc::now(),
+                timezone,
+            );
+            let clock = PaceClock::for_month(year, month, today)
+                .ok_or_else(|| invalid_budget_input("Invalid budget period key"))?;
+            Some(MonthPaceInputs::build(
+                &actuals.daily_spending,
+                year,
+                month,
+                clock,
+                // History months follow their own pacing, which can differ
+                // from this month's.
+                |date, category_id| {
+                    if date.year() == year && date.month() == month {
+                        fixed_category_ids.contains(category_id)
+                    } else {
+                        target_index
+                            .effective_category_rule(
+                                &format!("{:04}-{:02}", date.year(), date.month()),
+                                SPENDING_TAXONOMY,
+                                category_id,
+                            )
+                            .is_fixed()
+                    }
+                },
+            ))
+        } else {
+            None
+        };
 
         let mut rows_by_group: HashMap<String, Vec<BudgetCategoryRow>> = HashMap::new();
         for (taxonomy_id, categories, group_of, meta) in [
@@ -385,6 +456,26 @@ impl BudgetService {
                 } else {
                     (Decimal::ZERO, Decimal::ZERO, target - actual)
                 };
+                let (pacing, due_day) =
+                    target_index.effective_category_pacing(&period_key, taxonomy_id, &category.id);
+                let line_pace = month_pace_inputs
+                    .as_ref()
+                    .filter(|_| !is_goal)
+                    .map(|inputs| {
+                        category_pace(
+                            target_index.effective_category_rule(
+                                &period_key,
+                                taxonomy_id,
+                                &category.id,
+                            ),
+                            decimal_to_f64(target),
+                            decimal_to_f64(rollover_in),
+                            decimal_to_f64(actual),
+                            inputs.category_daily(&category.id),
+                            inputs.clock,
+                            &inputs.curve,
+                        )
+                    });
                 rows_by_group
                     .entry(group_id.clone())
                     .or_default()
@@ -410,6 +501,11 @@ impl BudgetService {
                             &category.id,
                         ),
                         rollover_enabled: rollover.is_some(),
+                        pacing,
+                        due_day,
+                        expected_to_date: line_pace.map(|p| p.expected_to_date),
+                        projected: line_pace.map(|p| p.projected),
+                        pace_status: line_pace.map(|p| p.status),
                     });
             }
         }
@@ -523,6 +619,8 @@ impl BudgetService {
                 .unwrap_or(Decimal::ZERO);
             let target =
                 target_index.effective_category_decimal(&period_key, INCOME_TAXONOMY, &category.id);
+            let (pacing, due_day) =
+                target_index.effective_category_pacing(&period_key, INCOME_TAXONOMY, &category.id);
             income_planned_total += target;
             income_actual_total += actual;
             income_rows.push(BudgetCategoryRow {
@@ -547,9 +645,42 @@ impl BudgetService {
                     &category.id,
                 ),
                 rollover_enabled: false,
+                pacing,
+                due_day,
+                expected_to_date: None,
+                projected: None,
+                pace_status: None,
             });
         }
         income_rows.sort_by(|a, b| a.name.cmp(&b.name));
+
+        // The month's spending budget: every group's spending figure (expense
+        // rows plus buffer), with savings goals left out as in the totals.
+        let pace = month_pace_inputs.as_ref().map(|inputs| {
+            let available =
+                spending_available(group_rows.iter().map(|r| (r.planned_total, r.rollover_in)));
+            let fixed_lines: Vec<FixedLine> = group_rows
+                .iter()
+                .flat_map(|row| &row.categories)
+                .filter(|row| {
+                    row.taxonomy_id == SPENDING_TAXONOMY
+                        && fixed_category_ids.contains(&row.category_id)
+                })
+                .map(|row| {
+                    FixedLine::for_month(
+                        target_index.effective_category_rule(
+                            &period_key,
+                            SPENDING_TAXONOMY,
+                            &row.category_id,
+                        ),
+                        row.target,
+                        row.actual,
+                        inputs.clock.total_days,
+                    )
+                })
+                .collect();
+            inputs.window_pace(available, &fixed_lines)
+        });
 
         let totals = BudgetTotals {
             spending_planned: decimal_to_f64(spending_planned_total),
@@ -593,6 +724,7 @@ impl BudgetService {
                 ungrouped_rows: vec![],
                 income_rows,
                 totals,
+                pace,
             },
         })
     }
@@ -690,7 +822,10 @@ impl BudgetService {
     ) -> Result<BudgetSnapshot> {
         validate_period_key(&target.period_key)?;
         validate_budget_target(&target)?;
-        self.repo.upsert_target(target).await?;
+        let existing = self.repo.list_targets().await?;
+        self.repo
+            .upsert_target(resolve_target_pacing(target, &existing)?)
+            .await?;
         self.get(period_key, currency, timezone).await
     }
 
@@ -817,6 +952,11 @@ impl BudgetService {
             group.is_system = false;
         }
         self.validate_operation(&operation, &snapshot.state).await?;
+        // Resolve an omitted pacing here, as the direct writes do, so the
+        // review shows it and a new month override keeps the default's due day.
+        if let super::model::BudgetOperation::SetTarget { target } = &mut operation {
+            *target = resolve_target_pacing(target.clone(), &snapshot.state.targets)?;
+        }
         Ok(super::model::BudgetReview {
             expected: snapshot.state,
             operation,
@@ -1100,17 +1240,22 @@ impl BudgetService {
     /// `timezone` (IANA name, may be empty) drives per-month bucketing so a
     /// midnight-local activity on the first/last day of a month lands in the
     /// month the user perceives, not the UTC month.
-    async fn actuals_by_month(
+    /// Besides per-month totals it keeps per-day spending, which feeds the
+    /// pace (run rate, spent curve, historical curve).
+    /// `quality_start_period` is the first month whose missing FX rates count
+    /// in the returned calculation quality.
+    async fn load_actuals(
         &self,
         start_period: &str,
+        quality_start_period: &str,
         end_period: &str,
         meta: &ActualsMeta<'_>,
         currency: &str,
         timezone: &str,
-    ) -> Result<(HashMap<String, MonthActuals>, crate::CalculationQuality)> {
+    ) -> Result<(BudgetActuals, crate::CalculationQuality)> {
         let settings = self.spending_settings.get().await?;
         if !settings.enabled || settings.account_ids.is_empty() {
-            return Ok((HashMap::new(), Default::default()));
+            return Ok((BudgetActuals::default(), Default::default()));
         }
         let accounts = self
             .account_repo
@@ -1122,7 +1267,7 @@ impl BudgetService {
             .map(|a| (a.id, a.account_type))
             .collect();
         if account_types.is_empty() {
-            return Ok((HashMap::new(), Default::default()));
+            return Ok((BudgetActuals::default(), Default::default()));
         }
         let account_ids = account_types.keys().cloned().collect::<Vec<_>>();
         let (start, _) = local_month_bounds_utc(start_period, timezone)?;
@@ -1178,11 +1323,14 @@ impl BudgetService {
         let exclusions = ExclusionIndex::new(&settings.excluded_category_ids, meta.spending);
         let no_exclusions = ExclusionIndex::empty();
         let mut calculation_quality = crate::CalculationQuality::default();
-        let mut actuals: HashMap<String, MonthActuals> = HashMap::new();
+        let mut actuals = BudgetActuals::default();
         for activity in activities {
             let Some(account_type) = account_types.get(&activity.account_id) else {
                 continue;
             };
+            // The one classifier call for budget actuals, the pace's daily
+            // spend and its historical curve, so all three count the same
+            // activities.
             let classification =
                 classify_activity_for_aggregation(&activity, account_type, &transfer_groups);
             let amount = activity_abs_amount(&activity);
@@ -1198,13 +1346,17 @@ impl BudgetService {
             {
                 continue;
             }
-            // Bucket by user-local month so a midnight-local activity on
+            // Bucket by user-local day/month so a midnight-local activity on
             // month boundaries lands in the month the user perceives,
             // mirroring insight::compute_by_month.
-            let month = period_key_for_date_in_tz(activity.activity_date, timezone);
-            let month_actuals = actuals.entry(month).or_default();
-            let spending_missing = add_allocated_actuals(
-                month_actuals,
+            let date = wealthfolio_core::utils::time_utils::activity_date_in_user_timezone(
+                activity.activity_date,
+                timezone,
+            );
+            let month = format!("{:04}-{:02}", date.year(), date.month());
+            let counts_quality = month.as_str() >= quality_start_period;
+            let month_actuals = actuals.by_month.entry(month).or_default();
+            let (spending_rows, spending_missing) = allocated_actuals(
                 &activity.id,
                 SPENDING_TAXONOMY,
                 spending_native,
@@ -1217,8 +1369,15 @@ impl BudgetService {
                 currency,
                 fx_as_of,
             );
-            let income_missing = add_allocated_actuals(
-                month_actuals,
+            for (top_id, amount) in spending_rows {
+                if let Some(top_id) = &top_id {
+                    *month_actuals
+                        .entry((SPENDING_TAXONOMY.to_string(), top_id.clone()))
+                        .or_insert(Decimal::ZERO) += amount;
+                }
+                actuals.daily_spending.push((date, top_id, amount));
+            }
+            let (income_rows, income_missing) = allocated_actuals(
                 &activity.id,
                 INCOME_TAXONOMY,
                 income_native,
@@ -1231,8 +1390,7 @@ impl BudgetService {
                 currency,
                 fx_as_of,
             );
-            let savings_missing = add_allocated_actuals(
-                month_actuals,
+            let (savings_rows, savings_missing) = allocated_actuals(
                 &activity.id,
                 SAVINGS_TAXONOMY,
                 saving_native,
@@ -1245,7 +1403,19 @@ impl BudgetService {
                 currency,
                 fx_as_of,
             );
-            if spending_missing || income_missing || savings_missing {
+            for (taxonomy_id, rows) in [
+                (INCOME_TAXONOMY, income_rows),
+                (SAVINGS_TAXONOMY, savings_rows),
+            ] {
+                for (top_id, amount) in rows {
+                    if let Some(top_id) = top_id {
+                        *month_actuals
+                            .entry((taxonomy_id.to_string(), top_id))
+                            .or_insert(Decimal::ZERO) += amount;
+                    }
+                }
+            }
+            if counts_quality && (spending_missing || income_missing || savings_missing) {
                 calculation_quality.record_missing(&activity.currency);
             }
         }
@@ -1253,9 +1423,12 @@ impl BudgetService {
     }
 }
 
+/// An activity's bucket amount split across top-level categories and
+/// converted to `target_currency`. A `None` category is the unassigned
+/// remainder (uncategorized spend), which counts toward the month's spending
+/// but toward no category row.
 #[allow(clippy::too_many_arguments)]
-fn add_allocated_actuals(
-    month_actuals: &mut MonthActuals,
+fn allocated_actuals(
     activity_id: &str,
     taxonomy_id: &str,
     amount: Decimal,
@@ -1267,10 +1440,13 @@ fn add_allocated_actuals(
     from_currency: &str,
     target_currency: &str,
     fx_as_of: NaiveDate,
-) -> bool {
+) -> (Vec<(Option<String>, Decimal)>, bool) {
+    if amount == Decimal::ZERO {
+        return (Vec::new(), false);
+    }
     // Filter before the top_category_id rollup — an excluded subcategory must
     // not roll its spend into an included parent.
-    let (allocations, _excluded_native) = split_spending_allocations(
+    let (allocations, excluded_native) = split_spending_allocations(
         activity_id,
         taxonomy_id,
         amount,
@@ -1278,26 +1454,131 @@ fn add_allocated_actuals(
         splits_by_activity,
         exclusions,
     );
+    // A missing rate converts to zero and is reported, so the caller can flag
+    // the snapshot's calculation quality.
     let mut missing = false;
-    for allocation in allocations {
-        let amount = crate::fx::convert(
-            fx,
-            allocation.amount,
-            from_currency,
-            target_currency,
-            fx_as_of,
-        );
-        missing |= amount.is_none();
-        let amount = amount.unwrap_or(Decimal::ZERO);
-        if amount == Decimal::ZERO {
-            continue;
+    let mut convert = |native: Decimal| {
+        let converted = crate::fx::convert(fx, native, from_currency, target_currency, fx_as_of);
+        missing |= converted.is_none();
+        converted.unwrap_or(Decimal::ZERO)
+    };
+    if allocations.is_empty() {
+        // Unassigned (never excluded) spend; a fully-excluded activity also
+        // lands here and contributes nothing.
+        if excluded_native != Decimal::ZERO {
+            return (Vec::new(), false);
         }
-        let top_id = top_category_id(&allocation.category_id, meta);
-        *month_actuals
-            .entry((taxonomy_id.to_string(), top_id))
-            .or_insert(Decimal::ZERO) += amount;
+        let converted = convert(amount);
+        let rows = if converted != Decimal::ZERO {
+            vec![(None, converted)]
+        } else {
+            Vec::new()
+        };
+        return (rows, missing);
     }
-    missing
+    let rows = allocations
+        .into_iter()
+        .filter_map(|allocation| {
+            let converted = convert(allocation.amount);
+            (converted != Decimal::ZERO).then(|| {
+                (
+                    Some(top_category_id(&allocation.category_id, meta)),
+                    converted,
+                )
+            })
+        })
+        .collect();
+    (rows, missing)
+}
+
+/// Per-day spending for one budget month, cut to the elapsed days, plus the
+/// historical curve of the months before it — everything the pace needs
+/// besides the targets.
+struct MonthPaceInputs {
+    clock: PaceClock,
+    curve: PaceCurve,
+    by_category: HashMap<String, Vec<f64>>,
+    flexible_daily: Vec<f64>,
+    spent_daily: Vec<f64>,
+    spent: f64,
+}
+
+impl MonthPaceInputs {
+    fn build(
+        daily_spending: &[DailySpend],
+        year: i32,
+        month: u32,
+        clock: PaceClock,
+        is_fixed: impl Fn(NaiveDate, &str) -> bool,
+    ) -> Self {
+        let elapsed = clock.elapsed_days as usize;
+        let is_flexible = |date: NaiveDate, category: &Option<String>| match category {
+            Some(id) => !is_fixed(date, id),
+            None => true,
+        };
+        let mut by_category: HashMap<String, Vec<f64>> = HashMap::new();
+        let mut flexible_daily = vec![0.0; elapsed];
+        let mut spent_daily = vec![0.0; elapsed];
+        let mut spent = 0.0;
+        for (date, category, amount) in daily_spending {
+            if date.year() != year || date.month() != month {
+                continue;
+            }
+            let amount = decimal_to_f64(*amount);
+            spent += amount;
+            let index = date.day() as usize - 1;
+            if index >= elapsed {
+                continue;
+            }
+            spent_daily[index] += amount;
+            if is_flexible(*date, category) {
+                flexible_daily[index] += amount;
+            }
+            if let Some(id) = category {
+                by_category
+                    .entry(id.clone())
+                    .or_insert_with(|| vec![0.0; elapsed])[index] += amount;
+            }
+        }
+
+        let months = history_months(year, month);
+        let history = history_from_daily(
+            &months,
+            daily_spending
+                .iter()
+                .filter(|(date, category, _)| is_flexible(*date, category))
+                .map(|(date, _, amount)| (*date, decimal_to_f64(*amount))),
+        );
+        let curve = historical_curve(&history, clock.total_days)
+            .unwrap_or_else(|| PaceCurve::linear(clock.total_days));
+        Self {
+            clock,
+            curve,
+            by_category,
+            flexible_daily,
+            spent_daily,
+            spent,
+        }
+    }
+
+    fn category_daily(&self, category_id: &str) -> &[f64] {
+        self.by_category
+            .get(category_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn window_pace(&self, available: f64, fixed: &[FixedLine]) -> BudgetPace {
+        window_pace(WindowPaceInput {
+            clock: self.clock,
+            available,
+            spent: self.spent,
+            fixed,
+            flexible_daily: &self.flexible_daily,
+            spent_daily: &self.spent_daily,
+            curve: Some(&self.curve),
+        })
+    }
 }
 
 pub(crate) struct TargetIndex<'a> {
@@ -1346,15 +1627,45 @@ impl<'a> TargetIndex<'a> {
         self.month_group_buffer(period, group_id).is_some()
     }
 
+    /// Pacing is resolved like the amount: month override → default → linear.
+    pub(crate) fn effective_category_rule(
+        &self,
+        period: &str,
+        taxonomy_id: &str,
+        category_id: &str,
+    ) -> PacingRule {
+        let (pacing, due_day) = self.effective_category_pacing(period, taxonomy_id, category_id);
+        PacingRule::new(pacing, due_day)
+    }
+
+    pub(crate) fn effective_category_pacing(
+        &self,
+        period: &str,
+        taxonomy_id: &str,
+        category_id: &str,
+    ) -> (BudgetPacing, Option<i32>) {
+        self.category_target(period, taxonomy_id, category_id)
+            .or_else(|| self.category_target(DEFAULT_PERIOD_KEY, taxonomy_id, category_id))
+            .map(|t| (t.pacing, t.due_day))
+            .unwrap_or((BudgetPacing::Linear, None))
+    }
+
+    fn category_target(
+        &self,
+        period: &str,
+        taxonomy_id: &str,
+        category_id: &str,
+    ) -> Option<&'a BudgetTarget> {
+        self.targets.iter().find(|t| {
+            matches!(t.target_type, BudgetTargetType::Category)
+                && t.period_key == period
+                && t.taxonomy_id.as_deref() == Some(taxonomy_id)
+                && t.category_id.as_deref() == Some(category_id)
+        })
+    }
+
     fn month_category(&self, period: &str, taxonomy_id: &str, category_id: &str) -> Option<&str> {
-        self.targets
-            .iter()
-            .find(|t| {
-                matches!(t.target_type, BudgetTargetType::Category)
-                    && t.period_key == period
-                    && t.taxonomy_id.as_deref() == Some(taxonomy_id)
-                    && t.category_id.as_deref() == Some(category_id)
-            })
+        self.category_target(period, taxonomy_id, category_id)
             .map(|t| t.amount.as_str())
     }
 
@@ -1547,6 +1858,8 @@ pub fn merged_group_buffers(
             category_id: None,
             group_id: Some(destination.to_string()),
             amount,
+            pacing: None,
+            due_day: None,
         })
     })
     .collect()
@@ -1770,9 +2083,69 @@ fn validate_budget_target(target: &NewBudgetTarget) -> Result<()> {
                     "Group buffer target requires groupId only",
                 ));
             }
+            // A buffer has no due day: it is slack spread over the month.
+            if matches!(target.pacing, Some(BudgetPacing::MonthlyOnDay)) || target.due_day.is_some()
+            {
+                return Err(invalid_budget_input(
+                    "Group buffer targets are paced linearly",
+                ));
+            }
         }
     }
-    Ok(())
+    match (target.pacing, target.due_day) {
+        (Some(BudgetPacing::MonthlyOnDay), Some(day)) if (1..=31).contains(&day) => Ok(()),
+        (Some(BudgetPacing::MonthlyOnDay), Some(_)) => {
+            Err(invalid_budget_input("Due day must be between 1 and 31"))
+        }
+        (Some(BudgetPacing::MonthlyOnDay), None) => Err(invalid_budget_input(
+            "Once-a-month pacing requires a due day",
+        )),
+        (Some(BudgetPacing::Linear), Some(_)) => Err(invalid_budget_input(
+            "A due day only applies to once-a-month pacing",
+        )),
+        // A day-only update: the stored pacing decides when it resolves.
+        (None, Some(day)) if (1..=31).contains(&day) => Ok(()),
+        (None, Some(_)) => Err(invalid_budget_input("Due day must be between 1 and 31")),
+        (_, None) => Ok(()),
+    }
+}
+
+/// Fills in the pacing of a target written without one: the stored row keeps
+/// its pacing, and a new month override inherits the category default's, so
+/// changing a month's amount never silently turns "due on the 1st" linear.
+///
+/// A day sent without a pacing moves the due day of a once-a-month target and
+/// is refused for a linear one, which has no due day to move.
+pub(crate) fn resolve_target_pacing(
+    mut target: NewBudgetTarget,
+    existing: &[BudgetTarget],
+) -> Result<NewBudgetTarget> {
+    if let Some(pacing) = target.pacing {
+        if pacing == BudgetPacing::Linear {
+            target.due_day = None;
+        }
+        return Ok(target);
+    }
+    let (pacing, inherited_day) = match target.target_type {
+        BudgetTargetType::GroupBuffer => (BudgetPacing::Linear, None),
+        BudgetTargetType::Category => TargetIndex::new(existing).effective_category_pacing(
+            &target.period_key,
+            target.taxonomy_id.as_deref().unwrap_or_default(),
+            target.category_id.as_deref().unwrap_or_default(),
+        ),
+    };
+    let due_day = match (target.due_day, pacing) {
+        (Some(day), BudgetPacing::MonthlyOnDay) => Some(day),
+        (Some(_), BudgetPacing::Linear) => {
+            return Err(invalid_budget_input(
+                "A due day only applies to once-a-month pacing",
+            ))
+        }
+        (None, _) => inherited_day,
+    };
+    target.pacing = Some(pacing);
+    target.due_day = due_day;
+    Ok(target)
 }
 
 fn validate_rollover_setting(setting: &NewBudgetRolloverSetting) -> Result<()> {
@@ -1868,6 +2241,15 @@ fn month_end(period_key: &str) -> Result<DateTime<Utc>> {
         - chrono::Duration::milliseconds(1))
 }
 
+/// What the month can spend: each group's plan plus the rollover carried into
+/// it, the same basis as the group's remaining.
+fn spending_available(groups: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    groups
+        .into_iter()
+        .map(|(planned, rollover_in)| planned + rollover_in)
+        .sum()
+}
+
 fn local_month_bounds_utc(
     period_key: &str,
     timezone: &str,
@@ -1879,16 +2261,16 @@ fn local_month_bounds_utc(
         (year, month + 1)
     };
     let tz = wealthfolio_core::utils::time_utils::parse_user_timezone_or_default(timezone);
-    let start = tz
-        .with_ymd_and_hms(year, month, 1, 0, 0, 0)
-        .earliest()
-        .ok_or_else(|| invalid_budget_input("Invalid budget period key"))?
-        .with_timezone(&Utc);
-    let next_start = tz
-        .with_ymd_and_hms(next_year, next_month, 1, 0, 0, 0)
-        .earliest()
-        .ok_or_else(|| invalid_budget_input("Invalid budget period key"))?
-        .with_timezone(&Utc);
+    // A month whose first midnight a DST change skips starts where the gap ends.
+    let first_instant = |y: i32, m: u32| {
+        NaiveDate::from_ymd_opt(y, m, 1)
+            .and_then(|date| {
+                wealthfolio_core::utils::time_utils::local_date_start_utc(date, tz).ok()
+            })
+            .ok_or_else(|| invalid_budget_input("Invalid budget period key"))
+    };
+    let start = first_instant(year, month)?;
+    let next_start = first_instant(next_year, next_month)?;
     Ok((start, next_start - chrono::Duration::nanoseconds(1)))
 }
 
@@ -2041,9 +2423,351 @@ mod tests {
             category_id: category_id.map(str::to_string),
             group_id: group_id.map(str::to_string),
             amount: amount.to_string(),
+            pacing: BudgetPacing::Linear,
+            due_day: None,
             created_at: ts(),
             updated_at: ts(),
         }
+    }
+
+    fn category_target(period_key: &str, amount: &str, due_day: Option<i32>) -> BudgetTarget {
+        let mut row = target(
+            period_key,
+            BudgetTargetType::Category,
+            Some(SPENDING_TAXONOMY),
+            Some("cat_housing"),
+            None,
+            amount,
+        );
+        if due_day.is_some() {
+            row.pacing = BudgetPacing::MonthlyOnDay;
+            row.due_day = due_day;
+        }
+        row
+    }
+
+    fn new_category_target(
+        period_key: &str,
+        pacing: Option<BudgetPacing>,
+        due_day: Option<i32>,
+    ) -> NewBudgetTarget {
+        NewBudgetTarget {
+            id: None,
+            period_key: period_key.to_string(),
+            target_type: BudgetTargetType::Category,
+            taxonomy_id: Some(SPENDING_TAXONOMY.to_string()),
+            category_id: Some("cat_housing".to_string()),
+            group_id: None,
+            amount: "1200".to_string(),
+            pacing,
+            due_day,
+        }
+    }
+
+    fn new_buffer_target(pacing: Option<BudgetPacing>, due_day: Option<i32>) -> NewBudgetTarget {
+        NewBudgetTarget {
+            id: None,
+            period_key: DEFAULT_PERIOD_KEY.to_string(),
+            target_type: BudgetTargetType::GroupBuffer,
+            taxonomy_id: None,
+            category_id: None,
+            group_id: Some(BUDGET_GROUP_NEEDS_ID.to_string()),
+            amount: "50".to_string(),
+            pacing,
+            due_day,
+        }
+    }
+
+    #[test]
+    fn validates_pacing_combinations() {
+        use BudgetPacing::{Linear, MonthlyOnDay};
+        let cases = [
+            (new_category_target("default", None, None), true),
+            (new_category_target("default", Some(Linear), None), true),
+            (
+                new_category_target("default", Some(MonthlyOnDay), Some(1)),
+                true,
+            ),
+            (
+                new_category_target("2026-10", Some(MonthlyOnDay), Some(31)),
+                true,
+            ),
+            (
+                new_category_target("default", Some(MonthlyOnDay), None),
+                false,
+            ),
+            (
+                new_category_target("default", Some(MonthlyOnDay), Some(0)),
+                false,
+            ),
+            (
+                new_category_target("default", Some(MonthlyOnDay), Some(32)),
+                false,
+            ),
+            (new_category_target("default", Some(Linear), Some(5)), false),
+            // A day-only update is valid on its own; the stored pacing decides.
+            (new_category_target("default", None, Some(5)), true),
+            (new_category_target("default", None, Some(32)), false),
+            (new_buffer_target(None, None), true),
+            (new_buffer_target(Some(Linear), None), true),
+            (new_buffer_target(Some(MonthlyOnDay), Some(5)), false),
+            (new_buffer_target(None, Some(5)), false),
+        ];
+        for (target, ok) in cases {
+            assert_eq!(
+                validate_budget_target(&target).is_ok(),
+                ok,
+                "{:?} {:?} {:?}",
+                target.target_type,
+                target.pacing,
+                target.due_day
+            );
+        }
+    }
+
+    #[test]
+    fn month_override_without_pacing_inherits_the_default() {
+        let existing = vec![category_target(DEFAULT_PERIOD_KEY, "1200", Some(3))];
+        let resolved =
+            resolve_target_pacing(new_category_target("2026-10", None, None), &existing).unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::MonthlyOnDay));
+        assert_eq!(resolved.due_day, Some(3));
+    }
+
+    #[test]
+    fn a_merged_target_takes_the_destination_pacing() {
+        use crate::category_merge::with_destination_pacing;
+        // The destination is due on day 3 by default and has a linear March override.
+        let mut march = category_target("2026-03", "400", None);
+        march.pacing = BudgetPacing::Linear;
+        let destination = vec![category_target(DEFAULT_PERIOD_KEY, "1200", Some(3)), march];
+
+        let april = with_destination_pacing(
+            new_category_target("2026-04", None, None),
+            &destination,
+            &[],
+        );
+        assert_eq!(april.pacing, Some(BudgetPacing::MonthlyOnDay));
+        assert_eq!(april.due_day, Some(3));
+
+        let march = with_destination_pacing(
+            new_category_target("2026-03", None, None),
+            &destination,
+            &[],
+        );
+        assert_eq!(march.pacing, Some(BudgetPacing::Linear));
+        assert_eq!(march.due_day, None);
+
+        let fresh = with_destination_pacing(new_category_target("2026-04", None, None), &[], &[]);
+        assert_eq!(fresh.pacing, Some(BudgetPacing::Linear));
+
+        // A destination with no target of its own keeps the source's due day.
+        let mut source = category_target(DEFAULT_PERIOD_KEY, "1200", Some(5));
+        source.category_id = Some("cat_rent".to_string());
+        let merged = with_destination_pacing(
+            new_category_target(DEFAULT_PERIOD_KEY, None, None),
+            &[source.clone()],
+            &["cat_rent"],
+        );
+        assert_eq!(merged.category_id.as_deref(), Some("cat_housing"));
+        assert_eq!(merged.pacing, Some(BudgetPacing::MonthlyOnDay));
+        assert_eq!(merged.due_day, Some(5));
+        // The destination's own schedule wins when it has one.
+        let mut both = destination.clone();
+        both.push(source);
+        let april = with_destination_pacing(
+            new_category_target("2026-04", None, None),
+            &both,
+            &["cat_rent"],
+        );
+        assert_eq!(april.due_day, Some(3));
+    }
+
+    #[test]
+    fn a_day_only_update_moves_a_once_a_month_due_day() {
+        let existing = vec![category_target(DEFAULT_PERIOD_KEY, "1200", Some(3))];
+        let resolved =
+            resolve_target_pacing(new_category_target("2026-10", None, Some(10)), &existing)
+                .unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::MonthlyOnDay));
+        assert_eq!(resolved.due_day, Some(10));
+
+        // A linear target has no due day to move.
+        let linear = vec![category_target(DEFAULT_PERIOD_KEY, "300", None)];
+        assert!(
+            resolve_target_pacing(new_category_target("2026-10", None, Some(10)), &linear).is_err()
+        );
+    }
+
+    #[test]
+    fn rewriting_a_row_without_pacing_keeps_its_pacing() {
+        // The default is linear but this month's override is due on the 5th.
+        let existing = vec![
+            category_target(DEFAULT_PERIOD_KEY, "1200", None),
+            category_target("2026-10", "1300", Some(5)),
+        ];
+        let resolved =
+            resolve_target_pacing(new_category_target("2026-10", None, None), &existing).unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::MonthlyOnDay));
+        assert_eq!(resolved.due_day, Some(5));
+    }
+
+    #[test]
+    fn explicit_pacing_wins_and_linear_clears_the_due_day() {
+        let existing = vec![category_target(DEFAULT_PERIOD_KEY, "1200", Some(3))];
+        let resolved = resolve_target_pacing(
+            new_category_target("2026-10", Some(BudgetPacing::Linear), None),
+            &existing,
+        )
+        .unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::Linear));
+        assert_eq!(resolved.due_day, None);
+        let resolved =
+            resolve_target_pacing(new_category_target("default", None, None), &[]).unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::Linear));
+        let resolved = resolve_target_pacing(new_buffer_target(None, None), &existing).unwrap();
+        assert_eq!(resolved.pacing, Some(BudgetPacing::Linear));
+    }
+
+    #[test]
+    fn effective_pacing_resolves_override_then_default_then_linear() {
+        let targets = vec![
+            category_target(DEFAULT_PERIOD_KEY, "1200", Some(1)),
+            category_target("2026-11", "1200", None),
+        ];
+        let index = TargetIndex::new(&targets);
+        assert_eq!(
+            index.effective_category_rule("2026-10", SPENDING_TAXONOMY, "cat_housing"),
+            PacingRule::new(BudgetPacing::MonthlyOnDay, Some(1))
+        );
+        assert_eq!(
+            index.effective_category_rule("2026-11", SPENDING_TAXONOMY, "cat_housing"),
+            PacingRule::LINEAR
+        );
+        assert_eq!(
+            index.effective_category_rule("2026-10", SPENDING_TAXONOMY, "cat_food"),
+            PacingRule::LINEAR
+        );
+    }
+
+    #[test]
+    fn month_pace_inputs_split_fixed_from_flexible_spend() {
+        let d = |m: u32, day: u32| NaiveDate::from_ymd_opt(2026, m, day).unwrap();
+        let daily: Vec<DailySpend> = vec![
+            // Current month (October), day 5 of 31.
+            (
+                d(10, 1),
+                Some("cat_housing".to_string()),
+                Decimal::new(1200, 0),
+            ),
+            (
+                d(10, 2),
+                Some("cat_groceries".to_string()),
+                Decimal::new(40, 0),
+            ),
+            (d(10, 4), None, Decimal::new(10, 0)),
+            // Future-dated: counts toward spent, not toward the curves.
+            (
+                d(10, 20),
+                Some("cat_groceries".to_string()),
+                Decimal::new(5, 0),
+            ),
+            // History: rent is left out of the curve.
+            (
+                d(7, 1),
+                Some("cat_housing".to_string()),
+                Decimal::new(1200, 0),
+            ),
+            (
+                d(7, 31),
+                Some("cat_groceries".to_string()),
+                Decimal::new(100, 0),
+            ),
+            (
+                d(8, 31),
+                Some("cat_groceries".to_string()),
+                Decimal::new(100, 0),
+            ),
+        ];
+        let clock = PaceClock::for_month(2026, 10, d(10, 5)).unwrap();
+        let inputs = MonthPaceInputs::build(&daily, 2026, 10, clock, |_, id| id == "cat_housing");
+        assert_eq!(inputs.spent_daily, vec![1200.0, 40.0, 0.0, 10.0, 0.0]);
+        assert_eq!(inputs.flexible_daily, vec![0.0, 40.0, 0.0, 10.0, 0.0]);
+        assert_eq!(inputs.spent, 1255.0);
+        assert_eq!(inputs.category_daily("cat_housing")[0], 1200.0);
+        assert!(inputs.category_daily("cat_travel").is_empty());
+        // Two history months spent everything on their last day.
+        assert_eq!(
+            inputs.curve.source(),
+            crate::budget::pacing::PaceCurveSource::History
+        );
+        assert_eq!(inputs.curve.fraction(30), 0.0);
+        assert_eq!(inputs.curve.fraction(31), 1.0);
+
+        // Rent due on the 1st is paid; groceries are under a 600 budget.
+        let fixed = vec![FixedLine::for_month(
+            PacingRule::new(BudgetPacing::MonthlyOnDay, Some(1)),
+            1200.0,
+            1200.0,
+            31,
+        )];
+        let pace = inputs.window_pace(1800.0, &fixed);
+        assert_eq!(pace.fixed_expected_to_date, 1200.0);
+        // With all past spending on the last day, nothing flexible is
+        // expected yet, so groceries are ahead of the historical pace.
+        assert_eq!(pace.status, crate::budget::pacing::PaceStatus::Approaching);
+    }
+
+    #[test]
+    fn the_month_pace_counts_the_group_rollover_carried_in() {
+        let d = |m: u32, day: u32| NaiveDate::from_ymd_opt(2026, m, day).unwrap();
+        // A closed September: a 100 plan with 50 carried in, 120 spent.
+        let daily: Vec<DailySpend> = vec![(
+            d(9, 10),
+            Some("cat_groceries".to_string()),
+            Decimal::new(120, 0),
+        )];
+        let clock = PaceClock::for_month(2026, 9, d(10, 5)).unwrap();
+        let inputs = MonthPaceInputs::build(&daily, 2026, 9, clock, |_, _| false);
+
+        let with_rollover = inputs.window_pace(spending_available([(100.0, 50.0)]), &[]);
+        assert_ne!(
+            with_rollover.status,
+            crate::budget::pacing::PaceStatus::Over
+        );
+        let without = inputs.window_pace(spending_available([(100.0, 0.0)]), &[]);
+        assert_eq!(without.status, crate::budget::pacing::PaceStatus::Over);
+    }
+
+    #[test]
+    fn history_spend_follows_the_pacing_of_its_own_month() {
+        let d = |m: u32, day: u32| NaiveDate::from_ymd_opt(2026, m, day).unwrap();
+        // Housing is due on the 1st through September and linear in October:
+        // September's rent stays out of October's curve; the groceries of
+        // July and August, spent on their last days, shape it.
+        let daily: Vec<DailySpend> = vec![
+            (
+                d(9, 1),
+                Some("cat_housing".to_string()),
+                Decimal::new(1200, 0),
+            ),
+            (
+                d(7, 31),
+                Some("cat_groceries".to_string()),
+                Decimal::new(100, 0),
+            ),
+            (
+                d(8, 31),
+                Some("cat_groceries".to_string()),
+                Decimal::new(100, 0),
+            ),
+        ];
+        let clock = PaceClock::for_month(2026, 10, d(10, 5)).unwrap();
+        let inputs = MonthPaceInputs::build(&daily, 2026, 10, clock, |date, id| {
+            id == "cat_housing" && date.month() < 10
+        });
+        assert_eq!(inputs.curve.fraction(1), 0.0);
+        assert_eq!(inputs.curve.fraction(31), 1.0);
     }
 
     fn rollover_setting(start_month: &str, starting_balance: &str) -> BudgetRolloverSetting {
@@ -2102,9 +2826,7 @@ mod tests {
         );
         let splits = SplitsByActivity::new();
 
-        let mut month_actuals = MonthActuals::new();
-        add_allocated_actuals(
-            &mut month_actuals,
+        let allocated = allocated_actuals(
             "a1",
             SPENDING_TAXONOMY,
             Decimal::new(75, 0),
@@ -2118,8 +2840,25 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(),
         );
 
-        // The excluded subcategory's spend must not roll up into the parent.
-        assert!(month_actuals.is_empty());
+        // The excluded subcategory's spend must not roll up into the parent,
+        // nor count as uncategorized.
+        assert_eq!(allocated, (Vec::new(), false));
+
+        // An activity with no assignment is uncategorized spend.
+        let uncategorized = allocated_actuals(
+            "a2",
+            SPENDING_TAXONOMY,
+            Decimal::new(20, 0),
+            &meta,
+            &assignments,
+            &splits,
+            &exclusions,
+            &PassthroughFx,
+            "USD",
+            "USD",
+            NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(),
+        );
+        assert_eq!(uncategorized, (vec![(None, Decimal::new(20, 0))], false));
     }
 
     #[test]
@@ -2166,6 +2905,8 @@ mod tests {
             category_id: Some("cat_groceries".to_string()),
             group_id: None,
             amount: "not-a-number".to_string(),
+            pacing: None,
+            due_day: None,
         };
 
         assert!(validate_budget_target(&target).is_err());
@@ -2311,9 +3052,7 @@ mod tests {
             }],
         );
 
-        let mut month_actuals = MonthActuals::new();
-        add_allocated_actuals(
-            &mut month_actuals,
+        let (rows, _) = allocated_actuals(
             &out.id,
             SAVINGS_TAXONOMY,
             classification.saving_amount(Decimal::new(500, 0)),
@@ -2327,11 +3066,11 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 5, 31).unwrap(),
         );
 
-        let actual = month_actuals
-            .get(&(SAVINGS_TAXONOMY.to_string(), "cat_savings".to_string()))
-            .copied()
-            .unwrap_or(Decimal::ZERO);
-        assert_eq!(actual, Decimal::new(500, 0), "savings actual should be 500");
+        assert_eq!(
+            rows,
+            vec![(Some("cat_savings".to_string()), Decimal::new(500, 0))],
+            "savings actual should be 500"
+        );
     }
 
     /// When both legs of a transfer are in the spending account set — even
@@ -2583,6 +3322,16 @@ mod tests {
             "2026-05"
         );
         assert_eq!(period_key_for_date_in_tz(end, "America/Toronto"), "2026-05");
+    }
+
+    #[test]
+    fn a_month_whose_first_midnight_is_skipped_starts_after_the_gap() {
+        // Paraguay moved its clocks from 00:00 to 01:00 on 1 October 2023.
+        let (start, _) = local_month_bounds_utc("2023-10", "America/Asuncion").unwrap();
+        assert_eq!(start.to_rfc3339(), "2023-10-01T04:00:00+00:00");
+
+        let (_, september_end) = local_month_bounds_utc("2023-09", "America/Asuncion").unwrap();
+        assert_eq!(september_end + chrono::Duration::nanoseconds(1), start);
     }
 
     #[test]
