@@ -763,6 +763,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Target the element containing the price. Numbers are auto-parsed.",
     "headers_auth": "Headers & auth (optional)",
+    "credential_header": "Value for {{header}}",
+    "credential_header_help": "Save the API key or full header value (for example, Bearer followed by the key). Test the feed here, then enable the provider in Market Data.",
     "headers_secret_help": "Prefix secret values with __SECRET__ to encrypt them.",
     "map_response_fields": "Map response fields",
     "map_hint_auto": "AUTO",
@@ -1418,6 +1420,10 @@
       "classification_write": {
         "label": "Asset classification — apply/write",
         "description": "Apply reviewed asset classifications. Requires the suggest scope."
+      },
+      "market_data_configure": {
+        "label": "Configure custom price feeds",
+        "description": "Create, edit, and test public market data feeds. Set up API keys in Wealthfolio."
       },
       "market_data_write": {
         "label": "Market data — write",

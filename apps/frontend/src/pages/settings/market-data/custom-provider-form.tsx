@@ -30,6 +30,7 @@ import type {
 } from "@/lib/types/custom-provider";
 import { cn } from "@/lib/utils";
 
+import { CustomProviderCredential } from "./custom-provider-credential";
 import { SourceConfigPanel } from "./source-config-panel";
 import { LivePreviewPane } from "./live-preview-pane";
 import { CustomProviderUsageChips } from "./custom-provider-usage-chips";
@@ -468,6 +469,7 @@ function CustomProviderFormContent({
         kind: "latest" | "historical",
       ): NewCustomProviderSource => ({
         kind,
+        publicOnly: provider?.sources.find((source) => source.kind === kind)?.publicOnly,
         format: src.format,
         url: src.url,
         pricePath: src.pricePath,
@@ -639,6 +641,13 @@ function CustomProviderFormContent({
                 </p>
               )}
             </div>
+
+            <CustomProviderCredential
+              key={activePrefix}
+              headers={
+                provider?.sources.find((source) => `${source.kind}Source` === activePrefix)?.headers
+              }
+            />
 
             {/* Step 1 + 2 */}
             <SourceConfigPanel

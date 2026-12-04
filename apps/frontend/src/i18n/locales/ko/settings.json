@@ -804,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "가격이 포함된 요소를 지정하세요. 숫자는 자동으로 파싱됩니다.",
     "headers_auth": "헤더 및 인증 (선택 사항)",
+    "credential_header": "{{header}} 값",
+    "credential_header_help": "API 키 또는 전체 헤더 값(예: Bearer 뒤에 키)을 저장하세요. 여기서 피드를 테스트한 뒤 시장 데이터에서 제공업체를 활성화하세요.",
     "headers_secret_help": "암호화하려면 비밀 값 앞에 __SECRET__을 붙이세요.",
     "map_response_fields": "응답 필드 매핑",
     "map_hint_auto": "자동",
@@ -1442,6 +1444,10 @@
       "classification_write": {
         "label": "자산 분류 — 적용/쓰기",
         "description": "검토된 분류 초안을 적용합니다. 제안 범위가 필요합니다."
+      },
+      "market_data_configure": {
+        "label": "맞춤 가격 피드 설정",
+        "description": "공개 시장 데이터 피드를 만들고 편집하고 테스트합니다. API 키는 Wealthfolio에서 설정하세요."
       },
       "market_data_write": {
         "label": "시장 데이터 — 쓰기",
