@@ -365,16 +365,21 @@ pub(super) fn risk_from_samples(
         }
     }
     let duration_end = recovery_date.unwrap_or(trough_date);
-    risk.max_drawdown = Some(max_drawdown.round_dp(STORED_PRECISION));
+    let max_drawdown = max_drawdown.round_dp(STORED_PRECISION);
+    risk.max_drawdown = Some(max_drawdown);
     risk.peak_date = Some(max_peak_date);
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
-    // Sharpe and Sortino take the risk-free rate as zero.
     if let Some(annualized) = annualized_return {
         risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
-        risk.sharpe_ratio = return_over(annualized, risk.volatility);
-        risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
+        // Sharpe and Sortino take the risk-free rate as zero. A loss of 100%
+        // or more is in the return but has no log return, so the deviations
+        // leave it out and cannot divide that return.
+        if usable_log_returns(samples).1.len() == samples.len() {
+            risk.sharpe_ratio = return_over(annualized, risk.volatility);
+            risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
+        }
     }
     risk
 }
@@ -387,8 +392,8 @@ fn return_over(annualized_return: Decimal, deviation: Option<Decimal>) -> Option
         .map(|value| value.round_dp(STORED_PRECISION))
 }
 
-/// Annualised return over the depth of the maximum drawdown; undefined
-/// without a drawdown to divide by.
+/// Annualised return over the depth of the maximum drawdown as reported;
+/// undefined without a drawdown to divide by.
 fn calmar_ratio(annualized_return: Decimal, max_drawdown: Decimal) -> Option<Decimal> {
     let depth = max_drawdown.abs();
     (!depth.is_zero())
