@@ -4040,6 +4040,70 @@ pub(crate) mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn broker_activity_sync_passes_explicit_subtypes_to_new_asset_creation() {
+        use crate::activities::{BROKER_SYMBOL_METADATA_KEY, BROKER_SYMBOL_TYPE_CODE_KEY};
+        use crate::assets::BrokerInstrumentSubtype;
+
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        let cases = [
+            ("TSTETF", Some("et"), Some(BrokerInstrumentSubtype::Etf)),
+            (
+                "TSTCS",
+                Some("cs"),
+                Some(BrokerInstrumentSubtype::CommonStock),
+            ),
+            (
+                "TSTADR",
+                Some("ad"),
+                Some(BrokerInstrumentSubtype::DepositaryReceipt),
+            ),
+            (
+                "TSTCEF",
+                Some("cef"),
+                Some(BrokerInstrumentSubtype::ClosedEndFund),
+            ),
+            (
+                "TSTPF",
+                Some("ps"),
+                Some(BrokerInstrumentSubtype::PreferredStock),
+            ),
+            ("TSTUNKNOWN", Some("other"), None),
+            ("TSTUNTYPED", None, None),
+        ];
+        let mut activities = vec![broker_buy(&account.id, "TSTETF", "USD")];
+        activities.extend(cases.iter().map(|(ticker, code, _)| {
+            let mut activity = broker_buy(&account.id, ticker, "USD");
+            activity.metadata = code.map(|code| {
+                json!({ (BROKER_SYMBOL_METADATA_KEY): { (BROKER_SYMBOL_TYPE_CODE_KEY): code } })
+                    .to_string()
+            });
+            activity
+        }));
+
+        let result = service
+            .prepare_activities_for_sync(activities, &account)
+            .await
+            .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let specs = &batches[0];
+        assert_eq!(specs.len(), cases.len());
+        for (ticker, _, expected) in cases {
+            let spec = specs
+                .iter()
+                .find(|spec| spec.instrument_symbol.as_deref() == Some(ticker))
+                .unwrap();
+            assert_eq!(
+                spec.instrument_type,
+                Some(InstrumentType::Equity),
+                "{ticker}"
+            );
+            assert_eq!(spec.broker_instrument_subtype, expected, "{ticker}");
+        }
+    }
+
     /// Once a ticker is held without an exchange, sync doesn't search for one,
     /// whatever currency the asset or the activity is in. Clearing `OAA1` and
     /// leaving it priced in EUR must not bring back the Stuttgart listing.
