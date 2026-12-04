@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{Datelike, Days, Months, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use wealthfolio_core::fx::currency::currency_minor_unit;
 use wealthfolio_core::fx::FxServiceTrait;
@@ -54,16 +55,21 @@ impl SubscriptionService {
         timezone: &str,
         as_of: NaiveDate,
     ) -> Result<SubscriptionsOverview> {
-        let mut overview = SubscriptionsOverview {
-            currency: base.to_string(),
-            ..Default::default()
-        };
+        let timezone = parse_user_timezone_or_default(timezone);
+        let mut overview = self.found(timezone, as_of).await?;
+        overview.currency = base.to_string();
+        overview.totals = self.totals(&overview.subscriptions, base, as_of);
+        Ok(overview)
+    }
+
+    /// The saved subscriptions and what is found, without the totals.
+    async fn found(&self, timezone: Tz, as_of: NaiveDate) -> Result<SubscriptionsOverview> {
+        let mut overview = SubscriptionsOverview::default();
         if !self.cash.context().await?.enabled {
             return Ok(overview);
         }
         let payees = self.cash.payee_directory().await?;
         let saved = resolve_subscriptions(self.repo.list().await?, &payees);
-        let timezone = parse_user_timezone_or_default(timezone);
         let since = as_of
             .checked_sub_months(Months::new(WINDOW_MONTHS))
             .and_then(|date| date.checked_sub_days(Days::new(POSTING_GRACE_DAYS)))
@@ -109,13 +115,23 @@ impl SubscriptionService {
                 saved.into_iter().zip(&schedules).zip(memberships)
             {
                 let last_paid = membership.last_paid(&payments, schedule, unit);
-                let last_payment = last_paid.map(|(_, index)| &payments[index]);
-                // What paid its slots, at the expected amount or another price.
+                // What paid its slots, at the expected amount or another price,
+                // and what is kept with it.
                 let mut paid: Vec<usize> = membership.members.values().copied().collect();
                 paid.extend(membership.at_other_prices(&payments, unit));
                 paid.extend(last_paid.map(|(_, index)| index));
+                paid.extend(&membership.linked);
                 paid.sort_by_key(|index| (payments[*index].date, *index));
                 paid.dedup();
+                // Until a slot is paid, the last one kept with it.
+                let last_kept = || {
+                    let linked = membership.linked.iter().copied();
+                    linked.max_by_key(|index| (payments[*index].date, *index))
+                };
+                let last_payment = last_paid
+                    .map(|(_, index)| index)
+                    .or_else(last_kept)
+                    .map(|index| &payments[index]);
                 if last_payment.is_some_and(|payment| payment.excluded) {
                     continue;
                 }
@@ -199,7 +215,6 @@ impl SubscriptionService {
             let Subscription { updated_at, id, .. } = &view.subscription;
             (Reverse(*updated_at), id.clone())
         });
-        overview.totals = self.totals(&overview.subscriptions, base, as_of);
         Ok(overview)
     }
 
@@ -209,9 +224,36 @@ impl SubscriptionService {
         self.repo.decide(decision).await
     }
 
-    pub async fn update(&self, id: &str, patch: UpdateSubscription) -> Result<Subscription> {
+    pub async fn update(
+        &self,
+        id: &str,
+        patch: UpdateSubscription,
+        timezone: &str,
+    ) -> Result<Subscription> {
+        let today = activity_date_in_tz(Utc::now(), parse_user_timezone_or_default(timezone));
+        self.update_at(id, patch, timezone, today).await
+    }
+
+    /// A change of its amount or schedule keeps the payments it has with it,
+    /// as the new terms may not find them.
+    pub async fn update_at(
+        &self,
+        id: &str,
+        patch: UpdateSubscription,
+        timezone: &str,
+        as_of: NaiveDate,
+    ) -> Result<Subscription> {
         patch.validate()?;
-        self.repo.update(id, patch).await
+        let mut payments = Vec::new();
+        if patch.changes_terms() {
+            let timezone = parse_user_timezone_or_default(timezone);
+            let found = self.found(timezone, as_of).await?;
+            let mut views = found.subscriptions.into_iter().chain(found.dismissed);
+            if let Some(view) = views.find(|view| view.subscription.id == id) {
+                payments = view.payments.into_iter().map(|p| p.activity_id).collect();
+            }
+        }
+        self.repo.update(id, patch, payments).await
     }
 
     pub async fn merge_duplicates(&self, id: &str) -> Result<String> {

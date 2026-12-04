@@ -735,6 +735,8 @@ function ProposalRow({ proposal }: { proposal: SubscriptionProposal }) {
       anchorDate,
       expectedAmount,
       status,
+      // What is confirmed keeps the payments it was found from.
+      activityIds: status === "active" ? payments.map((payment) => payment.activityId) : [],
     });
   const last = payments[payments.length - 1];
   return (

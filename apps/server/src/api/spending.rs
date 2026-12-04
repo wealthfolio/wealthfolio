@@ -663,7 +663,13 @@ async fn update_subscription(
     Path(id): Path<String>,
     Json(patch): Json<UpdateSubscription>,
 ) -> ApiResult<Json<Subscription>> {
-    Ok(Json(state.subscription_service.update(&id, patch).await?))
+    let timezone = state.timezone()?;
+    Ok(Json(
+        state
+            .subscription_service
+            .update(&id, patch, &timezone)
+            .await?,
+    ))
 }
 
 /// Deletes the duplicates of a subscription. Returns the ID of the one kept.

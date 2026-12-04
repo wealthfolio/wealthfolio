@@ -720,7 +720,7 @@ pub async fn update_subscription(
     let context = state.context()?;
     context
         .subscription_service()
-        .update(&id, patch)
+        .update(&id, patch, &context.get_timezone())
         .await
         .map_err(|e| format!("Failed to update subscription: {}", e))
 }

@@ -159,6 +159,10 @@ pub struct NewSubscription {
     pub anchor_date: NaiveDate,
     pub expected_amount: Decimal,
     pub status: SubscriptionStatus,
+    /// The payments it was found from or made from. They are kept with it,
+    /// whatever their amount and day.
+    #[serde(default)]
+    pub activity_ids: Vec<String>,
 }
 
 impl NewSubscription {
@@ -190,6 +194,11 @@ pub struct UpdateSubscription {
 impl UpdateSubscription {
     pub fn validate(&self) -> Result<(), SpendingError> {
         self.expected_amount.map_or(Ok(()), validate_amount)
+    }
+
+    /// Whether it changes the amount or the schedule.
+    pub fn changes_terms(&self) -> bool {
+        self.expected_amount.is_some() || self.cadence.is_some() || self.anchor_date.is_some()
     }
 }
 

@@ -289,6 +289,7 @@ mod tests {
                 payee_id: payee.map(str::to_string),
                 imported_name: Some("Cafe".into()),
                 source: source.into(),
+                subscription_id: None,
             };
             [false, true].map(|overwrite| accepts_automatic_payee(Some(&link), &payees, overwrite))
         };

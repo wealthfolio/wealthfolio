@@ -485,7 +485,14 @@ describe("decisions", () => {
     finish();
     await waitFor(() => expect(screen.queryByText("Cloud")).not.toBeInTheDocument());
     expect(mocks.decide).toHaveBeenCalledOnce();
-    expect(mocks.decide.mock.calls[0][0]).toEqual({ ...terms, payeeId: "p-cloud", status });
+    // What is confirmed keeps the payments it was found from.
+    const activityIds = status === "active" ? ["cloud-1", "cloud-2", "cloud-3"] : [];
+    expect(mocks.decide.mock.calls[0][0]).toEqual({
+      ...terms,
+      payeeId: "p-cloud",
+      status,
+      activityIds,
+    });
   });
 
   it("lists what was dismissed, also alone, to confirm it after all", async () => {
