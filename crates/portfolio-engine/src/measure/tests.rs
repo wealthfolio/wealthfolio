@@ -1729,6 +1729,46 @@ fn sortino_divides_a_downside_deviation_too_small_to_report() {
 }
 
 #[test]
+fn sharpe_and_sortino_are_withheld_when_a_total_loss_has_no_log_return() {
+    let z = Decimal::ZERO;
+    // Wiped out on the last close. The yearly return counts that loss, but it
+    // has no log return, so the volatility and the downside deviation are
+    // taken over the two returns before it and cannot divide it.
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-05-01", dec!(1010), z),
+        funded("2025-09-01", dec!(1009.899), z),
+        funded("2026-01-03", z, z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_eq!(result.returns.twr.annualized, Some(dec!(-1)));
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, Some(dec!(-1)));
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+}
+
+#[test]
+fn calmar_divides_the_drawdown_depth_it_reports() {
+    let currency = Currency::parse("USD").unwrap();
+    // The one drop is a millionth of a unit: the drawdown reported beside
+    // Calmar rounds to zero, which is no depth to divide by.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(1000)),
+        ("2025-07-01", dec!(1500)),
+        ("2026-01-02", dec!(1499.999999)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert_eq!(result.risk.max_drawdown, Some(Decimal::ZERO));
+    assert_eq!(result.risk.calmar_ratio, None);
+}
+
+#[test]
 fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
     let z = Decimal::ZERO;
     // The window opens six months before the account holds anything; the

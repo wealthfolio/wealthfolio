@@ -217,11 +217,16 @@ pub struct Risk {
     pub trough_date: Option<NaiveDate>,
     pub recovery_date: Option<NaiveDate>,
     pub drawdown_duration_days: Option<i64>,
-    /// Annualised return divided by the depth of the maximum drawdown.
+    /// Annualised return divided by the depth of the maximum drawdown as
+    /// reported.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub calmar_ratio: Option<Decimal>,
     /// Annualised return divided by annualised volatility, with a zero
-    /// risk-free rate.
+    /// risk-free rate. The return is the compounded one reported beside it,
+    /// not the mean of the period returns, and the volatility is of log
+    /// returns, so it can be negative while the mean period return is
+    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// volatility without one of the returns.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub sharpe_ratio: Option<Decimal>,
     /// Annualised return divided by annualised downside deviation: losses
