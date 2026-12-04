@@ -15,6 +15,8 @@ import type {
   ImportActivitiesResult,
   ImportMappingData,
   ImportTemplateData,
+  InterpretedStatement,
+  InterpretStatementRequest,
   ConvertToTransferRequest,
   InternalTransferPairRequest,
   InternalTransferPairResponse,
@@ -360,6 +362,21 @@ export const checkActivitiesImport = async ({
     return await invoke<ActivityImport[]>("check_activities_import", { activities });
   } catch (err) {
     logger.error(`Error checking activities import: ${err}`);
+    throw err;
+  }
+};
+
+/**
+ * Interprets a statement file with a template's mapping. Reads and writes
+ * nothing; review resolves accounts, assets and duplicates.
+ */
+export const interpretStatement = async (
+  request: InterpretStatementRequest,
+): Promise<InterpretedStatement> => {
+  try {
+    return await invoke<InterpretedStatement>("interpret_statement", { ...request });
+  } catch (err) {
+    logger.error("Error interpreting statement.");
     throw err;
   }
 };

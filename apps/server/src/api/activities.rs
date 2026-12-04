@@ -12,8 +12,9 @@ use wealthfolio_core::activities::{
     ActivitySearchResponse, ActivitySplitEffect, ActivityUpdate, ConvertToTransferRequest,
     ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem, ImportMappingData,
     ImportTemplateData, InternalTransferPairRequest, InternalTransferPairResponse,
-    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedCsvResult, TransferMatchCandidate,
-    TransferMatchCandidateRequest, TransferMatchReview, TransferPairLinkRequest,
+    InterpretStatementRequest, InterpretedStatement, LinkTransferPairsResult, NewActivity,
+    ParseConfig, ParsedCsvResult, TransferMatchCandidate, TransferMatchCandidateRequest,
+    TransferMatchReview, TransferPairLinkRequest,
 };
 use wealthfolio_core::utils::time_utils::{
     local_date_range_utc_bounds, parse_user_timezone_or_default,
@@ -527,6 +528,13 @@ async fn parse_csv_endpoint(
     Ok(Json(result))
 }
 
+async fn interpret_statement_endpoint(
+    Json(request): Json<InterpretStatementRequest>,
+) -> ApiResult<Json<InterpretedStatement>> {
+    let result = wealthfolio_core::activities::interpret_statement(request)?;
+    Ok(Json(result))
+}
+
 /// Imports send every row of a CSV in one request; axum's 2 MB default rejects
 /// a few thousand rows with 413 Payload Too Large.
 const IMPORT_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -584,6 +592,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/activities/import/parse",
             post(parse_csv_endpoint).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+        )
+        .route(
+            "/activities/import/interpret",
+            post(interpret_statement_endpoint).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
         )
         .route(
             "/activities/import/mapping",

@@ -1,0 +1,516 @@
+//! Interprets an activity statement for import review: reads the file as a
+//! table, runs the generic column mapper from `wealthfolio-statement-import`,
+//! and turns each row's facts into an [`ActivityImport`].
+//!
+//! Account resolution, validation, asset resolution and duplicate keys stay
+//! with the existing review and import steps.
+
+use std::str::FromStr;
+
+use chrono::{DateTime, Duration, LocalResult, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+pub use wealthfolio_statement_import::generic::GenericMapperConfig;
+use wealthfolio_statement_import::generic::{GenericMapper, ParseSettings};
+use wealthfolio_statement_import::{
+    ActivityKind, Diagnostic, StatementDate, StatementImporter, StatementInput, StatementRow,
+    StatementTable,
+};
+
+use super::activities_constants::{
+    ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY, ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_DEPOSIT,
+    ACTIVITY_TYPE_DIVIDEND, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST, ACTIVITY_TYPE_SELL,
+    ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TAX, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
+    ACTIVITY_TYPE_WITHDRAWAL,
+};
+use super::activities_model::ActivityImport;
+use super::csv_parser::{parse_csv, ParseConfig};
+use crate::errors::{Error, ValidationError};
+use crate::Result;
+
+/// A statement file and how to read it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterpretStatementRequest {
+    /// The file's bytes.
+    pub content: Vec<u8>,
+    /// How to read the file as a table, and its date and number formats.
+    #[serde(default)]
+    pub parse_config: ParseConfig,
+    /// The template's mappings and the rows skipped in the mapping step. Its
+    /// parse settings come from `parse_config`.
+    #[serde(default)]
+    pub mapping: GenericMapperConfig,
+    /// The user's IANA timezone. Dates without a time zone are placed in it;
+    /// with none, in UTC.
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+/// The activities a statement describes, in source order, and what was left
+/// out or could not be read.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterpretedStatement {
+    pub activities: Vec<InterpretedActivity>,
+    pub diagnostics: Vec<InterpretDiagnostic>,
+}
+
+/// An [`ActivityImport`] as review receives it, with its source row. Numbers
+/// are decimal strings, so the text review shows keeps every digit.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterpretedActivity {
+    pub source_row: usize,
+    pub line_number: Option<i32>,
+    /// An ISO 8601 UTC instant, or the date cell as written when no format
+    /// reads it.
+    pub date: String,
+    pub activity_type: Option<String>,
+    pub subtype: Option<String>,
+    pub symbol: Option<String>,
+    pub symbol_name: Option<String>,
+    pub isin: Option<String>,
+    pub instrument_type: Option<String>,
+    pub exchange_mic: Option<String>,
+    pub quote_ccy: Option<String>,
+    pub quote_mode: Option<String>,
+    pub provider_id: Option<String>,
+    pub provider_symbol: Option<String>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub quantity: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub unit_price: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub amount: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub fee: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub tax: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub fx_rate: Option<Decimal>,
+    /// The row's currency; `None` when the file gives none.
+    pub currency: Option<String>,
+    /// The statement's account reference, as written; review resolves it.
+    pub account_id: Option<String>,
+    pub comment: Option<String>,
+    pub is_external: Option<bool>,
+}
+
+/// A note about a row: from the importer, or a number core could not hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum InterpretDiagnostic {
+    Statement(Diagnostic),
+    Value(ValueDiagnostic),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ValueDiagnostic {
+    /// A number outside what a decimal holds, such as `1e40`. The field is
+    /// left empty.
+    #[serde(rename_all = "camelCase")]
+    InvalidNumber {
+        source_row: usize,
+        field: &'static str,
+    },
+}
+
+/// Reads the statement and interprets it with the generic column mapper.
+pub fn interpret_statement(request: InterpretStatementRequest) -> Result<InterpretedStatement> {
+    let timezone = parse_timezone(request.timezone.as_deref())?;
+    let parsed = parse_csv(&request.content, &request.parse_config)?;
+
+    let mut config = request.mapping;
+    config.parse_config = parse_settings(&request.parse_config);
+    let reference = match timezone {
+        Some(tz) => Utc::now().with_timezone(&tz).naive_local(),
+        None => Utc::now().naive_utc(),
+    };
+    let mapper = GenericMapper::new(config, reference);
+    let table = StatementTable {
+        headers: &parsed.headers,
+        rows: &parsed.rows,
+    };
+    let interpretation = mapper.interpret(&StatementInput::Table(table));
+
+    let mut diagnostics: Vec<InterpretDiagnostic> = interpretation
+        .diagnostics
+        .into_iter()
+        .map(InterpretDiagnostic::Statement)
+        .collect();
+    let activities = interpretation
+        .rows
+        .into_iter()
+        .map(|row| {
+            let source_row = row.source_row;
+            let (activity, invalid) = to_activity_import(row, timezone);
+            diagnostics.extend(invalid.into_iter().map(|field| {
+                InterpretDiagnostic::Value(ValueDiagnostic::InvalidNumber { source_row, field })
+            }));
+            InterpretedActivity::new(source_row, activity)
+        })
+        .collect();
+
+    Ok(InterpretedStatement {
+        activities,
+        diagnostics,
+    })
+}
+
+fn parse_timezone(timezone: Option<&str>) -> Result<Option<Tz>> {
+    match timezone.map(str::trim).filter(|tz| !tz.is_empty()) {
+        None => Ok(None),
+        Some(name) => name.parse::<Tz>().map(Some).map_err(|_| {
+            Error::Validation(ValidationError::InvalidInput(format!(
+                "Unknown timezone '{name}'"
+            )))
+        }),
+    }
+}
+
+fn parse_settings(config: &ParseConfig) -> ParseSettings {
+    let defaults = ParseSettings::default();
+    ParseSettings {
+        date_format: config.date_format.clone().unwrap_or(defaults.date_format),
+        decimal_separator: config
+            .decimal_separator
+            .clone()
+            .unwrap_or(defaults.decimal_separator),
+        thousands_separator: config
+            .thousands_separator
+            .clone()
+            .unwrap_or(defaults.thousands_separator),
+    }
+}
+
+/// The stored activity type for a kind. Exhaustive: a new kind must be
+/// mapped here before it compiles.
+fn activity_type(kind: &ActivityKind) -> &str {
+    match kind {
+        ActivityKind::Buy => ACTIVITY_TYPE_BUY,
+        ActivityKind::Sell => ACTIVITY_TYPE_SELL,
+        ActivityKind::Split => ACTIVITY_TYPE_SPLIT,
+        ActivityKind::Dividend => ACTIVITY_TYPE_DIVIDEND,
+        ActivityKind::Interest => ACTIVITY_TYPE_INTEREST,
+        ActivityKind::Deposit => ACTIVITY_TYPE_DEPOSIT,
+        ActivityKind::Withdrawal => ACTIVITY_TYPE_WITHDRAWAL,
+        ActivityKind::TransferIn => ACTIVITY_TYPE_TRANSFER_IN,
+        ActivityKind::TransferOut => ACTIVITY_TYPE_TRANSFER_OUT,
+        ActivityKind::Fee => ACTIVITY_TYPE_FEE,
+        ActivityKind::Tax => ACTIVITY_TYPE_TAX,
+        ActivityKind::Credit => ACTIVITY_TYPE_CREDIT,
+        ActivityKind::Adjustment => ACTIVITY_TYPE_ADJUSTMENT,
+        // Review flags a type it doesn't know.
+        ActivityKind::Other(label) => label,
+    }
+}
+
+/// Places a statement date on the UTC timeline, formatted as JavaScript's
+/// `toISOString` did for the review step.
+fn date_text(date: Option<StatementDate>, raw: String, timezone: Option<Tz>) -> String {
+    let instant = match date {
+        None => return raw,
+        Some(StatementDate::Instant(instant)) => Some(instant),
+        Some(StatementDate::Local(local)) => match timezone {
+            None => Some(Utc.from_utc_datetime(&local)),
+            Some(tz) => local_to_utc(local, tz),
+        },
+    };
+    match instant {
+        Some(instant) => instant.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        None => raw,
+    }
+}
+
+/// JavaScript's rules for a wall-clock time: the earlier of two repeated
+/// times, and in a gap the offset in effect before it.
+fn local_to_utc(local: NaiveDateTime, tz: Tz) -> Option<DateTime<Utc>> {
+    match tz.from_local_datetime(&local) {
+        LocalResult::Single(time) => Some(time.with_timezone(&Utc)),
+        LocalResult::Ambiguous(earliest, _) => Some(earliest.with_timezone(&Utc)),
+        LocalResult::None => {
+            let before = local.checked_sub_signed(Duration::days(1))?;
+            let offset = tz
+                .from_local_datetime(&before)
+                .earliest()?
+                .offset()
+                .to_owned();
+            let utc = local.checked_sub_signed(Duration::seconds(i64::from(
+                chrono::Offset::fix(&offset).local_minus_utc(),
+            )))?;
+            Some(Utc.from_utc_datetime(&utc))
+        }
+    }
+}
+
+/// Reads a mapper number; `None` when a decimal cannot hold it.
+fn decimal(
+    text: Option<String>,
+    field: &'static str,
+    invalid: &mut Vec<&'static str>,
+) -> Option<Decimal> {
+    let text = text?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match Decimal::from_str(trimmed).or_else(|_| Decimal::from_scientific(trimmed)) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            invalid.push(field);
+            None
+        }
+    }
+}
+
+/// Converts one row's facts. Returns the fields whose numbers didn't fit.
+pub fn to_activity_import(
+    row: StatementRow,
+    timezone: Option<Tz>,
+) -> (ActivityImport, Vec<&'static str>) {
+    let mut invalid = Vec::new();
+    let line_number = i32::try_from(row.source_row + 1).ok();
+    let activity = ActivityImport {
+        id: None,
+        date: date_text(row.date, row.date_text, timezone),
+        symbol: row.symbol.unwrap_or_default(),
+        activity_type: row
+            .kind
+            .as_ref()
+            .map(activity_type)
+            .unwrap_or_default()
+            .to_string(),
+        quantity: decimal(row.quantity, "quantity", &mut invalid),
+        unit_price: decimal(row.unit_price, "unitPrice", &mut invalid),
+        // Review fills the default currency.
+        currency: row.currency.unwrap_or_default(),
+        fee: decimal(row.fee, "fee", &mut invalid),
+        tax: decimal(row.tax, "tax", &mut invalid),
+        amount: decimal(row.amount, "amount", &mut invalid),
+        comment: row.comment,
+        // The statement's reference; review maps it to an account.
+        account_id: row.account,
+        account_name: None,
+        symbol_name: row.name,
+        exchange_mic: row.listing.exchange_mic,
+        quote_ccy: row.listing.quote_ccy,
+        instrument_type: row.instrument_type,
+        quote_mode: row.listing.quote_mode,
+        provider_id: row.listing.provider_id,
+        provider_symbol: row.listing.provider_symbol,
+        errors: None,
+        warnings: None,
+        duplicate_of_id: None,
+        duplicate_of_line_number: None,
+        is_draft: true,
+        is_valid: false,
+        line_number,
+        fx_rate: decimal(row.fx_rate, "fxRate", &mut invalid),
+        subtype: row.subtype,
+        asset_id: None,
+        isin: row.isin,
+        force_import: false,
+        is_external: row.is_external,
+        source_group_id: None,
+        charges: None,
+        source_record_id: None,
+        metadata: None,
+    };
+    (activity, invalid)
+}
+
+fn non_empty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
+impl InterpretedActivity {
+    fn new(source_row: usize, activity: ActivityImport) -> Self {
+        Self {
+            source_row,
+            line_number: activity.line_number,
+            date: activity.date,
+            activity_type: non_empty(activity.activity_type),
+            subtype: activity.subtype,
+            symbol: non_empty(activity.symbol),
+            symbol_name: activity.symbol_name,
+            isin: activity.isin,
+            instrument_type: activity.instrument_type,
+            exchange_mic: activity.exchange_mic,
+            quote_ccy: activity.quote_ccy,
+            quote_mode: activity.quote_mode,
+            provider_id: activity.provider_id,
+            provider_symbol: activity.provider_symbol,
+            quantity: activity.quantity,
+            unit_price: activity.unit_price,
+            amount: activity.amount,
+            fee: activity.fee,
+            tax: activity.tax,
+            fx_rate: activity.fx_rate,
+            currency: non_empty(activity.currency),
+            account_id: activity.account_id,
+            comment: activity.comment,
+            is_external: activity.is_external,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+    use serde_json::json;
+
+    fn local(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(y, m, d)
+            .and_then(|date| date.and_hms_opt(h, min, 0))
+            .expect("valid test date")
+    }
+
+    #[test]
+    fn every_kind_converts_to_its_activity_type() {
+        let kinds = [
+            (ActivityKind::Buy, "BUY"),
+            (ActivityKind::Sell, "SELL"),
+            (ActivityKind::Split, "SPLIT"),
+            (ActivityKind::Dividend, "DIVIDEND"),
+            (ActivityKind::Interest, "INTEREST"),
+            (ActivityKind::Deposit, "DEPOSIT"),
+            (ActivityKind::Withdrawal, "WITHDRAWAL"),
+            (ActivityKind::TransferIn, "TRANSFER_IN"),
+            (ActivityKind::TransferOut, "TRANSFER_OUT"),
+            (ActivityKind::Fee, "FEE"),
+            (ActivityKind::Tax, "TAX"),
+            (ActivityKind::Credit, "CREDIT"),
+            (ActivityKind::Adjustment, "ADJUSTMENT"),
+            (ActivityKind::Other("UNKNOWN".into()), "UNKNOWN"),
+        ];
+        for (kind, expected) in kinds {
+            let label = activity_type(&kind).to_string();
+            assert_eq!(label, expected);
+            // The label a template uses reads back as the same kind.
+            assert_eq!(ActivityKind::from_label(&label), kind);
+        }
+    }
+
+    #[test]
+    fn date_only_values_are_local_midnight_in_the_client_timezone() {
+        let date = Some(StatementDate::Local(local(2026, 1, 15, 0, 0)));
+        let toronto: Tz = "America/Toronto".parse().expect("known zone");
+        let berlin: Tz = "Europe/Berlin".parse().expect("known zone");
+        assert_eq!(
+            date_text(date, String::new(), Some(toronto)),
+            "2026-01-15T05:00:00.000Z"
+        );
+        assert_eq!(
+            date_text(date, String::new(), Some(berlin)),
+            "2026-01-14T23:00:00.000Z"
+        );
+        assert_eq!(
+            date_text(date, String::new(), None),
+            "2026-01-15T00:00:00.000Z"
+        );
+    }
+
+    #[test]
+    fn wall_clock_times_follow_javascript_around_dst_changes() {
+        let toronto: Tz = "America/Toronto".parse().expect("known zone");
+        // Spring forward: 02:30 doesn't exist; JavaScript reads it with EST.
+        let gap = Some(StatementDate::Local(local(2026, 3, 8, 2, 30)));
+        assert_eq!(
+            date_text(gap, String::new(), Some(toronto)),
+            "2026-03-08T07:30:00.000Z"
+        );
+        // Fall back: 01:30 happens twice; JavaScript takes the first (EDT).
+        let repeated = Some(StatementDate::Local(local(2026, 11, 1, 1, 30)));
+        assert_eq!(
+            date_text(repeated, String::new(), Some(toronto)),
+            "2026-11-01T05:30:00.000Z"
+        );
+    }
+
+    #[test]
+    fn unread_dates_keep_the_cell_text() {
+        assert_eq!(date_text(None, "soon".into(), None), "soon");
+    }
+
+    #[test]
+    fn numbers_keep_their_digits_and_oversized_ones_are_reported() {
+        let row = StatementRow {
+            source_row: 4,
+            quantity: Some("1.50".into()),
+            amount: Some("1e40".into()),
+            fx_rate: Some("1.5e3".into()),
+            ..StatementRow::default()
+        };
+        let (activity, invalid) = to_activity_import(row, None);
+        assert_eq!(
+            activity.quantity.map(|d| d.to_string()),
+            Some("1.50".into())
+        );
+        assert_eq!(activity.amount, None);
+        assert_eq!(activity.fx_rate.map(|d| d.to_string()), Some("1500".into()));
+        assert_eq!(invalid, vec!["amount"]);
+        assert_eq!(activity.line_number, Some(5));
+    }
+
+    #[test]
+    fn unknown_timezone_is_rejected() {
+        assert!(parse_timezone(Some("Mars/Olympus")).is_err());
+        assert_eq!(parse_timezone(Some("")).ok(), Some(None));
+    }
+
+    #[test]
+    fn interprets_a_csv_with_a_template() {
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "content": "Date,Type,Symbol,Qty,Price,Amount,Currency\n\
+                        2026-01-15,Buy,AAPL,10,150.25,,USD\n\
+                        2026-01-16,Skip me,,,,,\n\
+                        2026-01-17,Deposit,,,,\"1,000.50\",\n"
+                .as_bytes(),
+            "parseConfig": { "dateFormat": "auto" },
+            "mapping": {
+                "fieldMappings": {
+                    "date": "Date",
+                    "activityType": "Type",
+                    "symbol": "Symbol",
+                    "quantity": "Qty",
+                    "unitPrice": "Price",
+                    "amount": "Amount",
+                    "currency": "Currency",
+                    "account": null
+                },
+                "activityMappings": {
+                    "BUY": ["Buy"],
+                    "DEPOSIT": ["Deposit"],
+                    "_SKIP_": ["Skip me"]
+                },
+                "symbolMappings": {},
+            },
+            "timezone": "America/Toronto"
+        }))
+        .expect("request deserializes");
+
+        let result = interpret_statement(request).expect("interprets");
+        let value = serde_json::to_value(&result).expect("serializes");
+        let activities = value["activities"].as_array().expect("activities");
+        assert_eq!(activities.len(), 2);
+        assert_eq!(activities[0]["date"], "2026-01-15T05:00:00.000Z");
+        assert_eq!(activities[0]["activityType"], "BUY");
+        assert_eq!(activities[0]["symbol"], "AAPL");
+        assert_eq!(activities[0]["quantity"], "10");
+        assert_eq!(activities[0]["unitPrice"], "150.25");
+        assert_eq!(activities[0]["currency"], "USD");
+        assert_eq!(activities[0]["lineNumber"], 1);
+        assert_eq!(activities[1]["sourceRow"], 2);
+        assert_eq!(activities[1]["activityType"], "DEPOSIT");
+        assert_eq!(activities[1]["amount"], "1000.50");
+        assert!(activities[1]["currency"].is_null());
+        assert_eq!(
+            value["diagnostics"],
+            json!([{ "kind": "skipped", "sourceRow": 1, "reason": "mappedToSkip" }])
+        );
+    }
+}

@@ -660,6 +660,81 @@ export interface ParsedCsvResult {
   rowCount: number;
 }
 
+/** A template's mapping as the statement interpreter reads it. */
+export interface StatementMapping {
+  fieldMappings: Record<string, string | string[] | undefined>;
+  activityMappings: Record<string, string[] | undefined>;
+  symbolMappings: Record<string, string | undefined>;
+  symbolMappingMeta?: Record<
+    string,
+    | {
+        exchangeMic?: string;
+        symbolName?: string;
+        quoteCcy?: string;
+        instrumentType?: string;
+        quoteMode?: string;
+        providerId?: string;
+        providerSymbol?: string;
+      }
+    | undefined
+  >;
+  /** Rows the user left out in the mapping step. */
+  skippedRowIndexes?: readonly number[];
+  /** Transaction-only profiles leave the asset columns unread. */
+  ignoreAssetFields?: boolean;
+}
+
+export interface InterpretStatementRequest {
+  /** The file's bytes. */
+  content: number[];
+  parseConfig: ParseConfig;
+  mapping: StatementMapping;
+  /** The user's IANA timezone; dates without a zone are placed in it. */
+  timezone?: string;
+}
+
+/** One row as the statement interpreter read it. Numbers are decimal strings. */
+export interface InterpretedActivity {
+  sourceRow: number;
+  lineNumber: number | null;
+  /** An ISO 8601 UTC instant, or the date cell as written when unread. */
+  date: string;
+  activityType: string | null;
+  subtype: string | null;
+  symbol: string | null;
+  symbolName: string | null;
+  isin: string | null;
+  instrumentType: string | null;
+  exchangeMic: string | null;
+  quoteCcy: string | null;
+  quoteMode: string | null;
+  providerId: string | null;
+  providerSymbol: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  amount: string | null;
+  fee: string | null;
+  tax: string | null;
+  fxRate: string | null;
+  /** The row's currency; null when the file gives none. */
+  currency: string | null;
+  /** The statement's account reference, as written. */
+  accountId: string | null;
+  comment: string | null;
+  isExternal: boolean | null;
+}
+
+export type StatementDiagnostic =
+  | { kind: "skipped"; sourceRow: number; reason: "mappedToSkip" | "skippedByUser" }
+  | { kind: "unknownType"; sourceRow: number; raw: string }
+  | { kind: "unsupportedInput" }
+  | { kind: "invalidNumber"; sourceRow: number; field: string };
+
+export interface InterpretedStatement {
+  activities: InterpretedActivity[];
+  diagnostics: StatementDiagnostic[];
+}
+
 export interface SymbolSearchResult {
   exchange: string;
   /** Canonical exchange MIC code (e.g., "XNAS", "XTSE") */
