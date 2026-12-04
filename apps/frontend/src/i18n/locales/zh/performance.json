@@ -189,6 +189,27 @@
     "distributions": "分配",
     "distributions_desc": "从账户取出的现金"
   },
+  "risk": {
+    "title": "风险",
+    "close": "关闭风险详情",
+    "peak": "峰值",
+    "low": "谷底",
+    "recovered": "恢复",
+    "days_one": "{{count}} 天",
+    "days_other": "{{count}} 天",
+    "not_recovered": "尚未恢复",
+    "ratios_title": "单位风险回报",
+    "sharpe": "夏普",
+    "sharpe_desc": "每 1% 波动率对应的年化回报",
+    "sortino": "索提诺",
+    "sortino_desc": "仅计算下跌",
+    "calmar": "卡玛",
+    "calmar_desc": "每 1% 最大回撤对应的年化回报",
+    "more_return": "回报更高",
+    "more_volatility": "波动更大",
+    "map_hint": "虚线越陡，承担单位风险获得的回报越高。",
+    "note": "无风险利率为 0%。有一年历史数据且可计算时显示。"
+  },
   "metric_info": {
     "time_weighted_return": "时间加权回报（TWR）显示假设您从未存入或取出资金时的投资表现。用于与指数比较。期间达到一年或以上时，也会显示年化回报率。",
     "money_weighted_return": "资金加权回报（MWR）显示考虑存入和取出资金的时间后，您的资金实际赚到的回报：使您存入的资金减去取出的资金后增长为当前价值的唯一增长率。期间达到一年或以上时，也会显示年化回报率。",

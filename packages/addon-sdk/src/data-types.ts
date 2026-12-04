@@ -1404,6 +1404,14 @@ export interface PerformanceRisk {
   troughDate?: string | null;
   recoveryDate?: string | null;
   drawdownDurationDays?: number | null;
+  /** Yearly time-weighted return over the max drawdown; from one year of history. */
+  calmarRatio?: number | null;
+  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  sharpeRatio?: number | null;
+  /** Yearly time-weighted return over the volatility of the losses only. */
+  sortinoRatio?: number | null;
+  /** Number of returns the risk figures are computed from. */
+  periodCount?: number | null;
 }
 
 export interface PerformanceDataQuality {
