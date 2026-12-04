@@ -17,6 +17,7 @@ use wealthfolio_market_data::canonicalize_exchange_mic;
 use crate::activities::Activity;
 use crate::assets::{Asset, AssetMergePreview, InstrumentType};
 use crate::errors::Result;
+use crate::fx::currency::{get_normalization_rule, normalize_currency_code};
 use crate::health::model::{
     DiagnosticDomain, Evidence, FixAction, HealthCategory, HealthDiagnostic, HealthEntityRef,
     HealthIssue, NavigateAction, Severity,
@@ -72,6 +73,15 @@ impl SplitAssetPair {
                 .as_ref()
                 .is_some_and(|preview| preview.shared_source_snapshots.is_empty())
     }
+}
+
+/// Whether two quote currencies name the same currency in the same unit:
+/// `GBp` and `GBX` are both pence, `GBP` and `GBp` are not.
+fn same_quote_currency(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    normalize_currency_code(a).eq_ignore_ascii_case(normalize_currency_code(b))
+        && get_normalization_rule(a).map(|rule| rule.factor)
+            == get_normalization_rule(b).map(|rule| rule.factor)
 }
 
 /// Returns the canonical MIC when `mic` is a legacy alias, else `None`.
@@ -207,10 +217,7 @@ pub fn find_split_asset_pairs(
         pairs.push(SplitAssetPair {
             survivor: side(survivor, survivor_activities.map_or(0, Vec::len)),
             duplicate: side(duplicate, duplicate_count),
-            currency_mismatch: !survivor
-                .quote_ccy
-                .trim()
-                .eq_ignore_ascii_case(duplicate.quote_ccy.trim()),
+            currency_mismatch: !same_quote_currency(&survivor.quote_ccy, &duplicate.quote_ccy),
             shared_account_names,
             suspected_duplicates,
             merge_preview: None,
@@ -627,6 +634,22 @@ mod tests {
         let mut other_kind = asset("canonical", "VBG", "NEOE", "CAD");
         other_kind.kind = AssetKind::Other;
         assert!(pairs(&[legacy, other_kind], &[]).is_empty());
+    }
+
+    #[test]
+    fn pounds_and_pence_are_a_currency_mismatch() {
+        let pounds_and_pence = vec![
+            asset("legacy", "VOD", "CXE", "GBP"),
+            asset("canonical", "VOD", "BCXE", "GBp"),
+        ];
+        assert!(pairs(&pounds_and_pence, &[])[0].currency_mismatch);
+
+        // GBX is another spelling of pence: the same unit.
+        let two_spellings_of_pence = vec![
+            asset("legacy", "VOD", "CXE", "GBX"),
+            asset("canonical", "VOD", "BCXE", "GBp"),
+        ];
+        assert!(!pairs(&two_spellings_of_pence, &[])[0].currency_mismatch);
     }
 
     #[test]
