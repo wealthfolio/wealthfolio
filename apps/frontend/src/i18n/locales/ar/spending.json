@@ -1694,7 +1694,8 @@
     "foundTitle_many": "عُثر على {{count}} دفعة متكررة",
     "foundTitle_other": "عُثر على {{count}} دفعة متكررة",
     "missingOne": "هل ينقص شيء؟ اختر «اجعلها متكررة…» في إحدى معاملاته.",
-    "confirmedEmpty": "تُجمع هنا الدفعات التي تؤكّدها."
+    "confirmedEmpty": "تُجمع هنا الدفعات التي تؤكّدها.",
+    "doneForNow": "يكفي الآن"
   },
   "makeRecurring": {
     "title": "اجعلها متكررة",

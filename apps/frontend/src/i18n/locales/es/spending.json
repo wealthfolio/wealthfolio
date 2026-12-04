@@ -1442,7 +1442,8 @@
     "foundTitle_many": "Hay {{count}} pagos recurrentes",
     "foundTitle_other": "Hay {{count}} pagos recurrentes",
     "missingOne": "¿Falta alguno? Elige «Marcar como recurrente…» en una de sus transacciones.",
-    "confirmedEmpty": "Los pagos que confirmes se suman aquí."
+    "confirmedEmpty": "Los pagos que confirmes se suman aquí.",
+    "doneForNow": "Listo por ahora"
   },
   "makeRecurring": {
     "title": "Marcar como recurrente",

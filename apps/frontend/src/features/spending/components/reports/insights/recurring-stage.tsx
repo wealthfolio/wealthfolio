@@ -162,7 +162,10 @@ export function RecurringStage() {
     return (
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Card className="space-y-4 p-5 lg:col-span-2">
-          <FoundInPlace proposals={proposals} />
+          <FoundInPlace
+            proposals={proposals}
+            onDone={active.length > 0 ? () => setReviewStarted(false) : undefined}
+          />
           {others}
         </Card>
         <Card className="p-5 lg:sticky lg:top-4">
@@ -715,6 +718,7 @@ function Confirmed({
   const { money } = useSubscriptionText();
   const titleId = useId();
   const spending = totals.find(({ direction }) => direction === "outflow");
+  const income = totals.find(({ direction }) => direction === "inflow");
   return (
     <section aria-labelledby={titleId} className="space-y-3">
       <h2 id={titleId} className="text-base font-semibold tracking-tight">
@@ -725,7 +729,7 @@ function Confirmed({
       ) : (
         <>
           <div className="space-y-0.5">
-            <p className={LABEL}>{t("spending:recurring.perMonth")}</p>
+            {spending && <p className={LABEL}>{t("spending:recurring.perMonth")}</p>}
             {spending?.monthly != null ? (
               <p className="tabular-nums">
                 <span className="text-2xl font-semibold tracking-tight">
@@ -741,6 +745,11 @@ function Confirmed({
                   {money(rate.monthly, rate.currency)}
                 </p>
               ))
+            )}
+            {income?.monthly != null && (
+              <p className="text-success text-sm tabular-nums">
+                {t("spending:recurring.incomeLine", { amount: money(income.monthly, currency) })}
+              </p>
             )}
             <p className="text-muted-foreground text-xs">
               {t("spending:recurring.activeCount", { count: active.length })}
@@ -766,7 +775,14 @@ function Confirmed({
  * The payments found, to confirm or dismiss where they are listed, and the way
  * to one that was not found.
  */
-function FoundInPlace({ proposals }: { proposals: SubscriptionProposal[] }) {
+function FoundInPlace({
+  proposals,
+  onDone,
+}: {
+  proposals: SubscriptionProposal[];
+  /** Leaves the rest for later, once one is confirmed and there is more to show. */
+  onDone?: () => void;
+}) {
   const { t } = useTranslation();
   const titleId = useId();
   return (
@@ -775,7 +791,7 @@ function FoundInPlace({ proposals }: { proposals: SubscriptionProposal[] }) {
         <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-full">
           <Icons.Sparkles className="size-4" aria-hidden="true" />
         </span>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h2 id={titleId} className="text-base font-semibold tracking-tight">
             {t("spending:recurring.foundTitle", { count: proposals.length })}
           </h2>
@@ -783,6 +799,11 @@ function FoundInPlace({ proposals }: { proposals: SubscriptionProposal[] }) {
             {t("spending:subscriptions.foundDescription")}
           </p>
         </div>
+        {onDone && (
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={onDone}>
+            {t("spending:recurring.doneForNow")}
+          </Button>
+        )}
       </div>
       <Rows shown={SHOWN_IN_PLACE}>
         {proposals.map((proposal) => (

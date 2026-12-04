@@ -173,7 +173,7 @@
   {"key": "ralph-lauren", "name": "Ralph Lauren", "logo": "RL"},
   {"key": "republic-services", "name": "Republic Services", "logo": "RSG"},
   {"key": "roblox", "name": "Roblox", "names": ["roblox.com"], "logo": "RBLX"},
-  {"key": "rogers", "name": "Rogers", "logo": "RCI-B-XTSE"},
+  {"key": "rogers", "name": "Rogers Wireless", "names": ["rogers communications", "rogers bank", "rogers.com"], "logo": "RCI-B-XTSE"},
   {"key": "roku", "name": "Roku", "logo": "ROKU"},
   {"key": "ross-dress-for-less", "name": "Ross Dress for Less", "names": ["ross stores", "ross dress"], "logo": "ROST"},
   {"key": "royal-caribbean", "name": "Royal Caribbean", "logo": "RCL"},
