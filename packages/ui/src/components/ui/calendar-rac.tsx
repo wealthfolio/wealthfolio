@@ -596,7 +596,9 @@ function CalendarViews({
   const [focusDrillDown, setFocusDrillDown] = useState(false);
 
   const changeViewFromHeading = (next: CalendarView) => {
-    if (directMonthYearJumps) setFocusDrillDown(document.activeElement?.tagName !== "INPUT");
+    if (directMonthYearJumps || (keepFieldFocus && pickLevel !== "day")) {
+      setFocusDrillDown(document.activeElement?.tagName !== "INPUT");
+    }
     setView(next);
   };
 

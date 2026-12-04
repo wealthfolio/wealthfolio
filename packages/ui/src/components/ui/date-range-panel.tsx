@@ -20,7 +20,7 @@ export interface DateRangePanelDraft {
 }
 
 interface DateRangePanelProps {
-  /** The range the panel opens with; edits stay a draft until the caller applies them. */
+  /** The seed range until the first edit, when the panel takes ownership of its draft. */
   defaultValue: DateRangePanelValue | undefined;
   /** Called with the draft after each edit. */
   onChange: (draft: DateRangePanelDraft) => void;
@@ -87,7 +87,8 @@ export function DateRangePanel({
   const id = React.useId();
   const timeZone = getLocalTimeZone();
 
-  const [draft, setDraft] = React.useState<Draft>({ from: defaultValue?.from, to: defaultValue?.to });
+  const [editedDraft, setDraft] = React.useState<Draft>();
+  const draft = editedDraft ?? { from: defaultValue?.from, to: defaultValue?.to };
   // Fields holding text that does not read as a date, such as a date half typed.
   const [unreadable, setUnreadable] = React.useState<Record<Side, boolean>>({ from: false, to: false });
   // Bumped when a calendar click rewrites both fields, even with an unchanged date.
@@ -97,9 +98,8 @@ export function DateRangePanel({
   const [awaitingEnd, setAwaitingEnd] = React.useState(false);
   const [activeSide, setActiveSide] = React.useState<Side>();
   const [hovered, setHovered] = React.useState<CalendarDate | null>(null);
-  const [focused, setFocused] = React.useState<CalendarDate>(
-    () => toCalendarDate(defaultValue?.from ?? defaultValue?.to) ?? today(timeZone),
-  );
+  const [focusedDate, setFocused] = React.useState<CalendarDate>();
+  const focused = focusedDate ?? toCalendarDate(defaultValue?.from ?? defaultValue?.to) ?? today(timeZone);
 
   const update = (next: Draft, nextUnreadable: Record<Side, boolean>) => {
     setDraft(next);

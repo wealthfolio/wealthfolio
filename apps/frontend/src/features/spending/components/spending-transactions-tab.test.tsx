@@ -16,6 +16,8 @@ import { SpendingTransactionsTab } from "./spending-transactions-tab";
 import { profilePreferenceKey } from "@/hooks/use-persistent-state";
 import { ACTIVITY_DATE_RANGE_KEY } from "@/pages/activity/utils/date-range-filter";
 import type { DateRange } from "react-day-picker";
+import { useCashActivityPage } from "../hooks/use-cash-activity-search";
+import { resolveDatePeriodPreset } from "../lib/date-period-presets";
 
 const USD_ACCOUNT = "acct-usd";
 const EUR_ACCOUNT = "acct-eur";
@@ -76,6 +78,7 @@ const mocks = vi.hoisted(() => {
   };
 
   return {
+    timezone: undefined as string | undefined,
     categories: [] as TaxonomyCategory[],
     translate: undefined as TFunction | undefined,
     filterProps: undefined as
@@ -173,11 +176,11 @@ vi.mock("@/hooks/use-taxonomies", () => ({
   useTaxonomy: () => ({ data: { categories: mocks.categories } }),
 }));
 vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { timezone: undefined } }),
+  useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
 }));
 
 vi.mock("../hooks/use-cash-activity-search", () => ({
-  useCashActivityPage: () => ({
+  useCashActivityPage: vi.fn(() => ({
     items: [mocks.transferOut],
     totalCount: 1,
     pageCount: 1,
@@ -188,7 +191,7 @@ vi.mock("../hooks/use-cash-activity-search", () => ({
     isError: false,
     error: null,
     refetch: vi.fn(),
-  }),
+  })),
   useCashActivitySearch: () => ({
     items: [mocks.transferOut],
     totalCount: 1,
@@ -854,6 +857,36 @@ describe("SpendingTransactionsTab date filter", () => {
       from: new Date(2026, 2, 1),
       to: new Date(2026, 2, 31),
     });
+  });
+
+  it("uses the app timezone for both Last 7 days query boundaries", () => {
+    // Pick a zone with a different offset without changing the process timezone.
+    const systemIsUtc = new Date(2026, 10, 27).getTimezoneOffset() === 0;
+    mocks.timezone = systemIsUtc ? "America/Toronto" : "UTC";
+    try {
+      render(<SpendingTransactionsTab />);
+      const preset = resolveDatePeriodPreset(
+        "last7Days",
+        ((key: string) => key) as TFunction,
+        mocks.timezone,
+        new Date("2026-12-03T17:00:00Z"),
+      );
+      act(() => mocks.filterProps?.onDateRangeChange(preset.range));
+
+      expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual({
+        from: "2026-11-27",
+        to: "2026-12-03",
+      });
+      expect(useCashActivityPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          startDate: systemIsUtc ? "2026-11-27T05:00:00.000Z" : "2026-11-27T00:00:00.000Z",
+          endDate: systemIsUtc ? "2026-12-04T04:59:59.999Z" : "2026-12-03T23:59:59.999Z",
+        }),
+        expect.anything(),
+      );
+    } finally {
+      mocks.timezone = undefined;
+    }
   });
 
   it("lets dates from a link win over the stored date", () => {
