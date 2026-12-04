@@ -14,7 +14,8 @@ use diesel::sql_types::Text;
 use diesel::sqlite::SqliteConnection;
 use rust_decimal::Decimal;
 
-use wealthfolio_core::assets::{AssetMergePreview, AssetMergeReport, SharedSourceSnapshot};
+use wealthfolio_core::assets::{Asset, AssetMergePreview, AssetMergeReport, SharedSourceSnapshot};
+use wealthfolio_core::health::checks::is_mergeable_split_twin;
 use wealthfolio_core::{Error, Result};
 
 use super::model::AssetDB;
@@ -70,6 +71,18 @@ pub(crate) fn merge(
     duplicate_id: &str,
 ) -> Result<AssetMergeReport> {
     let (survivor, duplicate) = load_pair(tx.conn(), survivor_id, duplicate_id)?;
+    // Eligibility was checked before this transaction; a write in between can
+    // have changed either row, so the rows this merge moves are checked again.
+    if !is_mergeable_split_twin(
+        &Asset::from(survivor.clone()),
+        &Asset::from(duplicate.clone()),
+    ) {
+        return Err(Error::ConstraintViolation(format!(
+            "Cannot merge {}: the two records no longer describe the same instrument in the \
+             same quote currency. Run the health check again.",
+            display_symbol(&survivor)
+        )));
+    }
 
     let shared = shared_source_snapshots(tx.conn(), survivor_id, duplicate_id)?;
     if !shared.is_empty() {
@@ -1337,6 +1350,37 @@ mod tests {
             .unwrap();
         assert_eq!(l_active, 1);
         assert!(outbox(&pool).is_empty());
+    }
+
+    #[tokio::test]
+    async fn merge_refuses_a_pair_that_stopped_being_a_split_after_validation() {
+        let (pool, repo, _dir) = setup();
+        {
+            let conn = &mut get_connection(&pool).expect("conn");
+            seed_split_pair(conn);
+            // Its quote currency changed between the health check and the merge.
+            exec(conn, "UPDATE assets SET quote_ccy = 'USD' WHERE id = 'S'");
+        }
+        clear_outbox(&pool);
+
+        let error = repo.merge_into("S", "L").await.expect_err("refused");
+        assert!(
+            error.to_string().contains("Run the health check again"),
+            "{error}"
+        );
+        assert_eq!(count_on(&pool, "activities", "L"), 2);
+        assert_eq!(count_on(&pool, "quotes", "L"), 4);
+        assert!(outbox(&pool).is_empty());
+
+        {
+            let conn = &mut get_connection(&pool).expect("conn");
+            exec(
+                conn,
+                "UPDATE assets SET quote_ccy = 'CAD', instrument_symbol = 'VBU' WHERE id = 'S'",
+            );
+        }
+        assert!(repo.merge_into("S", "L").await.is_err());
+        assert_eq!(count_on(&pool, "activities", "L"), 2);
     }
 
     #[tokio::test]

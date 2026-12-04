@@ -90,6 +90,40 @@ fn canonical_for_legacy(mic: &str) -> Option<String> {
     (canonical != mic.trim().to_ascii_uppercase()).then_some(canonical)
 }
 
+/// Whether `survivor` is the canonical twin of the legacy-MIC row `duplicate`:
+/// another row of the same kind, instrument type and exact symbol whose MIC is
+/// the canonical spelling of the duplicate's. FX and crypto rows never pair.
+pub fn is_split_twin(survivor: &Asset, duplicate: &Asset) -> bool {
+    let (Some(instrument_type), Some(symbol), Some(mic)) = (
+        duplicate.instrument_type.as_ref(),
+        duplicate.instrument_symbol.as_deref(),
+        duplicate.instrument_exchange_mic.as_deref(),
+    ) else {
+        return false;
+    };
+    if matches!(instrument_type, InstrumentType::Fx | InstrumentType::Crypto) {
+        return false;
+    }
+    let Some(canonical) = canonical_for_legacy(mic) else {
+        return false;
+    };
+    survivor.id != duplicate.id
+        && survivor.kind == duplicate.kind
+        && survivor.instrument_type.as_ref() == Some(instrument_type)
+        && survivor.instrument_symbol.as_deref() == Some(symbol)
+        && survivor
+            .instrument_exchange_mic
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case(&canonical))
+}
+
+/// Whether the merge may move `duplicate` onto `survivor`: twins quoting in the
+/// same currency and unit. The merge re-checks this inside its transaction.
+pub fn is_mergeable_split_twin(survivor: &Asset, duplicate: &Asset) -> bool {
+    is_split_twin(survivor, duplicate)
+        && same_quote_currency(&survivor.quote_ccy, &duplicate.quote_ccy)
+}
+
 /// Finds instruments split across a legacy-MIC row and its canonical twin.
 ///
 /// A row whose MIC is a legacy alias pairs with the one other row of the same
@@ -112,35 +146,25 @@ pub fn find_split_asset_pairs(
 
     let mut pairs = Vec::new();
     for duplicate in assets {
-        let (Some(instrument_type), Some(symbol), Some(mic)) = (
-            duplicate.instrument_type.as_ref(),
+        let (Some(symbol), Some(mic)) = (
             duplicate.instrument_symbol.as_deref(),
             duplicate.instrument_exchange_mic.as_deref(),
         ) else {
             continue;
         };
-        if matches!(instrument_type, InstrumentType::Fx | InstrumentType::Crypto) {
+        // Only a legacy-MIC row can be a duplicate: skip the scan for the rest.
+        if canonical_for_legacy(mic).is_none() {
             continue;
         }
-        let Some(canonical) = canonical_for_legacy(mic) else {
-            continue;
-        };
         let duplicate_activities = by_asset.get(duplicate.id.as_str());
         let duplicate_count = duplicate_activities.map_or(0, Vec::len);
         if !duplicate.is_active && duplicate_count == 0 {
             continue;
         }
 
-        let mut candidates = assets.iter().filter(|survivor| {
-            survivor.id != duplicate.id
-                && survivor.kind == duplicate.kind
-                && survivor.instrument_type.as_ref() == Some(instrument_type)
-                && survivor.instrument_symbol.as_deref() == Some(symbol)
-                && survivor
-                    .instrument_exchange_mic
-                    .as_deref()
-                    .is_some_and(|m| m.trim().eq_ignore_ascii_case(&canonical))
-        });
+        let mut candidates = assets
+            .iter()
+            .filter(|survivor| is_split_twin(survivor, duplicate));
         let (Some(survivor), None) = (candidates.next(), candidates.next()) else {
             continue;
         };

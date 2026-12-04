@@ -39,7 +39,8 @@ pub use fx_integrity::{FxConflictInfo, FxPairInfo};
 pub use price_staleness::AssetHoldingInfo;
 pub use quote_sync::QuoteSyncErrorInfo;
 pub use split_asset_identity::{
-    find_split_asset_pairs, SplitAssetPair, SplitAssetSide, SuspectedDuplicateTrade,
+    find_split_asset_pairs, is_mergeable_split_twin, SplitAssetPair, SplitAssetSide,
+    SuspectedDuplicateTrade,
 };
 pub use transfer_integrity::{InvalidTransferGroupInfo, TransferLegDetail};
 
