@@ -7,6 +7,7 @@ import useGlobalEventListener from "./use-global-event-listener";
 
 const mocks = vi.hoisted(() => ({
   updatePortfolio: vi.fn(),
+  getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
   toast: {
     loading: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("@/adapters", () => {
   return {
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
+    getAccounts: mocks.getAccounts,
     logger: { error: mocks.error },
     ...Object.fromEntries(
       [
@@ -279,5 +281,46 @@ describe("new accounts after a broker sync", () => {
     fire("listenBrokerSyncError", { error: "boom", newAccounts: [] });
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  const waiting = (id: string, institution: string) => ({
+    id,
+    name: id,
+    providerAccountId: `broker-${id}`,
+    meta: JSON.stringify({ pending_review: true, institution_name: institution }),
+  });
+
+  it("announces the accounts a sync created before it failed while creating accounts", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+
+    // The run created a card, then failed before it could report it.
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase"), waiting("card", "Citi")]);
+    fire("listenBrokerSyncError", { error: "account 2 failed" });
+
+    await waitFor(() => expect(mocks.toast.custom).toHaveBeenCalledTimes(1));
+    const renderToast = mocks.toast.custom.mock.calls[0][0] as () => {
+      props: { accounts: unknown };
+    };
+    expect(renderToast().props.accounts).toEqual([
+      { localAccountId: "card", institutionName: "Citi" },
+    ]);
+  });
+
+  it("announces nothing when a failed sync left no new account waiting", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValue([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+
+    fire("listenBrokerSyncError", { error: "connection lost" });
+
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(2));
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+    mocks.getAccounts.mockResolvedValue([]);
   });
 });
