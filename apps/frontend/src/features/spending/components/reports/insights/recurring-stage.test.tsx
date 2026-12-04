@@ -538,6 +538,20 @@ describe("what it shows", () => {
     expect(screen.queryByRole("region", { name: /^Found/ })).not.toBeInTheDocument();
   });
 
+  // Who has saved some, also only paused ones, keeps the overview.
+  it("names what was found apart once one is saved, also a paused one", async () => {
+    renderCard(
+      overview({
+        subscriptions: [view("gym", "Gym", { status: "paused", nextDate: null })],
+        proposals: [found("cloud", "Cloud")],
+      }),
+    );
+    expect(
+      await screen.findByText("Spotted 1 more in your transactions: Cloud"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Found/ })).not.toBeInTheDocument();
+  });
+
   it("adds up income confirmed while reviewing apart from spending", async () => {
     mocks.decide.mockResolvedValue({});
     const job = found("job", "Employer", { direction: "inflow", expectedAmount: 3000 });
