@@ -43,6 +43,7 @@ impl MemoryPayees {
                 payee_id: payee.map(str::to_string),
                 imported_name: name.map(str::to_string),
                 source: source.into(),
+                subscription_id: None,
             },
         );
     }

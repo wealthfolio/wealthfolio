@@ -80,7 +80,7 @@ export function RecurringMenuItem({ activity, onView, onMake }: RecurringMenuIte
     );
   }
   if (found) {
-    const { payee, direction, currency, cadence, anchorDate, expectedAmount } = found;
+    const { payee, payments, direction, currency, cadence, anchorDate, expectedAmount } = found;
     return (
       <DropdownMenuItem
         disabled={decide.isPending}
@@ -94,6 +94,7 @@ export function RecurringMenuItem({ activity, onView, onMake }: RecurringMenuIte
               anchorDate,
               expectedAmount,
               status: "active",
+              activityIds: payments.map((payment) => payment.activityId),
             },
             {
               onSuccess: () =>
@@ -124,8 +125,8 @@ interface MakeRecurringSheetProps {
 
 /**
  * Saves a transaction's payment as recurring: its payee, its amount, and how
- * often it comes, from its day on. The payments of that schedule are then
- * found as for any other.
+ * often it comes, from its day on. The transaction is kept with it, and the
+ * other payments of that schedule are found as for any other.
  */
 export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurringSheetProps) {
   const { t } = useTranslation();
@@ -168,6 +169,7 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
         anchorDate,
         expectedAmount: amount,
         status: "active",
+        activityIds: [activity.id],
       });
       toast.success(t("spending:transactions.nowRecurring", { name: target.name }));
       onClose();

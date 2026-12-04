@@ -118,6 +118,9 @@ pub struct ActivityPayee {
     /// What the bank or file called the other party. Only imports write it.
     pub imported_name: Option<String>,
     pub source: String,
+    /// The recurring payment the transaction is kept with, whatever its
+    /// amount and day. It may name one that is gone; that reads as none.
+    pub subscription_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

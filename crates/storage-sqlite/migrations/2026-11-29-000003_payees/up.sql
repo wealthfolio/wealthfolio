@@ -23,6 +23,7 @@ CREATE TABLE spending_activity_payees (
     payee_id TEXT,
     imported_name TEXT,
     source TEXT NOT NULL,                          -- 'manual' | 'rule' | 'import'
+    subscription_id TEXT,                          -- the recurring payment it is kept with
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

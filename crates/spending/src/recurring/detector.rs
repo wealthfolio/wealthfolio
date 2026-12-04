@@ -22,6 +22,8 @@ pub struct Payment {
     pub excluded: bool,
     /// The category most of it is in, if any.
     pub category_id: Option<String>,
+    /// The saved subscription it is kept with, if it is one of `saved`.
+    pub subscription_id: Option<String>,
 }
 
 /// A saved subscription of the same payee, direction and currency, whatever
@@ -43,6 +45,9 @@ pub struct Membership {
     /// Payments near a slot with another amount, before the members or after
     /// them. They can be another price, but are not members.
     pub adjacent: BTreeMap<i64, usize>,
+    /// The payments kept with it, also those its amount and schedule no
+    /// longer find.
+    pub linked: Vec<usize>,
 }
 
 impl Membership {
@@ -156,14 +161,25 @@ pub fn detect(
     unit: Decimal,
     as_of: NaiveDate,
 ) -> (Vec<Membership>, Vec<Candidate>) {
-    let mut memberships = allocate_members(payments, saved, unit);
+    let linked = linked_to(payments, saved);
+    let mut memberships = allocate_members(payments, saved, &linked, unit);
     let members: HashSet<usize> = memberships
         .iter()
         .flat_map(|membership| membership.members.values().copied())
         .collect();
     let open = (0..payments.len()).filter(|index| !members.contains(index));
     let mut groups = same_amount_groups(payments, open.collect(), unit);
-    allocate_other_prices(payments, saved, &mut groups, &mut memberships);
+    allocate_other_prices(payments, saved, &linked, &mut groups, &mut memberships);
+    // A payment kept with a saved subscription is no series of its own.
+    for group in &mut groups {
+        group.retain(|index| linked[*index].is_none());
+    }
+    groups.retain(|group| !group.is_empty());
+    for (index, position) in linked.iter().enumerate() {
+        if let Some(position) = position {
+            memberships[*position].linked.push(index);
+        }
+    }
     let mut candidates: Vec<Candidate> = fit_groups(payments, groups, unit, as_of)
         .into_iter()
         // A second plan that is the same series as a saved one, paid in the
@@ -179,17 +195,37 @@ pub fn detect(
     (memberships, candidates)
 }
 
+/// The saved subscription each payment is kept with, as a position in `saved`.
+fn linked_to(payments: &[Payment], saved: &[SavedSchedule]) -> Vec<Option<usize>> {
+    payments
+        .iter()
+        .map(|payment| {
+            let id = payment.subscription_id.as_ref()?;
+            saved.iter().position(|saved| saved.id == *id)
+        })
+        .collect()
+}
+
+/// Whether a payment is kept with another saved subscription than this one.
+fn kept_elsewhere(linked: &[Option<usize>], index: usize, position: usize) -> bool {
+    linked[index].is_some_and(|other| other != position)
+}
+
 /// Gives each payment of an expected amount to one saved subscription, and
-/// each slot one payment. A payment goes where it is nearest.
+/// each slot one payment. A payment goes where it is nearest, and one kept
+/// with a subscription to no other.
 fn allocate_members(
     payments: &[Payment],
     saved: &[SavedSchedule],
+    linked: &[Option<usize>],
     unit: Decimal,
 ) -> Vec<Membership> {
     let mut near = Vec::new();
     for (position, subscription) in saved.iter().enumerate() {
         for (index, payment) in payments.iter().enumerate() {
-            if !agrees(payment.amount, subscription.expected_amount, unit) {
+            if !agrees(payment.amount, subscription.expected_amount, unit)
+                || kept_elsewhere(linked, index, position)
+            {
                 continue;
             }
             if let Some((slot, days)) = subscription.schedule.slot_of(payment.date) {
@@ -225,6 +261,7 @@ fn allocate_members(
 fn allocate_other_prices(
     payments: &[Payment],
     saved: &[SavedSchedule],
+    linked: &[Option<usize>],
     groups: &mut Vec<Vec<usize>>,
     memberships: &mut [Membership],
 ) {
@@ -232,6 +269,12 @@ fn allocate_other_prices(
     for (group_position, group) in groups.iter().enumerate() {
         let dates = dates_of(payments, group);
         for (position, subscription) in saved.iter().enumerate() {
+            if group
+                .iter()
+                .any(|index| kept_elsewhere(linked, *index, position))
+            {
+                continue;
+            }
             let members = &memberships[position].members;
             let Some((distance, slots)) = slots_around(&subscription.schedule, &dates, members)
             else {
@@ -500,6 +543,7 @@ mod tests {
                 amount,
                 excluded: false,
                 category_id: None,
+                subscription_id: None,
             })
             .collect()
     }
@@ -1041,5 +1085,61 @@ mod tests {
         let result = found(&payments[3..], &[weekly], "2026-06-20");
         assert_eq!(result.members["w"], (vec![], vec![]));
         assert_eq!(result.candidates.len(), 1);
+    }
+
+    fn kept(payments: &[Payment], id: &str) -> Vec<Payment> {
+        let keep = |payment: &Payment| Payment {
+            subscription_id: Some(id.into()),
+            ..payment.clone()
+        };
+        payments.iter().map(keep).collect()
+    }
+
+    /// A saved subscription that moved to other days no longer finds its
+    /// payments. Those kept with it stay its own and are not found again as
+    /// a series. A second plan paid on other days still is, and so are
+    /// payments kept with a subscription that is gone.
+    #[test]
+    fn a_kept_payment_is_no_series_of_its_own() {
+        let months = ["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"];
+        let moved = [saved("s", Cadence::Monthly, "2026-04-20", dec!(10))];
+        let payments = paid(dec!(10), &months);
+        assert_eq!(found(&payments, &moved, "2026-04-10").candidates.len(), 1);
+
+        let own = kept(&payments, "s");
+        let result = found(&own, &moved, "2026-04-10");
+        assert_eq!(result.members["s"], (vec![], vec![]));
+        assert_eq!(result.candidates, vec![]);
+        let (memberships, _) = detect(&own, &moved, dec!(0.01), date("2026-04-10"));
+        assert_eq!(memberships[0].linked, [0, 1, 2, 3]);
+
+        let mut both = own.clone();
+        let second = ["2026-01-12", "2026-02-12", "2026-03-12", "2026-04-12"];
+        both.extend(paid(dec!(10), &second));
+        let result = found(&both, &moved, "2026-04-15");
+        assert_eq!(result.candidates.len(), 1, "{:?}", result.candidates);
+        assert_eq!(result.candidates[0].2, "2026-05-12");
+
+        let gone = kept(&payments, "gone");
+        assert_eq!(found(&gone, &moved, "2026-04-10").candidates.len(), 1);
+    }
+
+    /// A payment kept with one subscription pays no slot of another, though
+    /// that one expects its amount on its day.
+    #[test]
+    fn a_kept_payment_is_a_member_of_no_other() {
+        let payments = kept(&paid(dec!(10), &["2026-01-05", "2026-02-05"]), "b");
+        let both = [
+            saved("a", Cadence::Monthly, "2026-01-05", dec!(10)),
+            saved("b", Cadence::Monthly, "2026-01-20", dec!(10)),
+        ];
+        let result = found(&payments, &both, "2026-02-10");
+        assert_eq!(result.members["a"], (vec![], vec![]));
+        assert_eq!(result.candidates, vec![]);
+
+        // Kept with the one that expects it, it pays its slots as before.
+        let payments = kept(&payments, "a");
+        let result = found(&payments, &both, "2026-02-10");
+        assert_eq!(result.members["a"].0, ["2026-01-05", "2026-02-05"]);
     }
 }

@@ -151,7 +151,7 @@ impl Fixture {
              updated_at) VALUES ('{id}', '{account}', '{kind}', 'POSTED', '{instant}', \
              '{amount}', 'EUR', 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
              INSERT INTO spending_activity_payees VALUES ('{id}', '{payee}', NULL, 'manual', \
-             '2026', '2026');"
+             NULL, '2026', '2026');"
         ));
         id
     }
@@ -199,13 +199,18 @@ impl Fixture {
             anchor_date: "2026-01-05".parse().unwrap(),
             expected_amount: self::amount(amount),
             status: SubscriptionStatus::Active,
+            activity_ids: Vec::new(),
         };
         self.service.decide(new).await.unwrap().id
     }
 
     /// The operation, ID and payload of each subscription event.
     fn sent(&self) -> Vec<(String, String, serde_json::Value)> {
-        let entity = serde_json::to_value(SyncEntity::SpendingSubscription).unwrap();
+        self.sent_of(SyncEntity::SpendingSubscription)
+    }
+
+    fn sent_of(&self, entity: SyncEntity) -> Vec<(String, String, serde_json::Value)> {
+        let entity = serde_json::to_value(entity).unwrap();
         sync_outbox::table
             .filter(sync_outbox::entity.eq(entity.as_str().unwrap()))
             .order(sync_outbox::created_at.asc())
@@ -238,6 +243,7 @@ fn decision(found: &SubscriptionProposal, status: SubscriptionStatus) -> NewSubs
         anchor_date: found.anchor_date,
         expected_amount: found.expected_amount,
         status,
+        activity_ids: Vec::new(),
     }
 }
 
@@ -435,12 +441,12 @@ async fn a_decision_needs_a_payee_and_valid_values() {
             expected_amount,
             ..Default::default()
         };
-        fixture.service.update(&id, patch)
+        fixture.service.update(&id, patch, "UTC")
     };
     assert!(update(None, Some(amount("-1"))).await.is_err());
     let missing = fixture
         .service
-        .update("gone", UpdateSubscription::default());
+        .update("gone", UpdateSubscription::default(), "UTC");
     assert!(missing.await.is_err());
     let updated = update(Some(Paused), Some(amount("10.50"))).await.unwrap();
     assert_eq!(updated.status, Paused);
@@ -460,7 +466,8 @@ async fn a_decision_needs_a_payee_and_valid_values() {
 }
 
 /// How often it comes and a day it is due can be changed: the days it is due
-/// follow from them.
+/// follow from them. The payments it had stay with it, though they are not on
+/// its new days, and are not found again as another one.
 #[tokio::test]
 async fn a_subscription_takes_another_cadence_and_day() {
     use SubscriptionStatus::Active;
@@ -478,12 +485,25 @@ async fn a_subscription_takes_another_cadence_and_day() {
         anchor_date: Some("2026-03-20".parse().unwrap()),
         ..Default::default()
     };
-    let updated = fixture.service.update(&id, patch).await.unwrap();
-    assert_eq!(updated.cadence, Cadence::Quarterly);
+    let day = "2026-03-10".parse().unwrap();
+    let updated = fixture.service.update_at(&id, patch, "UTC", day);
+    assert_eq!(updated.await.unwrap().cadence, Cadence::Quarterly);
     assert_eq!(fixture.sent().last().unwrap().2["cadence"], "quarterly");
+    let kept = fixture.sent_of(SyncEntity::SpendingActivityPayee);
+    assert_eq!(kept.len(), 3);
+    assert!(kept
+        .iter()
+        .all(|row| row.2["subscription_id"] == id.as_str()));
 
     let overview = fixture.overview_on("2026-03-10").await;
+    assert!(overview.proposals.is_empty(), "{:?}", overview.proposals);
     let view = &overview.subscriptions[0];
+    let paid: Vec<_> = view.payments.iter().map(|p| p.date.to_string()).collect();
+    assert_eq!(paid, ["2026-01-05", "2026-02-05", "2026-03-05"]);
+    assert_eq!(
+        view.last_payment.as_ref().map(|p| p.date),
+        view.payments.last().map(|p| p.date)
+    );
     assert_eq!(view.subscription.anchor_date.to_string(), "2026-03-20");
     let due: Vec<_> = view
         .due_dates
@@ -492,6 +512,57 @@ async fn a_subscription_takes_another_cadence_and_day() {
         .map(|day| day.to_string())
         .collect();
     assert_eq!(due, ["2026-03-20", "2026-06-20", "2026-09-20"]);
+}
+
+/// A transaction made recurring at another amount than its own is kept with
+/// its recurring payment, which nothing else would find it for. Saving the
+/// same decision again writes nothing more.
+#[tokio::test]
+async fn a_payment_is_kept_with_what_it_was_made_recurring_as() {
+    let fixture = Fixture::new().await;
+    let first = fixture.pay("checking", "WITHDRAWAL", "netflix", "2026-03-05", "25");
+    let made = NewSubscription {
+        payee_id: "netflix".into(),
+        direction: PaymentDirection::Outflow,
+        currency: "EUR".into(),
+        cadence: Cadence::Monthly,
+        anchor_date: "2026-03-05".parse().unwrap(),
+        expected_amount: amount("20"),
+        status: SubscriptionStatus::Active,
+        activity_ids: vec![first.clone(), "gone".into()],
+    };
+    let unkept = NewSubscription {
+        payee_id: "employer".into(),
+        activity_ids: Vec::new(),
+        ..made.clone()
+    };
+    fixture.pay("checking", "WITHDRAWAL", "employer", "2026-03-05", "25");
+    fixture.service.decide(unkept).await.unwrap();
+    let id = fixture.service.decide(made.clone()).await.unwrap().id;
+    assert_eq!(fixture.service.decide(made).await.unwrap().id, id);
+
+    let kept = fixture.sent_of(SyncEntity::SpendingActivityPayee);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        (kept[0].1.as_str(), &kept[0].2["payee_id"]),
+        (first.as_str(), &"netflix".into())
+    );
+    assert_eq!(kept[0].2["subscription_id"], id.as_str());
+
+    let overview = fixture.overview_on("2026-03-10").await;
+    for view in &overview.subscriptions {
+        let paid: Vec<_> = view
+            .payments
+            .iter()
+            .map(|p| p.activity_id.clone())
+            .collect();
+        match view.subscription.id == id {
+            true => assert_eq!(paid, std::slice::from_ref(&first)),
+            false => assert!(paid.is_empty(), "{paid:?}"),
+        }
+        assert_eq!(view.last_payment.is_some(), view.subscription.id == id);
+    }
+    assert_eq!(overview.subscriptions.len(), 2);
 }
 
 /// One saved by mistake is not a recurring payment after all: it joins the
@@ -522,7 +593,11 @@ async fn a_saved_subscription_can_be_dismissed_and_confirmed_again() {
         status: Some(status),
         ..Default::default()
     };
-    fixture.service.update(&id, patch(Dismissed)).await.unwrap();
+    fixture
+        .service
+        .update(&id, patch(Dismissed), "UTC")
+        .await
+        .unwrap();
     let overview = fixture.overview().await;
     assert!(overview.subscriptions.is_empty() && overview.proposals.is_empty());
     assert!(overview.totals.is_empty());
@@ -533,7 +608,11 @@ async fn a_saved_subscription_can_be_dismissed_and_confirmed_again() {
         .iter()
         .any(|sent| sent.0 == op(SyncOperation::Delete) && sent.1 == "other"));
 
-    fixture.service.update(&id, patch(Active)).await.unwrap();
+    fixture
+        .service
+        .update(&id, patch(Active), "UTC")
+        .await
+        .unwrap();
     let overview = fixture.overview().await;
     assert!(overview.dismissed.is_empty());
     assert_eq!(overview.subscriptions[0].subscription.id, id);
@@ -572,7 +651,7 @@ async fn a_subscription_needs_a_payee_this_device_has() {
             status: Some(Active),
             ..Default::default()
         };
-        let confirmed = fixture.service.update(&before[0].id, confirm).await;
+        let confirmed = fixture.service.update(&before[0].id, confirm, "UTC").await;
         assert!(confirmed.is_err());
         assert_eq!(fixture.repo.list().await.unwrap(), before);
         assert_eq!(fixture.sent().len(), sent);
@@ -788,7 +867,7 @@ async fn a_new_price_is_offered_and_kept_with_its_subscription() {
         expected_amount: Some(amount("13")),
         ..Default::default()
     };
-    fixture.service.update(&id, patch).await.unwrap();
+    fixture.service.update(&id, patch, "UTC").await.unwrap();
     let overview = fixture.overview().await;
     assert_eq!(overview.subscriptions[0].new_amount, None);
     assert!(overview.proposals.is_empty());
@@ -859,6 +938,7 @@ async fn totals_are_converted_only_when_every_one_can_be() {
         anchor_date: "2026-01-28".parse().unwrap(),
         expected_amount: amount("3000"),
         status: SubscriptionStatus::Active,
+        activity_ids: Vec::new(),
     };
     salary.currency = " EUR ".into();
     fixture.service.decide(salary).await.unwrap();
@@ -881,7 +961,7 @@ async fn totals_are_converted_only_when_every_one_can_be() {
             status: Some(SubscriptionStatus::Paused),
             ..Default::default()
         };
-        fixture.service.update(&id, patch).await.unwrap();
+        fixture.service.update(&id, patch, "UTC").await.unwrap();
     }
     let totals = fixture.overview().await.totals;
     assert_eq!(totals[0].monthly, Some(amount("24")));
@@ -1034,7 +1114,7 @@ async fn a_dismissed_duplicate_does_not_hide_a_saved_subscription() {
                 expected_amount,
                 ..Default::default()
             };
-            fixture.service.update(&saved, patch)
+            fixture.service.update(&saved, patch, "UTC")
         };
         update(Some(status), None).await.unwrap();
         let dismissed = fixture.service.decide(decision(&found, Dismissed)).await;
@@ -1100,7 +1180,11 @@ async fn a_dismissed_series_can_be_confirmed_later() {
         ..Default::default()
     };
     let confirmed = ids.remove(1);
-    fixture.service.update(&confirmed, patch).await.unwrap();
+    fixture
+        .service
+        .update(&confirmed, patch, "UTC")
+        .await
+        .unwrap();
     let overview = fixture.overview().await;
     assert_eq!(dismissed(&overview), ids);
     assert_eq!(overview.subscriptions.len(), 1);
@@ -1133,6 +1217,7 @@ async fn a_month_says_what_was_paid_and_what_is_left() {
         anchor_date: "2026-01-25".parse().unwrap(),
         expected_amount: amount("30"),
         status: SubscriptionStatus::Active,
+        activity_ids: Vec::new(),
     };
     fixture.service.decide(gym).await.unwrap();
 
