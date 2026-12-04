@@ -52,7 +52,8 @@ use crate::activities::activities_constants::{
     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY,
     ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST,
     ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TAX, ACTIVITY_TYPE_TRANSFER_IN,
-    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL, PRICE_BEARING_ACTIVITY_TYPES,
+    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL, BROKER_SYMBOL_METADATA_KEY,
+    BROKER_SYMBOL_TYPE_CODE_KEY, PRICE_BEARING_ACTIVITY_TYPES,
 };
 use crate::activities::activities_errors::ActivityError;
 use crate::activities::activities_model::*;
@@ -5882,6 +5883,7 @@ impl ActivityService {
                             instrument_symbol: None,
                             instrument_exchange_mic: None,
                             instrument_type: None,
+                            broker_instrument_subtype: None,
                             quote_ccy: currency,
                             requested_quote_ccy: quote_ccy_input.clone(),
                             kind: AssetKind::Investment,
@@ -6122,12 +6124,32 @@ impl ActivityService {
             None
         };
 
+        let broker_instrument_subtype = if mode.is_sync()
+            && existing_id.is_none()
+            && instrument_type == Some(InstrumentType::Equity)
+        {
+            activity
+                .metadata
+                .as_deref()
+                .and_then(|metadata| serde_json::from_str::<serde_json::Value>(metadata).ok())
+                .and_then(|metadata| {
+                    crate::assets::BrokerInstrumentSubtype::from_snaptrade_code(
+                        metadata
+                            .get(BROKER_SYMBOL_METADATA_KEY)?
+                            .get(BROKER_SYMBOL_TYPE_CODE_KEY)?
+                            .as_str()?,
+                    )
+                })
+        } else {
+            None
+        };
         let spec = AssetSpec {
             id: existing_id,
             display_code: Some(asset_symbol.clone()),
             instrument_symbol: Some(asset_symbol),
             instrument_exchange_mic: asset_exchange_mic,
             instrument_type,
+            broker_instrument_subtype,
             quote_ccy: asset_currency,
             requested_quote_ccy: quote_ccy_for_asset,
             kind,
@@ -9823,7 +9845,13 @@ impl ActivityService {
                     .id
                     .clone()
                     .unwrap_or_else(|| spec.instrument_key().unwrap_or_default());
-                map.entry(key).or_insert(spec);
+                map.entry(key)
+                    .and_modify(|existing: &mut AssetSpec| {
+                        existing.broker_instrument_subtype = existing
+                            .broker_instrument_subtype
+                            .or(spec.broker_instrument_subtype);
+                    })
+                    .or_insert(spec);
                 map
             })
             .into_values()

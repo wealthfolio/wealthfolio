@@ -54,6 +54,29 @@ pub enum InstrumentType {
     Bond,   // Fixed-income instruments (bonds, T-bills, notes)
 }
 
+/// An explicit broker security subtype for classifying a new investment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrokerInstrumentSubtype {
+    Etf,
+    CommonStock,
+    DepositaryReceipt,
+    ClosedEndFund,
+    PreferredStock,
+}
+
+impl BrokerInstrumentSubtype {
+    pub fn from_snaptrade_code(code: &str) -> Option<Self> {
+        match code.trim().to_ascii_lowercase().as_str() {
+            "et" => Some(Self::Etf),
+            "cs" => Some(Self::CommonStock),
+            "ad" => Some(Self::DepositaryReceipt),
+            "cef" => Some(Self::ClosedEndFund),
+            "ps" => Some(Self::PreferredStock),
+            _ => None,
+        }
+    }
+}
+
 /// How the asset is priced/quoted
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1292,6 +1315,8 @@ pub struct AssetSpec {
     pub instrument_exchange_mic: Option<String>,
     /// Instrument type for routing
     pub instrument_type: Option<InstrumentType>,
+    /// Broker evidence for the instrument taxonomy, used only at creation.
+    pub broker_instrument_subtype: Option<BrokerInstrumentSubtype>,
     /// Currency for quotes/valuations
     pub quote_ccy: String,
     /// Input quote currency from caller/search/provider.
@@ -1345,6 +1370,7 @@ impl AssetSpec {
             instrument_symbol: Some(instrument_symbol),
             instrument_exchange_mic,
             instrument_type: Some(instrument_type),
+            broker_instrument_subtype: None,
             quote_ccy: quote_ccy.clone(),
             requested_quote_ccy: Some(quote_ccy),
             kind: AssetKind::Investment,

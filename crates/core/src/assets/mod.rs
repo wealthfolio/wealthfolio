@@ -48,8 +48,8 @@ pub use assets_model::{
     contract_multiplier_from_asset_metadata, instrument_default_multiplier,
     normalize_quote_ccy_code, resolve_import_quote_ccy_precedence, resolve_quote_ccy_precedence,
     Asset, AssetKind, AssetMetadata, AssetProfile, AssetProfileUpdatePreview, AssetSpec, BondSpec,
-    Country, EnsureAssetsResult, InstrumentId, InstrumentType, NewAsset, OptionSpec,
-    ProviderProfile, QuoteCcyResolutionSource, QuoteMode, Sector, UpdateAssetProfile,
+    BrokerInstrumentSubtype, Country, EnsureAssetsResult, InstrumentId, InstrumentType, NewAsset,
+    OptionSpec, ProviderProfile, QuoteCcyResolutionSource, QuoteMode, Sector, UpdateAssetProfile,
     ALTERNATIVE_ASSET_NOT_IN_ACCOUNT, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
 pub use assets_service::AssetService;
