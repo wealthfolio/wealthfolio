@@ -2981,6 +2981,11 @@ impl AssetServiceTrait for AssetService {
                 report.currencies.clone(),
                 None,
             ));
+        } else if report.quotes_moved > 0 {
+            // No account references either row, but a holdings snapshot of the
+            // survivor reads the moved prices. The quote triggers marked its
+            // holders; this runs the job that revalues them.
+            self.event_sink.emit(DomainEvent::PriceHistoryChanged);
         }
         if !report.changed_taxonomy_ids.is_empty() {
             self.event_sink
@@ -3779,12 +3784,14 @@ mod tests {
     #[derive(Default)]
     struct TestAssetRepository {
         assets: Mutex<Vec<Asset>>,
+        merge_report: Option<crate::assets::AssetMergeReport>,
     }
 
     impl TestAssetRepository {
         fn with_assets(assets: Vec<Asset>) -> Self {
             Self {
                 assets: Mutex::new(assets),
+                ..Default::default()
             }
         }
     }
@@ -3970,6 +3977,9 @@ mod tests {
             survivor_id: &str,
             duplicate_id: &str,
         ) -> Result<crate::assets::AssetMergeReport> {
+            if let Some(report) = &self.merge_report {
+                return Ok(report.clone());
+            }
             Ok(crate::assets::AssetMergeReport {
                 survivor_id: survivor_id.to_string(),
                 duplicate_id: duplicate_id.to_string(),
@@ -7226,5 +7236,39 @@ mod tests {
         assert!(!events
             .iter()
             .any(|event| matches!(event, DomainEvent::AssetsUpdated { .. })));
+    }
+
+    #[tokio::test]
+    async fn split_asset_merge_runs_a_price_job_when_it_rebuilds_no_account() {
+        let event_sink = Arc::new(MockDomainEventSink::new());
+        let repository = TestAssetRepository {
+            merge_report: Some(crate::assets::AssetMergeReport {
+                survivor_id: "neoe".to_string(),
+                duplicate_id: "xneo".to_string(),
+                quotes_moved: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let service =
+            AssetService::new(Arc::new(repository), Arc::new(TestQuoteService::default()))
+                .unwrap()
+                .with_event_sink(event_sink.clone());
+
+        service.merge_split_asset("neoe", "xneo").await.unwrap();
+
+        // A holdings snapshot of the survivor reads the moved prices, and
+        // nothing else would start the job that revalues it.
+        let events = event_sink.events();
+        assert!(
+            matches!(
+                &events[..],
+                [
+                    DomainEvent::PriceHistoryChanged,
+                    DomainEvent::AssetsMerged { .. }
+                ]
+            ),
+            "got {events:?}"
+        );
     }
 }
