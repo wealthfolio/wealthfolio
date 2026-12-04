@@ -1383,7 +1383,10 @@
     "accept_other": "Adicionar a {{count}} transações",
     "undo": "Desfazer",
     "undone": "Beneficiários desfeitos.",
-    "undoFailed": "Não foi possível desfazer. Pode unir ou eliminar beneficiários na página Beneficiários."
+    "undoFailed": "Não foi possível desfazer. Pode unir ou eliminar beneficiários na página Beneficiários.",
+    "moreTexts_one": "+{{count}} outro",
+    "moreTexts_many": "+{{count}} outros",
+    "moreTexts_other": "+{{count}} outros"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transação · {{average}} em média",
@@ -1433,7 +1436,12 @@
     "paidOn": "Pago a {{date}}",
     "legendPaid": "Pago",
     "legendDue": "A vencer",
-    "whereItGoes": "Para onde vai"
+    "whereItGoes": "Para onde vai",
+    "foundTitle_one": "Encontrámos {{count}} pagamento recorrente",
+    "foundTitle_many": "Encontrámos {{count}} pagamentos recorrentes",
+    "foundTitle_other": "Encontrámos {{count}} pagamentos recorrentes",
+    "missingOne": "Falta algum? Escolha «Tornar recorrente…» numa das suas transações.",
+    "confirmedEmpty": "Os pagamentos que confirmar somam-se aqui."
   },
   "makeRecurring": {
     "title": "Tornar recorrente",

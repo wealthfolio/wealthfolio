@@ -90,9 +90,11 @@ export function TopPayeesCard({
           onOpenPayee={onOpenPayee}
         />
       )}
+      {/* Until a transaction has a payee, it is all the card has. */}
       <PayeeSuggestionsCallout
         suggestions={suggestions}
-        className={sections.length > 0 ? "border-border/60 mt-4 border-t pt-4" : "mt-2"}
+        prominent={sections.length === 0}
+        className={sections.length > 0 ? "border-border/60 mt-4 border-t pt-4" : "mt-3"}
       />
     </Card>
   );

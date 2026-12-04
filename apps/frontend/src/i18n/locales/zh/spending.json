@@ -1296,7 +1296,9 @@
     "accept_other": "添加到 {{count}} 笔交易",
     "undo": "撤销",
     "undone": "已撤销收款方。",
-    "undoFailed": "无法撤销。你可以在收款方页面合并或删除收款方。"
+    "undoFailed": "无法撤销。你可以在收款方页面合并或删除收款方。",
+    "moreTexts_one": "另外 {{count}} 条",
+    "moreTexts_other": "另外 {{count}} 条"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 笔交易 · 平均 {{average}}",
@@ -1340,7 +1342,11 @@
     "paidOn": "{{date}} 已付",
     "legendPaid": "已付",
     "legendDue": "到期",
-    "whereItGoes": "去向"
+    "whereItGoes": "去向",
+    "foundTitle_one": "发现 {{count}} 项定期付款",
+    "foundTitle_other": "发现 {{count}} 项定期付款",
+    "missingOne": "缺少某项？在它的一笔交易上选择“设为定期…”。",
+    "confirmedEmpty": "你确认的付款会在这里汇总。"
   },
   "makeRecurring": {
     "title": "设为定期",

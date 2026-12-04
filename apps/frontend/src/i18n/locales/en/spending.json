@@ -1307,7 +1307,9 @@
     "accept_other": "Add to {{count}} transactions",
     "undo": "Undo",
     "undone": "Payees undone.",
-    "undoFailed": "Couldn't undo. You can merge or delete payees on the Payees page."
+    "undoFailed": "Couldn't undo. You can merge or delete payees on the Payees page.",
+    "moreTexts_one": "+{{count}} more",
+    "moreTexts_other": "+{{count}} more"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} on average",
@@ -1351,7 +1353,11 @@
     "paidOn": "Paid {{date}}",
     "legendPaid": "Paid",
     "legendDue": "Due",
-    "whereItGoes": "Where it goes"
+    "whereItGoes": "Where it goes",
+    "foundTitle_one": "Found {{count}} recurring payment",
+    "foundTitle_other": "Found {{count}} recurring payments",
+    "missingOne": "Missing one? Choose “Make recurring…” on one of its transactions.",
+    "confirmedEmpty": "The payments you confirm add up here."
   },
   "makeRecurring": {
     "title": "Make recurring",

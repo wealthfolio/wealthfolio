@@ -1307,7 +1307,9 @@
     "accept_other": "Zu {{count}} Transaktionen hinzufügen",
     "undo": "Rückgängig",
     "undone": "Empfänger rückgängig gemacht.",
-    "undoFailed": "Rückgängig machen fehlgeschlagen. Du kannst Empfänger auf der Seite „Empfänger“ zusammenführen oder löschen."
+    "undoFailed": "Rückgängig machen fehlgeschlagen. Du kannst Empfänger auf der Seite „Empfänger“ zusammenführen oder löschen.",
+    "moreTexts_one": "+{{count}} weitere",
+    "moreTexts_other": "+{{count}} weitere"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} Transaktion · durchschnittlich {{average}}",
@@ -1351,7 +1353,11 @@
     "paidOn": "Bezahlt am {{date}}",
     "legendPaid": "Bezahlt",
     "legendDue": "Fällig",
-    "whereItGoes": "Wohin es geht"
+    "whereItGoes": "Wohin es geht",
+    "foundTitle_one": "{{count}} wiederkehrende Zahlung gefunden",
+    "foundTitle_other": "{{count}} wiederkehrende Zahlungen gefunden",
+    "missingOne": "Fehlt eine? Wähle „Als wiederkehrend festlegen…“ bei einer ihrer Transaktionen.",
+    "confirmedEmpty": "Die Zahlungen, die du bestätigst, werden hier zusammengezählt."
   },
   "makeRecurring": {
     "title": "Als wiederkehrend festlegen",

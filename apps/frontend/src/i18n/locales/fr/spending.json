@@ -1383,7 +1383,10 @@
     "accept_other": "Ajouter à {{count}} transactions",
     "undo": "Annuler",
     "undone": "Bénéficiaires annulés.",
-    "undoFailed": "Impossible d'annuler. Vous pouvez fusionner ou supprimer des bénéficiaires sur la page Bénéficiaires."
+    "undoFailed": "Impossible d'annuler. Vous pouvez fusionner ou supprimer des bénéficiaires sur la page Bénéficiaires.",
+    "moreTexts_one": "+{{count}} autre",
+    "moreTexts_many": "+{{count}} autres",
+    "moreTexts_other": "+{{count}} autres"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} en moyenne",
@@ -1433,7 +1436,12 @@
     "paidOn": "Payé le {{date}}",
     "legendPaid": "Payé",
     "legendDue": "Dû",
-    "whereItGoes": "Où ça va"
+    "whereItGoes": "Où ça va",
+    "foundTitle_one": "{{count}} paiement récurrent repéré",
+    "foundTitle_many": "{{count}} paiements récurrents repérés",
+    "foundTitle_other": "{{count}} paiements récurrents repérés",
+    "missingOne": "Il en manque un ? Choisissez « Rendre récurrent… » sur l’une de ses transactions.",
+    "confirmedEmpty": "Les paiements que vous confirmez s’additionnent ici."
   },
   "makeRecurring": {
     "title": "Rendre récurrent",

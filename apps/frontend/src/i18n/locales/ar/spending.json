@@ -1611,7 +1611,13 @@
     "accept_other": "إضافة إلى {{count}} معاملة",
     "undo": "تراجع",
     "undone": "تم التراجع عن المستفيدين.",
-    "undoFailed": "تعذّر التراجع. يمكنك دمج المستفيدين أو حذفهم في صفحة المستفيدين."
+    "undoFailed": "تعذّر التراجع. يمكنك دمج المستفيدين أو حذفهم في صفحة المستفيدين.",
+    "moreTexts_zero": "+{{count}} أخرى",
+    "moreTexts_one": "+{{count}} أخرى",
+    "moreTexts_two": "+{{count}} أخريان",
+    "moreTexts_few": "+{{count}} أخرى",
+    "moreTexts_many": "+{{count}} أخرى",
+    "moreTexts_other": "+{{count}} أخرى"
   },
   "payeeInsight": {
     "transactionsAverage_zero": "لا معاملات · {{average}} في المتوسط",
@@ -1679,7 +1685,15 @@
     "paidOn": "دُفعت في {{date}}",
     "legendPaid": "مدفوعة",
     "legendDue": "مستحقة",
-    "whereItGoes": "أين تذهب"
+    "whereItGoes": "أين تذهب",
+    "foundTitle_zero": "لم يُعثر على دفعات متكررة",
+    "foundTitle_one": "عُثر على دفعة متكررة واحدة",
+    "foundTitle_two": "عُثر على دفعتين متكررتين",
+    "foundTitle_few": "عُثر على {{count}} دفعات متكررة",
+    "foundTitle_many": "عُثر على {{count}} دفعة متكررة",
+    "foundTitle_other": "عُثر على {{count}} دفعة متكررة",
+    "missingOne": "هل ينقص شيء؟ اختر «اجعلها متكررة…» في إحدى معاملاته.",
+    "confirmedEmpty": "تُجمع هنا الدفعات التي تؤكّدها."
   },
   "makeRecurring": {
     "title": "اجعلها متكررة",

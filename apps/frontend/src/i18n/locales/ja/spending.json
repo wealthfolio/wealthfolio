@@ -1296,7 +1296,9 @@
     "accept_other": "{{count}} 件の取引に追加",
     "undo": "元に戻す",
     "undone": "支払先を元に戻しました。",
-    "undoFailed": "元に戻せませんでした。支払先ページで支払先を統合または削除できます。"
+    "undoFailed": "元に戻せませんでした。支払先ページで支払先を統合または削除できます。",
+    "moreTexts_one": "他 {{count}} 件",
+    "moreTexts_other": "他 {{count}} 件"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 件の取引 · 平均 {{average}}",
@@ -1340,7 +1342,11 @@
     "paidOn": "{{date}} 支払い済み",
     "legendPaid": "支払い済み",
     "legendDue": "支払予定",
-    "whereItGoes": "使い道"
+    "whereItGoes": "使い道",
+    "foundTitle_one": "定期的な支払いが {{count}} 件見つかりました",
+    "foundTitle_other": "定期的な支払いが {{count}} 件見つかりました",
+    "missingOne": "見つからないものがありますか？その取引で「定期的な支払いにする…」を選んでください。",
+    "confirmedEmpty": "確認した支払いはここに合計されます。"
   },
   "makeRecurring": {
     "title": "定期的な支払いにする",

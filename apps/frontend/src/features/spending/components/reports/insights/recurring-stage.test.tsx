@@ -18,9 +18,13 @@ const mocks = vi.hoisted(() => ({
   decide: vi.fn(),
   update: vi.fn(),
   merge: vi.fn(),
+  suggestions: vi.fn(),
   toastError: vi.fn(),
 }));
 vi.mock("../../../adapters/payees", () => ({
+  getPayeeSuggestions: mocks.suggestions,
+  acceptPayeeSuggestions: vi.fn(),
+  undoPayeeSuggestions: vi.fn(),
   getPayeeUsage: () =>
     Promise.resolve([
       {
@@ -151,6 +155,10 @@ async function openFound(user: ReturnType<typeof userEvent.setup>) {
   return within(await screen.findByRole("dialog"));
 }
 
+/** The payments found, listed in place while none is confirmed. */
+const foundInPlace = async () =>
+  within(await screen.findByRole("region", { name: /^Found \d+ recurring payments?$/ }));
+
 /** The figure under a label. */
 const figure = (label: string) => screen.getByText(label).nextElementSibling;
 
@@ -167,6 +175,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 1, 12));
   // Not every mock: the setup's own are still needed.
   for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.suggestions.mockResolvedValue([]);
   localStorage.clear();
 });
 
@@ -194,6 +203,31 @@ describe("what it shows", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No recurring payments yet")).toBeInTheDocument();
     expect(container).not.toHaveTextContent("$");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  // Recurring payments are found by payee, so that is the way out of it.
+  it("offers the payees found while it is empty, and no longer once it is not", async () => {
+    mocks.suggestions.mockResolvedValue([
+      {
+        key: "cafe",
+        name: "Cafe",
+        transactionCount: 3,
+        total: 12,
+        missingRates: false,
+        texts: ["CAFE 1"],
+      },
+    ]);
+    const { refresh } = renderCard(
+      overview(),
+      overview({ subscriptions: [view("netflix", "Netflix")] }),
+    );
+    const callout = within(await screen.findByRole("status"));
+    expect(callout.getByText("Names found for 3 transactions without a payee.")).toBeVisible();
+    expect(callout.getByRole("button", { name: "Review" })).toBeEnabled();
+
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
   });
 
   it("sums them up, names what was found, and lists what is expected and what is not", async () => {
@@ -449,16 +483,52 @@ describe("what it shows", () => {
   });
 
   it("shows the first rows of a long list, and the rest on request", async () => {
-    const names = Array.from({ length: 7 }, (_, index) => `Plan ${index + 1}`);
+    const names = Array.from({ length: 12 }, (_, index) => `Plan ${index + 1}`);
     const { user } = renderCard(overview({ proposals: names.map((name) => found(name, name)) }));
-    expect(
-      await screen.findByText("Spotted 7 more in your transactions: Plan 1, Plan 2, Plan 3, …"),
-    ).toBeInTheDocument();
-    const proposals = await openFound(user);
-    proposals.getByText("Plan 5");
-    expect(proposals.queryByText("Plan 6")).not.toBeInTheDocument();
+    const proposals = await foundInPlace();
+    proposals.getByText("Plan 10");
+    expect(proposals.queryByText("Plan 11")).not.toBeInTheDocument();
     await user.click(proposals.getByRole("button", { name: "Show more" }));
-    expect(proposals.getByText("Plan 7")).toBeInTheDocument();
+    expect(proposals.getByText("Plan 12")).toBeInTheDocument();
+  });
+
+  // Nothing else on the tab means anything until one is confirmed.
+  it("lists what was found in place while none is confirmed, until the last is decided", async () => {
+    mocks.decide.mockResolvedValue({});
+    const { user } = renderCard(
+      overview({ proposals: [found("cloud", "Cloud"), found("gym", "Gym")] }),
+      overview({
+        subscriptions: [view("cloud", "Cloud")],
+        proposals: [found("gym", "Gym")],
+        totals: [total({})],
+      }),
+    );
+    const proposals = await foundInPlace();
+    expect(
+      proposals.getByText("Confirm the ones you pay on a schedule, or dismiss them."),
+    ).toBeVisible();
+    expect(proposals.getByRole("link", { name: "Open transactions →" })).toHaveAttribute(
+      "href",
+      "/activities?tab=spending",
+    );
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    // Beside them, what is confirmed adds up.
+    const confirmed = () => within(screen.getByRole("region", { name: "Your recurring payments" }));
+    expect(confirmed().getByText("The payments you confirm add up here.")).toBeVisible();
+    // One line a row; a found payment's next date can be past, so it is not said.
+    expect(proposals.getAllByText("Every month · 3 payments, last on Nov 7")).toHaveLength(2);
+    expect(proposals.queryByText(/Next on/)).not.toBeInTheDocument();
+
+    // Confirming the first keeps the rest where they are, and adds it up beside them.
+    await user.click(proposals.getByRole("button", { name: "Confirm Cloud" }));
+    await waitFor(() => expect(confirmed().getByText("Cloud")).toBeInTheDocument());
+    expect(figure("Per month")).toHaveTextContent("$10.00/ mo");
+    expect(confirmed().getByText("1 active")).toBeInTheDocument();
+    const rest = await foundInPlace();
+    expect(rest.getByRole("button", { name: "Confirm Gym" })).toBeEnabled();
+    expect(rest.queryByText("Cloud")).not.toBeInTheDocument();
+    // The calendar waits until the review is done.
+    expect(screen.queryByRole("button", { name: /next month/i })).not.toBeInTheDocument();
   });
 
   it("lays out a name by its own direction", async () => {
@@ -477,7 +547,7 @@ describe("decisions", () => {
     let finish: () => void = () => undefined;
     mocks.decide.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
     const { user } = renderCard(overview({ proposals: [found("cloud", "Cloud")] }), overview());
-    const button = (await openFound(user)).getByRole("button", { name });
+    const button = (await foundInPlace()).getByRole("button", { name });
     await user.click(button);
     expect(button).toBeDisabled();
     await user.click(button);
@@ -530,7 +600,7 @@ describe("decisions", () => {
   it("keeps a proposal when saving fails", async () => {
     mocks.decide.mockRejectedValue(new Error("offline"));
     const { user } = renderCard(overview({ proposals: [found("cloud", "Cloud")] }));
-    const confirm = (await openFound(user)).getByRole("button", { name: "Confirm Cloud" });
+    const confirm = (await foundInPlace()).getByRole("button", { name: "Confirm Cloud" });
     await user.click(confirm);
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
