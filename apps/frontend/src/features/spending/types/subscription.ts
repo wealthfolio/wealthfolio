@@ -25,6 +25,8 @@ export interface Subscription extends SeriesTerms {
 export interface NewSubscription extends SeriesTerms {
   payeeId: string;
   status: "active" | "dismissed";
+  /** The payments it was found from or made from, which are kept with it. */
+  activityIds?: string[];
 }
 
 /** An omitted field is left as it is. */

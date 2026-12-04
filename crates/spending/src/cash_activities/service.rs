@@ -479,10 +479,13 @@ impl CashActivityService {
         // A day more, as `since` starts earlier where the user is east of UTC.
         let start = since.checked_sub_days(Days::new(1)).unwrap_or(since);
         let rows = self
-            .list(CashActivityFilter {
+            .list_without_payees(CashActivityFilter {
                 start_date: Some(format!("{start}T00:00:00Z")),
                 ..CashActivityFilter::default()
             })
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
             .await?;
         let mut found = RecurringPayments::default();
         for row in rows {
@@ -503,9 +506,10 @@ impl CashActivityService {
                 CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
                 _ => continue,
             };
-            let Some(payee) = row.payee.clone() else {
+            let Some(payee) = payees.payee(&row.activity.id).map(PayeeSummary::from) else {
                 continue;
             };
+            let subscription_id = payees.subscription_id(&row.activity.id);
             let category_id = row
                 .effective_allocations()
                 .into_iter()
@@ -524,6 +528,7 @@ impl CashActivityService {
                     excluded: direction == PaymentDirection::Outflow
                         && row.visible_spending_amount == 0.0,
                     category_id,
+                    subscription_id: subscription_id.map(str::to_string),
                 },
             });
         }

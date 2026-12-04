@@ -71,7 +71,7 @@ impl Db {
                  VALUES ('acc', 'Checking', 'CASH', 'USD', 0, 1, '2026-01-01 00:00:00', \
                  '2026-01-01 00:00:00', 0, 'TRANSACTIONS'); {} {} {} \
                  INSERT INTO spending_activity_payees VALUES ('{IMPORTED}', NULL, 'CAFE*3021', \
-                 'import', '2026-03-10', '2026-03-10');",
+                 'import', NULL, '2026-03-10', '2026-03-10');",
                 activity(IMPORTED, "CSV", "NULL"),
                 activity(PLAIN, "MANUAL", "NULL"),
                 activity(BROKER, "SNAPTRADE", "'provider-1'"),
@@ -282,6 +282,31 @@ async fn a_merge_adds_a_redirect_and_rewrites_nothing() {
         db.link(BROKER).await.unwrap().payee_id,
         Some(roaster.id.clone()),
         "so does a new assignment"
+    );
+}
+
+/// The recurring payment a transaction is kept with is not its payee's to
+/// change: another payee set by hand, and finding it automatically again,
+/// leave it.
+#[tokio::test]
+async fn a_payee_change_keeps_the_recurring_payment() {
+    let db = Db::new();
+    let cafe = db.create("Cafe").await;
+    db.execute(&format!(
+        "UPDATE spending_activity_payees SET subscription_id = 'sub-1' \
+         WHERE activity_id = '{IMPORTED}'"
+    ));
+    let row = [IMPORTED.to_string()];
+    db.repo.set_manual(&row, Some(cafe.id)).await.unwrap();
+    assert_eq!(
+        db.link(IMPORTED).await.unwrap().subscription_id.as_deref(),
+        Some("sub-1")
+    );
+    db.repo.resume_automatic(&row).await.unwrap();
+    let link = db.link(IMPORTED).await.unwrap();
+    assert_eq!(
+        (link.payee_id, link.subscription_id.as_deref()),
+        (None, Some("sub-1"))
     );
 }
 

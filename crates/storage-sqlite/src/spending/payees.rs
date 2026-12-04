@@ -55,6 +55,7 @@ pub struct ActivityPayeeDB {
     pub payee_id: Option<String>,
     pub imported_name: Option<String>,
     pub source: String,
+    pub subscription_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -119,6 +120,7 @@ impl From<ActivityPayeeDB> for ActivityPayee {
             payee_id: db.payee_id,
             imported_name: db.imported_name,
             source: db.source,
+            subscription_id: db.subscription_id,
         }
     }
 }
@@ -188,7 +190,7 @@ fn create_payee(tx: &mut DbWriteTx<'_>, new_payee: NewPayee) -> wealthfolio_core
     Ok(Payee::from(row))
 }
 
-fn find_link(
+pub(crate) fn find_link(
     conn: &mut SqliteConnection,
     activity_id: &str,
 ) -> wealthfolio_core::Result<Option<ActivityPayeeDB>> {
@@ -240,29 +242,34 @@ fn payee_named(
     Ok(Some(id))
 }
 
-/// A link as the user's choice leaves it. The imported name is kept.
+/// A link as the user's choice leaves it. The imported name and the recurring
+/// payment are kept.
 fn by_hand(
     existing: Option<ActivityPayeeDB>,
     activity_id: String,
     payee_id: Option<String>,
     now: &str,
 ) -> ActivityPayeeDB {
-    let (imported_name, created_at) = match existing {
-        Some(link) => (link.imported_name, link.created_at),
-        None => (None, now.to_string()),
+    let (imported_name, subscription_id, created_at) = match existing {
+        Some(link) => (link.imported_name, link.subscription_id, link.created_at),
+        None => (None, None, now.to_string()),
     };
     ActivityPayeeDB {
         activity_id,
         payee_id,
         imported_name,
         source: PAYEE_SOURCE_MANUAL.to_string(),
+        subscription_id,
         created_at,
         updated_at: now.to_string(),
     }
 }
 
 /// Writes an activity's payee row and sends it when the activity's rows sync.
-fn save_link(tx: &mut DbWriteTx<'_>, row: &ActivityPayeeDB) -> wealthfolio_core::Result<()> {
+pub(crate) fn save_link(
+    tx: &mut DbWriteTx<'_>,
+    row: &ActivityPayeeDB,
+) -> wealthfolio_core::Result<()> {
     diesel::insert_into(spending_activity_payees::table)
         .values(row)
         .on_conflict(spending_activity_payees::activity_id)
@@ -295,6 +302,7 @@ pub(crate) fn save_imported_name_tx(
             payee_id: None,
             imported_name: Some(name),
             source: PAYEE_SOURCE_IMPORT.to_string(),
+            subscription_id: None,
             created_at: now.clone(),
             updated_at: now,
         },
@@ -631,6 +639,7 @@ impl PayeeRepositoryTrait for PayeeRepository {
                             payee_id: None,
                             imported_name: None,
                             source: String::new(),
+                            subscription_id: None,
                             created_at: now.clone(),
                             updated_at: String::new(),
                         })
