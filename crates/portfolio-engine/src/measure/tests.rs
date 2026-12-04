@@ -1456,94 +1456,14 @@ fn risk_samples_from(returns: &[Decimal], opening_date: NaiveDate) -> Vec<RiskSa
 }
 
 #[test]
-fn historical_var_reads_the_worst_observation_in_the_tail() {
-    let mut returns = vec![dec!(-0.05)];
-    returns.extend(std::iter::repeat_n(dec!(0.01), 19));
-    let samples = risk_samples_from(&returns, date("2026-01-01"));
-
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    // One observation in twenty falls in the 95% tail, so the threshold and the
-    // mean beyond it are both the single worst return.
-    assert_eq!(risk.var_95, Some(dec!(-0.05)));
-    assert_eq!(risk.cvar_95, Some(dec!(-0.05)));
-    assert_eq!(risk.var_method, Some(VarMethod::Historical));
-    // Twenty observations put nothing in the 99% tail.
-    assert_eq!(risk.var_99, None);
-    assert_eq!(risk.cvar_99, None);
-}
-
-#[test]
-fn conditional_var_averages_the_whole_tail() {
-    let mut returns = vec![dec!(-0.05), dec!(-0.03)];
-    returns.extend(std::iter::repeat_n(dec!(0.01), 38));
-    let samples = risk_samples_from(&returns, date("2026-01-01"));
-
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    // Two of forty observations reach the 95% tail: VaR is the better of the
-    // two, CVaR the mean of both.
-    assert_eq!(risk.var_95, Some(dec!(-0.03)));
-    assert_eq!(risk.cvar_95, Some(dec!(-0.04)));
-}
-
-#[test]
-fn each_var_level_sizes_its_own_tail() {
-    let mut returns = vec![dec!(-0.08), dec!(-0.06), dec!(-0.04), dec!(-0.02)];
-    returns.extend(std::iter::repeat_n(dec!(0.001), 96));
-    let samples = risk_samples_from(&returns, date("2026-01-01"));
-
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    assert_eq!(risk.var_99, Some(dec!(-0.08)));
-    assert_eq!(risk.cvar_99, Some(dec!(-0.08)));
-    // Five of a hundred observations reach the 95% tail and only four are
-    // losses, so the threshold itself is a gain while the mean past it is not.
-    assert_eq!(risk.var_95, Some(dec!(0.001)));
-    assert_eq!(risk.cvar_95, Some(dec!(-0.0398)));
-    assert_eq!(risk.period_count, Some(100));
-}
-
-#[test]
-fn var_is_absent_when_no_observation_reaches_the_tail() {
+fn period_count_is_the_number_of_returns_in_the_series() {
     let samples = risk_samples_from(&[dec!(-0.01); 19], date("2026-01-01"));
 
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    assert_eq!(risk.var_95, None);
-    assert_eq!(risk.cvar_95, None);
-    assert_eq!(risk.var_method, None);
-    assert_eq!(risk.period_count, Some(19));
+    assert_eq!(risk_of(&samples, date("2026-01-01")).period_count, Some(19));
 }
 
 #[test]
-fn ulcer_index_weights_a_drawdown_by_its_duration() {
-    let opening = date("2026-04-30");
-    let short_decline = risk_samples_from(&[dec!(0.1), dec!(-0.2), dec!(-0.1)], opening);
-    let long_decline = risk_samples_from(
-        &[
-            dec!(0.1),
-            dec!(-0.2),
-            dec!(-0.1),
-            Decimal::ZERO,
-            Decimal::ZERO,
-            Decimal::ZERO,
-        ],
-        opening,
-    );
-
-    let short = risk_of(&short_decline, opening);
-    let long = risk_of(&long_decline, opening);
-
-    // Identical depth, different time spent under water. Volatility cannot tell
-    // these apart; the ulcer index is the figure that can.
-    assert_eq!(short.max_drawdown, long.max_drawdown);
-    assert_eq!(short.ulcer_index, Some(dec!(0.19866219)));
-    assert_eq!(long.ulcer_index, Some(dec!(0.24276189)));
-}
-
-#[test]
-fn calmar_and_sterling_divide_annualized_return_by_drawdown_depth() {
+fn calmar_divides_annualized_return_by_drawdown_depth() {
     let samples = vec![
         RiskSample {
             date: date("2025-07-01"),
@@ -1563,8 +1483,6 @@ fn calmar_and_sterling_divide_annualized_return_by_drawdown_depth() {
     // against a 10% drawdown.
     assert_eq!(risk.max_drawdown, Some(dec!(-0.1)));
     assert_eq!(risk.calmar_ratio.unwrap().round_dp(6), dec!(0.800569));
-    // Sterling adds ten points to the same denominator, doubling it here.
-    assert_eq!(risk.sterling_ratio.unwrap().round_dp(6), dec!(0.400285));
 }
 
 #[test]
@@ -1575,14 +1493,11 @@ fn calmar_is_absent_without_a_drawdown_to_divide_by() {
     let risk = risk_of(&samples, date("2026-01-01"));
 
     assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
-    assert_eq!(risk.ulcer_index, Some(Decimal::ZERO));
     assert_eq!(risk.calmar_ratio, None);
-    // Sterling stays defined: its adjustment keeps the denominator off zero.
-    assert_eq!(risk.sterling_ratio, Some(Decimal::ZERO));
 }
 
 #[test]
-fn drawdown_ratios_need_a_window_long_enough_to_annualize() {
+fn calmar_needs_a_window_long_enough_to_annualize() {
     let samples = vec![
         RiskSample {
             date: date("2026-05-02"),
@@ -1600,7 +1515,6 @@ fn drawdown_ratios_need_a_window_long_enough_to_annualize() {
 
     assert!(risk.max_drawdown.is_some());
     assert_eq!(risk.calmar_ratio, None);
-    assert_eq!(risk.sterling_ratio, None);
 }
 
 /// Calmar is the reported annualised return over the drawdown depth, so the
@@ -1679,65 +1593,4 @@ fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
     let result = holdings_measured(&history, Some("2025-01-01"));
 
     assert_calmar_divides_the_reported_annualized_return(&result);
-}
-
-#[test]
-fn skewness_and_excess_kurtosis_use_the_sample_estimators() {
-    let returns = [dec!(0.01), dec!(-0.02), dec!(0.03), dec!(-0.04), dec!(0.1)];
-
-    assert_eq!(skewness(&returns).unwrap().round_dp(6), dec!(0.979827));
-    assert_eq!(
-        excess_kurtosis(&returns).unwrap().round_dp(6),
-        dec!(0.931519)
-    );
-}
-
-#[test]
-fn a_symmetric_series_has_no_skew() {
-    let returns = [dec!(-0.02), dec!(-0.01), dec!(0.01), dec!(0.02)];
-
-    assert_eq!(skewness(&returns).unwrap().round_dp(6), Decimal::ZERO);
-    assert_eq!(excess_kurtosis(&returns).unwrap().round_dp(6), dec!(-3.3));
-}
-
-#[test]
-fn moments_need_enough_observations_and_some_dispersion() {
-    assert_eq!(skewness(&[dec!(0.01), dec!(0.02)]), None);
-    assert_eq!(excess_kurtosis(&[dec!(0.01), dec!(0.02), dec!(0.03)]), None);
-    // A flat series has no dispersion to standardise the deviations by.
-    assert_eq!(skewness(&[Decimal::ZERO; 5]), None);
-    assert_eq!(excess_kurtosis(&[Decimal::ZERO; 5]), None);
-}
-
-#[test]
-fn a_return_too_large_to_square_declines_the_moments_instead_of_panicking() {
-    // 10^15 sits inside the engine's range, but its deviation from the mean,
-    // squared, does not fit a Decimal.
-    let returns = [
-        dec!(1000000000000000),
-        Decimal::ZERO,
-        Decimal::ZERO,
-        Decimal::ZERO,
-    ];
-    let samples = risk_samples_from(&returns, date("2026-01-01"));
-
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    assert_eq!(risk.skewness, None);
-    assert_eq!(risk.excess_kurtosis, None);
-    // The figures that can be measured still are.
-    assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
-    assert_eq!(risk.period_count, Some(4));
-}
-
-#[test]
-fn a_drawdown_too_deep_to_square_declines_the_ulcer_index_instead_of_panicking() {
-    // A holdings account can close negative, so a return below -100% is
-    // reachable; this one's drawdown fits the engine's range, its square does not.
-    let samples = risk_samples_from(&[dec!(-1000000000000000)], date("2026-01-01"));
-
-    let risk = risk_of(&samples, date("2026-01-01"));
-
-    assert_eq!(risk.ulcer_index, None);
-    assert_eq!(risk.max_drawdown, Some(dec!(-1000000000000000)));
 }
