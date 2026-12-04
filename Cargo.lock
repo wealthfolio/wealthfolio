@@ -8913,6 +8913,7 @@ dependencies = [
  "wealthfolio-http",
  "wealthfolio-market-data",
  "wealthfolio-portfolio-engine",
+ "wealthfolio-statement-import",
  "zeroize",
  "zip",
 ]

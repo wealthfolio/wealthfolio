@@ -130,6 +130,7 @@ export const COMMANDS: CommandMap = {
   unlink_transfer_activities: { method: "POST", path: "/activities/unlink" },
   // Activity import
   check_activities_import: { method: "POST", path: "/activities/import/check" },
+  interpret_statement: { method: "POST", path: "/activities/import/interpret" },
   preview_import_assets: { method: "POST", path: "/activities/import/assets/preview" },
   import_activities: { method: "POST", path: "/activities/import" },
   get_account_import_mapping: { method: "GET", path: "/activities/import/mapping" },
@@ -968,6 +969,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "check_activities_import":
+    case "interpret_statement":
     case "preview_import_assets":
     case "import_activities": {
       body = JSON.stringify(payload);

@@ -13,6 +13,7 @@ mod conversion_pairs;
 mod csv_parser;
 mod idempotency;
 mod import_run_model;
+mod statement_import;
 mod transfer_pairs;
 mod xlsx_reader;
 
@@ -68,6 +69,10 @@ pub use idempotency::{
 pub use import_run_model::{
     ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary,
     ImportRunType, ReviewMode,
+};
+pub use statement_import::{
+    interpret_statement, GenericMapperConfig, InterpretDiagnostic, InterpretStatementRequest,
+    InterpretedActivity, InterpretedStatement, ValueDiagnostic,
 };
 pub use transfer_pairs::{
     is_contribution_neutral_same_account_cash_fx_conversion, is_same_account_cash_fx_conversion,

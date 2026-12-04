@@ -114,6 +114,7 @@ export {
   unlinkTransferActivities,
   getActivities,
   importActivities,
+  interpretStatement,
   listImportTemplates,
   previewImportAssets,
   saveAccountImportMapping,
