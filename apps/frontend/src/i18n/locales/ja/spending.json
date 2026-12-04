@@ -263,6 +263,7 @@
     "pickMonth": "特定の月を選択",
     "selectMonth": "月を選択",
     "clearMonth": "月の選択をクリア",
+    "monthOrYear": "月または年",
     "chooseMonth": "月を選択",
     "selectDates": "日付を選択",
     "startDate": "開始日",

@@ -122,6 +122,7 @@
     "to": "إلى"
   },
   "datePicker": {
+    "invalidDate": "أدخل تاريخًا صالحًا.",
     "chooseMonth": "اختر الشهر",
     "chooseYear": "اختر السنة",
     "chooseDecade": "اختر العقد",
@@ -142,6 +143,7 @@
     "previousYear": "السنة السابقة"
   },
   "dateRange": {
+    "reversed": "تاريخ البداية بعد تاريخ النهاية.",
     "chooseCustom": "اختر نطاق تاريخ مخصصًا",
     "clear": "مسح",
     "customRange": "نطاق مخصص",

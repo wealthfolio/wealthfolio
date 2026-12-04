@@ -26,6 +26,24 @@ const day = (name: string) => screen.getByRole("button", { name: new RegExp(`(^|
 // Role queries scan the open calendar, so on shared CI runners a test can
 // exceed the default 5s.
 describe("DatePeriodPicker", { timeout: 15_000 }, () => {
+  it("offers configured presets with the default calendar layout", async () => {
+    const user = userEvent.setup();
+    const onPresetSelect = vi.fn();
+    render(
+      <DatePeriodPicker
+        customMonth={null}
+        onCustomMonthChange={vi.fn()}
+        presetIds={["lastMonth", "all"]}
+        onPresetSelect={onPresetSelect}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Select dates/ }));
+    expect(screen.queryByRole("button", { name: "Month or year" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Last month" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "All Time" }));
+    expect(onPresetSelect).toHaveBeenCalledWith("all", undefined);
+  });
+
   it("selects a completed year from the decades, and clears the year", async () => {
     const user = userEvent.setup();
     const onYear = vi.fn();

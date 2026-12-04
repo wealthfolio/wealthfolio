@@ -117,6 +117,7 @@
     "hide": "숨기기"
   },
   "datePicker": {
+    "invalidDate": "유효한 날짜를 입력하세요.",
     "dateLabel": "날짜",
     "pick": "날짜 선택",
     "time": "시간",
@@ -137,6 +138,7 @@
     "yearPlaceholder": "연도"
   },
   "dateRange": {
+    "reversed": "시작일이 종료일보다 늦습니다.",
     "pick": "날짜 범위 선택",
     "notSet": "설정되지 않음",
     "chooseCustom": "커스텀 날짜 범위 선택",

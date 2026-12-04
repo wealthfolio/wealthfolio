@@ -81,6 +81,8 @@ type CalendarProps = CalendarRacProps<DateValue> &
     onPickPeriod?: (start: CalendarDate) => void;
     /** Months shown side by side over the days; the levels above take their width. */
     visibleMonths?: 1 | 2;
+    /** Give the day header separate controls for browsing months and years. */
+    directMonthYearJumps?: boolean;
   };
 type PickLevel = "day" | "month" | "year";
 type RangeCalendarProps = ComponentProps<typeof RangeCalendarRac> & BaseCalendarProps;
@@ -146,6 +148,7 @@ function CalendarViewHeader({
   keepFieldFocus,
   monthOffset = 0,
   side = "both",
+  directMonthYearJumps = false,
 }: {
   view: CalendarView;
   onViewChange: (view: CalendarView) => void;
@@ -153,6 +156,7 @@ function CalendarViewHeader({
   keepFieldFocus: boolean;
   /** Over the days, which visible month the title names. */
   monthOffset?: number;
+  directMonthYearJumps?: boolean;
   /** Over the first of two months, only the previous arrow; over the second, only the next. */
   side?: "both" | "start" | "end";
 }) {
@@ -170,8 +174,9 @@ function CalendarViewHeader({
   const decade = decadeStart(focused);
   const century = centuryStart(focused);
 
+  const visibleMonth = state.visibleRange.start.add({ months: monthOffset });
   const titles: Record<CalendarView, string> = {
-    day: monthYearFormatter.format(state.visibleRange.start.add({ months: monthOffset }).toDate(timeZone)),
+    day: monthYearFormatter.format(visibleMonth.toDate(timeZone)),
     month: yearFormatter.format(focused.toDate(timeZone)),
     year: yearSpan(yearFormatter, decade, decade.add({ years: 9 }), timeZone),
     // The first year of its first and last decades, as its cells show them.
@@ -223,10 +228,18 @@ function CalendarViewHeader({
     );
 
   const spacer = <span className={cn("size-9 shrink-0", large && "size-11")} aria-hidden="true" />;
-  const showUp = () => {
-    // Each month's title opens the months around that one, wherever the focus is.
-    if (view === "day") state.setFocusedDate(state.visibleRange.start.add({ months: monthOffset }));
-    if (up) onViewChange(up.view);
+  const jumpTo = (level: CalendarView) => {
+    if (view === "day") state.setFocusedDate(visibleMonth);
+    onViewChange(level);
+  };
+  const directJumps = view === "day" && directMonthYearJumps;
+  const jumpClassName = cn(
+    "hover:bg-accent focus-visible:outline-ring inline-flex h-9 items-center gap-0.5 rounded-md px-1 outline-none focus-visible:outline-2 focus-visible:outline-solid",
+    large && "h-11",
+  );
+  const jumpLabels = {
+    month: t("ui:datePicker.chooseMonth", "Choose month"),
+    year: t("ui:datePicker.chooseYear", "Choose year"),
   };
 
   return (
@@ -253,11 +266,32 @@ function CalendarViewHeader({
           <Icons.ChevronLeft size={16} className="rtl:rotate-180" />
         </Button>
       )}
-      {up ? (
+      {directJumps ? (
+        <div className={cn(titleClassName, "flex items-center justify-center whitespace-pre")}>
+          {monthYearFormatter.formatToParts(visibleMonth.toDate(timeZone)).map((part, index) => {
+            const level = part.type === "month" ? "month" : ["year", "relatedYear"].includes(part.type) ? "year" : null;
+            return level ? (
+              <button
+                key={index}
+                type="button"
+                disabled={state.isDisabled}
+                aria-label={`${title} ${jumpLabels[level]}`}
+                onClick={() => jumpTo(level)}
+                className={jumpClassName}
+              >
+                {part.value}
+                <Icons.ChevronDown size={12} className="text-muted-foreground" aria-hidden="true" />
+              </button>
+            ) : (
+              <span key={index}>{part.value}</span>
+            );
+          })}
+        </div>
+      ) : up ? (
         <button
           type="button"
           disabled={state.isDisabled}
-          onClick={showUp}
+          onClick={() => jumpTo(up.view)}
           className={cn(
             titleClassName,
             "hover:bg-accent focus-visible:outline-ring flex h-9 items-center justify-center gap-1 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
@@ -544,20 +578,28 @@ function CalendarViews({
   pickLevel,
   onPickPeriod,
   visibleMonths,
+  directMonthYearJumps,
 }: {
   large: boolean;
   keepFieldFocus: boolean;
   pickLevel: PickLevel;
   onPickPeriod?: (start: CalendarDate) => void;
   visibleMonths: 1 | 2;
+  directMonthYearJumps: boolean;
 }) {
   const state = useContext(CalendarStateContext);
   const [view, setView] = useState<CalendarView>(pickLevel);
+  const [focusDrillDown, setFocusDrillDown] = useState(false);
+
+  const changeViewFromHeading = (next: CalendarView) => {
+    if (directMonthYearJumps) setFocusDrillDown(document.activeElement?.tagName !== "INPUT");
+    setView(next);
+  };
 
   const showBase = () => {
     setView(pickLevel);
     // Puts focus back on the focused day, as the cell that had it is gone.
-    if (pickLevel === "day" && !keepFieldFocus) state?.setFocused(true);
+    if (pickLevel === "day" && (!keepFieldFocus || focusDrillDown)) state?.setFocused(true);
   };
 
   // Escape goes back to the level that selects rather than closing the popover or sheet.
@@ -576,7 +618,8 @@ function CalendarViews({
           <div key={offset} className="flex flex-col">
             <CalendarViewHeader
               view="day"
-              onViewChange={setView}
+              onViewChange={changeViewFromHeading}
+              directMonthYearJumps={directMonthYearJumps}
               large={large}
               keepFieldFocus={keepFieldFocus}
               monthOffset={offset}
@@ -589,15 +632,23 @@ function CalendarViews({
     );
   }
 
+  const keepFocusInField = keepFieldFocus && !focusDrillDown;
+
   return (
     <div className={fill ? "w-130" : "contents"} onKeyDown={handleKeyDown}>
-      <CalendarViewHeader view={view} onViewChange={setView} large={large} keepFieldFocus={keepFieldFocus} />
+      <CalendarViewHeader
+        view={view}
+        onViewChange={changeViewFromHeading}
+        large={large}
+        keepFieldFocus={keepFieldFocus}
+        directMonthYearJumps={directMonthYearJumps}
+      />
       {view === "day" && <CalendarGridComponent large={large} keepFieldFocus={keepFieldFocus} />}
       {view === "month" && (
         <MonthView
           large={large}
           fill={fill}
-          keepFieldFocus={keepFieldFocus}
+          keepFieldFocus={keepFocusInField}
           onPick={(date) => (pickLevel === "month" ? onPickPeriod?.(startOfMonth(date)) : showBase())}
         />
       )}
@@ -605,12 +656,12 @@ function CalendarViews({
         <YearView
           large={large}
           fill={fill}
-          keepFieldFocus={keepFieldFocus}
+          keepFieldFocus={keepFocusInField}
           onPick={(date) => (pickLevel === "year" ? onPickPeriod?.(startOfYear(date)) : setView("month"))}
         />
       )}
       {view === "decade" && (
-        <DecadeView large={large} fill={fill} keepFieldFocus={keepFieldFocus} onPick={() => setView("year")} />
+        <DecadeView large={large} fill={fill} keepFieldFocus={keepFocusInField} onPick={() => setView("year")} />
       )}
     </div>
   );
@@ -740,6 +791,7 @@ function Calendar({
   pickLevel = "day",
   onPickPeriod,
   visibleMonths = 1,
+  directMonthYearJumps = false,
   ...props
 }: CalendarProps) {
   const large = size === "large";
@@ -759,6 +811,7 @@ function Calendar({
           pickLevel={pickLevel}
           onPickPeriod={onPickPeriod}
           visibleMonths={visibleMonths}
+          directMonthYearJumps={directMonthYearJumps}
         />
       </RangeHighlightContext.Provider>
     </CalendarRac>

@@ -119,6 +119,7 @@
     "hide": "Ocultar"
   },
   "datePicker": {
+    "invalidDate": "Insira uma data válida.",
     "dateLabel": "Data",
     "pick": "Escolha uma data",
     "time": "Hora",
@@ -139,6 +140,7 @@
     "yearPlaceholder": "aaaa"
   },
   "dateRange": {
+    "reversed": "A data inicial é posterior à data final.",
     "pick": "Escolha um intervalo de datas",
     "notSet": "Não definido",
     "chooseCustom": "Escolha um intervalo de datas personalizado",
