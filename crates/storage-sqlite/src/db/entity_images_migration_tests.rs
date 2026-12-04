@@ -315,10 +315,10 @@ fn every_owner_table_has_its_image_delete_trigger_after_all_migrations() {
     );
 }
 
-/// Rolling back payee logos removes them, and only them: an app before them has
-/// no owner for them, but would still export their bytes.
+/// Rolling back payees removes their logos, and only them: an app before
+/// payees has no owner for them, but would still export their bytes.
 #[test]
-fn rollback_of_payee_logos_removes_only_payee_images() {
+fn rollback_of_payees_removes_only_payee_images() {
     std::env::set_var("CONNECT_API_URL", "http://test.local");
     let dir = TestDir::new();
     let db_path = dir.path().join("app.db").to_string_lossy().to_string();
@@ -332,7 +332,7 @@ fn rollback_of_payee_logos_removes_only_payee_images() {
     .unwrap();
 
     conn.batch_execute(include_str!(
-        "../../migrations/2026-11-29-000004_payee_images/down.sql"
+        "../../migrations/2026-12-04-000001_payees/down.sql"
     ))
     .unwrap();
     assert_eq!(
