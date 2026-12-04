@@ -1543,6 +1543,16 @@ describe("PerformancePage period shared with the dashboard", () => {
     );
   });
 
+  it("preserves a calendar year that begins on the legacy All Time sentinel", () => {
+    localStorage.setItem("dashboard-period", JSON.stringify({ kind: "year", year: 1970 }));
+    renderPage();
+    expect(mocks.performance).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        dateRange: { from: new Date(1970, 0, 1), to: new Date(1970, 11, 31) },
+      }),
+    );
+  });
+
   it("shows a week for the dashboard's 1D, which Performance does not offer", () => {
     localStorage.setItem("dashboard-period", JSON.stringify({ kind: "portfolio", code: "1D" }));
     renderPage();

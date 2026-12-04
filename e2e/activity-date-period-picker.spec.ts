@@ -33,6 +33,15 @@ for (const direction of ["ltr", "rtl"] as const) {
     );
     const before = await dialog.boundingBox();
     const footerBefore = await apply.boundingBox();
+    const calendarBottom = await dialog
+      .getByRole("grid")
+      .evaluateAll((grids) =>
+        Math.max(...grids.map((grid) => grid.getBoundingClientRect().bottom)),
+      );
+    const footerTop = await apply
+      .locator("..")
+      .evaluate((footer) => footer.getBoundingClientRect().top);
+    expect(footerTop - calendarBottom).toBeLessThanOrEqual(13);
 
     await periodToggle.click();
     await expect(dialog.getByRole("button", { name: "March 2025" })).toBeVisible();
@@ -43,6 +52,7 @@ for (const direction of ["ltr", "rtl"] as const) {
     if (!before || !after || !footerBefore || !footerAfter) {
       throw new Error("Expected to measure the popup and Apply button in both modes");
     }
+    expect(before.width).toBeLessThanOrEqual(492);
     expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
     expect(Math.abs(footerAfter.y - footerBefore.y)).toBeLessThanOrEqual(1);

@@ -227,7 +227,9 @@ function CalendarViewHeader({
       state.maxValue,
     );
 
-  const spacer = <span className={cn("size-9 shrink-0", large && "size-11")} aria-hidden="true" />;
+  const spacer = (
+    <span className={cn("h-9 w-[var(--calendar-day-size,2.25rem)] shrink-0", large && "size-11")} aria-hidden="true" />
+  );
   const jumpTo = (level: CalendarView) => {
     if (view === "day") state.setFocusedDate(visibleMonth);
     onViewChange(level);
@@ -267,7 +269,7 @@ function CalendarViewHeader({
         </Button>
       )}
       {directJumps ? (
-        <div className={cn(titleClassName, "flex items-center justify-center whitespace-pre")}>
+        <div className={cn(titleClassName, "flex min-w-0 items-center justify-center whitespace-pre")}>
           {monthYearFormatter.formatToParts(visibleMonth.toDate(timeZone)).map((part, index) => {
             const level = part.type === "month" ? "month" : ["year", "relatedYear"].includes(part.type) ? "year" : null;
             return level ? (
@@ -277,10 +279,10 @@ function CalendarViewHeader({
                 disabled={state.isDisabled}
                 aria-label={`${title} ${jumpLabels[level]}`}
                 onClick={() => jumpTo(level)}
-                className={jumpClassName}
+                className={cn(jumpClassName, level === "month" ? "min-w-0" : "shrink-0")}
               >
-                {part.value}
-                <Icons.ChevronDown size={12} className="text-muted-foreground" aria-hidden="true" />
+                <span className="truncate">{part.value}</span>
+                <Icons.ChevronDown size={12} className="text-muted-foreground shrink-0" aria-hidden="true" />
               </button>
             ) : (
               <span key={index}>{part.value}</span>
@@ -294,12 +296,14 @@ function CalendarViewHeader({
           onClick={() => jumpTo(up.view)}
           className={cn(
             titleClassName,
-            "hover:bg-accent focus-visible:outline-ring flex h-9 items-center justify-center gap-1 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
+            "hover:bg-accent focus-visible:outline-ring flex h-9 min-w-0 items-center justify-center gap-1 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid",
             large && "h-11",
           )}
         >
-          <span aria-live={view === "day" ? undefined : "polite"}>{title}</span>
-          <Icons.ChevronDown size={14} className="text-muted-foreground" aria-hidden="true" />
+          <span className="truncate" aria-live={view === "day" ? undefined : "polite"}>
+            {title}
+          </span>
+          <Icons.ChevronDown size={14} className="text-muted-foreground shrink-0" aria-hidden="true" />
           <span className="sr-only">{up.label}</span>
         </button>
       ) : (
@@ -398,7 +402,7 @@ function PeriodGrid({
       role="group"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className={cn("grid w-63 grid-cols-3 gap-1", (large || fill) && "w-full")}
+      className={cn("grid w-63 grid-cols-3 gap-[var(--calendar-period-gap,0.25rem)]", (large || fill) && "w-full")}
     >
       {cells.map((cell) => (
         <button
@@ -410,7 +414,7 @@ function PeriodGrid({
           aria-pressed={cell.isSelected}
           onClick={() => onPick(cell.date)}
           className={cn(
-            "hover:bg-accent hover:text-foreground focus-visible:outline-ring relative flex h-14 items-center justify-center rounded-md text-sm font-normal whitespace-nowrap outline-none transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-30",
+            "hover:bg-accent hover:text-foreground focus-visible:outline-ring relative flex h-[var(--calendar-period-cell-height,3.5rem)] items-center justify-center rounded-md text-sm font-normal whitespace-nowrap outline-none transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-30",
             large && "text-base",
             cell.isOutside ? "text-secondary" : "text-foreground",
             cell.isSelected && "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground",
@@ -613,9 +617,12 @@ function CalendarViews({
   const fill = visibleMonths === 2;
   if (view === "day" && fill) {
     return (
-      <div className="flex gap-4" onKeyDown={handleKeyDown}>
+      <div
+        className="grid grid-cols-[repeat(2,calc(7*var(--calendar-day-size,2.25rem)))] gap-[var(--calendar-month-gap,1rem)]"
+        onKeyDown={handleKeyDown}
+      >
         {([0, 1] as const).map((offset) => (
-          <div key={offset} className="flex flex-col">
+          <div key={offset} className="flex min-w-0 flex-col">
             <CalendarViewHeader
               view="day"
               onViewChange={changeViewFromHeading}
@@ -635,7 +642,10 @@ function CalendarViews({
   const keepFocusInField = keepFieldFocus && !focusDrillDown;
 
   return (
-    <div className={fill ? "w-130" : "contents"} onKeyDown={handleKeyDown}>
+    <div
+      className={fill ? "w-[calc(14*var(--calendar-day-size,2.25rem)_+_var(--calendar-month-gap,1rem))]" : "contents"}
+      onKeyDown={handleKeyDown}
+    >
       <CalendarViewHeader
         view={view}
         onViewChange={changeViewFromHeading}
@@ -707,13 +717,18 @@ function CalendarGridComponent({
   const state = useContext(CalendarStateContext);
   // Up to 44px, and narrower when seven columns don't fit (a 320px screen leaves 288px).
   const largeCell = large && "mx-auto aspect-square size-auto w-full max-w-11 rounded-full text-base";
+  const daySize = "size-[var(--calendar-day-size,2.25rem)]";
 
   return (
     <CalendarGridRac className={cn(large && "w-full")} offset={offset ? { months: offset } : undefined}>
       <CalendarGridHeaderRac>
         {(day) => (
           <CalendarHeaderCellRac
-            className={cn("text-muted-foreground/80 size-9 rounded-md p-0 text-xs font-medium", large && "h-9 w-auto")}
+            className={cn(
+              "text-muted-foreground/80 rounded-md p-0 text-xs font-medium",
+              daySize,
+              large && "h-9 w-auto",
+            )}
           >
             {day}
           </CalendarHeaderCellRac>
@@ -747,7 +762,8 @@ function CalendarGridComponent({
                 isOutsideMonth ? (
                   <div
                     className={cn(
-                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 cursor-default items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none",
+                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex cursor-default items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none",
+                      daySize,
                       largeCell,
                     )}
                   >
@@ -756,7 +772,8 @@ function CalendarGridComponent({
                 ) : (
                   <div
                     className={cn(
-                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-foreground hover:bg-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex size-9 items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none transition-colors duration-150",
+                      "group-data-hovered:bg-accent group-data-selected:bg-primary group-data-hovered:text-foreground group-data-selected:text-primary-foreground group-data-focus-visible:outline-solid group-data-focus-visible:outline-2 group-data-focus-visible:-outline-offset-2 group-data-focus-visible:outline-ring text-foreground hover:bg-secondary group-data-disabled:pointer-events-none group-data-disabled:opacity-30 group-data-focus-visible:z-10 group-data-unavailable:pointer-events-none group-data-unavailable:line-through group-data-unavailable:opacity-30 relative flex items-center justify-center whitespace-nowrap rounded-md p-0 text-sm font-normal outline-none transition-colors duration-150",
+                      daySize,
                       largeCell,
                       isRange &&
                         "group-data-selected:bg-accent group-data-selected:text-foreground group-data-invalid:group-data-selection-end:bg-destructive group-data-invalid:group-data-selection-start:bg-destructive group-data-selection-end:bg-primary group-data-selection-start:bg-primary group-data-selection-end:text-primary-foreground group-data-selection-start:text-primary-foreground group-data-invalid:bg-destructive-subtle group-data-selected:rounded-none group-data-selection-end:rounded-e-md group-data-invalid:group-data-selection-end:text-white group-data-selection-start:rounded-s-md group-data-invalid:group-data-selection-start:text-white",

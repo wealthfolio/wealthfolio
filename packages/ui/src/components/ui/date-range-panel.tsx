@@ -30,8 +30,10 @@ interface DateRangePanelProps {
   allowOpenEnded?: boolean;
   /** Months shown side by side in the calendar. */
   visibleMonths?: 1 | 2;
-  /** A focused endpoint can be edited independently, with direct month and year jumps. */
+  /** A focused endpoint can be edited independently. */
   independentEndpoints?: boolean;
+  /** Show separate month and year navigation buttons above the days. */
+  directMonthYearJumps?: boolean;
   /** An alternate calendar shown in the same space, with a way to draft a whole period. */
   renderCalendarPane?: (
     focusedDate: CalendarDate,
@@ -76,6 +78,7 @@ export function DateRangePanel({
   allowOpenEnded = false,
   visibleMonths = 1,
   independentEndpoints = false,
+  directMonthYearJumps = independentEndpoints,
   renderCalendarPane,
   labels,
   className,
@@ -206,7 +209,13 @@ export function DateRangePanel({
           {t("ui:dateRange.reversed")}
         </p>
       )}
-      <div className={cn("grid items-start justify-items-center", renderCalendarPane && "min-h-82")}>
+      {/* Reserve room for the alternate pane when a month has fewer weeks. */}
+      <div
+        className={cn(
+          "grid items-start justify-items-center",
+          renderCalendarPane && (visibleMonths === 2 ? "min-h-60.5" : "min-h-66.5"),
+        )}
+      >
         <div
           className={cn("col-start-1 row-start-1", calendarPane && "invisible")}
           aria-hidden={calendarPane ? true : undefined}
@@ -224,7 +233,7 @@ export function DateRangePanel({
             onChange={(day) => pickDay(day as CalendarDate)}
             rangeHighlight={highlight}
             visibleMonths={visibleMonths}
-            directMonthYearJumps={independentEndpoints}
+            directMonthYearJumps={directMonthYearJumps}
           />
         </div>
         {calendarPane && <div className="col-start-1 row-start-1 w-full">{calendarPane}</div>}

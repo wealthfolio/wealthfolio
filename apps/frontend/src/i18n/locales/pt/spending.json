@@ -260,6 +260,8 @@
     "filteredNet": "Líquido filtrado"
   },
   "period": {
+    "last7Days": "Últimos 7 dias",
+    "custom": "Personalizado",
     "month": "Mês",
     "year": "Ano",
     "previousPeriod": "Período anterior",

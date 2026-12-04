@@ -3,14 +3,26 @@ import {
   DASHBOARD_PERIOD_STORAGE_KEY,
   pickForPortfolioRange,
   portfolioViewForPick,
+  rangePick,
   type DashboardPeriodPick,
 } from "@/features/spending/lib/dashboard-period-sync";
+import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
+import {
+  addMonthsToMonthKey,
+  monthRange,
+  parseMonthKey,
+} from "@/features/spending/lib/month-period";
+import { parseCalendarYear, yearRange } from "@/features/spending/lib/year-period";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { ReturnMethodToggle } from "@/components/return-percent";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import {
+  getPerformanceDateRangeForRequest,
+  isAllTimeDateRange,
+} from "@/lib/performance-date-range";
 import { DateRange, TrackedItem } from "@/lib/types";
 import { parseLocalDate } from "@/lib/utils";
 import {
@@ -91,9 +103,18 @@ export default function PerformancePage() {
       (savedDateRange === null ? { from: subMonths(today, 12), to: today } : savedDateRange),
     [sharedRange, savedDateRange, today],
   );
-  const setDateRange = (range: DateRange | undefined) => {
+  // The stored kind distinguishes an explicit 1970 period from the legacy All Time date sentinel.
+  const isExplicitRange =
+    sharedRange !== null &&
+    (sharedPick?.kind === "month" || sharedPick?.kind === "year" || sharedPick?.kind === "range");
+  const requestedDateRange = isExplicitRange
+    ? dateRange
+    : getPerformanceDateRangeForRequest(dateRange);
+  const setDateRange = (
+    range: DateRange | undefined,
+    pick = pickForPortfolioRange(range, todayISO),
+  ) => {
     setSavedDateRange(range);
-    const pick = pickForPortfolioRange(range, todayISO);
     if (!pick) return;
     setSharedPick(pick);
     if (pick.kind === "portfolio") setDashboardPreset(pick.code);
@@ -258,18 +279,73 @@ export default function PerformancePage() {
       }}
     />
   );
+  const periodSelector = (
+    <DateRangeSelector
+      asOf={today}
+      value={dateRange}
+      onChange={setDateRange}
+      hiddenRanges={PERFORMANCE_HIDDEN_DATE_RANGES}
+      allTimeFrom={allTimeFrom}
+      useAllTimeSentinel={!isExplicitRange}
+      renderCustomPicker={({ range, isAllTime, isCustomRange }) => {
+        const month =
+          sharedPick?.kind === "month" && parseMonthKey(sharedPick.monthKey)
+            ? sharedPick.monthKey
+            : null;
+        const year =
+          sharedPick?.kind === "year" ? parseCalendarYear(sharedPick.year, todayISO) : null;
+        return (
+          <DatePeriodPicker
+            layout="tabs"
+            directMonthYearJumps
+            appearance="header"
+            customMonth={month}
+            customYear={year}
+            customRange={isCustomRange && !month && year === null ? range : undefined}
+            initialCustomRange={range}
+            maxMonth={addMonthsToMonthKey(todayISO.slice(0, 7), -1)}
+            maxYear={today.getFullYear() - 1}
+            onCustomMonthChange={(monthKey) =>
+              monthKey
+                ? setDateRange(monthRange(monthKey), { kind: "month", monthKey })
+                : setDateRange(undefined)
+            }
+            onCustomYearChange={(year) =>
+              year !== null
+                ? setDateRange(yearRange(year), { kind: "year", year })
+                : setDateRange(undefined)
+            }
+            onCustomRangeChange={(next) => {
+              if (
+                isAllTime &&
+                next?.from &&
+                range?.from &&
+                isSameDay(next.from, range.from) &&
+                next.to &&
+                range.to &&
+                isSameDay(next.to, range.to)
+              ) {
+                setDateRange(dateRange);
+                return;
+              }
+              const pick =
+                next?.from && next.to && isAllTimeDateRange(next)
+                  ? rangePick({ from: next.from, to: next.to })
+                  : undefined;
+              setDateRange(next, pick);
+            }}
+            onClear={isAllTime ? undefined : () => setDateRange(undefined)}
+          />
+        );
+      }}
+    />
+  );
 
   return (
     <>
       {/* Keep tablet filters below the tabs; wide screens have room in the header. */}
       <div className="pointer-events-auto mb-4 hidden items-center justify-end gap-2 md:flex xl:fixed xl:end-4 xl:top-4 xl:z-20 xl:mb-0">
-        <DateRangeSelector
-          asOf={today}
-          value={dateRange}
-          onChange={setDateRange}
-          hiddenRanges={PERFORMANCE_HIDDEN_DATE_RANGES}
-          allTimeFrom={allTimeFrom}
-        />
+        {periodSelector}
         {!isMobile && addChart}
       </div>
 
@@ -277,13 +353,7 @@ export default function PerformancePage() {
         <div className="flex flex-wrap items-center justify-end gap-2 md:hidden">
           <ReturnMethodToggle size="compact" />
           {isMobile && addChart}
-          <DateRangeSelector
-            asOf={today}
-            value={dateRange}
-            onChange={setDateRange}
-            hiddenRanges={PERFORMANCE_HIDDEN_DATE_RANGES}
-            allTimeFrom={allTimeFrom}
-          />
+          {periodSelector}
         </div>
         {/* The method applies to every chart; phones show it with the filters above. */}
         <div className="hidden justify-end md:flex">
@@ -337,7 +407,7 @@ export default function PerformancePage() {
                       updateExtraChart(chart.id, (current) => ({ ...current, selectedItemId: id }))
               }
               onAllTimeFrom={chart.id === firstComparisonId ? setAllTimeFrom : undefined}
-              dateRange={dateRange}
+              dateRange={requestedDateRange}
               accountNamesById={accountNamesById}
               {...accountsStatus}
               isMobile={isMobile}

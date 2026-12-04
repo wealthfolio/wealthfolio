@@ -251,6 +251,8 @@
     "filteredNet": "絞り込みの収支"
   },
   "period": {
+    "last7Days": "過去7日間",
+    "custom": "カスタム",
     "month": "月",
     "year": "年",
     "previousPeriod": "前の期間",

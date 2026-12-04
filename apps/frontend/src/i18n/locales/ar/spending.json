@@ -786,6 +786,8 @@
     "title": "الميزانية الإجمالية"
   },
   "period": {
+    "last7Days": "آخر 7 أيام",
+    "custom": "مخصص",
     "month": "شهر",
     "year": "سنة",
     "previousPeriod": "الفترة السابقة",

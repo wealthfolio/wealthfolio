@@ -20,6 +20,7 @@ import { DatePeriodPicker } from "./date-period-picker";
 
 const ACTIVITY_PRESET_IDS = [
   "all",
+  "last7Days",
   "thisMonth",
   "lastMonth",
   "last3Months",

@@ -260,6 +260,8 @@
     "filteredNet": "Netto filtrato"
   },
   "period": {
+    "last7Days": "Ultimi 7 giorni",
+    "custom": "Personalizzato",
     "month": "Mese",
     "year": "Anno",
     "previousPeriod": "Periodo precedente",
