@@ -43,6 +43,7 @@ impl MemoryPayees {
                 payee_id: payee.map(str::to_string),
                 imported_name: name.map(str::to_string),
                 source: source.into(),
+                subscription_id: None,
             },
         );
     }
@@ -91,8 +92,19 @@ impl PayeeRepositoryTrait for MemoryPayees {
     async fn merge(&self, _: &str, _: &str) -> Result<()> {
         unimplemented!()
     }
-    async fn delete(&self, _: &str) -> Result<()> {
-        unimplemented!()
+    async fn delete(&self, id: &str) -> Result<()> {
+        self.check(&self.fail_writes)?;
+        let group: Vec<String> = self
+            .snapshot()
+            .group(id)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        self.payees
+            .lock()
+            .unwrap()
+            .retain(|payee| payee.id != id && !group.contains(&payee.id));
+        Ok(())
     }
 
     async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>> {
@@ -109,11 +121,45 @@ impl PayeeRepositoryTrait for MemoryPayees {
     async fn set_manual(&self, _: &[String], _: Option<String>) -> Result<()> {
         unimplemented!()
     }
-    async fn set_manual_if_unresolved(&self, _: &[String], _: String) -> Result<usize> {
-        unimplemented!()
+    async fn set_manual_if_unresolved(
+        &self,
+        activity_ids: &[String],
+        payee_id: String,
+    ) -> Result<usize> {
+        self.check(&self.fail_writes)?;
+        let directory = self.snapshot();
+        let mut count = 0;
+        for activity_id in activity_ids {
+            let current = self.links.lock().unwrap().get(activity_id).cloned();
+            if !accepts_automatic_payee(current.as_ref(), &directory, false) {
+                continue;
+            }
+            let name = current.and_then(|link| link.imported_name);
+            self.set_link(
+                activity_id,
+                Some(&payee_id),
+                name.as_deref(),
+                PAYEE_SOURCE_MANUAL,
+            );
+            count += 1;
+        }
+        Ok(count)
     }
-    async fn resume_automatic(&self, _: &[String]) -> Result<()> {
-        unimplemented!()
+    async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()> {
+        self.check(&self.fail_writes)?;
+        let mut links = self.links.lock().unwrap();
+        for activity_id in activity_ids {
+            let Some(link) = links.get_mut(activity_id) else {
+                continue;
+            };
+            if link.imported_name.is_some() {
+                link.payee_id = None;
+                link.source = PAYEE_SOURCE_IMPORT.into();
+            } else {
+                links.remove(activity_id);
+            }
+        }
+        Ok(())
     }
 
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {

@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use wealthfolio_core::fx::currency::currency_minor_unit;
 use wealthfolio_core::fx::FxServiceTrait;
@@ -11,7 +12,7 @@ use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezo
 
 use super::detector::{detect, Payment, SavedSchedule};
 use super::model::*;
-use super::schedule::{Cadence, POSTING_GRACE_DAYS};
+use super::schedule::{Cadence, Schedule, POSTING_GRACE_DAYS};
 use super::traits::SubscriptionRepositoryTrait;
 use crate::cash_activities::CashActivityService;
 use crate::payees::{PayeeDirectory, PayeeSummary};
@@ -54,16 +55,21 @@ impl SubscriptionService {
         timezone: &str,
         as_of: NaiveDate,
     ) -> Result<SubscriptionsOverview> {
-        let mut overview = SubscriptionsOverview {
-            currency: base.to_string(),
-            ..Default::default()
-        };
+        let timezone = parse_user_timezone_or_default(timezone);
+        let mut overview = self.found(timezone, as_of).await?;
+        overview.currency = base.to_string();
+        overview.totals = self.totals(&overview.subscriptions, base, as_of);
+        Ok(overview)
+    }
+
+    /// The saved subscriptions and what is found, without the totals.
+    async fn found(&self, timezone: Tz, as_of: NaiveDate) -> Result<SubscriptionsOverview> {
+        let mut overview = SubscriptionsOverview::default();
         if !self.cash.context().await?.enabled {
             return Ok(overview);
         }
         let payees = self.cash.payee_directory().await?;
         let saved = resolve_subscriptions(self.repo.list().await?, &payees);
-        let timezone = parse_user_timezone_or_default(timezone);
         let since = as_of
             .checked_sub_months(Months::new(WINDOW_MONTHS))
             .and_then(|date| date.checked_sub_days(Days::new(POSTING_GRACE_DAYS)))
@@ -109,7 +115,23 @@ impl SubscriptionService {
                 saved.into_iter().zip(&schedules).zip(memberships)
             {
                 let last_paid = membership.last_paid(&payments, schedule, unit);
-                let last_payment = last_paid.map(|(_, index)| &payments[index]);
+                // What paid its slots, at the expected amount or another price,
+                // and what is kept with it.
+                let mut paid: Vec<usize> = membership.members.values().copied().collect();
+                paid.extend(membership.at_other_prices(&payments, unit));
+                paid.extend(last_paid.map(|(_, index)| index));
+                paid.extend(&membership.linked);
+                paid.sort_by_key(|index| (payments[*index].date, *index));
+                paid.dedup();
+                // Until a slot is paid, the last one kept with it.
+                let last_kept = || {
+                    let linked = membership.linked.iter().copied();
+                    linked.max_by_key(|index| (payments[*index].date, *index))
+                };
+                let last_payment = last_paid
+                    .map(|(_, index)| index)
+                    .or_else(last_kept)
+                    .map(|index| &payments[index]);
                 if last_payment.is_some_and(|payment| payment.excluded) {
                     continue;
                 }
@@ -119,6 +141,8 @@ impl SubscriptionService {
                     .filter(|duplicate| !duplicate.is_dismissed())
                     .map(|duplicate| duplicate.id)
                     .collect();
+                let yearly_amount = saved.subscription.expected_amount
+                    * Decimal::from(saved.subscription.cadence.payments_per_year());
                 let mut view = SubscriptionView {
                     subscription: saved.subscription,
                     payee: payee.clone(),
@@ -127,8 +151,16 @@ impl SubscriptionService {
                     late: None,
                     new_amount: None,
                     duplicate_ids,
+                    payments: paid
+                        .iter()
+                        .map(|index| (&payments[*index]).into())
+                        .collect(),
+                    yearly_amount,
+                    category_id: last_payment.and_then(|payment| payment.category_id.clone()),
+                    due_dates: Vec::new(),
                 };
                 if view.subscription.status == SubscriptionStatus::Active {
+                    view.due_dates = due_dates(view.subscription.schedule(), as_of);
                     view.new_amount = membership.new_amount(&payments, schedule, unit);
                     let last_slot = last_paid.map(|(slot, _)| slot);
                     if let Some(due) = view.subscription.schedule().next_due(last_slot, as_of) {
@@ -183,7 +215,6 @@ impl SubscriptionService {
             let Subscription { updated_at, id, .. } = &view.subscription;
             (Reverse(*updated_at), id.clone())
         });
-        overview.totals = self.totals(&overview.subscriptions, base, as_of);
         Ok(overview)
     }
 
@@ -193,9 +224,36 @@ impl SubscriptionService {
         self.repo.decide(decision).await
     }
 
-    pub async fn update(&self, id: &str, patch: UpdateSubscription) -> Result<Subscription> {
+    pub async fn update(
+        &self,
+        id: &str,
+        patch: UpdateSubscription,
+        timezone: &str,
+    ) -> Result<Subscription> {
+        let today = activity_date_in_tz(Utc::now(), parse_user_timezone_or_default(timezone));
+        self.update_at(id, patch, timezone, today).await
+    }
+
+    /// A change of its amount or schedule keeps the payments it has with it,
+    /// as the new terms may not find them.
+    pub async fn update_at(
+        &self,
+        id: &str,
+        patch: UpdateSubscription,
+        timezone: &str,
+        as_of: NaiveDate,
+    ) -> Result<Subscription> {
         patch.validate()?;
-        self.repo.update(id, patch).await
+        let mut payments = Vec::new();
+        if patch.changes_terms() {
+            let timezone = parse_user_timezone_or_default(timezone);
+            let found = self.found(timezone, as_of).await?;
+            let mut views = found.subscriptions.into_iter().chain(found.dismissed);
+            if let Some(view) = views.find(|view| view.subscription.id == id) {
+                payments = view.payments.into_iter().map(|p| p.activity_id).collect();
+            }
+        }
+        self.repo.update(id, patch, payments).await
     }
 
     pub async fn merge_duplicates(&self, id: &str) -> Result<String> {
@@ -212,14 +270,16 @@ impl SubscriptionService {
         let active = || {
             subscriptions
                 .iter()
-                .map(|view| &view.subscription)
-                .filter(|subscription| subscription.status == SubscriptionStatus::Active)
+                .filter(|view| view.subscription.status == SubscriptionStatus::Active)
         };
         PaymentDirection::ALL
             .into_iter()
             .filter_map(|direction| {
                 let mut by_currency: BTreeMap<&str, CurrencyRunRate> = BTreeMap::new();
-                for subscription in active().filter(|s| s.direction == direction) {
+                let views: Vec<&SubscriptionView> = active()
+                    .filter(|view| view.subscription.direction == direction)
+                    .collect();
+                for subscription in views.iter().map(|view| &view.subscription) {
                     let total = by_currency
                         .entry(&subscription.currency)
                         .or_insert_with(|| CurrencyRunRate {
@@ -252,10 +312,95 @@ impl SubscriptionService {
                     yearly: monthly.map(|amount| amount * Decimal::from(12)),
                     by_currency,
                     without_rate,
+                    this_month: self.this_month(&views, base, as_of),
                 })
             })
             .collect()
     }
+}
+
+impl SubscriptionService {
+    /// What these subscriptions paid in the month of `as_of`, and what they
+    /// expect from their next date to its end, in `base`.
+    fn this_month(
+        &self,
+        views: &[&SubscriptionView],
+        base: &str,
+        as_of: NaiveDate,
+    ) -> Option<MonthProgress> {
+        let start = as_of.with_day(1)?;
+        let end = start.checked_add_months(Months::new(1))?.pred_opt()?;
+        let mut progress = MonthProgress {
+            paid: Decimal::ZERO,
+            left: Decimal::ZERO,
+        };
+        for view in views {
+            let subscription = &view.subscription;
+            let paid: Decimal = view
+                .payments
+                .iter()
+                .filter(|payment| (start..=end).contains(&payment.date))
+                .map(|payment| payment.amount)
+                .sum();
+            let left = view
+                .next_date
+                .map(|next| {
+                    let amount = view.new_amount.unwrap_or(subscription.expected_amount);
+                    amount * Decimal::from(due_between(subscription.schedule(), next, end))
+                })
+                .unwrap_or_default();
+            let convert = |amount| {
+                crate::fx::convert(
+                    self.fx.as_ref(),
+                    amount,
+                    &subscription.currency,
+                    base,
+                    as_of,
+                )
+            };
+            progress.paid += convert(paid)?;
+            progress.left += convert(left)?;
+        }
+        Some(progress)
+    }
+}
+
+/// The dates of a schedule from the first of `as_of`'s month, for twelve
+/// months.
+fn due_dates(schedule: Schedule, as_of: NaiveDate) -> Vec<NaiveDate> {
+    let Some(start) = as_of.with_day(1) else {
+        return Vec::new();
+    };
+    let Some(end) = start.checked_add_months(Months::new(12)) else {
+        return Vec::new();
+    };
+    let Some((first, _)) = schedule.nearest(start) else {
+        return Vec::new();
+    };
+    let mut dates = Vec::new();
+    let mut index = first - 1;
+    while let Some(date) = schedule.slot(index).filter(|date| *date < end) {
+        if date >= start {
+            dates.push(date);
+        }
+        index += 1;
+    }
+    dates
+}
+
+/// How many dates of a schedule fall from `next` to `end`, both included.
+fn due_between(schedule: Schedule, next: NaiveDate, end: NaiveDate) -> u32 {
+    let Some((mut index, _)) = schedule.nearest(next) else {
+        return 0;
+    };
+    let mut count = 0;
+    while let Some(date) = schedule.slot(index).filter(|date| *date <= end) {
+        if date >= next {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
 }
 
 fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
@@ -264,4 +409,44 @@ fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
 
 fn monthly_amount(amount: Decimal, cadence: Cadence) -> Decimal {
     amount * Decimal::from(cadence.payments_per_year()) / Decimal::from(12)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_due_dates_run_twelve_months_from_the_first_of_the_month() {
+        let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let monthly = Schedule {
+            cadence: Cadence::Monthly,
+            anchor: date("2026-01-31"),
+        };
+        let dates = due_dates(monthly, date("2026-04-10"));
+        assert_eq!(dates.len(), 12);
+        assert_eq!(dates[0], date("2026-04-30"));
+        assert_eq!(dates[11], date("2027-03-31"));
+        let yearly = Schedule {
+            cadence: Cadence::Yearly,
+            anchor: date("2025-04-01"),
+        };
+        assert_eq!(due_dates(yearly, date("2026-04-10")), [date("2026-04-01")]);
+    }
+
+    #[test]
+    fn the_dates_left_in_a_month_are_counted_from_the_next_one() {
+        let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let weekly = Schedule {
+            cadence: Cadence::Weekly,
+            anchor: date("2026-04-03"),
+        };
+        let end = date("2026-04-30");
+        assert_eq!(due_between(weekly, date("2026-04-10"), end), 3);
+        assert_eq!(due_between(weekly, date("2026-05-01"), end), 0);
+        let monthly = Schedule {
+            cadence: Cadence::Monthly,
+            anchor: date("2026-01-31"),
+        };
+        assert_eq!(due_between(monthly, date("2026-04-30"), end), 1);
+    }
 }

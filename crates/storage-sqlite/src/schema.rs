@@ -630,6 +630,7 @@ diesel::table! {
         payee_id -> Nullable<Text>,
         imported_name -> Nullable<Text>,
         source -> Text,
+        subscription_id -> Nullable<Text>,
         created_at -> Text,
         updated_at -> Text,
     }

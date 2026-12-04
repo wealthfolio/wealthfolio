@@ -231,7 +231,7 @@ impl Fixture {
             |value: Option<&str>| value.map_or("NULL".to_string(), |value| format!("'{value}'"));
         self.execute(&format!(
             "INSERT INTO spending_activity_payees VALUES ('{id}', {}, {}, '{source}', \
-             '2026-06-10T12:00:00+00:00', '2026-06-10T12:00:00+00:00')",
+             NULL, '2026-06-10T12:00:00+00:00', '2026-06-10T12:00:00+00:00')",
             text(payee),
             text(imported)
         ));
@@ -816,12 +816,30 @@ async fn the_review_list_has_what_needs_the_user() {
     let to_review = strings(&["flagged", "uncategorized"]);
     assert_eq!(fixture.search(status(ToReview)).await, to_review);
 
+    // Without a payee, a row is to review only when its text recurs.
+    fixture.activity("again", "checking", "WITHDRAWAL", "10");
+    fixture.activity("once", "checking", "WITHDRAWAL", "10");
+    fixture.categorize(&[("again", FOOD), ("once", FOOD)]).await;
+    for (id, text) in [
+        ("no-row", "COBS BREAD 1"),
+        ("waiting", "COBS BREAD 2"),
+        ("again", "COBS BREAD 3"),
+        ("once", "LONELY DINER"),
+    ] {
+        fixture.execute(&format!(
+            "UPDATE activities SET description = '{text}' WHERE id = '{id}'"
+        ));
+    }
     fixture.execute(
         "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) \
          VALUES ('cafe', 'Cafe', 'cafe', '2026', '2026')",
     );
-    let to_review = strings(&["flagged", "no-row", "uncategorized", "waiting"]);
+    let to_review = strings(&["again", "flagged", "no-row", "uncategorized", "waiting"]);
     assert_eq!(fixture.search(status(ToReview)).await, to_review);
+    assert!(fixture
+        .search(status(NoPayee))
+        .await
+        .contains(&"once".into()));
     let without = CashActivitySearchRequest {
         payee_ids: Some(strings(&["__none__"])),
         ..Default::default()
@@ -842,7 +860,7 @@ async fn the_review_list_has_what_needs_the_user() {
         .unwrap();
     // The payee was also the second choice of a category for the cafe, so the
     // same pass categorized its other row.
-    let to_review = strings(&["flagged", "waiting"]);
+    let to_review = strings(&["again", "flagged", "waiting"]);
     assert_eq!(fixture.search(status(ToReview)).await, to_review);
 }
 

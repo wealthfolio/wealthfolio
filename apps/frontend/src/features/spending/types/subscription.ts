@@ -25,12 +25,17 @@ export interface Subscription extends SeriesTerms {
 export interface NewSubscription extends SeriesTerms {
   payeeId: string;
   status: "active" | "dismissed";
+  /** The payments it was found from or made from, which are kept with it. */
+  activityIds?: string[];
 }
 
 /** An omitted field is left as it is. */
 export interface UpdateSubscription {
-  status?: Exclude<SubscriptionStatus, "dismissed">;
+  status?: SubscriptionStatus;
   expectedAmount?: number;
+  cadence?: SubscriptionCadence;
+  /** YYYY-MM-DD: any day it is due; the others follow from it. */
+  anchorDate?: string;
 }
 
 export interface SeriesPayment {
@@ -56,6 +61,14 @@ export interface SubscriptionView extends Subscription {
   lastPayment: SeriesPayment | null;
   /** The same series saved again, which merging deletes, without dismissed ones. */
   duplicateIds: string[];
+  /** The payments found for it, oldest first, from the last two years. */
+  payments: SeriesPayment[];
+  /** What the expected amount comes to in a year, in its currency. */
+  yearlyAmount: number;
+  /** The category of the last payment, if it has one. */
+  categoryId: string | null;
+  /** For an active one, YYYY-MM-DD days it is due from the first of this month, for a year. */
+  dueDates: string[];
 }
 
 /** A recurring payment that was found, with no decision yet. */
@@ -75,6 +88,11 @@ export interface SubscriptionTotals {
   yearly: number | null;
   byCurrency: { currency: string; monthly: number; count: number }[];
   withoutRate: number;
+  /**
+   * This month, in the base currency: what was paid, and what is still
+   * expected before it ends. Null unless every subscription has a rate.
+   */
+  thisMonth: { paid: number; left: number } | null;
 }
 
 export interface SubscriptionsOverview {

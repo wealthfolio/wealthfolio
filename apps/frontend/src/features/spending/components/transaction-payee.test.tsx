@@ -111,7 +111,7 @@ function renderCard(item: CashActivity) {
   });
 }
 
-const search = () => screen.findByPlaceholderText("Search payees");
+const search = () => screen.findByPlaceholderText("Search or add a payee");
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -121,7 +121,7 @@ describe.each([
 ])("the payee of a transaction %s", (_layout, renderItem) => {
   it("comes first, and opens the list to change it without opening the transaction", async () => {
     const user = userEvent.setup();
-    renderItem(activity({ payee: { id: "p-cafe", name: "Corner Cafe" } }));
+    renderItem(activity({ payee: { id: "p-cafe", name: "Corner Cafe" }, payeeByHand: true }));
     expect(screen.getByText(/SQ \*CORNER 3021/)).toBeInTheDocument();
     expect(screen.getByText(/Lunch/)).toBeInTheDocument();
 
@@ -135,7 +135,7 @@ describe.each([
     expect(onSetPayee).toHaveBeenLastCalledWith(["a1"], null);
 
     await user.click(change);
-    await user.click(await screen.findByText("Set automatically"));
+    await user.click(await screen.findByText("Reset to automatic"));
     expect(onResumePayee).toHaveBeenCalledExactlyOnceWith(["a1"]);
     expect(shared.onEdit).not.toHaveBeenCalled();
   });
@@ -153,8 +153,28 @@ describe.each([
     await user.click(await screen.findByText('Add "New Dentist"'));
     expect(onSetPayee).toHaveBeenCalledExactlyOnceWith(["a1"], { name: "New Dentist" });
     await waitFor(() =>
-      expect(screen.queryByPlaceholderText("Search payees")).not.toBeInTheDocument(),
+      expect(screen.queryByPlaceholderText("Search or add a payee")).not.toBeInTheDocument(),
     );
+  });
+
+  it("offers the name its bank text gives, and no reset while untouched", async () => {
+    const user = userEvent.setup();
+    renderItem(activity({ suggestedPayeeName: "Corner" }));
+    await user.click(screen.getByRole("button", { name: "Set payee" }));
+    await search();
+    expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
+    await user.click(await screen.findByText('Add "Corner"'));
+    expect(onSetPayee).toHaveBeenCalledExactlyOnceWith(["a1"], { name: "Corner" });
+  });
+
+  it("lists first the payee that already has the suggested name", async () => {
+    const user = userEvent.setup();
+    renderItem(activity({ suggestedPayeeName: "corner  CAFE" }));
+    await user.click(screen.getByRole("button", { name: "Set payee" }));
+    await search();
+    const options = await screen.findAllByRole("option");
+    expect(options[0]).toHaveTextContent("Corner Cafe");
+    expect(screen.queryByText(/^Add "/)).not.toBeInTheDocument();
   });
 
   it("is hidden on a transfer between the user's accounts", () => {
@@ -204,7 +224,26 @@ it("changes the payee of the selection from the bulk bar", async () => {
   await user.click(open);
   await user.click(await screen.findByText("No payee"));
   await user.click(open);
-  await user.click(await screen.findByText("Set automatically"));
+  await user.click(await screen.findByText("Reset to automatic"));
   expect(onSetPayee.mock.calls).toEqual([[{ id: "p-cafe" }], [null]]);
   expect(onResumePayee).toHaveBeenCalledOnce();
+});
+
+it("offers no reset in the bulk bar when no selected payee was set by hand", async () => {
+  const user = userEvent.setup();
+  render(
+    <TransactionsBulkBar
+      selectedCount={2}
+      categoryScope="expense"
+      onCategorize={vi.fn()}
+      onTagEvent={vi.fn()}
+      onSetPayee={onSetPayee}
+      onDelete={vi.fn()}
+      onClearSelection={vi.fn()}
+    />,
+    { wrapper: Providers },
+  );
+  await user.click(screen.getByRole("button", { name: "Set payee" }));
+  expect(await screen.findByText("No payee")).toBeInTheDocument();
+  expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
 });

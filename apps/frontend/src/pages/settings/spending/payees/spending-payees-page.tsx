@@ -21,6 +21,7 @@ import { PayeeAvatar } from "@/features/spending/components/payee-avatar";
 import { PayeeDeleteDialog } from "@/features/spending/components/payee-delete-dialog";
 import { PayeeMergeDialog } from "@/features/spending/components/payee-merge-dialog";
 import { PayeeSheet } from "@/features/spending/components/payee-sheet";
+import { PayeeSuggestionsPrompt } from "@/features/spending/components/payee-suggestions";
 import { usePayees, usePayeeUsage } from "@/features/spending/hooks/use-payees";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import { normalizePayeeName, suggestPayeeMerges } from "@/features/spending/lib/payee";
@@ -105,17 +106,21 @@ export default function SpendingPayeesPage() {
             </EmptyContent>
           </Empty>
         ) : sorted.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Icons.Store />
-              </EmptyMedia>
-              <EmptyTitle>{t("spending:payees.none")}</EmptyTitle>
-              <EmptyDescription>{t("spending:payees.emptyDescription")}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="space-y-4">
+            <PayeeSuggestionsPrompt />
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Icons.Store />
+                </EmptyMedia>
+                <EmptyTitle>{t("spending:payees.none")}</EmptyTitle>
+                <EmptyDescription>{t("spending:payees.emptyDescription")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </div>
         ) : (
           <div className="space-y-4">
+            <PayeeSuggestionsPrompt />
             {suggestions.length > 0 && (
               <section className="bg-muted/30 rounded-md border p-4" aria-labelledby="merge-title">
                 <h2 id="merge-title" className="text-sm font-medium">
@@ -247,7 +252,7 @@ function PayeeRow({
     >
       <PayeeAvatar payee={payee} className="size-8" />
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="block truncate text-start text-sm font-medium">
+        <span dir="auto" className="block truncate text-sm font-medium rtl:text-right">
           {payee.name}
         </span>
         {usage && (

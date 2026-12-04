@@ -211,6 +211,8 @@ interface CashActivityFormProps {
     categoryTaxonomyId?: string;
     categoryId?: string;
     payee?: PayeeSummary | null;
+    payeeByHand?: boolean;
+    suggestedPayeeName?: string | null;
     transferLinkStatus?: TransferLinkStatus | null;
   };
   /** Called when user selects Transfer in creation mode; receives the selected spending account id */
@@ -1171,9 +1173,17 @@ export function CashActivityForm({
         }
         onChange={(next) => setPayeeChange(next ?? (activity ? null : undefined))}
         canCreate
+        suggestedName={activity?.suggestedPayeeName}
         canClear={!!activity || !!payeeChange}
-        onResume={activity ? () => setPayeeChange("automatic") : undefined}
-        placeholder={payeeChange === "automatic" ? t("spending:payees.automatic") : undefined}
+        // Only a choice made by hand has something to reset: a saved one is
+        // found again when saved, and an unsaved one is dropped.
+        onResume={
+          activity?.payeeByHand
+            ? () => setPayeeChange("automatic")
+            : activity && payeeChange !== undefined
+              ? () => setPayeeChange(undefined)
+              : undefined
+        }
         rowLabel={isMobile ? t("spending:payees.payee") : undefined}
         className={isMobile ? formRowClassName : pickerTriggerClassName}
       />

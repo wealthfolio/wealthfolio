@@ -55,8 +55,6 @@ export interface EventDetailPanelProps {
   dailySpendByDate?: Map<string, number>;
   baselinePeriod?: BaselinePeriod;
   onSelect: (id: string) => void;
-  /** The payees the event's summary is limited to, carried into its transactions. */
-  payeeIds?: string[];
 }
 
 export const EventDetailPanel: FC<EventDetailPanelProps> = ({
@@ -69,7 +67,6 @@ export const EventDetailPanel: FC<EventDetailPanelProps> = ({
   dailySpendByDate,
   baselinePeriod,
   onSelect,
-  payeeIds,
 }) => {
   const localizationSettings = useLocalizationSettings();
   const amountFormatting = useAmountFormatting();
@@ -182,7 +179,6 @@ export const EventDetailPanel: FC<EventDetailPanelProps> = ({
       buildCashflowUrl({
         startDate: event.startDate.slice(0, 10),
         endDate: event.endDate.slice(0, 10),
-        payeeIds,
       }),
     );
   };

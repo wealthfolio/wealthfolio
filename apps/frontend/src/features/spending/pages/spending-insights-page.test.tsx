@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, within } from "@/test/render";
+import { act, cleanup, render, screen, fireEvent, within } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -28,7 +28,10 @@ const {
   stageProps,
   sheetProps,
 } = vi.hoisted(() => ({
-  payees: { list: [] as { id: string; name: string; mergedIds: string[] }[] },
+  payees: {
+    list: [] as { id: string; name: string; mergedIds: string[] }[],
+    suggestions: [] as { key: string; name: string; transactionCount: number }[],
+  },
   cashRows: { items: [] as unknown[] },
   stageProps: { where: {} as Record<string, unknown>, when: {} as Record<string, unknown> },
   sheetProps: { category: {} as Record<string, unknown>, cell: {} as Record<string, unknown> },
@@ -73,6 +76,7 @@ vi.mock("../hooks/use-payees", async () => {
   return {
     usePayees: () => ({ data: payees.list }),
     usePayeeIndex: () => indexPayees(payees.list),
+    usePayeeSuggestions: () => ({ data: payees.suggestions }),
   };
 });
 vi.mock("../components/reports/insights/where-i-am-stage", () => ({
@@ -92,7 +96,7 @@ vi.mock("../components/reports/insights/what-changed-stage", () => ({
   ),
 }));
 vi.mock("../components/reports/insights/when-where-stage", () => ({
-  WhenWhereStage: (props: { taxonomyCategories: TaxonomyCategory[] }) => {
+  WhenWhereStage: (props: { taxonomyCategories: TaxonomyCategory[]; payees?: ReactNode }) => {
     stageProps.when = { ...props };
     return (
       <div>
@@ -100,12 +104,13 @@ vi.mock("../components/reports/insights/when-where-stage", () => ({
         <output data-testid="report-category-names">
           {props.taxonomyCategories.map((row) => row.name).join(" / ")}
         </output>
+        {props.payees}
       </div>
     );
   },
 }));
-vi.mock("../components/reports/insights/subscriptions-card", () => ({
-  SubscriptionsCard: () => <div>Subscriptions</div>,
+vi.mock("../components/reports/insights/recurring-stage", () => ({
+  RecurringStage: () => <div>Recurring stage</div>,
 }));
 vi.mock("../components/reports/category-transactions-sheet", () => ({
   CategoryTransactionsSheet: (props: Record<string, unknown>) => {
@@ -155,10 +160,11 @@ beforeEach(() => {
   insightQuery.mockReset();
   taxonomyData.categories = [];
   payees.list = [];
+  payees.suggestions = [];
   cashRows.items = [];
 });
 
-describe("payee filter", () => {
+describe("payees", () => {
   const renderWith = (search: string) =>
     render(
       <MemoryRouter initialEntries={[`/insights?tab=spending&${search}`]}>
@@ -174,50 +180,47 @@ describe("payee filter", () => {
     ];
   });
 
-  it("is not offered before there is a payee, and then changes nothing until used", () => {
-    renderWith("stage=where");
-    expect(screen.getByRole("button", { name: "Payee" })).toBeInTheDocument();
-    expect(insightQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
-    expect(stageProps.where.showBudget).toBe(true);
-
-    payees.list = [];
-    renderWith("stage=where");
-    expect(screen.getAllByRole("button", { name: "Payee" })).toHaveLength(1);
-  });
-
-  it("limits every figure, naming a merged payee by the one it was merged into", () => {
-    cashRows.items = [
-      { id: "cafe", payee: { id: "p-1" } },
-      { id: "bakery", payee: { id: "p-2" } },
-      { id: "none", payee: null },
-    ];
-    renderWith("stage=when&payees=p-old,p-1,__none__");
-    const payeeIds = ["__none__", "p-1"];
-    const limited = expect.objectContaining({ payeeIds });
+  it("filters nothing by payee, also from an old link", () => {
+    renderWith("stage=where&payees=p-1");
+    expect(screen.queryByRole("button", { name: "Payee" })).not.toBeInTheDocument();
     expect(insightQuery.mock.calls.length).toBeGreaterThan(0);
-    for (const [request] of insightQuery.mock.calls) expect(request).toEqual(limited);
-    expect(eventsQuery.mock.lastCall?.[0]).toEqual(limited);
-    expect(
-      (stageProps.when.heatmapActivities as { id: string }[]).map((activity) => activity.id),
-    ).toEqual(["cafe", "none"]);
-    expect(sheetProps.category.payeeIds).toEqual(payeeIds);
-    expect(sheetProps.cell.payeeIds).toEqual(payeeIds);
+    for (const [request] of insightQuery.mock.calls) expect(request.payeeIds).toBeUndefined();
+    expect(eventsQuery.mock.lastCall?.[0].payeeIds).toBeUndefined();
   });
 
-  it("is picked into the URL, hides the budget, and is cleared again", async () => {
+  it("shows top payees in When & where, and payments that repeat in their own tab", async () => {
     const user = userEvent.setup();
+    payees.suggestions = [{ key: "cafe", name: "Cafe", transactionCount: 3 }];
     renderWith("stage=where");
-    await user.click(screen.getByRole("button", { name: "Payee" }));
-    await user.click(await screen.findByRole("option", { name: "Bakery" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("payees=p-2");
-    expect(insightQuery.mock.lastCall?.[0].payeeIds).toEqual(["p-2"]);
-    expect(stageProps.where.showBudget).toBe(false);
-    expect(screen.queryByText("Subscriptions")).not.toBeInTheDocument();
+    expect(screen.queryByText("Top payees")).not.toBeInTheDocument();
+    expect(screen.queryByText("Recurring stage")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("option", { name: "Bakery" }));
-    expect(screen.getByTestId("location")).not.toHaveTextContent("payees");
-    expect(stageProps.where.showBudget).toBe(true);
-    expect(screen.getByText("Subscriptions")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "When & where" }));
+    expect(screen.getByText("Top payees")).toBeInTheDocument();
+    expect(screen.queryByText("Recurring stage")).not.toBeInTheDocument();
+
+    // A period means nothing for them, so none is picked there.
+    expect(screen.getByTestId("spending-period-header")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Recurring" }));
+    expect(screen.getByText("Recurring stage")).toBeInTheDocument();
+    expect(screen.queryByText("Top payees")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("spending-period-header")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("stage=recurring");
+  });
+
+  it("offers the payees found in bank texts where the payee cards are", () => {
+    payees.list = [];
+    renderWith("stage=when");
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    cleanup();
+
+    payees.suggestions = [
+      { key: "cafe", name: "Cafe", transactionCount: 3 },
+      { key: "bakery", name: "Bakery", transactionCount: 2 },
+    ];
+    renderWith("stage=when");
+    expect(screen.getByText("Names found for 5 transactions without a payee.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
   });
 });
 

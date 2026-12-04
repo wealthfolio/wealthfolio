@@ -2,15 +2,23 @@ import { act, render, screen, waitFor, within } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import type { Payee, PayeeUsage } from "@/features/spending/types/payee";
+import type { Payee, PayeeSuggestion, PayeeUsage } from "@/features/spending/types/payee";
 import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
+import {
+  PayeeSuggestionsCallout,
+  PayeeSuggestionsDialog,
+} from "@/features/spending/components/payee-suggestions";
 import SpendingPayeesPage from "./spending-payees-page";
 
 const mocks = vi.hoisted(() => ({
   payees: [] as unknown[],
+  suggestions: [] as unknown[],
+  acceptSuggestions: vi.fn(),
+  undoSuggestions: vi.fn(),
   usage: vi.fn(),
   createPayee: vi.fn(),
   updatePayee: vi.fn(),
@@ -41,6 +49,9 @@ vi.mock("@/lib/normalize-entity-image", async (importOriginal) => ({
 vi.mock("@/features/spending/adapters/payees", () => ({
   listPayees: () => Promise.resolve(mocks.payees),
   getPayeeUsage: () => mocks.usage(),
+  getPayeeSuggestions: () => Promise.resolve(mocks.suggestions),
+  acceptPayeeSuggestions: mocks.acceptSuggestions,
+  undoPayeeSuggestions: mocks.undoSuggestions,
   listPayeeBrands: () =>
     Promise.resolve([
       { key: "netflix", name: "Netflix", logo: "NFLX" },
@@ -106,6 +117,7 @@ beforeEach(() => {
     payee("p-2", "Corner Cafe", { icon: "Coffee", color: "#ef4444" }),
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
+  mocks.suggestions = [];
   for (const fn of [mocks.createPayee, mocks.updatePayee, mocks.mergePayee, mocks.deletePayee]) {
     fn.mockResolvedValue(undefined);
   }
@@ -132,10 +144,7 @@ it("lists payees by name with their totals, and shows one with its details", asy
     "href",
     "/activities?tab=spending&payees=p-1",
   );
-  expect(sheet.getByRole("link", { name: "View insights" })).toHaveAttribute(
-    "href",
-    "/insights?tab=spending&stage=where&payees=p-1",
-  );
+  expect(sheet.queryByRole("link", { name: "View insights" })).not.toBeInTheDocument();
 });
 
 it("hides the amounts in privacy mode", async () => {
@@ -336,4 +345,222 @@ it("adds a payee, but not one with a name already used", async () => {
   await user.click(sheet.getByRole("button", { name: "Add payee" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(mocks.createPayee.mock.calls[0][0]).toEqual({ name: "Dentist", icon: null, color: null });
+});
+
+const suggestion = (index: number): PayeeSuggestion => ({
+  key: `key-${index}`,
+  name: `Shop ${index}`,
+  transactionCount: 2,
+  total: 100 - index,
+  missingRates: false,
+  texts: [`SHOP ${index} #1`, `SHOP ${index} #2`],
+});
+
+it("offers the payees found in bank texts, and adds the ticked ones with a way back", async () => {
+  mocks.payees = [];
+  mocks.suggestions = Array.from({ length: 21 }, (_, index) => suggestion(index));
+  const applied = [{ payeeId: "p-new", created: true, activityIds: ["a1", "a2"] }];
+  mocks.acceptSuggestions.mockResolvedValue(applied);
+  const success = vi.spyOn(toast, "success");
+  const { user, refreshed } = renderPage();
+
+  expect(await screen.findByText("No payees yet.")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Names found for 42 transactions without a payee."),
+  ).toBeInTheDocument();
+  expect(mocks.acceptSuggestions).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  // The twenty with the most money are ticked.
+  expect(dialog.getByRole("checkbox", { name: "Include Shop 19" })).toBeChecked();
+  expect(dialog.getByRole("checkbox", { name: "Include Shop 20" })).not.toBeChecked();
+  expect(dialog.getByText("20 selected")).toBeInTheDocument();
+  expect(
+    dialog.queryByText("Amounts without an exchange rate are left out."),
+  ).not.toBeInTheDocument();
+
+  const name = dialog.getByRole("textbox", { name: "Payee name for Shop 0" });
+  await user.clear(name);
+  expect(dialog.getByRole("button", { name: "Add to 40 transactions" })).toBeDisabled();
+  await user.type(name, "Corner Shop");
+  await user.click(dialog.getByRole("checkbox", { name: "Include Shop 1" }));
+  await user.click(dialog.getByRole("button", { name: "Add to 38 transactions" }));
+
+  await waitFor(() => expect(mocks.acceptSuggestions).toHaveBeenCalledOnce());
+  const accepted = mocks.acceptSuggestions.mock.calls[0][0];
+  expect(accepted).toHaveLength(19);
+  expect(accepted[0]).toEqual({ key: "key-0", name: "Corner Shop" });
+  expect(accepted.map(({ key }: { key: string }) => key)).not.toContain("key-1");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(refreshed()).toContain(QueryKeys.SPENDING_PAYEES);
+
+  const [message, options] = success.mock.lastCall!;
+  expect(message).toBe("Payee updated on 2 transactions");
+  const action = (options as { action: { label: string; onClick: () => void } }).action;
+  expect(action.label).toBe("Undo");
+  mocks.undoSuggestions.mockResolvedValue(undefined);
+  await act(async () => action.onClick());
+  expect(mocks.undoSuggestions).toHaveBeenCalledExactlyOnceWith(applied);
+});
+
+it("undoes a large accept in batches the web server takes", async () => {
+  mocks.payees = [];
+  mocks.suggestions = [suggestion(0)];
+  const activityIds = Array.from({ length: 2_500 }, (_, index) => `a${index}`);
+  mocks.acceptSuggestions.mockResolvedValue([{ payeeId: "p-new", created: true, activityIds }]);
+  mocks.undoSuggestions.mockResolvedValue(undefined);
+  const success = vi.spyOn(toast, "success");
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  await user.click(await screen.findByRole("button", { name: "Add to 2 transactions" }));
+  await waitFor(() => expect(success).toHaveBeenCalled());
+  const { action } = success.mock.lastCall![1] as unknown as { action: { onClick: () => void } };
+  await act(async () => action.onClick());
+  const batches = mocks.undoSuggestions.mock.calls.map(([[batch]]) => batch.activityIds);
+  expect(batches.map((ids: string[]) => ids.length)).toEqual([1_000, 1_000, 500]);
+  expect(batches.flat()).toEqual(activityIds);
+});
+
+it("keeps a rename and counts only what is listed when the review refreshes", async () => {
+  const client = new QueryClient();
+  const dialog = (suggestions: PayeeSuggestion[]) => (
+    <QueryClientProvider client={client}>
+      <PayeeSuggestionsDialog suggestions={suggestions} onClose={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const user = userEvent.setup();
+  const { rerender } = render(dialog([suggestion(0), suggestion(1)]));
+  const name = screen.getByRole("textbox", { name: "Payee name for Shop 0" });
+  await user.clear(name);
+  await user.type(name, "Corner Shop");
+
+  // Shop 1 got its payee elsewhere, and Shop 2 was found meanwhile.
+  rerender(dialog([suggestion(0), suggestion(2)]));
+  expect(screen.getByRole("textbox", { name: "Payee name for Shop 0" })).toHaveValue("Corner Shop");
+  expect(screen.getByRole("textbox", { name: "Payee name for Shop 2" })).toHaveValue("Shop 2");
+  expect(screen.getByText("1 selected")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add to 2 transactions" })).toBeEnabled();
+});
+
+/** The avatar shows an image once a probe of it loads, which jsdom never does. */
+class LoadedImage extends EventTarget {
+  complete = true;
+  naturalWidth = 1;
+  onload: (() => void) | null = null;
+  set src(_: string) {
+    queueMicrotask(() => {
+      this.onload?.();
+      this.dispatchEvent(new Event("load"));
+    });
+  }
+}
+
+it("shows each name as the payee it adds to or creates, with its bank texts", async () => {
+  vi.stubGlobal("Image", LoadedImage);
+  const client = new QueryClient();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Netflix", texts: ["NETFLIX.COM"] }, suggestion(1)]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = (name: string) =>
+    screen.getByRole("textbox", { name: `Payee name for ${name}` }).closest("li")!;
+  const row = (name: string) => within(item(name));
+  const logo = (name: string) => item(name).querySelector("img")?.getAttribute("src");
+
+  // Netflix is a payee: it is added to, with its logo.
+  await waitFor(() => expect(row("Netflix").getByText("Already a payee")).toBeInTheDocument());
+  await waitFor(() => expect(logo("Netflix")).toBe("/ticker-logos/NFLX.png"));
+  expect(row("Shop 1").queryByText("Already a payee")).not.toBeInTheDocument();
+  expect(row("Shop 1").getByText("SHOP 1 #1")).toBeInTheDocument();
+  expect(row("Shop 1").getByText("+1 more")).toBeInTheDocument();
+
+  // Renamed to a payee's name, it is added to that payee.
+  const name = screen.getByRole("textbox", { name: "Payee name for Shop 1" });
+  await user.clear(name);
+  await user.type(name, "corner cafe");
+  expect(row("Shop 1").getByText("Already a payee")).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
+it("shows the payee a found name goes to, also one it had before a merge", async () => {
+  vi.stubGlobal("Image", LoadedImage);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Old Netflix", payeeId: "p-1" }]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = screen.getByRole("textbox", { name: "Payee name for Old Netflix" }).closest("li")!;
+  expect(await within(item).findByText("Already a payee")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
+  );
+  // Names are compared as the backend compares them.
+  const name = within(item).getByRole("textbox");
+  await userEvent.setup().type(name, "{Control>}a{/Control}old netflix ");
+  expect(name).toHaveValue("old netflix ");
+  expect(within(item).getByText("Already a payee")).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
+it("keeps what was changed in the review when the prompt changes its look", async () => {
+  const client = new QueryClient();
+  const callout = (prominent: boolean) => (
+    <QueryClientProvider client={client}>
+      <PayeeSuggestionsCallout suggestions={[suggestion(0), suggestion(1)]} prominent={prominent} />
+    </QueryClientProvider>
+  );
+  const user = userEvent.setup();
+  const { rerender } = render(callout(true));
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  const name = await screen.findByRole("textbox", { name: "Payee name for Shop 0" });
+  await user.clear(name);
+  await user.type(name, "Corner Shop");
+  await user.click(screen.getByRole("checkbox", { name: "Include Shop 1" }));
+
+  rerender(callout(false));
+  expect(screen.getByRole("textbox", { name: "Payee name for Shop 0" })).toHaveValue("Corner Shop");
+  expect(screen.getByRole("checkbox", { name: "Include Shop 1" })).not.toBeChecked();
+});
+
+it("shows a new payee's brand logo", async () => {
+  mocks.payees = [];
+  vi.stubGlobal("Image", LoadedImage);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Netflix" }]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = screen.getByRole("textbox", { name: "Payee name for Netflix" }).closest("li")!;
+  await waitFor(() =>
+    expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
+  );
+  expect(within(item).queryByText("Already a payee")).not.toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
+it("says when a total leaves out amounts without an exchange rate", async () => {
+  mocks.payees = [];
+  mocks.suggestions = [{ ...suggestion(0), missingRates: true }];
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("Amounts without an exchange rate are left out.")).toBeInTheDocument();
+});
+
+it("offers nothing while no bank text gives a payee", async () => {
+  mocks.payees = [];
+  renderPage();
+  expect(await screen.findByText("No payees yet.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
 });

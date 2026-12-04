@@ -159,6 +159,10 @@ pub struct NewSubscription {
     pub anchor_date: NaiveDate,
     pub expected_amount: Decimal,
     pub status: SubscriptionStatus,
+    /// The payments it was found from or made from. They are kept with it,
+    /// whatever their amount and day.
+    #[serde(default)]
+    pub activity_ids: Vec<String>,
 }
 
 impl NewSubscription {
@@ -182,14 +186,19 @@ impl NewSubscription {
 pub struct UpdateSubscription {
     pub status: Option<SubscriptionStatus>,
     pub expected_amount: Option<Decimal>,
+    pub cadence: Option<Cadence>,
+    /// Any day it is due; the others follow from it.
+    pub anchor_date: Option<NaiveDate>,
 }
 
 impl UpdateSubscription {
     pub fn validate(&self) -> Result<(), SpendingError> {
-        if self.status == Some(SubscriptionStatus::Dismissed) {
-            return Err(invalid("Cancel a saved subscription instead"));
-        }
         self.expected_amount.map_or(Ok(()), validate_amount)
+    }
+
+    /// Whether it changes the amount or the schedule.
+    pub fn changes_terms(&self) -> bool {
+        self.expected_amount.is_some() || self.cadence.is_some() || self.anchor_date.is_some()
     }
 }
 
@@ -266,6 +275,15 @@ pub struct SubscriptionView {
     /// The same series saved again, which merging deletes. Dismissed ones are
     /// left out, as there is nothing to decide about them.
     pub duplicate_ids: Vec<String>,
+    /// The payments found for it, oldest first, from the last two years.
+    pub payments: Vec<SeriesPayment>,
+    /// What the expected amount comes to in a year, in its currency.
+    pub yearly_amount: Decimal,
+    /// The category of the last payment, if it has one.
+    pub category_id: Option<String>,
+    /// For an active one, the days it is due from the first of this month,
+    /// for twelve months.
+    pub due_dates: Vec<NaiveDate>,
 }
 
 /// A found series the user has not decided about.
@@ -303,6 +321,17 @@ pub struct SubscriptionTotals {
     pub by_currency: Vec<CurrencyRunRate>,
     /// How many have no exchange rate.
     pub without_rate: usize,
+    /// In the base currency. None unless every one has an exchange rate.
+    pub this_month: Option<MonthProgress>,
+}
+
+/// The active subscriptions of a direction in the current month: what they
+/// paid, and what they still expect before it ends.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthProgress {
+    pub paid: Decimal,
+    pub left: Decimal,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

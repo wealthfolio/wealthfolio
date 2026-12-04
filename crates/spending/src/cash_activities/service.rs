@@ -19,8 +19,9 @@ use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezo
 
 use super::{
     model::{
-        CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-        CashActivitySortField, CashActivityStatusFilter, CashFlowBucket, CurrencyNet, NetSummary,
+        AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+        CashActivitySearchRequest, CashActivitySearchResponse, CashActivitySortField,
+        CashActivityStatusFilter, CashFlowBucket, CurrencyNet, NetSummary, PayeeSuggestion,
         PayeeUsage, SortDirection, TransferLinkStatus,
     },
     CASH_ACTIVITY_TYPES,
@@ -41,7 +42,9 @@ use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
 use crate::payees::{
-    normalize_payee, ActivityPayees, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
+    bank_text, normalize_payee, suggested_payee_name, suggestion_key, validate_payee_name,
+    ActivityPayees, NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
+    MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
 };
 use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
 use crate::settings::SpendingSettingsService;
@@ -141,6 +144,8 @@ impl CashActivityService {
             let id = &item.activity.id;
             item.payee = payees.payee(id).map(PayeeSummary::from);
             item.imported_payee = payees.imported_name(id).map(str::to_string);
+            item.payee_by_hand = payees.by_hand(id);
+            item.suggested_payee_name = proposed_payee_name(item, &payees);
         }
         Ok(items)
     }
@@ -192,6 +197,185 @@ impl CashActivityService {
         rows.retain(|row| payees.is_unresolved(&row.activity.id));
         rows.truncate(MAX_PAYEE_BATCH);
         Ok(rows)
+    }
+
+    /// The payees proposed for transactions without one, by the money they
+    /// cover. Nothing is stored: each call works them out again.
+    pub async fn payee_suggestions(
+        &self,
+        base: &str,
+        timezone: &str,
+    ) -> Result<Vec<PayeeSuggestion>> {
+        let timezone = parse_user_timezone_or_default(timezone);
+        let rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        let groups = suggestion_groups(&rows, &payees, MIN_SUGGESTED_TRANSACTIONS);
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let accounts = self
+            .settings
+            .get()
+            .await
+            .and_then(|s| self.resolve_target_accounts(None, &s.account_ids))?;
+        let mut suggestions: Vec<PayeeSuggestion> = groups
+            .into_iter()
+            .map(|(key, group)| {
+                let mut total = Decimal::ZERO;
+                let mut missing_rates = false;
+                for row in &group.rows {
+                    let Some(amount) = Decimal::from_f64_retain(row.net_amount.abs())
+                        .filter(|amount| !amount.is_zero())
+                    else {
+                        continue;
+                    };
+                    let account = accounts
+                        .currencies
+                        .get(&row.activity.account_id)
+                        .map(String::as_str);
+                    match self.net_amount_in_base(&row.activity, amount, base, account, timezone) {
+                        Some(amount) => total += amount,
+                        None => missing_rates = true,
+                    }
+                }
+                let name = group.name();
+                PayeeSuggestion {
+                    payee_id: payees.directory.find_by_name(&name).map(|p| p.id.clone()),
+                    transaction_count: group.rows.len(),
+                    total: decimal_to_f64(total.abs()),
+                    missing_rates,
+                    texts: group.texts(),
+                    name,
+                    key,
+                }
+            })
+            .collect();
+        suggestions.sort_by(|a, b| {
+            b.total
+                .total_cmp(&a.total)
+                .then(b.transaction_count.cmp(&a.transaction_count))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        Ok(suggestions)
+    }
+
+    /// Creates the payees of the accepted suggestions and sets them by hand on
+    /// the transactions of each that still have none, as a bulk set by the
+    /// user does. A suggestion whose transactions all got a payee since is
+    /// left out; one with fewer left is still set. Each suggestion is written
+    /// on its own.
+    pub async fn accept_payee_suggestions(
+        &self,
+        accepted: Vec<AcceptedPayeeSuggestion>,
+    ) -> Result<Vec<AppliedPayeeSuggestion>> {
+        let names = accepted
+            .iter()
+            .map(|suggestion| validate_payee_name(&suggestion.name))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut keys = HashSet::new();
+        if !accepted
+            .iter()
+            .all(|suggestion| keys.insert(&suggestion.key))
+        {
+            return Err(SpendingError::InvalidInput {
+                message: "A payee suggestion can be accepted only once".into(),
+            }
+            .into());
+        }
+        let rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        let groups = suggestion_groups(&rows, &payees, 1);
+        let mut applied: Vec<AppliedPayeeSuggestion> = Vec::new();
+        for (suggestion, name) in accepted.iter().zip(names) {
+            let Some(group) = groups.get(&suggestion.key) else {
+                continue;
+            };
+            let payee = self
+                .payees
+                .find_or_create(NewPayee {
+                    name,
+                    ..NewPayee::default()
+                })
+                .await?;
+            let created = payees.directory.get(&payee.id).is_none()
+                && !applied.iter().any(|done| done.payee_id == payee.id);
+            let activity_ids: Vec<String> = group
+                .rows
+                .iter()
+                .map(|row| row.activity.id.clone())
+                .collect();
+            for chunk in activity_ids.chunks(MAX_PAYEE_BATCH) {
+                self.payees
+                    .set_manual_if_unresolved(chunk, payee.id.clone())
+                    .await?;
+            }
+            applied.push(AppliedPayeeSuggestion {
+                payee_id: payee.id,
+                created,
+                activity_ids,
+            });
+        }
+        Ok(applied)
+    }
+
+    /// Undoes accepted suggestions: the transactions that still have the
+    /// payee they were given by hand find theirs automatically again, and a
+    /// payee accepting created is deleted once no transaction has it.
+    pub async fn undo_payee_suggestions(&self, applied: Vec<AppliedPayeeSuggestion>) -> Result<()> {
+        let in_scope: HashSet<String> = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?
+            .into_iter()
+            .map(|row| row.activity.id)
+            .collect();
+        let mut deletable = Vec::new();
+        for suggestion in &applied {
+            let ids: Vec<String> = suggestion
+                .activity_ids
+                .iter()
+                .filter(|id| in_scope.contains(*id))
+                .cloned()
+                .collect();
+            let links = self.payees.links_for_activities(&ids).await?;
+            let unchanged: Vec<String> = ids
+                .into_iter()
+                .filter(|id| {
+                    links.get(id).is_some_and(|link| {
+                        link.source == PAYEE_SOURCE_MANUAL
+                            && link.payee_id.as_deref() == Some(suggestion.payee_id.as_str())
+                    })
+                })
+                .collect();
+            for chunk in unchanged.chunks(MAX_PAYEE_BATCH) {
+                self.payees.resume_automatic(chunk).await?;
+            }
+            if suggestion.created && unchanged.len() == suggestion.activity_ids.len() {
+                deletable.push(suggestion.payee_id.as_str());
+            }
+        }
+        if deletable.is_empty() {
+            return Ok(());
+        }
+        let shown: HashSet<String> = self
+            .list(CashActivityFilter::default())
+            .await?
+            .into_iter()
+            .filter_map(|row| row.payee.map(|payee| payee.id))
+            .collect();
+        for payee_id in deletable {
+            if !shown.contains(payee_id) {
+                self.payees.delete(payee_id).await?;
+            }
+        }
+        Ok(())
     }
 
     /// The accounts of transactions whose payees may all be changed.
@@ -295,10 +479,13 @@ impl CashActivityService {
         // A day more, as `since` starts earlier where the user is east of UTC.
         let start = since.checked_sub_days(Days::new(1)).unwrap_or(since);
         let rows = self
-            .list(CashActivityFilter {
+            .list_without_payees(CashActivityFilter {
                 start_date: Some(format!("{start}T00:00:00Z")),
                 ..CashActivityFilter::default()
             })
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
             .await?;
         let mut found = RecurringPayments::default();
         for row in rows {
@@ -319,9 +506,15 @@ impl CashActivityService {
                 CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
                 _ => continue,
             };
-            let Some(payee) = row.payee else {
+            let Some(payee) = payees.payee(&row.activity.id).map(PayeeSummary::from) else {
                 continue;
             };
+            let subscription_id = payees.subscription_id(&row.activity.id);
+            let category_id = row
+                .effective_allocations()
+                .into_iter()
+                .max_by(|a, b| a.amount.abs().cmp(&b.amount.abs()))
+                .map(|allocation| allocation.category_id);
             found.payments.push(PayeePayment {
                 payee,
                 direction,
@@ -334,6 +527,8 @@ impl CashActivityService {
                     // Only spending can be excluded. In part, it still shows.
                     excluded: direction == PaymentDirection::Outflow
                         && row.visible_spending_amount == 0.0,
+                    category_id,
+                    subscription_id: subscription_id.map(str::to_string),
                 },
             });
         }
@@ -493,6 +688,8 @@ impl CashActivityService {
                     event_id,
                     payee: None,
                     imported_payee: None,
+                    payee_by_hand: false,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -702,6 +899,23 @@ impl CashActivityService {
             self.activity_repo.as_ref(),
             self.account_repo.as_ref(),
         )?;
+        // Without a payee, a transaction is to review only when its text
+        // recurs among all Spending transactions, whatever the filters: one
+        // seen once is left to the user.
+        let recurring_without_payee = if req.status == CashActivityStatusFilter::ToReview {
+            let mut spending: Vec<Activity> = activities
+                .iter()
+                .filter(|a| CASH_ACTIVITY_TYPES.contains(&a.effective_type()))
+                .cloned()
+                .collect();
+            retain_classified_cash_activities(&mut spending, &account_types);
+            let payees = self.payees_of(spending.iter().map(|a| &a.id)).await?;
+            recurring_without_payee(&spending, &payees, |a| {
+                cash_flow_bucket_for(a, &account_types, &transfer_groups)
+            })
+        } else {
+            HashSet::new()
+        };
         activities.retain(|a| target_accounts.contains(&a.account_id));
         // A row's balance counts every earlier row of the account, so it is
         // taken here, before the filters below narrow the list.
@@ -863,7 +1077,9 @@ impl CashActivityService {
                     CashActivityStatusFilter::ToReview => {
                         if !a.needs_review
                             && has_category
-                            && !(has_payees && lacks_payee(&a.id, bucket))
+                            && !(has_payees
+                                && lacks_payee(&a.id, bucket)
+                                && recurring_without_payee.contains(&a.id))
                         {
                             return false;
                         }
@@ -1010,6 +1226,8 @@ impl CashActivityService {
                     event_id,
                     payee: None,
                     imported_payee: None,
+                    payee_by_hand: false,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount: decimal_to_f64(net),
                     net_amount_base,
@@ -1132,6 +1350,8 @@ impl CashActivityService {
                     event_id,
                     payee: None,
                     imported_payee: None,
+                    payee_by_hand: false,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -1779,6 +1999,136 @@ fn group_splits(splits: &[ActivitySplit]) -> HashMap<&str, Vec<&ActivitySplit>> 
             .push(split);
     }
     map
+}
+
+/// The transactions of a payee suggestion, which have no payee yet.
+struct SuggestionGroup<'a> {
+    names: HashMap<String, usize>,
+    texts: HashMap<&'a str, usize>,
+    rows: Vec<&'a CashActivity>,
+}
+
+impl SuggestionGroup<'_> {
+    /// The name most of its texts give.
+    fn name(&self) -> String {
+        most_frequent(&self.names)
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn texts(&self) -> Vec<String> {
+        most_frequent(&self.texts)
+            .take(3)
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Most frequent first, then in order.
+fn most_frequent<K: AsRef<str> + Ord>(counts: &HashMap<K, usize>) -> impl Iterator<Item = &str> {
+    let mut counts: Vec<(&K, &usize)> = counts.iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    counts.into_iter().map(|(key, _)| key.as_ref())
+}
+
+/// Spending whose payee was not found yet, grouped by the payee
+/// their bank text names. Groups of fewer than `min` rows are left out.
+fn suggestion_groups<'a>(
+    rows: &'a [CashActivity],
+    payees: &'a ActivityPayees,
+    min: usize,
+) -> HashMap<String, SuggestionGroup<'a>> {
+    let mut groups: HashMap<String, SuggestionGroup<'a>> = HashMap::new();
+    // Income may have a payee, but is not asked for one.
+    for row in rows
+        .iter()
+        .filter(|row| row.cash_flow_bucket == CashFlowBucket::Spending)
+    {
+        let Some((text, name)) = proposed_payee(row, payees) else {
+            continue;
+        };
+        let group = groups
+            .entry(suggestion_key(&name))
+            .or_insert_with(|| SuggestionGroup {
+                names: HashMap::new(),
+                texts: HashMap::new(),
+                rows: Vec::new(),
+            });
+        *group.names.entry(name).or_default() += 1;
+        *group.texts.entry(text).or_default() += 1;
+        group.rows.push(row);
+    }
+    groups.retain(|_, group| group.rows.len() >= min);
+    groups
+}
+
+/// The spending without a payee whose text at least
+/// [`MIN_SUGGESTED_TRANSACTIONS`] of them share: the payee it names, else the
+/// text as similar rows compare it. Income may have a payee, but one without
+/// is never to review.
+fn recurring_without_payee(
+    activities: &[Activity],
+    payees: &ActivityPayees,
+    bucket: impl Fn(&Activity) -> CashFlowBucket,
+) -> HashSet<String> {
+    let mut by_text: HashMap<String, Vec<&str>> = HashMap::new();
+    for activity in activities {
+        if bucket(activity) != CashFlowBucket::Spending || !payees.is_unresolved(&activity.id) {
+            continue;
+        }
+        let Some(text) = payee_text(activity, payees)
+            .map(|text| {
+                suggested_payee_name(text)
+                    .map(|name| suggestion_key(&name))
+                    .unwrap_or_else(|| normalize_payee(text))
+            })
+            .filter(|text| !text.is_empty())
+        else {
+            continue;
+        };
+        by_text.entry(text).or_default().push(&activity.id);
+    }
+    by_text
+        .into_values()
+        .filter(|ids| ids.len() >= MIN_SUGGESTED_TRANSACTIONS)
+        .flatten()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a transaction is spending or income whose payee was not found yet.
+fn lacks_payee(row: &CashActivity, payees: &ActivityPayees) -> bool {
+    matches!(
+        row.cash_flow_bucket,
+        CashFlowBucket::Spending | CashFlowBucket::Income
+    ) && payees.is_unresolved(&row.activity.id)
+}
+
+/// The bank text of a transaction without a payee, and the name proposed
+/// from it.
+fn proposed_payee<'a>(
+    row: &'a CashActivity,
+    payees: &'a ActivityPayees,
+) -> Option<(&'a str, String)> {
+    if !lacks_payee(row, payees) {
+        return None;
+    }
+    let text = payee_text(&row.activity, payees)?;
+    Some((text, suggested_payee_name(text)?))
+}
+
+fn proposed_payee_name(row: &CashActivity, payees: &ActivityPayees) -> Option<String> {
+    proposed_payee(row, payees).map(|(_, name)| name)
+}
+
+/// The text a transaction's payee is proposed from.
+fn payee_text<'a>(activity: &'a Activity, payees: &'a ActivityPayees) -> Option<&'a str> {
+    bank_text(
+        payees.imported_name(&activity.id),
+        activity.description.as_deref(),
+        activity.notes.as_deref(),
+    )
 }
 
 /// The text similar transactions share: the description, or the note.
@@ -3181,6 +3531,328 @@ mod tests {
             let response = service.search(request, None, "UTC").await.unwrap();
             assert_eq!(shown(response.items), found, "{text:?}");
         }
+    }
+
+    fn described(id: &str, activity_type: &str, amount: i64, text: Option<&str>) -> Activity {
+        Activity {
+            description: text.map(str::to_string),
+            ..cash_row(id, activity_type, amount, "USD")
+        }
+    }
+
+    fn with_payees(
+        activities: Vec<Activity>,
+        payees: &Arc<crate::payees::testing::MemoryPayees>,
+    ) -> (CashActivityService, Arc<MockAssignmentRepo>) {
+        let (mut service, assignments, _) = make_service_with(activities);
+        service.payees = payees.clone();
+        (service, assignments)
+    }
+
+    fn payee_names(payees: &crate::payees::testing::MemoryPayees) -> Vec<String> {
+        let mut names: Vec<String> = payees
+            .payees
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|payee| payee.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Spending and income still without a payee are grouped by the name their
+    /// bank text gives, by money. Rows the user cleared, rows naming a payee
+    /// this device does not have, texts seen once and aggregators without a
+    /// merchant are left out.
+    #[tokio::test]
+    async fn payee_suggestions_group_rows_without_a_payee_by_their_name() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Acme Payroll");
+        payees.add_payee("Starbucks");
+        payees.set_link("cleared", None, None, "manual");
+        payees.set_link("deleted", Some("gone"), None, "import");
+        payees.set_link("imported", None, Some("STARBUCKS #77"), "import");
+        payees.set_link("has-one", Some("Starbucks"), None, "import");
+        let (service, _) = with_payees(
+            vec![
+                described("s1", "WITHDRAWAL", 5, Some("STARBUCKS STORE 04287")),
+                described("s2", "WITHDRAWAL", 7, Some("STARBUCKS 1123 TORONTO ON")),
+                described("cleared", "WITHDRAWAL", 50, Some("STARBUCKS STORE 9")),
+                described("deleted", "WITHDRAWAL", 50, Some("STARBUCKS STORE 9")),
+                described("imported", "WITHDRAWAL", 3, None),
+                described("has-one", "WITHDRAWAL", 40, Some("STARBUCKS")),
+                described("once", "WITHDRAWAL", 500, Some("LONELY DINER 1")),
+                described("pp1", "WITHDRAWAL", 100, Some("PAYPAL *")),
+                described("pp2", "WITHDRAWAL", 100, Some("PAYPAL *")),
+                described("sq1", "WITHDRAWAL", 4, Some("SQ *MORNING OWL #1")),
+                described("sq2", "WITHDRAWAL", 6, Some("SQ *MORNING OWL #2")),
+                described("d1", "DEPOSIT", 900, Some("ACME PAYROLL")),
+                described("d2", "DEPOSIT", 900, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+
+        let suggestions = service.payee_suggestions("USD", "UTC").await.unwrap();
+        let found: Vec<_> = suggestions
+            .iter()
+            .map(|s| {
+                let payee = s.payee_id.as_deref();
+                (
+                    s.key.as_str(),
+                    s.name.as_str(),
+                    s.transaction_count,
+                    s.total,
+                    payee,
+                )
+            })
+            .collect();
+        // Income may have a payee, but none is proposed for it.
+        assert_eq!(
+            found,
+            [
+                ("starbucks", "Starbucks", 3, 15.0, Some("Starbucks")),
+                ("morning owl", "Morning Owl", 2, 10.0, None),
+            ]
+        );
+        assert_eq!(
+            suggestions[0].texts,
+            [
+                "STARBUCKS #77",
+                "STARBUCKS 1123 TORONTO ON",
+                "STARBUCKS STORE 04287"
+            ]
+        );
+        assert!(payees.writes.load(std::sync::atomic::Ordering::SeqCst) == 0);
+        assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
+    }
+
+    /// Accepting sets the payees by hand on the rows still without one,
+    /// creating those that do not exist. Undoing makes untouched rows
+    /// automatic again and deletes a created payee nothing has any more; a
+    /// row the user changed since keeps its payee, and so does its payee.
+    #[tokio::test]
+    async fn accepted_payee_suggestions_are_set_by_hand_and_can_be_undone() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Acme Payroll");
+        payees.set_link("s3", None, Some("STARBUCKS #77"), "import");
+        let (service, _) = with_payees(
+            vec![
+                described("s1", "WITHDRAWAL", 5, Some("STARBUCKS STORE 04287")),
+                described("s2", "WITHDRAWAL", 7, Some("STARBUCKS 1123 TORONTO ON")),
+                described("s3", "WITHDRAWAL", 3, None),
+                described("sq1", "WITHDRAWAL", 4, Some("SQ *MORNING OWL #1")),
+                described("sq2", "WITHDRAWAL", 6, Some("SQ *MORNING OWL #2")),
+                described("d1", "DEPOSIT", 900, Some("ACME PAYROLL")),
+                described("d2", "DEPOSIT", 900, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+        let accept = |key: &str, name: &str| AcceptedPayeeSuggestion {
+            key: key.into(),
+            name: name.into(),
+        };
+
+        let invalid = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("acme payroll", " "),
+            ])
+            .await;
+        assert!(invalid.is_err());
+        let twice = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("starbucks", "Starbucks Coffee"),
+            ])
+            .await;
+        assert!(twice.is_err());
+        assert_eq!(payee_names(&payees), ["Acme Payroll"], "nothing is written");
+
+        // One of a reviewed pair gets a payee meanwhile; the other is still set.
+        payees.set_link("sq1", Some("Acme Payroll"), None, "manual");
+
+        let mut applied = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("morning owl", "Morning Owl Café"),
+                accept("acme payroll", "Acme Payroll"),
+                accept("no-such-group", "Nobody"),
+            ])
+            .await
+            .unwrap();
+        for suggestion in &mut applied {
+            suggestion.activity_ids.sort();
+        }
+        let summary: Vec<_> = applied
+            .iter()
+            .map(|a| (a.payee_id.as_str(), a.created, a.activity_ids.join(",")))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Starbucks", true, "s1,s2,s3".to_string()),
+                ("Morning Owl Café", true, "sq2".to_string()),
+            ],
+            "income is never suggested, so it is not accepted either"
+        );
+        let manual = |payee: &str| Some((Some(payee.to_string()), "manual".to_string()));
+        assert_eq!(payees.link("s1"), manual("Starbucks"));
+        assert_eq!(payees.link("s3"), manual("Starbucks"));
+        assert_eq!(payees.link("sq2"), manual("Morning Owl Café"));
+        assert_eq!(payees.link("d1"), None);
+        assert!(service
+            .payee_suggestions("USD", "UTC")
+            .await
+            .unwrap()
+            .is_empty());
+
+        // The user changes one row before undoing.
+        payees.set_link("s1", Some("Acme Payroll"), None, "manual");
+        service.undo_payee_suggestions(applied).await.unwrap();
+
+        assert_eq!(payees.link("s1"), manual("Acme Payroll"));
+        assert_eq!(payees.link("s2"), None);
+        assert_eq!(payees.link("s3"), Some((None, "import".to_string())));
+        assert_eq!(payees.link("sq1"), manual("Acme Payroll"));
+        assert_eq!(payees.link("sq2"), None);
+        assert_eq!(payees.link("d2"), None);
+        assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
+    }
+
+    /// Undone in batches, a created payee is deleted with the last of them.
+    #[tokio::test]
+    async fn a_created_payee_goes_with_the_last_undo_batch() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described("b1", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("b2", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+            ],
+            &payees,
+        );
+        let applied = service
+            .accept_payee_suggestions(vec![AcceptedPayeeSuggestion {
+                key: "cobs bread".into(),
+                name: "Cobs".into(),
+            }])
+            .await
+            .unwrap();
+        let [suggestion] = applied.as_slice() else {
+            panic!("one suggestion applied: {applied:?}");
+        };
+        for (id, left) in [("b1", vec!["Cobs".to_string()]), ("b2", vec![])] {
+            let batch = AppliedPayeeSuggestion {
+                activity_ids: vec![id.to_string()],
+                ..suggestion.clone()
+            };
+            service.undo_payee_suggestions(vec![batch]).await.unwrap();
+            assert_eq!(payee_names(&payees), left, "after {id}");
+        }
+    }
+
+    /// Once there are payees, a row without one is to review only when its
+    /// text recurs among rows without one, over all dates.
+    #[tokio::test]
+    async fn rows_without_a_payee_are_to_review_only_when_their_text_recurs() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Starbucks");
+        let mut old = described("old", "WITHDRAWAL", 5, Some("COBS BREAD 1"));
+        old.activity_date = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 1, 1, 0, 0, 0).unwrap();
+        let (service, assignments) = with_payees(
+            vec![
+                old,
+                described("new", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+                described("once", "WITHDRAWAL", 5, Some("LONELY DINER")),
+                described("hydro", "WITHDRAWAL", 5, Some("ONLINE BILL PAYMENT HYDRO")),
+                described("telco", "WITHDRAWAL", 5, Some("ONLINE BILL PAYMENT TELCO")),
+                described("fee", "FEE", 5, Some("ACME STORE 1")),
+                described("charge", "WITHDRAWAL", 5, Some("ACME STORE 2")),
+                described("pay1", "DEPOSIT", 5, Some("ACME PAYROLL")),
+                described("pay2", "DEPOSIT", 5, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+        let mut categorized: Vec<_> = ["old", "new", "once", "hydro", "telco", "charge", "fee"]
+            .map(|id| spending_assignment(id, "cat_food"))
+            .to_vec();
+        categorized.extend(["pay1", "pay2"].map(|id| ActivityTaxonomyAssignment {
+            taxonomy_id: INCOME_TAXONOMY.to_string(),
+            ..spending_assignment(id, "inc_salary")
+        }));
+        *assignments.assignments.lock().unwrap() = categorized;
+        let found = |status, start: Option<&str>, types: Option<&str>| {
+            let service = &service;
+            let request = CashActivitySearchRequest {
+                status,
+                start_date: start.map(str::to_string),
+                activity_types: types.map(|kind| vec![kind.to_string()]),
+                limit: 50,
+                ..Default::default()
+            };
+            async move {
+                let response = service.search(request, None, "UTC").await.unwrap();
+                let mut ids: Vec<String> = response
+                    .items
+                    .into_iter()
+                    .map(|row| row.activity.id)
+                    .collect();
+                ids.sort();
+                ids
+            }
+        };
+        use CashActivityStatusFilter::{NoPayee, ToReview};
+        // Two payees behind the same first words do not recur, and income
+        // without a payee is never to review.
+        assert_eq!(
+            found(ToReview, None, None).await,
+            ["charge", "fee", "new", "old"]
+        );
+        assert_eq!(
+            found(ToReview, Some("2026-06-01T00:00:00Z"), None).await,
+            ["charge", "fee", "new"]
+        );
+        // Filtered to one type, a row still recurs through one of another.
+        assert_eq!(
+            found(ToReview, None, Some("WITHDRAWAL")).await,
+            ["charge", "new", "old"]
+        );
+        assert_eq!(
+            found(NoPayee, None, None).await,
+            ["charge", "fee", "hydro", "new", "old", "once", "pay1", "pay2", "telco"]
+        );
+    }
+
+    /// A row without a payee carries the name proposed from its text, and a
+    /// row the user set or cleared says so.
+    #[tokio::test]
+    async fn rows_say_their_proposed_payee_and_whether_it_was_set_by_hand() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.set_link("cleared", None, None, "manual");
+        let (service, _) = with_payees(
+            vec![
+                described("open", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("cleared", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+                described("aggregator", "WITHDRAWAL", 5, Some("PAYPAL *")),
+            ],
+            &payees,
+        );
+        let mut rows: Vec<_> = service
+            .list(CashActivityFilter::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.activity.id, row.suggested_payee_name, row.payee_by_hand))
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                ("aggregator".to_string(), None, false),
+                ("cleared".to_string(), None, true),
+                ("open".to_string(), Some("Cobs Bread".to_string()), false),
+            ]
+        );
     }
 
     #[tokio::test]

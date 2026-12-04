@@ -39,7 +39,7 @@ function Destination() {
   return <p data-testid="destination">{location.pathname + location.search}</p>;
 }
 
-it("keeps the payee filter when opening an event's transactions", async () => {
+it("opens an event's transactions for its dates", async () => {
   render(
     <MemoryRouter initialEntries={["/insights"]}>
       <Routes>
@@ -53,7 +53,6 @@ it("keeps the payee filter when opening an event's transactions", async () => {
               currency="USD"
               heatmapActivities={[]}
               onSelect={vi.fn()}
-              payeeIds={["p-1"]}
             />
           }
         />
@@ -65,6 +64,6 @@ it("keeps the payee filter when opening an event's transactions", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Tag transactions in this period" }));
 
   expect(screen.getByTestId("destination")).toHaveTextContent(
-    "/activities?tab=spending&from=2026-11-02&to=2026-11-06&payees=p-1",
+    "/activities?tab=spending&from=2026-11-02&to=2026-11-06",
   );
 });

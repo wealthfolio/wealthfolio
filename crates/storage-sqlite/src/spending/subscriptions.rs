@@ -15,7 +15,9 @@ use uuid::Uuid;
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::spending_subscriptions;
-use crate::spending::payees::{load_directory, require_payee};
+use crate::spending::payees::{
+    find_link, load_directory, require_payee, save_link, ActivityPayeeDB,
+};
 use wealthfolio_core::errors::ValidationError;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::recurring::{
@@ -130,6 +132,29 @@ fn delete_all(
     Ok(())
 }
 
+/// Keeps payments with a subscription, on their payee rows. One without a
+/// row has no payee, and is no payment of it.
+fn keep_payments(
+    tx: &mut DbWriteTx<'_>,
+    id: &str,
+    activity_ids: Vec<String>,
+) -> wealthfolio_core::Result<()> {
+    for activity_id in activity_ids {
+        let Some(link) = find_link(tx.conn(), &activity_id)? else {
+            continue;
+        };
+        if link.subscription_id.as_deref() == Some(id) {
+            continue;
+        }
+        let row = ActivityPayeeDB {
+            subscription_id: Some(id.to_string()),
+            ..link
+        };
+        save_link(tx, &row)?;
+    }
+    Ok(())
+}
+
 pub struct SubscriptionRepository {
     pool: Arc<DbPool>,
     writer: WriteHandle,
@@ -147,10 +172,11 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
         Ok(load(&mut *get_connection(&self.pool)?)?)
     }
 
-    async fn decide(&self, decision: NewSubscription) -> Result<Subscription> {
+    async fn decide(&self, mut decision: NewSubscription) -> Result<Subscription> {
         let saved = self
             .writer
             .exec_tx(move |tx| {
+                let payments = std::mem::take(&mut decision.activity_ids);
                 let payees = load_directory(tx.conn())?;
                 let now = Utc::now();
                 let new = Subscription {
@@ -176,6 +202,7 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     existing.status = new.status;
                     existing.updated_at = now;
                     save_changed(tx, &existing)?;
+                    keep_payments(tx, &existing.id, payments)?;
                     return Ok(existing);
                 }
                 let row = SubscriptionDB::from(&new);
@@ -184,13 +211,19 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     .execute(tx.conn())
                     .map_err(StorageError::from)?;
                 tx.insert(&row)?;
+                keep_payments(tx, &new.id, payments)?;
                 Ok(new)
             })
             .await?;
         Ok(saved)
     }
 
-    async fn update(&self, id: &str, patch: UpdateSubscription) -> Result<Subscription> {
+    async fn update(
+        &self,
+        id: &str,
+        patch: UpdateSubscription,
+        payments: Vec<String>,
+    ) -> Result<Subscription> {
         let id = id.to_string();
         let saved = self
             .writer
@@ -198,29 +231,42 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                 let stored = load(tx.conn())?;
                 let payees = load_directory(tx.conn())?;
                 let mut subscription = require(stored.clone(), &id)?;
+                let duplicates = resolve_subscriptions(stored, &payees)
+                    .into_iter()
+                    .find(|saved| saved.subscription.id == id)
+                    .map(|saved| saved.duplicates)
+                    .unwrap_or_default();
                 if let Some(status) = patch.status {
                     // Without its payee it would be active and not shown.
                     if status == SubscriptionStatus::Active {
                         require_payee(&payees, &subscription.payee_id)?;
                     }
+                    // A duplicate that is not dismissed would count in its place.
+                    if status == SubscriptionStatus::Dismissed {
+                        delete_all(tx, duplicates.clone())?;
+                    }
                     subscription.status = status;
                 }
-                if let Some(amount) = patch.expected_amount {
-                    // Its dismissed duplicates would not be duplicates of the
-                    // new amount, and would be listed beside it.
-                    let duplicates = resolve_subscriptions(stored, &payees)
-                        .into_iter()
-                        .find(|saved| saved.subscription.id == id)
-                        .map(|saved| saved.duplicates)
-                        .unwrap_or_default();
+                // Its dismissed duplicates would not be duplicates of the new
+                // amount or schedule, and would be listed beside it.
+                if patch.changes_terms() && patch.status != Some(SubscriptionStatus::Dismissed) {
                     delete_all(
                         tx,
                         duplicates.into_iter().filter(Subscription::is_dismissed),
                     )?;
+                }
+                if let Some(amount) = patch.expected_amount {
                     subscription.expected_amount = amount;
+                }
+                if let Some(cadence) = patch.cadence {
+                    subscription.cadence = cadence;
+                }
+                if let Some(anchor_date) = patch.anchor_date {
+                    subscription.anchor_date = anchor_date;
                 }
                 subscription.updated_at = Utc::now();
                 save_changed(tx, &subscription)?;
+                keep_payments(tx, &subscription.id, payments)?;
                 Ok(subscription)
             })
             .await?;

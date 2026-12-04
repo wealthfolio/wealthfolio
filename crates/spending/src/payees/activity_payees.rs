@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 
-use super::{accepts_automatic_payee, ActivityPayee, Payee, PayeeDirectory, PayeeRepositoryTrait};
+use super::{
+    accepts_automatic_payee, ActivityPayee, Payee, PayeeDirectory, PayeeRepositoryTrait,
+    PAYEE_SOURCE_MANUAL,
+};
 
 /// In a payee filter, the transactions without a payee: not resolved, cleared
 /// by the user, or naming one this device does not have.
@@ -32,6 +35,18 @@ impl ActivityPayees {
     /// or whose payee this device does not have, is settled.
     pub fn is_unresolved(&self, activity_id: &str) -> bool {
         accepts_automatic_payee(self.links.get(activity_id), &self.directory, false)
+    }
+
+    /// Whether the user set or cleared the transaction's payee by hand.
+    pub fn by_hand(&self, activity_id: &str) -> bool {
+        self.links
+            .get(activity_id)
+            .is_some_and(|link| link.source == PAYEE_SOURCE_MANUAL)
+    }
+
+    /// The recurring payment the transaction is kept with, as stored.
+    pub fn subscription_id(&self, activity_id: &str) -> Option<&str> {
+        self.links.get(activity_id)?.subscription_id.as_deref()
     }
 
     /// The name the transaction's source gave its payee.

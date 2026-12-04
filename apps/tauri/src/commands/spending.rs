@@ -16,8 +16,8 @@ use wealthfolio_spending::budget::{
     BudgetSnapshot, NewBudgetGroup, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
 };
 use wealthfolio_spending::cash_activities::{
-    CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-    PayeeUsage,
+    AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+    CashActivitySearchRequest, CashActivitySearchResponse, PayeeSuggestion, PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, ImportPresetResult, NewCategorizationRule,
@@ -647,6 +647,45 @@ pub async fn resume_activity_payees(
         .map_err(|e| format!("Failed to resume automatic payees: {}", e))
 }
 
+/// The payees proposed for transactions without one.
+#[tauri::command]
+pub async fn get_payee_suggestions(state: ProfileAccess) -> Result<Vec<PayeeSuggestion>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .payee_suggestions(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to suggest payees: {}", e))
+}
+
+/// Creates the accepted payees and sets them on the transactions without one.
+#[tauri::command]
+pub async fn accept_payee_suggestions(
+    accepted: Vec<AcceptedPayeeSuggestion>,
+    state: ProfileAccess,
+) -> Result<Vec<AppliedPayeeSuggestion>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .accept_payee_suggestions(accepted)
+        .await
+        .map_err(|e| format!("Failed to accept payee suggestions: {}", e))
+}
+
+/// Undoes accepted payee suggestions.
+#[tauri::command]
+pub async fn undo_payee_suggestions(
+    applied: Vec<AppliedPayeeSuggestion>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .undo_payee_suggestions(applied)
+        .await
+        .map_err(|e| format!("Failed to undo payee suggestions: {}", e))
+}
+
 /// The saved subscriptions, the recurring payments found now, and totals.
 #[tauri::command]
 pub async fn get_subscriptions(state: ProfileAccess) -> Result<SubscriptionsOverview, String> {
@@ -681,7 +720,7 @@ pub async fn update_subscription(
     let context = state.context()?;
     context
         .subscription_service()
-        .update(&id, patch)
+        .update(&id, patch, &context.get_timezone())
         .await
         .map_err(|e| format!("Failed to update subscription: {}", e))
 }

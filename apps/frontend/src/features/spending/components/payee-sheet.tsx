@@ -299,7 +299,7 @@ function PayeeDetails({
           <h3 className="text-muted-foreground">{t("spending:payees.importedNames")}</h3>
           <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
             {usage.importedNames.map((name) => (
-              <li key={name} dir="auto" className="break-words">
+              <li key={name} dir="auto" className="break-words rtl:text-right">
                 {name}
               </li>
             ))}
@@ -309,9 +309,6 @@ function PayeeDetails({
       <div className="flex flex-wrap gap-4">
         <Link to={`/activities?tab=spending&payees=${payee.id}`} className={link}>
           {t("spending:payees.openTransactions")}
-        </Link>
-        <Link to={`/insights?tab=spending&stage=where&payees=${payee.id}`} className={link}>
-          {t("spending:payees.openInsights")}
         </Link>
       </div>
     </section>

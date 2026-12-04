@@ -21,8 +21,8 @@ use wealthfolio_spending::budget::{
     BudgetSnapshot, NewBudgetGroup, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
 };
 use wealthfolio_spending::cash_activities::{
-    CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-    PayeeUsage,
+    AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+    CashActivitySearchRequest, CashActivitySearchResponse, PayeeSuggestion, PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, NewCategorizationRule, UpdateCategorizationRule,
@@ -589,6 +589,54 @@ async fn resume_activity_payees(
     Ok(())
 }
 
+/// The payees proposed for transactions without one.
+async fn get_payee_suggestions(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<PayeeSuggestion>>> {
+    let (base_currency, timezone) = (state.base_currency()?, state.timezone()?);
+    Ok(Json(
+        state
+            .cash_activity_service
+            .payee_suggestions(&base_currency, &timezone)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct AcceptPayeeSuggestionsBody {
+    accepted: Vec<AcceptedPayeeSuggestion>,
+}
+
+/// Creates the accepted payees and sets them on the transactions without one.
+async fn accept_payee_suggestions(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<AcceptPayeeSuggestionsBody>,
+) -> ApiResult<Json<Vec<AppliedPayeeSuggestion>>> {
+    Ok(Json(
+        state
+            .cash_activity_service
+            .accept_payee_suggestions(body.accepted)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct UndoPayeeSuggestionsBody {
+    applied: Vec<AppliedPayeeSuggestion>,
+}
+
+/// Undoes accepted payee suggestions.
+async fn undo_payee_suggestions(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<UndoPayeeSuggestionsBody>,
+) -> ApiResult<()> {
+    state
+        .cash_activity_service
+        .undo_payee_suggestions(body.applied)
+        .await?;
+    Ok(())
+}
+
 /// The saved subscriptions, the recurring payments found now, and totals.
 async fn get_subscriptions(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -615,7 +663,13 @@ async fn update_subscription(
     Path(id): Path<String>,
     Json(patch): Json<UpdateSubscription>,
 ) -> ApiResult<Json<Subscription>> {
-    Ok(Json(state.subscription_service.update(&id, patch).await?))
+    let timezone = state.timezone()?;
+    Ok(Json(
+        state
+            .subscription_service
+            .update(&id, patch, &timezone)
+            .await?,
+    ))
 }
 
 /// Deletes the duplicates of a subscription. Returns the ID of the one kept.
@@ -1069,6 +1123,14 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/payees/{id}/merge", post(merge_payee))
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))
+        .route(
+            "/spending/payee-suggestions",
+            get(get_payee_suggestions).post(accept_payee_suggestions),
+        )
+        .route(
+            "/spending/payee-suggestions/undo",
+            post(undo_payee_suggestions),
+        )
         .route(
             "/spending/subscriptions",
             get(get_subscriptions).post(decide_subscription),
