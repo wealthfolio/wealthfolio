@@ -758,6 +758,41 @@ fn synced_quote_day_is_taken(
     Ok(taken.count > 0)
 }
 
+/// Whether a synced account would be a second copy of a broker account this
+/// device already holds under another id. Each device's broker sync creates
+/// its own account, and those creates don't sync, so an edit made on another
+/// device can name an id this device doesn't have. Matched on the broker
+/// account id alone, as broker sync matches accounts.
+fn synced_account_copies_a_broker_account(
+    conn: &mut SqliteConnection,
+    fields: &[(String, serde_json::Value)],
+    id: &str,
+) -> Result<bool> {
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+    let Some(provider_account_id) = fields
+        .iter()
+        .find(|(column, _)| column == "provider_account_id")
+        .and_then(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(false);
+    };
+    let copies = diesel::sql_query(
+        "SELECT count(*) AS count FROM accounts \
+         WHERE provider_account_id = ? \
+           AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)",
+    )
+    .bind::<diesel::sql_types::Text, _>(provider_account_id)
+    .bind::<diesel::sql_types::Text, _>(id)
+    .get_result::<Count>(conn)
+    .map_err(StorageError::from)?;
+    Ok(copies.count > 0)
+}
+
 fn synced_snapshot_payload_is_safe(fields: &[(String, serde_json::Value)]) -> bool {
     let source = fields
         .iter()
@@ -2677,6 +2712,14 @@ fn apply_remote_event_lww_tx(
                         log::warn!(
                             "Skipping synced quote '{}': another quote of its asset and source holds its day",
                             entity_id_value
+                        );
+                        applied_entity_change = false;
+                    }
+                    if entity == SyncEntity::Account
+                        && synced_account_copies_a_broker_account(conn, &fields, &entity_id_value)?
+                    {
+                        log::warn!(
+                            "Skipping a synced account: this device holds its broker account under another id"
                         );
                         applied_entity_change = false;
                     }
@@ -11884,5 +11927,298 @@ mod tests {
             .expect("count categories");
         assert_eq!(category_count, 0);
         assert!(!repo.has_applied_event("evt-orphan-iso").expect("applied"));
+    }
+
+    /// This device's own copy of a broker account, as its broker sync made it.
+    fn insert_broker_account_for_test(
+        conn: &mut SqliteConnection,
+        account_id: &str,
+        provider_account_id: &str,
+    ) {
+        insert_account_for_test(conn, account_id).expect("insert account");
+        diesel::update(accounts::table.find(account_id))
+            .set((
+                accounts::provider.eq("SNAPTRADE"),
+                accounts::provider_account_id.eq(provider_account_id),
+            ))
+            .execute(conn)
+            .expect("link broker account");
+    }
+
+    /// An edit another device made to its own copy of a broker account.
+    fn broker_account_event(
+        account_id: &str,
+        provider_account_id: Option<&str>,
+        op: SyncOperation,
+        timestamp: &str,
+        seq: i64,
+    ) -> ReplayBatchEvent {
+        let mut payload = account_payload(account_id, "unused", provider_account_id);
+        payload["platform_id"] = serde_json::Value::Null;
+        (
+            SyncEntity::Account,
+            account_id.to_string(),
+            op,
+            format!("evt-{account_id}-{seq}"),
+            timestamp.to_string(),
+            seq,
+            payload,
+        )
+    }
+
+    async fn apply_one(repo: &AppSyncRepository, event: ReplayBatchEvent) -> bool {
+        let (entity, entity_id, op, event_id, timestamp, seq, payload) = event;
+        repo.apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .expect("apply event")
+    }
+
+    fn count_account_activities(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> i64 {
+        let mut conn = get_connection(pool).expect("conn");
+        activities::table
+            .filter(activities::account_id.eq(account_id))
+            .select(count_star())
+            .first(&mut conn)
+            .expect("count activities")
+    }
+
+    #[tokio::test]
+    async fn replay_skips_a_second_copy_of_a_broker_account() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_cash_activity_for_test(&mut conn, "act-b", "acc-b").expect("activity");
+        }
+
+        // The other device edits its own copy, which this device doesn't have.
+        let update = broker_account_event(
+            "acc-a",
+            Some("broker-1"),
+            SyncOperation::Update,
+            "2026-03-01T00:00:10Z",
+            1,
+        );
+        assert!(!apply_one(&repo, update.clone()).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(count_account_rows(&pool, "acc-b"), 1);
+        // Recorded as applied, as a skipped quote is, without a conflict clock.
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-a")
+            .expect("metadata")
+            .is_none());
+
+        // The same event again, a create, and a newer edit with another
+        // provider name add no copy either.
+        assert!(!apply_one(&repo, update).await);
+        assert!(
+            !apply_one(
+                &repo,
+                broker_account_event(
+                    "acc-a",
+                    Some("broker-1"),
+                    SyncOperation::Create,
+                    "2026-03-01T00:00:20Z",
+                    2,
+                ),
+            )
+            .await
+        );
+        let mut other_provider = broker_account_event(
+            "acc-a",
+            Some("broker-1"),
+            SyncOperation::Update,
+            "2026-03-01T00:00:30Z",
+            3,
+        );
+        other_provider.6["provider"] = serde_json::json!("PLAID");
+        assert!(!apply_one(&repo, other_provider).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+
+        // Deleting the other device's id leaves this device's account and its
+        // activity alone.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                4,
+            ),
+        )
+        .await;
+        assert_eq!(count_account_rows(&pool, "acc-b"), 1);
+        assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_adds_a_broker_account_once_this_device_has_none() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+        assert!(
+            !apply_one(
+                &repo,
+                broker_account_event(
+                    "acc-a",
+                    Some("broker-1"),
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+            )
+            .await
+        );
+
+        // Once this device's own copy is gone, a newer edit brings the account in.
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::delete(accounts::table.find("acc-b"))
+                .execute(&mut conn)
+                .expect("delete own copy");
+        }
+        assert!(
+            apply_one(
+                &repo,
+                broker_account_event(
+                    "acc-a",
+                    Some("broker-1"),
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:20Z",
+                    2,
+                ),
+            )
+            .await
+        );
+        assert_eq!(count_account_rows(&pool, "acc-a"), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_still_applies_accounts_that_are_not_a_second_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            // Two copies already here: an edit to one of them still applies.
+            insert_broker_account_for_test(&mut conn, "acc-dup", "broker-1");
+        }
+
+        let cases = [
+            // This device has the id, though another account shares its broker id.
+            ("acc-dup", Some("broker-1"), "Renamed copy"),
+            // A broker account this device doesn't have.
+            ("acc-new", Some("broker-2"), "New broker account"),
+            // A manual account, and a blank broker id.
+            ("acc-manual", None, "Manual"),
+            ("acc-blank", Some("  "), "Blank broker id"),
+        ];
+        for (seq, (account_id, provider_account_id, name)) in cases.into_iter().enumerate() {
+            let mut event = broker_account_event(
+                account_id,
+                provider_account_id,
+                SyncOperation::Update,
+                "2026-03-01T00:00:10Z",
+                seq as i64 + 1,
+            );
+            event.6["name"] = serde_json::json!(name);
+            assert!(apply_one(&repo, event).await, "{account_id} applies");
+            let mut conn = get_connection(&pool).expect("conn");
+            let stored: String = accounts::table
+                .find(account_id)
+                .select(accounts::name)
+                .first(&mut conn)
+                .expect("stored account");
+            assert_eq!(stored, name);
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_page_skips_a_second_copy_of_a_broker_account() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_portfolio_for_test(&mut conn, "pf-dup", "Duplicate").expect("portfolio");
+        }
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![
+                broker_account_event(
+                    "acc-a",
+                    Some("broker-1"),
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+                // A record for the skipped id has no account to point at.
+                (
+                    SyncEntity::PortfolioAccount,
+                    "pfm_pf-dup_acc-a".to_string(),
+                    SyncOperation::Create,
+                    "evt-pfm-dup".to_string(),
+                    "2026-03-01T00:00:11Z".to_string(),
+                    2,
+                    serde_json::json!({
+                        "id": "pfm_pf-dup_acc-a",
+                        "portfolio_id": "pf-dup",
+                        "account_id": "acc-a",
+                        "sort_order": 0,
+                        "created_at": "2026-03-01T00:00:11Z"
+                    }),
+                ),
+                platform_create_event("platform-dup", 3),
+            ])
+            .await
+            .expect("the page applies");
+
+        assert_eq!(applied, 1);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(count_account_rows(&pool, "acc-b"), 1);
+        assert_eq!(count_platform_rows(&pool, "platform-dup"), 1);
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(!repo.has_applied_event("evt-pfm-dup").expect("applied"));
+    }
+
+    #[tokio::test]
+    async fn replay_page_adds_a_broker_account_after_deleting_the_copy_it_replaces() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+
+        repo.apply_remote_events_lww_batch(vec![
+            broker_account_event(
+                "acc-b",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:10Z",
+                1,
+            ),
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Update,
+                "2026-03-01T00:00:11Z",
+                2,
+            ),
+        ])
+        .await
+        .expect("the page applies");
+
+        assert_eq!(count_account_rows(&pool, "acc-b"), 0);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 1);
     }
 }
