@@ -80,6 +80,7 @@ export interface NewCustomProviderSource {
 }
 
 export interface TestSourceRequest {
+  publicOnly?: boolean;
   format: "json" | "html" | "html_table" | "csv";
   url: string;
   pricePath: string;

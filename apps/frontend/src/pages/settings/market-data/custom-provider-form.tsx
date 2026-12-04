@@ -50,6 +50,7 @@ const DOCS_URL = "https://wealthfolio.app/docs/guide/custom-providers/";
 // Real required-field checking is done in the `superRefine` below, gated by
 // `latestEnabled` / `historicalEnabled`.
 const sourceSchema = z.object({
+  publicOnly: z.boolean().optional(),
   format: z.enum(["json", "html", "html_table", "csv"]).default("json"),
   url: z.string().default(""),
   pricePath: z.string().default(""),
@@ -140,6 +141,7 @@ function sourceDefaults(
 ): SourceFormValues {
   return source
     ? {
+        publicOnly: source.publicOnly,
         format: source.format ?? "json",
         url: source.url,
         pricePath: source.pricePath,
@@ -469,7 +471,7 @@ function CustomProviderFormContent({
         kind: "latest" | "historical",
       ): NewCustomProviderSource => ({
         kind,
-        publicOnly: provider?.sources.find((source) => source.kind === kind)?.publicOnly,
+        publicOnly: src.publicOnly,
         format: src.format,
         url: src.url,
         pricePath: src.pricePath,
