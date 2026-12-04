@@ -189,6 +189,8 @@ mod tests {
             // A word that also leads other payees' text is no brand alone.
             ("ROGERS CENTRE CONCESSIONS", "Rogers Centre Concessions"),
             ("ROGERS WIRELESS 0412", "Rogers Wireless"),
+            ("PUMA ENERGY #123", "Puma Energy"),
+            ("INTACT DENTAL CLINIC", "Intact Dental Clinic"),
             ("DELTA DENTAL OF CA", "Delta Dental Of"),
             ("E-TRANSFER ROSS SMITH", "Ross Smith"),
         ] {

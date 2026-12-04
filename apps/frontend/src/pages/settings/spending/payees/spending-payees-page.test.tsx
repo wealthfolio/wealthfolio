@@ -502,6 +502,11 @@ it("shows the payee a found name goes to, also one it had before a merge", async
   await waitFor(() =>
     expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
   );
+  // Names are compared as the backend compares them.
+  const name = within(item).getByRole("textbox");
+  await userEvent.setup().type(name, "{Control>}a{/Control}old netflix ");
+  expect(name).toHaveValue("old netflix ");
+  expect(within(item).getByText("Already a payee")).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
 
