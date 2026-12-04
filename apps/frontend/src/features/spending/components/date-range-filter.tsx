@@ -13,9 +13,18 @@ import {
   type FormattingApi,
 } from "@wealthfolio/ui";
 
+import type { DatePeriodPresetId } from "../lib/date-period-presets";
 import { monthRange } from "../lib/month-period";
 import { yearRange } from "../lib/year-period";
 import { DatePeriodPicker } from "./date-period-picker";
+
+const ACTIVITY_PRESET_IDS = [
+  "all",
+  "thisMonth",
+  "lastMonth",
+  "last3Months",
+  "yearToDate",
+] as const satisfies readonly DatePeriodPresetId[];
 
 interface DateRangeFilterProps {
   value: DateRange | undefined;
@@ -52,15 +61,11 @@ function summarize(
   return null;
 }
 
-/**
- * The Date filter of a toolbar: a button that opens the period picker, where a
- * whole month or year, or a custom range with either end open, can be chosen.
- */
 export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
   const isActive = !!value?.from || !!value?.to;
-  const summary = summarize(value, t, formatting);
+  const rangeSummary = summarize(value, t, formatting);
   const label = title ?? t("common:date");
 
   return (
@@ -71,10 +76,13 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
       maxYear={new Date().getFullYear()}
       allowOpenEnded
       align="start"
+      layout="inline-range"
+      presetIds={ACTIVITY_PRESET_IDS}
+      onPresetSelect={(_, range) => onChange(range)}
       onCustomMonthChange={(month) => onChange(month ? monthRange(month) : undefined)}
       onCustomYearChange={(year) => onChange(year !== null ? yearRange(year) : undefined)}
       onCustomRangeChange={(range) => onChange(range?.from || range?.to ? range : undefined)}
-      trigger={
+      trigger={(presetLabel) => (
         <Button
           variant="outline"
           size="sm"
@@ -85,17 +93,17 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
         >
           <Icons.PlusCircle className="me-2 h-4 w-4" />
           {label}
-          {isActive && summary && (
+          {isActive && (presetLabel ?? rangeSummary) && (
             <>
               <Separator orientation="vertical" className="mx-2 h-4" />
               <Badge variant="secondary" className="text-foreground rounded-sm px-1 font-normal">
                 {/* Isolated, so a right-to-left page keeps the range in its own order. */}
-                <bdi>{summary}</bdi>
+                <bdi>{presetLabel ?? rangeSummary}</bdi>
               </Badge>
             </>
           )}
         </Button>
-      }
+      )}
     />
   );
 }

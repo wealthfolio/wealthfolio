@@ -119,6 +119,7 @@
     "hide": "Ocultar"
   },
   "datePicker": {
+    "invalidDate": "Introduce una fecha válida.",
     "dateLabel": "Fecha",
     "pick": "Elige una fecha",
     "time": "Hora",
@@ -139,6 +140,7 @@
     "yearPlaceholder": "aaaa"
   },
   "dateRange": {
+    "reversed": "La fecha de inicio es posterior a la fecha de fin.",
     "pick": "Elige un rango de fechas",
     "notSet": "Sin definir",
     "chooseCustom": "Elige un rango de fechas personalizado",

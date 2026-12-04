@@ -591,7 +591,7 @@ export function parseLocalizedDecimalString(value: string, locale: string): stri
 const localizedMonths = new Map<string, Map<string, number>>();
 const localizedNumberParsers = new Map<string, NumberParser>();
 
-function normalizeLocalizedDigits(value: string, locale: string): string {
+export function normalizeLocalizedDigits(value: string, locale: string): string {
   let parser = localizedNumberParsers.get(locale);
   if (!parser) {
     parser = new NumberParser(locale, { style: "decimal" });
