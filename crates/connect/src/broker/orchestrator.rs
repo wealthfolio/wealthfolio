@@ -290,7 +290,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
 
         // Build the accounts_needing_setup list - sync-enabled accounts with trackingMode=NOT_SET
         // This ensures the "review" toast appears on every sync until user configures all accounts
-        let accounts_needing_setup: Vec<NewAccountInfo> = self
+        let mut accounts_needing_setup: Vec<NewAccountInfo> = self
             .sync_service
             .get_synced_accounts()
             .map_err(|e| format!("Failed to get synced accounts: {}", e))?
@@ -310,6 +310,17 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                 institution_name: acc.platform_id.clone(),
             })
             .collect();
+
+        // Accounts this run created are announced once; they already have a tracking mode
+        // and stay listed on the Connect page until the user reviews them.
+        for created in &accounts_result.new_accounts_info {
+            if !accounts_needing_setup
+                .iter()
+                .any(|acc| acc.local_account_id == created.local_account_id)
+            {
+                accounts_needing_setup.push(created.clone());
+            }
+        }
 
         let new_accounts: Option<Vec<NewAccountInfo>> = if accounts_needing_setup.is_empty() {
             None
@@ -579,6 +590,7 @@ mod tests {
         activity_state: Option<BrokerSyncState>,
         upsert_result: (usize, usize, Vec<String>, usize),
         holdings_result: (HoldingsDiff, usize, Vec<String>),
+        created_accounts: Vec<NewAccountInfo>,
         calls: Mutex<MockSyncServiceCalls>,
     }
 
@@ -614,7 +626,7 @@ mod tests {
                 updated: 0,
                 skipped: 0,
                 created_accounts: Vec::new(),
-                new_accounts_info: Vec::new(),
+                new_accounts_info: self.created_accounts.clone(),
             })
         }
 
@@ -814,6 +826,34 @@ mod tests {
         assert_eq!(*api.connection_calls.lock().unwrap(), 0);
         orchestrator(service).sync_all(&api).await.unwrap();
         assert_eq!(*api.connection_calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_reports_accounts_created_by_this_run_for_review() {
+        let service = Arc::new(MockSyncService {
+            created_accounts: vec![NewAccountInfo {
+                local_account_id: "local-card".into(),
+                provider_account_id: "broker-card".into(),
+                default_name: "Credit card".into(),
+                currency: "USD".into(),
+                institution_name: Some("Citi".into()),
+            }],
+            ..Default::default()
+        });
+        let api = MockBrokerApiClient::default();
+
+        let first = orchestrator(service).sync_all(&api).await.unwrap();
+        let reported = first.new_accounts.expect("created account is reported");
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].local_account_id, "local-card");
+
+        // A later run creates nothing, so an account that already has a tracking
+        // mode is not announced again.
+        let later = orchestrator(Arc::new(MockSyncService::default()))
+            .sync_all(&api)
+            .await
+            .unwrap();
+        assert!(later.new_accounts.is_none());
     }
 
     #[tokio::test]

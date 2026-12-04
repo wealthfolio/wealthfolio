@@ -60,6 +60,8 @@ struct ApiConnection {
     updated_at: Option<String>,
     name: Option<String>,
     status: Option<String>,
+    #[serde(default)]
+    known_limitations: Vec<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -539,6 +541,7 @@ impl BrokerApiClient for ConnectApiClient {
                     disabled_date: None,
                     updated_at: c.updated_at,
                     name: c.name,
+                    known_limitations: c.known_limitations,
                 }
             })
             .collect();

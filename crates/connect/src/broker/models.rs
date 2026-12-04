@@ -176,6 +176,10 @@ pub struct BrokerConnection {
 
     /// Connection name (user-assigned)
     pub name: Option<String>,
+
+    /// What the cloud knows this brokerage cannot provide, as short phrases to show the user
+    #[serde(default)]
+    pub known_limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -659,6 +663,10 @@ pub struct SyncResult {
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
 
+/// Key in the account metadata marking an account broker sync created that the user
+/// has not reviewed yet. Written once by `to_meta_json`; the review sheet removes it.
+pub(super) const PENDING_REVIEW_META_KEY: &str = "pending_review";
+
 impl BrokerAccount {
     /// Get the currency, preferring the direct currency field, then balance currency,
     /// then base currency if provided, defaulting to USD.
@@ -716,6 +724,7 @@ impl BrokerAccount {
             "broker_account_type": self.account_type,
             "broker_raw_type": self.raw_type,
             RAW_TYPE_META_KEY: self.raw_type,
+            PENDING_REVIEW_META_KEY: true,
             "is_paper": self.is_paper,
             "sync_enabled": self.sync_enabled,
             "shared_with_household": self.shared_with_household,
@@ -842,6 +851,18 @@ mod tests {
         assert_eq!(meta["broker_account_type"], "TFSA");
         assert_eq!(meta["broker_raw_type"], "registered_account");
         assert_eq!(meta["raw_type"], "registered_account");
+    }
+
+    #[test]
+    fn marks_new_broker_account_as_pending_review() {
+        let meta: serde_json::Value = serde_json::from_str(
+            &BrokerAccount::default()
+                .to_meta_json()
+                .expect("broker account metadata"),
+        )
+        .expect("valid json metadata");
+
+        assert_eq!(meta["pending_review"], true);
     }
 }
 
