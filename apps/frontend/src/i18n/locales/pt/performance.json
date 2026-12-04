@@ -190,6 +190,28 @@
     "distributions": "Distribuições",
     "distributions_desc": "Dinheiro retirado da conta"
   },
+  "risk": {
+    "title": "Risco",
+    "close": "Fechar detalhes do risco",
+    "peak": "Pico",
+    "low": "Mínimo",
+    "recovered": "Recuperação",
+    "days_one": "{{count}} dia",
+    "days_many": "{{count}} dias",
+    "days_other": "{{count}} dias",
+    "not_recovered": "Ainda não",
+    "ratios_title": "Rentabilidade por unidade de risco",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rentabilidade anual por cada 1% de volatilidade",
+    "sortino": "Sortino",
+    "sortino_desc": "Conta apenas as quedas",
+    "calmar": "Calmar",
+    "calmar_desc": "Rentabilidade anual por cada 1% da maior queda",
+    "more_return": "Mais rentabilidade",
+    "more_volatility": "Mais volatilidade",
+    "map_hint": "Quanto mais inclinada a linha tracejada, maior a rentabilidade pelo risco assumido.",
+    "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado."
+  },
   "metric_info": {
     "time_weighted_return": "A rentabilidade ponderada por tempo (TWR) mostra como seus investimentos se saíram, como se você nunca tivesse adicionado ou retirado dinheiro. Use-a para comparar com um índice. A partir de um ano, também é mostrada como taxa anual.",
     "money_weighted_return": "A rentabilidade ponderada por dinheiro (MWR) mostra quanto seu dinheiro realmente rendeu, considerando quando você o adicionou ou retirou: a única taxa de crescimento que transforma o que você aportou, menos o que retirou, no que você tem hoje. A partir de um ano, também é mostrada como taxa anual.",

@@ -189,6 +189,27 @@
     "distributions": "Ausschüttungen",
     "distributions_desc": "Vom Konto abgehobene Barmittel"
   },
+  "risk": {
+    "title": "Risiko",
+    "close": "Risikodetails schließen",
+    "peak": "Hoch",
+    "low": "Tief",
+    "recovered": "Erholt",
+    "days_one": "{{count}} Tag",
+    "days_other": "{{count}} Tage",
+    "not_recovered": "Noch nicht",
+    "ratios_title": "Rendite pro Risikoeinheit",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Jahresrendite je 1 % Volatilität",
+    "sortino": "Sortino",
+    "sortino_desc": "Zählt nur die Rückgänge",
+    "calmar": "Calmar",
+    "calmar_desc": "Jahresrendite je 1 % des größten Rückgangs",
+    "more_return": "Mehr Rendite",
+    "more_volatility": "Mehr Volatilität",
+    "map_hint": "Je steiler die gestrichelte Linie, desto mehr Rendite für das eingegangene Risiko.",
+    "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar."
+  },
   "metric_info": {
     "time_weighted_return": "Die zeitgewichtete Rendite (TWR) zeigt, wie sich Ihre Anlagen entwickelt haben, als hätten Sie nie Geld ein- oder ausgezahlt. Sie eignet sich für den Vergleich mit einem Index. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",
     "money_weighted_return": "Die geldgewichtete Rendite (MWR) zeigt, was Ihr Geld tatsächlich verdient hat, unter Berücksichtigung, wann Sie ein- oder ausgezahlt haben: die eine Wachstumsrate, mit der aus Ihren Einzahlungen abzüglich Ihrer Auszahlungen Ihr heutiger Wert wird. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",

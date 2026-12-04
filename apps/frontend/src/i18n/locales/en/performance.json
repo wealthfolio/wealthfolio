@@ -189,6 +189,27 @@
     "distributions": "Distributions",
     "distributions_desc": "Cash withdrawn from the account"
   },
+  "risk": {
+    "title": "Risk",
+    "close": "Close risk details",
+    "peak": "Peak",
+    "low": "Low",
+    "recovered": "Recovered",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "not_recovered": "Not yet",
+    "ratios_title": "Return per unit of risk",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Yearly return for each 1% of volatility",
+    "sortino": "Sortino",
+    "sortino_desc": "Counts only the falls",
+    "calmar": "Calmar",
+    "calmar_desc": "Yearly return for each 1% of the worst drop",
+    "more_return": "More return",
+    "more_volatility": "More volatility",
+    "map_hint": "A steeper dashed line means more return for the risk taken.",
+    "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed."
+  },
   "metric_info": {
     "time_weighted_return": "Time-weighted return (TWR) shows how your investments did, as if you never added or withdrew money. Use it to compare with an index. From one year on, it is also shown as a yearly rate.",
     "money_weighted_return": "Money-weighted return (MWR) shows what your money actually earned, counting when you added or withdrew it: the one rate of growth that turns what you put in, less what you took out, into what you have now. From one year on, it is also shown as a yearly rate.",

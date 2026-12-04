@@ -190,6 +190,28 @@
     "distributions": "Distribuzioni",
     "distributions_desc": "Liquidità prelevata dal conto"
   },
+  "risk": {
+    "title": "Rischio",
+    "close": "Chiudi dettagli del rischio",
+    "peak": "Massimo",
+    "low": "Minimo",
+    "recovered": "Recupero",
+    "days_one": "{{count}} giorno",
+    "days_many": "{{count}} giorni",
+    "days_other": "{{count}} giorni",
+    "not_recovered": "Non ancora",
+    "ratios_title": "Rendimento per unità di rischio",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rendimento annuo per ogni 1% di volatilità",
+    "sortino": "Sortino",
+    "sortino_desc": "Conta solo i ribassi",
+    "calmar": "Calmar",
+    "calmar_desc": "Rendimento annuo per ogni 1% del ribasso massimo",
+    "more_return": "Più rendimento",
+    "more_volatility": "Più volatilità",
+    "map_hint": "Più la linea tratteggiata è ripida, maggiore è il rendimento per il rischio assunto.",
+    "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile."
+  },
   "metric_info": {
     "time_weighted_return": "Il rendimento ponderato nel tempo (TWR) mostra come sono andati i tuoi investimenti, come se non avessi mai aggiunto o prelevato denaro. Usalo per il confronto con un indice. Da un anno in su viene mostrato anche come tasso annuo.",
     "money_weighted_return": "Il rendimento ponderato per il capitale (MWR) mostra quanto ha guadagnato davvero il tuo denaro, considerando quando l'hai aggiunto o prelevato: l'unico tasso di crescita che trasforma quanto hai versato, meno quanto hai prelevato, in quello che hai oggi. Da un anno in su viene mostrato anche come tasso annuo.",

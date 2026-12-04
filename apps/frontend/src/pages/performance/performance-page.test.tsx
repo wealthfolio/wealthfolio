@@ -921,6 +921,142 @@ describe("PerformancePage comparisons", () => {
     expect(await screen.findByText(TWR_WARNING)).toBeInTheDocument();
   });
 
+  it("lists each line's Sharpe ratio, and opens the risk details from a risk tile", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk,
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          volatility: 0.1067,
+          maxDrawdown: -0.0668,
+          peakDate: "2025-03-03",
+          troughDate: "2025-04-08",
+          recoveryDate: "2025-07-21",
+          drawdownDurationDays: 140,
+          sharpeRatio: 1.156,
+          sortinoRatio: 1.71,
+          calmarRatio: 1.846,
+        }),
+        // Under a year of history: the engine sends no ratio.
+        line("a", "Brokerage", {
+          volatility: 0.2,
+          maxDrawdown: -0.3,
+          peakDate: "2026-01-10",
+          troughDate: "2026-02-10",
+          recoveryDate: null,
+          drawdownDurationDays: 31,
+        }),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    expect(within(table).getByRole("columnheader", { name: "Sharpe" })).toBeInTheDocument();
+    const [portfolioRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
+    expect(within(portfolioRow).getByText("1.16")).toBeInTheDocument();
+    expect(within(brokerageRow).getByText("N/A")).toBeInTheDocument();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("1.16")).toBeInTheDocument();
+    expect(within(panel).getByText("1.71")).toBeInTheDocument();
+    expect(within(panel).getByText("1.85")).toBeInTheDocument();
+    // The fall and the climb back, each with its days.
+    expect(within(panel).getByText("Mar 3, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("Apr 8, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("Jul 21, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("36 days")).toBeInTheDocument();
+    expect(within(panel).getByText("104 days")).toBeInTheDocument();
+    expect(within(panel).getByText(/Risk-free rate 0%/)).toBeInTheDocument();
+  });
+
+  it("says a worst drop has not recovered, and shows no ratio the engine did not send", async () => {
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          risk: {
+            volatility: 0.2,
+            maxDrawdown: -0.3,
+            peakDate: "2026-01-10",
+            troughDate: "2026-02-10",
+            recoveryDate: null,
+            drawdownDurationDays: 31,
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Max drawdown" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("Not yet")).toBeInTheDocument();
+    expect(within(panel).getAllByText("N/A")).toHaveLength(3);
+    // One line alone has nothing to be read against: no map.
+    expect(within(panel).queryByRole("button", { name: /Annualized/ })).toBeNull();
+  });
+
+  it("reads a ratio beside the other lines' and draws them on the risk map", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk: { volatility: 0.1, maxDrawdown: -0.05, ...risk },
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          sharpeRatio: 1.156,
+          sortinoRatio: 1.71,
+        }),
+        // No Sortino: this line is left out of that row.
+        line("a", "Brokerage", { volatility: 0.2, sharpeRatio: 0.5 }),
+        // A yearly return and volatility, but the engine withheld Sharpe: no dot.
+        line("b", "Savings", {}),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    const savingsItem: TrackedItem = {
+      id: "b",
+      type: "account",
+      name: "Savings",
+      accountScope: { type: "account", accountId: "b" },
+    };
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem, savingsItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("Yearly return for each 1% of volatility")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^Savings:/ })).toBeNull();
+    expect(within(panel).getAllByText("Brokerage")).toHaveLength(1);
+    expect(within(panel).getByText("0.50")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", {
+        name: /Brokerage: Annualized TWR 20\.00%, Volatility 20\.00%/,
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("shows the dates the figures cover when the history starts inside the range", async () => {
     const response = (formattedStartDate: string) => ({
       data: [resultWithWarning],

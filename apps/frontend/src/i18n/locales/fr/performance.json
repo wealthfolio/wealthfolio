@@ -190,6 +190,28 @@
     "distributions": "Distributions",
     "distributions_desc": "Liquidités retirées du compte"
   },
+  "risk": {
+    "title": "Risque",
+    "close": "Fermer les détails du risque",
+    "peak": "Sommet",
+    "low": "Creux",
+    "recovered": "Récupération",
+    "days_one": "{{count}} jour",
+    "days_many": "{{count}} jours",
+    "days_other": "{{count}} jours",
+    "not_recovered": "Pas encore",
+    "ratios_title": "Rendement par unité de risque",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rendement annuel pour chaque 1 % de volatilité",
+    "sortino": "Sortino",
+    "sortino_desc": "Ne compte que les baisses",
+    "calmar": "Calmar",
+    "calmar_desc": "Rendement annuel pour chaque 1 % de la plus forte baisse",
+    "more_return": "Plus de rendement",
+    "more_volatility": "Plus de volatilité",
+    "map_hint": "Plus la ligne pointillée est raide, plus le rendement est élevé pour le risque pris.",
+    "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé."
+  },
   "metric_info": {
     "time_weighted_return": "Le rendement pondéré dans le temps (TWR) montre la performance de vos placements, comme si vous n'aviez jamais ajouté ni retiré d'argent. Utilisez-le pour comparer avec un indice. À partir d'un an, il est aussi affiché en taux annuel.",
     "money_weighted_return": "Le rendement pondéré par l'argent (MWR) montre ce que votre argent a réellement rapporté, compte tenu du moment où vous l'avez ajouté ou retiré : le taux de croissance unique qui transforme ce que vous avez versé, moins ce que vous avez retiré, en ce que vous avez aujourd'hui. À partir d'un an, il est aussi affiché en taux annuel.",

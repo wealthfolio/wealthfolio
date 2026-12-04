@@ -189,6 +189,27 @@
     "distributions": "인출액",
     "distributions_desc": "계좌에서 출금한 현금"
   },
+  "risk": {
+    "title": "위험",
+    "close": "위험 상세 닫기",
+    "peak": "고점",
+    "low": "저점",
+    "recovered": "회복",
+    "days_one": "{{count}}일",
+    "days_other": "{{count}}일",
+    "not_recovered": "아직 회복 안 됨",
+    "ratios_title": "위험 단위당 수익",
+    "sharpe": "샤프",
+    "sharpe_desc": "변동성 1%당 연간 수익률",
+    "sortino": "소르티노",
+    "sortino_desc": "하락만 계산",
+    "calmar": "칼마",
+    "calmar_desc": "최대 낙폭 1%당 연간 수익률",
+    "more_return": "수익 높음",
+    "more_volatility": "변동성 높음",
+    "map_hint": "점선이 가파를수록 감수한 위험 대비 수익이 큽니다.",
+    "note": "무위험 수익률 0%. 1년 이상의 기록이 있고 계산할 수 있을 때 표시됩니다."
+  },
   "metric_info": {
     "time_weighted_return": "시간가중수익률(TWR)은 입금이나 출금이 없었다고 가정했을 때의 투자 성과를 보여줍니다. 지수와 비교할 때 사용하세요. 1년 이상의 기간에서는 연 수익률로도 표시됩니다.",
     "money_weighted_return": "금액가중수익률(MWR)은 입금과 출금 시점을 반영해 내 돈이 실제로 벌어들인 수익을 보여줍니다. 입금액에서 출금액을 뺀 금액이 현재 평가액이 되게 하는 단 하나의 성장률입니다. 1년 이상의 기간에서는 연 수익률로도 표시됩니다.",
