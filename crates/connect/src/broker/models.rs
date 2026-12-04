@@ -711,15 +711,29 @@ impl BrokerAccount {
         map_broker_account_type(self.raw_type.as_deref().unwrap_or(""))
     }
 
-    /// Get account name, falling back to institution + account number
+    /// Get account name, falling back to institution + the account number's
+    /// last four characters, as the app shows a number beside a name.
     pub fn display_name(&self) -> String {
         self.name
             .clone()
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| {
                 let inst = self.institution_name.as_deref().unwrap_or("Unknown");
-                let acct = self.account_number.as_deref().unwrap_or("Account");
-                format!("{} - {}", inst, acct)
+                let compact: String = self
+                    .account_number
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
+                if compact.is_empty() {
+                    return format!("{} - Account", inst);
+                }
+                let last_four: String = compact
+                    .chars()
+                    .skip(compact.chars().count().saturating_sub(4))
+                    .collect();
+                format!("{} - ··{}", inst, last_four)
             })
     }
 
@@ -830,6 +844,27 @@ mod tests {
         };
 
         assert_eq!(account.get_account_type(), "CRYPTOCURRENCY");
+    }
+
+    #[test]
+    fn unnamed_account_is_named_with_the_end_of_its_number() {
+        let account = |number: Option<&str>| BrokerAccount {
+            institution_name: Some("Citi".to_string()),
+            account_number: number.map(str::to_string),
+            ..BrokerAccount::default()
+        };
+
+        assert_eq!(
+            account(Some("4111 1111 1111 1234")).display_name(),
+            "Citi - ··1234"
+        );
+        assert_eq!(account(Some("987")).display_name(), "Citi - ··987");
+        assert_eq!(account(None).display_name(), "Citi - Account");
+        let named = BrokerAccount {
+            name: Some("Rewards Visa".to_string()),
+            ..account(Some("4111111111111234"))
+        };
+        assert_eq!(named.display_name(), "Rewards Visa");
     }
 
     #[test]
