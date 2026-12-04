@@ -1431,3 +1431,316 @@ fn measure_infers_no_flow_the_value_stage_did_not_stamp() {
         .warnings
         .contains(&QualityNote::NetContributionFlows));
 }
+
+fn date(value: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+}
+
+/// Risk over samples whose window opens on `opening_date` and ends on the
+/// last sample, with the annualised return such a window reports.
+fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
+    let end = samples.last().map_or(opening_date, |sample| sample.date);
+    let growth = samples.iter().fold(Decimal::ONE, |growth, sample| {
+        growth * (Decimal::ONE + sample.simple_return)
+    }) - Decimal::ONE;
+    risk_from_samples(
+        samples,
+        Some(opening_date),
+        annualize(opening_date, end, Some(growth)),
+    )
+}
+
+fn risk_samples_from(returns: &[Decimal], opening_date: NaiveDate) -> Vec<RiskSample> {
+    returns
+        .iter()
+        .enumerate()
+        .map(|(index, simple_return)| RiskSample {
+            date: opening_date + chrono::Days::new(index as u64 + 1),
+            simple_return: *simple_return,
+            period_days: 1,
+        })
+        .collect()
+}
+
+#[test]
+fn period_count_is_the_number_of_returns_in_the_series() {
+    let samples = risk_samples_from(&[dec!(-0.01); 19], date("2026-01-01"));
+
+    assert_eq!(risk_of(&samples, date("2026-01-01")).period_count, Some(19));
+}
+
+#[test]
+fn calmar_divides_annualized_return_by_drawdown_depth() {
+    let samples = vec![
+        RiskSample {
+            date: date("2025-07-01"),
+            simple_return: dec!(0.2),
+            period_days: 181,
+        },
+        RiskSample {
+            date: date("2026-01-01"),
+            simple_return: dec!(-0.1),
+            period_days: 184,
+        },
+    ];
+
+    let risk = risk_of(&samples, date("2025-01-01"));
+
+    // 1.2 x 0.9 compounds to 1.08, which over 365 days annualises to 8.0057%,
+    // against a 10% drawdown.
+    assert_eq!(risk.max_drawdown, Some(dec!(-0.1)));
+    assert_eq!(risk.calmar_ratio.unwrap().round_dp(6), dec!(0.800569));
+}
+
+#[test]
+fn calmar_is_absent_without_a_drawdown_to_divide_by() {
+    // A year of flat days: long enough to annualise, with nothing lost.
+    let samples = risk_samples_from(&[Decimal::ZERO; 365], date("2026-01-01"));
+
+    let risk = risk_of(&samples, date("2026-01-01"));
+
+    assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
+    assert_eq!(risk.calmar_ratio, None);
+    // Nor any volatility or loss for Sharpe and Sortino to divide by.
+    assert_eq!(risk.sharpe_ratio, None);
+    assert_eq!(risk.sortino_ratio, None);
+}
+
+#[test]
+fn calmar_needs_a_window_long_enough_to_annualize() {
+    let samples = vec![
+        RiskSample {
+            date: date("2026-05-02"),
+            simple_return: dec!(0.1),
+            period_days: 1,
+        },
+        RiskSample {
+            date: date("2026-05-20"),
+            simple_return: dec!(-0.2),
+            period_days: 18,
+        },
+    ];
+
+    let risk = risk_of(&samples, date("2026-05-01"));
+
+    assert!(risk.max_drawdown.is_some());
+    assert_eq!(risk.calmar_ratio, None);
+    assert_eq!(risk.sharpe_ratio, None);
+    assert_eq!(risk.sortino_ratio, None);
+}
+
+#[test]
+fn sharpe_and_sortino_divide_annualized_return_by_volatility_and_downside_deviation() {
+    let samples = vec![
+        RiskSample {
+            date: date("2025-07-01"),
+            simple_return: dec!(0.2),
+            period_days: 181,
+        },
+        RiskSample {
+            date: date("2026-01-01"),
+            simple_return: dec!(-0.1),
+            period_days: 184,
+        },
+    ];
+
+    let risk = risk_of(&samples, date("2025-01-01"));
+
+    // The 8.0057% a year of the Calmar case, over log returns ln 1.2 and ln 0.9
+    // taken twice a year: their sample deviation annualises to 28.78%, and the
+    // loss alone, averaged over both observations, to 10.54%.
+    assert_eq!(risk.volatility.unwrap().round_dp(6), dec!(0.287781));
+    assert_eq!(risk.sharpe_ratio.unwrap().round_dp(6), dec!(0.278187));
+    assert_eq!(risk.sortino_ratio.unwrap().round_dp(6), dec!(0.759578));
+}
+
+#[test]
+fn sortino_needs_a_loss_to_divide_by() {
+    // A year of small gains that vary: a volatility, but no downside.
+    let returns: Vec<Decimal> = (0..365)
+        .map(|day| {
+            if day % 2 == 0 {
+                dec!(0.001)
+            } else {
+                dec!(0.002)
+            }
+        })
+        .collect();
+    let samples = risk_samples_from(&returns, date("2025-01-01"));
+
+    let risk = risk_of(&samples, date("2025-01-01"));
+
+    assert!(risk.sharpe_ratio.is_some());
+    assert_eq!(risk.sortino_ratio, None);
+}
+
+/// Calmar and Sharpe are the reported annualised return over the drawdown
+/// depth and the volatility, so they can only disagree with it if they
+/// annualise over different days.
+fn assert_ratios_divide_the_reported_annualized_return(result: &PerformanceResult) {
+    let annualized = result
+        .returns
+        .twr
+        .annualized
+        .expect("a year of returns annualises");
+    let depth = result
+        .risk
+        .max_drawdown
+        .expect("returns have a drawdown")
+        .abs();
+    let calmar = result
+        .risk
+        .calmar_ratio
+        .expect("a year of returns has a Calmar ratio");
+    assert!(
+        (calmar * depth - annualized).abs() < dec!(0.000001),
+        "calmar {calmar} x depth {depth} != annualized {annualized}"
+    );
+    let volatility = result.risk.volatility.expect("returns have a volatility");
+    let sharpe = result
+        .risk
+        .sharpe_ratio
+        .expect("a year of returns has a Sharpe ratio");
+    assert!(
+        (sharpe * volatility - annualized).abs() < dec!(0.000001),
+        "sharpe {sharpe} x volatility {volatility} != annualized {annualized}"
+    );
+}
+
+#[test]
+fn drawdown_ratios_annualize_from_where_a_late_funded_return_chain_starts() {
+    let z = Decimal::ZERO;
+    // Seven empty months before the first deposit: the annualised TWR counts
+    // from the deposit, and so must the ratios.
+    let history = vec![
+        unfunded("2024-06-01", z),
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        funded("2026-01-03", dec!(1080), z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn drawdown_ratios_annualize_to_the_end_of_the_window_like_its_return() {
+    let z = Decimal::ZERO;
+    // Withdrawn in full two days short of a year of returns, then dormant
+    // into the next: the annualised TWR runs to the end of the window, and
+    // so must the ratios.
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        funded("2025-12-30", dec!(1080), z),
+        dated("2025-12-31", z, z, dec!(1080)),
+        dated("2026-01-04", z, z, z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn ratios_are_withheld_with_the_return_they_divide() {
+    let z = Decimal::ZERO;
+    // A flow of unknown amount withholds the TWR, though the returns around it
+    // still give a drawdown and a volatility.
+    let mut unknown_flow = funded("2025-10-01", dec!(1150), z);
+    unknown_flow.flow = DailyFlow {
+        inflow_base: dec!(50),
+        outflow_base: z,
+        source: FlowSource::Unknown,
+    };
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-07-02", dec!(1200), z),
+        unknown_flow,
+        funded("2026-01-03", dec!(1080), z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_eq!(result.returns.twr.annualized, None);
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+}
+
+#[test]
+fn price_series_ratios_divide_the_return_it_reports() {
+    let currency = Currency::parse("USD").unwrap();
+    let prices = quotes(&[
+        ("2025-01-01", dec!(100)),
+        ("2025-04-01", dec!(120)),
+        ("2025-07-01", dec!(90)),
+        ("2026-01-02", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.risk.sortino_ratio.is_some());
+}
+
+#[test]
+fn price_series_ratios_are_withheld_when_a_bad_close_breaks_the_samples() {
+    let currency = Currency::parse("USD").unwrap();
+    // A zero close drops the returns on both sides of it, while the reported
+    // return still runs from the first close to the last: a 55% loss, though
+    // the samples left compound to a gain. No ratio can pair the two.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(100)),
+        ("2025-04-01", dec!(120)),
+        ("2025-07-01", Decimal::ZERO),
+        ("2025-10-01", dec!(50)),
+        ("2026-01-02", dec!(45)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.returns.twr.annualized.is_some());
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+}
+
+#[test]
+fn sortino_divides_a_downside_deviation_too_small_to_report() {
+    let currency = Currency::parse("USD").unwrap();
+    // The one loss is a millionth of a unit: its deviation rounds to zero at
+    // the stored precision, but it is still a deviation to divide by.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(1000)),
+        ("2025-07-01", dec!(1500)),
+        ("2026-01-02", dec!(1499.999999)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.risk.sortino_ratio.is_some());
+}
+
+#[test]
+fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
+    let z = Decimal::ZERO;
+    // The window opens six months before the account holds anything; the
+    // holdings TWR still annualises over the whole window.
+    let history = vec![
+        dated("2025-01-01", z, z, z),
+        dated("2025-07-01", dec!(1000), z, z),
+        dated("2025-12-01", dec!(1200), z, z),
+        dated("2026-01-02", dec!(1080), z, z),
+    ];
+
+    let result = holdings_measured(&history, Some("2025-01-01"));
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+}

@@ -248,13 +248,10 @@ pub(super) fn periods_per_year(samples: &[RiskSample]) -> Option<Decimal> {
     )
 }
 
-/// Annualised standard deviation of log returns, scaled by the frequency of
-/// the samples the variance is taken over.
-pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
-    if samples.len() < 2 {
-        return None;
-    }
-    let (usable, log_returns): (Vec<RiskSample>, Vec<Decimal>) = samples
+/// The samples that have a log return, with it. A loss of 100% or more has
+/// none, so it is left out.
+fn usable_log_returns(samples: &[RiskSample]) -> (Vec<RiskSample>, Vec<Decimal>) {
+    samples
         .iter()
         .filter_map(|sample| {
             let factor = Decimal::ONE + sample.simple_return;
@@ -264,7 +261,16 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
             let log_return = factor.to_f64().and_then(|f| Decimal::from_f64(f.ln()))?;
             Some((*sample, log_return))
         })
-        .unzip();
+        .unzip()
+}
+
+/// Annualised standard deviation of log returns, scaled by the frequency of
+/// the samples the variance is taken over.
+pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
+    if samples.len() < 2 {
+        return None;
+    }
+    let (usable, log_returns) = usable_log_returns(samples);
     if log_returns.len() < 2 {
         return None;
     }
@@ -286,9 +292,41 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
     Some((period * factor).round_dp(STORED_PRECISION))
 }
 
-pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<NaiveDate>) -> Risk {
+/// Annualised downside deviation of the same log returns `volatility` reads:
+/// the root mean square of the losses below zero, averaged over every
+/// observation, scaled the same way. `None` without a loss to measure.
+/// Unrounded: it is only a divisor, and rounding a small one to zero would
+/// withhold a ratio that exists.
+fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
+    let (usable, log_returns) = usable_log_returns(samples);
+    if log_returns.len() < 2 {
+        return None;
+    }
+    let sum_squared: Decimal = log_returns
+        .iter()
+        .filter(|r| r.is_sign_negative())
+        .map(|r| r * r)
+        .sum();
+    let period = (sum_squared / Decimal::from(log_returns.len())).sqrt()?;
+    if period.is_zero() {
+        return None;
+    }
+    let factor = periods_per_year(&usable)?.sqrt()?;
+    Some(period * factor)
+}
+
+/// `annualized_return` is the annualised return the caller reports for the
+/// same window. Calmar, Sharpe and Sortino divide it, so they agree with it
+/// and are absent whenever it is: when the return is unknown, or the window
+/// is too short to annualise.
+pub(super) fn risk_from_samples(
+    samples: &[RiskSample],
+    opening_date: Option<NaiveDate>,
+    annualized_return: Option<Decimal>,
+) -> Risk {
     let mut risk = Risk {
         volatility: volatility(samples),
+        period_count: Some(samples.len()),
         ..Risk::default()
     };
     if samples.is_empty() {
@@ -332,5 +370,29 @@ pub(super) fn risk_from_samples(samples: &[RiskSample], opening_date: Option<Nai
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
+    // Sharpe and Sortino take the risk-free rate as zero.
+    if let Some(annualized) = annualized_return {
+        risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
+        risk.sharpe_ratio = return_over(annualized, risk.volatility);
+        risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
+    }
     risk
+}
+
+/// Annualised return over an annualised deviation; undefined without one.
+fn return_over(annualized_return: Decimal, deviation: Option<Decimal>) -> Option<Decimal> {
+    deviation
+        .filter(|deviation| !deviation.is_zero())
+        .and_then(|deviation| arith::div(annualized_return, deviation))
+        .map(|value| value.round_dp(STORED_PRECISION))
+}
+
+/// Annualised return over the depth of the maximum drawdown; undefined
+/// without a drawdown to divide by.
+fn calmar_ratio(annualized_return: Decimal, max_drawdown: Decimal) -> Option<Decimal> {
+    let depth = max_drawdown.abs();
+    (!depth.is_zero())
+        .then(|| arith::div(annualized_return, depth))
+        .flatten()
+        .map(|value| value.round_dp(STORED_PRECISION))
 }
