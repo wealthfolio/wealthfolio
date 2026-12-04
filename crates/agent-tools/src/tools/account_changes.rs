@@ -528,6 +528,7 @@ fn plan_update(args: &AccountChangeArgs, accounts: &[Account], id: &str) -> Acco
             provider_account_id: stored.provider_account_id.clone(),
             is_archived: args.archived,
             tracking_mode: args.tracking_mode,
+            clear_pending_review: false,
         })
     });
     AccountChangePlan {

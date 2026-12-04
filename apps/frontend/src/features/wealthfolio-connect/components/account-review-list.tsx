@@ -23,7 +23,6 @@ import {
 } from "@/features/spending/hooks/use-spending-settings";
 import { isSpendingAccountType } from "@/features/spending/lib/constants";
 import {
-  clearPendingReview,
   connectionId,
   institutionName,
   isPendingReview,
@@ -168,8 +167,9 @@ export function AccountReviewList({
       isActive: acc.isActive,
       isArchived: acc.isArchived,
       trackingMode: setup.trackingMode,
-      // Saving is the review: drop the mark and keep the rest of the metadata.
-      ...(isPendingReview(acc) ? { meta: clearPendingReview(acc.meta) } : {}),
+      // Saving is the review. The mark is removed from the stored metadata, so a
+      // change made elsewhere since this page loaded is kept.
+      ...(isPendingReview(acc) ? { clearPendingReview: true } : {}),
     });
 
   const finish = (syncStarts: boolean) => {
