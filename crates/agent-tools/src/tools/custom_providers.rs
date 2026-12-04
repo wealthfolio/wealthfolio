@@ -163,10 +163,13 @@ fn provider_result(provider: CustomProviderWithSources) -> Value {
 }
 
 fn test_result(result: TestSourceResult, date_format: Option<&str>) -> Value {
+    // The app preview can successfully discover an HTML table without extracting a quote.
+    let price = result.price.filter(|price| price.is_finite());
+    let success = result.success && price.is_some();
     json!({
-        "success": result.success,
+        "success": success,
         "statusCode": result.status_code,
-        "price": result.price,
+        "price": price,
         "open": result.open,
         "high": result.high,
         "low": result.low,
@@ -175,7 +178,7 @@ fn test_result(result: TestSourceResult, date_format: Option<&str>) -> Value {
             currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_alphabetic())
         }),
         "date": result.date.as_deref().and_then(|date| parse_date(date, date_format)),
-        "errorCode": result.error_code.or_else(|| (!result.success).then(|| "CUSTOM_PROVIDER_TEST_FAILED".into())),
+        "errorCode": result.error_code.or_else(|| (!success).then(|| "CUSTOM_PROVIDER_TEST_FAILED".into())),
     })
 }
 
@@ -342,6 +345,7 @@ impl AgentTool for CustomProviderTool {
                     volume_path: source.volume_path,
                     default_price: source.default_price,
                     date_timezone: source.date_timezone,
+                    public_only: true,
                 }).await.map_err(|_| invalid("Could not test the feed. Check its URL, public reachability and source mapping."))?;
                 test_result(result, date_format.as_deref())
             }
@@ -379,11 +383,25 @@ mod tests {
         ] {
             let result = TestSourceResult {
                 success: true,
+                price: Some(10.0),
                 date: Some(raw_date.into()),
                 ..Default::default()
             };
             assert_eq!(test_result(result, Some(format))["date"], expected);
         }
+    }
+
+    #[test]
+    fn test_result_requires_an_extracted_price() {
+        let preview = TestSourceResult {
+            success: true,
+            status_code: Some(200),
+            ..Default::default()
+        };
+        let result = test_result(preview, None);
+        assert_eq!(result["success"], false);
+        assert_eq!(result["statusCode"], 200);
+        assert_eq!(result["errorCode"], "CUSTOM_PROVIDER_TEST_FAILED");
     }
 
     #[test]

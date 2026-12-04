@@ -455,6 +455,8 @@ pub struct NewCustomProviderSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestSourceRequest {
+    #[serde(default)]
+    pub public_only: bool,
     pub format: String,
     pub url: String,
     pub price_path: String,
