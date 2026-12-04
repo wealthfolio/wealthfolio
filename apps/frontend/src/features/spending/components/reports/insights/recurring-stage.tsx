@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import {
   AnimatedToggleGroup,
@@ -10,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -28,6 +30,7 @@ import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { cn } from "@/lib/utils";
 
+import { usePayeeSuggestions } from "../../../hooks/use-payees";
 import { useSubscriptionText } from "../../../hooks/use-subscription-text";
 import { useSubscriptionMutations, useSubscriptions } from "../../../hooks/use-subscriptions";
 import type {
@@ -37,10 +40,13 @@ import type {
 } from "../../../types/subscription";
 import { CategoryIconTile } from "../../category-chips";
 import { PayeeAvatar } from "../../payee-avatar";
+import { PayeeSuggestionsCallout } from "../../payee-suggestions";
 import { SubscriptionSheet } from "../../subscription-sheet";
 
 /** Rows of a list shown before the rest are asked for. */
 const SHOWN = 5;
+/** Found payments listed in place, which have the page to themselves. */
+const SHOWN_IN_PLACE = 10;
 /** Months the calendar can show from this one. */
 const CALENDAR_MONTHS = 12;
 /** Months the calendar can show before this one, of the payments loaded. */
@@ -87,6 +93,7 @@ export function RecurringStage() {
   const { data, isError, refetch } = useSubscriptions();
   const [openId, setOpenId] = useState<string>();
   const open = data?.subscriptions.find((subscription) => subscription.id === openId);
+  const [reviewStarted, setReviewStarted] = useState(false);
 
   if (!data) {
     if (!isError) {
@@ -113,20 +120,56 @@ export function RecurringStage() {
   const active = subscriptions.filter(({ status }) => status === "active");
   const inactive = subscriptions.filter(({ status }) => status !== "active");
   const openSheet = (subscription: SubscriptionView) => setOpenId(subscription.id);
+  // Found payments are reviewed in place while none is confirmed, and until
+  // the last is decided, so confirming the first does not move the rest away.
+  const startsReview = active.length === 0 && proposals.length > 0;
+  if (startsReview !== reviewStarted && (startsReview || proposals.length === 0)) {
+    setReviewStarted(startsReview);
+  }
+  const reviewing = proposals.length > 0 && (startsReview || reviewStarted);
 
   if (subscriptions.length + dismissed.length + proposals.length === 0) {
+    return <NoRecurring />;
+  }
+
+  const others = inactive.length + dismissed.length > 0 && (
+    <div className="space-y-3 border-t pt-4">
+      {inactive.length > 0 && (
+        <Collapsed title={t("spending:subscriptions.inactive", { count: inactive.length })}>
+          {inactive.map((subscription) => (
+            <SubscriptionRow
+              key={subscription.id}
+              subscription={subscription}
+              onOpen={() => openSheet(subscription)}
+            />
+          ))}
+        </Collapsed>
+      )}
+      {dismissed.length > 0 && (
+        <Collapsed title={t("spending:subscriptions.dismissed", { count: dismissed.length })}>
+          {dismissed.map((subscription) => (
+            <DismissedRow key={subscription.id} subscription={subscription} />
+          ))}
+        </Collapsed>
+      )}
+    </div>
+  );
+  const sheet = open && (
+    <SubscriptionSheet key={open.id} subscription={open} onClose={() => setOpenId(undefined)} />
+  );
+
+  if (reviewing) {
     return (
-      <Card className="p-10">
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Icons.RefreshCw />
-            </EmptyMedia>
-            <EmptyTitle>{t("spending:recurring.emptyTitle")}</EmptyTitle>
-            <EmptyDescription>{t("spending:recurring.emptyBody")}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </Card>
+      <div className="grid items-start gap-6 lg:grid-cols-3">
+        <Card className="space-y-4 p-5 lg:col-span-2">
+          <FoundInPlace proposals={proposals} />
+          {others}
+        </Card>
+        <Card className="p-5 lg:sticky lg:top-4">
+          <Confirmed active={active} totals={totals} currency={currency} onOpen={openSheet} />
+        </Card>
+        {sheet}
+      </div>
     );
   }
 
@@ -137,30 +180,7 @@ export function RecurringStage() {
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Card className="space-y-6 p-5 lg:col-span-2">
           <YourRecurring active={active} onOpen={openSheet} />
-          {inactive.length + dismissed.length > 0 && (
-            <div className="space-y-3 border-t pt-4">
-              {inactive.length > 0 && (
-                <Collapsed title={t("spending:subscriptions.inactive", { count: inactive.length })}>
-                  {inactive.map((subscription) => (
-                    <SubscriptionRow
-                      key={subscription.id}
-                      subscription={subscription}
-                      onOpen={() => openSheet(subscription)}
-                    />
-                  ))}
-                </Collapsed>
-              )}
-              {dismissed.length > 0 && (
-                <Collapsed
-                  title={t("spending:subscriptions.dismissed", { count: dismissed.length })}
-                >
-                  {dismissed.map((subscription) => (
-                    <DismissedRow key={subscription.id} subscription={subscription} />
-                  ))}
-                </Collapsed>
-              )}
-            </div>
-          )}
+          {others}
         </Card>
         <div className="space-y-6">
           <Card className="p-5">
@@ -169,9 +189,7 @@ export function RecurringStage() {
           <WhereItGoes active={active} currency={currency} />
         </div>
       </div>
-      {open && (
-        <SubscriptionSheet key={open.id} subscription={open} onClose={() => setOpenId(undefined)} />
-      )}
+      {sheet}
     </div>
   );
 }
@@ -393,7 +411,7 @@ function RecurringRow({
       >
         <PayeeAvatar payee={payee} className="size-9" />
         <span className="min-w-0 flex-1">
-          <span dir="auto" className="block truncate text-sm font-medium">
+          <span dir="auto" className="block truncate text-sm font-medium rtl:text-right">
             {payee.name}
           </span>
           <span className="text-muted-foreground flex items-center gap-1 truncate text-xs">
@@ -651,6 +669,139 @@ function WhereItGoes({ active, currency }: { active: SubscriptionView[]; currenc
 const UNCATEGORIZED = "__uncategorized__";
 const SPENDING_TAXONOMY = "spending_categories";
 
+/**
+ * Nothing recurring is saved or found. Recurring payments are found by payee,
+ * so the payees found for transactions without one are offered first.
+ */
+function NoRecurring() {
+  const { t } = useTranslation();
+  const { data: suggestions = [] } = usePayeeSuggestions();
+  return (
+    <Card className="p-10">
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Icons.RefreshCw />
+          </EmptyMedia>
+          <EmptyTitle>{t("spending:recurring.emptyTitle")}</EmptyTitle>
+          <EmptyDescription>{t("spending:recurring.emptyBody")}</EmptyDescription>
+        </EmptyHeader>
+        {suggestions.length > 0 && (
+          <EmptyContent className="max-w-xl">
+            <PayeeSuggestionsCallout suggestions={suggestions} prominent />
+          </EmptyContent>
+        )}
+      </Empty>
+    </Card>
+  );
+}
+
+/**
+ * Beside the review, what the confirmed ones come to a month, and each of
+ * them, so a confirmation shows where it went.
+ */
+function Confirmed({
+  active,
+  totals,
+  currency,
+  onOpen,
+}: {
+  active: SubscriptionView[];
+  totals: SubscriptionTotals[];
+  currency: string;
+  onOpen: (subscription: SubscriptionView) => void;
+}) {
+  const { t } = useTranslation();
+  const { money } = useSubscriptionText();
+  const titleId = useId();
+  const spending = totals.find(({ direction }) => direction === "outflow");
+  return (
+    <section aria-labelledby={titleId} className="space-y-3">
+      <h2 id={titleId} className="text-base font-semibold tracking-tight">
+        {t("spending:recurring.yourRecurring")}
+      </h2>
+      {active.length === 0 ? (
+        <p className="text-muted-foreground text-sm">{t("spending:recurring.confirmedEmpty")}</p>
+      ) : (
+        <>
+          <div className="space-y-0.5">
+            <p className={LABEL}>{t("spending:recurring.perMonth")}</p>
+            {spending?.monthly != null ? (
+              <p className="tabular-nums">
+                <span className="text-2xl font-semibold tracking-tight">
+                  {money(spending.monthly, currency)}
+                </span>
+                <span className="text-muted-foreground ms-1 text-sm">
+                  {t("spending:recurring.perMonthSuffix")}
+                </span>
+              </p>
+            ) : (
+              spending?.byCurrency.map((rate) => (
+                <p key={rate.currency} className="text-xl font-semibold tabular-nums">
+                  {money(rate.monthly, rate.currency)}
+                </p>
+              ))
+            )}
+            <p className="text-muted-foreground text-xs">
+              {t("spending:recurring.activeCount", { count: active.length })}
+            </p>
+          </div>
+          <ul className="divide-border/60 divide-y border-t">
+            {active.map((subscription) => (
+              <RecurringRow
+                key={subscription.id}
+                subscription={subscription}
+                paidThisMonth={false}
+                onOpen={() => onOpen(subscription)}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The payments found, to confirm or dismiss where they are listed, and the way
+ * to one that was not found.
+ */
+function FoundInPlace({ proposals }: { proposals: SubscriptionProposal[] }) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId}>
+      <div className="mb-2 flex items-start gap-3">
+        <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-full">
+          <Icons.Sparkles className="size-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2 id={titleId} className="text-base font-semibold tracking-tight">
+            {t("spending:recurring.foundTitle", { count: proposals.length })}
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            {t("spending:subscriptions.foundDescription")}
+          </p>
+        </div>
+      </div>
+      <Rows shown={SHOWN_IN_PLACE}>
+        {proposals.map((proposal) => (
+          <ProposalRow key={keyOf(proposal)} proposal={proposal} oneLine />
+        ))}
+      </Rows>
+      <p className="text-muted-foreground pt-3 text-xs">
+        {t("spending:recurring.missingOne")}{" "}
+        <Link
+          to="/activities?tab=spending"
+          className="text-foreground font-medium underline-offset-4 hover:underline"
+        >
+          {t("spending:whereIAm.openTransactions")}
+        </Link>
+      </p>
+    </section>
+  );
+}
+
 /** One line naming the payments found, and the review of them. */
 function FoundPayments({ proposals }: { proposals: SubscriptionProposal[] }) {
   const { t } = useTranslation();
@@ -695,14 +846,14 @@ const keyOf = (proposal: SubscriptionProposal) =>
     ":",
   );
 
-function Rows({ children }: { children: ReactNode[] }) {
+function Rows({ children, shown = SHOWN }: { children: ReactNode[]; shown?: number }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
   return (
     <>
-      <ul className="divide-border/60 divide-y">{all ? children : children.slice(0, SHOWN)}</ul>
-      {!all && children.length > SHOWN && (
-        <Button variant="ghost" size="sm" className="-ms-2" onClick={() => setAll(true)}>
+      <ul className="divide-border/60 divide-y">{all ? children : children.slice(0, shown)}</ul>
+      {!all && children.length > shown && (
+        <Button variant="ghost" size="sm" className="-ms-3" onClick={() => setAll(true)}>
           {t("spending:payees.showMore")}
         </Button>
       )}
@@ -721,7 +872,13 @@ function Collapsed({ title, children }: { title: string; children: ReactNode[] }
   );
 }
 
-function ProposalRow({ proposal }: { proposal: SubscriptionProposal }) {
+function ProposalRow({
+  proposal,
+  oneLine = false,
+}: {
+  proposal: SubscriptionProposal;
+  oneLine?: boolean;
+}) {
   const { t } = useTranslation();
   const { shortDate } = useSubscriptionText();
   const { decide } = useSubscriptionMutations();
@@ -747,6 +904,7 @@ function ProposalRow({ proposal }: { proposal: SubscriptionProposal }) {
         t("spending:subscriptions.found", { count: payments.length, date: shortDate(last.date) })
       }
       pending={decide.isPending}
+      oneLine={oneLine}
       onConfirm={() => save("active")}
       onDismiss={() => save("dismissed")}
     />
@@ -780,13 +938,66 @@ interface DecisionRowProps {
   pending: boolean;
   onConfirm: () => void;
   onDismiss?: () => void;
+  /**
+   * How often and the note on one line, the amount and the buttons beside
+   * them, for a list as wide as the page. A found payment's next date can be
+   * past, so it is left out there.
+   */
+  oneLine?: boolean;
 }
 
 /** A series that is not a subscription, or not yet. */
-function DecisionRow({ series, note, pending, onConfirm, onDismiss }: DecisionRowProps) {
+function DecisionRow({ series, note, pending, onConfirm, onDismiss, oneLine }: DecisionRowProps) {
   const { t } = useTranslation();
   const text = useSubscriptionText();
   const { payee } = series;
+  const buttons = (
+    <>
+      {onDismiss && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8"
+          disabled={pending}
+          aria-label={t("spending:subscriptions.dismissNamed", { name: payee.name })}
+          onClick={onDismiss}
+        >
+          {t("spending:subscriptions.dismiss")}
+        </Button>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8"
+        disabled={pending}
+        aria-label={t("spending:subscriptions.confirmNamed", { name: payee.name })}
+        onClick={onConfirm}
+      >
+        {t("spending:subscriptions.confirm")}
+      </Button>
+    </>
+  );
+  if (oneLine) {
+    return (
+      <li className="hover:bg-muted/30 -mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-2 py-2.5 transition-colors">
+        <PayeeAvatar payee={payee} className="size-8" />
+        <div className="min-w-0 flex-1 basis-40">
+          <p dir="auto" className="truncate text-sm font-medium rtl:text-right">
+            {payee.name}
+          </p>
+          <p className="text-muted-foreground truncate text-xs">
+            {[text.schedule({ ...series, nextDate: null }), note].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-3">
+          <span className="min-w-20 text-end">
+            <Amount {...series} />
+          </span>
+          <span className="flex gap-1.5">{buttons}</span>
+        </div>
+      </li>
+    );
+  }
   return (
     <li className="flex items-start gap-3 py-3">
       <PayeeAvatar payee={payee} className="mt-0.5 size-8" />
@@ -802,30 +1013,7 @@ function DecisionRow({ series, note, pending, onConfirm, onDismiss }: DecisionRo
             <p>{text.schedule(series, { short: true })}</p>
             {note && <p>{note}</p>}
           </div>
-          <div className="ms-auto flex shrink-0 gap-1.5">
-            {onDismiss && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8"
-                disabled={pending}
-                aria-label={t("spending:subscriptions.dismissNamed", { name: payee.name })}
-                onClick={onDismiss}
-              >
-                {t("spending:subscriptions.dismiss")}
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8"
-              disabled={pending}
-              aria-label={t("spending:subscriptions.confirmNamed", { name: payee.name })}
-              onClick={onConfirm}
-            >
-              {t("spending:subscriptions.confirm")}
-            </Button>
-          </div>
+          <div className="ms-auto flex shrink-0 gap-1.5">{buttons}</div>
         </div>
       </div>
     </li>
@@ -851,7 +1039,7 @@ function SubscriptionRow({
       >
         <PayeeAvatar payee={payee} className="size-8" />
         <span className="min-w-0 flex-1">
-          <span dir="auto" className="block truncate text-sm font-medium">
+          <span dir="auto" className="block truncate text-sm font-medium rtl:text-right">
             {payee.name}
           </span>
           <span

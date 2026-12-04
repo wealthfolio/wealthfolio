@@ -4,6 +4,10 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import {
+  Alert,
+  AlertAction,
+  AlertTitle,
+  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -11,20 +15,23 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Icons,
   Input,
   PrivacyAmount,
 } from "@wealthfolio/ui";
 import { Card } from "@wealthfolio/ui/components/ui/card";
-import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
 
 import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
 
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
-import { usePayeeSuggestions } from "../hooks/use-payees";
+import { usePayeeBrands, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
+import { normalizePayeeName, payeeNamed } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
+import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
+import { SelectionCheckbox } from "./selection-checkbox";
 
 /** The suggestions ticked when the review opens: those with the most money. */
 export const PRESELECTED_SUGGESTIONS = 20;
@@ -55,24 +62,46 @@ export function PayeeSuggestionsPrompt() {
 
 interface PayeeSuggestionsCalloutProps {
   suggestions: PayeeSuggestion[];
+  /** Stands out, for where nothing shows until transactions have payees. */
+  prominent?: boolean;
   className?: string;
 }
 
 /** How many transactions the suggestions cover, and the way to review them. */
-export function PayeeSuggestionsCallout({ suggestions, className }: PayeeSuggestionsCalloutProps) {
+export function PayeeSuggestionsCallout({
+  suggestions,
+  prominent = false,
+  className,
+}: PayeeSuggestionsCalloutProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (suggestions.length === 0) return null;
   const count = suggestions.reduce((sum, { transactionCount }) => sum + transactionCount, 0);
+  const body = t("spending:payeeSuggestions.promptBody", { count });
+  const dialog = open && (
+    <PayeeSuggestionsDialog suggestions={suggestions} onClose={() => setOpen(false)} />
+  );
+  if (prominent) {
+    return (
+      <Alert variant="warning" role="status" className={cn("px-3 py-2", className)}>
+        <Icons.Sparkles aria-hidden="true" />
+        <AlertTitle className="font-normal">{body}</AlertTitle>
+        <AlertAction>
+          <Button size="sm" onClick={() => setOpen(true)}>
+            {t("spending:payeeSuggestions.review")}
+          </Button>
+        </AlertAction>
+        {dialog}
+      </Alert>
+    );
+  }
   return (
     <div className={cn("flex items-center justify-between gap-3", className)}>
-      <p className="text-muted-foreground min-w-0 text-sm">
-        {t("spending:payeeSuggestions.promptBody", { count })}
-      </p>
+      <p className="text-muted-foreground min-w-0 text-sm">{body}</p>
       <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
         {t("spending:payeeSuggestions.review")}
       </Button>
-      {open && <PayeeSuggestionsDialog suggestions={suggestions} onClose={() => setOpen(false)} />}
+      {dialog}
     </div>
   );
 }
@@ -91,6 +120,8 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   const queryClient = useQueryClient();
   const { settings } = useSettingsContext();
   const currency = settings?.baseCurrency ?? "USD";
+  const { data: payees = [] } = usePayees();
+  const { data: brands = [] } = usePayeeBrands();
   // Only the user's renames: the list can refresh while the review is open.
   const [names, setNames] = useState(() => new Map<string, string>());
   const nameOf = ({ key, name }: PayeeSuggestion) => names.get(key) ?? name;
@@ -147,80 +178,112 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   return (
     <Dialog open onOpenChange={(open) => !open && !accept.isPending && onClose()}>
       <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-2xl">
-        <DialogHeader>
+        {/* Only the list gives way when the dialog is short. */}
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t("spending:payeeSuggestions.title")}</DialogTitle>
           <DialogDescription>{t("spending:payeeSuggestions.description")}</DialogDescription>
         </DialogHeader>
-        <label className="text-muted-foreground flex items-center gap-3 px-3 text-xs">
-          <Checkbox
-            checked={allSelected}
-            indeterminate={chosen.length > 0 && !allSelected}
-            onCheckedChange={(on) =>
-              setSelected(new Set(on ? suggestions.map(({ key }) => key) : []))
-            }
-          />
-          {t("spending:payeeSuggestions.selected", { count: chosen.length })}
-        </label>
-        <ul className="divide-border min-h-0 flex-1 divide-y overflow-y-auto rounded-md border">
-          {suggestions.map((suggestion) => {
-            const name = nameOf(suggestion);
-            const existing =
-              suggestion.payeeId && name.trim() === suggestion.name ? suggestion.payeeId : null;
-            return (
-              <li key={suggestion.key} className="flex items-center gap-3 px-3 py-2">
-                <Checkbox
-                  checked={selected.has(suggestion.key)}
-                  onCheckedChange={(on) => toggle(suggestion.key, on)}
-                  aria-label={t("spending:payeeSuggestions.include", { name: suggestion.name })}
-                />
-                <div className="min-w-0 flex-1">
-                  <Input
-                    value={name}
-                    maxLength={MAX_PAYEE_NAME_LENGTH}
-                    dir="auto"
-                    aria-label={t("spending:payeeSuggestions.nameLabel", {
-                      name: suggestion.name,
-                    })}
-                    aria-invalid={selected.has(suggestion.key) && !name.trim()}
-                    className="h-8"
-                    onChange={(event) =>
-                      setNames((current) =>
-                        new Map(current).set(suggestion.key, event.target.value),
-                      )
-                    }
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+          <label className="bg-muted/40 text-muted-foreground flex shrink-0 items-center gap-3 border-b px-4 py-2.5 text-xs">
+            <SelectionCheckbox
+              checked={allSelected}
+              indeterminate={chosen.length > 0 && !allSelected}
+              onCheckedChange={(on) =>
+                setSelected(new Set(on ? suggestions.map(({ key }) => key) : []))
+              }
+            />
+            {t("spending:payeeSuggestions.selected", { count: chosen.length })}
+          </label>
+          <ul className="divide-border min-h-0 flex-1 divide-y overflow-y-auto">
+            {suggestions.map((suggestion) => {
+              const name = nameOf(suggestion);
+              const included = selected.has(suggestion.key);
+              // Accepting adds to the payee that has the name, else creates
+              // one, which gets the brand of its name.
+              const existing = name.trim() ? payeeNamed(payees, name) : undefined;
+              const brand = brands.find(
+                (candidate) => normalizePayeeName(candidate.name) === normalizePayeeName(name),
+              );
+              const [text, ...others] = suggestion.texts;
+              return (
+                <li key={suggestion.key} className="flex items-center gap-3 px-4 py-2.5">
+                  <SelectionCheckbox
+                    checked={included}
+                    onCheckedChange={(on) => toggle(suggestion.key, on)}
+                    aria-label={t("spending:payeeSuggestions.include", { name: suggestion.name })}
                   />
-                  <p
-                    className="text-muted-foreground mt-1 truncate text-xs rtl:text-right"
-                    dir="auto"
-                  >
-                    {existing && (
-                      <span className="text-foreground me-2">
-                        {t("spending:payeeSuggestions.existing")}
-                      </span>
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-3 transition-opacity",
+                      !included && "opacity-50",
                     )}
-                    {suggestion.texts.join(" · ")}
-                  </p>
-                </div>
-                <div className="shrink-0 text-end text-sm">
-                  <PrivacyAmount
-                    value={suggestion.total}
-                    currency={currency}
-                    className="block tabular-nums"
-                  />
-                  <span className="text-muted-foreground text-xs">
-                    {t("spending:payees.transactionCount", {
-                      count: suggestion.transactionCount,
-                    })}
-                  </span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                  >
+                    <PayeeAvatar
+                      payee={existing ?? { name, brandLogo: brand?.logo }}
+                      className="size-8"
+                    />
+                    <div className="min-w-0 flex-1">
+                      {/* Reads as the name until it is pointed at or focused. */}
+                      <Input
+                        value={name}
+                        maxLength={MAX_PAYEE_NAME_LENGTH}
+                        dir="auto"
+                        aria-label={t("spending:payeeSuggestions.nameLabel", {
+                          name: suggestion.name,
+                        })}
+                        aria-invalid={included && !name.trim()}
+                        className="focus-visible:bg-input-bg -ms-2 border-transparent bg-transparent px-2 font-medium shadow-none [--input-height:1.75rem] hover:border-(color:--field-border) focus-visible:border-(color:--field-border) rtl:text-right dark:bg-transparent"
+                        onChange={(event) =>
+                          setNames((current) =>
+                            new Map(current).set(suggestion.key, event.target.value),
+                          )
+                        }
+                      />
+                      <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+                        {existing && (
+                          <Badge
+                            variant="secondary"
+                            className="text-foreground shrink-0 rounded-sm px-1 font-normal"
+                          >
+                            {t("spending:payeeSuggestions.existing")}
+                          </Badge>
+                        )}
+                        <span
+                          className="truncate rtl:text-right"
+                          dir="auto"
+                          title={suggestion.texts.join("\n")}
+                        >
+                          {text}
+                        </span>
+                        {others.length > 0 && (
+                          <span className="shrink-0">
+                            {t("spending:payeeSuggestions.moreTexts", { count: others.length })}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-end">
+                      <PrivacyAmount
+                        value={suggestion.total}
+                        currency={currency}
+                        className="block text-sm tabular-nums"
+                      />
+                      <span className="text-muted-foreground text-xs">
+                        {t("spending:payees.transactionCount", {
+                          count: suggestion.transactionCount,
+                        })}
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
         {suggestions.some(({ missingRates }) => missingRates) && (
           <p className="text-muted-foreground text-xs">{t("spending:payees.missingRates")}</p>
         )}
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="outline" disabled={accept.isPending} onClick={onClose}>
             {t("common:cancel")}
           </Button>
