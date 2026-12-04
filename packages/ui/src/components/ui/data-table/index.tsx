@@ -19,7 +19,7 @@ import * as React from "react";
 import { cn } from "../../../lib/utils";
 import { Card } from "../card";
 import { Icons } from "../icons";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "../table";
 import { usePersistentState } from "../../../hooks/use-persistent-state";
 
 import type { DataTableFacetedFilterProps } from "./data-table-faceted-filter";
@@ -201,6 +201,10 @@ export function DataTable<TData, TValue>({
     ? [...rows.filter((row) => pinRowsToTop(row.original)), ...rows.filter((row) => !pinRowsToTop(row.original))]
     : rows;
 
+  // TanStack returns footer groups for every table, so render the footer only when a
+  // column defines one; otherwise tables without totals would get an empty row.
+  const hasFooter = table.getAllLeafColumns().some((column) => column.columnDef.footer != null);
+
   return (
     <div className="flex h-full flex-col">
       <div className="mb-2 shrink-0">
@@ -282,6 +286,26 @@ export function DataTable<TData, TValue>({
               </TableRow>
             )}
           </TableBody>
+          {hasFooter && displayRows.length > 0 && (
+            // Rows pass under the pinned totals: an opaque surface that looks like the
+            // header's, with the top line drawn on the cells so it stays while rows scroll.
+            <TableFooter
+              className={cn(
+                "sticky bottom-0 z-10 border-t-0 [&_td]:shadow-[inset_0_1px_0_var(--border)]",
+                card ? "bg-card" : "bg-[color-mix(in_srgb,var(--muted)_50%,var(--background))]",
+              )}
+            >
+              {table.getFooterGroups().map((footerGroup) => (
+                <TableRow key={footerGroup.id} className="hover:bg-transparent">
+                  {footerGroup.headers.map((header) => (
+                    <TableCell key={header.id}>
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.footer, header.getContext())}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableFooter>
+          )}
         </Table>
       </Frame>
     </div>
