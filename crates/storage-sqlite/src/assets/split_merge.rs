@@ -12,6 +12,7 @@ use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel::sqlite::SqliteConnection;
+use rust_decimal::Decimal;
 
 use wealthfolio_core::assets::{AssetMergePreview, AssetMergeReport, SharedSourceSnapshot};
 use wealthfolio_core::{Error, Result};
@@ -201,30 +202,55 @@ fn source_priority(source: &str) -> u8 {
     }
 }
 
+/// Whether a stored close can price a holding: parsed as the quote reader
+/// parses it, and judged by the engine's own rule.
+fn is_usable_close(close: &str) -> bool {
+    close
+        .parse::<Decimal>()
+        .is_ok_and(wealthfolio_portfolio_engine::is_usable_close)
+}
+
+/// On the same day and source the survivor's quote stands, unless its close
+/// prices nothing and the duplicate's does: the merge never throws away the
+/// only usable price for a day.
+fn duplicate_replaces(survivor: &QuoteDB, duplicate: &QuoteDB) -> bool {
+    !is_usable_close(&survivor.close) && is_usable_close(&duplicate.close)
+}
+
 fn quote_preview(survivor_quotes: &[QuoteDB], duplicate_quotes: &[QuoteDB]) -> AssetMergePreview {
     let mut preview = AssetMergePreview::default();
-    let survivor_keys: HashSet<(&str, &str)> = survivor_quotes
+    let survivor_by_key: HashMap<(&str, &str), &QuoteDB> = survivor_quotes
         .iter()
-        .map(|quote| (quote.day.as_str(), quote.source.as_str()))
+        .map(|quote| ((quote.day.as_str(), quote.source.as_str()), quote))
         .collect();
 
     // Per day: (row, from_survivor) for every row that will exist after the merge.
     let mut days: BTreeMap<&str, Vec<(&QuoteDB, bool)>> = BTreeMap::new();
     let mut duplicate_days: HashSet<&str> = HashSet::new();
-    for quote in survivor_quotes {
-        days.entry(quote.day.as_str())
-            .or_default()
-            .push((quote, true));
-    }
+    let mut replaced: HashSet<(&str, &str)> = HashSet::new();
     for quote in duplicate_quotes {
         duplicate_days.insert(quote.day.as_str());
-        if survivor_keys.contains(&(quote.day.as_str(), quote.source.as_str())) {
-            preview.duplicate_quotes_dropped += 1;
-        } else {
-            preview.duplicate_quotes_moved += 1;
+        let key = (quote.day.as_str(), quote.source.as_str());
+        match survivor_by_key.get(&key) {
+            Some(survivor) if !duplicate_replaces(survivor, quote) => {
+                preview.duplicate_quotes_dropped += 1;
+                continue;
+            }
+            Some(_) => {
+                replaced.insert(key);
+            }
+            None => {}
+        }
+        preview.duplicate_quotes_moved += 1;
+        days.entry(quote.day.as_str())
+            .or_default()
+            .push((quote, false));
+    }
+    for quote in survivor_quotes {
+        if !replaced.contains(&(quote.day.as_str(), quote.source.as_str())) {
             days.entry(quote.day.as_str())
                 .or_default()
-                .push((quote, false));
+                .push((quote, true));
         }
     }
 
@@ -314,27 +340,48 @@ fn move_activities(
     Ok(ids.len() as u32)
 }
 
-/// Survivor quotes win on the same day and source. The duplicate's remaining
-/// quotes move; deterministic ids (`{asset}_{day}_{source}`) are re-keyed to
-/// the survivor, other ids (synced manual quotes) keep theirs.
+/// Survivor quotes win on the same day and source, unless only the
+/// duplicate's prices anything: then its values replace the survivor's in
+/// place. The duplicate's remaining quotes move; deterministic ids
+/// (`{asset}_{day}_{source}`) are re-keyed to the survivor, other ids (synced
+/// manual quotes) keep theirs.
 fn move_quotes(
     tx: &mut DbWriteTx<'_>,
     survivor_id: &str,
     duplicate_id: &str,
 ) -> Result<(u32, u32)> {
-    let survivor_keys: HashSet<(String, String)> = load_quotes(tx.conn(), survivor_id)?
+    let survivor_by_key: HashMap<(String, String), QuoteDB> = load_quotes(tx.conn(), survivor_id)?
         .into_iter()
-        .map(|quote| (quote.day, quote.source))
+        .map(|quote| ((quote.day.clone(), quote.source.clone()), quote))
         .collect();
     let mut moved = 0;
     let mut dropped = 0;
     for quote in load_quotes(tx.conn(), duplicate_id)? {
-        if survivor_keys.contains(&(quote.day.clone(), quote.source.clone())) {
+        if let Some(survivor) = survivor_by_key.get(&(quote.day.clone(), quote.source.clone())) {
+            if duplicate_replaces(survivor, &quote) {
+                let updated = diesel::update(quotes::table.filter(quotes::id.eq(&survivor.id)))
+                    .set((
+                        quotes::open.eq(&quote.open),
+                        quotes::high.eq(&quote.high),
+                        quotes::low.eq(&quote.low),
+                        quotes::close.eq(&quote.close),
+                        quotes::adjclose.eq(&quote.adjclose),
+                        quotes::volume.eq(&quote.volume),
+                        quotes::currency.eq(&quote.currency),
+                        quotes::notes.eq(&quote.notes),
+                        quotes::timestamp.eq(&quote.timestamp),
+                    ))
+                    .get_result::<QuoteDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.update(&updated)?;
+                moved += 1;
+            } else {
+                dropped += 1;
+            }
             diesel::delete(quotes::table.filter(quotes::id.eq(&quote.id)))
                 .execute(tx.conn())
                 .map_err(StorageError::from)?;
             tx.delete_model(&quote);
-            dropped += 1;
             continue;
         }
 
@@ -781,6 +828,43 @@ mod tests {
         assert_eq!(preview.duplicate_quotes_moved, 3);
     }
 
+    #[test]
+    fn quote_preview_keeps_a_usable_duplicate_close_over_a_zero_one() {
+        let t = "2026-01-01T00:00:00Z";
+        let mut zero = quote("S", "2026-01-02", "YAHOO", t);
+        zero.close = "0".to_string();
+        let survivor = vec![zero];
+        let duplicate = vec![quote("L", "2026-01-02", "YAHOO", t)];
+
+        let preview = quote_preview(&survivor, &duplicate);
+        assert_eq!(preview.overlapping_quote_days, 1);
+        assert_eq!(preview.overlap_days_kept_from_duplicate, 1);
+        assert_eq!(preview.overlap_days_kept_from_survivor, 0);
+        assert_eq!(preview.duplicate_quotes_dropped, 0);
+        assert_eq!(preview.duplicate_quotes_moved, 1);
+    }
+
+    #[test]
+    fn quote_preview_judges_a_close_as_the_quote_reader_and_engine_do() {
+        let t = "2026-01-01T00:00:00Z";
+        let with_close = |asset: &str, close: &str| {
+            let mut row = quote(asset, "2026-01-02", "YAHOO", t);
+            row.close = close.to_string();
+            row
+        };
+
+        // The reader does not trim, so a padded close values as zero.
+        let padded = quote_preview(&[with_close("S", " 31.5 ")], &[with_close("L", "30")]);
+        assert_eq!(padded.duplicate_quotes_moved, 1);
+
+        // Beyond the engine's magnitude bound a close prices nothing either.
+        let corrupt = quote_preview(
+            &[with_close("S", "0")],
+            &[with_close("L", "1000000000000000000000")],
+        );
+        assert_eq!(corrupt.duplicate_quotes_dropped, 1);
+    }
+
     use crate::assets::AssetRepository;
     use crate::db::{
         create_pool, get_connection, init, run_migrations, write_actor::spawn_writer, TestDir,
@@ -1175,6 +1259,41 @@ mod tests {
         assert_eq!(again.quotes_moved + again.quotes_dropped, 0);
         assert_eq!(again.snapshots_rewritten, 0);
         assert!(outbox(&pool).is_empty());
+    }
+
+    #[tokio::test]
+    async fn merge_keeps_a_usable_duplicate_close_over_a_zero_survivor_one() {
+        let (pool, repo, _dir) = setup();
+        {
+            let conn = &mut get_connection(&pool).expect("conn");
+            seed_split_pair(conn);
+            exec(
+                conn,
+                "UPDATE quotes SET close = '0' WHERE id = 'S_2026-01-02_YAHOO'",
+            );
+            exec(
+                conn,
+                "UPDATE quotes SET close = '31.5' WHERE id = 'L_2026-01-02_YAHOO'",
+            );
+        }
+        clear_outbox(&pool);
+
+        let preview = repo.preview_merge("S", "L").expect("preview");
+        assert_eq!(preview.duplicate_quotes_dropped, 1);
+        assert_eq!(preview.duplicate_quotes_moved, 3);
+
+        let report = repo.merge_into("S", "L").await.expect("merge");
+        assert_eq!(report.quotes_dropped, 1);
+        assert_eq!(report.quotes_moved, 3);
+
+        let conn = &mut get_connection(&pool).expect("conn");
+        let close: String = quotes::table
+            .find("S_2026-01-02_YAHOO")
+            .select(quotes::close)
+            .first(conn)
+            .unwrap();
+        assert_eq!(close, "31.5");
+        assert_eq!(count_on(&pool, "quotes", "L"), 0);
     }
 
     #[tokio::test]
