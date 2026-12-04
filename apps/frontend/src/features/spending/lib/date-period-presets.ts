@@ -6,6 +6,7 @@ import { getZonedDateParts } from "./timezone";
 
 const DATE_PERIOD_PRESETS = {
   all: { label: "ui:dateRange.presets.ALL", period: null },
+  last7Days: { label: "spending:period.last7Days", period: "1W" },
   thisMonth: { label: "spending:period.thisMonth", period: "MTD" },
   lastMonth: { label: "spending:period.lastMonth", period: "LAST_MONTH" },
   last3Months: { label: "ui:dateRange.presets.3M", period: "3M" },

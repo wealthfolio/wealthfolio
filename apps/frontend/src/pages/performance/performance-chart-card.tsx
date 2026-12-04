@@ -14,7 +14,6 @@ import { PORTFOLIO_SCOPE_ID } from "@/lib/constants";
 import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { returnReasonText, returnViewName, returnViewShortName } from "@/components/return-percent";
 import { useReturnMethod } from "@/hooks/use-return-method";
-import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { DateRange, PerformanceResult, TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -993,7 +992,7 @@ export function usePerformanceChartCard({
     benchmarkStartDate,
   } = useCalculatePerformanceHistory({
     selectedItems: isAccountsPending ? [] : selectedItems,
-    dateRange: getPerformanceDateRangeForRequest(dateRange),
+    dateRange,
     benchmarkScope,
     // Benchmarks start on the selected account's first day, in either view.
     benchmarkStartItemId: selectedItemId,

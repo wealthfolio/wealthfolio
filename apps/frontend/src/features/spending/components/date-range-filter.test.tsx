@@ -45,6 +45,7 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
       const optionButtons = options.getAllByRole("button");
       expect(optionButtons.map((button) => button.textContent)).toEqual([
         "All Time",
+        "Last 7 days",
         "This month",
         "Last month",
         "Last 3 Months",
@@ -59,6 +60,12 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
       );
       expect(screen.getByRole("textbox", { name: "Start date" })).toBeInTheDocument();
 
+      await user.click(screen.getByRole("button", { name: "Last 7 days" }));
+      expect(onChange).toHaveBeenLastCalledWith({
+        from: new Date(2026, 10, 27),
+        to: new Date(2026, 11, 3),
+      });
+      await user.click(screen.getByRole("button", { name: "Date Last 7 days" }));
       await user.click(screen.getByRole("button", { name: "Last 3 Months" }));
       expect(onChange).toHaveBeenLastCalledWith({
         from: new Date(2026, 9, 1),
@@ -86,7 +93,7 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
       expect(
         screen.getByRole("button", { name: "Last 3 Months", pressed: true }),
       ).toBeInTheDocument();
-      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

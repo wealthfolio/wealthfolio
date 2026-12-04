@@ -251,6 +251,8 @@
     "filteredNet": "筛选净额"
   },
   "period": {
+    "last7Days": "最近 7 天",
+    "custom": "自定义",
     "month": "月",
     "year": "年",
     "previousPeriod": "上一个期间",

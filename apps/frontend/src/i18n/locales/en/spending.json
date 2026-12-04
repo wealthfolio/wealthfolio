@@ -253,6 +253,8 @@
     "filteredNet": "Filtered net"
   },
   "period": {
+    "last7Days": "Last 7 days",
+    "custom": "Custom",
     "month": "Month",
     "year": "Year",
     "previousPeriod": "Previous period",
