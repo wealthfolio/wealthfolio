@@ -66,6 +66,7 @@ impl CustomProviderService {
         let normalized = NewCustomProvider {
             code,
             name: payload.name,
+            enabled: payload.enabled,
             description: payload.description,
             priority: payload.priority,
             use_as_fallback: payload.use_as_fallback,
@@ -120,6 +121,32 @@ impl CustomProviderService {
 
     /// Test a source configuration by fetching and extracting a price.
     pub async fn test_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        let public_only = payload.headers.as_deref().is_some_and(|headers| {
+            headers.contains(&format!(
+                "{SECRET_REFERENCE_PREFIX}{CUSTOM_PROVIDER_SECRET_PREFIX}"
+            ))
+        });
+        self.test_source_with_policy(payload, public_only).await
+    }
+
+    /// Test an agent-supplied source without saved credentials or private hosts.
+    pub async fn test_public_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        super::validate_public_source_url(&payload.url)?;
+        if payload.headers.is_some() || payload.body.is_some() || payload.method != HttpMethod::Get
+        {
+            return Err(ValidationError::InvalidInput(
+                "Public feed tests use GET without custom headers or a body".into(),
+            )
+            .into());
+        }
+        self.test_source_with_policy(payload, true).await
+    }
+
+    async fn test_source_with_policy(
+        &self,
+        payload: TestSourceRequest,
+        public_only: bool,
+    ) -> Result<TestSourceResult> {
         let currency = payload.currency.as_deref().unwrap_or("usd");
         let tctx = TemplateContext {
             symbol: &payload.symbol,
@@ -130,13 +157,6 @@ impl CustomProviderService {
             to: payload.to.as_deref(),
         };
 
-        let client = wealthfolio_http::client_builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .user_agent(CUSTOM_PROVIDER_USER_AGENT)
-            .build()
-            .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?;
-
         let request = prepare_custom_provider_request(
             &payload.method,
             &payload.format,
@@ -145,7 +165,7 @@ impl CustomProviderService {
             payload.body.as_deref(),
             &tctx,
             |value| {
-                if let Some(key) = value.strip_prefix("__SECRET__") {
+                if let Some(key) = value.strip_prefix(SECRET_REFERENCE_PREFIX) {
                     self.secret_store
                         .get_secret(key)
                         .ok()
@@ -167,6 +187,16 @@ impl CustomProviderService {
 
         validate_url(&request.url).map_err(|e| crate::Error::Unexpected(e.to_string()))?;
 
+        let client = if public_only {
+            super::public_source::client(&request.url).await?
+        } else {
+            wealthfolio_http::client_builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent(CUSTOM_PROVIDER_USER_AGENT)
+                .build()
+                .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?
+        };
         let response = match request.request_builder(&client).send().await {
             Ok(resp) => resp,
             Err(_) => {
@@ -205,7 +235,7 @@ impl CustomProviderService {
                 });
             }
         }
-        let body_bytes = match response.bytes().await {
+        let body_bytes = match read_response_body(response).await {
             Ok(b) => b,
             Err(_) => {
                 return Ok(TestSourceResult {

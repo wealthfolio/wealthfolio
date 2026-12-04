@@ -1,4 +1,5 @@
 export interface CustomProviderSource {
+  publicOnly?: boolean;
   id: string;
   providerId: string;
   kind: "latest" | "historical";
@@ -54,6 +55,7 @@ export interface UpdateCustomProvider {
 }
 
 export interface NewCustomProviderSource {
+  publicOnly?: boolean;
   kind: "latest" | "historical";
   format: "json" | "html" | "html_table" | "csv";
   url: string;

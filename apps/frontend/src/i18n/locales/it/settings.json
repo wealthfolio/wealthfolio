@@ -819,6 +819,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Individua l'elemento che contiene il prezzo. I numeri vengono analizzati automaticamente.",
     "headers_auth": "Header e autenticazione (facoltativo)",
+    "credential_header": "Valore di {{header}}",
+    "credential_header_help": "Salva la chiave API o il valore completo dell’intestazione (ad esempio Bearer seguito dalla chiave). Prova qui la fonte, poi abilita il fornitore in Dati di mercato.",
     "headers_secret_help": "Anteponi __SECRET__ ai valori segreti per crittografarli.",
     "map_response_fields": "Mappa i campi della risposta",
     "map_hint_auto": "AUTO",
@@ -1499,6 +1501,10 @@
       "classification_write": {
         "label": "Classificazione degli asset — applica/scrittura",
         "description": "Applica le bozze di classificazione revisionate. Richiede l'ambito suggerimento."
+      },
+      "market_data_configure": {
+        "label": "Configura fonti di prezzi personalizzate",
+        "description": "Crea, modifica e prova fonti pubbliche di dati di mercato. Configura le chiavi API in Wealthfolio."
       },
       "market_data_write": {
         "label": "Dati di mercato — scrittura",

@@ -804,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "定位包含价格的元素。数字会被自动解析。",
     "headers_auth": "请求头与认证（可选）",
+    "credential_header": "{{header}} 的值",
+    "credential_header_help": "保存 API 密钥或完整请求头值（例如 Bearer 后接密钥）。在此测试数据源，然后在市场数据中启用提供商。",
     "headers_secret_help": "在机密值前加上 __SECRET__ 前缀以进行加密。",
     "map_response_fields": "映射响应字段",
     "map_hint_auto": "自动",
@@ -1442,6 +1444,10 @@
       "classification_write": {
         "label": "资产分类 — 应用/写入",
         "description": "应用已审核的分类草稿。需要建议作用域。"
+      },
+      "market_data_configure": {
+        "label": "配置自定义价格源",
+        "description": "创建、编辑和测试公开的市场数据源。请在 Wealthfolio 中设置 API 密钥。"
       },
       "market_data_write": {
         "label": "市场数据——写入",
