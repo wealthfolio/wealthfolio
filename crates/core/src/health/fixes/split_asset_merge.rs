@@ -41,7 +41,9 @@ pub async fn merge_split_assets(
     payload: &Value,
 ) -> Result<Vec<AssetMergeReport>> {
     let assets = asset_service.get_assets()?;
-    let activities = activity_service.get_activities()?;
+    // Archived accounts included: the merge moves their activities too, and a
+    // legacy row whose activities are all archived is still a split.
+    let activities = activity_service.get_activities_including_archived_accounts()?;
     let requested = validate_merge_request(payload, &assets, &activities)?;
 
     let mut reports = Vec::with_capacity(requested.len());

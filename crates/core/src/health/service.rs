@@ -736,6 +736,15 @@ impl HealthService {
                 &account_name_map,
                 effective_timezone,
             );
+            // A merge moves the activities of archived accounts too, so the
+            // split pairs, and what their confirmation counts, cover them.
+            let split_asset_pairs = gather_split_asset_pairs(
+                asset_service.as_ref(),
+                quote_service.as_ref(),
+                account_service.as_ref(),
+                &every_activity,
+                effective_timezone,
+            );
             let non_archived_account_ids: HashSet<&str> = snapshot_health_accounts
                 .iter()
                 .map(|account| account.id.as_str())
@@ -789,13 +798,6 @@ impl HealthService {
                 &health_activities,
                 effective_timezone,
             ));
-            let split_asset_pairs = gather_split_asset_pairs(
-                asset_service.as_ref(),
-                quote_service.as_ref(),
-                account_service.as_ref(),
-                &health_activities,
-                effective_timezone,
-            );
             let option_expiries = match asset_service.get_assets() {
                 Ok(assets) => find_option_expiries_without_contract(
                     &health_activities,
