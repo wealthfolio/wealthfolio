@@ -9,7 +9,6 @@ import { AccountReviewList } from "./account-review-list";
 
 const mocks = vi.hoisted(() => ({
   updateAccount: vi.fn(),
-  syncBrokerData: vi.fn(),
   updateSpending: vi.fn(),
   spending: { isEnabled: false, accountIds: [] as string[] },
 }));
@@ -17,7 +16,6 @@ vi.mock("@/adapters", () => ({
   updateAccount: mocks.updateAccount,
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../services/broker-service", () => ({ syncBrokerData: mocks.syncBrokerData }));
 // The avatar shows an image only once it has loaded, which never happens here.
 vi.mock("./brokerage-logo", () => ({
   BrokerageLogo: ({ brokerage }: { brokerage?: BrokerConnectionBrokerage }) => (
@@ -49,6 +47,8 @@ const pendingMeta = JSON.stringify({ pending_review: true, raw_type: "TFSA" });
 
 const onDone = vi.fn();
 const dismissToast = vi.spyOn(toast, "dismiss");
+const successToast = vi.spyOn(toast, "success");
+const SYNC_STARTING = { description: "Starting sync with your selected settings..." };
 
 function renderList(accounts: Account[], connections?: BrokerConnection[], platforms?: Platform[]) {
   return render(
@@ -95,7 +95,10 @@ it("saves the tracking mode chosen before its phone screen was hidden", async ()
   expect(mocks.updateAccount).toHaveBeenCalledWith(
     expect.objectContaining({ id: "account-1", name: "IBKR", trackingMode: "HOLDINGS" }),
   );
-  expect(mocks.syncBrokerData).toHaveBeenCalledOnce();
+  // The backend starts the sync for a first tracking mode; the page only says so.
+  await waitFor(() =>
+    expect(successToast).toHaveBeenCalledWith("Accounts configured", SYNC_STARTING),
+  );
 });
 
 it("keeps each account's own tracking mode and saves only what needs it", async () => {
@@ -111,8 +114,8 @@ it("keeps each account's own tracking mode and saves only what needs it", async 
   expect(saved).toMatchObject({ id: "pending", trackingMode: "HOLDINGS" });
   // The review mark is gone; the rest of the metadata is kept.
   expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
-  // Nothing changed how the account syncs, so no sync starts.
-  expect(mocks.syncBrokerData).not.toHaveBeenCalled();
+  // Nothing changed how the account syncs, so no sync is announced.
+  expect(successToast).toHaveBeenCalledWith("Accounts reviewed");
   expect(onDone).toHaveBeenCalledOnce();
   // The toast that announced the accounts is closed with the review.
   expect(dismissToast).toHaveBeenCalledWith("new-accounts");
@@ -141,7 +144,7 @@ it("locks the rows while a save is being written", async () => {
   await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
 });
 
-it("starts a sync when a reviewed account switches tracking mode", async () => {
+it("says a sync is starting when an account switches to Transactions", async () => {
   renderList([account({ meta: pendingMeta })]);
 
   expect(screen.queryByRole("note")).toBeNull();
@@ -155,7 +158,24 @@ it("starts a sync when a reviewed account switches tracking mode", async () => {
       expect.objectContaining({ trackingMode: "TRANSACTIONS" }),
     ),
   );
-  await waitFor(() => expect(mocks.syncBrokerData).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(successToast).toHaveBeenCalledWith("Accounts configured", SYNC_STARTING),
+  );
+});
+
+it("announces no sync when an account switches back to Holdings", async () => {
+  renderList([account({ trackingMode: "TRANSACTIONS", meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Holdings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.updateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ trackingMode: "HOLDINGS" }),
+    ),
+  );
+  // The backend starts no sync for this switch; holdings come with the next one.
+  await waitFor(() => expect(successToast).toHaveBeenCalledWith("Accounts reviewed"));
 });
 
 it("offers no tracking mode for a credit card", async () => {
@@ -177,7 +197,7 @@ it("keeps the defaults: clears the review mark and drops edits made in the sheet
   const saved = mocks.updateAccount.mock.calls[0][0] as { meta: string };
   expect(saved).toMatchObject({ name: "Broker cash", trackingMode: "HOLDINGS" });
   expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
-  expect(mocks.syncBrokerData).not.toHaveBeenCalled();
+  expect(successToast).toHaveBeenCalledWith("Accounts reviewed");
 });
 
 it("adds a card to Spending when its switch is turned on", async () => {

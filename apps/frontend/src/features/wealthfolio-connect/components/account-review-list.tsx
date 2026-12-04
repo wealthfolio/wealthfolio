@@ -30,7 +30,6 @@ import {
   NEW_ACCOUNTS_TOAST_ID,
 } from "../lib/account-review";
 import { getConnectionName } from "../lib/connect-overview";
-import { syncBrokerData } from "../services/broker-service";
 import type { BrokerConnection, BrokerConnectionBrokerage } from "../types";
 import { BrokerageLogo } from "./brokerage-logo";
 
@@ -173,18 +172,16 @@ export function AccountReviewList({
       ...(isPendingReview(acc) ? { meta: clearPendingReview(acc.meta) } : {}),
     });
 
-  const finish = (trackingModeChanged: boolean) => {
+  const finish = (syncStarts: boolean) => {
     // The toast that announced these accounts has nothing left to open.
     toast.dismiss(NEW_ACCOUNTS_TOAST_ID);
     onDone();
     void queryClient.invalidateQueries();
 
-    if (trackingModeChanged) {
+    if (syncStarts) {
       toast.success(t("connect:newAccounts.configured"), {
         description: t("connect:newAccounts.configuredDescription"),
       });
-      // Import data for the accounts whose tracking mode changed.
-      syncBrokerData();
     } else {
       toast.success(t("connect:newAccounts.reviewed"));
     }
@@ -209,7 +206,7 @@ export function AccountReviewList({
         await spendingMutation.mutateAsync({ accountIds: nextSpendingIds });
       }
 
-      let trackingModeChanged = false;
+      let syncStarts = false;
       for (const acc of accounts) {
         const setup = setupFor(acc);
         const modeChanged = setup.trackingMode !== acc.trackingMode;
@@ -219,10 +216,13 @@ export function AccountReviewList({
         if (!modeChanged && !detailsChanged && !isPendingReview(acc)) continue;
 
         await saveAccount(acc, setup);
-        trackingModeChanged ||= modeChanged;
+        // Saving a first tracking mode, or a switch to Transactions, makes the backend start
+        // a broker sync. A switch back to Holdings waits for the next one.
+        syncStarts ||=
+          modeChanged && (acc.trackingMode === "NOT_SET" || setup.trackingMode === "TRANSACTIONS");
       }
 
-      finish(trackingModeChanged);
+      finish(syncStarts);
     } catch (error) {
       toast.error(t("connect:newAccounts.saveFailed"), {
         description: String(error),
