@@ -21,6 +21,7 @@ import type {
   NewAsset,
   ParseConfig,
   ParsedCsvResult,
+  StatementMapping,
 } from "@/lib/types";
 import type { DraftActivity, DraftActivityStatus } from "@/pages/activity/import/context";
 import {
@@ -28,12 +29,14 @@ import {
   buildImportAssetCandidateFromDraft,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
-import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import { validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import { interpretStatementDrafts } from "@/pages/activity/import/utils/statement-drafts";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
   getActivityImportProfileForImportContext,
   getActivityImportProfileForAccountType,
   getActivityImportProfileForResolvedAccountIds,
+  isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
   sanitizeImportMappingForProfile,
   type ActivityImportProfile,
@@ -236,6 +239,20 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
  * Wrap a string of CSV content as a File so it flows through the existing
  * `parseCsv` adapter (which expects a File to cover both tauri + web paths).
  */
+/** The parts of a chat import's mapping the statement interpreter reads. */
+function statementMapping(
+  mapping: ImportMappingData,
+  importProfile: ActivityImportProfile,
+): StatementMapping {
+  return {
+    fieldMappings: mapping.fieldMappings,
+    activityMappings: mapping.activityMappings,
+    symbolMappings: mapping.symbolMappings,
+    symbolMappingMeta: mapping.symbolMappingMeta ?? {},
+    ignoreAssetFields: isTransactionImportProfile(importProfile),
+  };
+}
+
 function csvStringAsFile(csvContent: string, name = "import.csv"): File {
   return new File([csvContent], name, { type: "text/csv" });
 }
@@ -693,22 +710,22 @@ export function useChatImportSession({
         );
         effectiveMappingRef.current = effectiveMapping;
 
-        const drafts = createDraftActivities(
-          parsed.rows,
-          parsed.headers,
-          {
-            fieldMappings: effectiveMapping.fieldMappings,
-            activityMappings: effectiveMapping.activityMappings,
-            symbolMappings: effectiveMapping.symbolMappings,
-            accountMappings: effectiveMapping.accountMappings ?? {},
-            symbolMappingMeta: effectiveMapping.symbolMappingMeta ?? {},
-          },
+        const drafts = await interpretStatementDrafts(
+          csvFile,
           effectiveParseConfig,
-          accountId,
-          validAccountIds,
-          accountTypeById,
-          { importProfile },
+          statementMapping(effectiveMapping, importProfile),
+          {
+            parsedRows: parsed.rows,
+            headers: parsed.headers,
+            fieldMappings: effectiveMapping.fieldMappings,
+            accountMappings: effectiveMapping.accountMappings ?? {},
+            defaultCurrency: effectiveParseConfig.defaultCurrency,
+            defaultAccountId: accountId,
+            validAccountIds,
+            accountTypeById,
+          },
         );
+        if (cancelled) return;
 
         if (drafts.length === 0) {
           dispatch({
@@ -917,7 +934,8 @@ export function useChatImportSession({
             const parseConfig = normalizeParseConfig(
               sourceMapping.parseConfig ?? current.parseConfig,
             );
-            const parsed = await parseCsv(csvStringAsFile(current.csvContent), parseConfig);
+            const csvFile = csvStringAsFile(current.csvContent);
+            const parsed = await parseCsv(csvFile, parseConfig);
             const accountMappings = normalizeAccountMappings(
               sourceMapping.accountMappings ?? {},
               current.availableAccounts,
@@ -956,21 +974,20 @@ export function useChatImportSession({
             );
             effectiveMappingRef.current = effectiveMapping;
 
-            nextDrafts = createDraftActivities(
-              parsed.rows,
-              parsed.headers,
-              {
-                fieldMappings: effectiveMapping.fieldMappings,
-                activityMappings: effectiveMapping.activityMappings,
-                symbolMappings: effectiveMapping.symbolMappings,
-                accountMappings: effectiveMapping.accountMappings ?? {},
-                symbolMappingMeta: effectiveMapping.symbolMappingMeta ?? {},
-              },
+            nextDrafts = await interpretStatementDrafts(
+              csvFile,
               effectiveParseConfig,
-              accountId,
-              validAccountIds,
-              state.accountTypeById,
-              { importProfile: nextProfile },
+              statementMapping(effectiveMapping, nextProfile),
+              {
+                parsedRows: parsed.rows,
+                headers: parsed.headers,
+                fieldMappings: effectiveMapping.fieldMappings,
+                accountMappings: effectiveMapping.accountMappings ?? {},
+                defaultCurrency: effectiveParseConfig.defaultCurrency,
+                defaultAccountId: accountId,
+                validAccountIds,
+                accountTypeById: state.accountTypeById,
+              },
             );
             if (!nextProfile.assetResolutionEnabled) {
               shouldClearPreview = true;
