@@ -1442,7 +1442,8 @@
     "foundTitle_many": "Trovati {{count}} pagamenti ricorrenti",
     "foundTitle_other": "Trovati {{count}} pagamenti ricorrenti",
     "missingOne": "Ne manca uno? Scegli «Rendi ricorrente…» su una delle sue transazioni.",
-    "confirmedEmpty": "I pagamenti che confermi si sommano qui."
+    "confirmedEmpty": "I pagamenti che confermi si sommano qui.",
+    "doneForNow": "Basta per ora"
   },
   "makeRecurring": {
     "title": "Rendi ricorrente",

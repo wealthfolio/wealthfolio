@@ -187,6 +187,8 @@ mod tests {
             ("MICROSOFT*XBOX", "Xbox"),
             ("DELTA AIR LINES 0062", "Delta Air Lines"),
             // A word that also leads other payees' text is no brand alone.
+            ("ROGERS CENTRE CONCESSIONS", "Rogers Centre Concessions"),
+            ("ROGERS WIRELESS 0412", "Rogers Wireless"),
             ("DELTA DENTAL OF CA", "Delta Dental Of"),
             ("E-TRANSFER ROSS SMITH", "Ross Smith"),
         ] {

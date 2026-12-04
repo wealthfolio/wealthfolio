@@ -25,7 +25,7 @@ import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
 
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
-import { usePayeeBrands, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
+import { usePayeeBrands, usePayeeIndex, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import { normalizePayeeName, payeeNamed } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
@@ -81,28 +81,30 @@ export function PayeeSuggestionsCallout({
   const dialog = open && (
     <PayeeSuggestionsDialog suggestions={suggestions} onClose={() => setOpen(false)} />
   );
-  if (prominent) {
-    return (
-      <Alert variant="warning" role="status" className={cn("px-3 py-2", className)}>
-        <Icons.Sparkles aria-hidden="true" />
-        <AlertTitle className="font-normal">{body}</AlertTitle>
-        <AlertAction>
-          <Button size="sm" onClick={() => setOpen(true)}>
+  // The dialog stays in one place, so a switch between the two looks while
+  // it is open keeps what was renamed or unticked.
+  return (
+    <>
+      {prominent ? (
+        <Alert variant="warning" role="status" className={cn("px-3 py-2", className)}>
+          <Icons.Sparkles aria-hidden="true" />
+          <AlertTitle className="font-normal">{body}</AlertTitle>
+          <AlertAction>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              {t("spending:payeeSuggestions.review")}
+            </Button>
+          </AlertAction>
+        </Alert>
+      ) : (
+        <div className={cn("flex items-center justify-between gap-3", className)}>
+          <p className="text-muted-foreground min-w-0 text-sm">{body}</p>
+          <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
             {t("spending:payeeSuggestions.review")}
           </Button>
-        </AlertAction>
-        {dialog}
-      </Alert>
-    );
-  }
-  return (
-    <div className={cn("flex items-center justify-between gap-3", className)}>
-      <p className="text-muted-foreground min-w-0 text-sm">{body}</p>
-      <Button size="sm" variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
-        {t("spending:payeeSuggestions.review")}
-      </Button>
+        </div>
+      )}
       {dialog}
-    </div>
+    </>
   );
 }
 
@@ -121,6 +123,7 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   const { settings } = useSettingsContext();
   const currency = settings?.baseCurrency ?? "USD";
   const { data: payees = [] } = usePayees();
+  const payeeIndex = usePayeeIndex();
   const { data: brands = [] } = usePayeeBrands();
   // Only the user's renames: the list can refresh while the review is open.
   const [names, setNames] = useState(() => new Map<string, string>());
@@ -198,9 +201,15 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
             {suggestions.map((suggestion) => {
               const name = nameOf(suggestion);
               const included = selected.has(suggestion.key);
-              // Accepting adds to the payee that has the name, else creates
-              // one, which gets the brand of its name.
-              const existing = name.trim() ? payeeNamed(payees, name) : undefined;
+              // Accepting adds to the payee that has the name, also by a name
+              // it had before a merge, else creates one with the brand of its
+              // name. The found name comes with the payee it resolves to.
+              const existing =
+                name.trim() === suggestion.name && suggestion.payeeId
+                  ? payeeIndex?.get(suggestion.payeeId)
+                  : name.trim()
+                    ? payeeNamed(payees, name)
+                    : undefined;
               const brand = brands.find(
                 (candidate) => normalizePayeeName(candidate.name) === normalizePayeeName(name),
               );
