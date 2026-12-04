@@ -16,7 +16,7 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
-import { createActivity, deleteActivity, saveActivities, updateActivity } from "@/adapters";
+import { deleteActivity, updateActivity } from "@/adapters";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
@@ -66,7 +66,7 @@ import {
   type ActivityViewMode,
 } from "@/pages/activity/components/activity-view-controls";
 import { attachTransferCounterpart } from "@/pages/activity/utils/transfer-counterpart";
-import { buildSameAccountFxDuplicate } from "@/pages/activity/utils/duplicate-fx-transfer";
+import { useDuplicateActivity } from "@/pages/activity/hooks/use-duplicate-activity";
 import {
   ACTIVITY_DATE_RANGE_KEY,
   fromDateRange,
@@ -649,17 +649,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setGridPageIndex(lastGridPage);
     }
 
-    const { mutate: duplicateTransaction } = useMutation({
-      mutationFn: async (row: TransactionRowVM) => {
-        const exchange = await buildSameAccountFxDuplicate(toActivityDetails(row.activity));
-        if (exchange) {
-          const result = await saveActivities({ creates: exchange });
-          if (result.errors.length || result.created.length !== 2) {
-            throw new Error("Failed duplicating transfer pair.");
-          }
-          return result.created[0];
-        }
-        const a = row.activity;
+    const { mutate: duplicateTransaction } = useDuplicateActivity({
+      getActivityDetails: (row: TransactionRowVM) => toActivityDetails(row.activity),
+      buildSingleCopy: ({ activity: a }) => {
         const activityType = getEffectiveCashActivityType(a);
         const supportsBoundary =
           activityType === ActivityType.CREDIT ||
@@ -675,7 +667,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             ? cashActivityFlowMetadata(activityType, a.subtype, boundaryMetadata)
             : boundaryMetadata;
         const chargeLines = chargeLinesForCopy(a);
-        return createActivity({
+        return {
           idempotencyKey: generateId("manual-duplicate"),
           accountId: a.accountId,
           activityType,
@@ -688,7 +680,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           activityDate: new Date().toISOString(),
           comment: a.notes,
           metadata: flowMetadata || chargeLines ? { ...flowMetadata, ...chargeLines } : undefined,
-        });
+        };
       },
       onSuccess: () => {
         invalidateSpendingCaches(qc);
