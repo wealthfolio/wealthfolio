@@ -1500,6 +1500,7 @@ mod migration_tests {
              CREATE TABLE activities (id TEXT PRIMARY KEY);
              CREATE TABLE accounts (id TEXT PRIMARY KEY);
              INSERT INTO accounts VALUES ('acc');
+             CREATE TABLE entity_images (entity_type TEXT, entity_id TEXT);
              CREATE TABLE spending_categorization_rules (
                 id TEXT NOT NULL PRIMARY KEY,
                 pattern TEXT NOT NULL,
@@ -1512,7 +1513,7 @@ mod migration_tests {
         )
         .unwrap();
         conn.execute_batch(include_str!(
-            "../../migrations/2026-11-29-000003_payees/up.sql"
+            "../../migrations/2026-12-04-000001_payees/up.sql"
         ))
         .unwrap();
 
@@ -1555,7 +1556,7 @@ mod migration_tests {
         assert_eq!(scoped, 0, "the account reference still cascades");
 
         conn.execute_batch(include_str!(
-            "../../migrations/2026-11-29-000003_payees/down.sql"
+            "../../migrations/2026-12-04-000001_payees/down.sql"
         ))
         .unwrap();
     }
