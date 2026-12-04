@@ -4,6 +4,7 @@ import {
   chartViewFor,
   comparablePerformanceChartData,
   earliestPerformanceStartDate,
+  seriesValueOn,
 } from "./performance-chart-series";
 
 interface Curves {
@@ -135,7 +136,7 @@ describe("comparablePerformanceChartData", () => {
     expect(lines[0].returns.at(-1)?.value).toBe(0.05);
   });
 
-  it("does not chart a comparison with fewer than two shared dates", () => {
+  it("does not chart a line with fewer than two points", () => {
     const data = comparablePerformanceChartData(
       [
         result("portfolio", { twr: 0.04 }, [{ date: "2026-01-31", value: 0.04 }]),
@@ -148,56 +149,71 @@ describe("comparablePerformanceChartData", () => {
     expect(data).toEqual([]);
   });
 
-  it("clips time-weighted curves to shared dates and rebases them", () => {
+  it("keeps each time-weighted line's own start, so it ends on its figure", () => {
+    const portfolio = [
+      { date: "2026-01-02", value: 0.02 },
+      { date: "2026-01-03", value: 0.03 },
+    ];
+    const spy = [
+      { date: "2026-01-01", value: 0.01 },
+      { date: "2026-01-02", value: 0.04 },
+      { date: "2026-01-03", value: 0.05 },
+    ];
     const data = comparablePerformanceChartData(
-      [
-        result("portfolio", { twr: 0.03 }, [
-          { date: "2026-01-02", value: 0.02 },
-          { date: "2026-01-03", value: 0.03 },
-        ]),
-        result("SPY", { twr: 0.05 }, [
-          { date: "2026-01-01", value: 0.01 },
-          { date: "2026-01-02", value: 0.04 },
-          { date: "2026-01-03", value: 0.05 },
-        ]),
-      ],
+      [result("portfolio", { twr: 0.03 }, portfolio), result("SPY", { twr: 0.05 }, spy)],
       "twr",
       "portfolio",
     );
 
-    expect(data.map((item) => item.returns.map((point) => point.date))).toEqual([
-      ["2026-01-02", "2026-01-03"],
-      ["2026-01-02", "2026-01-03"],
-    ]);
-    expect(data[0].returns[0].value).toBe(0);
-    expect(data[0].returns[1].value).toBeCloseTo(1.03 / 1.02 - 1);
-    expect(data[1].returns[0].value).toBe(0);
-    expect(data[1].returns[1].value).toBeCloseTo(1.05 / 1.04 - 1);
+    expect(data.map((item) => item.returns)).toEqual([portfolio, spy]);
   });
 
-  it("drops sparse non-overlapping comparisons instead of blanking comparable series", () => {
+  it("leaves out a line whose dates don't overlap the selected one's", () => {
     const data = comparablePerformanceChartData(
       [
         result("portfolio", { twr: 0.03 }, [
           { date: "2026-01-01", value: 0 },
           { date: "2026-01-02", value: 0.02 },
-          { date: "2026-01-03", value: 0.03 },
         ]),
-        result("SPY", { twr: 0.05 }, [
-          { date: "2026-01-01", value: 0 },
-          { date: "2026-01-02", value: 0.04 },
-          { date: "2026-01-03", value: 0.05 },
+        result("closed", { twr: 0.01 }, [
+          { date: "2025-02-01", value: 0 },
+          { date: "2025-02-02", value: 0.01 },
         ]),
-        result("illiquid", { twr: 0.01 }, [
-          { date: "2026-02-01", value: 0 },
-          { date: "2026-02-02", value: 0.01 },
+        result("older", { twr: 0.05 }, [
+          { date: "2025-12-01", value: 0 },
+          { date: "2026-01-01", value: 0.05 },
         ]),
       ],
       "twr",
       "portfolio",
     );
 
-    expect(data.map((item) => item.id)).toEqual(["portfolio", "SPY"]);
+    expect(data.map((item) => item.id)).toEqual(["portfolio", "older"]);
+  });
+});
+
+describe("seriesValueOn", () => {
+  const returns = [
+    { date: "2026-01-02", value: 0.01 },
+    { date: "2026-01-05", value: 0.03 },
+  ];
+  const spy = { returns, type: "symbol" as const };
+
+  it("keeps a benchmark's last value on days its market is closed", () => {
+    expect(seriesValueOn(spy, "2026-01-02")).toBe(0.01);
+    expect(seriesValueOn(spy, "2026-01-03")).toBe(0.01);
+    expect(seriesValueOn(spy, "2026-01-05")).toBe(0.03);
+  });
+
+  it("gives nothing before a line starts or after it ends", () => {
+    expect(seriesValueOn(spy, "2026-01-01")).toBeNull();
+    expect(seriesValueOn(spy, "2026-01-06")).toBeNull();
+    expect(seriesValueOn({ returns: [], type: "symbol" }, "2026-01-02")).toBeNull();
+  });
+
+  it("gives an account nothing on a day it has no point", () => {
+    expect(seriesValueOn({ returns }, "2026-01-02")).toBe(0.01);
+    expect(seriesValueOn({ returns }, "2026-01-03")).toBeNull();
   });
 });
 

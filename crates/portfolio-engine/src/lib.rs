@@ -38,8 +38,8 @@ pub use measure::{
     MeasureProfile, ScopeCashFlows,
 };
 pub use normalize::{
-    fx_conflicts, is_usable_close, normalize, normalize_fx_rates, normalize_quotes, FxConflict,
-    Normalized, FX_CONFLICT_TOLERANCE,
+    activity_same_instant_rank, fx_conflicts, is_usable_close, normalize, normalize_fx_rates,
+    normalize_quotes, FxConflict, Normalized, FX_CONFLICT_TOLERANCE,
 };
 pub use project::lot_records;
 pub use project::{project, project_accounts};

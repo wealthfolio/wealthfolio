@@ -10,7 +10,7 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use wealthfolio_portfolio_engine::is_usable_close;
+use wealthfolio_portfolio_engine::{activity_same_instant_rank, is_usable_close};
 
 use crate::portfolio::coordinator::{blocking, ProjectionFreshnessTrait};
 use crate::portfolio::projection::{ActivityIssue, ActivityIssueKind};
@@ -1348,7 +1348,17 @@ fn missing_lot_disposal_sells_from_data(
                         && cover.account_id == lot.account_id
                         && cover.asset_id.as_deref() == Some(lot.asset_id.as_str())
                 })
-                .max_by_key(|cover| (cover.activity_date, cover.created_at, cover.id.as_str()))?;
+                .max_by_key(|cover| {
+                    (
+                        cover.activity_date,
+                        activity_same_instant_rank(
+                            cover.effective_type(),
+                            cover.subtype.as_deref(),
+                        ),
+                        cover.created_at,
+                        cover.id.as_str(),
+                    )
+                })?;
             Some((
                 lot.account_id.as_str(),
                 lot.asset_id.as_str(),
@@ -1390,9 +1400,21 @@ fn missing_lot_disposal_sells_from_data(
                         && activity_date_in_tz(activity.activity_date, tz) >= *opened
                         && (
                             activity.activity_date,
+                            activity_same_instant_rank(
+                                activity.effective_type(),
+                                activity.subtype.as_deref(),
+                            ),
                             activity.created_at,
                             activity.id.as_str(),
-                        ) < (cover.activity_date, cover.created_at, cover.id.as_str())
+                        ) < (
+                            cover.activity_date,
+                            activity_same_instant_rank(
+                                cover.effective_type(),
+                                cover.subtype.as_deref(),
+                            ),
+                            cover.created_at,
+                            cover.id.as_str(),
+                        )
                 });
             !direct && !pooled
         })
@@ -4350,6 +4372,61 @@ mod tests {
             Some(chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
         );
         assert_eq!(issues[0].proceeds, Some(dec!(291.10598755)));
+    }
+
+    /// A WAC short-opening SELL that shares a timestamp with its BUY_TO_CLOSE
+    /// cover folds before the cover (via `activity_same_instant_rank`) even if
+    /// the cover was inserted first; health checks must agree and not flag it.
+    #[test]
+    fn same_instant_pooled_short_open_after_cover_created_at_is_not_flagged() {
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let day = chrono::DateTime::parse_from_rfc3339("2026-06-02T04:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let mut cover = buy_activity("1000-cover", "business", "aapl", Some(dec!(95)));
+        cover.subtype = Some(ACTIVITY_SUBTYPE_POSITION_CLOSE.to_string());
+        cover.quantity = Some(dec!(20));
+        cover.activity_date = day;
+        cover.created_at = chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00.001Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let mut pooled_short_open = sell_activity("2000-short-open", "business", "aapl");
+        pooled_short_open.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        pooled_short_open.quantity = Some(dec!(10));
+        pooled_short_open.activity_date = day;
+        pooled_short_open.created_at =
+            chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00.002Z")
+                .unwrap()
+                .with_timezone(&Utc);
+
+        // WAC pooled short lot (discarded individual opening link) relieved by `1000-cover`.
+        let mut lot = short_lot(dec!(0));
+        lot.open_activity_id = None;
+        lot.cost_basis_method = crate::accounts::CostBasisMethod::Wac.as_str().to_string();
+        lot.open_date = "2026-06-01".to_string();
+        let mut disposal = short_disposal(dec!(-20), dec!(2000), dec!(100));
+        disposal.disposal_activity_id = cover.id.clone();
+
+        let issues = missing_lot_disposal_sells_from_data(
+            &accounts,
+            &[cover, pooled_short_open],
+            &HashMap::from([("business".to_string(), vec![disposal])]),
+            &HashMap::from([("business".to_string(), vec![lot])]),
+            &HashMap::from([("aapl".to_string(), health_asset("aapl"))]),
+            Some("America/Toronto"),
+        );
+
+        assert!(
+            issues.is_empty(),
+            "expected pooled same-instant short open not to be flagged, got: {:?}",
+            issues
+        );
     }
 
     #[test]
