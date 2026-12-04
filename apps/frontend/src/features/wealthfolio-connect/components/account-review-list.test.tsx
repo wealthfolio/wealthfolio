@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Activity } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import type { Account, Platform } from "@/lib/types";
 import type { BrokerConnection, BrokerConnectionBrokerage } from "../types";
 import { AccountReviewList } from "./account-review-list";
@@ -47,6 +48,7 @@ const account = (fields: Partial<Account>) =>
 const pendingMeta = JSON.stringify({ pending_review: true, raw_type: "TFSA" });
 
 const onDone = vi.fn();
+const dismissToast = vi.spyOn(toast, "dismiss");
 
 function renderList(accounts: Account[], connections?: BrokerConnection[], platforms?: Platform[]) {
   return render(
@@ -112,6 +114,8 @@ it("keeps each account's own tracking mode and saves only what needs it", async 
   // Nothing changed how the account syncs, so no sync starts.
   expect(mocks.syncBrokerData).not.toHaveBeenCalled();
   expect(onDone).toHaveBeenCalledOnce();
+  // The toast that announced the accounts is closed with the review.
+  expect(dismissToast).toHaveBeenCalledWith("new-accounts");
 });
 
 it("starts a sync when a reviewed account switches tracking mode", async () => {
@@ -303,4 +307,15 @@ it("clears a stored group with null and leaves an untouched one out", async () =
   await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledTimes(2));
   expect(mocks.updateAccount.mock.calls[0][0]).toMatchObject({ id: "a", group: null });
   expect(mocks.updateAccount.mock.calls[1][0]).not.toHaveProperty("group");
+});
+
+it("keeps the stored name when the name field is emptied", async () => {
+  renderList([account({ name: "Margin", meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Edit name and group/ }));
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
+  expect(mocks.updateAccount.mock.calls[0][0]).toMatchObject({ name: "Margin" });
 });

@@ -27,6 +27,7 @@ import {
   connectionId,
   institutionName,
   isPendingReview,
+  NEW_ACCOUNTS_TOAST_ID,
 } from "../lib/account-review";
 import { getConnectionName } from "../lib/connect-overview";
 import { syncBrokerData } from "../services/broker-service";
@@ -76,6 +77,11 @@ const ACCOUNT_TYPE_LABEL_KEYS: Record<string, string> = {
 /** A credit card always syncs transactions; the backend rejects Holdings for it. */
 function isCreditCard(account: Account): boolean {
   return account.accountType === AccountType.CREDIT_CARD;
+}
+
+/** An emptied name field keeps the stored name, which the row goes on showing. */
+function nameToSave(account: Account, setup: AccountSetup): string {
+  return setup.name.trim() ? setup.name : account.name;
 }
 
 /** Newly synced accounts, one card per broker connection, with what the user can change. */
@@ -154,7 +160,7 @@ export function AccountReviewList({
   const saveAccount = (acc: Account, setup: AccountSetup) =>
     updateAccount({
       id: acc.id,
-      name: setup.name,
+      name: nameToSave(acc, setup),
       accountType: acc.accountType,
       currency: acc.currency,
       // Left out, the stored group stays; null clears it.
@@ -168,6 +174,8 @@ export function AccountReviewList({
     });
 
   const finish = (trackingModeChanged: boolean) => {
+    // The toast that announced these accounts has nothing left to open.
+    toast.dismiss(NEW_ACCOUNTS_TOAST_ID);
     onDone();
     void queryClient.invalidateQueries();
 
@@ -205,7 +213,8 @@ export function AccountReviewList({
       for (const acc of accounts) {
         const setup = setupFor(acc);
         const modeChanged = setup.trackingMode !== acc.trackingMode;
-        const detailsChanged = setup.name !== acc.name || setup.group !== (acc.group ?? "");
+        const detailsChanged =
+          nameToSave(acc, setup) !== acc.name || setup.group !== (acc.group ?? "");
         // An account that is unchanged and already reviewed is left alone.
         if (!modeChanged && !detailsChanged && !isPendingReview(acc)) continue;
 

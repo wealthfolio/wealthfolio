@@ -22,6 +22,7 @@ import {
   type NewSyncedAccount,
 } from "@/features/wealthfolio-connect/components/new-accounts-toast";
 import {
+  NEW_ACCOUNTS_TOAST_ID,
   newAccountsNotice,
   REVIEW_ACCOUNTS_URL,
 } from "@/features/wealthfolio-connect/lib/account-review";
@@ -49,7 +50,7 @@ const TOAST_IDS = {
   portfolioInvalidSnapshotError: "portfolio-invalid-snapshot-error",
 
   brokerSyncStart: "broker-sync-start",
-  newAccounts: "new-accounts",
+  newAccounts: NEW_ACCOUNTS_TOAST_ID,
 } as const;
 
 const POST_LOGIN_REQUIRED_LISTENERS = new Set([
