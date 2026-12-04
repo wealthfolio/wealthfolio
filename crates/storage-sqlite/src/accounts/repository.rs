@@ -12,6 +12,7 @@ use crate::schema::accounts::dsl::*;
 use super::model::AccountDB;
 use wealthfolio_core::accounts::{
     normalize_account_number, Account, AccountRepositoryTrait, AccountUpdate, NewAccount,
+    PENDING_REVIEW_META_KEY,
 };
 use wealthfolio_core::errors::Result;
 
@@ -72,6 +73,7 @@ impl AccountRepositoryTrait for AccountRepository {
         let is_archived_provided = account_update.is_archived.is_some();
         let tracking_mode_provided = account_update.tracking_mode.is_some();
         let group_provided = account_update.group.is_some();
+        let clear_pending_review = account_update.clear_pending_review;
 
         self.writer
             .exec_tx(move |tx| {
@@ -110,6 +112,9 @@ impl AccountRepositoryTrait for AccountRepository {
                 };
                 if account_db.meta.is_none() {
                     account_db.meta = existing.meta;
+                }
+                if clear_pending_review {
+                    account_db.meta = without_pending_review(account_db.meta);
                 }
 
                 // Preserve is_archived and tracking_mode if not explicitly provided
@@ -200,6 +205,21 @@ impl AccountRepositoryTrait for AccountRepository {
     }
 }
 
+/// The metadata without broker sync's review mark; other keys stay as stored.
+/// Metadata that isn't a JSON object, or has no mark, is returned unchanged.
+fn without_pending_review(stored_meta: Option<String>) -> Option<String> {
+    let Some(text) = stored_meta.as_deref() else {
+        return stored_meta;
+    };
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(text) else {
+        return stored_meta;
+    };
+    if fields.remove(PENDING_REVIEW_META_KEY).is_none() {
+        return stored_meta;
+    }
+    Some(serde_json::Value::Object(fields).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +278,7 @@ mod tests {
             provider_account_id: account.provider_account_id.clone(),
             is_archived: None,
             tracking_mode: None,
+            clear_pending_review: false,
         }
     }
 
@@ -382,6 +403,48 @@ mod tests {
             stored_account_number(&pool, &account.id).as_deref(),
             Some("NL91ABNA0417164300")
         );
+    }
+
+    #[tokio::test]
+    async fn clearing_the_review_mark_keeps_metadata_changed_since_the_page_loaded() {
+        let (repo, pool, _dir) = setup().await;
+        let mut input = new_account("Brokerage");
+        input.meta = Some(r#"{"pending_review":true,"raw_type":"TFSA"}"#.to_string());
+        let loaded = repo.create(input).await.unwrap();
+
+        // Another tab or device changes the metadata after the review page loaded.
+        let mut newer = update_with_number(&loaded, None);
+        newer.meta = Some(r#"{"pending_review":true,"raw_type":"TFSA","cost":"FIFO"}"#.into());
+        repo.update(newer).await.unwrap();
+
+        // The review saves what it loaded, without metadata, asking for the mark's removal.
+        let mut review = update_with_number(&loaded, None);
+        review.meta = None;
+        review.clear_pending_review = true;
+        let reviewed = repo.update(review).await.unwrap();
+
+        let stored: serde_json::Value =
+            serde_json::from_str(reviewed.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({ "raw_type": "TFSA", "cost": "FIFO" })
+        );
+        let mut conn = get_connection(&pool).unwrap();
+        let row_meta: Option<String> = accounts_dsl::accounts
+            .find(&loaded.id)
+            .select(accounts_dsl::meta)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(row_meta, reviewed.meta);
+    }
+
+    #[test]
+    fn metadata_without_a_mark_is_left_as_stored() {
+        let plain = Some(r#"{ "raw_type": "TFSA" }"#.to_string());
+        assert_eq!(without_pending_review(plain.clone()), plain);
+        let not_an_object = Some("[1,2]".to_string());
+        assert_eq!(without_pending_review(not_an_object.clone()), not_an_object);
+        assert_eq!(without_pending_review(None), None);
     }
 
     #[tokio::test]

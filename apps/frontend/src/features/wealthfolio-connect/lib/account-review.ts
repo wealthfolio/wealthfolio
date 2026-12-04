@@ -2,7 +2,7 @@ import type { Account } from "@/lib/types";
 
 /**
  * Key broker sync sets in the metadata of an account it creates, until the user
- * has reviewed it. Same value as `PENDING_REVIEW_META_KEY` in `crates/connect`.
+ * has reviewed it. Same value as `PENDING_REVIEW_META_KEY` in `crates/core`.
  */
 const PENDING_REVIEW_META_KEY = "pending_review";
 
@@ -44,14 +44,6 @@ function parseMeta(meta: string | null | undefined): Record<string, unknown> | n
 /** Whether broker sync created this account and the user has not reviewed it yet. */
 export function isPendingReview(account: Pick<Account, "meta">): boolean {
   return parseMeta(account.meta)?.[PENDING_REVIEW_META_KEY] === true;
-}
-
-/** The account's metadata without the review mark; every other key is kept. */
-export function clearPendingReview(meta: string | null | undefined): string | undefined {
-  const parsed = parseMeta(meta);
-  if (!parsed || !(PENDING_REVIEW_META_KEY in parsed)) return meta ?? undefined;
-  const { [PENDING_REVIEW_META_KEY]: _, ...rest } = parsed;
-  return JSON.stringify(rest);
 }
 
 /** The institution a synced account comes from, when broker sync recorded one. */

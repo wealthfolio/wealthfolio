@@ -2,6 +2,7 @@
 //! These models mirror Wealthfolio Connect API response structures.
 
 use serde::{Deserialize, Serialize};
+use wealthfolio_core::accounts::PENDING_REVIEW_META_KEY;
 
 /// Broker account balance total (amount + currency)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -674,10 +675,6 @@ impl SyncResult {
 
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
-
-/// Key in the account metadata marking an account broker sync created that the user
-/// has not reviewed yet. Written once by `to_meta_json`; the review sheet removes it.
-pub(super) const PENDING_REVIEW_META_KEY: &str = "pending_review";
 
 impl BrokerAccount {
     /// Get the currency, preferring the direct currency field, then balance currency,

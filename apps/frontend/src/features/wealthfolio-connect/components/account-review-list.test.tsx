@@ -110,10 +110,14 @@ it("keeps each account's own tracking mode and saves only what needs it", async 
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
 
   await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
-  const saved = mocks.updateAccount.mock.calls[0][0] as { meta: string };
-  expect(saved).toMatchObject({ id: "pending", trackingMode: "HOLDINGS" });
-  // The review mark is gone; the rest of the metadata is kept.
-  expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
+  const saved = mocks.updateAccount.mock.calls[0][0] as { meta?: string };
+  expect(saved).toMatchObject({
+    id: "pending",
+    trackingMode: "HOLDINGS",
+    clearPendingReview: true,
+  });
+  // The stored metadata is left to the backend, which removes only the mark.
+  expect(saved.meta).toBeUndefined();
   // Nothing changed how the account syncs, so no sync is announced.
   expect(successToast).toHaveBeenCalledWith("Accounts reviewed");
   expect(onDone).toHaveBeenCalledOnce();
@@ -194,9 +198,13 @@ it("keeps the defaults: clears the review mark and drops edits made in the sheet
   fireEvent.click(screen.getByRole("button", { name: "Keep defaults" }));
 
   await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
-  const saved = mocks.updateAccount.mock.calls[0][0] as { meta: string };
-  expect(saved).toMatchObject({ name: "Broker cash", trackingMode: "HOLDINGS" });
-  expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
+  const saved = mocks.updateAccount.mock.calls[0][0] as { meta?: string };
+  expect(saved).toMatchObject({
+    name: "Broker cash",
+    trackingMode: "HOLDINGS",
+    clearPendingReview: true,
+  });
+  expect(saved.meta).toBeUndefined();
   expect(successToast).toHaveBeenCalledWith("Accounts reviewed");
 });
 

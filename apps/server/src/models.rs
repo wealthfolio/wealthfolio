@@ -129,6 +129,8 @@ pub struct AccountUpdate {
     pub meta: Option<String>,
     pub provider: Option<String>,
     pub provider_account_id: Option<String>,
+    #[serde(default)]
+    pub clear_pending_review: bool,
 }
 
 impl From<AccountUpdate> for core_accounts::AccountUpdate {
@@ -147,6 +149,7 @@ impl From<AccountUpdate> for core_accounts::AccountUpdate {
             meta: a.meta,
             provider: a.provider,
             provider_account_id: a.provider_account_id,
+            clear_pending_review: a.clear_pending_review,
         }
     }
 }

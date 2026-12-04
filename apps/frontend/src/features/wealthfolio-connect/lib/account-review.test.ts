@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Account } from "@/lib/types";
 import {
   accountsToReview,
-  clearPendingReview,
   connectionId,
   institutionName,
   isPendingReview,
@@ -18,28 +17,6 @@ describe("isPendingReview", () => {
     expect(isPendingReview({ meta: JSON.stringify({ raw_type: "TFSA" }) })).toBe(false);
     expect(isPendingReview({ meta: "not json" })).toBe(false);
     expect(isPendingReview({ meta: undefined })).toBe(false);
-  });
-});
-
-describe("clearPendingReview", () => {
-  it("removes the mark and keeps every other key", () => {
-    const meta = JSON.stringify({
-      pending_review: true,
-      raw_type: "TFSA",
-      accounting: { costBasisMethod: "FIFO" },
-    });
-
-    expect(JSON.parse(clearPendingReview(meta) ?? "")).toEqual({
-      raw_type: "TFSA",
-      accounting: { costBasisMethod: "FIFO" },
-    });
-  });
-
-  it("leaves metadata without the mark as it is", () => {
-    const meta = JSON.stringify({ raw_type: "TFSA" });
-    expect(clearPendingReview(meta)).toBe(meta);
-    expect(clearPendingReview("not json")).toBe("not json");
-    expect(clearPendingReview(undefined)).toBeUndefined();
   });
 });
 
