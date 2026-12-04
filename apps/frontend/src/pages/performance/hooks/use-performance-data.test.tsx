@@ -566,8 +566,8 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
     ["on a weekend", "2023-04-01", "2020-01-01", "2023-04-03"],
     ["before the benchmark's first quote", "2023-03-28", "2024-01-02", "2024-01-02"],
   ])(
-    "charts the account history against the benchmark when the account starts %s",
-    async (_case, accountStart, benchmarkInception, chartStart) => {
+    "charts the whole account history against the benchmark when the account starts %s",
+    async (_case, accountStart, benchmarkInception, benchmarkStart) => {
       backend({
         "acc-1": performanceResult(days(accountStart, TODAY)),
         "^GSPC": benchmarkFrom(benchmarkInception),
@@ -578,7 +578,8 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
 
       const chart = comparablePerformanceChartData(result.current.data, "twr", ACCOUNT.id);
       expect(chart.map((series) => series.id)).toEqual(["acc-1", "^GSPC"]);
-      expect(chart[0].returns[0].date).toBe(chartStart);
+      expect(chart[0].returns[0].date).toBe(accountStart);
+      expect(chart[1].returns[0].date).toBe(benchmarkStart);
       expect(symbolStarts()).toEqual([accountStart]);
     },
   );

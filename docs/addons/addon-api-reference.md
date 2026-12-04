@@ -398,6 +398,11 @@ Updates an activity. Wealthfolio 3.8 adds the optional `status` and
 `needsReview` fields. Omit `asset` to preserve the current asset association;
 pass `asset: {}` to clear it.
 
+Omit `comment` to preserve the stored note, pass `comment: null` to clear it, or
+pass a string to replace it (including an empty string). The legacy `notes`
+alias has the same behavior. These patch semantics also apply to updates in
+`saveMany`.
+
 ```typescript
 const updated = await ctx.api.activities.update({
   ...editableActivity, // ActivityUpdate

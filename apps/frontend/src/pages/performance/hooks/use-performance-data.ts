@@ -113,7 +113,7 @@ export function useCalculatePerformanceHistory({
   });
 
   // All-time benchmarks start where the accounts' history starts. Without a start
-  // date the backend gives a symbol only its last year, which would clip the chart.
+  // date the backend gives a symbol only its last year, so its line would be short.
   const waitingForAccounts =
     isAllTime && !accountQueries.every((query) => query.isSuccess || query.isError);
   const symbolStartDate = isAllTime ? earliestSeriesDate(accountQueries) : startDate;
