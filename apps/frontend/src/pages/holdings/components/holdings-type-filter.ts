@@ -1,5 +1,7 @@
 import { HoldingType } from "@/lib/constants";
+import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import type { Holding } from "@/lib/types";
+import type { TFunction } from "i18next";
 
 // Sentinel for the synthetic cash pseudo-type. Must not collide with a real
 // instrument_type taxonomy key ("CASH" is the key of the "Cash Balance" category).
@@ -7,7 +9,7 @@ export const CASH_HOLDING_TYPE_KEY = "__CASH__";
 
 export interface HoldingTypeFilterOption {
   value: string;
-  fallbackLabel: string;
+  label: string;
 }
 
 export function getHoldingTypeFilterValue(holding: Holding): string | undefined {
@@ -20,20 +22,21 @@ export function getHoldingTypeFilterValue(holding: Holding): string | undefined 
 
 export function getHoldingTypeFilterOption(
   holding: Holding,
-  cashLabel: string,
+  t: TFunction,
 ): HoldingTypeFilterOption | undefined {
   if (holding.holdingType === HoldingType.CASH) {
-    return { value: CASH_HOLDING_TYPE_KEY, fallbackLabel: cashLabel };
+    return { value: CASH_HOLDING_TYPE_KEY, label: t("holdings:cash") };
   }
 
   const assetType = holding.instrument?.classifications?.assetType;
-  return assetType ? { value: assetType.key, fallbackLabel: assetType.name } : undefined;
-}
+  if (!assetType) return undefined;
 
-export function getHoldingTypeTranslationKey(value: string): string {
-  // Cash is not a taxonomy category, so it keeps its own label rather than borrowing a
-  // slot in the instrument type namespace that a real category could also claim.
-  return value === CASH_HOLDING_TYPE_KEY ? "holdings:cash" : `holdings:instrument_types.${value}`;
+  return {
+    value: assetType.key,
+    label: t(`holdings:instrument_types.${assetType.key}`, {
+      defaultValue: getCategoryLabel(t, assetType.taxonomyId, assetType.id, assetType.name),
+    }),
+  };
 }
 
 export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[]): Holding[] {
