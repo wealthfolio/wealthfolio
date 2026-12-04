@@ -1346,7 +1346,8 @@
     "foundTitle_one": "定期的な支払いが {{count}} 件見つかりました",
     "foundTitle_other": "定期的な支払いが {{count}} 件見つかりました",
     "missingOne": "見つからないものがありますか？その取引で「定期的な支払いにする…」を選んでください。",
-    "confirmedEmpty": "確認した支払いはここに合計されます。"
+    "confirmedEmpty": "確認した支払いはここに合計されます。",
+    "doneForNow": "今はここまで"
   },
   "makeRecurring": {
     "title": "定期的な支払いにする",

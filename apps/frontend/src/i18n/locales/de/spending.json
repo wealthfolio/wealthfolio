@@ -1357,7 +1357,8 @@
     "foundTitle_one": "{{count}} wiederkehrende Zahlung gefunden",
     "foundTitle_other": "{{count}} wiederkehrende Zahlungen gefunden",
     "missingOne": "Fehlt eine? Wähle „Als wiederkehrend festlegen…“ bei einer ihrer Transaktionen.",
-    "confirmedEmpty": "Die Zahlungen, die du bestätigst, werden hier zusammengezählt."
+    "confirmedEmpty": "Die Zahlungen, die du bestätigst, werden hier zusammengezählt.",
+    "doneForNow": "Fürs Erste fertig"
   },
   "makeRecurring": {
     "title": "Als wiederkehrend festlegen",

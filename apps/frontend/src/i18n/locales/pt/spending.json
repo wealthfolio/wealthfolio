@@ -1441,7 +1441,8 @@
     "foundTitle_many": "Encontrámos {{count}} pagamentos recorrentes",
     "foundTitle_other": "Encontrámos {{count}} pagamentos recorrentes",
     "missingOne": "Falta algum? Escolha «Tornar recorrente…» numa das suas transações.",
-    "confirmedEmpty": "Os pagamentos que confirmar somam-se aqui."
+    "confirmedEmpty": "Os pagamentos que confirmar somam-se aqui.",
+    "doneForNow": "Concluído por agora"
   },
   "makeRecurring": {
     "title": "Tornar recorrente",

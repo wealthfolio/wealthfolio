@@ -1441,7 +1441,8 @@
     "foundTitle_many": "{{count}} paiements récurrents repérés",
     "foundTitle_other": "{{count}} paiements récurrents repérés",
     "missingOne": "Il en manque un ? Choisissez « Rendre récurrent… » sur l’une de ses transactions.",
-    "confirmedEmpty": "Les paiements que vous confirmez s’additionnent ici."
+    "confirmedEmpty": "Les paiements que vous confirmez s’additionnent ici.",
+    "doneForNow": "Terminé pour l’instant"
   },
   "makeRecurring": {
     "title": "Rendre récurrent",
