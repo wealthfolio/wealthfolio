@@ -515,7 +515,14 @@ fn pair_diagnostic(pair: &SplitAssetPair) -> HealthDiagnostic {
                 .navigate(false, review(survivor));
         }
     }
-    diagnostic
+    // A pair dismissed while it could not be merged comes back once it can.
+    let state = if pair.is_mergeable() {
+        "mergeable"
+    } else {
+        "blocked"
+    };
+    let fingerprint = format!("{}:{state}", diagnostic.computed_fingerprint());
+    diagnostic.fingerprint(fingerprint)
 }
 
 #[cfg(test)]
@@ -825,6 +832,28 @@ mod tests {
             .evidence
             .iter()
             .any(|row| row.value.contains("TFSA · 2026-01-31")));
+    }
+
+    #[test]
+    fn dismissing_a_blocked_pair_does_not_dismiss_it_once_mergeable() {
+        let ctx = HealthContext::new(HealthConfig::default(), "CAD", 0.0);
+        let mergeable = mergeable_pair("VBG", true);
+        let mut blocked = mergeable.clone();
+        blocked
+            .merge_preview
+            .as_mut()
+            .unwrap()
+            .shared_source_snapshots
+            .push(crate::assets::SharedSourceSnapshot {
+                account_id: "acc".to_string(),
+                account_name: "TFSA".to_string(),
+                snapshot_date: "2026-01-31".to_string(),
+            });
+        let check = SplitAssetIdentityCheck::new();
+        let blocked_issue = &check.analyze(&[blocked], &ctx)[0];
+        let mergeable_issue = &check.analyze(&[mergeable], &ctx)[0];
+        // A dismissal is kept against the issue's data hash.
+        assert_ne!(blocked_issue.data_hash, mergeable_issue.data_hash);
     }
 
     #[test]
