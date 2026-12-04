@@ -527,7 +527,7 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
           const isDue = entries.length > 0 && !isPaid;
           const className = cn(
             "mx-auto flex size-8 items-center justify-center rounded-full tabular-nums",
-            isPaid && "bg-success/15 text-success font-semibold",
+            isPaid && "bg-success-subtle text-success-subtle-foreground font-semibold",
             isDue && "border-foreground/40 text-foreground border font-semibold",
             entries.length === 0 && "text-muted-foreground",
             day === todayKey && entries.length === 0 && "bg-muted text-foreground font-semibold",
