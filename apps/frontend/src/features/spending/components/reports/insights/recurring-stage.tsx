@@ -120,9 +120,9 @@ export function RecurringStage() {
   const active = subscriptions.filter(({ status }) => status === "active");
   const inactive = subscriptions.filter(({ status }) => status !== "active");
   const openSheet = (subscription: SubscriptionView) => setOpenId(subscription.id);
-  // Found payments are reviewed in place while none is confirmed, and until
+  // Found payments are reviewed in place while none is saved, and until
   // the last is decided, so confirming the first does not move the rest away.
-  const startsReview = active.length === 0 && proposals.length > 0;
+  const startsReview = subscriptions.length === 0 && proposals.length > 0;
   if (startsReview !== reviewStarted && (startsReview || proposals.length === 0)) {
     setReviewStarted(startsReview);
   }
@@ -164,7 +164,7 @@ export function RecurringStage() {
         <Card className="space-y-4 p-5 lg:col-span-2">
           <FoundInPlace
             proposals={proposals}
-            onDone={active.length > 0 ? () => setReviewStarted(false) : undefined}
+            onDone={subscriptions.length > 0 ? () => setReviewStarted(false) : undefined}
           />
           {others}
         </Card>
@@ -1011,7 +1011,7 @@ function DecisionRow({ series, note, pending, onConfirm, onDismiss, oneLine }: D
             {[text.schedule({ ...series, nextDate: null }), note].filter(Boolean).join(" · ")}
           </p>
         </div>
-        <div className="ms-auto flex shrink-0 items-center gap-3">
+        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <span className="min-w-20 text-end">
             <Amount {...series} />
           </span>
