@@ -151,8 +151,6 @@ export function SpendingPeriodSelector({
         onCustomMonthChange={onCustomMonthChange}
         onCustomRangeChange={onCustomRangeChange}
         appearance={appearance}
-        layout="tabs"
-        directMonthYearJumps
       />
     </div>
   );

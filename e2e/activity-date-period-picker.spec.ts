@@ -15,15 +15,28 @@ for (const direction of ["ltr", "rtl"] as const) {
     await dateFilter.click();
     const dialog = page
       .getByRole("dialog")
-      .filter({ has: page.getByRole("textbox", { name: "Start date" }) });
+      .filter({ has: page.getByRole("tablist", { name: "Select dates" }) });
     const start = dialog.getByRole("textbox", { name: "Start date" });
     const end = dialog.getByRole("textbox", { name: "End date" });
     const apply = dialog.getByRole("button", { name: "Apply", exact: true });
-    const periodToggle = dialog.getByRole("button", { name: "Month or year" });
+    const month = dialog.getByRole("tab", { name: "Month", exact: true });
+    const custom = dialog.getByRole("tab", { name: "Custom" });
+    await expect(custom).toHaveAttribute("aria-selected", "true");
     await expect(dialog.getByRole("button", { name: "All Time" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+
+    await start.fill("٢٠٢٥-١٢-٠١");
+    const december = dialog
+      .getByRole("button", { name: "December 2025 Choose month" })
+      .getByText("December", {
+        exact: true,
+      });
+    await expect(december).toBeVisible();
+    expect(
+      await december.evaluate((label) => label.scrollWidth - label.clientWidth),
+    ).toBeLessThanOrEqual(1);
 
     await start.fill("٢٠٢٥-٠٣-٠١");
     await end.fill("٢٠٢٥-٠٣-٣١");
@@ -32,7 +45,6 @@ for (const direction of ["ltr", "rtl"] as const) {
       Promise.allSettled(element.getAnimations().map((animation) => animation.finished)),
     );
     const before = await dialog.boundingBox();
-    const footerBefore = await apply.boundingBox();
     const calendarBottom = await dialog
       .getByRole("grid")
       .evaluateAll((grids) =>
@@ -43,21 +55,20 @@ for (const direction of ["ltr", "rtl"] as const) {
       .evaluate((footer) => footer.getBoundingClientRect().top);
     expect(footerTop - calendarBottom).toBeLessThanOrEqual(13);
 
-    await periodToggle.click();
+    await month.click();
     await expect(dialog.getByRole("button", { name: "March 2025" })).toBeVisible();
-    await expect(start).toBeVisible();
-    await expect(end).toBeVisible();
+    await expect(start).toBeHidden();
+    await expect(end).toBeHidden();
+    await expect(dialog.getByRole("button", { name: "Last 7 days" })).toBeVisible();
     const after = await dialog.boundingBox();
-    const footerAfter = await apply.boundingBox();
-    if (!before || !after || !footerBefore || !footerAfter) {
-      throw new Error("Expected to measure the popup and Apply button in both modes");
-    }
-    expect(before.width).toBeLessThanOrEqual(492);
+    if (!before || !after) throw new Error("Expected to measure the popup in both tabs");
+    expect(before.width).toBeLessThanOrEqual(524);
     expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
-    expect(Math.abs(footerAfter.y - footerBefore.y)).toBeLessThanOrEqual(1);
 
     await dialog.getByRole("button", { name: "April 2025" }).click();
+    await expect(custom).toHaveAttribute("aria-selected", "true");
+    await expect(start).not.toHaveValue("");
+    await expect(end).not.toHaveValue("");
     await expect(dialog.getByRole("grid")).toHaveCount(2);
     await expect(dateFilter).toHaveText("Date");
     await apply.click();

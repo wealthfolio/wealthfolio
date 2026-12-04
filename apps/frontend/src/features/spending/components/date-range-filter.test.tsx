@@ -50,7 +50,6 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
         "Last month",
         "Last 3 Months",
         "Year to Date",
-        "Month or year",
       ]);
       expect(optionButtons[0]).toHaveAttribute("aria-pressed", "true");
       const apply = screen.getByRole("button", { name: "Apply" });
@@ -80,32 +79,27 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
       expect(
         screen.getByRole("button", { name: "Last 3 Months", pressed: true }),
       ).toBeInTheDocument();
-      const monthOrYear = screen.getByRole("button", { name: "Month or year" });
-      const start = screen.getByRole("textbox", { name: "Start date" });
-      const footerApply = screen.getByRole("button", { name: "Apply" });
-      await user.click(monthOrYear);
-      expect(monthOrYear).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByRole("textbox", { name: "Start date" })).toBe(start);
-      expect(screen.getByRole("button", { name: "Apply" })).toBe(footerApply);
-      expect(screen.queryByRole("grid")).not.toBeInTheDocument();
-      await user.click(monthOrYear);
+      const customTab = screen.getByRole("tab", { name: "Custom", selected: true });
+      await user.click(screen.getByRole("tab", { name: "Month" }));
+      expect(screen.queryByRole("textbox", { name: "Start date" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Last 3 Months", pressed: true })).toBeVisible();
+      await user.click(customTab);
       expect(screen.getAllByRole("grid")).toHaveLength(2);
-      expect(
-        screen.getByRole("button", { name: "Last 3 Months", pressed: true }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Start date" })).toHaveValue("10/01/2026");
       expect(onChange).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("can browse and select a whole month from the preset menu", async () => {
+  it("can browse and stage a whole month from Month", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<DateRangeFilter value={undefined} onChange={onChange} />);
 
     await user.click(screen.getByRole("button", { name: /Date/ }));
-    await user.click(screen.getByRole("button", { name: "Month or year" }));
+    await user.click(screen.getByRole("tab", { name: "Month" }));
     await user.click(screen.getByRole("button", { name: /^\d{4}\s*Choose year$/ }));
     await user.click(screen.getByRole("button", { name: "Previous decade" }));
     await user.click(screen.getByRole("button", { name: "2018" }));
@@ -121,14 +115,13 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
     });
   });
 
-  it("can select a whole year from Month or year", async () => {
+  it("can stage a whole year from Year", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<DateRangeFilter value={undefined} onChange={onChange} />);
 
     await user.click(screen.getByRole("button", { name: "Date" }));
-    await user.click(screen.getByRole("button", { name: "Month or year" }));
-    await user.click(screen.getByRole("button", { name: "Year", pressed: false }));
+    await user.click(screen.getByRole("tab", { name: "Year" }));
     const year = new Date().getFullYear();
     await user.click(screen.getByRole("button", { name: String(year) }));
     expect(onChange).not.toHaveBeenCalled();
@@ -153,18 +146,18 @@ describe("DateRangeFilter", { timeout: 15_000 }, () => {
 
     await user.click(screen.getByRole("button", { name: /Date/ }));
     const start = screen.getByRole("textbox", { name: "Start date" });
-    const monthOrYear = screen.getByRole("button", { name: "Month or year" });
-    const apply = screen.getByRole("button", { name: "Apply" });
+    const month = screen.getByRole("tab", { name: "Month" });
+    const apply = () => screen.getByRole("button", { name: "Apply" });
     fireEvent.change(start, { target: { value: "invalid" } });
-    await user.click(monthOrYear);
-    await user.click(monthOrYear);
+    await user.click(month);
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     expect(start).toHaveValue("invalid");
-    expect(apply).toBeDisabled();
+    expect(apply()).toBeDisabled();
 
-    await user.click(monthOrYear);
+    await user.click(month);
     await user.click(screen.getByRole("button", { name: "March 2026" }));
-    expect(start).toHaveValue("03/01/2026");
-    expect(apply).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Start date" })).toHaveValue("03/01/2026");
+    expect(apply()).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onChange).not.toHaveBeenCalled();
   });

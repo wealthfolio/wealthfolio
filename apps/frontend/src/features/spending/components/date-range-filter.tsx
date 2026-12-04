@@ -77,7 +77,8 @@ export function DateRangeFilter({ value, onChange, title }: DateRangeFilterProps
       maxYear={new Date().getFullYear()}
       allowOpenEnded
       align="start"
-      layout="inline-range"
+      defaultTab="custom"
+      confirmWholePeriod
       presetIds={ACTIVITY_PRESET_IDS}
       onPresetSelect={(_, range) => onChange(range)}
       onCustomMonthChange={(month) => onChange(month ? monthRange(month) : undefined)}

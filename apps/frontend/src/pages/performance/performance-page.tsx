@@ -296,8 +296,6 @@ export default function PerformancePage() {
           sharedPick?.kind === "year" ? parseCalendarYear(sharedPick.year, todayISO) : null;
         return (
           <DatePeriodPicker
-            layout="tabs"
-            directMonthYearJumps
             appearance="header"
             customMonth={month}
             customYear={year}
