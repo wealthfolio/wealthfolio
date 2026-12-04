@@ -184,7 +184,7 @@ export function DateTextField({
   isInvalid,
   className,
 }: DateTextFieldProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // The formatting region sets the order, as it does for every date shown;
   // the interface language may read dates the other way.
   const { locale } = useLocalizationSettings();
@@ -262,8 +262,14 @@ export function DateTextField({
   const hasError = status === "invalid" || (showError && status === "partial");
   const [first, second, third] = pattern.order;
   const [firstSeparator, secondSeparator] = pattern.separators;
+  const isRtl = i18n.dir() === "rtl";
+  const placeholderPart = (part: Part) => {
+    const label = t(`ui:datePicker.${part}Placeholder`, PLACEHOLDER_PARTS[part]);
+    // Isolate each RTL label so the LTR input keeps the regional date order.
+    return isRtl ? `\u2067${label}\u2069` : label;
+  };
   const placeholder =
-    PLACEHOLDER_PARTS[first] + firstSeparator + PLACEHOLDER_PARTS[second] + secondSeparator + PLACEHOLDER_PARTS[third];
+    placeholderPart(first) + firstSeparator + placeholderPart(second) + secondSeparator + placeholderPart(third);
 
   return (
     <>
