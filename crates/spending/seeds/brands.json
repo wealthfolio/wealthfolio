@@ -196,7 +196,7 @@
   {"key": "suncorp", "name": "Suncorp", "logo": "SUN-XASX"},
   {"key": "t-mobile", "name": "T-Mobile", "names": ["tmobile", "t-mobile.com"], "logo": "TMUS"},
   {"key": "target", "name": "Target", "names": ["target.com"], "logo": "TGT"},
-  {"key": "telekom", "name": "Telekom", "names": ["deutsche telekom"], "logo": "DTE-XETR"},
+  {"key": "telekom", "name": "Telekom Deutschland", "names": ["deutsche telekom", "telekom deutschland gmbh"], "logo": "DTE-XETR"},
   {"key": "telstra", "name": "Telstra", "logo": "TLS-XASX"},
   {"key": "telus", "name": "Telus", "logo": "T-XTSE"},
   {"key": "tesco", "name": "Tesco", "logo": "TSCO-XLON"},
