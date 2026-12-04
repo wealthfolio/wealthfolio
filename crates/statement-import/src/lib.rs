@@ -18,6 +18,8 @@ pub mod generic;
 mod js;
 mod numbers;
 mod symbols;
+#[cfg(test)]
+mod tests;
 
 /// A decoded table: headers and rows as plain text. A column is its index;
 /// its header is the label templates use to find it.
