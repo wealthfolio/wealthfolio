@@ -118,6 +118,29 @@ it("keeps each account's own tracking mode and saves only what needs it", async 
   expect(dismissToast).toHaveBeenCalledWith("new-accounts");
 });
 
+it("locks the rows while a save is being written", async () => {
+  let finishSave = () => {};
+  mocks.updateAccount.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finishSave = resolve;
+    }),
+  );
+  renderList([account({ meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Edit name and group/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  // The save writes what was chosen at the click; a later change would be lost.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Transactions" })).toBeDisabled());
+  expect(screen.getByLabelText("Account name")).toBeDisabled();
+  expect(screen.getByLabelText("Group (optional)")).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Edit name and group/ })).toBeDisabled();
+  expect(onDone).not.toHaveBeenCalled();
+
+  finishSave();
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+});
+
 it("starts a sync when a reviewed account switches tracking mode", async () => {
   renderList([account({ meta: pendingMeta })]);
 

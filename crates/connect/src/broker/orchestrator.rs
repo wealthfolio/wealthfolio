@@ -289,7 +289,8 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             .await?;
 
         // Build the accounts_needing_setup list - sync-enabled accounts with trackingMode=NOT_SET
-        // This ensures the "review" toast appears on every sync until user configures all accounts
+        // This ensures the "review" toast appears on every sync until user configures all accounts.
+        // Archived accounts are left out: the review page does not list them.
         let mut accounts_needing_setup: Vec<NewAccountInfo> = self
             .sync_service
             .get_synced_accounts()
@@ -297,6 +298,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             .into_iter()
             .filter(|acc| {
                 acc.tracking_mode == TrackingMode::NotSet
+                    && !acc.is_archived
                     && acc
                         .provider_account_id
                         .as_ref()
@@ -854,6 +856,41 @@ mod tests {
             .await
             .unwrap();
         assert!(later.new_accounts.is_none());
+    }
+
+    #[tokio::test]
+    async fn sync_announces_accounts_without_a_tracking_mode_unless_archived() {
+        let service = Arc::new(MockSyncService {
+            accounts: vec![
+                synced_account("local-open", "broker-open", TrackingMode::NotSet),
+                Account {
+                    is_archived: true,
+                    ..synced_account("local-archived", "broker-archived", TrackingMode::NotSet)
+                },
+            ],
+            ..Default::default()
+        });
+        let api = MockBrokerApiClient {
+            broker_accounts: ["broker-open", "broker-archived"]
+                .into_iter()
+                .map(|id| BrokerAccount {
+                    id: Some(id.to_string()),
+                    sync_enabled: true,
+                    ..BrokerAccount::default()
+                })
+                .collect(),
+            ..MockBrokerApiClient::default()
+        };
+
+        let result = orchestrator(service).sync_all(&api).await.unwrap();
+
+        let announced: Vec<_> = result
+            .new_accounts
+            .expect("the account without a tracking mode is announced")
+            .into_iter()
+            .map(|account| account.local_account_id)
+            .collect();
+        assert_eq!(announced, ["local-open"]);
     }
 
     #[tokio::test]
