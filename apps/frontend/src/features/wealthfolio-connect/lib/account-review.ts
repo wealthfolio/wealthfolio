@@ -13,6 +13,9 @@ const CONNECTION_ID_META_KEY = "brokerage_authorization";
 /** Page listing the synced accounts the user still has to review. */
 export const REVIEW_ACCOUNTS_URL = "/connect/review";
 
+/** Id of the toast announcing new accounts, so finishing the review can close it. */
+export const NEW_ACCOUNTS_TOAST_ID = "new-accounts";
+
 /** Pages where the user is looking at their connections, so new accounts open the review. */
 const CONNECT_PAGE_PATHS = new Set(["/connect", "/settings/connect"]);
 
