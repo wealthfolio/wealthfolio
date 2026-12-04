@@ -9093,6 +9093,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wealthfolio-statement-import"
+version = "3.13.1"
+dependencies = [
+ "chrono",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wealthfolio-storage-sqlite"
 version = "3.13.1"
 dependencies = [
