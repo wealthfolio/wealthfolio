@@ -192,12 +192,14 @@ describe("broker sync toast lifecycle", () => {
 });
 
 describe("new accounts after a broker sync", () => {
+  const newAccounts = [
+    { localAccountId: "a", providerAccountId: "p", defaultName: "A", currency: "USD" },
+  ];
   const created = {
     success: true,
     message: "done",
-    newAccounts: [
-      { localAccountId: "a", providerAccountId: "p", defaultName: "A", currency: "USD" },
-    ],
+    accountsSynced: { created: 1, updated: 0, skipped: 0 },
+    newAccounts,
   };
 
   beforeEach(() => {
@@ -246,5 +248,36 @@ describe("new accounts after a broker sync", () => {
     fire("listenBrokerSyncComplete", { success: true, message: "done" });
 
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("does not reopen the review for accounts an earlier sync left waiting", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    // Accounts with no tracking mode are reported by every sync until they are set up.
+    fire("listenBrokerSyncComplete", {
+      success: true,
+      message: "done",
+      accountsSynced: { created: 0, updated: 1, skipped: 0 },
+      newAccounts,
+    });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).toHaveBeenCalledTimes(1);
+  });
+
+  it("still asks for a review when the sync failed after creating accounts", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    fire("listenBrokerSyncError", { error: "1 failed", newAccounts });
+
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith("/connect/review");
+
+    mocks.navigate.mockClear();
+    fire("listenBrokerSyncError", { error: "boom", newAccounts: [] });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
   });
 });

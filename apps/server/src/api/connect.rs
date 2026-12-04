@@ -298,7 +298,7 @@ impl SyncProgressReporter for EventBusProgressReporter {
         } else {
             self.event_bus.publish(ServerEvent::with_payload(
                 BROKER_SYNC_ERROR,
-                serde_json::json!({ "error": result.message }),
+                result.error_event_payload(),
             ));
         }
     }

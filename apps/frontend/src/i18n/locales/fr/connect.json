@@ -340,7 +340,7 @@
     "nothingToReview": "Aucun compte à vérifier.",
     "limitationsFor": "Pour {{broker}} :",
     "ledgerTitle": "Le mode Transactions exige un historique exact",
-    "ledgerBody": "La valeur et la performance de ce compte seront recalculées à partir de ses activités, et ses instantanés de positions supprimés. Après la prochaine synchronisation, vérifiez les activités : une activité manquante ou erronée fausse les soldes et les rendements."
+    "ledgerBody": "La valeur et la performance de ce compte seront recalculées à partir de ses activités. Après la prochaine synchronisation, vérifiez les activités : une activité manquante ou erronée fausse les soldes et les rendements."
   },
   "errors": {
     "unknown": "Erreur inconnue"

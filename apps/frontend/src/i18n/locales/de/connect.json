@@ -317,7 +317,7 @@
     "nothingToReview": "Keine Konten zu prüfen.",
     "limitationsFor": "Bei {{broker}}:",
     "ledgerTitle": "Der Modus „Transaktionen“ braucht vollständige und korrekte Buchungen",
-    "ledgerBody": "Wert und Performance dieses Kontos werden aus seinen Aktivitäten neu berechnet, die Bestands-Snapshots werden gelöscht. Prüfen Sie die Aktivitäten nach der nächsten Synchronisierung: Eine fehlende oder falsche Aktivität führt zu falschen Salden und Renditen."
+    "ledgerBody": "Wert und Performance dieses Kontos werden aus seinen Aktivitäten neu berechnet. Prüfen Sie die Aktivitäten nach der nächsten Synchronisierung: Eine fehlende oder falsche Aktivität führt zu falschen Salden und Renditen."
   },
   "errors": {
     "unknown": "Unbekannter Fehler"

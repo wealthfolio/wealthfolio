@@ -340,7 +340,7 @@
     "nothingToReview": "Nenhuma conta para revisar.",
     "limitationsFor": "Para {{broker}}:",
     "ledgerTitle": "O modo Transações precisa de um registro exato",
-    "ledgerBody": "O valor e o desempenho desta conta serão reconstruídos a partir das atividades, e os instantâneos de posições serão excluídos. Após a próxima sincronização, revise as atividades: uma atividade ausente ou incorreta gera saldos e retornos errados."
+    "ledgerBody": "O valor e o desempenho desta conta serão reconstruídos a partir das atividades. Após a próxima sincronização, revise as atividades: uma atividade ausente ou incorreta gera saldos e retornos errados."
   },
   "errors": {
     "unknown": "Erro desconhecido"

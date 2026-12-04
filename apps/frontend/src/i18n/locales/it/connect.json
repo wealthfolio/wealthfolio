@@ -340,7 +340,7 @@
     "nothingToReview": "Nessun conto da controllare.",
     "limitationsFor": "Per {{broker}}:",
     "ledgerTitle": "La modalità Transazioni richiede un registro accurato",
-    "ledgerBody": "Il valore e il rendimento di questo conto saranno ricostruiti dalle sue attività e le istantanee delle posizioni eliminate. Dopo la prossima sincronizzazione, controlla le attività: una mancante o errata produce saldi e rendimenti sbagliati."
+    "ledgerBody": "Il valore e il rendimento di questo conto saranno ricostruiti dalle sue attività. Dopo la prossima sincronizzazione, controlla le attività: una mancante o errata produce saldi e rendimenti sbagliati."
   },
   "errors": {
     "unknown": "Errore sconosciuto"

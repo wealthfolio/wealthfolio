@@ -340,7 +340,7 @@
     "nothingToReview": "No hay cuentas por revisar.",
     "limitationsFor": "Para {{broker}}:",
     "ledgerTitle": "El modo Transacciones necesita un registro exacto",
-    "ledgerBody": "El valor y el rendimiento de esta cuenta se reconstruirán a partir de sus actividades, y se eliminarán sus instantáneas de posiciones. Tras la próxima sincronización, revisa las actividades: si falta una o es incorrecta, los saldos y rendimientos serán erróneos."
+    "ledgerBody": "El valor y el rendimiento de esta cuenta se reconstruirán a partir de sus actividades. Tras la próxima sincronización, revisa las actividades: si falta una o es incorrecta, los saldos y rendimientos serán erróneos."
   },
   "errors": {
     "unknown": "Error desconocido"

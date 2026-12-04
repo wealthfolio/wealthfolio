@@ -264,3 +264,43 @@ it("shows the logo broker sync stored when the connection is not loaded", async 
   expect(await logoOf("Chase")).toHaveAttribute("data-src", "https://cdn/chase.png");
   expect(await logoOf("Unknown")).toHaveAttribute("data-src", "");
 });
+
+it("keeps the accounts waiting when the Spending choice cannot be saved", async () => {
+  mocks.spending = { isEnabled: true, accountIds: [] };
+  mocks.updateSpending.mockRejectedValueOnce(new Error("offline"));
+  renderList([
+    account({
+      id: "card",
+      accountType: "CREDIT_CARD",
+      trackingMode: "TRANSACTIONS",
+      meta: pendingMeta,
+    }),
+  ]);
+
+  fireEvent.click(await screen.findByRole("switch"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.updateSpending).toHaveBeenCalledTimes(1));
+  // The mark is cleared only after the Spending choice is stored.
+  expect(mocks.updateAccount).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledTimes(1));
+  expect(mocks.updateSpending).toHaveBeenLastCalledWith({ accountIds: ["card"] });
+});
+
+it("clears a stored group with null and leaves an untouched one out", async () => {
+  renderList([
+    account({ id: "a", name: "Margin", group: "Retirement", meta: pendingMeta }),
+    account({ id: "b", name: "Roth", group: "Retirement", meta: pendingMeta }),
+  ]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit name and group of Margin" }));
+  fireEvent.change(screen.getByDisplayValue("Retirement"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledTimes(2));
+  expect(mocks.updateAccount.mock.calls[0][0]).toMatchObject({ id: "a", group: null });
+  expect(mocks.updateAccount.mock.calls[1][0]).not.toHaveProperty("group");
+});
