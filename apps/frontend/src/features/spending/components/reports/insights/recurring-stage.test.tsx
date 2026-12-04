@@ -340,9 +340,9 @@ describe("what it shows", () => {
     const day = (key: string) => document.querySelector(`[data-day="${key}"]`);
     expect(await screen.findByText("December 2026")).toBeInTheDocument();
     expect(day("2026-12-05")).toHaveClass("border-foreground/40");
-    expect(day("2026-12-01")).toHaveClass("bg-success/15");
+    expect(day("2026-12-01")).toHaveClass("bg-success-subtle");
     expect(day("2026-12-06")).toHaveAttribute("aria-label", "December 6, 2026: Posted");
-    expect(day("2026-12-06")).toHaveClass("bg-success/15");
+    expect(day("2026-12-06")).toHaveClass("bg-success-subtle");
     // A day without payments is not a button.
     expect(day("2026-12-03")?.tagName).toBe("SPAN");
     await user.click(screen.getByRole("button", { name: "December 2, 2026: Missed" }));
