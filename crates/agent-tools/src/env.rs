@@ -108,6 +108,13 @@ pub trait AgentEnvironment: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Hosts with a custom-provider service can configure public feeds through MCP.
+    fn custom_provider_service(
+        &self,
+    ) -> Option<Arc<wealthfolio_core::custom_provider::CustomProviderService>> {
+        None
+    }
+
     /// Queue a portfolio job that syncs market data with `mode`, then brings
     /// valuations up to date: the job the app's price refresh buttons start,
     /// with the host's one-at-a-time lock and retries. Returns once the job

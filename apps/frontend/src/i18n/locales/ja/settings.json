@@ -804,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "価格を含む要素を指定します。数値は自動的に解析されます。",
     "headers_auth": "ヘッダーと認証(任意)",
+    "credential_header": "{{header}} の値",
+    "credential_header_help": "API キーまたはヘッダー値全体（例：Bearer に続けてキー）を保存します。ここでフィードをテストしてから、市場データでプロバイダーを有効にしてください。",
     "headers_secret_help": "値の先頭に__SECRET__を付けると暗号化されます。",
     "map_response_fields": "レスポンス項目の対応付け",
     "map_hint_auto": "自動",
@@ -1442,6 +1444,10 @@
       "classification_write": {
         "label": "資産分類 — 適用・書き込み",
         "description": "確認済みの分類の下書きを適用します。提案のスコープが必要です。"
+      },
+      "market_data_configure": {
+        "label": "カスタム価格フィードを設定",
+        "description": "公開の市場データフィードを作成、編集、テストします。API キーは Wealthfolio で設定してください。"
       },
       "market_data_write": {
         "label": "市場データ — 書き込み",

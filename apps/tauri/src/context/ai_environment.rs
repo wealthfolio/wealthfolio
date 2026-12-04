@@ -260,6 +260,10 @@ impl AgentEnvironment for TauriAiEnvironment {
         self.custom_provider_service.get_all()
     }
 
+    fn custom_provider_service(&self) -> Option<Arc<CustomProviderService>> {
+        Some(self.custom_provider_service.clone())
+    }
+
     async fn request_portfolio_job(&self, mode: MarketSyncMode) -> wealthfolio_core::Result<()> {
         let unavailable = || {
             wealthfolio_core::Error::Unexpected(

@@ -66,6 +66,7 @@ impl CustomProviderService {
         let normalized = NewCustomProvider {
             code,
             name: payload.name,
+            enabled: payload.enabled,
             description: payload.description,
             priority: payload.priority,
             use_as_fallback: payload.use_as_fallback,
@@ -120,6 +121,33 @@ impl CustomProviderService {
 
     /// Test a source configuration by fetching and extracting a price.
     pub async fn test_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        let public_only = payload.public_only
+            || payload.headers.as_deref().is_some_and(|headers| {
+                headers.contains(&format!(
+                    "{SECRET_REFERENCE_PREFIX}{CUSTOM_PROVIDER_SECRET_PREFIX}"
+                ))
+            });
+        self.test_source_with_policy(payload, public_only).await
+    }
+
+    /// Test an agent-supplied source without saved credentials or private hosts.
+    pub async fn test_public_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        super::validate_public_source_url(&payload.url)?;
+        if payload.headers.is_some() || payload.body.is_some() || payload.method != HttpMethod::Get
+        {
+            return Err(ValidationError::InvalidInput(
+                "Public feed tests use GET without custom headers or a body".into(),
+            )
+            .into());
+        }
+        self.test_source_with_policy(payload, true).await
+    }
+
+    async fn test_source_with_policy(
+        &self,
+        payload: TestSourceRequest,
+        public_only: bool,
+    ) -> Result<TestSourceResult> {
         let currency = payload.currency.as_deref().unwrap_or("usd");
         let tctx = TemplateContext {
             symbol: &payload.symbol,
@@ -130,13 +158,6 @@ impl CustomProviderService {
             to: payload.to.as_deref(),
         };
 
-        let client = wealthfolio_http::client_builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .user_agent(CUSTOM_PROVIDER_USER_AGENT)
-            .build()
-            .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?;
-
         let request = prepare_custom_provider_request(
             &payload.method,
             &payload.format,
@@ -145,7 +166,7 @@ impl CustomProviderService {
             payload.body.as_deref(),
             &tctx,
             |value| {
-                if let Some(key) = value.strip_prefix("__SECRET__") {
+                if let Some(key) = value.strip_prefix(SECRET_REFERENCE_PREFIX) {
                     self.secret_store
                         .get_secret(key)
                         .ok()
@@ -167,6 +188,16 @@ impl CustomProviderService {
 
         validate_url(&request.url).map_err(|e| crate::Error::Unexpected(e.to_string()))?;
 
+        let client = if public_only {
+            super::public_source::client(&request.url).await?
+        } else {
+            wealthfolio_http::client_builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent(CUSTOM_PROVIDER_USER_AGENT)
+                .build()
+                .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?
+        };
         let response = match request.request_builder(&client).send().await {
             Ok(resp) => resp,
             Err(_) => {
@@ -205,7 +236,7 @@ impl CustomProviderService {
                 });
             }
         }
-        let body_bytes = match response.bytes().await {
+        let body_bytes = match read_response_body(response).await {
             Ok(b) => b,
             Err(_) => {
                 return Ok(TestSourceResult {
@@ -270,8 +301,9 @@ impl CustomProviderService {
 
         match payload.format.as_str() {
             "json" => {
+                let locale = payload.locale.as_deref();
                 let price_path = expand_path(&payload.price_path)?;
-                let price = extract_json_value(&body, &price_path);
+                let price = extract_json_value(&body, &price_path, locale);
                 let currency = payload
                     .currency_path
                     .as_ref()
@@ -289,28 +321,28 @@ impl CustomProviderService {
                     .as_ref()
                     .map(|op| expand_path(op))
                     .transpose()?
-                    .and_then(|op| extract_json_value(&body, &op))
+                    .and_then(|op| extract_json_value(&body, &op, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let high = payload
                     .high_path
                     .as_ref()
                     .map(|hp| expand_path(hp))
                     .transpose()?
-                    .and_then(|hp| extract_json_value(&body, &hp))
+                    .and_then(|hp| extract_json_value(&body, &hp, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let low = payload
                     .low_path
                     .as_ref()
                     .map(|lp| expand_path(lp))
                     .transpose()?
-                    .and_then(|lp| extract_json_value(&body, &lp))
+                    .and_then(|lp| extract_json_value(&body, &lp, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let volume = payload
                     .volume_path
                     .as_ref()
                     .map(|vp| expand_path(vp))
                     .transpose()?
-                    .and_then(|vp| extract_json_value(&body, &vp));
+                    .and_then(|vp| extract_json_value(&body, &vp, locale));
 
                 match price {
                     Some(p) => {
@@ -589,7 +621,7 @@ fn apply_test_factor_invert(mut value: f64, payload: &TestSourceRequest) -> f64 
 }
 
 /// Extract a numeric value from JSON using a JSONPath expression.
-fn extract_json_value(body: &str, path: &str) -> Option<f64> {
+fn extract_json_value(body: &str, path: &str, locale: Option<&str>) -> Option<f64> {
     use jsonpath_rust::JsonPathQuery;
     let json: serde_json::Value = serde_json::from_str(body).ok()?;
     let result = json.path(path).ok()?;
@@ -600,7 +632,7 @@ fn extract_json_value(body: &str, path: &str) -> Option<f64> {
     };
     match first {
         serde_json::Value::Number(n) => n.as_f64(),
-        serde_json::Value::String(s) => parse_number_string(s, None),
+        serde_json::Value::String(s) => parse_number_string(s, locale),
         _ => None,
     }
 }
@@ -1383,11 +1415,24 @@ mod tests {
     }
 
     #[test]
+    fn extracts_json_price_strings_with_the_configured_locale() {
+        let body = r#"{"price":"4.832"}"#;
+        assert_eq!(
+            extract_json_value(body, "$.price", Some("de-DE")),
+            Some(4832.0)
+        );
+        assert_eq!(
+            extract_json_value(body, "$.price", Some("en-US")),
+            Some(4.832)
+        );
+    }
+
+    #[test]
     fn extracts_json_values_from_unicode_keys() {
         let body = r#"[{"净值日期":"2026-07-11","单位净值":1.4018}]"#;
 
         assert_eq!(
-            extract_json_value(body, r#"$[*]["单位净值"]"#),
+            extract_json_value(body, r#"$[*]["单位净值"]"#, None),
             Some(1.4018)
         );
         assert_eq!(
