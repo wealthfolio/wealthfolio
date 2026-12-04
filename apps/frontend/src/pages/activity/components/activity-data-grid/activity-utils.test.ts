@@ -997,6 +997,15 @@ describe("activity-utils", () => {
       expect(JSON.parse(payload(duplicate).metadata ?? "{}")).toEqual({ charges });
       // A fee edited in the draft no longer matches its lines, so they are not saved.
       expect(payload({ ...duplicate, fee: "6" }).metadata).toBeUndefined();
+
+      const editedFxLeg = payload({
+        ...duplicate,
+        activityType: ActivityType.TRANSFER_OUT,
+        isExternal: false,
+        fee: "6",
+      });
+      expect(editedFxLeg.fee).toBe("6");
+      expect(JSON.parse(editedFxLeg.metadata ?? "{}")).toEqual({ flow: { is_external: false } });
     });
 
     it.each([true, false])(

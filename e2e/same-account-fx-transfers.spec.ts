@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./fixtures";
 import { BASE_URL, completeOnboardingIfNeeded, gotoAppPath, selectAccountOption } from "./helpers";
+import { api as request, restoreSpendingSettings, useSpendingAccounts } from "./api";
 
 const api = `${BASE_URL}/api/v1`;
 
@@ -240,6 +241,94 @@ for (const mode of ["grid", "list", "spending"] as const) {
     } finally {
       if (mode === "spending")
         await page.request.put(`${api}/spending/settings`, { data: previousSettings });
+    }
+  });
+}
+
+for (const tab of ["investments", "spending"] as const) {
+  test(`${tab} grid preserves each leg's charges when duplicating a same-account FX pair`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await completeOnboardingIfNeeded(page);
+    const account = await newAccount(page, tab === "spending" ? "CASH" : "SECURITIES");
+    const sourceGroupId = `wf-transfer-${account.id}`;
+    const activityDate = new Date().toISOString();
+    const flow = { is_external: false };
+    const legs = [
+      {
+        activityType: "TRANSFER_OUT",
+        currency: "USD",
+        amount: "100",
+        fee: "2",
+        metadata: { flow, charges: [{ category: "fee", label: "Conversion fee", amount: "2" }] },
+      },
+      {
+        activityType: "TRANSFER_IN",
+        currency: "EUR",
+        amount: "92",
+        tax: "0.5",
+        metadata: { flow, charges: [{ category: "tax", label: "Conversion tax", amount: "0.5" }] },
+      },
+    ];
+    const original = await request<{ created: { metadata: unknown }[]; errors: unknown[] }>(
+      page,
+      "POST",
+      "/activities/bulk",
+      {
+        creates: legs.map(({ metadata, ...leg }) => ({
+          ...leg,
+          accountId: account.id,
+          activityDate,
+          sourceGroupId,
+          metadata: JSON.stringify(metadata),
+        })),
+      },
+    );
+    expect(original.errors).toEqual([]);
+    expect(original.created).toEqual(
+      expect.arrayContaining(legs.map((leg) => expect.objectContaining(leg))),
+    );
+
+    const readCopies = async () => {
+      const { data } = await request<{ data: { sourceGroupId: string }[] }>(
+        page,
+        "POST",
+        "/activities/search",
+        { accountIdFilter: [account.id], page: 0, pageSize: 100 },
+      );
+      return data.filter((leg) => leg.sourceGroupId !== sourceGroupId);
+    };
+    const previous = tab === "spending" ? await useSpendingAccounts(page, [account.id]) : undefined;
+    try {
+      await gotoAppPath(page, `/activities?account=${account.id}&tab=${tab}`);
+      await page
+        .getByTestId(tab === "spending" ? "spending-edit-mode-toggle" : "edit-mode-toggle")
+        .click();
+      const rows = page.locator('[data-slot="grid-row"]');
+      await expect(rows).toHaveCount(2);
+      await rows
+        .first()
+        .getByRole("button", {
+          name: tab === "spending" ? "Row actions" : "Open",
+          exact: true,
+        })
+        .click();
+      await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+      if (tab === "investments") {
+        await expect(rows).toHaveCount(4);
+        expect(await readCopies()).toHaveLength(0);
+        await page.getByRole("button", { name: "Save changes", exact: true }).click();
+      }
+      await expect.poll(async () => (await readCopies()).length).toBe(2);
+      const copies = await readCopies();
+      expect(copies[0].sourceGroupId).toBeTruthy();
+      expect(copies[0].sourceGroupId).toBe(copies[1].sourceGroupId);
+      expect(copies).toEqual(
+        expect.arrayContaining(legs.map((leg) => expect.objectContaining(leg))),
+      );
+    } finally {
+      if (previous) await restoreSpendingSettings(page, previous);
     }
   });
 }
