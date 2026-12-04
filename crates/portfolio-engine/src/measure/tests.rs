@@ -1690,6 +1690,49 @@ fn price_series_ratios_divide_the_return_it_reports() {
 }
 
 #[test]
+fn a_price_series_annualizes_a_year_asked_from_a_weekend() {
+    let currency = Currency::parse("USD").unwrap();
+    // A year asked from Sunday 2025-11-30 to Monday 2026-11-30 opens on
+    // Monday's close: 364 days of closes for a 365-day window.
+    let year = quotes(&[
+        ("2025-12-01", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &year);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.risk.sortino_ratio.is_some());
+
+    // A week short of a year, 358 days, still is.
+    let week_short = quotes(&[
+        ("2025-12-07", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &week_short);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+
+    // More than a week short of a year, 357 days, is not one.
+    let short = quotes(&[
+        ("2025-12-08", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &short);
+
+    assert_eq!(result.returns.twr.annualized, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+}
+
+#[test]
 fn price_series_ratios_are_withheld_when_a_bad_close_breaks_the_samples() {
     let currency = Currency::parse("USD").unwrap();
     // A zero close drops the returns on both sides of it, while the reported

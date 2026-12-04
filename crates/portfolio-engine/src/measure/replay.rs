@@ -7,8 +7,30 @@ use crate::model::*;
 use crate::value::{aggregate_scope, has_started, Window};
 
 use super::money_weighted::{money_weighted_return, opening_index, opening_money, Opening};
-use super::twr::{annualize, period_flows, risk_from_samples};
-use super::{build_result, check_window, data_quality, empty_response, MeasureInputs, RiskSample};
+use super::twr::{annualize, annualize_from, period_flows, risk_from_samples};
+use super::{
+    build_result, check_window, data_quality, empty_response, MeasureInputs, RiskSample,
+    MIN_ANNUALIZATION_DAYS,
+};
+
+/// A price series has closes on trading days only, so a year asked from a
+/// weekend or a holiday opens on the next close and ends on the last one: a
+/// few days under a year of closes for a full year's window. It annualises
+/// from this many days short of one.
+const PRICE_SERIES_YEAR_SLACK_DAYS: i64 = 7;
+
+fn annualize_price_series(
+    start: NaiveDate,
+    end: NaiveDate,
+    total_return: Decimal,
+) -> Option<Decimal> {
+    annualize_from(
+        MIN_ANNUALIZATION_DAYS - PRICE_SERIES_YEAR_SLACK_DAYS,
+        start,
+        end,
+        Some(total_return),
+    )
+}
 
 /// A price series has no cash flows, so its time-weighted and
 /// money-weighted returns are both the price return.
@@ -20,7 +42,7 @@ fn price_returns(
 ) -> Returns {
     let view = ReturnView {
         period: Some(total_return.round_dp(STORED_PRECISION)),
-        annualized: annualize(start, end, Some(total_return)),
+        annualized: annualize_price_series(start, end, total_return),
         series,
         unavailable_reason: None,
     };
@@ -127,7 +149,7 @@ pub fn measure_price_series(
             // The ratios pair this return with the samples' deviations, so
             // they need samples that cover it.
             (!samples_broken)
-                .then(|| annualize(start_date, end_date, Some(total_return)))
+                .then(|| annualize_price_series(start_date, end_date, total_return))
                 .flatten(),
         ),
         data_quality(vec![QualityNote::SymbolPriceOnly], Vec::new(), false),
