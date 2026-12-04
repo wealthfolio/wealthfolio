@@ -108,6 +108,7 @@ import {
 } from "../lib/transactions-helpers";
 import { useCashActivityPage, useCashActivitySearch } from "../hooks/use-cash-activity-search";
 import { toActivityDetails } from "../lib/spending-grid";
+import { localDateBoundaryToISOString } from "../lib/timezone";
 import {
   useAssignActivityCategory,
   useBulkAssignCategories,
@@ -487,13 +488,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         subcategoryIds: stableArr(selectedSubcategories),
         eventIds: stableArr(selectedEvents),
         status: statusFilter,
-        startDate: dateRange?.from ? dateRange.from.toISOString() : undefined,
+        startDate: dateRange?.from
+          ? localDateBoundaryToISOString(dateRange.from, "start", appTimezone)
+          : undefined,
         endDate: dateRange?.to
-          ? (() => {
-              const end = new Date(dateRange.to);
-              end.setHours(23, 59, 59, 999);
-              return end.toISOString();
-            })()
+          ? localDateBoundaryToISOString(dateRange.to, "end", appTimezone)
           : undefined,
         minAmount: amountRange.min ?? undefined,
         maxAmount: amountRange.max ?? undefined,
@@ -511,6 +510,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedEvents,
       statusFilter,
       dateRange,
+      appTimezone,
       amountRange,
     ]);
 

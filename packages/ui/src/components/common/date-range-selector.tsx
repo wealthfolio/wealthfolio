@@ -140,6 +140,7 @@ export function DateRangeSelector({
     }
 
     const selected = visibleRanges.find((range) => {
+      if (range.label === "ALL") return false;
       const predefinedRange = range.getValue(asOf);
       return compareDates(value?.from, predefinedRange.from) && compareDates(value?.to, predefinedRange.to);
     });

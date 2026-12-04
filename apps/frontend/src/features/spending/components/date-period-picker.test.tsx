@@ -152,6 +152,34 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     expect(onCustomMonthChange).toHaveBeenCalledWith("1994-03");
   });
 
+  it("keeps tab navigation and restores grid focus after choosing a year with Enter", async () => {
+    const user = userEvent.setup();
+    const onMonth = vi.fn();
+    render(
+      <DatePeriodPicker
+        layout="tabs"
+        customMonth={null}
+        maxMonth="2026-08"
+        maxYear={2025}
+        onCustomMonthChange={onMonth}
+        onCustomYearChange={vi.fn()}
+        onCustomRangeChange={vi.fn()}
+      />,
+    );
+    await open(user);
+    const monthTab = screen.getByRole("tab", { name: "Month" });
+    await user.click(monthTab);
+    expect(monthTab).toHaveFocus();
+
+    screen.getByRole("button", { name: /^2026\s*Choose year$/ }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "2026" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{Enter}");
+    expect(screen.getByRole("button", { name: "August 2024" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(onMonth).toHaveBeenCalledWith("2024-09");
+  });
+
   it("picks a custom range in two clicks over two months, applied with Apply", async () => {
     const { user, onCustomRangeChange } = setup(range);
     await open(user);
@@ -276,6 +304,58 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
     expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    "uses late history to seed Custom (already open: %s)",
+    async (openCustom) => {
+      const user = userEvent.setup();
+      const onCustomRangeChange = vi.fn();
+      const props = {
+        layout: "tabs" as const,
+        customMonth: null,
+        onCustomRangeChange,
+        onCustomMonthChange: vi.fn(),
+      };
+      const { rerender } = render(
+        <DatePeriodPicker {...props} initialCustomRange={{ from: undefined, to: range.to }} />,
+      );
+      await open(user);
+      const custom = screen.getByRole("tab", { name: "Custom" });
+      if (openCustom) {
+        await user.click(custom);
+        expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+        await user.click(screen.getByLabelText("Start date"));
+      }
+      rerender(<DatePeriodPicker {...props} initialCustomRange={range} />);
+      if (!openCustom) await user.click(custom);
+      const start = screen.getByLabelText("Start date");
+      expect(start).toHaveValue("01/01/2025");
+      if (openCustom) expect(start).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Apply" }));
+      expect(onCustomRangeChange).toHaveBeenCalledWith(range);
+    },
+  );
+
+  it("preserves a partially typed date when late history arrives", async () => {
+    const user = userEvent.setup();
+    const props = {
+      layout: "tabs" as const,
+      customMonth: null,
+      onCustomMonthChange: vi.fn(),
+      onCustomRangeChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <DatePeriodPicker {...props} initialCustomRange={{ from: undefined, to: range.to }} />,
+    );
+    await open(user);
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    const start = screen.getByLabelText("Start date");
+    await user.type(start, "02");
+    rerender(<DatePeriodPicker {...props} initialCustomRange={range} />);
+    expect(start).toHaveValue("02");
+    expect(start).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   it("clears the active custom range", async () => {

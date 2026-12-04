@@ -100,8 +100,8 @@ export function DatePeriodPicker({
   const [mode, setMode] = useState<PickerMode>("month");
   const [preferredPreset, setPreferredPreset] = useState<DatePeriodPresetId>();
   const [rangeSession, setRangeSession] = useState(0);
-  // The custom range being edited, applied only with Apply.
-  const [draft, setDraft] = useState<DateRangePanelDraft>({ range: undefined, canApply: false });
+  const [rangeAtOpen, setRangeAtOpen] = useState<DateRange>();
+  const [editedDraft, setEditedDraft] = useState<DateRangePanelDraft>();
   const active = !!customMonth || !!customRange || customYear !== null;
   const maxMonthStart = monthStart(maxMonth);
   const monthOrYearButton = useRef<HTMLButtonElement>(null);
@@ -117,6 +117,11 @@ export function DatePeriodPicker({
       : customMonth
         ? monthRange(customMonth)
         : undefined);
+  // A preset's history start can arrive after the picker opens. Use the latest
+  // seed until the user edits the draft, even if they are already in Custom.
+  const seedRange = rangeAtOpen ?? initialCustomRange;
+  const draftRange = editedDraft ? editedDraft.range : seedRange;
+  const canApply = editedDraft?.canApply ?? canApplyDateRange(seedRange, allowOpenEnded);
   const now = new Date();
   const presets = onPresetSelect
     ? presetIds?.map((id) => resolveDatePeriodPreset(id, t, timezone, now))
@@ -134,22 +139,21 @@ export function DatePeriodPicker({
       // The overlay can still be mounted if it is reopened during its exit animation.
       setRangeSession((session) => session + 1);
       setMode(inlineRange || customRange ? "range" : customYear !== null ? "year" : "month");
-      const range = currentRange ?? initialCustomRange;
-      setDraft({ range, canApply: canApplyDateRange(range, allowOpenEnded) });
+      setRangeAtOpen(currentRange);
+      setEditedDraft(undefined);
     }
     setOpen(next);
   };
   const showCustomDates = () => {
-    setDraft((previous) => ({
-      ...previous,
-      canApply: canApplyDateRange(previous.range, allowOpenEnded),
-    }));
+    setEditedDraft(
+      (previous) =>
+        previous && { ...previous, canApply: canApplyDateRange(previous.range, allowOpenEnded) },
+    );
     setMode("range");
   };
   const apply = () => {
-    if (!draft.canApply) return;
-    const { range } = draft;
-    onCustomRangeChange?.(range ? { from: range.from, to: range.to } : undefined);
+    if (!canApply) return;
+    onCustomRangeChange?.(draftRange ? { from: draftRange.from, to: draftRange.to } : undefined);
     setOpen(false);
   };
   const clear = () => {
@@ -300,7 +304,7 @@ export function DatePeriodPicker({
               ? "w-71 max-w-full"
               : "[--calendar-day-size:2rem] [--calendar-month-gap:0.75rem] [&_input]:h-8"),
         )}
-        defaultValue={draft.range}
+        defaultValue={draftRange}
         allowOpenEnded={allowOpenEnded}
         visibleMonths={isMobile ? 1 : 2}
         independentEndpoints={inlineRange}
@@ -336,7 +340,7 @@ export function DatePeriodPicker({
             : undefined
         }
         labels={{ start: t("spending:period.startDate"), end: t("spending:period.endDate") }}
-        onChange={setDraft}
+        onChange={setEditedDraft}
         onSubmit={apply}
       />
     );
@@ -385,7 +389,7 @@ export function DatePeriodPicker({
             type="button"
             size="sm"
             className="h-8 px-3 text-xs"
-            disabled={!draft.canApply}
+            disabled={!canApply}
             onClick={apply}
           >
             {t("common:apply")}
