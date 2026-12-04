@@ -254,166 +254,176 @@ export function AccountReviewList({
 
   return (
     <div className="space-y-4">
-      {groups.map((group) => {
-        const limitations = group.connection?.known_limitations ?? [];
-        return (
-          <Card key={group.key} className="overflow-hidden">
-            <section aria-label={group.name}>
-              <div className="flex min-h-14 items-center gap-3 border-b px-4 py-2">
-                <BrokerageLogo brokerage={group.brokerage} name={group.name} />
-                <div className="min-w-0 flex-1">
-                  <h2 className="truncate text-base font-semibold">{group.name}</h2>
-                  <p className="text-muted-foreground text-xs">
-                    {t("connect:connections.accountCount", { count: group.accounts.length })}
-                  </p>
+      {/* A save writes what was chosen at the click, so nothing changes until it is done. */}
+      <fieldset disabled={isSaving} className="min-w-0 space-y-4">
+        {groups.map((group) => {
+          const limitations = group.connection?.known_limitations ?? [];
+          return (
+            <Card key={group.key} className="overflow-hidden">
+              <section aria-label={group.name}>
+                <div className="flex min-h-14 items-center gap-3 border-b px-4 py-2">
+                  <BrokerageLogo brokerage={group.brokerage} name={group.name} />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-base font-semibold">{group.name}</h2>
+                    <p className="text-muted-foreground text-xs">
+                      {t("connect:connections.accountCount", { count: group.accounts.length })}
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              {limitations.length > 0 && (
-                <div className="border-info-subtle-foreground/12 bg-info-subtle/60 flex items-start gap-3 border-b px-4 py-3 text-sm">
-                  <span className="text-info-subtle-foreground flex h-5 w-9 shrink-0 items-center justify-center">
-                    <InfoIcon weight="fill" className="size-4" aria-hidden="true" />
-                  </span>
-                  <p className="min-w-0">
-                    <span className="text-info-subtle-foreground font-medium">
-                      {t("connect:newAccounts.limitationsFor", { broker: group.name })}
-                    </span>{" "}
-                    <bdi>{limitations.map(asSentence).join(" ")}</bdi>
-                  </p>
-                </div>
-              )}
+                {limitations.length > 0 && (
+                  <div className="border-info-subtle-foreground/12 bg-info-subtle/60 flex items-start gap-3 border-b px-4 py-3 text-sm">
+                    <span className="text-info-subtle-foreground flex h-5 w-9 shrink-0 items-center justify-center">
+                      <InfoIcon weight="fill" className="size-4" aria-hidden="true" />
+                    </span>
+                    <p className="min-w-0">
+                      <span className="text-info-subtle-foreground font-medium">
+                        {t("connect:newAccounts.limitationsFor", { broker: group.name })}
+                      </span>{" "}
+                      <bdi>{limitations.map(asSentence).join(" ")}</bdi>
+                    </p>
+                  </div>
+                )}
 
-              <ul className="divide-y">
-                {group.accounts.map((acc) => {
-                  const setup = setupFor(acc);
-                  const creditCard = isCreditCard(acc);
-                  const expanded = expandedIds.has(acc.id);
-                  const typeLabelKey = ACCOUNT_TYPE_LABEL_KEYS[acc.accountType];
-                  const maskedNumber = maskAccountNumber(acc.accountNumber);
-                  const impact = creditCard
-                    ? t("connect:newAccounts.cardImpact")
-                    : setup.trackingMode === "HOLDINGS"
-                      ? t("connect:newAccounts.holdingsImpact")
-                      : t("connect:newAccounts.transactionsImpact");
-                  // Leaving Holdings rebuilds the account from its activities.
-                  const switchingToTransactions =
-                    acc.trackingMode === "HOLDINGS" && setup.trackingMode === "TRANSACTIONS";
+                <ul className="divide-y">
+                  {group.accounts.map((acc) => {
+                    const setup = setupFor(acc);
+                    const creditCard = isCreditCard(acc);
+                    const expanded = expandedIds.has(acc.id);
+                    const typeLabelKey = ACCOUNT_TYPE_LABEL_KEYS[acc.accountType];
+                    const maskedNumber = maskAccountNumber(acc.accountNumber);
+                    const impact = creditCard
+                      ? t("connect:newAccounts.cardImpact")
+                      : setup.trackingMode === "HOLDINGS"
+                        ? t("connect:newAccounts.holdingsImpact")
+                        : t("connect:newAccounts.transactionsImpact");
+                    // Leaving Holdings rebuilds the account from its activities.
+                    const switchingToTransactions =
+                      acc.trackingMode === "HOLDINGS" && setup.trackingMode === "TRANSACTIONS";
 
-                  return (
-                    <li key={acc.id} className="px-4 py-3">
-                      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
-                        <AccountTypeIconTile
-                          accountType={acc.accountType}
-                          className="size-9 rounded-lg [&>svg]:size-4.5"
-                        />
-                        <div className="min-w-0">
-                          <p className="flex items-baseline gap-2 text-sm font-medium">
-                            <span className="truncate">{setup.name || acc.name}</span>
-                            {maskedNumber && (
-                              <span
-                                dir="ltr"
-                                className="text-muted-foreground shrink-0 text-xs font-normal tabular-nums"
-                              >
-                                {maskedNumber}
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-muted-foreground truncate text-xs">
-                            {typeLabelKey ? `${t(typeLabelKey)} · ${impact}` : impact}
-                          </p>
-                        </div>
-
-                        <div className="order-3 col-span-2 col-start-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 empty:hidden sm:order-none sm:col-span-1 sm:col-start-auto sm:flex-col sm:items-end">
-                          {!creditCard && (
-                            <AnimatedToggleGroup<TrackingMode>
-                              value={setup.trackingMode}
-                              onValueChange={(value) => updateSetup(acc.id, "trackingMode", value)}
-                              items={[
-                                { value: "HOLDINGS", label: t("connect:newAccounts.holdings") },
-                                {
-                                  value: "TRANSACTIONS",
-                                  label: t("connect:newAccounts.transactions"),
-                                },
-                              ]}
-                              size="xs"
-                              rounded="md"
-                              className="bg-muted/30 border"
-                              aria-label={`${t("connect:newAccounts.trackingMode")} — ${acc.name}`}
-                            />
-                          )}
-                          {isSpendingEnabled && isSpendingAccountType(acc.accountType) && (
-                            <label className="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
-                              {t("connect:newAccounts.trackInSpending")}
-                              <Switch
-                                size="sm"
-                                checked={isInSpending(acc.id)}
-                                onCheckedChange={(checked) =>
-                                  setSpendingChoices((prev) => ({ ...prev, [acc.id]: checked }))
-                                }
-                              />
-                            </label>
-                          )}
-                        </div>
-
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="order-2 size-8 shrink-0 sm:order-none"
-                          aria-expanded={expanded}
-                          aria-label={t("connect:newAccounts.editDetails", { name: acc.name })}
-                          onClick={() => toggleExpanded(acc.id)}
-                        >
-                          <Icons.ChevronDown
-                            className={cn("size-4 transition-transform", expanded && "rotate-180")}
+                    return (
+                      <li key={acc.id} className="px-4 py-3">
+                        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
+                          <AccountTypeIconTile
+                            accountType={acc.accountType}
+                            className="size-9 rounded-lg [&>svg]:size-4.5"
                           />
-                        </Button>
-                      </div>
-
-                      {switchingToTransactions && (
-                        <Alert
-                          role="note"
-                          variant="warning"
-                          className="animate-in fade-in slide-in-from-top-1 mt-3 sm:ms-12 sm:w-auto"
-                        >
-                          <WarningIcon weight="fill" aria-hidden="true" />
-                          <AlertTitle>{t("connect:newAccounts.ledgerTitle")}</AlertTitle>
-                          <AlertDescription>{t("connect:newAccounts.ledgerBody")}</AlertDescription>
-                        </Alert>
-                      )}
-
-                      {expanded && (
-                        <div className="grid gap-4 pt-3 pb-1 sm:ms-12 sm:grid-cols-2">
-                          <div className="space-y-2">
-                            <Label htmlFor={`name-${acc.id}`}>
-                              {t("connect:newAccounts.accountName")}
-                            </Label>
-                            <Input
-                              id={`name-${acc.id}`}
-                              value={setup.name}
-                              onChange={(e) => updateSetup(acc.id, "name", e.target.value)}
-                            />
+                          <div className="min-w-0">
+                            <p className="flex items-baseline gap-2 text-sm font-medium">
+                              <span className="truncate">{setup.name || acc.name}</span>
+                              {maskedNumber && (
+                                <span
+                                  dir="ltr"
+                                  className="text-muted-foreground shrink-0 text-xs font-normal tabular-nums"
+                                >
+                                  {maskedNumber}
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-muted-foreground truncate text-xs">
+                              {typeLabelKey ? `${t(typeLabelKey)} · ${impact}` : impact}
+                            </p>
                           </div>
-                          <div className="space-y-2">
-                            <Label htmlFor={`group-${acc.id}`}>
-                              {t("connect:newAccounts.group")}
-                            </Label>
-                            <Input
-                              id={`group-${acc.id}`}
-                              value={setup.group}
-                              placeholder={t("connect:newAccounts.groupPlaceholder")}
-                              onChange={(e) => updateSetup(acc.id, "group", e.target.value)}
-                            />
+
+                          <div className="order-3 col-span-2 col-start-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 empty:hidden sm:order-none sm:col-span-1 sm:col-start-auto sm:flex-col sm:items-end">
+                            {!creditCard && (
+                              <AnimatedToggleGroup<TrackingMode>
+                                value={setup.trackingMode}
+                                onValueChange={(value) =>
+                                  updateSetup(acc.id, "trackingMode", value)
+                                }
+                                items={[
+                                  { value: "HOLDINGS", label: t("connect:newAccounts.holdings") },
+                                  {
+                                    value: "TRANSACTIONS",
+                                    label: t("connect:newAccounts.transactions"),
+                                  },
+                                ]}
+                                size="xs"
+                                rounded="md"
+                                className="bg-muted/30 border"
+                                aria-label={`${t("connect:newAccounts.trackingMode")} — ${acc.name}`}
+                              />
+                            )}
+                            {isSpendingEnabled && isSpendingAccountType(acc.accountType) && (
+                              <label className="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
+                                {t("connect:newAccounts.trackInSpending")}
+                                <Switch
+                                  size="sm"
+                                  checked={isInSpending(acc.id)}
+                                  onCheckedChange={(checked) =>
+                                    setSpendingChoices((prev) => ({ ...prev, [acc.id]: checked }))
+                                  }
+                                />
+                              </label>
+                            )}
                           </div>
+
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="order-2 size-8 shrink-0 sm:order-none"
+                            aria-expanded={expanded}
+                            aria-label={t("connect:newAccounts.editDetails", { name: acc.name })}
+                            onClick={() => toggleExpanded(acc.id)}
+                          >
+                            <Icons.ChevronDown
+                              className={cn(
+                                "size-4 transition-transform",
+                                expanded && "rotate-180",
+                              )}
+                            />
+                          </Button>
                         </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          </Card>
-        );
-      })}
+
+                        {switchingToTransactions && (
+                          <Alert
+                            role="note"
+                            variant="warning"
+                            className="animate-in fade-in slide-in-from-top-1 mt-3 sm:ms-12 sm:w-auto"
+                          >
+                            <WarningIcon weight="fill" aria-hidden="true" />
+                            <AlertTitle>{t("connect:newAccounts.ledgerTitle")}</AlertTitle>
+                            <AlertDescription>
+                              {t("connect:newAccounts.ledgerBody")}
+                            </AlertDescription>
+                          </Alert>
+                        )}
+
+                        {expanded && (
+                          <div className="grid gap-4 pt-3 pb-1 sm:ms-12 sm:grid-cols-2">
+                            <div className="space-y-2">
+                              <Label htmlFor={`name-${acc.id}`}>
+                                {t("connect:newAccounts.accountName")}
+                              </Label>
+                              <Input
+                                id={`name-${acc.id}`}
+                                value={setup.name}
+                                onChange={(e) => updateSetup(acc.id, "name", e.target.value)}
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor={`group-${acc.id}`}>
+                                {t("connect:newAccounts.group")}
+                              </Label>
+                              <Input
+                                id={`group-${acc.id}`}
+                                value={setup.group}
+                                placeholder={t("connect:newAccounts.groupPlaceholder")}
+                                onChange={(e) => updateSetup(acc.id, "group", e.target.value)}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            </Card>
+          );
+        })}
+      </fieldset>
 
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <Button variant="ghost" onClick={onDone} disabled={isSaving}>
