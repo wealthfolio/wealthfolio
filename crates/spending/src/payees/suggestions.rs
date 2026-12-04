@@ -190,6 +190,8 @@ mod tests {
             ("ROGERS CENTRE CONCESSIONS", "Rogers Centre Concessions"),
             ("ROGERS WIRELESS 0412", "Rogers Wireless"),
             ("PUMA ENERGY #123", "Puma Energy"),
+            ("TELEKOM DEUTSCHLAND GMBH 0815", "Telekom Deutschland"),
+            ("TELEKOM SLOVENIJE, D.D.", "Telekom Slovenije D.d"),
             ("INTACT DENTAL CLINIC", "Intact Dental Clinic"),
             ("DELTA DENTAL OF CA", "Delta Dental Of"),
             ("E-TRANSFER ROSS SMITH", "Ross Smith"),
