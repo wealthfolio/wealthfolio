@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    custom: vi.fn(),
   },
+  navigate: vi.fn(),
+  pathname: "/dashboard",
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }));
 
@@ -49,7 +52,13 @@ vi.mock("@/adapters", () => {
 vi.mock("@/context/portfolio-sync-context", () => ({ usePortfolioSyncOptional: () => null }));
 vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
 vi.mock("@/lib/asset-logo-registry", () => ({ assetLogoRegistry: { reset: vi.fn() } }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: mocks.pathname }),
+}));
+vi.mock("@/features/wealthfolio-connect/components/new-accounts-toast", () => ({
+  NewAccountsToast: () => null,
+}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 
@@ -179,5 +188,63 @@ describe("broker sync toast lifecycle", () => {
     unmount();
 
     expect(mocks.toast.dismiss).toHaveBeenCalledWith("broker-sync-start");
+  });
+});
+
+describe("new accounts after a broker sync", () => {
+  const created = {
+    success: true,
+    message: "done",
+    newAccounts: [
+      { localAccountId: "a", providerAccountId: "p", defaultName: "A", currency: "USD" },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+  });
+
+  it.each(["/connect", "/settings/connect"])("opens the review from %s", async (pathname) => {
+    mocks.pathname = pathname;
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).toHaveBeenCalledWith("/connect/review");
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  it("shows a toast that stays, and leaves the user where they are, on other pages", async () => {
+    mocks.pathname = "/activities";
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).toHaveBeenCalledWith(expect.any(Function), {
+      id: "new-accounts",
+      duration: Infinity,
+    });
+  });
+
+  it("does neither on the review page, which lists the accounts itself", async () => {
+    mocks.pathname = "/connect/review";
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing when the sync created no account", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    fire("listenBrokerSyncComplete", { success: true, message: "done" });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,266 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Activity } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { Account, Platform } from "@/lib/types";
+import type { BrokerConnection, BrokerConnectionBrokerage } from "../types";
+import { AccountReviewList } from "./account-review-list";
+
+const mocks = vi.hoisted(() => ({
+  updateAccount: vi.fn(),
+  syncBrokerData: vi.fn(),
+  updateSpending: vi.fn(),
+  spending: { isEnabled: false, accountIds: [] as string[] },
+}));
+vi.mock("@/adapters", () => ({
+  updateAccount: mocks.updateAccount,
+  openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../services/broker-service", () => ({ syncBrokerData: mocks.syncBrokerData }));
+// The avatar shows an image only once it has loaded, which never happens here.
+vi.mock("./brokerage-logo", () => ({
+  BrokerageLogo: ({ brokerage }: { brokerage?: BrokerConnectionBrokerage }) => (
+    <span
+      data-testid="broker-logo"
+      data-src={brokerage?.aws_s3_square_logo_url ?? brokerage?.aws_s3_logo_url ?? ""}
+    />
+  ),
+}));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => mocks.spending,
+  useSpendingSettingsMutation: () => ({ mutateAsync: mocks.updateSpending }),
+}));
+
+const account = (fields: Partial<Account>) =>
+  ({
+    id: "account-1",
+    name: "Broker cash",
+    accountType: "SECURITIES",
+    currency: "USD",
+    isDefault: false,
+    isActive: true,
+    isArchived: false,
+    trackingMode: "HOLDINGS",
+    ...fields,
+  }) as Account;
+
+const pendingMeta = JSON.stringify({ pending_review: true, raw_type: "TFSA" });
+
+const onDone = vi.fn();
+
+function renderList(accounts: Account[], connections?: BrokerConnection[], platforms?: Platform[]) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AccountReviewList
+        accounts={accounts}
+        connections={connections}
+        platforms={platforms}
+        onDone={onDone}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.updateAccount.mockResolvedValue(undefined);
+  mocks.updateSpending.mockResolvedValue(undefined);
+  mocks.spending = { isEnabled: false, accountIds: [] };
+});
+
+it("saves the tracking mode chosen before its phone screen was hidden", async () => {
+  // A phone screen kept under another one is a hidden <Activity>, whose
+  // effects run again when it is shown.
+  const client = new QueryClient();
+  const accounts = [account({ trackingMode: "NOT_SET" })];
+  const view = (hidden: boolean) => (
+    <QueryClientProvider client={client}>
+      <Activity mode={hidden ? "hidden" : "visible"}>
+        <AccountReviewList accounts={accounts} onDone={onDone} />
+      </Activity>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(await screen.findByRole("button", { name: "Holdings" }));
+  fireEvent.click(screen.getByRole("button", { name: /Edit name and group/ }));
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "IBKR" } });
+
+  rerender(view(true));
+  rerender(view(false));
+  fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
+  expect(mocks.updateAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "account-1", name: "IBKR", trackingMode: "HOLDINGS" }),
+  );
+  expect(mocks.syncBrokerData).toHaveBeenCalledOnce();
+});
+
+it("keeps each account's own tracking mode and saves only what needs it", async () => {
+  renderList([
+    account({ id: "pending", meta: pendingMeta }),
+    account({ id: "reviewed", name: "Old account" }),
+  ]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
+  const saved = mocks.updateAccount.mock.calls[0][0] as { meta: string };
+  expect(saved).toMatchObject({ id: "pending", trackingMode: "HOLDINGS" });
+  // The review mark is gone; the rest of the metadata is kept.
+  expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
+  // Nothing changed how the account syncs, so no sync starts.
+  expect(mocks.syncBrokerData).not.toHaveBeenCalled();
+  expect(onDone).toHaveBeenCalledOnce();
+});
+
+it("starts a sync when a reviewed account switches tracking mode", async () => {
+  renderList([account({ meta: pendingMeta })]);
+
+  expect(screen.queryByRole("note")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Transactions" }));
+  // Leaving Holdings rebuilds the account from its activities; the row says so.
+  expect(screen.getByRole("note")).toHaveTextContent("Transactions mode needs an accurate ledger");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.updateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ trackingMode: "TRANSACTIONS" }),
+    ),
+  );
+  await waitFor(() => expect(mocks.syncBrokerData).toHaveBeenCalledOnce());
+});
+
+it("offers no tracking mode for a credit card", async () => {
+  renderList([
+    account({ accountType: "CREDIT_CARD", trackingMode: "TRANSACTIONS", meta: pendingMeta }),
+  ]);
+
+  await screen.findByRole("button", { name: "Save" });
+  expect(screen.queryByRole("button", { name: "Holdings" })).toBeNull();
+});
+
+it("keeps the defaults: clears the review mark and drops edits made in the sheet", async () => {
+  renderList([account({ meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Transactions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep defaults" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
+  const saved = mocks.updateAccount.mock.calls[0][0] as { meta: string };
+  expect(saved).toMatchObject({ name: "Broker cash", trackingMode: "HOLDINGS" });
+  expect(JSON.parse(saved.meta)).toEqual({ raw_type: "TFSA" });
+  expect(mocks.syncBrokerData).not.toHaveBeenCalled();
+});
+
+it("adds a card to Spending when its switch is turned on", async () => {
+  mocks.spending = { isEnabled: true, accountIds: ["other"] };
+  renderList([
+    account({ id: "card", accountType: "CREDIT_CARD", trackingMode: "TRANSACTIONS" }),
+    account({ id: "brokerage" }),
+  ]);
+
+  // Only accounts Spending can track get the switch.
+  const switches = await screen.findAllByRole("switch", { name: "Track in Spending" });
+  expect(switches).toHaveLength(1);
+  fireEvent.click(switches[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.updateSpending).toHaveBeenCalledWith({ accountIds: ["other", "card"] }),
+  );
+});
+
+it("leaves Spending alone when no switch changed", async () => {
+  mocks.spending = { isEnabled: true, accountIds: ["card"] };
+  renderList([
+    account({
+      id: "card",
+      accountType: "CREDIT_CARD",
+      trackingMode: "TRANSACTIONS",
+      meta: pendingMeta,
+    }),
+  ]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
+  expect(mocks.updateSpending).not.toHaveBeenCalled();
+});
+
+it("groups accounts under their connection, with its limitations and their numbers", async () => {
+  const viaBroker = JSON.stringify({ pending_review: true, brokerage_authorization: "conn-1" });
+  renderList(
+    [
+      account({ id: "a", name: "Margin", meta: viaBroker, accountNumber: "U774 1209" }),
+      account({ id: "b", name: "Roth", meta: viaBroker }),
+      account({ id: "c", name: "Elsewhere", meta: pendingMeta }),
+    ],
+    [
+      {
+        id: "conn-1",
+        brokerage: { display_name: "Interactive Brokers" },
+        known_limitations: ["Daily data", "First sync: 24–48 hours"],
+      },
+    ],
+  );
+
+  const broker = await screen.findByRole("region", { name: "Interactive Brokers" });
+  expect(broker).toHaveTextContent("2 accounts");
+  expect(broker).toHaveTextContent("For Interactive Brokers: Daily data. First sync: 24–48 hours.");
+  // Only the end of the account number is shown.
+  expect(broker).toHaveTextContent("··1209");
+  expect(broker).not.toHaveTextContent("U774");
+  // An account with no known connection still gets a group.
+  expect(screen.getByRole("region", { name: "Broker" })).toHaveTextContent("Elsewhere");
+});
+
+it("shows the logo broker sync stored when the connection is not loaded", async () => {
+  const meta = (institution: string, connection: string) =>
+    JSON.stringify({
+      pending_review: true,
+      institution_name: institution,
+      brokerage_authorization: connection,
+    });
+  renderList(
+    [
+      account({
+        id: "a",
+        name: "Margin",
+        meta: meta("Interactive Brokers", "c-1"),
+        platformId: "p-1",
+      }),
+      account({ id: "b", name: "Card", meta: meta("Chase", "c-2"), platformId: "p-2" }),
+      account({ id: "c", name: "Other", meta: meta("Unknown", "c-3") }),
+    ],
+    [
+      {
+        id: "c-2",
+        brokerage: { display_name: "Chase", aws_s3_square_logo_url: "https://cdn/chase.png" },
+      },
+    ],
+    [
+      {
+        id: "p-1",
+        name: "Interactive Brokers",
+        url: "",
+        externalId: null,
+        logoUrl: "https://cdn/ibkr.png",
+      },
+      {
+        id: "p-2",
+        name: "Chase",
+        url: "",
+        externalId: null,
+        logoUrl: "https://cdn/chase-stored.png",
+      },
+    ],
+  );
+
+  const logoOf = async (name: string) =>
+    (await screen.findByRole("region", { name })).querySelector("[data-testid=broker-logo]");
+  expect(await logoOf("Interactive Brokers")).toHaveAttribute("data-src", "https://cdn/ibkr.png");
+  // A loaded connection keeps its own logo.
+  expect(await logoOf("Chase")).toHaveAttribute("data-src", "https://cdn/chase.png");
+  expect(await logoOf("Unknown")).toHaveAttribute("data-src", "");
+});

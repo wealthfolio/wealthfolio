@@ -1,5 +1,6 @@
 import type { Account } from "@/lib/types";
 import type { BrokerAccount, BrokerConnection, BrokerSyncState, ImportRun } from "../types";
+import { accountsToReview } from "./account-review";
 import { getSpecificBrokerSyncIssueMessage } from "./broker-sync-messages";
 import { hasReviewableActivityWarnings } from "./import-run-review";
 
@@ -187,9 +188,7 @@ export function buildAttentionItems(
     }
   }
 
-  const needsSetup = localAccounts.filter(
-    (a) => a.providerAccountId && a.trackingMode === "NOT_SET",
-  );
+  const needsSetup = accountsToReview(localAccounts);
   if (needsSetup.length > 0) items.push({ kind: "setup", key: "setup", accounts: needsSetup });
 
   return items;

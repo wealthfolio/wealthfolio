@@ -17,6 +17,11 @@ import {
   updatePortfolio,
 } from "@/adapters";
 import { usePortfolioSyncOptional } from "@/context/portfolio-sync-context";
+import { NewAccountsToast } from "@/features/wealthfolio-connect/components/new-accounts-toast";
+import {
+  newAccountsNotice,
+  REVIEW_ACCOUNTS_URL,
+} from "@/features/wealthfolio-connect/lib/account-review";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { assetLogoRegistry } from "@/lib/asset-logo-registry";
 import { QueryKeys } from "@/lib/query-keys";
@@ -28,9 +33,9 @@ import {
   type GoalSummariesUpdatedPayload,
 } from "@/lib/query-invalidation";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 const TOAST_IDS = {
@@ -41,6 +46,7 @@ const TOAST_IDS = {
   portfolioInvalidSnapshotError: "portfolio-invalid-snapshot-error",
 
   brokerSyncStart: "broker-sync-start",
+  newAccounts: "new-accounts",
 } as const;
 
 const POST_LOGIN_REQUIRED_LISTENERS = new Set([
@@ -68,6 +74,7 @@ const useGlobalEventListener = () => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [areListenersReady, setAreListenersReady] = useState(false);
   const isTauriEnv = isTauri;
   const isMobileViewport = useIsMobileViewport();
@@ -78,6 +85,7 @@ const useGlobalEventListener = () => {
   const syncContextRef = useRef(syncContext);
   const queryClientRef = useRef(queryClient);
   const navigateRef = useRef(navigate);
+  const pathnameRef = useRef(pathname);
   const translationRef = useRef(t);
 
   // Keep refs up to date
@@ -86,6 +94,7 @@ const useGlobalEventListener = () => {
     syncContextRef.current = syncContext;
     queryClientRef.current = queryClient;
     navigateRef.current = navigate;
+    pathnameRef.current = pathname;
     translationRef.current = t;
   });
 
@@ -302,20 +311,28 @@ const useGlobalEventListener = () => {
       queryClientRef.current.invalidateQueries();
 
       if (success) {
-        // Check if there are new accounts that need configuration
         if (newAccounts && newAccounts.length > 0) {
-          toast.info(translationRef.current("common:globalEvents.newAccountsFound"), {
-            description: translationRef.current("common:globalEvents.newAccountsDescription", {
-              count: newAccounts.length,
-            }),
-            action: {
-              label: translationRef.current("common:globalEvents.review"),
-              onClick: () => {
-                navigateRef.current("/settings/accounts");
-              },
-            },
-            duration: Infinity, // Don't auto-dismiss - user must act or dismiss manually
-          });
+          const openReview = () => {
+            toast.dismiss(TOAST_IDS.newAccounts);
+            navigateRef.current(REVIEW_ACCOUNTS_URL);
+          };
+          // On a Connect page the user is waiting for this result; elsewhere a
+          // toast leaves them where they are.
+          const notice = newAccountsNotice(pathnameRef.current);
+          if (notice === "open") {
+            openReview();
+          } else if (notice === "toast") {
+            toast.custom(
+              () =>
+                createElement(NewAccountsToast, {
+                  accounts: newAccounts,
+                  onReview: openReview,
+                  onDismiss: () => toast.dismiss(TOAST_IDS.newAccounts),
+                }),
+              // Stays until the user reviews or closes it.
+              { id: TOAST_IDS.newAccounts, duration: Infinity },
+            );
+          }
         } else {
           // Build description with key numbers
           const accountsCreated = accountsSynced?.created ?? 0;
