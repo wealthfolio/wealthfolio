@@ -1384,7 +1384,10 @@
     "accept_other": "Añadir a {{count}} transacciones",
     "undo": "Deshacer",
     "undone": "Beneficiarios deshechos.",
-    "undoFailed": "No se pudo deshacer. Puedes combinar o eliminar beneficiarios en la página Beneficiarios."
+    "undoFailed": "No se pudo deshacer. Puedes combinar o eliminar beneficiarios en la página Beneficiarios.",
+    "moreTexts_one": "+{{count}} más",
+    "moreTexts_many": "+{{count}} más",
+    "moreTexts_other": "+{{count}} más"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transacción · {{average}} de media",
@@ -1434,7 +1437,12 @@
     "paidOn": "Pagado el {{date}}",
     "legendPaid": "Pagado",
     "legendDue": "Vence",
-    "whereItGoes": "A dónde va"
+    "whereItGoes": "A dónde va",
+    "foundTitle_one": "Hay {{count}} pago recurrente",
+    "foundTitle_many": "Hay {{count}} pagos recurrentes",
+    "foundTitle_other": "Hay {{count}} pagos recurrentes",
+    "missingOne": "¿Falta alguno? Elige «Marcar como recurrente…» en una de sus transacciones.",
+    "confirmedEmpty": "Los pagos que confirmes se suman aquí."
   },
   "makeRecurring": {
     "title": "Marcar como recurrente",

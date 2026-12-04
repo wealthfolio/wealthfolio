@@ -120,13 +120,17 @@ it("offers the suggested payees below the list", () => {
   expect(screen.getByRole("region", { name: "Spending" })).toBeInTheDocument();
   expect(screen.getByText("Names found for 3 transactions without a payee.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Income" })).not.toBeInTheDocument();
+  // Beside payees it is a quiet line.
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 it("shows the suggestions alone before any transaction has a payee", () => {
   renderCard(undefined, undefined, [suggestion]);
   expect(screen.getByText("Top payees")).toBeInTheDocument();
   expect(screen.queryByRole("region")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+  // All the card has, so it stands out.
+  const callout = within(screen.getByRole("status"));
+  expect(callout.getByRole("button", { name: "Review" })).toBeInTheDocument();
 });
 
 it("opens a payee's insights from its row, and transactions without one from theirs", async () => {

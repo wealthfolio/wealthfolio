@@ -1384,7 +1384,10 @@
     "accept_other": "Aggiungi a {{count}} transazioni",
     "undo": "Annulla",
     "undone": "Beneficiari annullati.",
-    "undoFailed": "Impossibile annullare. Puoi unire o eliminare i beneficiari nella pagina Beneficiari."
+    "undoFailed": "Impossibile annullare. Puoi unire o eliminare i beneficiari nella pagina Beneficiari.",
+    "moreTexts_one": "+{{count}} altro",
+    "moreTexts_many": "+{{count}} altri",
+    "moreTexts_other": "+{{count}} altri"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transazione · {{average}} in media",
@@ -1434,7 +1437,12 @@
     "paidOn": "Pagato il {{date}}",
     "legendPaid": "Pagato",
     "legendDue": "In scadenza",
-    "whereItGoes": "Dove vanno"
+    "whereItGoes": "Dove vanno",
+    "foundTitle_one": "Trovato {{count}} pagamento ricorrente",
+    "foundTitle_many": "Trovati {{count}} pagamenti ricorrenti",
+    "foundTitle_other": "Trovati {{count}} pagamenti ricorrenti",
+    "missingOne": "Ne manca uno? Scegli «Rendi ricorrente…» su una delle sue transazioni.",
+    "confirmedEmpty": "I pagamenti che confermi si sommano qui."
   },
   "makeRecurring": {
     "title": "Rendi ricorrente",

@@ -1308,7 +1308,9 @@
     "accept_other": "新增到 {{count}} 筆交易",
     "undo": "復原",
     "undone": "已復原收款方。",
-    "undoFailed": "無法復原。你可以在收款方頁面合併或刪除收款方。"
+    "undoFailed": "無法復原。你可以在收款方頁面合併或刪除收款方。",
+    "moreTexts_one": "另外 {{count}} 筆",
+    "moreTexts_other": "另外 {{count}} 筆"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 筆交易 · 平均 {{average}}",
@@ -1352,7 +1354,11 @@
     "paidOn": "{{date}} 已付",
     "legendPaid": "已付",
     "legendDue": "到期",
-    "whereItGoes": "去向"
+    "whereItGoes": "去向",
+    "foundTitle_one": "發現 {{count}} 項定期付款",
+    "foundTitle_other": "發現 {{count}} 項定期付款",
+    "missingOne": "缺少某項？在它的一筆交易上選擇「設為定期…」。",
+    "confirmedEmpty": "你確認的付款會在這裡加總。"
   },
   "makeRecurring": {
     "title": "設為定期",

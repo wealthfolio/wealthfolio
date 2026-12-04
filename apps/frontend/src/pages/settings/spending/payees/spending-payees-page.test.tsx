@@ -439,6 +439,70 @@ it("keeps a rename and counts only what is listed when the review refreshes", as
   expect(screen.getByRole("button", { name: "Add to 2 transactions" })).toBeEnabled();
 });
 
+/** The avatar shows an image once a probe of it loads, which jsdom never does. */
+class LoadedImage extends EventTarget {
+  complete = true;
+  naturalWidth = 1;
+  onload: (() => void) | null = null;
+  set src(_: string) {
+    queueMicrotask(() => {
+      this.onload?.();
+      this.dispatchEvent(new Event("load"));
+    });
+  }
+}
+
+it("shows each name as the payee it adds to or creates, with its bank texts", async () => {
+  vi.stubGlobal("Image", LoadedImage);
+  const client = new QueryClient();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Netflix", texts: ["NETFLIX.COM"] }, suggestion(1)]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = (name: string) =>
+    screen.getByRole("textbox", { name: `Payee name for ${name}` }).closest("li")!;
+  const row = (name: string) => within(item(name));
+  const logo = (name: string) => item(name).querySelector("img")?.getAttribute("src");
+
+  // Netflix is a payee: it is added to, with its logo.
+  await waitFor(() => expect(row("Netflix").getByText("Already a payee")).toBeInTheDocument());
+  await waitFor(() => expect(logo("Netflix")).toBe("/ticker-logos/NFLX.png"));
+  expect(row("Shop 1").queryByText("Already a payee")).not.toBeInTheDocument();
+  expect(row("Shop 1").getByText("SHOP 1 #1")).toBeInTheDocument();
+  expect(row("Shop 1").getByText("+1 more")).toBeInTheDocument();
+
+  // Renamed to a payee's name, it is added to that payee.
+  const name = screen.getByRole("textbox", { name: "Payee name for Shop 1" });
+  await user.clear(name);
+  await user.type(name, "corner cafe");
+  expect(row("Shop 1").getByText("Already a payee")).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
+it("shows a new payee's brand logo", async () => {
+  mocks.payees = [];
+  vi.stubGlobal("Image", LoadedImage);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Netflix" }]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = screen.getByRole("textbox", { name: "Payee name for Netflix" }).closest("li")!;
+  await waitFor(() =>
+    expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
+  );
+  expect(within(item).queryByText("Already a payee")).not.toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
 it("says when a total leaves out amounts without an exchange rate", async () => {
   mocks.payees = [];
   mocks.suggestions = [{ ...suggestion(0), missingRates: true }];
