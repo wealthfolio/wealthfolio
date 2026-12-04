@@ -309,8 +309,15 @@ pub struct PerformanceRisk {
     pub drawdown_duration_days: Option<i64>,
     /// Annualised return divided by the depth of the maximum drawdown.
     pub calmar_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised volatility, with a zero
+    /// risk-free rate.
+    pub sharpe_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised downside deviation: losses
+    /// below zero only, the target a zero risk-free rate implies.
+    pub sortino_ratio: Option<Decimal>,
     /// Number of return observations in the series the figures above were
-    /// computed from.
+    /// computed from. Volatility, and so Sharpe and Sortino, use the same
+    /// observations less any loss of 100% or more, which has no log return.
     pub period_count: Option<usize>,
 }
 

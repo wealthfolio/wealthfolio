@@ -1494,6 +1494,9 @@ fn calmar_is_absent_without_a_drawdown_to_divide_by() {
 
     assert_eq!(risk.max_drawdown, Some(Decimal::ZERO));
     assert_eq!(risk.calmar_ratio, None);
+    // Nor any volatility or loss for Sharpe and Sortino to divide by.
+    assert_eq!(risk.sharpe_ratio, None);
+    assert_eq!(risk.sortino_ratio, None);
 }
 
 #[test]
@@ -1515,11 +1518,59 @@ fn calmar_needs_a_window_long_enough_to_annualize() {
 
     assert!(risk.max_drawdown.is_some());
     assert_eq!(risk.calmar_ratio, None);
+    assert_eq!(risk.sharpe_ratio, None);
+    assert_eq!(risk.sortino_ratio, None);
 }
 
-/// Calmar is the reported annualised return over the drawdown depth, so the
-/// two can only disagree if they annualise over different days.
-fn assert_calmar_divides_the_reported_annualized_return(result: &PerformanceResult) {
+#[test]
+fn sharpe_and_sortino_divide_annualized_return_by_volatility_and_downside_deviation() {
+    let samples = vec![
+        RiskSample {
+            date: date("2025-07-01"),
+            simple_return: dec!(0.2),
+            period_days: 181,
+        },
+        RiskSample {
+            date: date("2026-01-01"),
+            simple_return: dec!(-0.1),
+            period_days: 184,
+        },
+    ];
+
+    let risk = risk_of(&samples, date("2025-01-01"));
+
+    // The 8.0057% a year of the Calmar case, over log returns ln 1.2 and ln 0.9
+    // taken twice a year: their sample deviation annualises to 28.78%, and the
+    // loss alone, averaged over both observations, to 10.54%.
+    assert_eq!(risk.volatility.unwrap().round_dp(6), dec!(0.287781));
+    assert_eq!(risk.sharpe_ratio.unwrap().round_dp(6), dec!(0.278187));
+    assert_eq!(risk.sortino_ratio.unwrap().round_dp(6), dec!(0.759578));
+}
+
+#[test]
+fn sortino_needs_a_loss_to_divide_by() {
+    // A year of small gains that vary: a volatility, but no downside.
+    let returns: Vec<Decimal> = (0..365)
+        .map(|day| {
+            if day % 2 == 0 {
+                dec!(0.001)
+            } else {
+                dec!(0.002)
+            }
+        })
+        .collect();
+    let samples = risk_samples_from(&returns, date("2025-01-01"));
+
+    let risk = risk_of(&samples, date("2025-01-01"));
+
+    assert!(risk.sharpe_ratio.is_some());
+    assert_eq!(risk.sortino_ratio, None);
+}
+
+/// Calmar and Sharpe are the reported annualised return over the drawdown
+/// depth and the volatility, so they can only disagree with it if they
+/// annualise over different days.
+fn assert_ratios_divide_the_reported_annualized_return(result: &PerformanceResult) {
     let annualized = result
         .returns
         .twr
@@ -1538,6 +1589,15 @@ fn assert_calmar_divides_the_reported_annualized_return(result: &PerformanceResu
         (calmar * depth - annualized).abs() < dec!(0.000001),
         "calmar {calmar} x depth {depth} != annualized {annualized}"
     );
+    let volatility = result.risk.volatility.expect("returns have a volatility");
+    let sharpe = result
+        .risk
+        .sharpe_ratio
+        .expect("a year of returns has a Sharpe ratio");
+    assert!(
+        (sharpe * volatility - annualized).abs() < dec!(0.000001),
+        "sharpe {sharpe} x volatility {volatility} != annualized {annualized}"
+    );
 }
 
 #[test]
@@ -1555,7 +1615,7 @@ fn drawdown_ratios_annualize_from_where_a_late_funded_return_chain_starts() {
 
     let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
 
-    assert_calmar_divides_the_reported_annualized_return(&result);
+    assert_ratios_divide_the_reported_annualized_return(&result);
 }
 
 #[test]
@@ -1575,7 +1635,7 @@ fn drawdown_ratios_annualize_to_the_end_of_the_window_like_its_return() {
 
     let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
 
-    assert_calmar_divides_the_reported_annualized_return(&result);
+    assert_ratios_divide_the_reported_annualized_return(&result);
 }
 
 #[test]
@@ -1592,5 +1652,5 @@ fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
 
     let result = holdings_measured(&history, Some("2025-01-01"));
 
-    assert_calmar_divides_the_reported_annualized_return(&result);
+    assert_ratios_divide_the_reported_annualized_return(&result);
 }

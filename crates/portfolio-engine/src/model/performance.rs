@@ -220,8 +220,17 @@ pub struct Risk {
     /// Annualised return divided by the depth of the maximum drawdown.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub calmar_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised volatility, with a zero
+    /// risk-free rate.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sharpe_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised downside deviation: losses
+    /// below zero only, the target a zero risk-free rate implies.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sortino_ratio: Option<Decimal>,
     /// Number of return observations in the series the figures above were
-    /// computed from.
+    /// computed from. Volatility, and so Sharpe and Sortino, use the same
+    /// observations less any loss of 100% or more, which has no log return.
     #[serde(default)]
     pub period_count: Option<usize>,
 }

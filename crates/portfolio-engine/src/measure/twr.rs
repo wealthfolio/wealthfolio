@@ -248,13 +248,10 @@ pub(super) fn periods_per_year(samples: &[RiskSample]) -> Option<Decimal> {
     )
 }
 
-/// Annualised standard deviation of log returns, scaled by the frequency of
-/// the samples the variance is taken over.
-pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
-    if samples.len() < 2 {
-        return None;
-    }
-    let (usable, log_returns): (Vec<RiskSample>, Vec<Decimal>) = samples
+/// The samples that have a log return, with it. A loss of 100% or more has
+/// none, so it is left out.
+fn usable_log_returns(samples: &[RiskSample]) -> (Vec<RiskSample>, Vec<Decimal>) {
+    samples
         .iter()
         .filter_map(|sample| {
             let factor = Decimal::ONE + sample.simple_return;
@@ -264,7 +261,16 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
             let log_return = factor.to_f64().and_then(|f| Decimal::from_f64(f.ln()))?;
             Some((*sample, log_return))
         })
-        .unzip();
+        .unzip()
+}
+
+/// Annualised standard deviation of log returns, scaled by the frequency of
+/// the samples the variance is taken over.
+pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
+    if samples.len() < 2 {
+        return None;
+    }
+    let (usable, log_returns) = usable_log_returns(samples);
     if log_returns.len() < 2 {
         return None;
     }
@@ -286,8 +292,30 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
     Some((period * factor).round_dp(STORED_PRECISION))
 }
 
+/// Annualised downside deviation of the same log returns `volatility` reads:
+/// the root mean square of the losses below zero, averaged over every
+/// observation, scaled the same way. `None` without a loss to measure.
+fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
+    let (usable, log_returns) = usable_log_returns(samples);
+    if log_returns.len() < 2 {
+        return None;
+    }
+    let sum_squared: Decimal = log_returns
+        .iter()
+        .filter(|r| r.is_sign_negative())
+        .map(|r| r * r)
+        .sum();
+    let period = (sum_squared / Decimal::from(log_returns.len())).sqrt()?;
+    if period.is_zero() {
+        return None;
+    }
+    let factor = periods_per_year(&usable)?.sqrt()?;
+    Some((period * factor).round_dp(STORED_PRECISION))
+}
+
 /// `annualization_start` and `annualization_end` bound the days the scope's
-/// reported annualised return covers, so Calmar annualises over the same days.
+/// reported annualised return covers, so the ratios annualise over the same
+/// days.
 pub(super) fn risk_from_samples(
     samples: &[RiskSample],
     opening_date: Option<NaiveDate>,
@@ -340,13 +368,13 @@ pub(super) fn risk_from_samples(
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
-    // Calmar annualises the series the drawdown was measured on, so both halves
-    // of the ratio come from one series, and over the days the reported
-    // annualised return covers: for an account funded after the window opens
-    // they start later than the window does, and dormant days at its end,
-    // which add no sample, still count. Windows too short to annualise
-    // honestly have none, on the threshold the reported annualised returns
-    // already use.
+    // The ratios annualise the series the drawdown and volatility were measured
+    // on, so both halves of each come from one series, and over the days the
+    // reported annualised return covers: for an account funded after the window
+    // opens they start later than the window does, and dormant days at its end,
+    // which add no sample, still count. Windows too short to annualise honestly
+    // have none, on the threshold the reported annualised returns already use.
+    // Sharpe and Sortino take the risk-free rate as zero.
     if (annualization_end - annualization_start).num_days() >= MIN_ANNUALIZATION_DAYS {
         if let Some(annualized) = annualized_return(
             annualization_start,
@@ -354,9 +382,19 @@ pub(super) fn risk_from_samples(
             cumulative - Decimal::ONE,
         ) {
             risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
+            risk.sharpe_ratio = return_over(annualized, risk.volatility);
+            risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
         }
     }
     risk
+}
+
+/// Annualised return over an annualised deviation; undefined without one.
+fn return_over(annualized_return: Decimal, deviation: Option<Decimal>) -> Option<Decimal> {
+    deviation
+        .filter(|deviation| !deviation.is_zero())
+        .and_then(|deviation| arith::div(annualized_return, deviation))
+        .map(|value| value.round_dp(STORED_PRECISION))
 }
 
 /// Annualised return over the depth of the maximum drawdown; undefined

@@ -732,6 +732,8 @@ pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResul
             recovery_date: result.risk.recovery_date,
             drawdown_duration_days: result.risk.drawdown_duration_days,
             calmar_ratio: result.risk.calmar_ratio,
+            sharpe_ratio: result.risk.sharpe_ratio,
+            sortino_ratio: result.risk.sortino_ratio,
             period_count: result.risk.period_count,
         },
         data_quality: PerformanceDataQuality {
