@@ -525,10 +525,58 @@ impl BudgetRepositoryTrait for BudgetRepository {
             .map_err(|e| anyhow::anyhow!(e))
     }
 
+    async fn upsert_targets(&self, targets: Vec<NewBudgetTarget>) -> Result<Vec<BudgetTarget>> {
+        self.writer
+            .exec_tx(move |tx| {
+                // A row whose amount is already stored is left alone (no new
+                // timestamp, no sync event), so repeating a batch changes nothing.
+                targets
+                    .into_iter()
+                    .map(|target| match unchanged_target_row(tx.conn(), &target)? {
+                        Some(row) => Ok(row.into()),
+                        None => upsert_target_tx(tx, target),
+                    })
+                    .collect::<wealthfolio_core::Result<Vec<_>>>()
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+    }
+
     async fn delete_target(&self, id: &str) -> Result<()> {
         let id = id.to_string();
         self.writer
             .exec_tx(move |tx| delete_target_tx(tx, &id))
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    async fn delete_targets(&self, period_key: &str, ids: Vec<String>) -> Result<()> {
+        let period_key = period_key.to_string();
+        self.writer
+            .exec_tx(move |tx| {
+                // Checked inside the write transaction, so a concurrent write
+                // can't move an id into another period between check and delete.
+                for id in &ids {
+                    let in_period = budget_targets::table
+                        .find(id)
+                        .filter(budget_targets::period_key.eq(&period_key))
+                        .select(budget_targets::id)
+                        .first::<String>(tx.conn())
+                        .optional()
+                        .map_err(StorageError::from)?
+                        .is_some();
+                    if !in_period {
+                        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                            format!("Budget target {id} not found in period {period_key}"),
+                        )
+                        .into());
+                    }
+                }
+                for id in ids {
+                    delete_target_tx(tx, &id)?;
+                }
+                Ok(())
+            })
             .await
             .map_err(|e| anyhow::anyhow!(e))
     }
@@ -888,6 +936,41 @@ pub(crate) fn upsert_target_tx(
     let row = upsert_target_row(tx.conn(), target, &chrono::Utc::now().to_rfc3339())?;
     project_category_target(tx, &row, SyncOperation::Update)?;
     Ok(row.into())
+}
+
+/// The stored row for `target`'s period and category (or group) when it
+/// already holds the same amount.
+fn unchanged_target_row(
+    conn: &mut SqliteConnection,
+    target: &NewBudgetTarget,
+) -> wealthfolio_core::Result<Option<BudgetTargetDB>> {
+    let query = budget_targets::table
+        .filter(budget_targets::target_type.eq(target.target_type.as_str()))
+        .filter(budget_targets::period_key.eq(&target.period_key))
+        .into_boxed();
+    let query = match target.target_type {
+        BudgetTargetType::Category => query
+            .filter(budget_targets::taxonomy_id.eq(&target.taxonomy_id))
+            .filter(budget_targets::category_id.eq(&target.category_id)),
+        BudgetTargetType::GroupBuffer => {
+            query.filter(budget_targets::group_id.eq(&target.group_id))
+        }
+    };
+    let existing = query
+        .first::<BudgetTargetDB>(conn)
+        .optional()
+        .map_err(StorageError::from)?;
+    let same_amount = |stored: &str| {
+        stored == target.amount
+            || matches!(
+                (
+                    stored.parse::<rust_decimal::Decimal>(),
+                    target.amount.parse::<rust_decimal::Decimal>(),
+                ),
+                (Ok(a), Ok(b)) if a == b
+            )
+    };
+    Ok(existing.filter(|row| same_amount(&row.amount)))
 }
 
 pub(crate) fn upsert_target_row(
@@ -1849,5 +1932,110 @@ mod tests {
             );
         }
         assert!(!repo.list_groups().await.unwrap().iter().any(|g| g.id == id));
+    }
+}
+
+#[cfg(test)]
+mod bulk_target_tests {
+    use super::*;
+    use crate::db::{create_pool, init, run_migrations, write_actor::spawn_writer, TestDir};
+
+    fn setup() -> (BudgetRepository, TestDir) {
+        let dir = TestDir::new();
+        let db_path = init(&dir.path().to_string_lossy()).expect("init db");
+        run_migrations(&db_path).expect("migrate db");
+        let pool = create_pool(&db_path).expect("create pool");
+        let writer = spawn_writer(pool.as_ref().clone()).expect("writer");
+        (BudgetRepository::new(pool, writer), dir)
+    }
+
+    fn category(period_key: &str, category_id: &str, amount: &str) -> NewBudgetTarget {
+        NewBudgetTarget {
+            id: None,
+            period_key: period_key.to_string(),
+            target_type: BudgetTargetType::Category,
+            taxonomy_id: Some("spending_categories".to_string()),
+            category_id: Some(category_id.to_string()),
+            group_id: None,
+            amount: amount.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_upsert_and_delete_run_in_one_transaction() {
+        let (repo, _dir) = setup();
+        let saved = repo
+            .upsert_targets(vec![
+                category("2026-10", "cat_housing", "1200"),
+                category("2026-10", "cat_food", "300"),
+            ])
+            .await
+            .expect("bulk save");
+        assert_eq!(saved.len(), 2);
+
+        // Writing the same rows again updates them in place.
+        let again = repo
+            .upsert_targets(vec![category("2026-10", "cat_housing", "1250")])
+            .await
+            .expect("bulk update");
+        assert_eq!(again[0].id, saved[0].id);
+        assert_eq!(again[0].amount, "1250");
+
+        // A failing row rolls back the whole batch.
+        let failed = repo
+            .upsert_targets(vec![
+                category("2026-11", "cat_housing", "1200"),
+                // Violates the table CHECK: a category target needs a taxonomy.
+                NewBudgetTarget {
+                    taxonomy_id: None,
+                    ..category("2026-11", "cat_food", "1")
+                },
+            ])
+            .await;
+        assert!(failed.is_err());
+        assert!(repo
+            .list_targets()
+            .await
+            .expect("list")
+            .iter()
+            .all(|t| t.period_key != "2026-11"));
+
+        // An id of another period fails the whole delete.
+        let november = repo
+            .upsert_targets(vec![category("2026-11", "cat_housing", "1200")])
+            .await
+            .expect("november");
+        let mixed = vec![saved[0].id.clone(), november[0].id.clone()];
+        assert!(repo.delete_targets("2026-10", mixed).await.is_err());
+        assert_eq!(repo.list_targets().await.expect("list").len(), 3);
+
+        repo.delete_targets("2026-10", saved.iter().map(|t| t.id.clone()).collect())
+            .await
+            .expect("bulk delete");
+        let left = repo.list_targets().await.expect("list");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].period_key, "2026-11");
+    }
+
+    #[tokio::test]
+    async fn repeating_a_batch_leaves_unchanged_targets_alone() {
+        let (repo, _dir) = setup();
+        let first = repo
+            .upsert_targets(vec![category("2026-10", "cat_housing", "1200")])
+            .await
+            .expect("save");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let again = repo
+            .upsert_targets(vec![category("2026-10", "cat_housing", "1200.00")])
+            .await
+            .expect("repeat");
+        assert_eq!(again[0].updated_at, first[0].updated_at);
+        assert_eq!(again[0].amount, "1200");
+
+        let changed = repo
+            .upsert_targets(vec![category("2026-10", "cat_housing", "1250")])
+            .await
+            .expect("change");
+        assert_eq!(changed[0].amount, "1250");
     }
 }

@@ -7,9 +7,9 @@ pub mod traits;
 pub use model::{
     BudgetCategoryRow, BudgetGroup, BudgetGroupAssignment, BudgetGroupRow, BudgetOperation,
     BudgetReview, BudgetRolloverSetting, BudgetRolloverTargetType, BudgetSnapshot,
-    BudgetSnapshotComputed, BudgetSnapshotState, BudgetTarget, BudgetTargetType, BudgetTotals,
-    CopyMonthRequest, NewBudgetGroup, NewBudgetGroupAssignment, NewBudgetRolloverSetting,
-    NewBudgetTarget, UpdateBudgetGroup,
+    BudgetSnapshotComputed, BudgetSnapshotState, BudgetTarget, BudgetTargetInput, BudgetTargetType,
+    BudgetTotals, CopyMonthRequest, NewBudgetGroup, NewBudgetGroupAssignment,
+    NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
 };
 pub use service::BudgetService;
 pub use traits::BudgetRepositoryTrait;

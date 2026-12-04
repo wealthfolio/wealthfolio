@@ -895,6 +895,10 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `spending.saveRule(rule)`                  | Create or update an addon-owned rule        | `spending`            |
 | `spending.deleteRule(ruleKey)`             | Delete an addon-owned rule                  | `spending`            |
 | `spending.rerunRules(onlyUncategorized?)`  | Re-run categorization rules                 | `spending`            |
+| `budgets.getGroups()`                      | List budget groups                          | `budgets`             |
+| `budgets.getTargets(periodKey)`            | List a period's budget targets              | `budgets`             |
+| `budgets.setTargets(periodKey, targets)`   | Upsert a period's targets                   | `budgets`             |
+| `budgets.deleteTargets(periodKey, ids)`    | Delete a period's targets                   | `budgets`             |
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
