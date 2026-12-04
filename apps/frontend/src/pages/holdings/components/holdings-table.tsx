@@ -45,11 +45,7 @@ import { HoldingsStatusSegmentedControl } from "./holdings-status-control";
 import { isCashHolding, isClosedPosition } from "./holdings-visibility";
 import type { HoldingsVisibilityFilter } from "./holdings-visibility";
 import { CashHoldingsSheet } from "./cash-holdings-sheet";
-import {
-  getHoldingTypeFilterOption,
-  getHoldingTypeFilterValue,
-  getHoldingTypeTranslationKey,
-} from "./holdings-type-filter";
+import { getHoldingTypeFilterOption, getHoldingTypeFilterValue } from "./holdings-type-filter";
 
 // Helper function to get display value and currency based on toggle state
 const getDisplayValueAndCurrency = (
@@ -224,13 +220,11 @@ export const HoldingsTable = ({
   const uniqueTypesSet = new Set();
   const assetsTypes: { label: string; value: string }[] = holdings.reduce(
     (result: { label: string; value: string }[], holding) => {
-      const option = getHoldingTypeFilterOption(holding, t("holdings:cash"));
+      const option = getHoldingTypeFilterOption(holding, t);
       if (option && !uniqueTypesSet.has(option.value)) {
         uniqueTypesSet.add(option.value);
         result.push({
-          label: t(getHoldingTypeTranslationKey(option.value), {
-            defaultValue: option.fallbackLabel,
-          }).toLocaleUpperCase(i18n.resolvedLanguage),
+          label: option.label.toLocaleUpperCase(i18n.resolvedLanguage),
           value: option.value,
         });
       }
@@ -1109,14 +1103,7 @@ const getColumns = (
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t("holdings:asset_type")} />
     ),
-    cell: ({ row }) => {
-      const option = getHoldingTypeFilterOption(row.original, t("holdings:cash"));
-      if (!option) return null;
-
-      return t(getHoldingTypeTranslationKey(option.value), {
-        defaultValue: option.fallbackLabel,
-      });
-    },
+    cell: ({ row }) => getHoldingTypeFilterOption(row.original, t)?.label ?? null,
     filterFn: (row, id, value: string[]) => {
       const holdingType = row.getValue<string | undefined>(id);
       return holdingType != null && value.includes(holdingType);
