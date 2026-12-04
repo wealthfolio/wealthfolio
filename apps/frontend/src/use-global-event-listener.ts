@@ -1,5 +1,6 @@
 // useGlobalEventListener.ts
 import {
+  getAccounts,
   isTauri,
   listenAssetClassificationsChanged,
   listenBrokerSyncComplete,
@@ -22,6 +23,8 @@ import {
   type NewSyncedAccount,
 } from "@/features/wealthfolio-connect/components/new-accounts-toast";
 import {
+  institutionName,
+  isPendingReview,
   NEW_ACCOUNTS_TOAST_ID,
   newAccountsNotice,
   REVIEW_ACCOUNTS_URL,
@@ -90,6 +93,8 @@ const useGlobalEventListener = () => {
   const queryClientRef = useRef(queryClient);
   const navigateRef = useRef(navigate);
   const pathnameRef = useRef(pathname);
+  // Accounts waiting for a review when the current broker sync started.
+  const waitingAtSyncStartRef = useRef<Promise<NewSyncedAccount[]> | null>(null);
   const translationRef = useRef(t);
 
   // Keep refs up to date
@@ -274,10 +279,28 @@ const useGlobalEventListener = () => {
       invalidateAfterAssetClassificationsChanged(queryClientRef.current, event.payload);
     };
 
+    // Synced accounts waiting for a review, read fresh from the backend.
+    const fetchAccountsToReview = async (): Promise<NewSyncedAccount[]> => {
+      const accounts = await queryClientRef.current.fetchQuery({
+        queryKey: [QueryKeys.ACCOUNTS, false],
+        queryFn: () => getAccounts(false),
+      });
+      return accounts
+        .filter((account) => account.providerAccountId && isPendingReview(account))
+        .map((account) => ({
+          localAccountId: account.id,
+          institutionName: institutionName(account),
+        }));
+    };
+
     const handleBrokerSyncStart = () => {
       toast.loading(translationRef.current("connect:sync.syncingBrokerData"), {
         id: TOAST_IDS.brokerSyncStart,
       });
+      // What was waiting before this run, so a failed run can tell what it added.
+      const waiting = fetchAccountsToReview();
+      waiting.catch(() => undefined);
+      waitingAtSyncStartRef.current = waiting;
     };
 
     // Tells the user about synced accounts waiting for a review. On a Connect page the
@@ -434,7 +457,24 @@ const useGlobalEventListener = () => {
       if (newAccounts && newAccounts.length > 0) {
         queryClientRef.current.invalidateQueries();
         announceNewAccounts(newAccounts, true);
+        return;
       }
+      // A run that failed while creating accounts reports none: the accounts waiting
+      // now that were not waiting when it started are the ones it created.
+      const waitingAtStart = waitingAtSyncStartRef.current;
+      waitingAtSyncStartRef.current = null;
+      if (!waitingAtStart) return;
+      void (async () => {
+        try {
+          const before = new Set((await waitingAtStart).map((account) => account.localAccountId));
+          const created = (await fetchAccountsToReview()).filter(
+            (account) => !before.has(account.localAccountId),
+          );
+          if (created.length > 0) announceNewAccounts(created, true);
+        } catch {
+          // The accounts stay marked and the Connect page lists them.
+        }
+      })();
     };
 
     const setupListeners = async () => {
