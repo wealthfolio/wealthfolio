@@ -8,6 +8,7 @@ import type { ExportOptions } from "@/lib/types";
 import type { Logger } from "../types";
 import { invokeTimeoutMs } from "../invoke-timeout";
 import { exportOptionsQuery } from "./export-options";
+import { fetchCredentials, resolveApiUrl } from "./remote-base-url";
 
 /** True in every Tauri build (desktop and mobile); use getPlatform() for the OS */
 export const isTauri = false;
@@ -2265,11 +2266,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     }
   }
 
+  // In Remote Mode the same adapter talks to a configured server origin:
+  // resolve the relative path to an absolute URL and send the server's
+  // HttpOnly cookie session cross-origin. Same-origin builds resolve to the
+  // unchanged relative URL with same-origin credentials.
+  url = resolveApiUrl(url);
+
   const res = await profileFetch(url, {
     method,
     headers,
     body,
-    credentials: "same-origin",
+    credentials: fetchCredentials(),
     signal: AbortSignal.timeout(invokeTimeoutMs(command)),
   }).catch((error: unknown) => {
     if (command === "preview_import_assets" && error instanceof TypeError) {

@@ -1,5 +1,6 @@
 import { ActivitySplitReviewProvider } from "@/features/spending/components/activity-split-review-provider";
 import { ProfileShell } from "@/features/profiles/profile-shell";
+import { RemoteModeGate } from "@/features/remote-mode/remote-mode-gate";
 import { NativeDatabaseGate } from "@/features/database-recovery/native-database-gate";
 import { isWeb } from "@/adapters";
 import { AddonRuntimeLoader } from "@/addons/addon-runtime-loader";
@@ -65,19 +66,24 @@ function App() {
     <AppDirectionProvider>
       <MotionConfig reducedMotion="user">
         <QueryClientProvider client={queryClient}>
-          <AuthProvider>
-            {isWebEnv ? (
-              <AuthGate fallback={<LoginPage />}>
+          {/* Remote Mode gate first: in a web build inside the Tauri shell it
+              decides Local vs Remote (and installs the remote origin) before
+              any auth, profile, or settings load can run. */}
+          <RemoteModeGate>
+            <AuthProvider>
+              {isWebEnv ? (
+                <AuthGate fallback={<LoginPage />}>
+                  <ProfileShell>
+                    <NativeDatabaseGate>{content}</NativeDatabaseGate>
+                  </ProfileShell>
+                </AuthGate>
+              ) : (
                 <ProfileShell>
                   <NativeDatabaseGate>{content}</NativeDatabaseGate>
                 </ProfileShell>
-              </AuthGate>
-            ) : (
-              <ProfileShell>
-                <NativeDatabaseGate>{content}</NativeDatabaseGate>
-              </ProfileShell>
-            )}
-          </AuthProvider>
+              )}
+            </AuthProvider>
+          </RemoteModeGate>
         </QueryClientProvider>
       </MotionConfig>
     </AppDirectionProvider>

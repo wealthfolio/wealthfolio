@@ -10,8 +10,8 @@ use axum::middleware;
 use axum::{
     body::Body,
     http::{
-        header::{HeaderName, HeaderValue},
-        Request,
+        header::{self, HeaderName, HeaderValue},
+        Method, Request,
     },
     middleware::Next,
     response::Response,
@@ -19,7 +19,7 @@ use axum::{
     Json, Router,
 };
 use tower_http::{
-    cors::{Any, CorsLayer},
+    cors::{AllowHeaders, AllowMethods, Any, CorsLayer, ExposeHeaders},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer},
 };
@@ -145,9 +145,65 @@ pub async fn security_headers(request: Request<Body>, next: Next) -> Response {
     response
 }
 
+/// Methods the web adapter uses cross-origin. tower-http defaults
+/// `AllowMethods` to `Const(None)`, which makes every preflight omit
+/// `Access-Control-Allow-Methods` and the browser block the request.
+fn allowed_methods() -> AllowMethods {
+    // Explicit list: `AllowMethods::Any` combined with
+    // `.allow_credentials(true)` panics at startup in tower-http 0.6
+    // ("Cannot combine Access-Control-Allow-Credentials: true with
+    // Access-Control-Allow-Methods: *"), so the methods must be named.
+    AllowMethods::list([
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::PATCH,
+        Method::DELETE,
+        Method::HEAD,
+        Method::OPTIONS,
+    ])
+}
+
+/// Non-safelisted headers the web adapter sends cross-origin. Without these
+/// the preflight omits `Access-Control-Allow-Headers` and the browser blocks
+/// JSON login POSTs (`content-type`) and profile-scoped calls
+/// (`x-wf-profile-scope`). Sourced from `apps/frontend/src/adapters/web/`
+/// and `features/profiles/`: `Content-Type` (JSON bodies),
+/// `X-Client-Timezone` (health checks), `x-wf-profile-scope` (profile
+/// commands), `X-WF-Profile-Id` (MCP client config),
+/// `X-Wealthfolio-Backup` (settings backup import), `Authorization`
+/// (Bearer-token session, see `auth::TOKEN_SESSION_REQUEST_HEADER`),
+/// `x-wf-token-session` (login asks for the session token in the body).
+fn allowed_headers() -> AllowHeaders {
+    AllowHeaders::list([
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        HeaderName::from_static("x-client-timezone"),
+        HeaderName::from_static("x-wf-profile-scope"),
+        HeaderName::from_static("x-wf-profile-id"),
+        HeaderName::from_static("x-wf-token-session"),
+        HeaderName::from_static("x-wealthfolio-backup"),
+    ])
+}
+
+/// Response headers the frontend may read cross-origin: the refreshed
+/// session token for Bearer clients (see
+/// `auth::SESSION_TOKEN_RESPONSE_HEADER`). Without this, `fetch` hides the
+/// header from the web adapter and a sliding refresh is lost.
+fn exposed_headers() -> ExposeHeaders {
+    ExposeHeaders::list([HeaderName::from_static(
+        crate::auth::SESSION_TOKEN_RESPONSE_HEADER,
+    )])
+}
+
 pub(crate) fn cors_layer(config: &Config) -> anyhow::Result<CorsLayer> {
     if config.cors_allow.iter().any(|o| o == "*") {
-        Ok(CorsLayer::new().allow_origin(Any))
+        Ok(CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(allowed_methods())
+            .allow_headers(allowed_headers())
+            .expose_headers(exposed_headers())
+            .max_age(std::time::Duration::from_secs(600)))
     } else {
         let origins = config
             .cors_allow
@@ -157,7 +213,11 @@ pub(crate) fn cors_layer(config: &Config) -> anyhow::Result<CorsLayer> {
             .map_err(|_| anyhow::anyhow!("Invalid header value in WF_CORS_ALLOW_ORIGINS"))?;
         Ok(CorsLayer::new()
             .allow_origin(origins)
-            .allow_credentials(true))
+            .allow_credentials(true)
+            .allow_methods(allowed_methods())
+            .allow_headers(allowed_headers())
+            .expose_headers(exposed_headers())
+            .max_age(std::time::Duration::from_secs(600)))
     }
 }
 
@@ -519,3 +579,109 @@ mod security_header_tests {
 
 #[cfg(test)]
 mod connect_admission_tests;
+
+#[cfg(test)]
+mod cors_tests {
+    use super::*;
+    use axum::http::{header, StatusCode};
+    use std::{net::SocketAddr, time::Duration};
+    use tower::ServiceExt;
+
+    fn test_config(cors_allow: Vec<String>) -> Config {
+        Config {
+            listen_addr: "127.0.0.1:8088".parse::<SocketAddr>().unwrap(),
+            db_path: ":memory:".into(),
+            cors_allow,
+            request_timeout: Duration::from_secs(30),
+            static_dir: "dist".into(),
+            addons_root: "addons".into(),
+            raw_secret_key: vec![],
+            secrets_encryption_key: [0u8; 32],
+            database_key: [0u8; 32],
+            db_encryption_required: false,
+            auth: None,
+            oidc: None,
+            mcp_enabled: false,
+            mcp_audit_enabled: true,
+            mcp_allowed_hosts: None,
+        }
+    }
+
+    async fn preflight(layer: CorsLayer, origin: &str) -> Response {
+        let app = Router::new()
+            .route("/api/v1/auth/login", axum::routing::post(|| async { "ok" }))
+            .layer(layer);
+        let req = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/api/v1/auth/login")
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "content-type, x-wf-profile-scope",
+            )
+            .body(Body::empty())
+            .unwrap();
+        app.oneshot(req).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn preflight_allows_methods_headers_and_credentials_for_configured_origin() {
+        let config = test_config(vec!["https://tauri.localhost".into()]);
+        let res = preflight(cors_layer(&config).unwrap(), "https://tauri.localhost").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let headers = res.headers();
+        assert_eq!(
+            headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "https://tauri.localhost"
+        );
+        assert_eq!(
+            headers
+                .get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+                .unwrap(),
+            "true"
+        );
+        let methods = headers
+            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+            .expect("preflight must carry Access-Control-Allow-Methods")
+            .to_str()
+            .unwrap();
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+            assert!(
+                methods.contains(method),
+                "allow-methods missing {method}: {methods}"
+            );
+        }
+        let allowed = headers
+            .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .expect("preflight must carry Access-Control-Allow-Headers")
+            .to_str()
+            .unwrap()
+            .to_ascii_lowercase();
+        for name in [
+            "authorization",
+            "content-type",
+            "x-wf-profile-scope",
+            "x-client-timezone",
+            "x-wf-profile-id",
+            "x-wealthfolio-backup",
+        ] {
+            assert!(
+                allowed.contains(name),
+                "allow-headers missing {name}: {allowed}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_unlisted_origin_gets_no_allow_origin() {
+        let config = test_config(vec!["https://tauri.localhost".into()]);
+        let res = preflight(cors_layer(&config).unwrap(), "https://evil.example.com").await;
+        assert!(
+            res.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none(),
+            "unlisted origin must not receive an Allow-Origin header"
+        );
+    }
+}

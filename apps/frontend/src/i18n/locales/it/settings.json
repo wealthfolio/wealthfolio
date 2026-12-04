@@ -2012,5 +2012,12 @@
       "internalTransfer": "Trasferimento interno",
       "notExternal": "Non contrassegnato come esterno"
     }
+  },
+  "remoteMode": {
+    "changeServer": "Cambia server",
+    "connectionFailed": "Impossibile connettersi. Verifica che il server sia raggiungibile e che l’autenticazione sia attiva.",
+    "setup": {
+      "authRequired": "Per usare la modalità remota, attiva l’autenticazione con password o il Single Sign-On su questo server."
+    }
   }
 }

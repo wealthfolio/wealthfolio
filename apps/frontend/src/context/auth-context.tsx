@@ -1,4 +1,17 @@
 import { revokeProfileSession, hasProfileSession } from "@/features/profiles/session";
+import {
+  TOKEN_SESSION_REQUEST_HEADER,
+  clearRemoteSessionToken,
+  getRemoteSessionToken,
+  remoteSessionGeneration,
+  remoteSessionTokenState,
+  setRemoteSessionToken,
+} from "@/features/remote-mode/remote-session-token";
+import { cancelRemoteOidc } from "@/features/remote-mode/oidc-return";
+import { RemoteModeChangeServer } from "@/features/remote-mode/remote-mode-change-server";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
+import { isTauriShell } from "@/features/remote-mode/remote-mode-config";
+import { fetchCredentials, getRemoteBaseUrl, resolveApiUrl } from "../adapters/web/remote-base-url";
 import { isWeb } from "@/adapters";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { reloadApplication } from "@/lib/reload-application";
@@ -79,6 +92,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // AuthGate can unmount ProfileShell. Revoke and clear here even without its listener.
     // A first-time sign-in has no profile grant to revoke.
     if (hasProfileSession()) revokeProfileSession();
+    // A dead Bearer token must not be re-sent on the next launch.
+    void clearRemoteSessionToken().catch(() => undefined);
     void queries.cancelQueries();
     queries.clear();
   }, [queries]);
@@ -105,8 +120,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const loadStatus = async () => {
       try {
-        const response = await fetch("/api/v1/auth/status", {
-          credentials: "same-origin",
+        const response = await fetch(resolveApiUrl("/api/v1/auth/status"), {
+          credentials: fetchCredentials(),
         });
         if (cancelled) return;
         if (response.status === 401) invalidateSession();
@@ -123,15 +138,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           throw new Error("Invalid authentication status");
         }
         if (cancelled) return;
+        if (getRemoteBaseUrl() && !data.requiresPassword && !data.oidcEnabled) {
+          throw new Error("Remote Mode requires server authentication.");
+        }
         setRequiresPassword(data.requiresPassword);
         setOidcEnabled(data.oidcEnabled);
 
         if (data.requiresPassword || data.oidcEnabled) {
-          const meRes = await fetch("/api/v1/auth/me", {
-            credentials: "same-origin",
+          // In the Tauri shell the session is a Bearer token, not a cookie:
+          // attach it so a restart restores the session without a login.
+          const sessionToken = await getRemoteSessionToken();
+          const meRes = await fetch(resolveApiUrl("/api/v1/auth/me"), {
+            credentials: fetchCredentials(),
+            headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
           });
           if (cancelled) return;
           if (meRes.status === 401) {
+            // A 401 only proves the session is dead when the probe carried
+            // the session's credential. In the shell the token read can fail
+            // transiently (keychain hiccup, superseded load) and the probe
+            // goes out bare; wiping the stored token on that 401 logs a
+            // valid session out (seen live: probe 401 → re-login 4s later).
+            // Treat an inconclusive probe as a failed check — Retry re-runs
+            // it — and only invalidate when the probe carried a token or no
+            // token is stored. Browsers have no token by design and keep
+            // the old behaviour.
+            if (
+              !sessionToken &&
+              isTauriShell() &&
+              getRemoteBaseUrl() &&
+              remoteSessionTokenState() === "unknown"
+            ) {
+              throw new Error("Authentication session check failed");
+            }
             invalidateSession();
             setCookieSession(false);
             return;
@@ -197,14 +236,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (password: string) => {
+      cancelRemoteOidc();
+      const origin = getRemoteBaseUrl();
+      const generation = remoteSessionGeneration();
       setLoginLoading(true);
       setLoginError(null);
       try {
-        const response = await fetch("/api/v1/auth/login", {
+        // In the Tauri shell the cookie does not survive WebKit: ask the
+        // server for the session token in the body as well.
+        const loginHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (isTauriShell()) loginHeaders[TOKEN_SESSION_REQUEST_HEADER] = "1";
+        const response = await fetch(resolveApiUrl("/api/v1/auth/login"), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: loginHeaders,
           body: JSON.stringify({ password }),
-          credentials: "same-origin",
+          credentials: fetchCredentials(),
+          ...(origin ? { redirect: "error" } : {}),
         });
         if (!response.ok) {
           if (response.status === 404) {
@@ -225,7 +274,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           throw new Error(message);
         }
-        // Cookie is set by the server via Set-Cookie header
+        // Cookie is set by the server via Set-Cookie header; the Tauri shell
+        // also receives the Bearer token in the body and keeps it in the
+        // secure store (the cookie does not survive WebKit).
+        const loginBody: unknown = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        if (
+          loginBody &&
+          typeof loginBody === "object" &&
+          "token" in loginBody &&
+          typeof loginBody.token === "string" &&
+          loginBody.token
+        ) {
+          if (origin !== getRemoteBaseUrl() || generation !== remoteSessionGeneration()) return;
+          await setRemoteSessionToken(loginBody.token, { origin, generation });
+          if (origin !== getRemoteBaseUrl() || (origin && !(await getRemoteSessionToken()))) return;
+        } else if (origin) {
+          throw new Error(t("auth:context.loginFailed"));
+        }
         setCookieSession(true);
         setLoginError(null);
       } catch (error) {
@@ -241,6 +309,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    cancelRemoteOidc();
+    if (getRemoteBaseUrl()) {
+      // Capture the Bearer session before clearing it so the server can revoke
+      // the profile grant associated with this login.
+      const url = resolveApiUrl("/api/v1/auth/logout");
+      void getRemoteSessionToken().then((token) => {
+        invalidateSession();
+        if (token) {
+          void fetch(url, {
+            method: "POST",
+            credentials: "omit",
+            headers: { Authorization: `Bearer ${token}` },
+            redirect: "error",
+          }).catch(() => undefined);
+        }
+      });
+      setCookieSession(false);
+      setLoginError(null);
+      return;
+    }
     invalidateSession();
     if (isWeb) {
       try {
@@ -251,13 +339,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (oidcEnabled) {
         // Full-page navigation: the server clears the session (and OIDC id-token
         // cookie) and may redirect to the IdP for single logout.
-        window.location.href = "/api/v1/auth/oidc/logout";
+        window.location.href = resolveApiUrl("/api/v1/auth/oidc/logout");
         return;
       }
       // Clear server-side cookie session
-      fetch("/api/v1/auth/logout", {
+      fetch(resolveApiUrl("/api/v1/auth/logout"), {
         method: "POST",
-        credentials: "same-origin",
+        credentials: fetchCredentials(),
       }).catch(() => {});
     }
     setCookieSession(false);
@@ -311,11 +399,15 @@ export const useAuth = () => {
 export function AuthGate({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
   const { t } = useTranslation();
   const { requiresAuth, isAuthenticated, statusLoading, statusError } = useAuth();
+  const { isRemoteMode } = useRemoteMode();
 
   if (statusLoading) {
     return (
       <div className="bg-background text-muted-foreground flex min-h-screen items-center justify-center">
-        {t("auth:context.checkingAuthentication")}
+        <div className="space-y-4 text-center">
+          <p>{t("auth:context.checkingAuthentication")}</p>
+          <RemoteModeChangeServer />
+        </div>
       </div>
     );
   }
@@ -324,9 +416,15 @@ export function AuthGate({ children, fallback }: { children: ReactNode; fallback
     return (
       <div className="bg-background flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
         <p role="alert" className="text-muted-foreground">
-          {t("common:profiles.errors.generic")}
+          {isRemoteMode
+            ? t("settings:remoteMode.connectionFailed", {
+                defaultValue:
+                  "Could not connect. Check that the server is reachable and has authentication enabled.",
+              })
+            : t("common:profiles.errors.generic")}
         </p>
         <Button onClick={() => reloadApplication()}>{t("common:retry")}</Button>
+        <RemoteModeChangeServer />
       </div>
     );
   }
