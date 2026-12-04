@@ -1347,7 +1347,8 @@
     "foundTitle_one": "정기 결제 {{count}}건을 찾았습니다",
     "foundTitle_other": "정기 결제 {{count}}건을 찾았습니다",
     "missingOne": "빠진 것이 있나요? 해당 거래에서 '정기 결제로 만들기…'를 선택하세요.",
-    "confirmedEmpty": "확인한 결제가 여기에 합산됩니다."
+    "confirmedEmpty": "확인한 결제가 여기에 합산됩니다.",
+    "doneForNow": "지금은 여기까지"
   },
   "makeRecurring": {
     "title": "정기 결제로 만들기",

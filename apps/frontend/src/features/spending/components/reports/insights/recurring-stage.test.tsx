@@ -512,6 +512,8 @@ describe("what it shows", () => {
       "/activities?tab=spending",
     );
     expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+    // There is nothing else to show yet.
+    expect(proposals.queryByRole("button", { name: "Done for now" })).not.toBeInTheDocument();
     // Beside them, what is confirmed adds up.
     const confirmed = () => within(screen.getByRole("region", { name: "Your recurring payments" }));
     expect(confirmed().getByText("The payments you confirm add up here.")).toBeVisible();
@@ -529,6 +531,28 @@ describe("what it shows", () => {
     expect(rest.queryByText("Cloud")).not.toBeInTheDocument();
     // The calendar waits until the review is done.
     expect(screen.queryByRole("button", { name: /next month/i })).not.toBeInTheDocument();
+
+    // The rest can wait: the overview comes back, with them named in it.
+    await user.click(rest.getByRole("button", { name: "Done for now" }));
+    expect(await screen.findByText("Spotted 1 more in your transactions: Gym")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Found/ })).not.toBeInTheDocument();
+  });
+
+  it("adds up income confirmed while reviewing apart from spending", async () => {
+    mocks.decide.mockResolvedValue({});
+    const job = found("job", "Employer", { direction: "inflow", expectedAmount: 3000 });
+    const { user } = renderCard(
+      overview({ proposals: [job, found("gym", "Gym")] }),
+      overview({
+        subscriptions: [view("job", "Employer", { direction: "inflow", expectedAmount: 3000 })],
+        proposals: [found("gym", "Gym")],
+        totals: [total({ direction: "inflow", monthly: 3000, yearly: 36000 })],
+      }),
+    );
+    await user.click((await foundInPlace()).getByRole("button", { name: "Confirm Employer" }));
+    const confirmed = within(screen.getByRole("region", { name: "Your recurring payments" }));
+    expect(await confirmed.findByText("+$3,000.00 income a month")).toBeInTheDocument();
+    expect(confirmed.queryByText("Per month")).not.toBeInTheDocument();
   });
 
   it("lays out a name by its own direction", async () => {

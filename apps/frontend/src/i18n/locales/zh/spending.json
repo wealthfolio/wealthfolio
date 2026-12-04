@@ -1347,7 +1347,8 @@
     "foundTitle_one": "发现 {{count}} 项定期付款",
     "foundTitle_other": "发现 {{count}} 项定期付款",
     "missingOne": "缺少某项？在它的一笔交易上选择“设为定期…”。",
-    "confirmedEmpty": "你确认的付款会在这里汇总。"
+    "confirmedEmpty": "你确认的付款会在这里汇总。",
+    "doneForNow": "暂时完成"
   },
   "makeRecurring": {
     "title": "设为定期",

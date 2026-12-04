@@ -8,7 +8,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Payee, PayeeSuggestion, PayeeUsage } from "@/features/spending/types/payee";
 import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
-import { PayeeSuggestionsDialog } from "@/features/spending/components/payee-suggestions";
+import {
+  PayeeSuggestionsCallout,
+  PayeeSuggestionsDialog,
+} from "@/features/spending/components/payee-suggestions";
 import SpendingPayeesPage from "./spending-payees-page";
 
 const mocks = vi.hoisted(() => ({
@@ -482,6 +485,44 @@ it("shows each name as the payee it adds to or creates, with its bank texts", as
   await user.type(name, "corner cafe");
   expect(row("Shop 1").getByText("Already a payee")).toBeInTheDocument();
   vi.unstubAllGlobals();
+});
+
+it("shows the payee a found name goes to, also one it had before a merge", async () => {
+  vi.stubGlobal("Image", LoadedImage);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PayeeSuggestionsDialog
+        suggestions={[{ ...suggestion(0), name: "Old Netflix", payeeId: "p-1" }]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const item = screen.getByRole("textbox", { name: "Payee name for Old Netflix" }).closest("li")!;
+  expect(await within(item).findByText("Already a payee")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
+  );
+  vi.unstubAllGlobals();
+});
+
+it("keeps what was changed in the review when the prompt changes its look", async () => {
+  const client = new QueryClient();
+  const callout = (prominent: boolean) => (
+    <QueryClientProvider client={client}>
+      <PayeeSuggestionsCallout suggestions={[suggestion(0), suggestion(1)]} prominent={prominent} />
+    </QueryClientProvider>
+  );
+  const user = userEvent.setup();
+  const { rerender } = render(callout(true));
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  const name = await screen.findByRole("textbox", { name: "Payee name for Shop 0" });
+  await user.clear(name);
+  await user.type(name, "Corner Shop");
+  await user.click(screen.getByRole("checkbox", { name: "Include Shop 1" }));
+
+  rerender(callout(false));
+  expect(screen.getByRole("textbox", { name: "Payee name for Shop 0" })).toHaveValue("Corner Shop");
+  expect(screen.getByRole("checkbox", { name: "Include Shop 1" })).not.toBeChecked();
 });
 
 it("shows a new payee's brand logo", async () => {

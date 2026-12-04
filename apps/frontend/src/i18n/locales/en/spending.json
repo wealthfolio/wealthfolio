@@ -1358,7 +1358,8 @@
     "foundTitle_one": "Found {{count}} recurring payment",
     "foundTitle_other": "Found {{count}} recurring payments",
     "missingOne": "Missing one? Choose “Make recurring…” on one of its transactions.",
-    "confirmedEmpty": "The payments you confirm add up here."
+    "confirmedEmpty": "The payments you confirm add up here.",
+    "doneForNow": "Done for now"
   },
   "makeRecurring": {
     "title": "Make recurring",
