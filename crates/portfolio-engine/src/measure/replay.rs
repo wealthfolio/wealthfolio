@@ -80,8 +80,12 @@ pub fn measure_price_series(
         )
     };
     let mut previous_date = start_date;
+    // A non-positive close drops the returns on either side of it, so the
+    // samples no longer cover the first-to-last return reported below.
+    let mut samples_broken = false;
     for (date, price) in points.iter().copied().skip(1) {
         if price <= Decimal::ZERO || previous <= Decimal::ZERO {
+            samples_broken = true;
             previous = price;
             previous_date = date;
             continue;
@@ -120,7 +124,11 @@ pub fn measure_price_series(
         risk_from_samples(
             &risk_samples,
             Some(start_date),
-            annualize(start_date, end_date, Some(total_return)),
+            // The ratios pair this return with the samples' deviations, so
+            // they need samples that cover it.
+            (!samples_broken)
+                .then(|| annualize(start_date, end_date, Some(total_return)))
+                .flatten(),
         ),
         data_quality(vec![QualityNote::SymbolPriceOnly], Vec::new(), false),
         false,

@@ -295,6 +295,8 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
 /// Annualised downside deviation of the same log returns `volatility` reads:
 /// the root mean square of the losses below zero, averaged over every
 /// observation, scaled the same way. `None` without a loss to measure.
+/// Unrounded: it is only a divisor, and rounding a small one to zero would
+/// withhold a ratio that exists.
 fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
     let (usable, log_returns) = usable_log_returns(samples);
     if log_returns.len() < 2 {
@@ -310,7 +312,7 @@ fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
         return None;
     }
     let factor = periods_per_year(&usable)?.sqrt()?;
-    Some((period * factor).round_dp(STORED_PRECISION))
+    Some(period * factor)
 }
 
 /// `annualized_return` is the annualised return the caller reports for the

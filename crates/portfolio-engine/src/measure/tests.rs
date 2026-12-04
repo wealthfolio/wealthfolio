@@ -1676,9 +1676,25 @@ fn ratios_are_withheld_with_the_return_they_divide() {
 #[test]
 fn price_series_ratios_divide_the_return_it_reports() {
     let currency = Currency::parse("USD").unwrap();
-    // A zero close breaks the return samples, but the reported return still
-    // runs from the first close to the last: a 55% loss, though the samples
-    // left compound to a gain.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(100)),
+        ("2025-04-01", dec!(120)),
+        ("2025-07-01", dec!(90)),
+        ("2026-01-02", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.risk.sortino_ratio.is_some());
+}
+
+#[test]
+fn price_series_ratios_are_withheld_when_a_bad_close_breaks_the_samples() {
+    let currency = Currency::parse("USD").unwrap();
+    // A zero close drops the returns on both sides of it, while the reported
+    // return still runs from the first close to the last: a 55% loss, though
+    // the samples left compound to a gain. No ratio can pair the two.
     let prices = quotes(&[
         ("2025-01-01", dec!(100)),
         ("2025-04-01", dec!(120)),
@@ -1689,8 +1705,27 @@ fn price_series_ratios_divide_the_return_it_reports() {
 
     let result = measure_price_series("X", &currency, &prices);
 
-    assert!(result.returns.twr.annualized.unwrap().is_sign_negative());
-    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.returns.twr.annualized.is_some());
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+}
+
+#[test]
+fn sortino_divides_a_downside_deviation_too_small_to_report() {
+    let currency = Currency::parse("USD").unwrap();
+    // The one loss is a millionth of a unit: its deviation rounds to zero at
+    // the stored precision, but it is still a deviation to divide by.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(1000)),
+        ("2025-07-01", dec!(1500)),
+        ("2026-01-02", dec!(1499.999999)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.risk.sortino_ratio.is_some());
 }
 
 #[test]
