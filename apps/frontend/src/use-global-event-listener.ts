@@ -4,6 +4,7 @@ import {
   listenAssetClassificationsChanged,
   listenBrokerSyncComplete,
   listenBrokerSyncError,
+  listenBrokerSyncStart,
   listenDatabaseRestored,
   listenMarketSyncComplete,
   listenMarketSyncError,
@@ -42,7 +43,11 @@ const TOAST_IDS = {
   brokerSyncStart: "broker-sync-start",
 } as const;
 
-const POST_LOGIN_REQUIRED_LISTENERS = new Set(["broker-sync-complete", "broker-sync-error"]);
+const POST_LOGIN_REQUIRED_LISTENERS = new Set([
+  "broker-sync-start",
+  "broker-sync-complete",
+  "broker-sync-error",
+]);
 
 interface MarketSyncCompletePayload {
   failed_syncs?: [string, string][];
@@ -256,6 +261,12 @@ const useGlobalEventListener = () => {
       invalidateAfterAssetClassificationsChanged(queryClientRef.current, event.payload);
     };
 
+    const handleBrokerSyncStart = () => {
+      toast.loading(translationRef.current("connect:sync.syncingBrokerData"), {
+        id: TOAST_IDS.brokerSyncStart,
+      });
+    };
+
     const handleBrokerSyncComplete = (event: {
       payload: {
         success: boolean;
@@ -414,6 +425,7 @@ const useGlobalEventListener = () => {
           }),
         ],
         ["database-restored", listenDatabaseRestored(handleDatabaseRestored)],
+        ["broker-sync-start", listenBrokerSyncStart(handleBrokerSyncStart)],
         ["broker-sync-complete", listenBrokerSyncComplete(handleBrokerSyncComplete)],
         ["broker-sync-error", listenBrokerSyncError(handleBrokerSyncError)],
       ];
@@ -493,6 +505,7 @@ const useGlobalEventListener = () => {
     return () => {
       isMounted = false;
       setAreListenersReady(false);
+      toast.dismiss(TOAST_IDS.brokerSyncStart);
       cleanupFn?.();
     };
   }, [isTauriEnv]); // Only re-run if isTauriEnv changes (which it won't)
