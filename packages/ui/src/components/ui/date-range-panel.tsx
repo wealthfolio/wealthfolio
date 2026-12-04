@@ -34,11 +34,6 @@ interface DateRangePanelProps {
   independentEndpoints?: boolean;
   /** Show separate month and year navigation buttons above the days. */
   directMonthYearJumps?: boolean;
-  /** An alternate calendar shown in the same space, with a way to draft a whole period. */
-  renderCalendarPane?: (
-    focusedDate: CalendarDate,
-    selectRange: (range: DateRangePanelValue) => void,
-  ) => React.ReactNode;
   /** Labels of the two fields; "Start" and "End" by default. */
   labels?: { start: string; end: string };
   className?: string;
@@ -79,7 +74,6 @@ export function DateRangePanel({
   visibleMonths = 1,
   independentEndpoints = false,
   directMonthYearJumps = independentEndpoints,
-  renderCalendarPane,
   labels,
   className,
 }: DateRangePanelProps) {
@@ -94,7 +88,6 @@ export function DateRangePanel({
   // Bumped when a calendar click rewrites both fields, even with an unchanged date.
   // After a first click in the calendar, the next one at or after it is the end.
   const [calendarSelection, setCalendarSelection] = React.useState({ from: 0, to: 0 });
-  const [calendarRevision, setCalendarRevision] = React.useState(0);
   const [awaitingEnd, setAwaitingEnd] = React.useState(false);
   const [activeSide, setActiveSide] = React.useState<Side>();
   const [hovered, setHovered] = React.useState<CalendarDate | null>(null);
@@ -108,17 +101,6 @@ export function DateRangePanel({
       range: next.from || next.to ? { from: next.from, to: next.to } : undefined,
       canApply: canApplyDateRange(next, allowOpenEnded, nextUnreadable.from || nextUnreadable.to),
     });
-  };
-
-  const selectRange = (range: DateRangePanelValue) => {
-    const focusedDate = toCalendarDate(range.from ?? range.to);
-    if (focusedDate) setFocused(focusedDate);
-    setCalendarRevision((revision) => revision + 1);
-    setCalendarSelection((selection) => ({ from: selection.from + 1, to: selection.to + 1 }));
-    setActiveSide(undefined);
-    setAwaitingEnd(false);
-    setHovered(null);
-    update({ from: range.from, to: range.to }, { from: false, to: false });
   };
 
   const handleTyped = (side: Side, date: Date | undefined | "unreadable") => {
@@ -174,7 +156,6 @@ export function DateRangePanel({
     { side: "to", label: labels?.end ?? t("ui:dateRange.end", "End") },
   ];
 
-  const calendarPane = renderCalendarPane?.(focused, selectRange);
   return (
     <div className={cn("space-y-3", className)}>
       <div className="grid grid-cols-2 gap-3">
@@ -209,34 +190,22 @@ export function DateRangePanel({
           {t("ui:dateRange.reversed")}
         </p>
       )}
-      {/* Reserve room for the alternate pane when a month has fewer weeks. */}
       <div
-        className={cn(
-          "grid items-start justify-items-center",
-          renderCalendarPane && (visibleMonths === 2 ? "min-h-60.5" : "min-h-66.5"),
-        )}
+        className="flex justify-center"
+        // Pressing the day calendar leaves focus in the field being typed in.
+        onMouseDown={(event) => event.preventDefault()}
       >
-        <div
-          className={cn("col-start-1 row-start-1", calendarPane && "invisible")}
-          aria-hidden={calendarPane ? true : undefined}
-          inert={!!calendarPane}
-          // Pressing the day calendar leaves focus in the field being typed in.
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <Calendar
-            key={calendarRevision}
-            aria-label={t("ui:dateRange.pick", "Pick a date range")}
-            keepFieldFocus
-            value={null}
-            focusedValue={focused}
-            onFocusChange={setFocused}
-            onChange={(day) => pickDay(day as CalendarDate)}
-            rangeHighlight={highlight}
-            visibleMonths={visibleMonths}
-            directMonthYearJumps={directMonthYearJumps}
-          />
-        </div>
-        {calendarPane && <div className="col-start-1 row-start-1 w-full">{calendarPane}</div>}
+        <Calendar
+          aria-label={t("ui:dateRange.pick", "Pick a date range")}
+          keepFieldFocus
+          value={null}
+          focusedValue={focused}
+          onFocusChange={setFocused}
+          onChange={(day) => pickDay(day as CalendarDate)}
+          rangeHighlight={highlight}
+          visibleMonths={visibleMonths}
+          directMonthYearJumps={directMonthYearJumps}
+        />
       </div>
     </div>
   );

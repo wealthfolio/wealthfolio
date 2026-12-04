@@ -236,8 +236,8 @@ function CalendarViewHeader({
   };
   const directJumps = view === "day" && directMonthYearJumps;
   const jumpClassName = cn(
-    "hover:bg-accent focus-visible:outline-ring inline-flex h-9 items-center gap-0.5 rounded-md px-1 outline-none focus-visible:outline-2 focus-visible:outline-solid",
-    large && "h-11",
+    "hover:bg-accent focus-visible:outline-ring inline-flex min-h-9 items-center gap-0.5 rounded-md px-1 outline-none focus-visible:outline-2 focus-visible:outline-solid",
+    large && "min-h-11",
   );
   const jumpLabels = {
     month: t("ui:datePicker.chooseMonth", "Choose month"),
@@ -281,7 +281,13 @@ function CalendarViewHeader({
                 onClick={() => jumpTo(level)}
                 className={cn(jumpClassName, level === "month" ? "min-w-0" : "shrink-0")}
               >
-                <span className="truncate">{part.value}</span>
+                <span
+                  className={
+                    level === "month" ? "min-w-0 text-center leading-tight wrap-anywhere whitespace-normal" : undefined
+                  }
+                >
+                  {part.value}
+                </span>
                 <Icons.ChevronDown size={12} className="text-muted-foreground shrink-0" aria-hidden="true" />
               </button>
             ) : (
@@ -402,7 +408,7 @@ function PeriodGrid({
       role="group"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className={cn("grid w-63 grid-cols-3 gap-[var(--calendar-period-gap,0.25rem)]", (large || fill) && "w-full")}
+      className={cn("grid w-63 grid-cols-3 gap-1", (large || fill) && "w-full")}
     >
       {cells.map((cell) => (
         <button
@@ -414,7 +420,7 @@ function PeriodGrid({
           aria-pressed={cell.isSelected}
           onClick={() => onPick(cell.date)}
           className={cn(
-            "hover:bg-accent hover:text-foreground focus-visible:outline-ring relative flex h-[var(--calendar-period-cell-height,3.5rem)] items-center justify-center rounded-md text-sm font-normal whitespace-nowrap outline-none transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-30",
+            "hover:bg-accent hover:text-foreground focus-visible:outline-ring relative flex h-14 items-center justify-center rounded-md text-sm font-normal whitespace-nowrap outline-none transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid disabled:pointer-events-none disabled:opacity-30",
             large && "text-base",
             cell.isOutside ? "text-secondary" : "text-foreground",
             cell.isSelected && "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground",

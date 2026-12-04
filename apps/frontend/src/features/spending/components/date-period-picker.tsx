@@ -42,7 +42,7 @@ function sameEndpoint(first: Date | undefined, second: Date | undefined) {
   return first && second ? isSameDay(first, second) : first === second;
 }
 
-type PickerMode = "range" | "month" | "year";
+type PickerTab = "month" | "year" | "custom";
 
 interface DatePeriodPickerProps {
   customMonth: string | null;
@@ -65,9 +65,9 @@ interface DatePeriodPickerProps {
   /** Replaces the built-in trigger with a button that can display the active preset. */
   trigger?: ReactElement | ((presetLabel: string | undefined) => ReactElement);
   align?: "start" | "end";
-  layout?: "default" | "inline-range" | "tabs";
-  /** Show separate month and year navigation buttons in the custom calendar. */
-  directMonthYearJumps?: boolean;
+  defaultTab?: "month" | "custom";
+  /** Stage a picked month or year for Apply in Custom. */
+  confirmWholePeriod?: boolean;
   presetIds?: readonly DatePeriodPresetId[];
   onPresetSelect?: (preset: DatePeriodPresetId, range: DateRange | undefined) => void;
 }
@@ -88,8 +88,8 @@ export function DatePeriodPicker({
   appearance = "chart",
   trigger: customTrigger,
   align = "end",
-  layout = "default",
-  directMonthYearJumps,
+  defaultTab = "month",
+  confirmWholePeriod = false,
   presetIds,
   onPresetSelect,
 }: DatePeriodPickerProps) {
@@ -97,19 +97,14 @@ export function DatePeriodPicker({
   const isMobile = useIsMobile();
   const { timezone } = useLocalizationSettings();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<PickerMode>("month");
+  const [tab, setTab] = useState<PickerTab>(defaultTab);
   const [preferredPreset, setPreferredPreset] = useState<DatePeriodPresetId>();
   const [rangeSession, setRangeSession] = useState(0);
   const [rangeAtOpen, setRangeAtOpen] = useState<DateRange>();
   const [editedDraft, setEditedDraft] = useState<DateRangePanelDraft>();
   const active = !!customMonth || !!customRange || customYear !== null;
   const maxMonthStart = monthStart(maxMonth);
-  const monthOrYearButton = useRef<HTMLButtonElement>(null);
-  const inlineRange = layout === "inline-range";
-  const showClear = !inlineRange && (active || !!onClear);
-  const tabbed = layout === "tabs";
-  const compactRange = inlineRange || tabbed;
-  const choosingPeriod = inlineRange && mode !== "range";
+  const customTabRef = useRef<HTMLButtonElement>(null);
   const currentRange =
     customRange ??
     (customYear !== null
@@ -126,6 +121,7 @@ export function DatePeriodPicker({
   const presets = onPresetSelect
     ? presetIds?.map((id) => resolveDatePeriodPreset(id, t, timezone, now))
     : undefined;
+  const showClear = (active || !!onClear) && !presets?.some(({ id }) => id === "all");
   const matchingPresets = presets?.filter(
     ({ range }) =>
       sameEndpoint(range?.from, currentRange?.from) && sameEndpoint(range?.to, currentRange?.to),
@@ -138,18 +134,11 @@ export function DatePeriodPicker({
     if (next) {
       // The overlay can still be mounted if it is reopened during its exit animation.
       setRangeSession((session) => session + 1);
-      setMode(inlineRange || customRange ? "range" : customYear !== null ? "year" : "month");
+      setTab(customRange ? "custom" : customYear !== null ? "year" : defaultTab);
       setRangeAtOpen(currentRange);
       setEditedDraft(undefined);
     }
     setOpen(next);
-  };
-  const showCustomDates = () => {
-    setEditedDraft(
-      (previous) =>
-        previous && { ...previous, canApply: canApplyDateRange(previous.range, allowOpenEnded) },
-    );
-    setMode("range");
   };
   const apply = () => {
     if (!canApply) return;
@@ -194,187 +183,111 @@ export function DatePeriodPicker({
       )}
     </Button>
   );
-  const periodTabs = onCustomYearChange && (
-    <div
-      className={cn(
-        "flex gap-5",
-        inlineRange ? "bg-muted/70 mb-1 w-fit gap-1 rounded-lg p-1" : "px-4 pt-1",
-      )}
-      role="group"
-      aria-label={t(inlineRange ? "spending:period.monthOrYear" : "spending:period.selectDates")}
-    >
-      {(["month", "year"] as const).map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={mode === value}
-          onClick={() => setMode(value)}
-          className={cn(
-            inlineRange ? "h-8 rounded-md px-3 text-sm" : "min-h-11 border-b-2 px-1 text-sm",
-            mode === value
-              ? inlineRange
-                ? "bg-background text-foreground font-medium shadow-xs"
-                : "text-foreground border-current font-medium"
-              : "text-muted-foreground border-transparent",
-          )}
-        >
-          {t(value === "month" ? "spending:period.month" : "spending:period.year")}
-        </button>
-      ))}
-    </div>
-  );
+  const draftAnchor = confirmWholePeriod ? (draftRange?.from ?? draftRange?.to) : undefined;
+  const draftCalendarDate = draftAnchor
+    ? new CalendarDate(draftAnchor.getFullYear(), draftAnchor.getMonth() + 1, draftAnchor.getDate())
+    : undefined;
+  const stagePeriod = (range: DateRangePanelValue) => {
+    setRangeSession((session) => session + 1);
+    setEditedDraft({ range, canApply: canApplyDateRange(range, allowOpenEnded) });
+    setTab("custom");
+    customTabRef.current?.focus({ preventScroll: true });
+  };
 
-  const renderPeriodCalendar = (inline?: {
-    focusedDate: CalendarDate;
-    selectRange: (range: DateRangePanelValue) => void;
-  }) => {
-    if (mode === "month") {
+  const renderTabPanel = (value: PickerTab) => {
+    if (value === "month") {
       return (
-        <PeriodCalendar
-          key="month"
-          aria-label={t("spending:period.month")}
-          keepFieldFocus={tabbed}
-          pickLevel="month"
-          value={customYear === null ? monthStart(customMonth) : null}
-          defaultFocusedValue={
-            inline?.focusedDate ??
-            monthStart(customMonth) ??
-            (customYear !== null ? new CalendarDate(customYear, 1, 1) : maxMonthStart) ??
-            undefined
-          }
-          maxValue={maxMonthStart ? endOfMonth(maxMonthStart) : undefined}
-          onPickPeriod={(start) => {
-            const month = monthKeyFromParts(start);
-            if (inline) {
-              inline.selectRange(monthRange(month));
-            } else {
-              onCustomMonthChange(month);
-              setOpen(false);
+        <div className="flex justify-center p-3">
+          <PeriodCalendar
+            aria-label={t("spending:period.month")}
+            keepFieldFocus
+            pickLevel="month"
+            value={customYear === null ? monthStart(customMonth) : null}
+            defaultFocusedValue={
+              draftCalendarDate ??
+              monthStart(customMonth) ??
+              (customYear !== null ? new CalendarDate(customYear, 1, 1) : maxMonthStart) ??
+              undefined
             }
-          }}
-        />
+            maxValue={maxMonthStart ? endOfMonth(maxMonthStart) : undefined}
+            onPickPeriod={(start) => {
+              const month = monthKeyFromParts(start);
+              if (confirmWholePeriod) {
+                stagePeriod(monthRange(month));
+              } else {
+                onCustomMonthChange(month);
+                setOpen(false);
+              }
+            }}
+          />
+        </div>
       );
     }
 
-    if (mode === "year" && onCustomYearChange && maxYear !== undefined) {
+    if (value === "year" && onCustomYearChange && maxYear !== undefined) {
       return (
-        <PeriodCalendar
-          key="year"
-          aria-label={t("spending:period.year")}
-          keepFieldFocus={tabbed}
-          pickLevel="year"
-          value={customYear !== null ? new CalendarDate(customYear, 1, 1) : null}
-          defaultFocusedValue={
-            inline &&
-            inline.focusedDate.year >= MIN_CALENDAR_YEAR &&
-            inline.focusedDate.year <= maxYear
-              ? inline.focusedDate
-              : new CalendarDate(customYear ?? maxYear, 1, 1)
-          }
-          minValue={new CalendarDate(MIN_CALENDAR_YEAR, 1, 1)}
-          maxValue={new CalendarDate(maxYear, 12, 31)}
-          onPickPeriod={(start) => {
-            if (inline) {
-              inline.selectRange(yearRange(start.year));
-            } else {
-              onCustomYearChange(start.year);
-              setOpen(false);
+        <div className="flex justify-center p-3">
+          <PeriodCalendar
+            aria-label={t("spending:period.year")}
+            keepFieldFocus
+            pickLevel="year"
+            value={customYear !== null ? new CalendarDate(customYear, 1, 1) : null}
+            defaultFocusedValue={
+              draftCalendarDate &&
+              draftCalendarDate.year >= MIN_CALENDAR_YEAR &&
+              draftCalendarDate.year <= maxYear
+                ? draftCalendarDate
+                : new CalendarDate(customYear ?? maxYear, 1, 1)
             }
-          }}
-        />
+            minValue={new CalendarDate(MIN_CALENDAR_YEAR, 1, 1)}
+            maxValue={new CalendarDate(maxYear, 12, 31)}
+            onPickPeriod={(start) => {
+              if (confirmWholePeriod) {
+                stagePeriod(yearRange(start.year));
+              } else {
+                onCustomYearChange(start.year);
+                setOpen(false);
+              }
+            }}
+          />
+        </div>
       );
     }
-  };
 
-  const closePeriodPicker = () => {
-    setMode("range");
-    monthOrYearButton.current?.focus({ preventScroll: true });
-  };
-
-  const pickerPanel =
-    !inlineRange && mode !== "range" ? (
-      <div className="flex justify-center p-3">{renderPeriodCalendar()}</div>
-    ) : (
+    return (
       <DateRangePanel
         key={rangeSession}
         className={cn(
-          compactRange ? "mx-auto space-y-2 px-4 pt-2 pb-3" : "p-4",
-          compactRange &&
-            (isMobile
-              ? "w-71 max-w-full"
-              : "[--calendar-day-size:2rem] [--calendar-month-gap:0.75rem] [&_input]:h-8"),
+          "mx-auto space-y-2 px-4 pt-2 pb-3",
+          isMobile
+            ? "w-71 max-w-full"
+            : "[--calendar-day-size:2.125rem] [--calendar-month-gap:1rem] [&_input]:h-8",
         )}
         defaultValue={draftRange}
         allowOpenEnded={allowOpenEnded}
         visibleMonths={isMobile ? 1 : 2}
-        independentEndpoints={inlineRange}
-        directMonthYearJumps={directMonthYearJumps}
-        renderCalendarPane={
-          inlineRange
-            ? (focusedDate, selectRange) =>
-                choosingPeriod && (
-                  <div
-                    className={cn(
-                      "flex flex-col items-center [--calendar-period-gap:0.125rem]",
-                      isMobile
-                        ? "[--calendar-period-cell-height:2.75rem]"
-                        : "[--calendar-period-cell-height:2.375rem]",
-                    )}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Escape") return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      closePeriodPicker();
-                    }}
-                  >
-                    {periodTabs}
-                    {renderPeriodCalendar({
-                      focusedDate,
-                      selectRange: (range) => {
-                        selectRange(range);
-                        closePeriodPicker();
-                      },
-                    })}
-                  </div>
-                )
-            : undefined
-        }
+        independentEndpoints
         labels={{ start: t("spending:period.startDate"), end: t("spending:period.endDate") }}
         onChange={setEditedDraft}
         onSubmit={apply}
       />
     );
+  };
 
-  const footer = (!tabbed || showClear || mode === "range") && (
-    <div
-      className={cn(
-        "border-border/60 flex items-center gap-1 border-t px-4 py-3",
-        compactRange && "justify-end py-2.5",
-      )}
-    >
-      {!inlineRange && !tabbed && onCustomRangeChange && (
-        <button
-          type="button"
-          onClick={mode === "range" ? () => setMode("month") : showCustomDates}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring me-auto rounded-sm text-xs whitespace-nowrap underline decoration-current/40 underline-offset-4 transition-colors focus-visible:ring-2 focus-visible:outline-none"
-        >
-          {t(
-            mode !== "range" ? "spending:period.chooseCustomDates" : "spending:period.chooseMonth",
-          )}
-        </button>
-      )}
+  const footer = (showClear || tab === "custom") && (
+    <div className="border-border/60 flex items-center justify-end gap-1 border-t px-4 py-2.5">
       {showClear && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className={cn("h-8 px-2 text-xs", tabbed && "me-auto")}
+          className="me-auto h-8 px-2 text-xs"
           onClick={clear}
         >
           {t("common:clear")}
         </Button>
       )}
-      {(inlineRange || mode === "range") && (
+      {tab === "custom" && (
         <>
           <Button
             type="button"
@@ -403,22 +316,19 @@ export function DatePeriodPicker({
     [
       { value: "month", label: "spending:period.month" },
       { value: "year", label: "spending:period.year" },
-      { value: "range", label: "spending:period.custom" },
+      { value: "custom", label: "spending:period.custom" },
     ] as const
   ).filter(
     ({ value }) =>
-      value === "month" || (value === "year" ? onCustomYearChange : onCustomRangeChange),
+      value === "month" ||
+      (value === "year" ? onCustomYearChange && maxYear !== undefined : onCustomRangeChange),
   );
 
   const content = (
     <div>
-      {(!!presets?.length || inlineRange) && (
+      {!!presets?.length && (
         <div
-          className={cn(
-            "flex flex-wrap gap-1.5 px-4 pt-4",
-            inlineRange && "pt-3",
-            inlineRange && isMobile && "mx-auto w-71 max-w-full",
-          )}
+          className={cn("flex flex-wrap gap-1.5 px-4 pt-3", isMobile && "mx-auto w-71 max-w-full")}
           role="group"
           aria-label={t("spending:period.selectDates")}
         >
@@ -439,61 +349,40 @@ export function DatePeriodPicker({
               {label}
             </Button>
           ))}
-          {inlineRange && (
-            <Button
-              ref={monthOrYearButton}
-              type="button"
-              variant={choosingPeriod ? "secondary" : "outline"}
-              size="sm"
-              className="h-9 px-2.5 text-xs sm:h-8"
-              aria-expanded={choosingPeriod}
-              onClick={() => setMode(choosingPeriod ? "range" : "month")}
-            >
-              {t("spending:period.monthOrYear")}
-              <Icons.ChevronDown
-                className={cn("size-3", choosingPeriod && "rotate-180")}
-                aria-hidden
-              />
-            </Button>
-          )}
         </div>
       )}
-      {tabbed ? (
-        <Tabs
-          value={mode}
-          onValueChange={(value: PickerMode) =>
-            value === "range" ? showCustomDates() : setMode(value)
-          }
+      <Tabs value={tab} onValueChange={setTab}>
+        <div
+          className={cn(
+            "mx-auto px-4",
+            presets?.length ? "pt-2" : "pt-1.5",
+            isMobile && "w-71 max-w-full",
+          )}
         >
           <TabsList
             variant="line"
-            className="mx-4 gap-2 px-0"
+            className="border-border/60 flex h-auto w-full items-stretch justify-start gap-2 border-b p-0 max-lg:min-h-11 pointer-coarse:min-h-11"
             aria-label={t("spending:period.selectDates")}
           >
             {tabs.map(({ value, label }) => (
-              <TabsTrigger key={value} value={value} className="px-2">
+              <TabsTrigger
+                key={value}
+                ref={value === "custom" ? customTabRef : undefined}
+                value={value}
+                className="min-h-9 px-2 whitespace-normal group-data-horizontal/tabs:after:-bottom-px [&>span:last-child]:wrap-anywhere"
+              >
                 {t(label)}
               </TabsTrigger>
             ))}
           </TabsList>
-          {tabs.map(({ value }) => (
-            <TabsContent key={value} value={value} className="mt-1">
-              {mode === value && (
-                <>
-                  {pickerPanel}
-                  {footer}
-                </>
-              )}
-            </TabsContent>
-          ))}
-        </Tabs>
-      ) : (
-        <>
-          {!inlineRange && mode !== "range" && periodTabs}
-          {pickerPanel}
-          {footer}
-        </>
-      )}
+        </div>
+        {tabs.map(({ value }) => (
+          <TabsContent key={value} value={value} className="mt-1" keepMounted={value === "custom"}>
+            {(value === "custom" || tab === value) && renderTabPanel(value)}
+            {tab === value && footer}
+          </TabsContent>
+        ))}
+      </Tabs>
     </div>
   );
 
@@ -517,7 +406,7 @@ export function DatePeriodPicker({
         align={align}
         className={cn(
           "max-h-[var(--available-height)] overflow-y-auto p-0",
-          mode !== "range" && !inlineRange ? "w-72" : compactRange ? "w-123" : "w-auto",
+          tab === "custom" || presets?.length ? "w-131" : "w-72",
         )}
       >
         {content}
