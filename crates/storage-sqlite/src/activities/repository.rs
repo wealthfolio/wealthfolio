@@ -163,6 +163,13 @@ fn delete_activity_rows_tx(
     Ok(deleted)
 }
 
+fn apply_string_patch(existing: Option<String>, patch: Option<Option<String>>) -> Option<String> {
+    match patch {
+        None => existing,
+        Some(value) => value,
+    }
+}
+
 fn apply_decimal_patch(existing: Option<String>, patch: Option<Option<Decimal>>) -> Option<String> {
     match patch {
         None => existing,
@@ -329,6 +336,7 @@ fn project_activity_update(
         tax,
         status,
         needs_review,
+        notes,
         ..
     } = existing;
 
@@ -336,6 +344,7 @@ fn project_activity_update(
     if !asset_patch_supplied {
         activity_to_update.asset_id = asset_id;
     }
+    activity_to_update.notes = apply_string_patch(notes, update.notes.clone());
     activity_to_update.quantity = apply_decimal_patch(quantity, update.quantity);
     activity_to_update.unit_price = apply_decimal_patch(unit_price, update.unit_price);
     activity_to_update.amount = apply_decimal_patch(amount, update.amount);
@@ -4287,7 +4296,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("User note".to_string()),
+            notes: Some(Some("User note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4892,7 +4901,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4930,7 +4939,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4985,7 +4994,7 @@ mod tests {
             amount: Some(Some(Decimal::new(6000, 2))),
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("Broker note".to_string()),
+            notes: Some(Some("Broker note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -5426,6 +5435,63 @@ mod tests {
         let approved = repo.update_activity(patch).await.expect("approve activity");
         assert_eq!(approved.status, ActivityStatus::Posted);
         assert!(!approved.needs_review);
+    }
+
+    #[tokio::test]
+    async fn update_activity_patches_notes_in_single_and_bulk_updates() {
+        for bulk in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-notes");
+            insert_activity_with_subtype(
+                &mut conn,
+                "activity-notes",
+                "acc-notes",
+                "DIVIDEND",
+                None,
+                None,
+            );
+            drop(conn);
+
+            for (comment, expected) in [
+                (Some(serde_json::json!("original")), Some("original")),
+                (None, Some("original")),
+                (Some(serde_json::json!("replacement")), Some("replacement")),
+                (Some(serde_json::Value::Null), None),
+                (Some(serde_json::json!("")), Some("")),
+                (None, Some("")),
+            ] {
+                let mut input = serde_json::json!({
+                    "id": "activity-notes", "accountId": "acc-notes",
+                    "activityType": "DIVIDEND", "activityDate": "2024-01-15",
+                    "currency": "USD"
+                });
+                if let Some(comment) = comment {
+                    input["comment"] = comment;
+                }
+                let patch: ActivityUpdate = serde_json::from_value(input).expect("notes patch");
+                let updated = if bulk {
+                    repo.bulk_mutate_activities(Vec::new(), vec![patch], Vec::new())
+                        .await
+                        .expect("bulk notes update")
+                        .updated
+                        .into_iter()
+                        .next()
+                        .expect("bulk update result")
+                } else {
+                    repo.update_activity(patch).await.expect("notes update")
+                };
+                assert_eq!(updated.notes.as_deref(), expected, "bulk={bulk}");
+                assert_eq!(
+                    repo.get_activity("activity-notes")
+                        .expect("stored activity")
+                        .notes
+                        .as_deref(),
+                    expected
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -6175,7 +6241,7 @@ mod tests {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some("Edited".to_string()),
+            notes: Some(Some("Edited".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -7198,7 +7264,7 @@ mod tests {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some("PAYMENT - THANK YOU".to_string()),
+            notes: Some(Some("PAYMENT - THANK YOU".to_string())),
             fx_rate: None,
             metadata: Some(r#"{"flow":{"is_external":true}}"#.to_string()),
         })

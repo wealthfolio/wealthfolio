@@ -755,8 +755,14 @@ pub struct ActivityUpdate {
     /// Review is independent from lifecycle status. Omitted updates preserve the stored flag.
     #[serde(default)]
     pub needs_review: Option<bool>,
-    #[serde(alias = "comment")]
-    pub notes: Option<String>,
+    /// Omit to preserve notes, null to clear, or a string (including empty) to replace.
+    #[serde(
+        default,
+        alias = "comment",
+        deserialize_with = "string_patch_format::deserialize_patch_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub notes: Option<Option<String>>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_patch_decimal"
@@ -2110,6 +2116,19 @@ mod decimal_input_format {
                 .map_err(serde::de::Error::custom),
             _ => Err(serde::de::Error::custom("Invalid decimal value type")),
         }
+    }
+}
+
+mod string_patch_format {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize_patch_string<'de, D>(
+        deserializer: D,
+    ) -> Result<Option<Option<String>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::<String>::deserialize(deserializer).map(Some)
     }
 }
 
