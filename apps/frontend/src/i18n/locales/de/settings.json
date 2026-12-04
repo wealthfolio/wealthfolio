@@ -529,7 +529,7 @@
     "form_archive_label": "Dieses Konto archivieren",
     "form_archive_hint": "— aus Portfolio entfernt, später wiederherstellbar",
     "mode_switch_title": "In Transaktionsmodus wechseln",
-    "mode_switch_description": "Der Wert Ihres Kontos und der Performance-Verlauf werden vollständig aus Transaktionen neu aufgebaut. Bestehende Bestands-Momentaufnahmen werden gelöscht.",
+    "mode_switch_description": "Der Wert Ihres Kontos und der Performance-Verlauf werden vollständig aus Transaktionen neu aufgebaut. Bestehende Bestands-Momentaufnahmen bleiben erhalten, werden aber nicht verwendet, solange das Konto Transaktionen verfolgt; beim Wechsel zurück zu Beständen werden sie wieder verwendet.",
     "mode_switch_checklist_title": "Stellen Sie sicher, dass Ihre Transaktionen vollständig sind",
     "mode_switch_checklist_recorded": "Alle Käufe, Verkäufe, Einzahlungen & Abhebungen sind erfasst",
     "mode_switch_checklist_accurate": "Daten, Mengen & Preise sind korrekt",

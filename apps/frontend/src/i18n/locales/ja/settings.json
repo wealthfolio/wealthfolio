@@ -563,7 +563,7 @@
     "form_archive_label": "この口座をアーカイブする",
     "form_archive_hint": "— ポートフォリオから除外(後から復元可能)",
     "mode_switch_title": "取引ベースに切り替え",
-    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは削除されます。",
+    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは保持されますが、取引ベースの間は使用されません。残高ベースに戻すと再び使用されます。",
     "mode_switch_checklist_title": "取引データがすべて揃っているか確認してください",
     "mode_switch_checklist_recorded": "買付、売却、入金、出金がすべて記録されている",
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",

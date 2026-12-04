@@ -566,7 +566,7 @@
     "form_archive_label": "Archivia questo conto",
     "form_archive_hint": "— viene rimosso dal portafoglio, può essere ripristinato in seguito",
     "mode_switch_title": "Passa alla modalità Transazioni",
-    "mode_switch_description": "Il valore del tuo conto e lo storico della performance verranno ricostruiti interamente dalle transazioni. Le istantanee delle posizioni esistenti verranno eliminate.",
+    "mode_switch_description": "Il valore del tuo conto e lo storico della performance verranno ricostruiti interamente dalle transazioni. Le istantanee delle posizioni esistenti vengono conservate ma non usate finché il conto segue le transazioni; tornando a Posizioni vengono usate di nuovo.",
     "mode_switch_checklist_title": "Assicurati che le tue transazioni siano complete",
     "mode_switch_checklist_recorded": "Tutti gli acquisti, le vendite, i depositi e i prelievi sono registrati",
     "mode_switch_checklist_accurate": "Date, quantità e prezzi sono corretti",

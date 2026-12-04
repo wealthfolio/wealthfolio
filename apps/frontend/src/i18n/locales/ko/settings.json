@@ -563,7 +563,7 @@
     "form_archive_label": "이 계좌 보관",
     "form_archive_hint": "— 포트폴리오에서 제외, 나중에 복원 가능",
     "mode_switch_title": "거래 모드로 전환",
-    "mode_switch_description": "계좌 가치와 성과 기록이 거래 내역을 기반으로 완전히 재구성됩니다. 기존 보유 종목 스냅샷은 삭제됩니다.",
+    "mode_switch_description": "계좌 가치와 성과 기록이 거래 내역을 기반으로 완전히 재구성됩니다. 기존 보유 종목 스냅샷은 보존되지만 거래 내역 모드에서는 사용되지 않으며, 보유 종목 모드로 되돌리면 다시 사용됩니다.",
     "mode_switch_checklist_title": "거래 내역이 완전한지 확인하세요",
     "mode_switch_checklist_recorded": "모든 매수, 매도, 입금, 출금이 기록되어 있습니다",
     "mode_switch_checklist_accurate": "날짜, 수량, 가격이 정확합니다",

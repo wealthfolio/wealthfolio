@@ -522,7 +522,7 @@
     "form_archive_label": "Archive this account",
     "form_archive_hint": "— removes from portfolio, can restore later",
     "mode_switch_title": "Switch to Transactions mode",
-    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots will be deleted.",
+    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots are kept but not used while the account tracks transactions; switching back to Holdings uses them again.",
     "mode_switch_checklist_title": "Make sure your transactions are complete",
     "mode_switch_checklist_recorded": "All buys, sells, deposits & withdrawals are recorded",
     "mode_switch_checklist_accurate": "Dates, quantities & prices are accurate",

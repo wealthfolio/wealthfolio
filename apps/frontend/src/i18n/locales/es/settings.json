@@ -566,7 +566,7 @@
     "form_archive_label": "Archivar esta cuenta",
     "form_archive_hint": "— se elimina de la cartera, se puede restaurar después",
     "mode_switch_title": "Cambiar al modo Transacciones",
-    "mode_switch_description": "El valor de tu cuenta y el historial de rendimiento se reconstruirán por completo a partir de las transacciones. Las instantáneas de posiciones existentes se eliminarán.",
+    "mode_switch_description": "El valor de tu cuenta y el historial de rendimiento se reconstruirán por completo a partir de las transacciones. Las instantáneas de posiciones existentes se conservan, pero no se usan mientras la cuenta siga transacciones; al volver a Posiciones se usan de nuevo.",
     "mode_switch_checklist_title": "Asegúrate de que tus transacciones estén completas",
     "mode_switch_checklist_recorded": "Todas las compras, ventas, depósitos y retiradas están registradas",
     "mode_switch_checklist_accurate": "Las fechas, cantidades y precios son correctos",
