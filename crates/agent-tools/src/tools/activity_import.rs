@@ -210,45 +210,20 @@ fn to_result(row: &ActivityImport) -> ImportRowResult {
     }
 }
 
-/// Match CSV label normalization while reusing the domain's instrument aliases.
+/// The CSV importer's instrument-type labels, as core's type.
 fn normalize_instrument_type(value: &str) -> Option<InstrumentType> {
-    let normalized = value
-        .trim()
-        .split(|c: char| c.is_whitespace() || c == '-' || c == '_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("");
-    // Keep this allowlist aligned with the CSV importer's instrument-type.ts.
-    // The provider parser also accepts futures and money-market labels, which
-    // CSV does not support as explicit types or symbol prefixes.
-    match normalized.to_uppercase().as_str() {
-        "OPT" => Some(InstrumentType::Option),
-        "EQUITY" | "STOCK" | "ETF" | "MUTUALFUND" | "INDEX" | "BOND" | "FIXEDINCOME" | "DEBT"
-        | "OPTION" | "CRYPTO" | "CRYPTOCURRENCY" | "FX" | "FOREX" | "CURRENCY" | "METAL"
-        | "COMMODITY" => InstrumentType::from_external_str(&normalized),
-        _ => None,
-    }
+    wealthfolio_statement_import::normalize_instrument_type(value)
+        .and_then(InstrumentType::from_external_str)
 }
 
-/// CSV recognizes typed prefixes before sending rows to the shared importer.
-/// MCP needs the same preprocessing; otherwise `crypto:BNB-EUR` retains
-/// `crypto:` in the canonical asset symbol. Unknown prefixes remain symbols.
-fn split_instrument_prefixed_symbol(symbol: &str) -> (&str, Option<InstrumentType>) {
-    let symbol = symbol.trim();
-    if let Some((prefix, value)) = symbol.split_once(':') {
-        let value = value.trim();
-        let valid_prefix = (1..=21).contains(&prefix.len())
-            && prefix.starts_with(|c: char| c.is_ascii_alphabetic())
-            && prefix
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c.is_whitespace());
-        if valid_prefix && !value.is_empty() {
-            if let Some(kind) = normalize_instrument_type(prefix) {
-                return (value, Some(kind));
-            }
-        }
+/// The CSV importer's typed symbol prefixes. MCP needs the same
+/// preprocessing; otherwise `crypto:BNB-EUR` retains `crypto:` in the
+/// canonical asset symbol. Unknown prefixes remain symbols.
+fn split_instrument_prefixed_symbol(symbol: &str) -> (String, Option<InstrumentType>) {
+    match wealthfolio_statement_import::split_instrument_prefixed_symbol(symbol) {
+        Some((symbol, kind)) => (symbol, kind.and_then(InstrumentType::from_external_str)),
+        None => (String::new(), None),
     }
-    (symbol, None)
 }
 
 /// Convert the input allowlist into core rows, normalizing CSV identity hints.
@@ -830,7 +805,10 @@ mod tests {
             assert_eq!(mapped[0].instrument_type.as_deref(), Some(kind));
         }
         for symbol in ["BNB", "PEPE", "vendor:BNB-EUR", "crypto:", "1crypto:BNB"] {
-            assert_eq!(split_instrument_prefixed_symbol(symbol), (symbol, None));
+            assert_eq!(
+                split_instrument_prefixed_symbol(symbol),
+                (symbol.to_string(), None)
+            );
         }
     }
 
