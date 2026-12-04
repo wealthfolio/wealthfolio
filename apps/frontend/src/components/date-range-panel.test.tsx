@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
 import {
   DateRangePanel,
   FormattingProvider,
@@ -7,6 +9,8 @@ import {
   type DateRangePanelValue,
 } from "@wealthfolio/ui";
 import { describe, expect, it, vi } from "vitest";
+import arUi from "@/i18n/locales/ar/ui.json";
+import deUi from "@/i18n/locales/de/ui.json";
 
 interface Options {
   locale?: string;
@@ -122,6 +126,38 @@ describe("DateRangePanel typing", () => {
     const { field } = renderPanel(undefined, { locale, uiLocale: "en" });
     expect(field("Start")).toHaveAttribute("placeholder", placeholder);
     expect(field("End")).toHaveAttribute("placeholder", placeholder);
+  });
+
+  it.each([
+    ["de", "de-DE", "tt.mm.jjjj"],
+    ["ar", "sv-SE", "\u2067سنة\u2069-\u2067شهر\u2069-\u2067يوم\u2069"],
+  ])("localizes the %s placeholder in %s date order", async (uiLocale, locale, placeholder) => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: uiLocale,
+      fallbackLng: false,
+      resources: { ar: { ui: arUi }, de: { ui: deUi } },
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <FormattingProvider locale={locale} uiLocale={uiLocale}>
+          <DateRangePanel
+            defaultValue={undefined}
+            onChange={vi.fn()}
+            labels={{ start: "Start", end: "End" }}
+          />
+        </FormattingProvider>
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Start" })).toHaveAttribute(
+      "placeholder",
+      placeholder,
+    );
+    expect(screen.getByRole("textbox", { name: "End" })).toHaveAttribute(
+      "placeholder",
+      placeholder,
+    );
   });
 
   it.each([
