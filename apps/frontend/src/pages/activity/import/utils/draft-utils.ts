@@ -95,7 +95,7 @@ function defaultCreditBoundary(
   return canonicalSubtype === ACTIVITY_SUBTYPES.BONUS ? true : undefined;
 }
 
-function hasExpenseReversalInference(
+export function hasExpenseReversalInference(
   activityType: string | undefined,
   subtype: string | undefined,
   rawType?: string,

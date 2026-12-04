@@ -6,6 +6,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { AlertFeedback, Page, PageContent, PageHeader } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardHeader } from "@wealthfolio/ui/components/ui/card";
@@ -25,9 +26,10 @@ import {
   setMapping,
   setStepOrder,
   useImportContext,
+  type DraftActivity,
   type ImportStep,
 } from "./context";
-import { createDraftActivities } from "./utils/draft-utils";
+import { interpretStatementDrafts } from "./utils/statement-drafts";
 import { createDefaultActivityMapping } from "./utils/default-activity-template";
 
 // Components
@@ -544,34 +546,53 @@ function ImportWizardContent() {
           return;
         }
 
-        // Activity mode: build draft activities
+        // Activity mode: the backend interprets the file; review adds accounts and validation.
+        if (!state.file) return;
         const validAccountIds = new Set((accounts ?? []).map((account) => account.id));
         const accountTypeById = new Map<string, string>(
           (accounts ?? []).map((account) => [account.id, account.accountType]),
         );
-        const drafts = createDraftActivities(
-          state.parsedRows,
-          state.headers,
-          {
-            fieldMappings: state.mapping.fieldMappings,
-            activityMappings: isTransactionImportProfile(importProfile)
-              ? mergeActivityMappingsForImportProfile(state.mapping.activityMappings, importProfile)
-              : state.mapping.activityMappings,
-            symbolMappings: state.mapping.symbolMappings,
-            accountMappings: state.mapping.accountMappings || {},
-            symbolMappingMeta: state.mapping.symbolMappingMeta || {},
-          },
-          {
-            dateFormat: state.parseConfig.dateFormat,
-            decimalSeparator: state.parseConfig.decimalSeparator,
-            thousandsSeparator: state.parseConfig.thousandsSeparator,
-            defaultCurrency: state.parseConfig.defaultCurrency,
-          },
-          state.accountId,
-          validAccountIds,
-          accountTypeById,
-          { importProfile, skippedRowIndexes: state.skippedRowIndexes },
-        );
+        let drafts: DraftActivity[];
+        setIsNextLoading(true);
+        try {
+          drafts = await interpretStatementDrafts(
+            state.file,
+            state.parseConfig,
+            {
+              fieldMappings: state.mapping.fieldMappings,
+              activityMappings: isTransactionImportProfile(importProfile)
+                ? mergeActivityMappingsForImportProfile(
+                    state.mapping.activityMappings,
+                    importProfile,
+                  )
+                : state.mapping.activityMappings,
+              symbolMappings: state.mapping.symbolMappings,
+              symbolMappingMeta: state.mapping.symbolMappingMeta || {},
+              skippedRowIndexes: state.skippedRowIndexes,
+              ignoreAssetFields: isTransactionImportProfile(importProfile),
+            },
+            {
+              parsedRows: state.parsedRows,
+              headers: state.headers,
+              fieldMappings: state.mapping.fieldMappings,
+              accountMappings: state.mapping.accountMappings || {},
+              defaultCurrency: state.parseConfig.defaultCurrency,
+              defaultAccountId: state.accountId,
+              validAccountIds,
+              accountTypeById,
+            },
+          );
+        } catch (error) {
+          logger.error("Failed to interpret the import file.");
+          toast({
+            title: t("activity:import.upload.failedToParse"),
+            description: error instanceof Error ? error.message : String(error),
+            variant: "destructive",
+          });
+          return;
+        } finally {
+          setIsNextLoading(false);
+        }
         dispatch(setDraftActivities(drafts));
         dispatch({ type: "SET_ASSET_PREVIEW_ITEMS", payload: [] });
         dispatch({ type: "CLEAR_PENDING_IMPORT_ASSETS" });
@@ -623,6 +644,7 @@ function ImportWizardContent() {
     state.parsedRows,
     state.skippedRowIndexes,
     state.parseConfig,
+    state.file,
     state.draftActivities,
     state.draftRevision,
     accounts,
@@ -630,6 +652,7 @@ function ImportWizardContent() {
     importProfile,
     validateDrafts,
     previewAssets,
+    t,
   ]);
 
   const handleBack = useCallback(() => {

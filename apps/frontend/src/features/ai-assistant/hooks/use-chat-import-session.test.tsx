@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AccountType, ActivityType } from "@/lib/constants";
+import type { InterpretStatementRequest } from "@/lib/types";
 import type { ImportCsvMappingOutput } from "../types";
 import { useChatImportSession } from "./use-chat-import-session";
 
@@ -14,6 +15,7 @@ const adapterMocks = vi.hoisted(() => ({
   checkActivitiesImport: vi.fn(),
   createAsset: vi.fn(),
   importActivities: vi.fn(),
+  interpretStatement: vi.fn(),
   parseCsv: vi.fn(),
   previewImportAssets: vi.fn(),
   saveAccountImportMapping: vi.fn(),
@@ -27,6 +29,63 @@ const adapterMocks = vi.hoisted(() => ({
 const spendingInvalidationMocks = vi.hoisted(() => ({
   invalidateSpendingCaches: vi.fn(),
 }));
+
+/**
+ * Stands in for the backend interpreter on the plain tables these tests use:
+ * it reads the table the parseCsv mock last returned, takes each mapped
+ * column as written and matches type labels exactly.
+ */
+async function fakeInterpretStatement({ mapping: statementMapping }: InterpretStatementRequest) {
+  const parsed = (await adapterMocks.parseCsv.mock.results.at(-1)?.value) as
+    | { headers: string[]; rows: string[][] }
+    | undefined;
+  const headers = parsed?.headers ?? [];
+  const cell = (row: string[], field: string): string | null => {
+    const mapped = statementMapping.fieldMappings[field];
+    const names = mapped === undefined ? [] : Array.isArray(mapped) ? mapped : [mapped];
+    for (const name of names) {
+      const value = row[headers.lastIndexOf(name)]?.trim();
+      if (value) return value;
+    }
+    return null;
+  };
+  const activityType = (label: string | null) =>
+    Object.entries(statementMapping.activityMappings).find(([, labels]) =>
+      labels?.some((value) => value.toUpperCase() === label?.toUpperCase()),
+    )?.[0] ?? null;
+  return {
+    activities: (parsed?.rows ?? []).map((row, sourceRow) => {
+      const date = cell(row, "date");
+      return {
+        sourceRow,
+        lineNumber: sourceRow + 1,
+        date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T00:00:00.000Z` : (date ?? ""),
+        activityType: activityType(cell(row, "activityType")),
+        subtype: null,
+        symbol: statementMapping.ignoreAssetFields ? null : cell(row, "symbol"),
+        symbolName: null,
+        isin: null,
+        instrumentType: null,
+        exchangeMic: null,
+        quoteCcy: null,
+        quoteMode: null,
+        providerId: null,
+        providerSymbol: null,
+        quantity: statementMapping.ignoreAssetFields ? null : cell(row, "quantity"),
+        unitPrice: statementMapping.ignoreAssetFields ? null : cell(row, "unitPrice"),
+        amount: cell(row, "amount")?.replace(/^-/, "") ?? null,
+        fee: cell(row, "fee"),
+        tax: null,
+        fxRate: null,
+        currency: cell(row, "currency"),
+        accountId: cell(row, "account"),
+        comment: cell(row, "comment"),
+        isExternal: null,
+      };
+    }),
+    diagnostics: [],
+  };
+}
 
 vi.mock("@/adapters", () => adapterMocks);
 vi.mock("@/features/spending/lib/invalidation", () => spendingInvalidationMocks);
@@ -98,6 +157,7 @@ describe("useChatImportSession", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    adapterMocks.interpretStatement.mockImplementation(fakeInterpretStatement);
     adapterMocks.parseCsv.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
