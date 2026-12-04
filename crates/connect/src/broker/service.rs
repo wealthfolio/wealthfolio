@@ -40,6 +40,7 @@ use wealthfolio_core::quotes::constants::DATA_SOURCE_BROKER;
 use wealthfolio_core::quotes::model::Quote;
 use wealthfolio_core::quotes::store::QuoteStore;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
+use wealthfolio_spending::settings::SpendingSettingsService;
 
 const DEFAULT_BROKERAGE_PROVIDER: &str = "snaptrade";
 /// Precision used for holdings normalization/diff comparisons.
@@ -316,6 +317,7 @@ pub struct BrokerSyncService {
     quote_store: Option<Arc<dyn QuoteStore>>,
     event_sink: Arc<dyn DomainEventSink>,
     timezone: Arc<RwLock<String>>,
+    spending_settings: Option<Arc<SpendingSettingsService>>,
 }
 
 impl BrokerSyncService {
@@ -343,6 +345,7 @@ impl BrokerSyncService {
             quote_store: None,
             event_sink: Arc::new(NoOpDomainEventSink),
             timezone: Arc::new(RwLock::new(String::new())),
+            spending_settings: None,
         }
     }
 
@@ -369,6 +372,15 @@ impl BrokerSyncService {
 
     pub fn with_timezone(mut self, timezone: Arc<RwLock<String>>) -> Self {
         self.timezone = timezone;
+        self
+    }
+
+    /// Sets the Spending settings, so a credit card sync creates joins Spending.
+    pub fn with_spending_settings(
+        mut self,
+        spending_settings: Arc<SpendingSettingsService>,
+    ) -> Self {
+        self.spending_settings = Some(spending_settings);
         self
     }
 
@@ -519,6 +531,15 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
 
             // Create the account via AccountService (handles FX rate registration)
             let account = self.account_service.create_account(new_account).await?;
+
+            // A new card is a spending account; Spending adds it only while it is turned on.
+            if joins_spending_when_synced(&account.account_type) {
+                if let Some(spending_settings) = &self.spending_settings {
+                    if let Err(err) = spending_settings.auto_include_account(&account.id).await {
+                        warn!("Could not add a synced credit card to Spending: {}", err);
+                    }
+                }
+            }
 
             // Collect info for NewAccountInfo
             new_accounts_info.push(NewAccountInfo {
@@ -1789,6 +1810,12 @@ fn map_broker_symbol_type(code: Option<&str>, is_crypto_fallback: bool) -> Instr
     }
 }
 
+/// Whether an account broker sync creates is added to Spending. Only credit cards:
+/// a broker's "cash" account is often a brokerage account without margin.
+fn joins_spending_when_synced(account_type: &str) -> bool {
+    account_type == account_types::CREDIT_CARD
+}
+
 fn default_tracking_mode_for_broker_account_type(account_type: &str) -> TrackingMode {
     if account_type == account_types::CREDIT_CARD {
         TrackingMode::Transactions
@@ -1809,8 +1836,9 @@ mod tests {
     use super::{
         broker_cash_balances, contract_multiplier_metadata_update,
         default_tracking_mode_for_broker_account_type, holdings_option_metadata,
-        normalize_holdings_money, normalize_regular_average_cost, option_contract_multiplier,
-        positive_contract_multiplier, regular_contract_multiplier_metadata, BrokerSyncService,
+        joins_spending_when_synced, normalize_holdings_money, normalize_regular_average_cost,
+        option_contract_multiplier, positive_contract_multiplier,
+        regular_contract_multiplier_metadata, BrokerSyncService,
     };
     use crate::broker::models::{
         HoldingsBalance, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
@@ -2333,6 +2361,14 @@ mod tests {
             default_tracking_mode_for_broker_account_type(account_types::SECURITIES),
             TrackingMode::Holdings
         );
+    }
+
+    #[test]
+    fn only_synced_credit_cards_join_spending() {
+        assert!(joins_spending_when_synced(account_types::CREDIT_CARD));
+        // A broker's "cash" account is often a brokerage account without margin.
+        assert!(!joins_spending_when_synced(account_types::CASH));
+        assert!(!joins_spending_when_synced(account_types::SECURITIES));
     }
 
     #[test]
