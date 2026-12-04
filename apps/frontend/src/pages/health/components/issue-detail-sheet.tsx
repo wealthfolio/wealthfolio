@@ -688,8 +688,12 @@ export function IssueDetailSheet({
                               const action = getPrimaryDiagnosticAction(diagnostic);
                               const rows = buildDiagnosticRows(diagnostic);
                               return rows.map((evidenceRow) => {
+                                // An asset row whose provider is off still opens the
+                                // asset; Market data settings stay in the footer.
                                 const rowRoute =
-                                  action?.kind === "navigate" && rows.length === 1
+                                  action?.kind === "navigate" &&
+                                  rows.length === 1 &&
+                                  diagnostic.code !== "PREFERRED_PROVIDER_TURNED_OFF"
                                     ? buildDiagnosticRoute(action)
                                     : evidenceRow.route;
                                 const row = (
