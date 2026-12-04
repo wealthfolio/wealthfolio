@@ -3,6 +3,8 @@
 //! Provides flexible CSV parsing with auto-detection for delimiter,
 //! encoding, and various formatting options.
 
+use std::collections::HashSet;
+
 use csv::{ReaderBuilder, Terminator};
 use serde::{Deserialize, Serialize};
 
@@ -427,13 +429,12 @@ fn shape_records(
     // Extract headers
     let (headers, data_rows) = if has_header {
         let effective_header_index = header_index.min(filtered_records.len().saturating_sub(1));
-        let headers = filtered_records
-            .get(effective_header_index)
-            .cloned()
-            .unwrap_or_default()
-            .iter()
-            .map(|h| h.trim().to_string())
-            .collect();
+        let headers = unique_headers(
+            filtered_records
+                .get(effective_header_index)
+                .cloned()
+                .unwrap_or_default(),
+        );
 
         // Data rows are everything after the header row
         let data: Vec<Vec<String>> = filtered_records
@@ -475,6 +476,42 @@ fn shape_records(
         .collect();
 
     Ok((headers, normalized_rows))
+}
+
+/// Headers trimmed, never blank and never repeated, so a mapping names one
+/// column. A blank header is named after its position, like headerless files.
+/// When a name repeats, the last copy keeps it, because the activity import
+/// has always read the last of two same-named columns (#2669); earlier copies
+/// become "Name (1)", "Name (2)", ...
+fn unique_headers(raw: Vec<String>) -> Vec<String> {
+    let names: Vec<String> = raw
+        .iter()
+        .enumerate()
+        .map(|(index, header)| match header.trim() {
+            "" => format!("Column{}", index + 1),
+            trimmed => trimmed.to_string(),
+        })
+        .collect();
+    let plain: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut unique = vec![String::new(); names.len()];
+    for index in (0..names.len()).rev() {
+        let name = &names[index];
+        if taken.insert(name.clone()) {
+            unique[index] = name.clone();
+            continue;
+        }
+        let mut copy = names[..index].iter().filter(|other| *other == name).count() + 1;
+        loop {
+            let candidate = format!("{name} ({copy})");
+            if !plain.contains(candidate.as_str()) && taken.insert(candidate.clone()) {
+                unique[index] = candidate;
+                break;
+            }
+            copy += 1;
+        }
+    }
+    unique
 }
 
 #[cfg(test)]
@@ -675,5 +712,29 @@ mod tests {
         let result = parse_csv(content, &config).unwrap();
 
         assert_eq!(result.rows[0][1], "New York");
+    }
+
+    #[test]
+    fn repeated_headers_keep_the_plain_name_on_the_last_copy() {
+        let csv = "date,symbol,quantity,symbol\n2026-10-01,NOT A TICKER,1,AAPL\n";
+        let result = parse_csv(csv.as_bytes(), &ParseConfig::default()).unwrap();
+        assert_eq!(
+            result.headers,
+            vec!["date", "symbol (1)", "quantity", "symbol"]
+        );
+        assert_eq!(result.rows[0][3], "AAPL");
+    }
+
+    #[test]
+    fn headers_are_trimmed_named_when_blank_and_unique() {
+        let headers = |raw: &[&str]| unique_headers(raw.iter().map(|h| h.to_string()).collect());
+        assert_eq!(
+            headers(&[" a ", "", "b", "  "]),
+            vec!["a", "Column2", "b", "Column4"]
+        );
+        assert_eq!(headers(&["a", "a", "a"]), vec!["a (1)", "a (2)", "a"]);
+        // A renamed copy never takes a name the file already uses.
+        assert_eq!(headers(&["a", "a (1)", "a"]), vec!["a (2)", "a (1)", "a"]);
+        assert_eq!(headers(&["Column2", ""]), vec!["Column2 (1)", "Column2"]);
     }
 }
