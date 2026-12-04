@@ -304,15 +304,20 @@ pub(crate) fn prepare_custom_provider_request<E>(
     })
 }
 
+/// Extract text from the first HTML element matching a CSS selector.
+pub(crate) fn extract_html_text(body: &str, selector: &str) -> Option<String> {
+    let document = scraper::Html::parse_document(body);
+    let selector = scraper::Selector::parse(selector).ok()?;
+    let element = document.select(&selector).next()?;
+    Some(element.text().collect())
+}
+
 /// Extract a numeric value from HTML using a CSS selector.
 ///
 /// Shared between `custom_provider::service` (test_source) and
 /// `quotes::custom_scraper_provider` (runtime quote fetching).
 pub fn extract_html_value(body: &str, selector: &str, locale: Option<&str>) -> Option<f64> {
-    let document = scraper::Html::parse_document(body);
-    let sel = scraper::Selector::parse(selector).ok()?;
-    let element = document.select(&sel).next()?;
-    let text: String = element.text().collect::<String>();
+    let text = extract_html_text(body, selector)?;
     crate::custom_provider::service::parse_number_string(text.trim(), locale)
 }
 
