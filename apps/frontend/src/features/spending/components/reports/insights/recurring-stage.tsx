@@ -680,8 +680,9 @@ function NoRecurring() {
   const { t } = useTranslation();
   const { data: suggestions = [] } = usePayeeSuggestions();
   return (
-    <Card className="p-10">
-      <Empty>
+    // Narrow screens keep their width for the payee prompt.
+    <Card className="p-2 sm:p-10">
+      <Empty className="p-4 sm:p-8">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <Icons.RefreshCw />
