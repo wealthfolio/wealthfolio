@@ -222,7 +222,7 @@ pub trait AssetServiceTrait: Send + Sync {
 #[async_trait::async_trait]
 pub trait AssetRepositoryTrait: Send + Sync {
     async fn create(&self, new_asset: NewAsset) -> Result<Asset>;
-    /// Creates multiple assets in a single transaction. All-or-nothing.
+    /// Creates multiple assets in a single transaction and returns only inserted rows.
     async fn create_batch(&self, new_assets: Vec<NewAsset>) -> Result<Vec<Asset>>;
     async fn update_profile(&self, asset_id: &str, payload: UpdateAssetProfile) -> Result<Asset>;
     async fn update_metadata(&self, asset_id: &str, metadata: serde_json::Value) -> Result<Asset> {
