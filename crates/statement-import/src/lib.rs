@@ -21,6 +21,8 @@ mod symbols;
 #[cfg(test)]
 mod tests;
 
+pub use symbols::{normalize_instrument_type, split_instrument_prefixed_symbol};
+
 /// A decoded table: headers and rows as plain text. A column is its index;
 /// its header is the label templates use to find it.
 #[derive(Debug, Clone, Copy)]

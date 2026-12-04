@@ -8755,6 +8755,7 @@ dependencies = [
  "uuid",
  "wealthfolio-core",
  "wealthfolio-spending",
+ "wealthfolio-statement-import",
 ]
 
 [[package]]
