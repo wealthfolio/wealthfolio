@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   merge: vi.fn(),
   suggestions: vi.fn(),
   toastError: vi.fn(),
+  timezone: undefined as string | undefined,
 }));
 vi.mock("../../../adapters/payees", () => ({
   getPayeeSuggestions: mocks.suggestions,
@@ -45,6 +46,9 @@ vi.mock("../../../adapters/subscriptions", () => ({
   mergeSubscriptionDuplicates: mocks.merge,
 }));
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
+vi.mock("@/lib/settings-provider", () => ({
+  useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
+}));
 vi.mock("@/hooks/use-taxonomies", () => ({
   useTaxonomy: () => ({
     data: {
@@ -174,7 +178,11 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 1, 12));
   // Not every mock: the setup's own are still needed.
-  for (const mock of Object.values(mocks)) mock.mockReset();
+  for (const mock of [mocks.get, mocks.decide, mocks.update, mocks.merge, mocks.suggestions]) {
+    mock.mockReset();
+  }
+  mocks.toastError.mockReset();
+  mocks.timezone = undefined;
   mocks.suggestions.mockResolvedValue([]);
   localStorage.clear();
 });
@@ -309,6 +317,24 @@ describe("what it shows", () => {
       "Small",
     ]);
     await user.click(screen.getByRole("button", { name: "Soonest" }));
+  });
+
+  it.each([
+    // 20:00 UTC on November 30 is already December 1 in Kiritimati.
+    ["Pacific/Kiritimati", "December 2026", "Dec 1 · Today"],
+    ["Pacific/Pago_Pago", "November 2026", "Dec 1 · Tomorrow"],
+  ])("counts today in the app's timezone, %s", async (timezone, month, due) => {
+    vi.setSystemTime(new Date("2026-11-30T20:00:00Z"));
+    mocks.timezone = timezone;
+    renderCard(
+      overview({
+        subscriptions: [
+          view("netflix", "Netflix", { nextDate: "2026-12-01", dueDates: ["2026-12-01"] }),
+        ],
+      }),
+    );
+    expect(await screen.findByText(month)).toBeInTheDocument();
+    expect(screen.getByText(`Every month · ${due}`)).toBeInTheDocument();
   });
 
   it("marks the days they are paid and due, a month at a time", async () => {
