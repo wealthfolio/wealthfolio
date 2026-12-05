@@ -320,6 +320,7 @@ impl AgentTool for CustomProviderTool {
                 let args: TestArgs = decode(args)?;
                 let source = args.source.into_source(false)?;
                 let date_format = source.date_format.clone();
+                let latest_csv = source.kind == "latest";
                 let result = service.test_public_source(TestSourceRequest {
                     format: source.format,
                     url: source.url,
@@ -346,7 +347,7 @@ impl AgentTool for CustomProviderTool {
                     default_price: source.default_price,
                     date_timezone: source.date_timezone,
                     public_only: true,
-                }).await.map_err(|_| invalid("Could not test the feed. Check its URL, public reachability and source mapping."))?;
+                }, latest_csv).await.map_err(|_| invalid("Could not test the feed. Check its URL, public reachability and source mapping."))?;
                 test_result(result, date_format.as_deref())
             }
         };

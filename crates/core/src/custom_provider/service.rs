@@ -127,11 +127,16 @@ impl CustomProviderService {
                     "{SECRET_REFERENCE_PREFIX}{CUSTOM_PROVIDER_SECRET_PREFIX}"
                 ))
             });
-        self.test_source_with_policy(payload, public_only).await
+        self.test_source_with_policy(payload, public_only, false)
+            .await
     }
 
     /// Test an agent-supplied source without saved credentials or private hosts.
-    pub async fn test_public_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+    pub async fn test_public_source(
+        &self,
+        payload: TestSourceRequest,
+        latest_csv: bool,
+    ) -> Result<TestSourceResult> {
         super::validate_public_source_url(&payload.url)?;
         if payload.headers.is_some() || payload.body.is_some() || payload.method != HttpMethod::Get
         {
@@ -140,13 +145,15 @@ impl CustomProviderService {
             )
             .into());
         }
-        self.test_source_with_policy(payload, true).await
+        self.test_source_with_policy(payload, true, latest_csv)
+            .await
     }
 
     async fn test_source_with_policy(
         &self,
         payload: TestSourceRequest,
         public_only: bool,
+        latest_csv: bool,
     ) -> Result<TestSourceResult> {
         let currency = payload.currency.as_deref().unwrap_or("usd");
         let tctx = TemplateContext {
@@ -509,54 +516,12 @@ impl CustomProviderService {
                     }),
                 }
             }
-            "csv" => match parse_csv_test(&body, &payload.price_path, payload.locale.as_deref()) {
-                Some(p) => {
-                    let p = apply_test_factor_invert(p, &payload);
-                    let date = payload
-                        .date_path
-                        .as_ref()
-                        .filter(|dp| !dp.is_empty())
-                        .and_then(|dp| extract_csv_string(&body, dp));
-                    let open = payload
-                        .open_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let high = payload
-                        .high_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let low = payload
-                        .low_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let volume = payload
-                        .volume_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()));
-                    Ok(TestSourceResult {
-                        success: true,
-                        status_code: Some(status.as_u16()),
-                        price: Some(p),
-                        open,
-                        high,
-                        low,
-                        volume,
-                        currency: None,
-                        date,
-                        error: None,
-                        error_code: None,
-                        raw_response: Some(body),
-                        detected_elements: None,
-                        detected_tables: None,
-                    })
-                }
+            "csv" => match extract_csv_test_result(&body, &payload, latest_csv) {
+                Some(result) => Ok(TestSourceResult {
+                    status_code: Some(status.as_u16()),
+                    raw_response: Some(body),
+                    ..result
+                }),
                 None => Ok(TestSourceResult {
                     success: false,
                     status_code: Some(status.as_u16()),
@@ -1260,35 +1225,42 @@ fn extract_table_string(body: &str, path: &str) -> Option<String> {
 
 // ─── CSV parsing ─────────────────────────────────────────────────────────────
 
-/// Extract a price from CSV data for test_source. Uses last row.
-fn parse_csv_test(body: &str, price_col: &str, locale: Option<&str>) -> Option<f64> {
+fn extract_csv_test_result(
+    body: &str,
+    payload: &TestSourceRequest,
+    latest: bool,
+) -> Option<TestSourceResult> {
     let records = parse_csv_records(body)?;
-    if records.is_empty() {
-        return None;
-    }
-    let (headers, data_rows) = (&records[0], &records[1..]);
-    let last_row = data_rows.last()?;
-
-    let col_idx = resolve_csv_column(headers, price_col)?;
-    let val = last_row.get(col_idx)?;
-    parse_number_string(val, locale)
-}
-
-/// Extract a raw string cell (e.g. a date) from CSV for test_source. Uses last row.
-fn extract_csv_string(body: &str, col: &str) -> Option<String> {
-    let records = parse_csv_records(body)?;
-    if records.is_empty() {
-        return None;
-    }
-    let (headers, data_rows) = (&records[0], &records[1..]);
-    let last_row = data_rows.last()?;
-    let col_idx = resolve_csv_column(headers, col)?;
-    let val = last_row.get(col_idx)?.trim().to_string();
-    if val.is_empty() {
-        None
+    let (headers, rows) = records.split_first()?;
+    let price_col = resolve_csv_column(headers, &payload.price_path)?;
+    let locale = payload.locale.as_deref();
+    let parse_price = |row: &[String]| parse_number_string(row.get(price_col)?, locale);
+    // The latest scraper uses the first price it can parse.
+    let (row, price) = if latest {
+        rows.iter().find_map(|row| Some((row, parse_price(row)?)))?
     } else {
-        Some(val)
-    }
+        let row = rows.last()?;
+        (row, parse_price(row)?)
+    };
+
+    let cell = |path: Option<&str>| {
+        let col = resolve_csv_column(headers, path.filter(|path| !path.is_empty())?)?;
+        Some(row.get(col)?.trim())
+    };
+    let number = |path| parse_number_string(cell(path)?, locale);
+    let adjusted = |path| number(path).map(|value| apply_test_factor_invert(value, payload));
+    Some(TestSourceResult {
+        success: true,
+        price: Some(apply_test_factor_invert(price, payload)),
+        date: cell(payload.date_path.as_deref())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        open: adjusted(payload.open_path.as_deref()),
+        high: adjusted(payload.high_path.as_deref()),
+        low: adjusted(payload.low_path.as_deref()),
+        volume: number(payload.volume_path.as_deref()),
+        ..Default::default()
+    })
 }
 
 /// Parse CSV body into rows, auto-detecting delimiter (; vs ,).
@@ -1349,6 +1321,39 @@ pub fn detect_html_locale(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_csv_preview_uses_first_row_with_a_price() {
+        let payload: TestSourceRequest = serde_json::from_value(serde_json::json!({
+            "format": "csv",
+            "url": "https://example.com/prices.csv",
+            "symbol": "TEST",
+            "pricePath": "close",
+            "datePath": "date",
+            "openPath": "open",
+            "highPath": "high",
+            "lowPath": "low",
+            "volumePath": "volume",
+            "factor": 2.0,
+        }))
+        .unwrap();
+        let body = "date,close,open,high,low,volume\n\
+                    2025-04-03,,28,32,25,300\n\
+                    2025-04-02,20,18,22,15,200\n\
+                    2025-04-01,10,8,12,5,100";
+
+        let latest = extract_csv_test_result(body, &payload, true).unwrap();
+        assert_eq!(latest.price, Some(40.0));
+        assert_eq!(latest.date.as_deref(), Some("2025-04-02"));
+        assert_eq!(latest.open, Some(36.0));
+        assert_eq!(latest.high, Some(44.0));
+        assert_eq!(latest.low, Some(30.0));
+        assert_eq!(latest.volume, Some(200.0));
+
+        let historical = extract_csv_test_result(body, &payload, false).unwrap();
+        assert_eq!(historical.price, Some(20.0));
+        assert_eq!(historical.date.as_deref(), Some("2025-04-01"));
+    }
 
     #[test]
     fn detected_html_selectors_extract_the_detected_element() {
