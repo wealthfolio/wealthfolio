@@ -1827,7 +1827,8 @@
       "events_onUpdateError": "监测投资组合更新错误",
       "events_onSyncStart": "监测行情同步开始",
       "events_onSyncComplete": "监测行情同步完成",
-      "network_request": "发送代理网络请求"
+      "network_request": "发送代理网络请求",
+      "external-links_openExternal": "在浏览器中打开页面"
     },
     "categories": {
       "accounts": {
@@ -1909,6 +1910,10 @@
       "network": {
         "name": "网络访问",
         "description": "通过主机网络代理访问已声明的外部 HTTPS 主机"
+      },
+      "external-links": {
+        "name": "外部链接",
+        "description": "在浏览器中打开页面，仅限已批准的网络主机"
       }
     }
   },

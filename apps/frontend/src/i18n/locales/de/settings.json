@@ -1854,7 +1854,8 @@
       "events_onUpdateError": "Fehler bei Portfolioaktualisierungen überwachen",
       "events_onSyncStart": "Beginn der Marktdatensynchronisierung überwachen",
       "events_onSyncComplete": "Abschluss der Marktdatensynchronisierung überwachen",
-      "network_request": "Vermittelte Netzwerkanfragen senden"
+      "network_request": "Vermittelte Netzwerkanfragen senden",
+      "external-links_openExternal": "Seiten in Ihrem Browser öffnen"
     },
     "categories": {
       "accounts": {
@@ -1936,6 +1937,10 @@
       "network": {
         "name": "Netzwerkzugriff",
         "description": "Zugriff auf deklarierte externe HTTPS-Hosts über die Netzwerkvermittlung der Host-Anwendung"
+      },
+      "external-links": {
+        "name": "Externe Links",
+        "description": "Seiten in Ihrem Browser öffnen, nur auf genehmigten Netzwerk-Hosts"
       }
     }
   },

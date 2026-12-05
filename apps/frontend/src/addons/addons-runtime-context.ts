@@ -1,6 +1,7 @@
 import type { AddonContext, Permission, SidebarItemConfig } from "@wealthfolio/addon-sdk";
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
+import { normalizeAddonExternalUrl } from "./addon-external-url";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -59,7 +60,7 @@ import { getSpendingContext } from "@/features/spending/adapters/settings";
 import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
 import { getSpendingReport } from "@/features/spending/adapters/reports";
-import { openCsvFileDialog, openFileSaveDialog } from "@/adapters";
+import { openCsvFileDialog, openFileSaveDialog, openUrlInBrowser } from "@/adapters";
 import { createGoal, getGoals, getGoalFunding, saveGoalFunding, updateGoal } from "@/adapters";
 import {
   listenFileDrop as listenImportFileDrop,
@@ -473,6 +474,7 @@ function createAddonScopedStorage(addonId: string) {
 export function createAddonHostAPI(
   addonId: string,
   permissions?: Permission[],
+  approvedNetworkHosts: readonly string[] = [],
 ): AddonContext["api"] {
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
@@ -600,6 +602,15 @@ export function createAddonHostAPI(
           hostNavigate(route);
         } else {
           navigateWithoutReload(route);
+        }
+      },
+      openExternalUrl: async (url: string) => {
+        const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
+        try {
+          await openUrlInBrowser(normalizedUrl);
+        } catch {
+          // Launcher errors can echo the URL, and this message reaches the host log.
+          throw new Error("Could not open the external URL");
         }
       },
 
