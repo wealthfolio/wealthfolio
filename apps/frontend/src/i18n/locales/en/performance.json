@@ -208,7 +208,15 @@
     "more_return": "More return",
     "more_volatility": "More volatility",
     "map_hint": "The higher the dashed line climbs, the more return for the risk taken.",
-    "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed."
+    "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed.",
+    "unavailable": {
+      "under_a_year": "Needs a year of history",
+      "incomplete_history": "Some values in this period are missing",
+      "no_drawdown": "No drop to measure",
+      "no_volatility": "The value did not move",
+      "no_losses": "No losses to measure",
+      "total_loss": "Not defined after a 100% loss"
+    }
   },
   "metric_info": {
     "time_weighted_return": "Time-weighted return (TWR) shows how your investments did, as if you never added or withdrew money. Use it to compare with an index. From one year on, it is also shown as a yearly rate.",

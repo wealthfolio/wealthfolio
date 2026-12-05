@@ -950,6 +950,7 @@ describe("PerformancePage comparisons", () => {
           troughDate: "2026-02-10",
           recoveryDate: null,
           drawdownDurationDays: 31,
+          sharpeUnavailableReason: "UNDER_A_YEAR",
         }),
       ],
       isLoading: false,
@@ -970,6 +971,7 @@ describe("PerformancePage comparisons", () => {
     const [portfolioRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
     expect(within(portfolioRow).getByText("1.16")).toBeInTheDocument();
     expect(within(brokerageRow).getByText("N/A")).toBeInTheDocument();
+    expect(within(brokerageRow).getByTitle("Needs a year of history")).toBeInTheDocument();
 
     expect(screen.queryByRole("dialog")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
@@ -986,7 +988,7 @@ describe("PerformancePage comparisons", () => {
     expect(within(panel).getByText(/Risk-free rate 0%/)).toBeInTheDocument();
   });
 
-  it("says a worst drop has not recovered, and shows no ratio the engine did not send", async () => {
+  it("says a worst drop has not recovered, and why the engine sent no ratio", async () => {
     mocks.performance.mockReturnValue({
       data: [
         {
@@ -998,6 +1000,10 @@ describe("PerformancePage comparisons", () => {
             troughDate: "2026-02-10",
             recoveryDate: null,
             drawdownDurationDays: 31,
+            calmarUnavailableReason: "UNDER_A_YEAR",
+            sharpeUnavailableReason: "TOTAL_LOSS",
+            // No reason sent: a bare N/A.
+            sortinoUnavailableReason: null,
           },
         },
       ],
@@ -1012,6 +1018,9 @@ describe("PerformancePage comparisons", () => {
     const panel = await screen.findByRole("dialog", { name: "Risk" });
     expect(within(panel).getByText("Not yet")).toBeInTheDocument();
     expect(within(panel).getAllByText("N/A")).toHaveLength(3);
+    expect(within(panel).getByText("Needs a year of history")).toBeInTheDocument();
+    expect(within(panel).getByText("Not defined after a 100% loss")).toBeInTheDocument();
+    expect(within(panel).queryByText("No losses to measure")).toBeNull();
     // One line alone has nothing to be read against: no map.
     expect(within(panel).queryByRole("button", { name: /Annualized/ })).toBeNull();
   });

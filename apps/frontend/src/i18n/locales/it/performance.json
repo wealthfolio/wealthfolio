@@ -210,7 +210,15 @@
     "more_return": "Più rendimento",
     "more_volatility": "Più volatilità",
     "map_hint": "Più la linea tratteggiata sale, maggiore è il rendimento per il rischio assunto.",
-    "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile."
+    "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile.",
+    "unavailable": {
+      "under_a_year": "Serve un anno di storico",
+      "incomplete_history": "Mancano alcuni valori del periodo",
+      "no_drawdown": "Nessun calo da misurare",
+      "no_volatility": "Il valore non si è mosso",
+      "no_losses": "Nessuna perdita da misurare",
+      "total_loss": "Non definito dopo una perdita del 100%"
+    }
   },
   "metric_info": {
     "time_weighted_return": "Il rendimento ponderato nel tempo (TWR) mostra come sono andati i tuoi investimenti, come se non avessi mai aggiunto o prelevato denaro. Usalo per il confronto con un indice. Da un anno in su viene mostrato anche come tasso annuo.",

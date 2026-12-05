@@ -7,7 +7,7 @@ use crate::model::*;
 use crate::value::{aggregate_scope, has_started, Window};
 
 use super::money_weighted::{money_weighted_return, opening_index, opening_money, Opening};
-use super::twr::{annualize, annualize_from, period_flows, risk_from_samples};
+use super::twr::{annualize, annualize_from, period_flows, ratio_return, risk_from_samples};
 use super::{
     build_result, check_window, data_quality, empty_response, MeasureInputs, RiskSample,
     MIN_ANNUALIZATION_DAYS,
@@ -148,9 +148,16 @@ pub fn measure_price_series(
             Some(start_date),
             // The ratios pair this return with the samples' deviations, so
             // they need samples that cover it.
-            (!samples_broken)
-                .then(|| annualize_price_series(start_date, end_date, total_return))
-                .flatten(),
+            if samples_broken {
+                Err(RatioNote::IncompleteHistory)
+            } else {
+                ratio_return(
+                    annualize_price_series(start_date, end_date, total_return),
+                    start_date,
+                    end_date,
+                    MIN_ANNUALIZATION_DAYS - PRICE_SERIES_YEAR_SLACK_DAYS,
+                )
+            },
         ),
         data_quality(vec![QualityNote::SymbolPriceOnly], Vec::new(), false),
         false,

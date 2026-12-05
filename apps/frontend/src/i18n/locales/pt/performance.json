@@ -210,7 +210,15 @@
     "more_return": "Mais rentabilidade",
     "more_volatility": "Mais volatilidade",
     "map_hint": "Quanto mais a linha tracejada sobe, maior a rentabilidade pelo risco assumido.",
-    "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado."
+    "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado.",
+    "unavailable": {
+      "under_a_year": "Precisa de um ano de histórico",
+      "incomplete_history": "Faltam alguns valores do período",
+      "no_drawdown": "Nenhuma queda para medir",
+      "no_volatility": "O valor não se moveu",
+      "no_losses": "Nenhuma perda para medir",
+      "total_loss": "Não definido após uma perda de 100%"
+    }
   },
   "metric_info": {
     "time_weighted_return": "A rentabilidade ponderada por tempo (TWR) mostra como seus investimentos se saíram, como se você nunca tivesse adicionado ou retirado dinheiro. Use-a para comparar com um índice. A partir de um ano, também é mostrada como taxa anual.",

@@ -70,7 +70,7 @@ import {
   type StripHelpItem,
 } from "./performance-view-model";
 import { ComparisonPicker } from "./comparison-picker";
-import { RatioInfo, RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
+import { RatioInfo, ratioNoteKey, RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
 
 // Helper function to sort comparison items (accounts first, then symbols)
 export function sortComparisonItems(items: TrackedItem[]): TrackedItem[] {
@@ -848,6 +848,10 @@ function ComparedSeriesTable({
               ? (scrubValues.get(row.item.id) ?? null)
               : (rowReturn?.value ?? null);
             const muted = !row.isPlotted || row.isHidden;
+            const sharpeReasonKey =
+              row.result?.risk.sharpeRatio == null
+                ? ratioNoteKey(row.result?.risk.sharpeUnavailableReason)
+                : undefined;
             return (
               <tr
                 key={row.item.id}
@@ -921,7 +925,10 @@ function ComparedSeriesTable({
                     className="text-sm"
                   />
                 </td>
-                <td className={cn(cellClass, "hidden md:table-cell", muted && "opacity-60")}>
+                <td
+                  className={cn(cellClass, "hidden md:table-cell", muted && "opacity-60")}
+                  title={sharpeReasonKey && t(sharpeReasonKey)}
+                >
                   <RiskRatioValue value={row.result?.risk.sharpeRatio} className="text-sm" />
                 </td>
                 <td className="px-1 py-1.5 text-end">

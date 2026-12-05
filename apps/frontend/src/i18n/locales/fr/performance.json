@@ -210,7 +210,15 @@
     "more_return": "Plus de rendement",
     "more_volatility": "Plus de volatilité",
     "map_hint": "Plus la ligne pointillée monte, plus le rendement est élevé pour le risque pris.",
-    "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé."
+    "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé.",
+    "unavailable": {
+      "under_a_year": "Nécessite un an d'historique",
+      "incomplete_history": "Des valeurs de la période manquent",
+      "no_drawdown": "Aucune baisse à mesurer",
+      "no_volatility": "La valeur n'a pas bougé",
+      "no_losses": "Aucune perte à mesurer",
+      "total_loss": "Non défini après une perte de 100 %"
+    }
   },
   "metric_info": {
     "time_weighted_return": "Le rendement pondéré dans le temps (TWR) montre la performance de vos placements, comme si vous n'aviez jamais ajouté ni retiré d'argent. Utilisez-le pour comparer avec un indice. À partir d'un an, il est aussi affiché en taux annuel.",

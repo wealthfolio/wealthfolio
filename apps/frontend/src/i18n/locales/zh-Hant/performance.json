@@ -208,7 +208,15 @@
     "more_return": "報酬更高",
     "more_volatility": "波動更大",
     "map_hint": "虛線上升得越高，承擔單位風險獲得的報酬越高。",
-    "note": "無風險利率為 0%。有一年歷史資料且可計算時顯示。"
+    "note": "無風險利率為 0%。有一年歷史資料且可計算時顯示。",
+    "unavailable": {
+      "under_a_year": "需要一年的歷史資料",
+      "incomplete_history": "此期間缺少部分數值",
+      "no_drawdown": "沒有可衡量的下跌",
+      "no_volatility": "數值沒有變動",
+      "no_losses": "沒有可衡量的虧損",
+      "total_loss": "虧損 100% 後無定義"
+    }
   },
   "metric_info": {
     "time_weighted_return": "時間加權報酬率（TWR）顯示假設你從未存入或提領資金時的投資表現。用於與指數比較。期間達一年以上時，也會顯示年化報酬率。",
