@@ -207,7 +207,7 @@
     "calmar_desc": "Yearly return for each 1% of the worst drop",
     "more_return": "More return",
     "more_volatility": "More volatility",
-    "map_hint": "A steeper dashed line means more return for the risk taken.",
+    "map_hint": "The higher the dashed line climbs, the more return for the risk taken.",
     "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed."
   },
   "metric_info": {

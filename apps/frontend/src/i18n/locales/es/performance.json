@@ -209,7 +209,7 @@
     "calmar_desc": "Rentabilidad anual por cada 1 % de la mayor caída",
     "more_return": "Más rentabilidad",
     "more_volatility": "Más volatilidad",
-    "map_hint": "Cuanto más inclinada es la línea discontinua, más rentabilidad por el riesgo asumido.",
+    "map_hint": "Cuanto más sube la línea discontinua, más rentabilidad por el riesgo asumido.",
     "note": "Tasa libre de riesgo del 0 %. Se muestra a partir de un año de historial, cuando se puede calcular."
   },
   "metric_info": {

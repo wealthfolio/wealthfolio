@@ -209,7 +209,7 @@
     "calmar_desc": "Rentabilidade anual por cada 1% da maior queda",
     "more_return": "Mais rentabilidade",
     "more_volatility": "Mais volatilidade",
-    "map_hint": "Quanto mais inclinada a linha tracejada, maior a rentabilidade pelo risco assumido.",
+    "map_hint": "Quanto mais a linha tracejada sobe, maior a rentabilidade pelo risco assumido.",
     "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado."
   },
   "metric_info": {
