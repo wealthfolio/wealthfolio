@@ -268,27 +268,25 @@ describe("PerformanceGrid", () => {
 
   it("opens the risk details from the volatility and drawdown tiles of either mode", async () => {
     for (const isHoldingsMode of [true, false]) {
+      const onOpenRisk = vi.fn();
       const { unmount } = render(
         <PerformanceGrid
-          performance={performanceResult({
-            risk: { volatility: 0.1, maxDrawdown: -0.2, sharpeRatio: 0.8 },
-          })}
+          performance={performanceResult({ risk: { volatility: 0.1, maxDrawdown: -0.2 } })}
           isHoldingsMode={isHoldingsMode}
-          itemName="Brokerage"
-          dateRangeLabel="Jan 1 – Dec 31, 2025"
+          onOpenRisk={onOpenRisk}
         />,
       );
       expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(2);
       await userEvent.click(screen.getByRole("button", { name: "Open Max Drawdown" }));
-      const panel = await screen.findByRole("dialog", { name: "Risk" });
-      expect(panel).toHaveTextContent("Brokerage · Jan 1 – Dec 31, 2025");
-      expect(panel).toHaveTextContent("0.80");
+      expect(onOpenRisk).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
 
   it("offers no risk details when the engine has neither figure", () => {
-    render(<PerformanceGrid performance={performanceResult()} isHoldingsMode />);
+    render(
+      <PerformanceGrid performance={performanceResult()} isHoldingsMode onOpenRisk={vi.fn()} />,
+    );
     expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
   });
 });

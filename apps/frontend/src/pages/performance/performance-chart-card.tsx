@@ -180,7 +180,9 @@ function MetricTile({
     >
       <div className={cn("flex max-w-full items-center gap-1", METRIC_TAP_AREA_CLASS)}>
         {onOpenDetails ? (
-          // Stretched over the tile with ::after; the warning button stays above it.
+          // Stretched over the tile with ::after, above the animated value, which
+          // isolates its own stacking context; the warning button, later and
+          // also z-10, stays above it.
           <button
             type="button"
             data-tile-open=""
@@ -188,7 +190,7 @@ function MetricTile({
             aria-haspopup="dialog"
             className={cn(
               classes.label,
-              "cursor-pointer outline-none after:absolute after:inset-0 after:content-['']",
+              "cursor-pointer outline-none after:absolute after:inset-0 after:z-10 after:content-['']",
             )}
           >
             {label}
