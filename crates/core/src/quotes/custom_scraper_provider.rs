@@ -9,8 +9,9 @@ use log::debug;
 use rust_decimal::Decimal;
 
 use crate::custom_provider::model::{
-    expand_template, extract_html_value, prepare_custom_provider_request, validate_url,
-    PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT, MAX_RESPONSE_BYTES,
+    expand_template, extract_html_text, extract_html_value, prepare_custom_provider_request,
+    validate_url, PreparedCustomProviderRequest, TemplateContext, CUSTOM_PROVIDER_USER_AGENT,
+    MAX_RESPONSE_BYTES,
 };
 use crate::custom_provider::service::{
     detect_html_locale, parse_csv_records, parse_number_string, resolve_csv_column,
@@ -420,8 +421,22 @@ impl CustomScraperProvider {
                     .as_ref()
                     .and_then(|p| extract_html_value(&body, p, locale_ref));
 
+                let timestamp = source
+                    .date_path
+                    .as_deref()
+                    .and_then(|selector| extract_html_text(&body, selector))
+                    .and_then(|date| parse_date(&date, source.date_format.as_deref()))
+                    .and_then(|date| {
+                        // Quote IDs and storage days use the UTC calendar date.
+                        let start = date.and_hms_opt(0, 0, 0)?.and_utc();
+                        let end = date.and_hms_opt(23, 59, 59)?.and_utc();
+                        let timestamp = parse_date_to_utc(date, source.date_timezone.as_deref())
+                            .or_else(|| parse_date_to_utc(date, None))?;
+                        Some(timestamp.clamp(start, end))
+                    })
+                    .unwrap_or_else(Utc::now);
                 let src = format!("{}:{}", DATA_SOURCE_CUSTOM_SCRAPER, source.provider_id);
-                let mut quote = MarketQuote::new(Utc::now(), to_decimal(close), currency, src);
+                let mut quote = MarketQuote::new(timestamp, to_decimal(close), currency, src);
                 quote.high = high.map(to_decimal);
                 quote.low = low.map(to_decimal);
                 quote.volume = volume.map(to_decimal);
@@ -835,7 +850,6 @@ const COMMON_DATE_FORMATS: &[&str] = &[
     "%a, %b %d, %Y",
     "%d %b %Y",
     "%d %B %Y",
-    "%Y%m%d",
 ];
 
 const COMMON_DATETIME_FORMATS: &[&str] = &[
@@ -853,6 +867,12 @@ pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
     }
     if let Some(fmt) = explicit_format {
         return NaiveDate::parse_from_str(s, fmt).ok();
+    }
+    // Try compact calendar dates before interpreting eight digits as Unix seconds.
+    if s.len() == 8 && s.bytes().all(|byte| byte.is_ascii_digit()) {
+        if let Ok(date) = NaiveDate::parse_from_str(s, "%Y%m%d") {
+            return Some(date);
+        }
     }
     if let Ok(n) = s.parse::<i64>() {
         return parse_numeric_date(n);
@@ -1345,6 +1365,96 @@ mod tests {
         }
     }
 
+    async fn fetch_html_fixture(
+        date: &str,
+        date_selector: Option<&str>,
+        date_format: Option<&str>,
+    ) -> MarketQuote {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let body = format!(
+            r#"<div>as of <span class="nav-date">{date}</span></div>
+               <span class="nav-price">$129.32</span>"#
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 512];
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0, "expected complete request headers");
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let repo = Arc::new(MockCustomProviderRepository { providers: vec![] });
+        let mut provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        provider.client = wealthfolio_http::client_builder()
+            .timeout(Duration::from_secs(15))
+            .no_proxy()
+            .build()
+            .expect("local fixture client");
+        let mut source = source_with_url("test", "latest", &format!("http://{address}/quote"));
+        source.format = "html".into();
+        source.price_path = "span.nav-price".into();
+        source.date_path = date_selector.map(str::to_owned);
+        source.date_format = date_format.map(str::to_owned);
+        source.date_timezone = Some("America/Toronto".into());
+
+        let quote = provider
+            .fetch_from_source(&source, "FUND", Some("USD"), None)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        quote
+    }
+
+    #[tokio::test]
+    async fn html_source_uses_configured_quote_date() {
+        let quote =
+            fetch_html_fixture("Nov 27, 2026", Some("span.nav-date"), Some("%b %d, %Y")).await;
+
+        assert_eq!(
+            quote.timestamp,
+            Utc.with_ymd_and_hms(2026, 11, 27, 17, 0, 0).unwrap()
+        );
+        assert_eq!(quote.close, Decimal::new(12932, 2));
+        assert_eq!(quote.currency, "USD");
+        assert_eq!(quote.source, "CUSTOM_SCRAPER:test");
+    }
+
+    #[tokio::test]
+    async fn html_source_recognizes_compact_quote_date_without_explicit_format() {
+        let quote = fetch_html_fixture("20261127", Some("span.nav-date"), None).await;
+
+        assert_eq!(
+            quote.timestamp,
+            Utc.with_ymd_and_hms(2026, 11, 27, 17, 0, 0).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn html_source_falls_back_to_fetch_time_without_a_parseable_date() {
+        for (selector, format) in [
+            (None, "%b %d, %Y"),
+            (Some(".missing"), "%b %d, %Y"),
+            (Some("["), "%b %d, %Y"),
+            (Some("span.nav-date"), "%Y-%m-%d"),
+        ] {
+            let before = Utc::now();
+            let quote = fetch_html_fixture("Nov 27, 2026", selector, Some(format)).await;
+            assert!((before..=Utc::now()).contains(&quote.timestamp));
+            assert_eq!(quote.close, Decimal::new(12932, 2));
+        }
+    }
+
     #[test]
     fn expand_url_uses_equity_identifier_isin_independently_from_symbol() {
         let context = QuoteContext {
@@ -1799,6 +1909,11 @@ mod tests {
     fn parse_date_unix_seconds() {
         // 2024-04-01 00:00:00 UTC
         assert_eq!(parse_date("1711929600", None), Some(ymd(2024, 4, 1)));
+    }
+
+    #[test]
+    fn parse_date_eight_digit_unix_seconds_when_not_a_valid_calendar_date() {
+        assert_eq!(parse_date("20261301", None), Some(ymd(1970, 8, 23)));
     }
 
     #[test]
