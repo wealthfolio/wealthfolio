@@ -181,7 +181,11 @@ impl SubscriptionService {
                 if view.subscription.status == SubscriptionStatus::Active {
                     view.due_dates = due_dates(view.subscription.schedule(), as_of);
                     view.new_amount = membership.new_amount(&payments, schedule, unit);
-                    let last_slot = last_paid.map(|(slot, _)| slot);
+                    // A payment kept with it pays its slot, also at another amount.
+                    let kept_slot = last_kept()
+                        .and_then(|index| schedule.schedule.slot_of(payments[index].date))
+                        .map(|(slot, _)| slot);
+                    let last_slot = last_paid.map(|(slot, _)| slot).max(kept_slot);
                     if let Some(due) = view.subscription.schedule().next_due(last_slot, as_of) {
                         view.next_date = Some(due.date);
                         view.late = due.first_missed.map(|expected_date| LatePayment {

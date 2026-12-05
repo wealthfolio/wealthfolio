@@ -557,7 +557,11 @@ async fn a_payment_is_kept_with_what_it_was_made_recurring_as() {
             .map(|p| p.activity_id.clone())
             .collect();
         match view.subscription.id == id {
-            true => assert_eq!(paid, std::slice::from_ref(&first)),
+            true => {
+                assert_eq!(paid, std::slice::from_ref(&first));
+                // Its month is paid, by the payment it was made from.
+                assert_eq!(view.next_date, "2026-04-05".parse().ok());
+            }
             false => assert!(paid.is_empty(), "{paid:?}"),
         }
         assert_eq!(view.last_payment.is_some(), view.subscription.id == id);
