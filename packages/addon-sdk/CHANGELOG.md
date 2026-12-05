@@ -11,8 +11,9 @@ and this project adheres to
 - `ctx.api.navigation.openExternal(url)` opens an HTTPS page in the user's
   browser, since the sandbox blocks `window.open` and `target="_blank"`. It
   needs the new `external-links` permission, and the host only opens absolute
-  `https:` URLs without credentials, on a `network` host the user approved,
-  never on a local host or an IP address.
+  `https:` URLs without credentials, on a `network` host the user approved
+  (exact hosts only; wildcard entries are ignored), never on a local host or an
+  IP address.
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or

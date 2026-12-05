@@ -189,7 +189,7 @@ describe("addon external links", () => {
   });
 
   it("opens the normalized URL through the platform adapter", async () => {
-    const api = createAddonHostAPI("bank-addon", permissions, ["*.provider.example"]);
+    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
 
     await api.navigation.openExternal("HTTPS://Auth.Provider.Example/start?state=abc");
 
@@ -226,6 +226,15 @@ describe("addon external links", () => {
     );
     await expect(api.navigation.openExternal("http://auth.provider.example/")).rejects.toThrow(
       "HTTPS",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("does not open subdomains of an approved wildcard host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, ["*.provider.example"]);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "not an approved network host",
     );
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });

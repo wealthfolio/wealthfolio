@@ -6,14 +6,13 @@
 
 const MAX_EXTERNAL_URL_LENGTH = 4096;
 
-// Same rule as `host_matches_allowed` in crates/core/src/addons/network.rs.
+// Exact hosts only, normalized like `host_matches_allowed` in
+// crates/core/src/addons/network.rs. Unlike the broker, wildcard entries are
+// ignored: on a domain where anyone can publish a page (`*.github.io`), an
+// opened page runs in the browser and can forward its URL anywhere.
 function hostMatchesAllowed(host: string, allowed: string): boolean {
   const normalized = allowed.trim().replace(/\.+$/, "").toLowerCase();
-  if (normalized.startsWith("*.")) {
-    const suffix = normalized.slice(2);
-    return host.endsWith(`.${suffix}`) && host !== suffix;
-  }
-  return host === normalized;
+  return !normalized.startsWith("*.") && host === normalized;
 }
 
 // Mirrors the name checks of `is_blocked_host` in the network broker, and
