@@ -93,6 +93,7 @@ import { BudgetLineChartCard } from "./budget-line-chart-card";
 import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
 import { RecentActivityCard } from "./recent-activity-card";
+import { SpendingCategoryRow } from "./spending-category-row";
 import { SpendingDeltaLine } from "./spending-delta-line";
 import { SpendingPeriodSelector } from "./spending-period-toggle";
 import { PeriodNavigation } from "./period-navigation";
@@ -2086,9 +2087,9 @@ export function CategoryRankedBar({
     const orderedBuckets = Array.from(buckets.values()).filter((b) => b.total > 0);
 
     return (
-      <div>
+      <div className="spending-category-list">
         {StackedBar}
-        <div className="mt-3 space-y-2">
+        <div className="spending-category-grid mt-3 gap-y-2">
           {orderedBuckets.map((bucket) => (
             <GroupedCategoryBlock
               key={bucket.id}
@@ -2104,71 +2105,42 @@ export function CategoryRankedBar({
     );
   }
 
-  // ── Flat layout (no budget groups configured) — unchanged. ──────────
   const uncategorizedShare = total > 0 ? (uncategorizedAmount / total) * 100 : 0;
   return (
-    <div className="border-border/60 bg-card/40 overflow-hidden rounded-xl border p-4 backdrop-blur-xl md:p-5">
+    <div className="spending-category-list border-border/60 bg-card/40 overflow-hidden rounded-xl border p-4 backdrop-blur-xl md:p-5">
       {StackedBar}
 
-      <div className="mt-3 space-y-1.5">
-        {top.map((r, i) => {
-          const share = (r.amount / total) * 100;
-          const color = r.color ?? themeColor;
-          return (
-            <Link
-              key={r.id}
-              to={activityHrefFor(r.id)}
-              className="hover:bg-muted/40 group flex items-center gap-2.5 rounded-md px-1 py-1 transition-colors"
-            >
+      <div className="spending-category-grid mt-3 gap-y-1.5">
+        {top.map((r, i) => (
+          <SpendingCategoryRow
+            key={r.id}
+            name={r.name}
+            amount={r.amount}
+            currency={currency}
+            share={(r.amount / total) * 100}
+            action={{ to: activityHrefFor(r.id) }}
+            marker={
               <span
-                className="block h-2.5 w-2.5 shrink-0 rounded-sm"
-                style={{ backgroundColor: color, opacity: 0.85 - i * 0.05 }}
+                className="block size-2.5 rounded-sm"
+                style={{ backgroundColor: r.color ?? themeColor, opacity: 0.85 - i * 0.05 }}
               />
-              <span
-                className="text-foreground/90 min-w-0 flex-1 truncate text-xs font-medium"
-                title={r.name}
-              >
-                {r.name}
-              </span>
-              <span className="text-muted-foreground/70 text-2xs w-12 shrink-0 text-end tabular-nums">
-                {numberFormatting.formatPercent(share / 100, { digits: 1 })}
-              </span>
-              <span
-                className="text-foreground min-w-24 shrink-0 text-end text-xs font-semibold whitespace-nowrap tabular-nums"
-                title={isBalanceHidden ? undefined : formatting.formatAmount(r.amount, currency)}
-              >
-                <PrivacyAmount value={r.amount} currency={currency} />
-              </span>
-            </Link>
-          );
-        })}
+            }
+          />
+        ))}
         {uncategorizedAmount > 0.01 && (
-          <Link
-            to={activityHrefFor("__uncategorized__")}
-            className="border-border/60 hover:bg-muted/40 mt-1 flex items-center gap-2.5 rounded-md border border-dashed px-2 py-1.5 transition-colors"
-          >
-            <Icons.AlertCircle className="text-muted-foreground h-3 w-3 shrink-0" />
-            <span
-              className="text-foreground/80 min-w-0 flex-1 text-xs font-medium"
-              title={t("spending:tabContent.uncategorizedImprove")}
-            >
-              {t("spending:tabContent.uncategorizedImprove")}
-            </span>
-            <span className="text-muted-foreground/70 text-2xs w-12 shrink-0 text-end tabular-nums">
-              {numberFormatting.formatPercent(uncategorizedShare / 100, { digits: 1 })}
-            </span>
-            <span
-              className="text-foreground min-w-24 shrink-0 text-end text-xs font-semibold whitespace-nowrap tabular-nums"
-              title={
-                isBalanceHidden ? undefined : formatting.formatAmount(uncategorizedAmount, currency)
-              }
-            >
-              <PrivacyAmount value={uncategorizedAmount} currency={currency} />
-            </span>
-          </Link>
+          <SpendingCategoryRow
+            name={t("spending:tabContent.uncategorizedImprove")}
+            amount={uncategorizedAmount}
+            currency={currency}
+            share={uncategorizedShare}
+            action={{ to: activityHrefFor("__uncategorized__") }}
+            marker={<Icons.AlertCircle className="text-muted-foreground size-3" />}
+            className="border-border/60 mt-1 border-dashed"
+            nameClassName="text-foreground/80"
+          />
         )}
         {restAmount > 0 && (
-          <div className="text-muted-foreground/60 text-2xs px-1 pt-1">
+          <div className="text-muted-foreground/60 text-2xs col-span-full px-1 pt-1">
             {t("spending:tabContent.plusMore", { count: rows.length - 7 })} ·{" "}
             <PrivacyAmount value={restAmount} currency={currency} />
           </div>
@@ -2198,9 +2170,6 @@ export function GroupedCategoryBlock({
   activityHrefFor: (id: string) => string;
 }) {
   const { t } = useTranslation();
-  const numberFormatting = useNumberFormatting();
-  const formatting = useAmountFormatting();
-  const { isBalanceHidden } = useBalancePrivacy();
   const [expanded, setExpanded] = useState(false);
   const share = total > 0 ? (bucket.total / total) * 100 : 0;
   const accent = bucket.color ?? themeColor;
@@ -2217,81 +2186,47 @@ export function GroupedCategoryBlock({
   );
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        className="hover:bg-muted/40 flex w-full items-center gap-2.5 rounded-md px-1 py-1 transition-colors"
-      >
-        <Icons.ChevronRight
-          className={cn(
-            "text-muted-foreground/70 h-3 w-3 shrink-0 transition-transform",
-            expanded ? "rotate-90" : "rtl:rotate-180",
-          )}
-        />
-        <span
-          className="block h-2.5 w-2.5 shrink-0 rounded-sm"
-          style={{ backgroundColor: accent }}
-        />
-        <span
-          className="text-foreground min-w-0 flex-1 truncate text-start text-xs font-semibold tracking-wide uppercase"
-          title={getBudgetGroupLabel(t, bucket.id, bucket.name)}
-        >
-          {getBudgetGroupLabel(t, bucket.id, bucket.name)}
-        </span>
-        <span className="text-muted-foreground/80 text-2xs w-12 shrink-0 text-end font-medium tabular-nums">
-          {numberFormatting.formatPercent(share / 100, { digits: 1 })}
-        </span>
-        <span
-          className="text-foreground min-w-24 shrink-0 text-end text-xs font-semibold whitespace-nowrap tabular-nums"
-          title={isBalanceHidden ? undefined : formatting.formatAmount(bucket.total, currency)}
-        >
-          <PrivacyAmount value={bucket.total} currency={currency} />
-        </span>
-      </button>
-      {expanded && (
-        <div className="mt-1 space-y-0.5 ps-6">
-          {sortedCats.map((cat) => {
-            const catShare = total > 0 ? (cat.amount / total) * 100 : 0;
-            const isUncategorized = cat.id === "__uncategorized__";
-            const to = activityHrefFor(cat.id);
-            const dotColor = cat.color ?? accent;
-            return (
-              <Link
-                key={cat.id}
-                to={to}
-                className="hover:bg-muted/40 flex items-center gap-2.5 rounded-md px-1 py-1 transition-colors"
-              >
-                <span
-                  className="block h-2 w-2 shrink-0 rounded-sm"
-                  style={{ backgroundColor: dotColor, opacity: 0.85 }}
-                />
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate text-xs font-medium",
-                    isUncategorized ? "text-muted-foreground/90 italic" : "text-foreground/90",
-                  )}
-                  title={cat.name}
-                >
-                  {cat.name}
-                </span>
-                <span className="text-muted-foreground/70 text-2xs w-12 shrink-0 text-end tabular-nums">
-                  {numberFormatting.formatPercent(catShare / 100, { digits: 1 })}
-                </span>
-                <span
-                  className="text-foreground min-w-24 shrink-0 text-end text-xs font-medium whitespace-nowrap tabular-nums"
-                  title={
-                    isBalanceHidden ? undefined : formatting.formatAmount(cat.amount, currency)
-                  }
-                >
-                  <PrivacyAmount value={cat.amount} currency={currency} />
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      )}
+    <div className="spending-category-group gap-y-0.5">
+      <SpendingCategoryRow
+        name={getBudgetGroupLabel(t, bucket.id, bucket.name)}
+        amount={bucket.total}
+        currency={currency}
+        share={share}
+        action={{ expanded, toggle: () => setExpanded((v) => !v) }}
+        nameClassName="text-foreground font-semibold tracking-wide uppercase"
+        marker={
+          <span className="flex items-center gap-2.5">
+            <Icons.ChevronRight
+              className={cn(
+                "text-muted-foreground/70 size-3 shrink-0 transition-transform",
+                expanded ? "rotate-90" : "rtl:rotate-180",
+              )}
+            />
+            <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: accent }} />
+          </span>
+        }
+      />
+      {expanded &&
+        sortedCats.map((cat) => (
+          <SpendingCategoryRow
+            key={cat.id}
+            name={cat.name}
+            amount={cat.amount}
+            currency={currency}
+            share={total > 0 ? (cat.amount / total) * 100 : 0}
+            action={{ to: activityHrefFor(cat.id) }}
+            amountClassName="font-medium"
+            nameClassName={
+              cat.id === "__uncategorized__" ? "text-muted-foreground/90 italic" : undefined
+            }
+            marker={
+              <span
+                className="me-px block size-2 justify-self-end rounded-sm"
+                style={{ backgroundColor: cat.color ?? accent }}
+              />
+            }
+          />
+        ))}
     </div>
   );
 }

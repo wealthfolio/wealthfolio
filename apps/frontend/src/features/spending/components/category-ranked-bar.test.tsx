@@ -1,7 +1,7 @@
 import { render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CategoryRankedBar, GroupedCategoryBlock } from "./spending-tab-content";
 
@@ -11,15 +11,9 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: privacy.hidden }),
 }));
 
-// PrivacyAmount reads the shared UI hook, which is backed by localStorage.
-function setHidden(hidden: boolean) {
-  privacy.hidden = hidden;
-  if (hidden) localStorage.setItem("privacy-settings", "true");
-  else localStorage.removeItem("privacy-settings");
-}
-
-beforeEach(() => setHidden(false));
-afterEach(() => setHidden(false));
+beforeEach(() => {
+  privacy.hidden = false;
+});
 
 const rows = [
   { id: "groceries", name: "Groceries", amount: 1234567.5, color: null, icon: null },
@@ -44,23 +38,41 @@ describe("CategoryRankedBar (flat layout)", () => {
     );
   }
 
-  it("titles the name and the full amount, and keeps the amount column from shrinking", () => {
+  it("titles the name and the full amount", () => {
     renderBar();
 
     expect(screen.getByTitle("Groceries")).toBeInTheDocument();
+    expect(screen.getByTitle("$1,234,567.50")).toHaveTextContent("$1,234,567.50");
+  });
+
+  it("reveals a clipped amount from the keyboard or by tapping the amount", async () => {
+    const user = userEvent.setup();
+    renderBar();
+
     const amount = screen.getByTitle("$1,234,567.50");
-    expect(amount.className).toContain("shrink-0");
-    expect(amount.className).toContain("whitespace-nowrap");
-    expect(amount.className).toContain("min-w-24");
+    Object.defineProperties(amount, {
+      clientWidth: { value: 100 },
+      scrollWidth: { value: 150 },
+    });
+    const row = screen.getByRole("link", { name: /Groceries/ });
+    await user.tab();
+    expect(row).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("$1,234,567.50");
+
+    await user.tab();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    await user.click(amount);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("$1,234,567.50");
   });
 
   it("drops the amount titles when balances are hidden but keeps the name", () => {
-    setHidden(true);
+    privacy.hidden = true;
     renderBar();
 
     expect(screen.getByTitle("Groceries")).toBeInTheDocument();
     expect(screen.queryByTitle("$1,234,567.50")).not.toBeInTheDocument();
     expect(screen.queryByTitle(/\$/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("••••").length).toBeGreaterThan(0);
   });
 });
 
@@ -93,16 +105,17 @@ describe("GroupedCategoryBlock", () => {
 
     expect(screen.getByTitle("Needs")).toBeInTheDocument();
     expect(screen.getByTitle("Travel")).toBeInTheDocument();
-    expect(screen.getByTitle("$2,000,000.00").className).toContain("shrink-0");
-    expect(screen.getByTitle("$765,432.50").className).toContain("whitespace-nowrap");
+    expect(screen.getByTitle("$2,000,000.00")).toHaveTextContent("$2,000,000.00");
+    expect(screen.getByTitle("$765,432.50")).toHaveTextContent("$765,432.50");
   });
 
   it("omits amount titles when balances are hidden", async () => {
-    setHidden(true);
+    privacy.hidden = true;
     renderBlock();
     await userEvent.setup().click(screen.getByRole("button"));
 
     expect(screen.getByTitle("Needs")).toBeInTheDocument();
     expect(screen.queryByTitle(/\$/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("••••").length).toBeGreaterThan(0);
   });
 });
