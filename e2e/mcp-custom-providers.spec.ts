@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { api } from "./api";
+import { api, uniqueName } from "./api";
 import { BASE_URL, completeOnboardingIfNeeded, gotoAppPath } from "./helpers";
 
 for (const direction of ["ltr", "rtl"] as const) {
@@ -8,8 +8,8 @@ for (const direction of ["ltr", "rtl"] as const) {
   }) => {
     await completeOnboardingIfNeeded(page);
     if (direction === "rtl") await page.setViewportSize({ width: 390, height: 844 });
-    const code = `mcp-feed-${direction}`;
-    const name = `MCP feed ${direction}`;
+    const name = uniqueName(`MCP feed ${direction}`);
+    const code = name.toLowerCase().replaceAll(" ", "-");
     const token = await api<{ id: string; token: string }>(page, "POST", "/agent-access/tokens", {
       name,
       scopes: ["market-data:configure"],
@@ -88,17 +88,19 @@ for (const direction of ["ltr", "rtl"] as const) {
       const row = page.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
       await row.getByRole("button", { name: "Edit custom provider", exact: true }).click();
       const dialog = page.getByRole("dialog");
-      await dialog
-        .getByLabel("Value for authorization", { exact: true })
-        .fill("Bearer fixture-key");
+      const credentialField = dialog.getByLabel("Value for authorization", { exact: true });
+      await credentialField.fill("Bearer fixture-key");
       const request = page.waitForRequest(
         (value) => value.method() === "POST" && value.url().endsWith("/api/v1/secrets"),
       );
-      const credentialField = dialog.getByLabel("Value for authorization", { exact: true });
-      await credentialField
-        .locator("..")
-        .getByRole("button", { name: "Save", exact: true })
-        .click();
+      if (direction === "ltr") {
+        await credentialField.press("Enter");
+      } else {
+        await credentialField
+          .locator("..")
+          .getByRole("button", { name: "Save", exact: true })
+          .click();
+      }
       credentialId = (await request).postDataJSON().secretKey;
       expect(credentialId).toMatch(/^custom-provider-key:/);
       await expect(dialog.getByRole("status")).toHaveText("API key saved");

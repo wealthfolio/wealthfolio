@@ -29,10 +29,13 @@ export function CustomProviderCredential({ headers }: { headers?: string }) {
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   if (!credential) return null;
 
+  const isSaving = status === "saving";
+  const trimmedValue = value.trim();
   const save = async () => {
+    if (isSaving || !trimmedValue) return;
     setStatus("saving");
     try {
-      await setSecret(credential.key, value.trim());
+      await setSecret(credential.key, trimmedValue);
       setValue("");
       setStatus("saved");
     } catch {
@@ -54,9 +57,16 @@ export function CustomProviderCredential({ headers }: { headers?: string }) {
           type="password"
           autoComplete="off"
           value={value}
+          disabled={isSaving}
           onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void save();
+            }
+          }}
         />
-        <Button type="button" disabled={!value.trim() || status === "saving"} onClick={save}>
+        <Button type="button" disabled={!trimmedValue || isSaving} onClick={save}>
           {t("common:save")}
         </Button>
       </div>
