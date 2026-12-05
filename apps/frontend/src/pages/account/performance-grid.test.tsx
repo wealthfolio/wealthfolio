@@ -5,6 +5,7 @@ import zhPerformance from "@/i18n/locales/zh/performance.json";
 import enAccount from "@/i18n/locales/en/account.json";
 import zhAccount from "@/i18n/locales/zh/account.json";
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { MetricDisplayProps } from "@/components/metric-display";
@@ -28,10 +29,16 @@ vi.mock("@/components/metric-display", () => ({
     secondaryValueLabel,
     emptyReason,
     infoText,
+    onOpenDetails,
   }: MetricDisplayProps) => (
     <div data-testid={`metric-${label}`}>
       {label}:{value ?? "N/A"}:{annualizedValue ?? ""}:{secondaryValueLabel ?? ""}=
       {secondaryValue ?? ""}:{emptyReason ?? ""}:{infoText}
+      {onOpenDetails && (
+        <button type="button" onClick={onOpenDetails}>
+          Open {label}
+        </button>
+      )}
     </div>
   ),
 }));
@@ -257,5 +264,31 @@ describe("PerformanceGrid", () => {
     expect(screen.getByTestId("metric-Money-Weighted Return")).toHaveTextContent(
       "Money-Weighted Return:0.14::=",
     );
+  });
+
+  it("opens the risk details from the volatility and drawdown tiles of either mode", async () => {
+    for (const isHoldingsMode of [true, false]) {
+      const { unmount } = render(
+        <PerformanceGrid
+          performance={performanceResult({
+            risk: { volatility: 0.1, maxDrawdown: -0.2, sharpeRatio: 0.8 },
+          })}
+          isHoldingsMode={isHoldingsMode}
+          itemName="Brokerage"
+          dateRangeLabel="Jan 1 – Dec 31, 2025"
+        />,
+      );
+      expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(2);
+      await userEvent.click(screen.getByRole("button", { name: "Open Max Drawdown" }));
+      const panel = await screen.findByRole("dialog", { name: "Risk" });
+      expect(panel).toHaveTextContent("Brokerage · Jan 1 – Dec 31, 2025");
+      expect(panel).toHaveTextContent("0.80");
+      unmount();
+    }
+  });
+
+  it("offers no risk details when the engine has neither figure", () => {
+    render(<PerformanceGrid performance={performanceResult()} isHoldingsMode />);
+    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
   });
 });

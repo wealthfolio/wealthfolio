@@ -46,6 +46,8 @@ interface AccountMetricsProps {
   isHoldingsMode?: boolean;
   /** The full history is selected. */
   isAllTime?: boolean;
+  /** Names the account in the risk details. */
+  accountName?: string;
   balanceWarning?: {
     label: string;
     onClick: () => void;
@@ -104,6 +106,7 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   balanceLabel,
   isHoldingsMode = false,
   isAllTime = false,
+  accountName,
   balanceWarning,
 }) => {
   const dateFormatting = useDateFormatting();
@@ -361,6 +364,15 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
             isHoldingsMode={isHoldingsMode}
             isAllTime={isAllTime}
             returnView={returnView}
+            itemName={accountName}
+            dateRangeLabel={
+              performance?.period.startDate && performance.period.endDate
+                ? dateFormatting.formatCalendarDateRange(
+                    performance.period.startDate,
+                    performance.period.endDate,
+                  )
+                : ""
+            }
           />
         </CardContent>
         <CardFooter className="mt-auto flex flex-col items-start gap-1 px-3 pt-0 pb-3">

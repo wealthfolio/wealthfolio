@@ -223,7 +223,10 @@
     "max_drawdown": "A queda máxima representa a maior descida percentual entre um pico e um mínimo posterior do valor da carteira no período indicado. Indica o risco de queda.",
     "annualized_return": "A rentabilidade anualizada é a taxa composta anual média do período selecionado. Não é o ganho ou a perda total acumulada.",
     "holdings_volatility": "Volatilidade das variações do valor da conta. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos. Reflete a dimensão das oscilações do valor de mercado.",
-    "holdings_max_drawdown": "Maior queda do valor da conta entre um pico e um mínimo. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos."
+    "holdings_max_drawdown": "Maior queda do valor da conta entre um pico e um mínimo. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos.",
+    "sharpe": "Índice de Sharpe: o retorno anual ponderado no tempo dividido pela volatilidade anual, com taxa livre de risco de 0%. Um valor mais alto significa mais retorno pelas altas e baixas assumidas.",
+    "sortino": "Índice de Sortino: como o Sharpe, mas divide apenas pela volatilidade dos dias de perda, então as altas não contam como risco. Um valor mais alto significa mais retorno pelas quedas assumidas.",
+    "calmar": "Índice de Calmar: o retorno anual ponderado no tempo dividido pela profundidade da pior queda do período. Um valor mais alto significa mais retorno pela queda mais profunda."
   },
   "compare_over_time": "Comparar o desempenho das contas ao longo do tempo",
   "series_table": {

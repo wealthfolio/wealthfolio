@@ -18,10 +18,41 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { differenceInCalendarDays } from "date-fns";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 function numberOrNull(value: number | string | null | undefined): number | null {
   return value == null ? null : Number(value);
+}
+
+/** An info button that says what a ratio measures, on hover or tap. */
+export function RatioInfo({ label, children }: { label: string; children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={100}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            // Stays 16px on touch; the variant's ::after, grown to 46px here, is the tap area.
+            className="text-muted-foreground hover:text-foreground size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
+          />
+        }
+      >
+        <Icons.Info className="h-3 w-3" />
+        <span className="sr-only">{t("common:component.more_info_about", { label })}</span>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        className="w-64 space-y-2 text-start text-xs leading-relaxed font-normal"
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /** A risk ratio to two decimals, or N/A when the engine has none. */
@@ -390,18 +421,23 @@ function RiskReturnMap({ lines }: { lines: RiskLine[] }) {
 function RatioRow({
   label,
   description,
+  info,
   ratio,
   others,
 }: {
   label: string;
   description: string;
+  info: string;
   ratio: number | string | null | undefined;
   others: { line: RiskLine; ratio: number | string | null | undefined }[];
 }) {
   return (
     <div className="py-4">
       <div className="flex items-baseline justify-between gap-4">
-        <div className="min-w-0 text-sm font-medium">{label}</div>
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+          {label}
+          <RatioInfo label={label}>{info}</RatioInfo>
+        </div>
         <RiskRatioValue value={ratio} className="text-lg leading-none font-semibold" />
       </div>
       <div className="text-muted-foreground mt-1 text-xs">{description}</div>
@@ -544,18 +580,21 @@ export function RiskDetailSheet({
               <RatioRow
                 label={t("performance:risk.sharpe")}
                 description={t("performance:risk.sharpe_desc")}
+                info={t("performance:metric_info.sharpe")}
                 ratio={risk.sharpeRatio}
                 others={others((other) => other.sharpeRatio)}
               />
               <RatioRow
                 label={t("performance:risk.sortino")}
                 description={t("performance:risk.sortino_desc")}
+                info={t("performance:metric_info.sortino")}
                 ratio={risk.sortinoRatio}
                 others={others((other) => other.sortinoRatio)}
               />
               <RatioRow
                 label={t("performance:risk.calmar")}
                 description={t("performance:risk.calmar_desc")}
+                info={t("performance:metric_info.calmar")}
                 ratio={risk.calmarRatio}
                 others={others((other) => other.calmarRatio)}
               />

@@ -221,7 +221,10 @@
     "max_drawdown": "Maximum Drawdown represents the largest percentage decline from a peak to a subsequent trough in portfolio value during the specified period. It indicates downside risk.",
     "annualized_return": "Annualized return is the average yearly compounded rate for the selected period. It is not the cumulative total gain or loss.",
     "holdings_volatility": "Volatility of account value changes. Based on daily valuations without adjusting for deposits or withdrawals. Reflects how much the market value fluctuates.",
-    "holdings_max_drawdown": "Largest peak-to-trough decline in account value. Based on daily valuations without adjusting for deposits or withdrawals."
+    "holdings_max_drawdown": "Largest peak-to-trough decline in account value. Based on daily valuations without adjusting for deposits or withdrawals.",
+    "sharpe": "Sharpe ratio: the yearly time-weighted return divided by the yearly volatility, with a 0% risk-free rate. A higher ratio means more return for the ups and downs taken.",
+    "sortino": "Sortino ratio: like Sharpe, but it divides by the volatility of losing days only, so rises do not count as risk. A higher ratio means more return for the falls taken.",
+    "calmar": "Calmar ratio: the yearly time-weighted return divided by the depth of the worst drop in the period. A higher ratio means more return for the deepest fall."
   },
   "compare_over_time": "Compare account performance over time",
   "series_table": {

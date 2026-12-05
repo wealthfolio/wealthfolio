@@ -961,7 +961,12 @@ describe("PerformancePage comparisons", () => {
     renderPage();
 
     const table = await screen.findByRole("table", { name: "Compared series" });
-    expect(within(table).getByRole("columnheader", { name: "Sharpe" })).toBeInTheDocument();
+    const sharpeHeader = within(table).getByRole("columnheader", { name: /^Sharpe/ });
+    await userEvent.click(
+      within(sharpeHeader).getByRole("button", { name: "More info about Sharpe" }),
+    );
+    expect(await screen.findByText(/^Sharpe ratio: the yearly time-weighted/)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     const [portfolioRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
     expect(within(portfolioRow).getByText("1.16")).toBeInTheDocument();
     expect(within(brokerageRow).getByText("N/A")).toBeInTheDocument();
@@ -1054,6 +1059,10 @@ describe("PerformancePage comparisons", () => {
       within(panel).getByRole("button", {
         name: /Brokerage: Annualized TWR 20\.00%, Volatility 20\.00%/,
       }),
+    ).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "More info about Calmar" }));
+    expect(
+      await screen.findByText(/^Calmar ratio: the yearly time-weighted return divided by/),
     ).toBeInTheDocument();
   });
 
