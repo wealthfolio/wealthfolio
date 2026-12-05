@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
-use crate::schema::spending_subscriptions;
+use crate::schema::{spending_activity_payees, spending_subscriptions};
 use crate::spending::payees::{
     find_link, load_directory, require_payee, save_link, ActivityPayeeDB,
 };
@@ -119,15 +119,29 @@ fn save_changed(
     Ok(())
 }
 
-fn delete_all(
+/// Deletes the duplicates of a subscription, and keeps their payments with it.
+fn fold_into(
     tx: &mut DbWriteTx<'_>,
-    subscriptions: impl IntoIterator<Item = Subscription>,
+    kept: &str,
+    duplicates: impl IntoIterator<Item = Subscription>,
 ) -> wealthfolio_core::Result<()> {
-    for subscription in subscriptions {
-        diesel::delete(spending_subscriptions::table.find(&subscription.id))
+    for duplicate in duplicates {
+        let links = spending_activity_payees::table
+            .filter(spending_activity_payees::subscription_id.eq(&duplicate.id))
+            .select(ActivityPayeeDB::as_select())
+            .load::<ActivityPayeeDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        for link in links {
+            let row = ActivityPayeeDB {
+                subscription_id: Some(kept.to_string()),
+                ..link
+            };
+            save_link(tx, &row)?;
+        }
+        diesel::delete(spending_subscriptions::table.find(&duplicate.id))
             .execute(tx.conn())
             .map_err(StorageError::from)?;
-        tx.delete::<SubscriptionDB>(subscription.id);
+        tx.delete::<SubscriptionDB>(duplicate.id);
     }
     Ok(())
 }
@@ -243,15 +257,16 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     }
                     // A duplicate that is not dismissed would count in its place.
                     if status == SubscriptionStatus::Dismissed {
-                        delete_all(tx, duplicates.clone())?;
+                        fold_into(tx, &subscription.id, duplicates.clone())?;
                     }
                     subscription.status = status;
                 }
                 // Its dismissed duplicates would not be duplicates of the new
                 // amount or schedule, and would be listed beside it.
                 if patch.changes_terms() && patch.status != Some(SubscriptionStatus::Dismissed) {
-                    delete_all(
+                    fold_into(
                         tx,
+                        &subscription.id,
                         duplicates.into_iter().filter(Subscription::is_dismissed),
                     )?;
                 }
@@ -289,7 +304,7 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                 let Some(group) = group else {
                     return Ok(id);
                 };
-                delete_all(tx, group.duplicates)?;
+                fold_into(tx, &group.subscription.id, group.duplicates)?;
                 Ok(group.subscription.id)
             })
             .await?;

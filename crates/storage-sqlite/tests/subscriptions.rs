@@ -791,6 +791,48 @@ async fn duplicates_are_shown_once_and_merged_on_request() {
     assert!(fixture.service.merge_duplicates("c").await.is_err());
 }
 
+/// A payment kept with a duplicate, which only its link finds, counts for the
+/// one that counts, and stays with it when the duplicate is merged away.
+#[tokio::test]
+async fn a_payment_kept_with_a_duplicate_stays_with_the_one_that_counts() {
+    let fixture = Fixture::new().await;
+    let paid = fixture.pay("checking", "WITHDRAWAL", "netflix", "2026-03-05", "25");
+    let insert = |id: &str, updated: &str| {
+        fixture.execute(&format!(
+            "INSERT INTO spending_subscriptions VALUES ('{id}', 'netflix', 'outflow', 'EUR', \
+             'monthly', '2026-03-05', '20', 'active', '2026-01-01T00:00:00Z', \
+             '2026-{updated}T00:00:00Z')"
+        ));
+    };
+    insert("a", "03-02");
+    insert("c", "03-01");
+    fixture.execute(&format!(
+        "UPDATE spending_activity_payees SET subscription_id = 'c' WHERE activity_id = '{paid}'"
+    ));
+    let payments = |overview: SubscriptionsOverview| {
+        assert!(overview.proposals.is_empty(), "{:?}", overview.proposals);
+        overview
+            .subscriptions
+            .into_iter()
+            .map(|view| {
+                let ids: Vec<_> = view.payments.into_iter().map(|p| p.activity_id).collect();
+                (view.subscription.id, ids)
+            })
+            .collect::<Vec<_>>()
+    };
+    let kept = vec![("a".to_string(), vec![paid.clone()])];
+    assert_eq!(payments(fixture.overview_on("2026-03-10").await), kept);
+
+    assert_eq!(fixture.service.merge_duplicates("c").await.unwrap(), "a");
+    let moved = fixture.sent_of(SyncEntity::SpendingActivityPayee);
+    assert_eq!(moved.len(), 1);
+    assert_eq!(
+        (moved[0].1.as_str(), &moved[0].2["subscription_id"]),
+        (paid.as_str(), &"a".into())
+    );
+    assert_eq!(payments(fixture.overview_on("2026-03-10").await), kept);
+}
+
 /// A missing payment is not claimed to be unpaid: either none was found, or
 /// the account has nothing from that day yet. Only an active subscription
 /// with a payment says so.
