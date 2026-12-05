@@ -111,20 +111,37 @@ for (const direction of ["ltr", "rtl"]) {
     }
     await api(page, "PUT", "/spending/activity-payees", { activityIds, payeeId: payee.id });
 
-    await page.goto(`${BASE_URL}/insights?tab=spending&stage=where&dir=${direction}`);
-    const found = page.getByRole("region", { name: "Found in your transactions" });
-    await expect(found).toContainText("4 payments, last on");
-    await found.getByRole("button", { name: `Dismiss ${name}` }).click();
-    await expect(page.getByRole("button", { name: `Dismiss ${name}` })).toHaveCount(0);
+    await page.goto(`${BASE_URL}/insights?tab=spending&stage=recurring&dir=${direction}`);
+    // Found payments are listed in place while none is saved; once one is,
+    // as on a database earlier specs used, behind Review.
+    const dismiss = page.getByRole("button", { name: `Dismiss ${name}` });
+    const review = page.getByRole("button", { name: "Review", exact: true });
+    await expect(dismiss.or(review)).toBeVisible();
+    if (await review.isVisible()) await review.click();
+    await expect(page.getByRole("listitem").filter({ has: dismiss })).toContainText(
+      "4 payments, last on",
+    );
+    await dismiss.click();
+    await expect(dismiss).toHaveCount(0);
+    // The review stays open while others are found.
+    if (await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByText(/^\d+ dismissed$/).click();
     await page.getByRole("button", { name: `Confirm ${name}` }).click();
     await expect(page.getByRole("button", { name: `Confirm ${name}` })).toHaveCount(0);
 
-    const saved = page.getByRole("button", { name: new RegExp(`${name}.*Every month · Next on`) });
+    const saved = page.getByRole("button", { name: new RegExp(`${name}.*Every month`) });
     await saved.click();
-    await page.getByRole("dialog").getByRole("button", { name: "Pause", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Mark as paused", exact: true })
+      .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByText(/paused or cancelled$/).click();
+    // Earlier runs on this database leave theirs, of which five show at first.
+    await expect(page.getByRole("button", { name: /Every month · Paused/ }).first()).toBeVisible();
+    const more = page.getByRole("button", { name: "Show more" });
+    if ((await more.count()) > 0) await more.first().click();
     await expect(
       page.getByRole("button", { name: new RegExp(`${name}.*Every month · Paused`) }),
     ).toBeVisible();
