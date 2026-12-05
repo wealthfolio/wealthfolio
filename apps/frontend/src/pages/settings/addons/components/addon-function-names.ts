@@ -152,6 +152,9 @@ export const FUNCTION_DISPLAY_NAMES: Record<string, string> = {
 
   // Network broker
   "network.request": "Send brokered network requests",
+
+  // External links
+  "external-links.openExternal": "Open pages in your browser",
 };
 
 /**

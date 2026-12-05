@@ -406,6 +406,7 @@ export const ALLOWED_API_METHODS = new Set([
   "snapshots.importSnapshots",
   "snapshots.delete",
   "navigation.navigate",
+  "navigation.openExternal",
   "query.invalidateQueries",
   "query.refetchQueries",
   "network.request",
@@ -531,7 +532,11 @@ export class AddonIframeManager {
     const loadPromise = new Promise<AddonRuntimeHandle>((resolve, reject) => {
       runtime = {
         addonId: input.addonId,
-        api: createAddonHostAPI(input.addonId, input.permissions),
+        api: createAddonHostAPI(
+          input.addonId,
+          input.permissions,
+          input.manifest.network?.approvedHosts,
+        ),
         assets: new Map((input.assets ?? []).map((asset) => [asset.id, asset])),
         assetLoads: new Map(),
         code: input.code,

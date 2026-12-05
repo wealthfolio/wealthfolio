@@ -1848,7 +1848,8 @@
       "events_onUpdateError": "Monitor portfolio update errors",
       "events_onSyncStart": "Monitor market sync start",
       "events_onSyncComplete": "Monitor market sync completion",
-      "network_request": "Send brokered network requests"
+      "network_request": "Send brokered network requests",
+      "external-links_openExternal": "Open pages in your browser"
     },
     "categories": {
       "accounts": {
@@ -1930,6 +1931,10 @@
       "network": {
         "name": "Network Access",
         "description": "Access to declared external HTTPS hosts through the host network broker"
+      },
+      "external-links": {
+        "name": "External Links",
+        "description": "Open pages in your browser, only on approved network hosts"
       }
     }
   },

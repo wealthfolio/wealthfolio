@@ -1848,7 +1848,8 @@
       "events_onUpdateError": "監測投資組合更新錯誤",
       "events_onSyncStart": "監測行情同步開始",
       "events_onSyncComplete": "監測行情同步完成",
-      "network_request": "傳送代理網路請求"
+      "network_request": "傳送代理網路請求",
+      "external-links_openExternal": "在瀏覽器中開啟頁面"
     },
     "categories": {
       "accounts": {
@@ -1930,6 +1931,10 @@
       "network": {
         "name": "網路存取",
         "description": "透過主機網路代理存取已宣告的外部 HTTPS 主機"
+      },
+      "external-links": {
+        "name": "外部連結",
+        "description": "在瀏覽器中開啟頁面，僅限已核准的網路主機"
       }
     }
   },

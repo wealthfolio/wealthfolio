@@ -619,10 +619,12 @@ for a scope that mixes holdings and transactions accounts).
 | `accounts`            | High       | Access and create accounts                   |
 | `snapshots`           | High       | Access and modify holdings snapshots         |
 | `network`             | High       | Request declared external HTTPS hosts        |
+| `external-links`      | High       | Open pages on approved network hosts         |
 | `secrets`             | High       | Store and use secrets through the OS keyring |
 
-`ui`, `navigation`, `query`, `toast`, `logger`, and `storage` are baseline
-capabilities and must not be declared as permissions.
+`ui`, `navigation.navigate`, `query`, `toast`, `logger`, and `storage` are
+baseline capabilities and must not be declared as permissions.
+`navigation.openExternal` is not: it requires the `external-links` permission.
 
 ### Declaring Permissions
 
@@ -898,6 +900,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
+| `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
 The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See

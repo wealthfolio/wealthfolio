@@ -2,8 +2,9 @@
 
 Complete reference for Wealthfolio addon APIs. Data APIs require an appropriate
 permission entry in `manifest.json`. The baseline capabilities — `query`,
-`storage`, `toast`, `logger`, navigation, UI integration, and packaged assets —
-are available to every addon and need no declaration.
+`storage`, `toast`, `logger`, `navigation.navigate`, UI integration, and
+packaged assets — are available to every addon and need no declaration.
+`navigation.openExternal` requires the `external-links` permission.
 
 ## Context Overview
 
@@ -120,7 +121,8 @@ imports are intentionally unavailable inside the addon sandbox.
 
 ## Navigation API
 
-Navigate programmatically within the Wealthfolio application.
+Navigate programmatically within the Wealthfolio application, or open an
+external page in the user's browser.
 
 ### Methods
 
@@ -145,6 +147,64 @@ await ctx.api.navigation.navigate("/settings");
 > **Info** **Navigation Routes**: The navigation API uses the same route
 > structure as the main application. Common routes include `/accounts`,
 > `/portfolio`, `/activities`, `/goals`, and `/settings`.
+
+#### `openExternal(url: string): Promise<void>`
+
+Open an HTTPS page in the user's default browser, such as a provider sign-in
+page or your documentation. The sandbox blocks `window.open` and
+`target="_blank"` links, so use this method instead.
+
+It requires the `external-links` permission, and the host checks the URL before
+opening it:
+
+- it must be an absolute `https:` URL without credentials, of at most 4096
+  characters;
+- its host must be one of the addon's `network` hosts the user approved, exact
+  hosts only; wildcard entries such as `*.example.com` are ignored, unlike for
+  `ctx.api.network.request()`;
+- local hosts (`localhost`, `*.local`, `*.localhost`) and IP addresses are
+  refused.
+
+A host you list for links is also reachable through `ctx.api.network.request()`
+if your addon declares the `network` permission, so the user approves both uses
+at once.
+
+Opening a page on a host can send data to it in the URL, just as a network
+request can, which is why only approved hosts are accepted. Wildcards are
+ignored because an opened page runs in the browser: on a domain where anyone can
+publish a page, such as `*.github.io`, it could forward its URL anywhere.
+Redirects that the opened page performs afterwards happen in the browser and are
+not checked.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["openExternal"],
+      "purpose": "Open the provider sign-in page"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+await ctx.api.navigation.openExternal(
+  "https://auth.example.com/start?state=abc",
+);
+```
+
+The promise rejects when the permission is missing or the URL is refused. Older
+hosts without this method reject the call as an unknown method, so keep a
+fallback such as a copy button if your addon supports them.
+
+On the web build, the browser's popup blocker can stop the page from opening
+without rejecting the promise. Call `openExternal` directly from a click
+handler, without awaiting a network request in between, and keep a fallback such
+as showing the link with a copy button.
 
 ---
 

@@ -932,6 +932,21 @@ export interface NavigationAPI {
    * @returns Promise that resolves when navigation is complete
    */
   navigate(route: string): Promise<void>;
+
+  /**
+   * Open an HTTPS page in the user's default browser.
+   *
+   * Requires the `external-links` permission. The URL must be absolute, use
+   * `https:`, carry no credentials, and point to a host the user approved in
+   * the manifest's `network` section: exact hosts only; wildcard entries are
+   * ignored. Local hosts and IP addresses are refused.
+   * @param url The absolute HTTPS URL to open
+   * @returns Promise that resolves once the host has handed the URL to the browser.
+   * On the web build, a popup blocker can stop the page from opening without
+   * rejecting, so call this directly from a click handler and keep a fallback,
+   * such as showing the link with a copy button.
+   */
+  openExternal(url: string): Promise<void>;
 }
 
 /**
