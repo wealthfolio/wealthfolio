@@ -1185,6 +1185,7 @@ const AccountPage = () => {
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
                   isAllTime={selectedIntervalCode === "ALL"}
+                  accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")
                   }

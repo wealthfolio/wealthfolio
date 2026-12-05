@@ -223,7 +223,10 @@
     "max_drawdown": "La perte maximale représente la plus forte diminution en pourcentage entre un sommet et un creux ultérieur de la valeur du portefeuille sur la période indiquée. Elle exprime le risque de baisse.",
     "annualized_return": "Le rendement annualisé est le taux composé annuel moyen de la période sélectionnée. Il ne correspond pas au gain ou à la perte totale cumulée.",
     "holdings_volatility": "Volatilité des variations de valeur du compte. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits. Elle reflète l’ampleur des fluctuations de la valeur de marché.",
-    "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits."
+    "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits.",
+    "sharpe": "Ratio de Sharpe : le rendement annuel pondéré dans le temps divisé par la volatilité annuelle, avec un taux sans risque de 0 %. Un ratio plus élevé signifie plus de rendement pour les hausses et les baisses subies.",
+    "sortino": "Ratio de Sortino : comme Sharpe, mais il divise seulement par la volatilité des jours en perte, donc les hausses ne comptent pas comme un risque. Un ratio plus élevé signifie plus de rendement pour les baisses subies.",
+    "calmar": "Ratio de Calmar : le rendement annuel pondéré dans le temps divisé par la profondeur de la pire baisse de la période. Un ratio plus élevé signifie plus de rendement pour la baisse la plus profonde."
   },
   "compare_over_time": "Comparer l’évolution des performances des comptes",
   "series_table": {

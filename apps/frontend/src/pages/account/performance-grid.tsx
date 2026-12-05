@@ -23,7 +23,9 @@ import {
   shouldDisplayAnnualizedPerformanceReturn,
 } from "@/lib/performance";
 import { cn } from "@/lib/utils";
-import React from "react";
+import { useIsMobileViewport } from "@/hooks/use-platform";
+import { RiskDetailSheet } from "@/pages/performance/risk-detail-sheet";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 export interface PerformanceGridProps {
@@ -37,6 +39,10 @@ export interface PerformanceGridProps {
   isAllTime?: boolean;
   /** The return method the person chose. */
   returnView?: ChosenReturnView;
+  /** Names the account in the risk details. */
+  itemName?: string;
+  /** The measured period, shown in the risk details. */
+  dateRangeLabel?: string;
 }
 
 export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
@@ -47,8 +53,12 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
   isHoldingsMode = false,
   isAllTime = false,
   returnView = "twr",
+  itemName,
+  dateRangeLabel = "",
 }) => {
   const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
+  const [isRiskOpen, setIsRiskOpen] = useState(false);
   if (performanceError) {
     return (
       <div className={cn("w-full", className)}>
@@ -114,6 +124,21 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
   const twrReason = performanceViewReason(performance, "twr") ?? unavailableReason;
   const mwrReason = performanceViewReason(performance, "moneyWeighted") ?? unavailableReason;
   const holdingsReason = performanceViewReason(performance, holdingsView) ?? unavailableReason;
+  const openRisk =
+    volatility !== undefined || maxDrawdown !== undefined ? () => setIsRiskOpen(true) : undefined;
+  const riskSheet = (
+    <RiskDetailSheet
+      open={isRiskOpen}
+      onOpenChange={setIsRiskOpen}
+      result={performance}
+      itemName={itemName}
+      dateRangeLabel={dateRangeLabel}
+      lines={[
+        { id: performance.scope.id, name: itemName ?? "", result: performance, isActive: true },
+      ]}
+      isMobile={isMobile}
+    />
+  );
 
   // For HOLDINGS mode accounts:
   // - TWR/IRR are NOT available (require cash flow tracking)
@@ -158,6 +183,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
                 value={volatility}
                 emptyReason={unavailableReason}
                 infoText={t(HOLDINGS_MODE_VOLATILITY_INFO_KEY)}
+                onOpenDetails={openRisk}
                 isPercentage={true}
                 tone="neutral"
                 className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
@@ -167,12 +193,14 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
                 value={maxDrawdown}
                 emptyReason={unavailableReason}
                 infoText={t(HOLDINGS_MODE_MAX_DRAWDOWN_INFO_KEY)}
+                onOpenDetails={openRisk}
                 isPercentage={true}
                 className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
               />
             </div>
           </CardContent>
         </Card>
+        {riskSheet}
       </div>
     );
   }
@@ -217,6 +245,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
               value={volatility}
               emptyReason={unavailableReason}
               infoText={t(VOLATILITY_INFO_KEY)}
+              onOpenDetails={openRisk}
               isPercentage={true}
               tone="neutral"
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
@@ -226,12 +255,14 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
               value={maxDrawdown}
               emptyReason={unavailableReason}
               infoText={t(MAX_DRAWDOWN_INFO_KEY)}
+              onOpenDetails={openRisk}
               isPercentage={true}
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
             />
           </div>
         </CardContent>
       </Card>
+      {riskSheet}
     </div>
   );
 };

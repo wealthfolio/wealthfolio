@@ -221,7 +221,10 @@
     "max_drawdown": "Der maximale Rückgang bezeichnet den größten prozentualen Verlust vom Höchststand bis zu einem nachfolgenden Tiefststand des Portfoliowerts im angegebenen Zeitraum. Er zeigt das Abwärtsrisiko an.",
     "annualized_return": "Die annualisierte Rendite ist die durchschnittliche jährliche Zinseszinsrate für den gewählten Zeitraum. Sie ist nicht der kumulierte Gesamtgewinn oder -verlust.",
     "holdings_volatility": "Volatilität der Kontowertänderungen. Sie basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen und zeigt, wie stark der Marktwert schwankt.",
-    "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen."
+    "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen.",
+    "sharpe": "Sharpe-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die jährliche Volatilität, mit einem risikofreien Zins von 0 %. Ein höherer Wert bedeutet mehr Rendite für die eingegangenen Schwankungen.",
+    "sortino": "Sortino-Ratio: wie Sharpe, teilt aber nur durch die Volatilität der Verlusttage, sodass Anstiege nicht als Risiko zählen. Ein höherer Wert bedeutet mehr Rendite für die erlittenen Rückgänge.",
+    "calmar": "Calmar-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die Tiefe des größten Rückgangs im Zeitraum. Ein höherer Wert bedeutet mehr Rendite für den tiefsten Rückgang."
   },
   "compare_over_time": "Kontoentwicklung im Zeitverlauf vergleichen",
   "series_table": {

@@ -70,7 +70,7 @@ import {
   type StripHelpItem,
 } from "./performance-view-model";
 import { ComparisonPicker } from "./comparison-picker";
-import { RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
+import { RatioInfo, RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
 
 // Helper function to sort comparison items (accounts first, then symbols)
 export function sortComparisonItems(items: TrackedItem[]): TrackedItem[] {
@@ -828,12 +828,14 @@ function ComparedSeriesTable({
             <th scope="col" className={cn(headClass, "hidden w-28 sm:table-cell")}>
               {t("performance:metric.max_drawdown_short")}
             </th>
-            <th
-              scope="col"
-              className={cn(headClass, "hidden w-20 md:table-cell")}
-              title={t("performance:risk.note")}
-            >
-              {t("performance:risk.sharpe")}
+            <th scope="col" className={cn(headClass, "hidden w-20 md:table-cell")}>
+              <span className="inline-flex items-center gap-1">
+                {t("performance:risk.sharpe")}
+                <RatioInfo label={t("performance:risk.sharpe")}>
+                  <p>{t("performance:metric_info.sharpe")}</p>
+                  <p className="text-muted-foreground">{t("performance:risk.note")}</p>
+                </RatioInfo>
+              </span>
             </th>
             <td aria-hidden className="w-11" />
           </tr>

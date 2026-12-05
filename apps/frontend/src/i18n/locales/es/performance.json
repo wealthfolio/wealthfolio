@@ -223,7 +223,10 @@
     "max_drawdown": "La caída máxima representa el mayor descenso porcentual desde un máximo hasta un mínimo posterior del valor de la cartera durante el periodo indicado. Refleja el riesgo de caída.",
     "annualized_return": "La rentabilidad anualizada es la tasa compuesta anual media del periodo seleccionado. No es la ganancia o pérdida total acumulada.",
     "holdings_volatility": "Volatilidad de los cambios en el valor de la cuenta. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas. Refleja cuánto fluctúa el valor de mercado.",
-    "holdings_max_drawdown": "Mayor caída del valor de la cuenta desde un máximo hasta un mínimo. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas."
+    "holdings_max_drawdown": "Mayor caída del valor de la cuenta desde un máximo hasta un mínimo. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas.",
+    "sharpe": "Ratio de Sharpe: la rentabilidad anual ponderada en el tiempo dividida entre la volatilidad anual, con una tasa libre de riesgo del 0 %. Un valor más alto significa más rentabilidad por las subidas y bajadas asumidas.",
+    "sortino": "Ratio de Sortino: como Sharpe, pero divide solo entre la volatilidad de los días con pérdidas, así que las subidas no cuentan como riesgo. Un valor más alto significa más rentabilidad por las caídas asumidas.",
+    "calmar": "Ratio de Calmar: la rentabilidad anual ponderada en el tiempo dividida entre la profundidad de la peor caída del periodo. Un valor más alto significa más rentabilidad por la caída más profunda."
   },
   "compare_over_time": "Comparar el rendimiento de las cuentas a lo largo del tiempo",
   "series_table": {

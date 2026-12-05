@@ -223,7 +223,10 @@
     "max_drawdown": "Il drawdown massimo rappresenta il maggiore calo percentuale dal picco a un minimo successivo del valore del portafoglio nel periodo indicato. Indica il rischio di ribasso.",
     "annualized_return": "Il rendimento annualizzato è il tasso composto annuo medio del periodo selezionato. Non è il guadagno o la perdita totale cumulata.",
     "holdings_volatility": "Volatilità delle variazioni del valore del conto. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi. Riflette l’entità delle oscillazioni del valore di mercato.",
-    "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi."
+    "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi.",
+    "sharpe": "Indice di Sharpe: il rendimento annuo ponderato nel tempo diviso per la volatilità annua, con un tasso privo di rischio dello 0%. Un valore più alto significa più rendimento per i rialzi e i ribassi subiti.",
+    "sortino": "Indice di Sortino: come Sharpe, ma divide solo per la volatilità dei giorni in perdita, quindi i rialzi non contano come rischio. Un valore più alto significa più rendimento per i ribassi subiti.",
+    "calmar": "Indice di Calmar: il rendimento annuo ponderato nel tempo diviso per la profondità del calo peggiore del periodo. Un valore più alto significa più rendimento per il calo più profondo."
   },
   "compare_over_time": "Confronta l’andamento della performance dei conti",
   "series_table": {
