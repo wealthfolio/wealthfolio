@@ -21,6 +21,7 @@
     "min": "Mín.",
     "max": "Máx.",
     "until": "Até {{date}}",
+    "from": "A partir de {{date}}",
     "saving": "Salvando...",
     "saveChanges": "Salvar alterações",
     "creating": "Criando...",
@@ -259,12 +260,12 @@
     "filteredNet": "Líquido filtrado"
   },
   "period": {
+    "last7Days": "Últimos 7 dias",
+    "custom": "Personalizado",
     "month": "Mês",
     "year": "Ano",
     "previousPeriod": "Período anterior",
     "nextPeriod": "Próximo período",
-    "previousYears": "Anos anteriores",
-    "nextYears": "Anos seguintes",
     "thisMonth": "Este mês",
     "mtdShort": "MTD",
     "lastMonth": "Mês passado",
@@ -273,11 +274,11 @@
     "pickMonth": "Escolher um mês específico",
     "selectMonth": "Selecionar mês",
     "clearMonth": "Limpar seleção de mês",
+    "monthOrYear": "Mês ou ano",
     "chooseMonth": "Escolha um mês",
     "selectDates": "Selecionar datas",
     "startDate": "Data de início",
     "chooseCustomDates": "Escolher datas personalizadas",
-    "invalidRange": "A data de término deve ser igual ou posterior à data de início",
     "endDate": "Data de término"
   },
   "presets": {

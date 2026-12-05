@@ -93,6 +93,16 @@ describe("CSV column auto-mapping", () => {
       ).toMatchObject(saved);
     });
 
+    it("keeps fields a saved template set to Ignore", () => {
+      const saved = { date: "Transaction Date", amount: "", comment: "" };
+      const once = computeFieldMappings([...bankHeaders, ...canonicalHeaders], saved, profile);
+
+      expect(once).toMatchObject(saved);
+      expect(
+        computeFieldMappings([...bankHeaders, ...canonicalHeaders], once, profile),
+      ).toMatchObject(saved);
+    });
+
     it("falls back to auto-detection when a saved column is missing", () => {
       expect(
         computeFieldMappings(

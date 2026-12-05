@@ -324,16 +324,33 @@ export function performanceDateRanges({
   result,
   isSymbol,
   requestedStartDate,
+  benchmarkStartDate,
   formatCalendarDateRange,
 }: {
   result: PerformanceResult | null | undefined;
   isSymbol: boolean;
   requestedStartDate: string | undefined;
+  /** Where benchmarks were requested from: a highlighted account's start can be later. */
+  benchmarkStartDate?: string;
   formatCalendarDateRange: (start: string, end: string) => string;
 }): PerformanceDateRanges {
   const period = result?.period;
-  if (!result || isSymbol || !period?.endDate) {
+  if (!result || !period?.endDate) {
     return { measuredDateRange: null, attributionDateRange: null };
+  }
+  if (isSymbol) {
+    // A benchmark that follows an account starting inside the range covers
+    // only the account's days.
+    const startsInsideRange = Boolean(
+      requestedStartDate && benchmarkStartDate && benchmarkStartDate > requestedStartDate,
+    );
+    return {
+      measuredDateRange:
+        startsInsideRange && benchmarkStartDate
+          ? formatCalendarDateRange(benchmarkStartDate, period.endDate)
+          : null,
+      attributionDateRange: null,
+    };
   }
 
   const amountsStart = result.amounts?.startDate;

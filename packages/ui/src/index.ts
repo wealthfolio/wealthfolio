@@ -20,6 +20,7 @@ export * from "./components/ui/collapsible";
 export * from "./components/ui/command";
 export * from "./components/ui/data-table";
 export * from "./components/ui/date-picker-input";
+export * from "./components/ui/date-range-panel";
 export * from "./components/ui/date-range-picker";
 export * from "./components/ui/dialog";
 export * from "./components/ui/direction";

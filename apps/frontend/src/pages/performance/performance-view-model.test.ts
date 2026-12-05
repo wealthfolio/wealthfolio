@@ -222,6 +222,27 @@ describe("performance-view-model", () => {
     expect(priceOnly.annualizedReturn).toBeNull();
   });
 
+  it("heads a benchmark with the account start it follows inside a bounded range", () => {
+    const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
+    const benchmark = (requestedStartDate: string | undefined, benchmarkStartDate?: string) =>
+      performanceDateRanges({
+        result: sampleResult({ period: { startDate: "2023-03-28", endDate: "2026-03-01" } }),
+        isSymbol: true,
+        requestedStartDate,
+        benchmarkStartDate,
+        formatCalendarDateRange,
+      });
+
+    expect(benchmark("2021-03-01", "2023-03-28")).toEqual({
+      measuredDateRange: "2023-03-28..2026-03-01",
+      attributionDateRange: null,
+    });
+    // Starting with the range, or on ALL, keeps the range's own label.
+    expect(benchmark("2021-03-01", "2021-03-01").measuredDateRange).toBeNull();
+    expect(benchmark("2021-03-01").measuredDateRange).toBeNull();
+    expect(benchmark(undefined, "2023-03-28").measuredDateRange).toBeNull();
+  });
+
   it("resolves heading and attribution date ranges across all tracking modes and windows", () => {
     const formatCalendarDateRange = (start: string, end: string) => `${start}..${end}`;
 

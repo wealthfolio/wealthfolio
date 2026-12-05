@@ -21,6 +21,7 @@
     "min": "最小",
     "max": "最大",
     "until": "{{date}}まで",
+    "from": "{{date}}から",
     "saving": "保存中...",
     "saveChanges": "変更を保存",
     "creating": "作成中...",
@@ -250,12 +251,12 @@
     "filteredNet": "絞り込みの収支"
   },
   "period": {
+    "last7Days": "過去7日間",
+    "custom": "カスタム",
     "month": "月",
     "year": "年",
     "previousPeriod": "前の期間",
     "nextPeriod": "次の期間",
-    "previousYears": "過去の年",
-    "nextYears": "以降の年",
     "thisMonth": "今月",
     "mtdShort": "月初来",
     "lastMonth": "先月",
@@ -264,11 +265,11 @@
     "pickMonth": "特定の月を選択",
     "selectMonth": "月を選択",
     "clearMonth": "月の選択をクリア",
+    "monthOrYear": "月または年",
     "chooseMonth": "月を選択",
     "selectDates": "日付を選択",
     "startDate": "開始日",
     "chooseCustomDates": "任意の日付を選択",
-    "invalidRange": "終了日は開始日以降にしてください",
     "endDate": "終了日"
   },
   "presets": {

@@ -14,7 +14,6 @@ import { PORTFOLIO_SCOPE_ID } from "@/lib/constants";
 import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { returnReasonText, returnViewName, returnViewShortName } from "@/components/return-percent";
 import { useReturnMethod } from "@/hooks/use-return-method";
-import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { DateRange, PerformanceResult, TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -963,8 +962,7 @@ export function usePerformanceChartCard({
   // Benchmarks replay the money of the selected account or portfolio (the
   // first one when a benchmark is selected) for their money-weighted view.
   const { returnView } = useReturnMethod();
-  // Only the money-weighted view shows the replay, so only it asks for one:
-  // a time-weighted page does not reload every benchmark per selected account.
+  // Only the money-weighted view shows the replay, so only it asks for one.
   const benchmarkAnchor = useMemo((): {
     scope: AccountScope;
     /** Named only when multiple accounts are compared so the replay source is clear. */
@@ -991,10 +989,13 @@ export function usePerformanceChartCard({
     errorMessages,
     displayDateRange,
     formattedStartDate: requestedStartDate,
+    benchmarkStartDate,
   } = useCalculatePerformanceHistory({
     selectedItems: isAccountsPending ? [] : selectedItems,
-    dateRange: getPerformanceDateRangeForRequest(dateRange),
+    dateRange,
     benchmarkScope,
+    // Benchmarks start on the selected account's first day, in either view.
+    benchmarkStartItemId: selectedItemId,
   });
 
   const selectedPerformanceData = useMemo(() => {
@@ -1276,9 +1277,10 @@ export function usePerformanceChartCard({
         result: selectedPerformanceData?.result,
         isSymbol: Boolean(selectedPerformanceData?.isSymbol),
         requestedStartDate,
+        benchmarkStartDate,
         formatCalendarDateRange: dateFormatting.formatCalendarDateRange,
       }),
-    [dateFormatting, requestedStartDate, selectedPerformanceData],
+    [benchmarkStartDate, dateFormatting, requestedStartDate, selectedPerformanceData],
   );
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
   const scrubDateLabel =

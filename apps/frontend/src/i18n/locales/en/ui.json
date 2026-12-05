@@ -118,6 +118,7 @@
     "hide": "Hide"
   },
   "datePicker": {
+    "invalidDate": "Enter a valid date.",
     "dateLabel": "Date",
     "pick": "Pick a date",
     "time": "Time",
@@ -126,10 +127,19 @@
     "nextMonth": "Next month",
     "chooseMonth": "Choose month",
     "chooseYear": "Choose year",
+    "chooseDecade": "Choose decade",
     "previousYear": "Previous year",
-    "nextYear": "Next year"
+    "nextYear": "Next year",
+    "previousDecade": "Previous decade",
+    "nextDecade": "Next decade",
+    "previousCentury": "Previous century",
+    "nextCentury": "Next century",
+    "dayPlaceholder": "dd",
+    "monthPlaceholder": "mm",
+    "yearPlaceholder": "yyyy"
   },
   "dateRange": {
+    "reversed": "The start date is after the end date.",
     "pick": "Pick a date range",
     "notSet": "Not set",
     "chooseCustom": "Choose custom date range",

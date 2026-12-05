@@ -119,6 +119,7 @@
     "hide": "Masquer"
   },
   "datePicker": {
+    "invalidDate": "Saisissez une date valide.",
     "dateLabel": "Date",
     "pick": "Choisir une date",
     "time": "Heure",
@@ -127,10 +128,19 @@
     "nextMonth": "Mois suivant",
     "chooseMonth": "Choisir le mois",
     "chooseYear": "Choisir l’année",
+    "chooseDecade": "Choisir la décennie",
     "previousYear": "Année précédente",
-    "nextYear": "Année suivante"
+    "nextYear": "Année suivante",
+    "previousDecade": "Décennie précédente",
+    "nextDecade": "Décennie suivante",
+    "previousCentury": "Siècle précédent",
+    "nextCentury": "Siècle suivant",
+    "dayPlaceholder": "jj",
+    "monthPlaceholder": "mm",
+    "yearPlaceholder": "aaaa"
   },
   "dateRange": {
+    "reversed": "La date de début est postérieure à la date de fin.",
     "pick": "Choisir une plage de dates",
     "notSet": "Non défini",
     "chooseCustom": "Choisir une plage de dates personnalisée",

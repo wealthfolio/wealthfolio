@@ -16,7 +16,8 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
-import { createActivity, deleteActivity, saveActivities, updateActivity } from "@/adapters";
+import { deleteActivity, updateActivity } from "@/adapters";
+import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
 import { useAccounts } from "@/hooks/use-accounts";
@@ -31,7 +32,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { InfiniteScrollTrigger } from "@/components/infinite-scroll-trigger";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { QueryKeys } from "@/lib/query-keys";
-import { cn, formatDateISO } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import type { Account, Activity, ActivityDetails, TaxonomyCategory } from "@/lib/types";
 import { useSettingsContext } from "@/lib/settings-provider";
 
@@ -65,7 +66,14 @@ import {
   type ActivityViewMode,
 } from "@/pages/activity/components/activity-view-controls";
 import { attachTransferCounterpart } from "@/pages/activity/utils/transfer-counterpart";
-import { buildSameAccountFxDuplicate } from "@/pages/activity/utils/duplicate-fx-transfer";
+import { useDuplicateActivity } from "@/pages/activity/hooks/use-duplicate-activity";
+import {
+  ACTIVITY_DATE_RANGE_KEY,
+  fromDateRange,
+  toDateRange,
+  type ActivityDateRangeFilter,
+} from "@/pages/activity/utils/date-range-filter";
+import { clearActivityUrlDateFilters } from "@/pages/activity/utils/url-filters";
 import { ActivityLoanPaymentSheet } from "@/pages/asset/alternative-assets/components/activity-loan-payment-sheet";
 import { getActivityRestrictionLevel } from "@/lib/activity-restrictions";
 import { ActivityType } from "@/lib/constants";
@@ -101,6 +109,7 @@ import {
 } from "../lib/transactions-helpers";
 import { useCashActivityPage, useCashActivitySearch } from "../hooks/use-cash-activity-search";
 import { toActivityDetails } from "../lib/spending-grid";
+import { localDateBoundaryToISOString } from "../lib/timezone";
 import {
   useAssignActivityCategory,
   useBulkAssignCategories,
@@ -188,13 +197,6 @@ function parseDateRangeParams(start: string | null, end: string | null): DateRan
   };
 }
 
-function sameDateRange(a: DateRange | undefined, b: DateRange | undefined): boolean {
-  return (
-    (a?.from ? formatDateISO(a.from) : undefined) ===
-      (b?.from ? formatDateISO(b.from) : undefined) &&
-    (a?.to ? formatDateISO(a.to) : undefined) === (b?.to ? formatDateISO(b.to) : undefined)
-  );
-}
 const SEARCH_DEBOUNCE_MS = 300;
 
 export interface SpendingTransactionsTabHandle {
@@ -268,8 +270,28 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const [amountRange, setAmountRange] = useState<AmountRange>(() =>
       parseAmountRange(urlAmountMin, urlAmountMax),
     );
-    const [dateRange, setDateRange] = useState<DateRange | undefined>(() =>
-      parseDateRangeParams(urlStartDate, urlEndDate),
+    // Shared with the Investments tab and kept across visits. Dates in the URL
+    // (links from the dashboard) win until the date is changed here.
+    const [storedDateRange, setStoredDateRange] = usePersistentState<ActivityDateRangeFilter>(
+      ACTIVITY_DATE_RANGE_KEY,
+      {},
+    );
+    const hasUrlDateRange = urlStartDate != null || urlEndDate != null;
+    const dateRange = useMemo(
+      () =>
+        hasUrlDateRange
+          ? parseDateRangeParams(urlStartDate, urlEndDate)
+          : toDateRange({ from: storedDateRange.from, to: storedDateRange.to }),
+      [hasUrlDateRange, urlStartDate, urlEndDate, storedDateRange.from, storedDateRange.to],
+    );
+    const setDateRange = useCallback(
+      (next: DateRange | undefined) => {
+        setStoredDateRange(fromDateRange(next));
+        if (hasUrlDateRange) {
+          setSearchParams((prev) => clearActivityUrlDateFilters(prev), { replace: true });
+        }
+      },
+      [hasUrlDateRange, setSearchParams, setStoredDateRange],
     );
 
     useEffect(() => {
@@ -306,19 +328,13 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         const next = parseAmountRange(urlAmountMin, urlAmountMax);
         return sameAmountRange(prev, next) ? prev : next;
       });
-      setDateRange((prev) => {
-        const next = parseDateRangeParams(urlStartDate, urlEndDate);
-        return sameDateRange(prev, next) ? prev : next;
-      });
     }, [
       urlAccounts,
       urlAmountMax,
       urlAmountMin,
       urlCategoryId,
-      urlEndDate,
       urlEvents,
       urlSearchQuery,
-      urlStartDate,
       urlStatus,
       urlSubcategoryId,
       urlTypes,
@@ -352,8 +368,6 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setOrDelete("q", searchInputRef.current || null);
       setOrDelete("amountMin", amountRange.min != null ? String(amountRange.min) : null);
       setOrDelete("amountMax", amountRange.max != null ? String(amountRange.max) : null);
-      setOrDelete("from", dateRange?.from ? formatDateISO(dateRange.from) : null);
-      setOrDelete("to", dateRange?.to ? formatDateISO(dateRange.to) : null);
       // Only call setSearchParams when the serialized form actually changed,
       // otherwise React Router still bumps history.
       if (next.toString() !== searchParams.toString()) {
@@ -368,7 +382,6 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedEvents,
       debouncedSearch,
       amountRange,
-      dateRange,
       searchParams,
       setSearchParams,
     ]);
@@ -476,13 +489,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         subcategoryIds: stableArr(selectedSubcategories),
         eventIds: stableArr(selectedEvents),
         status: statusFilter,
-        startDate: dateRange?.from ? dateRange.from.toISOString() : undefined,
+        startDate: dateRange?.from
+          ? localDateBoundaryToISOString(dateRange.from, "start", appTimezone)
+          : undefined,
         endDate: dateRange?.to
-          ? (() => {
-              const end = new Date(dateRange.to);
-              end.setHours(23, 59, 59, 999);
-              return end.toISOString();
-            })()
+          ? localDateBoundaryToISOString(dateRange.to, "end", appTimezone)
           : undefined,
         minAmount: amountRange.min ?? undefined,
         maxAmount: amountRange.max ?? undefined,
@@ -500,6 +511,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedEvents,
       statusFilter,
       dateRange,
+      appTimezone,
       amountRange,
     ]);
 
@@ -621,7 +633,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setSelectedEvents(new Set());
       setAmountRange({ min: null, max: null });
       setDateRange(undefined);
-    }, []);
+    }, [setDateRange]);
 
     const requestKey = useMemo(() => JSON.stringify(gridRequest), [gridRequest]);
     const [lastRequestKey, setLastRequestKey] = useState(requestKey);
@@ -637,17 +649,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       setGridPageIndex(lastGridPage);
     }
 
-    const { mutate: duplicateTransaction } = useMutation({
-      mutationFn: async (row: TransactionRowVM) => {
-        const exchange = await buildSameAccountFxDuplicate(toActivityDetails(row.activity));
-        if (exchange) {
-          const result = await saveActivities({ creates: exchange });
-          if (result.errors.length || result.created.length !== 2) {
-            throw new Error("Failed duplicating transfer pair.");
-          }
-          return result.created[0];
-        }
-        const a = row.activity;
+    const { mutate: duplicateTransaction } = useDuplicateActivity({
+      getActivityDetails: (row: TransactionRowVM) => toActivityDetails(row.activity),
+      buildSingleCopy: ({ activity: a }) => {
         const activityType = getEffectiveCashActivityType(a);
         const supportsBoundary =
           activityType === ActivityType.CREDIT ||
@@ -658,7 +662,12 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           supportsBoundary && typeof flow?.is_external === "boolean"
             ? { flow: { is_external: flow.is_external } }
             : undefined;
-        return createActivity({
+        const flowMetadata =
+          activityType === ActivityType.CREDIT
+            ? cashActivityFlowMetadata(activityType, a.subtype, boundaryMetadata)
+            : boundaryMetadata;
+        const chargeLines = chargeLinesForCopy(a);
+        return {
           idempotencyKey: generateId("manual-duplicate"),
           accountId: a.accountId,
           activityType,
@@ -666,13 +675,12 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           currency: a.currency,
           fxRate: a.fxRate ?? undefined,
           amount: a.amount,
+          fee: a.fee,
+          tax: a.tax,
           activityDate: new Date().toISOString(),
           comment: a.notes,
-          metadata:
-            activityType === ActivityType.CREDIT
-              ? cashActivityFlowMetadata(activityType, a.subtype, boundaryMetadata)
-              : boundaryMetadata,
-        });
+          metadata: flowMetadata || chargeLines ? { ...flowMetadata, ...chargeLines } : undefined,
+        };
       },
       onSuccess: () => {
         invalidateSpendingCaches(qc);
