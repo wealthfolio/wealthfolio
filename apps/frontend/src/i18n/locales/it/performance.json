@@ -209,7 +209,7 @@
     "calmar_desc": "Rendimento annuo per ogni 1% del ribasso massimo",
     "more_return": "Più rendimento",
     "more_volatility": "Più volatilità",
-    "map_hint": "Più la linea tratteggiata è ripida, maggiore è il rendimento per il rischio assunto.",
+    "map_hint": "Più la linea tratteggiata sale, maggiore è il rendimento per il rischio assunto.",
     "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile."
   },
   "metric_info": {

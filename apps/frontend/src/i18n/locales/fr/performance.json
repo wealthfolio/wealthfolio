@@ -209,7 +209,7 @@
     "calmar_desc": "Rendement annuel pour chaque 1 % de la plus forte baisse",
     "more_return": "Plus de rendement",
     "more_volatility": "Plus de volatilité",
-    "map_hint": "Plus la ligne pointillée est raide, plus le rendement est élevé pour le risque pris.",
+    "map_hint": "Plus la ligne pointillée monte, plus le rendement est élevé pour le risque pris.",
     "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé."
   },
   "metric_info": {

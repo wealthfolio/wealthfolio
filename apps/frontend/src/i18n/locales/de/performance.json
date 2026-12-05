@@ -207,7 +207,7 @@
     "calmar_desc": "Jahresrendite je 1 % des größten Rückgangs",
     "more_return": "Mehr Rendite",
     "more_volatility": "Mehr Volatilität",
-    "map_hint": "Je steiler die gestrichelte Linie, desto mehr Rendite für das eingegangene Risiko.",
+    "map_hint": "Je höher die gestrichelte Linie steigt, desto mehr Rendite für das eingegangene Risiko.",
     "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar."
   },
   "metric_info": {
