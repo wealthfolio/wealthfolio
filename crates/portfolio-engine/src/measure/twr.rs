@@ -325,14 +325,28 @@ fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
     Some(period * factor)
 }
 
-/// `annualized_return` is the annualised return the caller reports for the
-/// same window. Calmar, Sharpe and Sortino divide it, so they agree with it
-/// and are absent whenever it is: when the return is unknown, or the window
-/// is too short to annualise.
+/// The annualised return the ratios divide, or why there is none: a window
+/// shorter than `min_days`, or a return missing over a longer one.
+pub(super) fn ratio_return(
+    annualized: Option<Decimal>,
+    start: NaiveDate,
+    end: NaiveDate,
+    min_days: i64,
+) -> Result<Decimal, RatioNote> {
+    annualized.ok_or(if (end - start).num_days() < min_days {
+        RatioNote::UnderAYear
+    } else {
+        RatioNote::IncompleteHistory
+    })
+}
+
+/// `ratio_return` is the annualised return the caller reports for the same
+/// window, or why it has none. Calmar, Sharpe and Sortino divide it, so they
+/// agree with it and are absent, with that reason, whenever it is.
 pub(super) fn risk_from_samples(
     samples: &[RiskSample],
     opening_date: Option<NaiveDate>,
-    annualized_return: Option<Decimal>,
+    ratio_return: Result<Decimal, RatioNote>,
 ) -> Risk {
     let mut risk = Risk {
         volatility: volatility(samples),
@@ -381,15 +395,38 @@ pub(super) fn risk_from_samples(
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
-    if let Some(annualized) = annualized_return {
-        risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
-        // Sharpe and Sortino take the risk-free rate as zero. A loss of 100%
-        // or more is in the return but has no log return, so the deviations
-        // leave it out and cannot divide that return.
-        if usable_log_returns(samples).1.len() == samples.len() {
-            risk.sharpe_ratio = return_over(annualized, risk.volatility);
-            risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
+    let annualized = match ratio_return {
+        Ok(annualized) => annualized,
+        Err(note) => {
+            risk.calmar_unavailable_reason = Some(note);
+            risk.sharpe_unavailable_reason = Some(note);
+            risk.sortino_unavailable_reason = Some(note);
+            return risk;
         }
+    };
+    risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
+    if max_drawdown.is_zero() {
+        risk.calmar_unavailable_reason = Some(RatioNote::NoDrawdown);
+    }
+    // Sharpe and Sortino take the risk-free rate as zero. A loss of 100%
+    // or more is in the return but has no log return, so the deviations
+    // leave it out and cannot divide that return.
+    if usable_log_returns(samples).1.len() < samples.len() {
+        risk.sharpe_unavailable_reason = Some(RatioNote::TotalLoss);
+        risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
+        return risk;
+    }
+    risk.sharpe_ratio = return_over(annualized, risk.volatility);
+    if risk
+        .volatility
+        .is_none_or(|volatility| volatility.is_zero())
+    {
+        risk.sharpe_unavailable_reason = Some(RatioNote::NoVolatility);
+    }
+    let downside = downside_deviation(samples);
+    risk.sortino_ratio = return_over(annualized, downside);
+    if downside.is_none() {
+        risk.sortino_unavailable_reason = Some(RatioNote::NoLosses);
     }
     risk
 }

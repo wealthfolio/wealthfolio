@@ -208,7 +208,15 @@
     "more_return": "Mehr Rendite",
     "more_volatility": "Mehr Volatilität",
     "map_hint": "Je höher die gestrichelte Linie steigt, desto mehr Rendite für das eingegangene Risiko.",
-    "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar."
+    "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar.",
+    "unavailable": {
+      "under_a_year": "Braucht ein Jahr Historie",
+      "incomplete_history": "Einige Werte im Zeitraum fehlen",
+      "no_drawdown": "Kein Rückgang zum Messen",
+      "no_volatility": "Der Wert hat sich nicht bewegt",
+      "no_losses": "Keine Verluste zum Messen",
+      "total_loss": "Nach einem Verlust von 100 % nicht definiert"
+    }
   },
   "metric_info": {
     "time_weighted_return": "Die zeitgewichtete Rendite (TWR) zeigt, wie sich Ihre Anlagen entwickelt haben, als hätten Sie nie Geld ein- oder ausgezahlt. Sie eignet sich für den Vergleich mit einem Index. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",

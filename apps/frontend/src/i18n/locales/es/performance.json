@@ -210,7 +210,15 @@
     "more_return": "Más rentabilidad",
     "more_volatility": "Más volatilidad",
     "map_hint": "Cuanto más sube la línea discontinua, más rentabilidad por el riesgo asumido.",
-    "note": "Tasa libre de riesgo del 0 %. Se muestra a partir de un año de historial, cuando se puede calcular."
+    "note": "Tasa libre de riesgo del 0 %. Se muestra a partir de un año de historial, cuando se puede calcular.",
+    "unavailable": {
+      "under_a_year": "Necesita un año de historial",
+      "incomplete_history": "Faltan algunos valores del periodo",
+      "no_drawdown": "Ninguna caída que medir",
+      "no_volatility": "El valor no se movió",
+      "no_losses": "Ninguna pérdida que medir",
+      "total_loss": "No definido tras una pérdida del 100 %"
+    }
   },
   "metric_info": {
     "time_weighted_return": "La rentabilidad ponderada por tiempo (TWR) muestra cómo les fue a tus inversiones, como si nunca hubieras añadido ni retirado dinero. Úsala para compararla con un índice. A partir de un año, también se muestra como tasa anual.",

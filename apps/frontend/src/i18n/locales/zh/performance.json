@@ -208,7 +208,15 @@
     "more_return": "回报更高",
     "more_volatility": "波动更大",
     "map_hint": "虚线上升得越高，承担单位风险获得的回报越高。",
-    "note": "无风险利率为 0%。有一年历史数据且可计算时显示。"
+    "note": "无风险利率为 0%。有一年历史数据且可计算时显示。",
+    "unavailable": {
+      "under_a_year": "需要一年的历史数据",
+      "incomplete_history": "此期间缺少部分数值",
+      "no_drawdown": "没有可衡量的下跌",
+      "no_volatility": "数值没有变动",
+      "no_losses": "没有可衡量的亏损",
+      "total_loss": "亏损 100% 后无定义"
+    }
   },
   "metric_info": {
     "time_weighted_return": "时间加权回报（TWR）显示假设您从未存入或取出资金时的投资表现。用于与指数比较。期间达到一年或以上时，也会显示年化回报率。",

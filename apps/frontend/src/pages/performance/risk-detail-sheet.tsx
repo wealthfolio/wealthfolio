@@ -1,5 +1,5 @@
 import { performanceViewAnnualized, performanceViewSeries } from "@/lib/performance";
-import type { PerformanceResult, ReturnData } from "@/lib/types";
+import type { PerformanceResult, ReturnData, RiskRatioNote } from "@/lib/types";
 import { cn, parseLocalDate } from "@/lib/utils";
 import {
   Button,
@@ -23,6 +23,20 @@ import { useTranslation } from "react-i18next";
 
 function numberOrNull(value: number | string | null | undefined): number | null {
   return value == null ? null : Number(value);
+}
+
+const RATIO_NOTE_KEYS = {
+  UNDER_A_YEAR: "performance:risk.unavailable.under_a_year",
+  INCOMPLETE_HISTORY: "performance:risk.unavailable.incomplete_history",
+  NO_DRAWDOWN: "performance:risk.unavailable.no_drawdown",
+  NO_VOLATILITY: "performance:risk.unavailable.no_volatility",
+  NO_LOSSES: "performance:risk.unavailable.no_losses",
+  TOTAL_LOSS: "performance:risk.unavailable.total_loss",
+} as const satisfies Record<RiskRatioNote, string>;
+
+/** The translation key for why the engine left a ratio out, if it said. */
+export function ratioNoteKey(note: RiskRatioNote | null | undefined) {
+  return note ? RATIO_NOTE_KEYS[note] : undefined;
 }
 
 /** An info button that says what a ratio measures, on hover or tap. */
@@ -423,14 +437,19 @@ function RatioRow({
   description,
   info,
   ratio,
+  reason,
   others,
 }: {
   label: string;
   description: string;
   info: string;
   ratio: number | string | null | undefined;
+  /** Why the ratio is missing, shown only when it is. */
+  reason?: RiskRatioNote | null;
   others: { line: RiskLine; ratio: number | string | null | undefined }[];
 }) {
+  const { t } = useTranslation();
+  const reasonKey = ratioNoteKey(reason);
   return (
     <div className="py-4">
       <div className="flex items-baseline justify-between gap-4">
@@ -440,7 +459,12 @@ function RatioRow({
         </div>
         <RiskRatioValue value={ratio} className="text-lg leading-none font-semibold" />
       </div>
-      <div className="text-muted-foreground mt-1 text-xs">{description}</div>
+      <div className="text-muted-foreground mt-1 flex items-baseline justify-between gap-4 text-xs">
+        <span className="min-w-0">{description}</span>
+        {ratio == null && reasonKey && (
+          <span className="text-muted-foreground/80 shrink-0 text-end">{t(reasonKey)}</span>
+        )}
+      </div>
       {others.length > 0 && (
         <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
           {others.map((other) => (
@@ -582,6 +606,7 @@ export function RiskDetailSheet({
                 description={t("performance:risk.sharpe_desc")}
                 info={t("performance:metric_info.sharpe")}
                 ratio={risk.sharpeRatio}
+                reason={risk.sharpeUnavailableReason}
                 others={others((other) => other.sharpeRatio)}
               />
               <RatioRow
@@ -589,6 +614,7 @@ export function RiskDetailSheet({
                 description={t("performance:risk.sortino_desc")}
                 info={t("performance:metric_info.sortino")}
                 ratio={risk.sortinoRatio}
+                reason={risk.sortinoUnavailableReason}
                 others={others((other) => other.sortinoRatio)}
               />
               <RatioRow
@@ -596,6 +622,7 @@ export function RiskDetailSheet({
                 description={t("performance:risk.calmar_desc")}
                 info={t("performance:metric_info.calmar")}
                 ratio={risk.calmarRatio}
+                reason={risk.calmarUnavailableReason}
                 others={others((other) => other.calmarRatio)}
               />
             </div>
