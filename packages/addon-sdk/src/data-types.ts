@@ -1561,6 +1561,12 @@ export interface SnapshotImportResult {
 // Spending budget and event configuration shared by the public host API.
 export type BudgetTargetType = 'category' | 'group_buffer';
 export type BudgetRolloverTargetType = 'category' | 'group';
+/**
+ * How a budget target is expected to be spent across its month:
+ * `linear` spreads it evenly, `monthly_on_day` spends it once on `dueDay`
+ * (rent, subscriptions). Pacing decides the on-track status.
+ */
+export type BudgetPacing = 'linear' | 'monthly_on_day';
 
 export interface BudgetGroup {
   id: string;
@@ -1608,6 +1614,9 @@ export interface BudgetTarget {
   categoryId: string | null;
   groupId: string | null;
   amount: string;
+  pacing: BudgetPacing;
+  /** 1–31 for `monthly_on_day` (clamped to the month's length), otherwise null. */
+  dueDay: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1620,6 +1629,13 @@ export interface NewBudgetTarget {
   categoryId?: string | null;
   groupId?: string | null;
   amount: string;
+  /** Omit to keep the stored pacing (a new month override inherits the default's). */
+  pacing?: BudgetPacing;
+  /**
+   * 1–31. Required with `monthly_on_day`. Sent without `pacing`, it moves the due day
+   * of a target that is already once-a-month; a linear target rejects it.
+   */
+  dueDay?: number | null;
 }
 
 export interface BudgetRolloverSetting {
