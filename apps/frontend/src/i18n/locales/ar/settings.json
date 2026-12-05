@@ -2056,7 +2056,8 @@
       "events_onUpdateError": "مراقبة أخطاء تحديث المحفظة",
       "events_onSyncStart": "مراقبة بدء مزامنة السوق",
       "events_onSyncComplete": "مراقبة اكتمال مزامنة السوق",
-      "network_request": "إرسال طلبات الشبكة عبر وسيط التطبيق"
+      "network_request": "إرسال طلبات الشبكة عبر وسيط التطبيق",
+      "external-links_openExternal": "فتح الصفحات في متصفحك"
     },
     "categories": {
       "accounts": {
@@ -2138,6 +2139,10 @@
       "network": {
         "name": "الوصول إلى الشبكة",
         "description": "الوصول إلى مضيفي HTTPS الخارجيين المصرح بهم عبر وسيط الشبكة في التطبيق المضيف"
+      },
+      "external-links": {
+        "name": "الروابط الخارجية",
+        "description": "فتح الصفحات في متصفحك، على مضيفي الشبكة المعتمدين فقط"
       }
     }
   },

@@ -607,6 +607,35 @@ fn test_detect_addon_permissions_allocation_targets() {
 }
 
 #[test]
+fn test_detect_addon_permissions_external_links() {
+    let addon_files = vec![AddonFile {
+        name: "addon.js".to_string(),
+        content: r#"
+            export default async function enable(ctx) {
+                await ctx.api.navigation.navigate("/settings");
+                await ctx.api.navigation.openExternal("https://example.com/help");
+            }
+        "#
+        .to_string(),
+        is_main: true,
+    }];
+
+    let detected_permissions = detect_addon_permissions(&addon_files);
+    let external_links = detected_permissions
+        .iter()
+        .find(|permission| permission.category == "external-links")
+        .expect("external-links permission should be detected");
+    let detected_functions: Vec<&str> = external_links
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+
+    assert_eq!(detected_functions, vec!["openExternal"]);
+    assert!(external_links.functions.iter().all(|f| !f.is_declared));
+}
+
+#[test]
 fn spending_metadata_writes_and_budgets_are_detected_under_explicit_high_risk_categories() {
     let files=vec![AddonFile{name:"addon.js".into(),content:r#"
         ctx.api.spending.getContext(); ctx.api.spending.getBudget(); ctx.api.spending.getEvents(); ctx.api.spending.getEventTypes();

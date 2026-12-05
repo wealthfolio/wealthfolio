@@ -377,6 +377,7 @@ export interface InternalHostAPI {
 
   // Navigation functions
   navigateToRoute(route: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
 
   // Query functions
   getQueryClient(): unknown;
@@ -981,6 +982,10 @@ export function createSDKHostAPIBridge(
     navigation: {
       navigate: async (route: string) => {
         return internalAPI.navigateToRoute(route);
+      },
+      openExternal: async (url: string) => {
+        guard?.assertCanUse("external-links", "openExternal");
+        return internalAPI.openExternalUrl(url);
       },
     },
 

@@ -1821,7 +1821,8 @@
       "events_onUpdateError": "포트폴리오 업데이트 오류 모니터링",
       "events_onSyncStart": "시장 동기화 시작 모니터링",
       "events_onSyncComplete": "시장 동기화 완료 모니터링",
-      "network_request": "중개 네트워크 요청 보내기"
+      "network_request": "중개 네트워크 요청 보내기",
+      "external-links_openExternal": "브라우저에서 페이지 열기"
     },
     "categories": {
       "accounts": {
@@ -1903,6 +1904,10 @@
       "network": {
         "name": "네트워크 접근",
         "description": "호스트 네트워크 중개자를 통해 선언된 외부 HTTPS 호스트에 접근"
+      },
+      "external-links": {
+        "name": "외부 링크",
+        "description": "승인된 네트워크 호스트에 한해 브라우저에서 페이지 열기"
       }
     }
   },

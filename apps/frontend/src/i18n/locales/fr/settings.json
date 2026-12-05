@@ -1900,7 +1900,8 @@
       "events_onUpdateError": "Suivre les erreurs de mise à jour du portefeuille",
       "events_onSyncStart": "Suivre le démarrage de la synchronisation du marché",
       "events_onSyncComplete": "Suivre la fin de la synchronisation du marché",
-      "network_request": "Envoyer des requêtes réseau relayées"
+      "network_request": "Envoyer des requêtes réseau relayées",
+      "external-links_openExternal": "Ouvrir des pages dans votre navigateur"
     },
     "categories": {
       "accounts": {
@@ -1982,6 +1983,10 @@
       "network": {
         "name": "Accès réseau",
         "description": "Accès aux hôtes HTTPS externes déclarés via le relais réseau de l’application hôte"
+      },
+      "external-links": {
+        "name": "Liens externes",
+        "description": "Ouvrir des pages dans votre navigateur, uniquement sur les hôtes réseau approuvés"
       }
     }
   },

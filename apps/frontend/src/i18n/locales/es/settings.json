@@ -1900,7 +1900,8 @@
       "events_onUpdateError": "Supervisar errores de actualización de la cartera",
       "events_onSyncStart": "Supervisar el inicio de la sincronización de mercado",
       "events_onSyncComplete": "Supervisar la finalización de la sincronización de mercado",
-      "network_request": "Enviar solicitudes de red intermediadas"
+      "network_request": "Enviar solicitudes de red intermediadas",
+      "external-links_openExternal": "Abrir páginas en su navegador"
     },
     "categories": {
       "accounts": {
@@ -1982,6 +1983,10 @@
       "network": {
         "name": "Acceso a la red",
         "description": "Acceso a servidores HTTPS externos declarados a través del intermediario de red de la aplicación anfitriona"
+      },
+      "external-links": {
+        "name": "Enlaces externos",
+        "description": "Abrir páginas en su navegador, solo en servidores de red aprobados"
       }
     }
   },

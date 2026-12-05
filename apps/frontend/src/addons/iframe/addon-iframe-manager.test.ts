@@ -26,6 +26,7 @@ import {
 import { resetAddonSandboxRuntimeAssetsForTest } from "./addon-sandbox-assets";
 import { setAddonLocalizationSnapshot } from "./addon-sandbox-localization";
 import { loadAddonAsset } from "@/adapters";
+import { createAddonHostAPI } from "@/addons/addons-runtime-context";
 import { backendError, BackendError } from "@/lib/backend-error";
 
 const input = {
@@ -253,6 +254,22 @@ describe("AddonIframeManager", () => {
     await manager.stopAllAddons();
     await cancelled;
     expect(onStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes only the approved network hosts to the addon host API", async () => {
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon({
+      ...input,
+      manifest: {
+        ...input.manifest,
+        network: { allowedHosts: ["a.example", "b.example"], approvedHosts: ["a.example"] },
+      },
+    });
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    expect(createAddonHostAPI).toHaveBeenLastCalledWith("test-addon", undefined, ["a.example"]);
+    await manager.stopAllAddons();
+    await cancelled;
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {
