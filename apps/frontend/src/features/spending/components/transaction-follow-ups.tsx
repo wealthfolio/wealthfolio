@@ -70,11 +70,16 @@ export function useTransactionFollowUps() {
   /** After a category was chosen for a transaction that has a payee. */
   const offerCategory = useCallback(
     async (activityId: string, category: CategoryChoice) => {
-      toast.dismiss(CATEGORY_OFFER);
+      // A new offer replaces the last one in place. Dismissing it first would
+      // remove the new one too when it comes within two frames: sonner applies
+      // a dismissal by its ID two frames late.
       try {
         const activity = await getActivity(activityId);
         const payee = activity?.payee;
-        if (!payee) return;
+        if (!payee) {
+          toast.dismiss(CATEGORY_OFFER);
+          return;
+        }
         const { items } = await searchCashActivities({
           payeeIds: [payee.id],
           status: "uncategorized",
@@ -102,6 +107,7 @@ export function useTransactionFollowUps() {
         });
       } catch {
         // The change itself was saved; there is just nothing to offer.
+        toast.dismiss(CATEGORY_OFFER);
       }
     },
     [t],
@@ -110,14 +116,17 @@ export function useTransactionFollowUps() {
   /** After a payee was chosen for a transaction. */
   const offerPayee = useCallback(
     async (activityId: string) => {
-      toast.dismiss(PAYEE_OFFER);
+      // As for the category: replaced in place, dismissed only for nothing.
       try {
         const [activity, activities] = await Promise.all([
           getActivity(activityId),
           listSimilarActivities(activityId),
         ]);
         const payee = activity?.payee;
-        if (!payee || activities.length === 0) return;
+        if (!payee || activities.length === 0) {
+          toast.dismiss(PAYEE_OFFER);
+          return;
+        }
         toast(t("spending:followUp.payee", { count: activities.length }), {
           id: PAYEE_OFFER,
           duration: OFFER_DURATION,
@@ -128,6 +137,7 @@ export function useTransactionFollowUps() {
         });
       } catch {
         // As above.
+        toast.dismiss(PAYEE_OFFER);
       }
     },
     [t],

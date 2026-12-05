@@ -200,6 +200,9 @@ it("offers nothing for a transaction without a payee, or when it cannot look", a
   await offerPayee();
   expect(mocks.toast).not.toHaveBeenCalled();
   expect(mocks.toast.error).not.toHaveBeenCalled();
+  // An offer of an earlier change goes, as it no longer fits.
+  expect(mocks.toast.dismiss).toHaveBeenCalledWith("category-follow-up");
+  expect(mocks.toast.dismiss).toHaveBeenCalledWith("payee-follow-up");
 });
 
 it("offers a payee for similar rows, and can be tried again", async () => {
@@ -209,6 +212,8 @@ it("offers a payee for similar rows, and can be tried again", async () => {
   const { user, offerPayee } = setup();
   await offerPayee();
   expect(offered()?.[0]).toBe("2 similar transactions have no payee.");
+  // Replaced in place: a dismissal by ID would also take the new offer away.
+  expect(mocks.toast.dismiss).not.toHaveBeenCalled();
   act(() => offered()?.[1].action?.onClick());
   const apply = await screen.findByRole("button", { name: "Apply to 2" });
   await user.click(apply);
