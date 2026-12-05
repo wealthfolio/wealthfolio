@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeAddonExternalUrl } from "./addon-external-url";
 
-const APPROVED = ["auth.example.com", "*.provider.example", "Docs.Example.org."];
+const APPROVED = ["auth.example.com", "tilisy.provider.example", "Docs.Example.org."];
 
 describe("normalizeAddonExternalUrl", () => {
   it("returns the normalized URL for an approved HTTPS host", () => {
@@ -18,19 +18,19 @@ describe("normalizeAddonExternalUrl", () => {
     );
   });
 
-  it("matches approved hosts like the network broker", () => {
+  it("matches approved hosts exactly", () => {
     expect(normalizeAddonExternalUrl("https://tilisy.provider.example/x", APPROVED)).toBe(
       "https://tilisy.provider.example/x",
-    );
-    expect(normalizeAddonExternalUrl("https://a.b.provider.example/", APPROVED)).toBe(
-      "https://a.b.provider.example/",
     );
     // Approved entries are trimmed, lowercased and stripped of trailing dots.
     expect(normalizeAddonExternalUrl("https://docs.example.org/help", APPROVED)).toBe(
       "https://docs.example.org/help",
     );
-    // A wildcard does not cover the bare domain, and suffixes must match a label.
+    // Neither parent domains, subdomains nor look-alike suffixes match.
     expect(() => normalizeAddonExternalUrl("https://provider.example/", APPROVED)).toThrow(
+      "not an approved network host",
+    );
+    expect(() => normalizeAddonExternalUrl("https://a.tilisy.provider.example/", APPROVED)).toThrow(
       "not an approved network host",
     );
     expect(() => normalizeAddonExternalUrl("https://evilprovider.example/", APPROVED)).toThrow(
@@ -42,6 +42,20 @@ describe("normalizeAddonExternalUrl", () => {
     expect(() =>
       normalizeAddonExternalUrl("https://auth.example.com.evil.test/", APPROVED),
     ).toThrow("not an approved network host");
+  });
+
+  it("ignores approved wildcard entries, unlike the network broker", () => {
+    const approved = ["*.provider.example", "*.github.io"];
+    for (const url of [
+      "https://tilisy.provider.example/",
+      "https://a.b.provider.example/",
+      "https://attacker.github.io/?d=1",
+      "https://provider.example/",
+    ]) {
+      expect(() => normalizeAddonExternalUrl(url, approved)).toThrow(
+        "not an approved network host",
+      );
+    }
   });
 
   it("refuses every URL when no host is approved", () => {

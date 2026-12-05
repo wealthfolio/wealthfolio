@@ -159,9 +159,9 @@ opening it:
 
 - it must be an absolute `https:` URL without credentials, of at most 4096
   characters;
-- its host must be one of the addon's `network` hosts the user approved, matched
-  like `ctx.api.network.request()` (`*.example.com` covers subdomains, not
-  `example.com` itself);
+- its host must be one of the addon's `network` hosts the user approved, exact
+  hosts only; wildcard entries such as `*.example.com` are ignored, unlike for
+  `ctx.api.network.request()`;
 - local hosts (`localhost`, `*.local`, `*.localhost`) and IP addresses are
   refused.
 
@@ -170,9 +170,11 @@ if your addon declares the `network` permission, so the user approves both uses
 at once.
 
 Opening a page on a host can send data to it in the URL, just as a network
-request can, which is why only approved hosts are accepted. Declare the exact
-host rather than a wildcard where you can. Redirects that the opened page
-performs afterwards happen in the browser and are not checked.
+request can, which is why only approved hosts are accepted. Wildcards are
+ignored because an opened page runs in the browser: on a domain where anyone can
+publish a page, such as `*.github.io`, it could forward its URL anywhere.
+Redirects that the opened page performs afterwards happen in the browser and are
+not checked.
 
 ```json
 {

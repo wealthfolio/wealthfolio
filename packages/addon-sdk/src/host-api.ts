@@ -938,7 +938,8 @@ export interface NavigationAPI {
    *
    * Requires the `external-links` permission. The URL must be absolute, use
    * `https:`, carry no credentials, and point to a host the user approved in
-   * the manifest's `network` section. Local hosts and IP addresses are refused.
+   * the manifest's `network` section: exact hosts only; wildcard entries are
+   * ignored. Local hosts and IP addresses are refused.
    * @param url The absolute HTTPS URL to open
    * @returns Promise that resolves once the host has handed the URL to the browser.
    * On the web build, a popup blocker can stop the page from opening without
