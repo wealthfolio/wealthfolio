@@ -28,9 +28,11 @@ import { Card } from "@wealthfolio/ui/components/ui/card";
 
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
+import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
 
 import { usePayeeSuggestions } from "../../../hooks/use-payees";
+import { formatZonedDateKey } from "../../../lib/timezone";
 import { useSubscriptionText } from "../../../hooks/use-subscription-text";
 import { useSubscriptionMutations, useSubscriptions } from "../../../hooks/use-subscriptions";
 import type {
@@ -55,7 +57,7 @@ const LABEL = "text-muted-foreground/70 text-2xs font-semibold tracking-[0.12em]
 
 type Order = "soonest" | "biggest";
 
-/** YYYY-MM-DD in the user's day. */
+/** YYYY-MM-DD of a date as it is written, with no timezone. */
 function dayKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
     date.getDate(),
@@ -67,10 +69,17 @@ function daysBetween(from: string, to: string) {
   return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 }
 
+/** Today as YYYY-MM-DD in the app's timezone, as the server counts days. */
+function useToday() {
+  const { settings } = useSettingsContext();
+  return formatZonedDateKey(new Date(), settings?.timezone?.trim() || undefined);
+}
+
 function useDaysAway() {
   const { t } = useTranslation();
+  const today = useToday();
   return (date: string) => {
-    const days = daysBetween(dayKey(new Date()), date);
+    const days = daysBetween(today, date);
     // A date that passed says only itself.
     if (days < 0) return null;
     if (days === 0) return t("spending:recurring.today");
@@ -212,7 +221,7 @@ function Summary({
   const { formatCalendarDate } = useDateFormatting();
   const spending = totals.find(({ direction }) => direction === "outflow");
   const income = totals.find(({ direction }) => direction === "inflow");
-  const month = dayKey(new Date()).slice(0, 7);
+  const month = useToday().slice(0, 7);
   const groups = groupByMonth(active, month);
   // Of what is paid out, as the bar and what is left are.
   const paidCount = groups.paid.filter(isSpending).length;
@@ -320,7 +329,7 @@ function YourRecurring({
 }) {
   const { t } = useTranslation();
   const [order, setOrder] = useState<Order>("soonest");
-  const month = dayKey(new Date()).slice(0, 7);
+  const month = useToday().slice(0, 7);
   const lastPaid = (subscription: SubscriptionView) =>
     subscription.payments[subscription.payments.length - 1]?.date ?? "";
   const sort = (rows: SubscriptionView[], date: (subscription: SubscriptionView) => string) =>
@@ -449,9 +458,9 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
   const { formatCalendarDate } = useDateFormatting();
   const weekStartsOn = useDateFnsLocale().options?.weekStartsOn ?? 0;
   const [offset, setOffset] = useState(0);
-  const today = new Date();
-  const todayKey = dayKey(today);
-  const first = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+  const todayKey = useToday();
+  const [year, monthOfYear] = todayKey.split("-").map(Number);
+  const first = new Date(year, monthOfYear - 1 + offset, 1);
   const month = dayKey(first).slice(0, 7);
   const days = new Map<string, DayEntry[]>();
   const add = (date: string, entry: DayEntry) => days.set(date, [...(days.get(date) ?? []), entry]);
