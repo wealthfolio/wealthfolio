@@ -635,12 +635,6 @@ pub(super) fn performance_core(
         }
     }
 
-    let risk = if full {
-        risk_from_samples(&risk_samples, Some(actual_start))
-    } else {
-        Risk::default()
-    };
-
     let holdings_value_return = if holdings {
         Some(if holdings_flows_unavailable {
             (None, None)
@@ -697,6 +691,17 @@ pub(super) fn performance_core(
             ret,
             ret.is_none().then(|| holdings_return_reason(Metric::Twr)),
         )
+    };
+    // Over the days the chain covers, as money-weighted does.
+    let twr_annualized = if full {
+        annualize(twr.start.unwrap_or(actual_start), actual_end, twr_period)
+    } else {
+        None
+    };
+    let risk = if full {
+        risk_from_samples(&risk_samples, Some(actual_start), twr_annualized)
+    } else {
+        Risk::default()
     };
     let (return_on_cost, return_on_cost_reason) = match holdings_value_return {
         Some((_, all_time_return)) if start_opt.is_none() => (
@@ -804,12 +809,7 @@ pub(super) fn performance_core(
         Returns {
             twr: ReturnView {
                 period: twr_period.map(|v| v.round_dp(STORED_PRECISION)),
-                annualized: if full {
-                    // Over the days the chain covers, as money-weighted does.
-                    annualize(twr.start.unwrap_or(actual_start), actual_end, twr_period)
-                } else {
-                    None
-                },
+                annualized: twr_annualized,
                 series: if twr_period.is_some() {
                     series
                 } else {

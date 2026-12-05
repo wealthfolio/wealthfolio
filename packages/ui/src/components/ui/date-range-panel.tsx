@@ -20,7 +20,7 @@ export interface DateRangePanelDraft {
 }
 
 interface DateRangePanelProps {
-  /** The range the panel opens with; edits stay a draft until the caller applies them. */
+  /** The seed range until the first edit, when the panel takes ownership of its draft. */
   defaultValue: DateRangePanelValue | undefined;
   /** Called with the draft after each edit. */
   onChange: (draft: DateRangePanelDraft) => void;
@@ -30,6 +30,10 @@ interface DateRangePanelProps {
   allowOpenEnded?: boolean;
   /** Months shown side by side in the calendar. */
   visibleMonths?: 1 | 2;
+  /** A focused endpoint can be edited independently. */
+  independentEndpoints?: boolean;
+  /** Show separate month and year navigation buttons above the days. */
+  directMonthYearJumps?: boolean;
   /** Labels of the two fields; "Start" and "End" by default. */
   labels?: { start: string; end: string };
   className?: string;
@@ -60,8 +64,7 @@ export function canApplyDateRange(draft: DateRangePanelValue | undefined, allowO
 /**
  * Start and End fields over a calendar, editing a draft range. In the calendar
  * a first click picks the start and a second the end, the same day twice for
- * that day alone; once the End field has been used, a click sets only the end,
- * with no start or one on or before it, and otherwise starts a new range.
+ * that day alone. A focused endpoint can also target the next calendar pick.
  */
 export function DateRangePanel({
   defaultValue,
@@ -69,6 +72,8 @@ export function DateRangePanel({
   onSubmit,
   allowOpenEnded = false,
   visibleMonths = 1,
+  independentEndpoints = false,
+  directMonthYearJumps = independentEndpoints,
   labels,
   className,
 }: DateRangePanelProps) {
@@ -76,18 +81,18 @@ export function DateRangePanel({
   const id = React.useId();
   const timeZone = getLocalTimeZone();
 
-  const [draft, setDraft] = React.useState<Draft>({ from: defaultValue?.from, to: defaultValue?.to });
+  const [editedDraft, setDraft] = React.useState<Draft>();
+  const draft = editedDraft ?? { from: defaultValue?.from, to: defaultValue?.to };
   // Fields holding text that does not read as a date, such as a date half typed.
   const [unreadable, setUnreadable] = React.useState<Record<Side, boolean>>({ from: false, to: false });
   // Bumped when a calendar click rewrites both fields, even with an unchanged date.
-  const [resetKey, setResetKey] = React.useState(0);
   // After a first click in the calendar, the next one at or after it is the end.
+  const [calendarSelection, setCalendarSelection] = React.useState({ from: 0, to: 0 });
   const [awaitingEnd, setAwaitingEnd] = React.useState(false);
-  const [activeSide, setActiveSide] = React.useState<Side>("from");
+  const [activeSide, setActiveSide] = React.useState<Side>();
   const [hovered, setHovered] = React.useState<CalendarDate | null>(null);
-  const [focused, setFocused] = React.useState<CalendarDate>(
-    () => toCalendarDate(defaultValue?.from ?? defaultValue?.to) ?? today(timeZone),
-  );
+  const [focusedDate, setFocused] = React.useState<CalendarDate>();
+  const focused = focusedDate ?? toCalendarDate(defaultValue?.from ?? defaultValue?.to) ?? today(timeZone);
 
   const update = (next: Draft, nextUnreadable: Record<Side, boolean>) => {
     setDraft(next);
@@ -98,33 +103,33 @@ export function DateRangePanel({
     });
   };
 
-  const handleTyped = (side: Side, date: Date | undefined) => {
+  const handleTyped = (side: Side, date: Date | undefined | "unreadable") => {
     setAwaitingEnd(false);
-    update({ ...draft, [side]: date }, { ...unreadable, [side]: false });
+    if (date === "unreadable") {
+      update(draft, { ...unreadable, [side]: true });
+    } else {
+      update({ ...draft, [side]: date }, { ...unreadable, [side]: false });
+    }
   };
 
-  const handleReadable = (side: Side, readable: boolean) => {
-    update(draft, { ...unreadable, [side]: !readable });
-  };
-
-  // A click writes the dates into both fields, replacing what they held.
   const pickDay = (value: CalendarDate) => {
     const day = value.toDate(timeZone);
-    const readable = { from: false, to: false };
-    const from = draft.from;
-    setResetKey((key) => key + 1);
-    if (from ? day >= from && (awaitingEnd || activeSide === "to") : activeSide === "to") {
+    if (independentEndpoints && activeSide) {
+      setCalendarSelection((selection) => ({ ...selection, [activeSide]: selection[activeSide] + 1 }));
       setAwaitingEnd(false);
-      update({ from, to: day }, readable);
+      update({ ...draft, [activeSide]: day }, { ...unreadable, [activeSide]: false });
       return;
     }
-    setAwaitingEnd(true);
-    update({ from: day, to: undefined }, readable);
+    const from = draft.from;
+    const pickingEnd = from ? day >= from && (awaitingEnd || activeSide === "to") : activeSide === "to";
+    setCalendarSelection((selection) => ({ from: selection.from + 1, to: selection.to + 1 }));
+    setAwaitingEnd(!pickingEnd);
+    update(pickingEnd ? { from, to: day } : { from: day, to: undefined }, { from: false, to: false });
   };
 
   const from = toCalendarDate(draft.from);
   const to = toCalendarDate(draft.to);
-  const anchor = awaitingEnd || activeSide === "to" ? from : undefined;
+  const anchor = awaitingEnd || (!independentEndpoints && activeSide === "to") ? from : undefined;
   const preview = anchor && hovered && hovered.compare(anchor) >= 0 ? hovered : null;
   const highlight: CalendarRangeHighlight = {
     start: from ?? null,
@@ -152,13 +157,7 @@ export function DateRangePanel({
   ];
 
   return (
-    <div
-      className={cn("space-y-3", className)}
-      // Pressing the calendar leaves the focus in the field being typed in.
-      onMouseDown={(event) => {
-        if (!(event.target as Element).closest("input")) event.preventDefault();
-      }}
-    >
+    <div className={cn("space-y-3", className)}>
       <div className="grid grid-cols-2 gap-3">
         {fields.map(({ side, label }) => (
           <div key={side} className="min-w-0 space-y-1">
@@ -169,17 +168,33 @@ export function DateRangePanel({
               id={`${id}-${side}`}
               value={draft[side]}
               onChange={(date) => handleTyped(side, date)}
-              onReadableChange={(readable) => handleReadable(side, readable)}
+              resetKey={calendarSelection[side]}
               onTypedMonth={setFocused}
-              onFocus={() => setActiveSide(side)}
+              onFocus={() => {
+                setActiveSide(side);
+                if (independentEndpoints) {
+                  setAwaitingEnd(false);
+                  const picked = toCalendarDate(draft[side]);
+                  if (picked) setFocused(picked);
+                }
+              }}
               onKeyDown={(event) => handleKeyDown(side, event)}
-              resetKey={resetKey}
               isInvalid={reversed}
+              className={independentEndpoints && activeSide === side && !reversed ? "border-ring" : undefined}
             />
           </div>
         ))}
       </div>
-      <div className="flex justify-center">
+      {independentEndpoints && reversed && (
+        <p role="alert" className="text-destructive text-xs">
+          {t("ui:dateRange.reversed")}
+        </p>
+      )}
+      <div
+        className="flex justify-center"
+        // Pressing the day calendar leaves focus in the field being typed in.
+        onMouseDown={(event) => event.preventDefault()}
+      >
         <Calendar
           aria-label={t("ui:dateRange.pick", "Pick a date range")}
           keepFieldFocus
@@ -189,6 +204,7 @@ export function DateRangePanel({
           onChange={(day) => pickDay(day as CalendarDate)}
           rangeHighlight={highlight}
           visibleMonths={visibleMonths}
+          directMonthYearJumps={directMonthYearJumps}
         />
       </div>
     </div>

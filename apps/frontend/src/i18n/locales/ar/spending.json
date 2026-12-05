@@ -786,11 +786,14 @@
     "title": "الميزانية الإجمالية"
   },
   "period": {
+    "last7Days": "آخر 7 أيام",
+    "custom": "مخصص",
     "month": "شهر",
     "year": "سنة",
     "previousPeriod": "الفترة السابقة",
     "nextPeriod": "الفترة التالية",
     "chooseCustomDates": "اختر تواريخ مخصصة",
+    "monthOrYear": "شهر أو سنة",
     "chooseMonth": "اختر شهرًا",
     "clearMonth": "مسح اختيار الشهر",
     "endDate": "تاريخ الانتهاء",

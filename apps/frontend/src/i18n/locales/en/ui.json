@@ -118,6 +118,7 @@
     "hide": "Hide"
   },
   "datePicker": {
+    "invalidDate": "Enter a valid date.",
     "dateLabel": "Date",
     "pick": "Pick a date",
     "time": "Time",
@@ -138,6 +139,7 @@
     "yearPlaceholder": "yyyy"
   },
   "dateRange": {
+    "reversed": "The start date is after the end date.",
     "pick": "Pick a date range",
     "notSet": "Not set",
     "chooseCustom": "Choose custom date range",

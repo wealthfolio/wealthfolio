@@ -251,6 +251,8 @@
     "filteredNet": "筛选净额"
   },
   "period": {
+    "last7Days": "最近 7 天",
+    "custom": "自定义",
     "month": "月",
     "year": "年",
     "previousPeriod": "上一个期间",
@@ -263,6 +265,7 @@
     "pickMonth": "选择特定月份",
     "selectMonth": "选择月份",
     "clearMonth": "清除月份选择",
+    "monthOrYear": "月份或年份",
     "chooseMonth": "选择月份",
     "selectDates": "选择日期",
     "startDate": "开始日期",

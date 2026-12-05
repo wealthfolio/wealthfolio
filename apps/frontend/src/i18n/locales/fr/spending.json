@@ -260,6 +260,8 @@
     "filteredNet": "Net filtré"
   },
   "period": {
+    "last7Days": "7 derniers jours",
+    "custom": "Personnalisé",
     "month": "Mois",
     "year": "Année",
     "previousPeriod": "Période précédente",
@@ -272,6 +274,7 @@
     "pickMonth": "Choisir un mois précis",
     "selectMonth": "Sélectionner un mois",
     "clearMonth": "Effacer la sélection du mois",
+    "monthOrYear": "Mois ou année",
     "chooseMonth": "Choisir un mois",
     "selectDates": "Sélectionner les dates",
     "startDate": "Date de début",

@@ -50,8 +50,8 @@ export interface ReportsRange {
 export function periodToReportsRange(
   period: ReportsPeriod,
   timezone?: string | null,
+  now = new Date(),
 ): ReportsRange {
-  const now = new Date();
   const today = getZonedDateParts(now, timezone);
 
   // For MTD/This month we span the full calendar month so "X days left in May"

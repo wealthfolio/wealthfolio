@@ -118,6 +118,7 @@
     "hide": "隱藏"
   },
   "datePicker": {
+    "invalidDate": "請輸入有效的日期。",
     "dateLabel": "日期",
     "pick": "選取日期",
     "time": "時間",
@@ -138,6 +139,7 @@
     "yearPlaceholder": "年"
   },
   "dateRange": {
+    "reversed": "開始日期晚於結束日期。",
     "pick": "選取日期範圍",
     "notSet": "未設定",
     "chooseCustom": "選取自訂日期範圍",

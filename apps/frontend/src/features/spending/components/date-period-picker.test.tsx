@@ -26,6 +26,24 @@ const day = (name: string) => screen.getByRole("button", { name: new RegExp(`(^|
 // Role queries scan the open calendar, so on shared CI runners a test can
 // exceed the default 5s.
 describe("DatePeriodPicker", { timeout: 15_000 }, () => {
+  it("offers configured presets above the calendar tabs", async () => {
+    const user = userEvent.setup();
+    const onPresetSelect = vi.fn();
+    render(
+      <DatePeriodPicker
+        customMonth={null}
+        onCustomMonthChange={vi.fn()}
+        presetIds={["lastMonth", "all"]}
+        onPresetSelect={onPresetSelect}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Select dates/ }));
+    expect(screen.getByRole("tab", { name: "Month", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Last month" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "All Time" }));
+    expect(onPresetSelect).toHaveBeenCalledWith("all", undefined);
+  });
+
   it("selects a completed year from the decades, and clears the year", async () => {
     const user = userEvent.setup();
     const onYear = vi.fn();
@@ -103,7 +121,7 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
       />,
     );
     await open(user);
-    await user.click(screen.getByRole("button", { name: /^Month$/ }));
+    await user.click(screen.getByRole("tab", { name: "Month" }));
     expect(screen.getByRole("button", { name: "January 2024" })).toHaveAttribute(
       "aria-pressed",
       "false",
@@ -115,12 +133,11 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
   it("selects a month in one click, months after the last one being disabled", async () => {
     const { user, onCustomMonthChange } = setup();
     await open(user);
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose custom dates" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Custom" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "September 2026" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "July 2026" }));
     expect(onCustomMonthChange).toHaveBeenCalledWith("2026-07");
-    expect(screen.queryByRole("button", { name: "Choose custom dates" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Custom" })).not.toBeInTheDocument();
   });
 
   it("climbs from the months to the years and the decades to reach an old month", async () => {
@@ -132,6 +149,33 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     await user.click(screen.getByRole("button", { name: "1994" }));
     await user.click(screen.getByRole("button", { name: "March 1994" }));
     expect(onCustomMonthChange).toHaveBeenCalledWith("1994-03");
+  });
+
+  it("keeps tab navigation and restores grid focus after choosing a year with Enter", async () => {
+    const user = userEvent.setup();
+    const onMonth = vi.fn();
+    render(
+      <DatePeriodPicker
+        customMonth={null}
+        maxMonth="2026-08"
+        maxYear={2025}
+        onCustomMonthChange={onMonth}
+        onCustomYearChange={vi.fn()}
+        onCustomRangeChange={vi.fn()}
+      />,
+    );
+    await open(user);
+    const monthTab = screen.getByRole("tab", { name: "Month" });
+    await user.click(monthTab);
+    expect(monthTab).toHaveFocus();
+
+    screen.getByRole("button", { name: /^2026\s*Choose year$/ }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "2026" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{Enter}");
+    expect(screen.getByRole("button", { name: "August 2024" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(onMonth).toHaveBeenCalledWith("2024-09");
   });
 
   it("picks a custom range in two clicks over two months, applied with Apply", async () => {
@@ -177,7 +221,7 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
   it("enables Apply once both typed dates are complete and in order, a single day included", async () => {
     const { user, onCustomRangeChange } = setup();
     await open(user);
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     const apply = () => screen.getByRole("button", { name: "Apply" });
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-06-10" } });
     expect(screen.getByLabelText("Start date")).toHaveValue("06/10/2025");
@@ -196,7 +240,7 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
   it("applies with Enter once both dates are typed, moving from Start to End before", async () => {
     const { user, onCustomRangeChange } = setup();
     await open(user);
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     await user.click(screen.getByLabelText("Start date"));
     await user.keyboard("06102025{Enter}");
     expect(screen.getByLabelText("End date")).toHaveFocus();
@@ -222,7 +266,7 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
       />,
     );
     await open(user);
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     await user.click(screen.getByLabelText("Start date"));
     await user.keyboard("06102025");
     // An Enter that confirms an input method composition leaves the picker open.
@@ -235,17 +279,16 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     });
   });
 
-  it("enables Apply on the restored dates after leaving a half-typed date for the months", async () => {
-    const { user, onCustomRangeChange } = setup(range);
+  it("keeps half-typed dates when switching tabs", async () => {
+    const { user } = setup(range);
     await open(user);
     await user.tripleClick(screen.getByLabelText("Start date"));
     await user.keyboard("0601");
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Choose a month" }));
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
-    expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
-    await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(onCustomRangeChange).toHaveBeenCalledWith(range);
+    await user.click(screen.getByRole("tab", { name: "Month" }));
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    expect(screen.getByLabelText("Start date")).toHaveValue("06/01");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   it("reopens the active range in its fields, and keeps it when switching to the months and back", async () => {
@@ -253,11 +296,61 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
     await open(user);
     expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
     expect(screen.getByLabelText("End date")).toHaveValue("12/31/2025");
-    await user.click(screen.getByRole("button", { name: "Choose a month" }));
-    expect(screen.queryByRole("button", { name: "Choose a month" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByRole("tab", { name: "Month" }));
+    expect(screen.queryByRole("textbox", { name: "Start date" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     expect(screen.getByLabelText("Start date")).toHaveValue("01/01/2025");
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Custom", selected: true })).toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    "uses late history to seed Custom (already open: %s)",
+    async (openCustom) => {
+      const user = userEvent.setup();
+      const onCustomRangeChange = vi.fn();
+      const props = {
+        customMonth: null,
+        onCustomRangeChange,
+        onCustomMonthChange: vi.fn(),
+      };
+      const { rerender } = render(
+        <DatePeriodPicker {...props} initialCustomRange={{ from: undefined, to: range.to }} />,
+      );
+      await open(user);
+      const custom = screen.getByRole("tab", { name: "Custom" });
+      if (openCustom) {
+        await user.click(custom);
+        expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+        await user.click(screen.getByLabelText("Start date"));
+      }
+      rerender(<DatePeriodPicker {...props} initialCustomRange={range} />);
+      if (!openCustom) await user.click(custom);
+      const start = screen.getByLabelText("Start date");
+      expect(start).toHaveValue("01/01/2025");
+      if (openCustom) expect(start).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Apply" }));
+      expect(onCustomRangeChange).toHaveBeenCalledWith(range);
+    },
+  );
+
+  it("preserves a partially typed date when late history arrives", async () => {
+    const user = userEvent.setup();
+    const props = {
+      customMonth: null,
+      onCustomMonthChange: vi.fn(),
+      onCustomRangeChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <DatePeriodPicker {...props} initialCustomRange={{ from: undefined, to: range.to }} />,
+    );
+    await open(user);
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    const start = screen.getByLabelText("Start date");
+    await user.type(start, "02");
+    rerender(<DatePeriodPicker {...props} initialCustomRange={range} />);
+    expect(start).toHaveValue("02");
+    expect(start).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   it("clears the active custom range", async () => {
@@ -275,7 +368,7 @@ describe("DatePeriodPicker", { timeout: 15_000 }, () => {
       "aria-pressed",
       "true",
     );
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
     expect(screen.getByLabelText("Start date")).toHaveValue("02/01/2024");
     expect(screen.getByLabelText("End date")).toHaveValue("02/29/2024");
   });

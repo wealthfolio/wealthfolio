@@ -253,6 +253,8 @@
     "selectedNet": "所選交易淨額"
   },
   "period": {
+    "last7Days": "最近 7 天",
+    "custom": "自訂",
     "month": "月",
     "year": "年",
     "previousPeriod": "上一個期間",
@@ -267,6 +269,7 @@
     "clearMonth": "清除月份選取",
     "selectDates": "選擇日期",
     "chooseCustomDates": "選擇自訂日期",
+    "monthOrYear": "月份或年份",
     "chooseMonth": "選擇月份",
     "startDate": "開始日期",
     "endDate": "結束日期"

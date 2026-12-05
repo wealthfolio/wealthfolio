@@ -210,14 +210,7 @@ pub fn unavailable_performance_metrics(
             }
         },
         attribution: PerformanceAttribution::default(),
-        risk: PerformanceRisk {
-            volatility: None,
-            max_drawdown: None,
-            peak_date: None,
-            trough_date: None,
-            recovery_date: None,
-            drawdown_duration_days: None,
-        },
+        risk: PerformanceRisk::default(),
         data_quality: PerformanceDataQuality {
             status: DataQualityStatus::NoData,
             warnings: Vec::new(),
@@ -305,7 +298,7 @@ impl Default for PerformanceAttribution {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceRisk {
     pub volatility: Option<Decimal>,
@@ -314,6 +307,18 @@ pub struct PerformanceRisk {
     pub trough_date: Option<NaiveDate>,
     pub recovery_date: Option<NaiveDate>,
     pub drawdown_duration_days: Option<i64>,
+    /// Annualised return divided by the depth of the maximum drawdown.
+    pub calmar_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised volatility, with a zero
+    /// risk-free rate.
+    pub sharpe_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised downside deviation: losses
+    /// below zero only, the target a zero risk-free rate implies.
+    pub sortino_ratio: Option<Decimal>,
+    /// Number of return observations in the series the figures above were
+    /// computed from. Volatility, and so Sharpe and Sortino, use the same
+    /// observations less any loss of 100% or more, which has no log return.
+    pub period_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -524,14 +529,7 @@ mod tests {
                 return_on_cost: PerformanceReturnView::default(),
             },
             attribution: PerformanceAttribution::default(),
-            risk: PerformanceRisk {
-                volatility: None,
-                max_drawdown: None,
-                peak_date: None,
-                trough_date: None,
-                recovery_date: None,
-                drawdown_duration_days: None,
-            },
+            risk: PerformanceRisk::default(),
             data_quality: PerformanceDataQuality {
                 status: DataQualityStatus::Partial,
                 warnings: vec!["display warning".to_string()],

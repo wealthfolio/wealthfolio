@@ -118,6 +118,7 @@
     "hide": "Ausblenden"
   },
   "datePicker": {
+    "invalidDate": "Gib ein gültiges Datum ein.",
     "dateLabel": "Datum",
     "pick": "Datum auswählen",
     "time": "Uhrzeit",
@@ -138,6 +139,7 @@
     "yearPlaceholder": "jjjj"
   },
   "dateRange": {
+    "reversed": "Das Startdatum liegt nach dem Enddatum.",
     "pick": "Datumsbereich auswählen",
     "notSet": "Nicht festgelegt",
     "chooseCustom": "Benutzerdefinierten Datumsbereich auswählen",

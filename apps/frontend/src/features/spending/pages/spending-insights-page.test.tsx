@@ -676,7 +676,13 @@ describe("period shared with the dashboard", () => {
     await user.click(screen.getByRole("button", { name: "Next period" }));
     expect(sharedPick()).toEqual({ kind: "spending", code: "MTD" });
     await user.click(screen.getByRole("button", { name: "Select dates" }));
-    await user.click(screen.getByRole("button", { name: "Choose custom dates" }));
+    expect(screen.getByRole("tab", { name: "Month" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Custom" }));
+    expect(screen.getByRole("tab", { name: "Year" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+    const picker = within(screen.getByRole("dialog"));
+    expect(picker.getAllByRole("button", { name: /Choose month$/ })).toHaveLength(2);
+    expect(picker.getAllByRole("button", { name: /Choose year$/ })).toHaveLength(2);
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-03-08" } });
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-03-10" } });
     await user.click(screen.getByRole("button", { name: "Apply" }));

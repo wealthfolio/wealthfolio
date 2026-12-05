@@ -1,27 +1,44 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DateRangePanel, FormattingProvider, type DateRangePanelValue } from "@wealthfolio/ui";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import {
+  DateRangePanel,
+  FormattingProvider,
+  type DateRangePanelDraft,
+  type DateRangePanelValue,
+} from "@wealthfolio/ui";
 import { describe, expect, it, vi } from "vitest";
+import arUi from "@/i18n/locales/ar/ui.json";
+import deUi from "@/i18n/locales/de/ui.json";
 
 interface Options {
   locale?: string;
   uiLocale?: string;
   allowOpenEnded?: boolean;
   visibleMonths?: 1 | 2;
+  independentEndpoints?: boolean;
 }
 
 function renderPanel(
   initial?: DateRangePanelValue,
-  { locale = "en-GB", uiLocale = "en", allowOpenEnded = true, visibleMonths = 1 }: Options = {},
+  {
+    locale = "en-GB",
+    uiLocale = "en",
+    allowOpenEnded = true,
+    visibleMonths = 1,
+    independentEndpoints = false,
+  }: Options = {},
 ) {
   const user = userEvent.setup();
-  const onChange = vi.fn();
+  const onChange = vi.fn<(draft: DateRangePanelDraft) => void>();
   render(
     <FormattingProvider locale={locale} uiLocale={uiLocale}>
       <DateRangePanel
         defaultValue={initial}
         allowOpenEnded={allowOpenEnded}
         visibleMonths={visibleMonths}
+        independentEndpoints={independentEndpoints}
         onChange={onChange}
       />
     </FormattingProvider>,
@@ -98,6 +115,110 @@ describe("DateRangePanel typing", () => {
     expect(field("Start")).toHaveAttribute("aria-invalid", "true");
     expect(field("End")).toHaveAttribute("aria-invalid", "true");
     expect(draft()?.canApply).toBe(false);
+  });
+
+  it.each([
+    ["sv-SE", "yyyy-mm-dd"],
+    ["en-US", "mm/dd/yyyy"],
+    ["de-DE", "dd.mm.yyyy"],
+    ["ar-EG", "dd/mm/yyyy"],
+  ])("uses a format placeholder for %s", (locale, placeholder) => {
+    const { field } = renderPanel(undefined, { locale, uiLocale: "en" });
+    expect(field("Start")).toHaveAttribute("placeholder", placeholder);
+    expect(field("End")).toHaveAttribute("placeholder", placeholder);
+  });
+
+  it.each([
+    ["de", "de-DE", "tt.mm.jjjj"],
+    ["ar", "sv-SE", "\u2067سنة\u2069-\u2067شهر\u2069-\u2067يوم\u2069"],
+  ])("localizes the %s placeholder in %s date order", async (uiLocale, locale, placeholder) => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: uiLocale,
+      fallbackLng: false,
+      resources: { ar: { ui: arUi }, de: { ui: deUi } },
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <FormattingProvider locale={locale} uiLocale={uiLocale}>
+          <DateRangePanel
+            defaultValue={undefined}
+            onChange={vi.fn()}
+            labels={{ start: "Start", end: "End" }}
+          />
+        </FormattingProvider>
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Start" })).toHaveAttribute(
+      "placeholder",
+      placeholder,
+    );
+    expect(screen.getByRole("textbox", { name: "End" })).toHaveAttribute(
+      "placeholder",
+      placeholder,
+    );
+  });
+
+  it.each([
+    ["en-GB", "15/03/2026"],
+    ["ar-EG", "١٥/٠٣/٢٠٢٦"],
+  ])("accepts Arabic digits with the %s formatting region", async (locale, displayedDate) => {
+    const { user, field, draft } = renderPanel(undefined, { locale, uiLocale: "ar" });
+
+    await user.click(field("Start"));
+    await user.paste("١٥\u200f/٠٣\u200f/٢٠٢٦");
+    expect(field("Start")).toHaveValue(displayedDate);
+    expect(draft()?.range?.from).toEqual(day("2026-03-15"));
+
+    await user.click(field("End"));
+    await user.keyboard("١٥٠٣٢٠٢٦");
+    expect(field("End")).toHaveValue(displayedDate);
+    expect(draft()).toEqual({
+      range: { from: day("2026-03-15"), to: day("2026-03-15") },
+      canApply: true,
+    });
+  });
+
+  it("accepts a pasted date with its regional trailing punctuation", async () => {
+    const { user, field, draft } = renderPanel(undefined, { locale: "ko-KR" });
+    await user.click(field("Start"));
+    await user.paste("2026. 3. 15.");
+    expect(draft()).toEqual({ range: { from: day("2026-03-15"), to: undefined }, canApply: true });
+  });
+
+  it("formats composed text only when the input method commits it", () => {
+    const { field, draft } = renderPanel(undefined, { locale: "ja-JP" });
+    const input = field("Start");
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "２０２６０３１５" } });
+    expect(input).toHaveValue("２０２６０３１５");
+    expect(draft()?.canApply).toBe(false);
+
+    fireEvent.compositionEnd(input);
+    expect(input).toHaveValue("2026/03/15");
+    expect(draft()).toEqual({ range: { from: day("2026-03-15"), to: undefined }, canApply: true });
+  });
+
+  it("preserves an invalid paste and distinguishes a partial date from a blank field", async () => {
+    const { user, field, draft } = renderPanel({ from: undefined, to: day("2026-04-20") });
+
+    await user.click(field("Start"));
+    await user.paste("bad date");
+    expect(field("Start")).toHaveValue("bad date");
+    expect(field("Start")).toHaveAccessibleDescription(/Enter a valid date/);
+    expect(draft()?.canApply).toBe(false);
+
+    await user.clear(field("Start"));
+    await user.keyboard("1503");
+    await user.tab();
+    expect(field("Start")).toHaveValue("15/03");
+    expect(field("Start")).toHaveAccessibleDescription(/Enter a valid date/);
+    expect(draft()?.canApply).toBe(false);
+
+    await user.clear(field("Start"));
+    expect(field("Start")).not.toHaveAttribute("aria-invalid");
+    expect(draft()).toEqual({ range: { from: undefined, to: day("2026-04-20") }, canApply: true });
   });
 
   it("empties a cleared field", async () => {
@@ -263,6 +384,20 @@ describe("DateRangePanel calendar", () => {
     expect(field("Start")).toHaveValue("");
   });
 
+  it("keeps invalid Start text when selecting End in the calendar", async () => {
+    const { user, field, draft } = renderPanel(
+      { from: day("2026-01-10"), to: day("2026-01-20") },
+      { independentEndpoints: true },
+    );
+    await user.tripleClick(field("Start"));
+    await user.keyboard("invalid");
+    await user.click(field("End"));
+    await user.click(dayButton("25 January 2026"));
+    expect(field("Start")).toHaveValue("invalid");
+    expect(field("End")).toHaveValue("25/01/2026");
+    expect(draft()?.canApply).toBe(false);
+  });
+
   it("shows two months side by side, each title opening its own months", async () => {
     const { user } = renderPanel({ from: day("2026-01-10"), to: undefined }, { visibleMonths: 2 });
 
@@ -285,6 +420,35 @@ describe("DateRangePanel calendar", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^December 2025\s*Choose month$/ }));
     expect(screen.getByRole("group", { name: "2025" })).toBeInTheDocument();
+  });
+
+  it("can open either visible month's year or month directly", async () => {
+    const { user, field, draft } = renderPanel(
+      { from: day("2026-12-10"), to: day("2027-01-20") },
+      { independentEndpoints: true, visibleMonths: 2 },
+    );
+    await user.click(field("Start"));
+    await user.click(screen.getByRole("button", { name: "January 2027 Choose year" }));
+    expect(screen.getByRole("button", { name: /^2027$/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^2024$/ }));
+    await user.click(screen.getByRole("button", { name: "June 2024" }));
+    expect(field("Start")).toHaveFocus();
+    expect(draft()).toBeUndefined();
+    await user.click(dayButton("15 June 2024"));
+    expect(draft()?.range).toEqual({ from: day("2024-06-15"), to: day("2027-01-20") });
+
+    await user.click(screen.getByRole("button", { name: "June 2024 Choose month" }));
+    expect(screen.getByRole("button", { name: "February 2024" })).toBeInTheDocument();
+  });
+
+  it("moves keyboard focus into the year grid when opening it from the header", async () => {
+    const { user } = renderPanel({ from: day("2026-01-10") }, { independentEndpoints: true });
+    const yearJump = screen.getByRole("button", { name: "January 2026 Choose year" });
+    yearJump.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: /^2026$/ })).toHaveFocus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.getByRole("button", { name: "January 2027" })).toHaveFocus();
   });
 
   it("keeps the focus in the field while moving through the calendar's levels", async () => {
