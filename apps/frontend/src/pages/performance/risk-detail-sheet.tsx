@@ -462,7 +462,7 @@ function RatioRow({
       <div className="text-muted-foreground mt-1 flex items-baseline justify-between gap-4 text-xs">
         <span className="min-w-0">{description}</span>
         {ratio == null && reasonKey && (
-          <span className="text-muted-foreground/80 shrink-0 text-end">{t(reasonKey)}</span>
+          <span className="text-muted-foreground/80 min-w-0 text-end">{t(reasonKey)}</span>
         )}
       </div>
       {others.length > 0 && (

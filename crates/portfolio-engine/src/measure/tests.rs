@@ -1874,3 +1874,23 @@ fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
 
     assert_ratios_divide_the_reported_annualized_return(&result);
 }
+
+#[test]
+fn sharpe_and_sortino_say_values_are_missing_with_a_single_return() {
+    let currency = Currency::parse("USD").unwrap();
+    // Two closes a year apart: one return, a 10% fall. Neither deviation can
+    // be taken from it, yet the value moved and lost.
+    let prices = quotes(&[("2025-01-01", dec!(100)), ("2026-01-02", dec!(90))]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.risk.calmar_ratio.is_some());
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [
+            None,
+            Some(RatioNote::IncompleteHistory),
+            Some(RatioNote::IncompleteHistory),
+        ]
+    );
+}

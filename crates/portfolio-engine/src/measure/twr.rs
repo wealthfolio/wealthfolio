@@ -416,6 +416,12 @@ pub(super) fn risk_from_samples(
         risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
         return risk;
     }
+    // Neither deviation can be taken from a single return.
+    if samples.len() < 2 {
+        risk.sharpe_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        risk.sortino_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        return risk;
+    }
     risk.sharpe_ratio = return_over(annualized, risk.volatility);
     if risk
         .volatility
