@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -79,11 +79,30 @@ impl SubscriptionService {
             newest_by_account,
         } = self.cash.recurring_payments(since, as_of, timezone).await?;
 
+        // A payment kept with a duplicate is kept with the one that counts.
+        let kept_as: HashMap<String, String> = saved
+            .iter()
+            .flat_map(|saved| {
+                saved
+                    .duplicates
+                    .iter()
+                    .map(|duplicate| (duplicate.id.clone(), saved.subscription.id.clone()))
+            })
+            .collect();
+
         // In order, so the result is the same each time.
         let mut series: BTreeMap<(String, PaymentDirection, String), Series> = BTreeMap::new();
         for found in payments {
             let key = (found.payee.id, found.direction, found.currency);
-            series.entry(key).or_default().payments.push(found.payment);
+            let mut payment = found.payment;
+            if let Some(kept) = payment
+                .subscription_id
+                .as_ref()
+                .and_then(|id| kept_as.get(id))
+            {
+                payment.subscription_id = Some(kept.clone());
+            }
+            series.entry(key).or_default().payments.push(payment);
         }
         for saved in saved {
             let Subscription {
