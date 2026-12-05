@@ -643,18 +643,19 @@ The opt-in `market-data:configure` scope grants three tools:
 - `create_custom_provider` creates a public HTTPS feed. Its sources may declare
   a `credentialHeader` name. Such a provider is saved disabled, with a secret
   reference that the user fills in under **Settings → Market Data**. After
-  saving the key in the provider editor, test and enable the provider in the app.
+  saving the key in the provider editor, test and enable the provider in the
+  app.
 - `update_custom_provider` edits an unauthenticated public provider by
   `CUSTOM:<code>`. Omit `sources` to keep the existing sources. Providing it
   replaces the source list. Use the app to edit providers with credentials.
 - `test_custom_provider_source` tests an unauthenticated HTTPS GET against a
-  sample symbol. Use the final URL. The test returns extracted quote fields
-  and status without saving a provider or quote.
+  sample symbol. Use the final URL. The test returns extracted quote fields and
+  status without saving a provider or quote.
 
 MCP-created source URLs are checked against the public-address policy for both
 tests and later quote fetches. Requests go directly to a validated address and
-redirects are disabled. The tools omit URLs, headers, credentials and raw responses
-from results and audit logs. Key entry uses the existing SecretStore.
+redirects are disabled. The tools omit URLs, headers, credentials and raw
+responses from results and audit logs. Key entry uses the existing SecretStore.
 
 ### MCP-only Asset and Market Data Reads
 
