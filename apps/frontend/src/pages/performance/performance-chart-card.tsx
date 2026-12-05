@@ -181,8 +181,8 @@ function MetricTile({
       <div className={cn("flex max-w-full items-center gap-1", METRIC_TAP_AREA_CLASS)}>
         {onOpenDetails ? (
           // Stretched over the tile with ::after, above the animated value, which
-          // isolates its own stacking context; the warning button, later and
-          // also z-10, stays above it.
+          // isolates its own stacking context. The warning button, at z-20, stays
+          // above it and above the next tile's, which its tap area can reach.
           <button
             type="button"
             data-tile-open=""
@@ -207,7 +207,7 @@ function MetricTile({
                   size="icon-xs"
                   // Stays 16px on touch so the label row keeps its height; the variant's
                   // ::after, grown to 44px here, is the tap area.
-                  className="text-warning hover:text-warning z-10 size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
+                  className="text-warning hover:text-warning z-20 size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
                 />
               }
             >
