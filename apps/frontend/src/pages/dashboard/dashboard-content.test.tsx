@@ -130,8 +130,8 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", async (importOriginal) => 
   };
 });
 
-vi.mock("@/features/spending/components/spending-date-picker", () => ({
-  SpendingDatePicker: () => null,
+vi.mock("@/features/spending/components/date-period-picker", () => ({
+  DatePeriodPicker: () => null,
 }));
 
 vi.mock("./accounts-summary", () => ({

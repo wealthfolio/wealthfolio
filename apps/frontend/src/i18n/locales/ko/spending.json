@@ -21,6 +21,7 @@
     "min": "최소",
     "max": "최대",
     "until": "{{date}}까지",
+    "from": "{{date}}부터",
     "saving": "저장 중...",
     "saveChanges": "변경사항 저장",
     "creating": "생성 중...",
@@ -250,12 +251,12 @@
     "filteredNet": "필터 순액"
   },
   "period": {
+    "last7Days": "지난 7일",
+    "custom": "사용자 지정",
     "month": "월",
     "year": "연도",
     "previousPeriod": "이전 기간",
     "nextPeriod": "다음 기간",
-    "previousYears": "이전 연도",
-    "nextYears": "이후 연도",
     "thisMonth": "이번 달",
     "mtdShort": "이번 달",
     "lastMonth": "지난달",
@@ -264,11 +265,11 @@
     "pickMonth": "특정 월 선택",
     "selectMonth": "월 선택",
     "clearMonth": "월 선택 해제",
+    "monthOrYear": "월 또는 연도",
     "chooseMonth": "월 선택",
     "selectDates": "날짜 선택",
     "startDate": "시작일",
     "chooseCustomDates": "사용자 지정 날짜 선택",
-    "invalidRange": "종료일은 시작일과 같거나 이후여야 합니다",
     "endDate": "종료일"
   },
   "presets": {

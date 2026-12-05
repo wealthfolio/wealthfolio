@@ -17,7 +17,7 @@ import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigg
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { TimePeriod as UITimePeriod } from "@wealthfolio/ui";
 import { GainAmount, IntervalSelector } from "@wealthfolio/ui";
-import { SpendingDatePicker } from "@/features/spending/components/spending-date-picker";
+import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
 import { PeriodNavigation } from "@/features/spending/components/period-navigation";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { format } from "date-fns";
@@ -298,7 +298,7 @@ export function DashboardContent({
                   isLoading={isValuationHistoryLoading}
                   value={period.selectedPreset}
                 />
-                <SpendingDatePicker
+                <DatePeriodPicker
                   customMonth={period.customMonth}
                   customRange={period.customRange}
                   customYear={period.customYear}

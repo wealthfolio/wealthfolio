@@ -21,6 +21,7 @@
     "min": "Min",
     "max": "Max",
     "until": "Bis {{date}}",
+    "from": "Ab {{date}}",
     "saving": "Wird gespeichert...",
     "saveChanges": "Änderungen speichern",
     "creating": "Wird erstellt...",
@@ -252,12 +253,12 @@
     "filteredNet": "Netto (Filter)"
   },
   "period": {
+    "last7Days": "Letzte 7 Tage",
+    "custom": "Benutzerdefiniert",
     "month": "Monat",
     "year": "Jahr",
     "previousPeriod": "Vorheriger Zeitraum",
     "nextPeriod": "Nächster Zeitraum",
-    "previousYears": "Frühere Jahre",
-    "nextYears": "Spätere Jahre",
     "thisMonth": "Dieser Monat",
     "mtdShort": "Monat",
     "lastMonth": "Letzter Monat",
@@ -266,11 +267,11 @@
     "pickMonth": "Bestimmten Monat auswählen",
     "selectMonth": "Monat auswählen",
     "clearMonth": "Monatsauswahl aufheben",
+    "monthOrYear": "Monat oder Jahr",
     "chooseMonth": "Monat auswählen",
     "selectDates": "Daten auswählen",
     "startDate": "Startdatum",
     "chooseCustomDates": "Benutzerdefinierte Daten auswählen",
-    "invalidRange": "Das Enddatum muss am oder nach dem Startdatum liegen",
     "endDate": "Enddatum"
   },
   "presets": {

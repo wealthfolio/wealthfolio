@@ -86,6 +86,13 @@ interface DateRangeSelectorProps {
    * detect all-time ranges.
    */
   allTimeFrom?: Date;
+  /** Whether a range starting on the legacy sentinel represents All Time. */
+  useAllTimeSentinel?: boolean;
+  renderCustomPicker?: (selection: {
+    range: DateRange | undefined;
+    isAllTime: boolean;
+    isCustomRange: boolean;
+  }) => React.ReactNode;
 }
 
 export function DateRangeSelector({
@@ -94,6 +101,8 @@ export function DateRangeSelector({
   hiddenRanges = [],
   asOf = new Date(),
   allTimeFrom,
+  useAllTimeSentinel = true,
+  renderCustomPicker,
 }: DateRangeSelectorProps) {
   const { t } = useTranslation();
   const formatting = useDateFormatting();
@@ -112,6 +121,7 @@ export function DateRangeSelector({
   const isAllTimeRange = (range: DateRange | undefined) => {
     if (!allTimeRange) return false;
     if (!range) return true;
+    if (!useAllTimeSentinel) return false;
     const from = range.from;
     // Match the local and ISO/UTC sentinel constructors used by callers.
     return (
@@ -130,6 +140,7 @@ export function DateRangeSelector({
     }
 
     const selected = visibleRanges.find((range) => {
+      if (range.label === "ALL") return false;
       const predefinedRange = range.getValue(asOf);
       return compareDates(value?.from, predefinedRange.from) && compareDates(value?.to, predefinedRange.to);
     });
@@ -208,7 +219,9 @@ export function DateRangeSelector({
         variant="secondary"
       />
 
-      {isMobile ? (
+      {renderCustomPicker ? (
+        renderCustomPicker({ range: calendarRange, isAllTime: selectedLabel === "ALL", isCustomRange })
+      ) : isMobile ? (
         <Sheet open={isCustomPickerOpen} onOpenChange={handleCustomPickerOpenChange}>
           <SheetTrigger render={triggerButton} />
           <SheetContent side="bottom" className="mx-1 flex flex-col rounded-t-4xl p-0 [--overlay-max-height:85vh]">
