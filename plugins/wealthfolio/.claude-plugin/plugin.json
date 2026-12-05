@@ -1,0 +1,22 @@
+{
+  "name": "wealthfolio",
+  "version": "3.13.1",
+  "description": "Skills for developing Wealthfolio — the local-first portfolio tracker — and for connecting AI agents to its Streamable HTTP MCP server.",
+  "author": {
+    "name": "Teymz Inc.",
+    "url": "https://wealthfolio.app"
+  },
+  "homepage": "https://wealthfolio.app",
+  "repository": "https://github.com/wealthfolio/wealthfolio",
+  "license": "AGPL-3.0",
+  "keywords": [
+    "wealthfolio",
+    "portfolio",
+    "finance",
+    "local-first",
+    "tauri",
+    "addon-sdk",
+    "mcp",
+    "agent-skills"
+  ]
+}
