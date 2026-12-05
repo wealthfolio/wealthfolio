@@ -957,10 +957,11 @@ mod tests {
         let context = BrokerAccountContext {
             account_type: Some("SECURITIES".into()),
             raw_type: Some("TFSA".into()),
+            authorization_id: Some("auth-1".into()),
         };
         let account = Account {
             account_type: "SECURITIES".into(),
-            meta: Some(r#"{"raw_type":"TFSA"}"#.into()),
+            meta: Some(r#"{"raw_type":"TFSA","brokerage_authorization":"auth-1"}"#.into()),
             ..synced_account("account-1", "broker-1", TrackingMode::Transactions)
         };
         let service = Arc::new(MockSyncService {

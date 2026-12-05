@@ -31,6 +31,10 @@ const TRACKING_MODE_HEADER_NAME: HeaderName =
 const ACCOUNT_TYPE_HEADER_NAME: HeaderName = HeaderName::from_static("x-wealthfolio-account-type");
 const ACCOUNT_RAW_TYPE_HEADER_NAME: HeaderName =
     HeaderName::from_static("x-wealthfolio-account-raw-type");
+const AUTHORIZATION_ID_HEADER_NAME: HeaderName =
+    HeaderName::from_static("x-wealthfolio-authorization-id");
+/// Longest provider connection ID sent; UUIDs are 36 characters.
+const MAX_AUTHORIZATION_ID_LEN: usize = 128;
 
 /// Default base URL for Wealthfolio Connect cloud service.
 pub fn default_cloud_api_url() -> &'static str {
@@ -265,6 +269,24 @@ impl ConnectApiClient {
                     if let Ok(value) = HeaderValue::from_str(value) {
                         headers.insert(name, value);
                     }
+                }
+            }
+            // Connection IDs are UUIDs or opaque tokens; anything else is not sent.
+            if let Some(value) =
+                context
+                    .authorization_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| {
+                        !value.is_empty()
+                            && value.len() <= MAX_AUTHORIZATION_ID_LEN
+                            && value.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+                            })
+                    })
+            {
+                if let Ok(value) = HeaderValue::from_str(value) {
+                    headers.insert(AUTHORIZATION_ID_HEADER_NAME, value);
                 }
             }
         }
@@ -830,6 +852,7 @@ mod tests {
                 &BrokerAccountContext {
                     account_type: Some("SECURITIES".into()),
                     raw_type: Some("TFSA".into()),
+                    authorization_id: Some("8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f".into()),
                 },
                 None,
                 None,
@@ -857,7 +880,74 @@ mod tests {
                 .map(String::as_str),
             Some("transactions")
         );
+        assert_eq!(
+            headers
+                .get(AUTHORIZATION_ID_HEADER_NAME.as_str())
+                .map(String::as_str),
+            Some("8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f")
+        );
         handle.join().expect("server thread");
+    }
+
+    async fn headers_with_authorization_id(
+        client: &ConnectApiClient,
+        authorization_id: Option<&str>,
+    ) -> HeaderMap {
+        client
+            .account_headers(
+                "app:request",
+                BrokerTrackingMode::Transactions,
+                Some(&BrokerAccountContext {
+                    authorization_id: authorization_id.map(str::to_owned),
+                    ..BrokerAccountContext::default()
+                }),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn authorization_id_header_is_sent_only_when_well_formed() {
+        let client = ConnectApiClient::new("https://api.wealthfolio.app", "test-token").unwrap();
+        let long_token = "a".repeat(MAX_AUTHORIZATION_ID_LEN);
+        for (authorization_id, expected) in [
+            (
+                " 8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f ",
+                "8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f",
+            ),
+            ("auth_Questrade01", "auth_Questrade01"),
+            (long_token.as_str(), long_token.as_str()),
+        ] {
+            assert_eq!(
+                headers_with_authorization_id(&client, Some(authorization_id))
+                    .await
+                    .get(AUTHORIZATION_ID_HEADER_NAME)
+                    .unwrap(),
+                expected
+            );
+        }
+        let too_long = "a".repeat(MAX_AUTHORIZATION_ID_LEN + 1);
+        for authorization_id in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("auth\r\ninjected: value"),
+            Some("auth id"),
+            Some("autorisation-é"),
+            Some("auth/../1"),
+            Some(too_long.as_str()),
+        ] {
+            let headers = headers_with_authorization_id(&client, authorization_id).await;
+            assert!(
+                !headers.contains_key(AUTHORIZATION_ID_HEADER_NAME),
+                "{authorization_id:?}"
+            );
+            // The sync request itself is unaffected.
+            assert_eq!(
+                headers.get(TRACKING_MODE_HEADER_NAME).unwrap(),
+                "transactions"
+            );
+        }
     }
 
     #[tokio::test]
@@ -869,8 +959,8 @@ mod tests {
                     "app:request",
                     BrokerTrackingMode::Holdings,
                     Some(&BrokerAccountContext {
-                        account_type: None,
                         raw_type: Some(raw_type.into()),
+                        ..BrokerAccountContext::default()
                     }),
                 )
                 .await
@@ -884,6 +974,7 @@ mod tests {
             .unwrap();
         assert!(!headers.contains_key(ACCOUNT_TYPE_HEADER_NAME));
         assert!(!headers.contains_key(ACCOUNT_RAW_TYPE_HEADER_NAME));
+        assert!(!headers.contains_key(AUTHORIZATION_ID_HEADER_NAME));
     }
 
     #[tokio::test]

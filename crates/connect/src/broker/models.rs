@@ -675,6 +675,8 @@ impl SyncResult {
 
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
+/// Key of the provider connection (brokerage authorization) ID in that metadata.
+pub(super) const BROKERAGE_AUTHORIZATION_META_KEY: &str = "brokerage_authorization";
 
 impl BrokerAccount {
     /// Get the currency, preferring the direct currency field, then balance currency,
@@ -741,7 +743,7 @@ impl BrokerAccount {
     pub fn to_meta_json(&self) -> Option<String> {
         let meta = serde_json::json!({
             "institution_name": self.institution_name,
-            "brokerage_authorization": self.brokerage_authorization,
+            BROKERAGE_AUTHORIZATION_META_KEY: self.brokerage_authorization,
             "created_date": self.created_date,
             "status": self.status,
             "broker_account_type": self.account_type,
