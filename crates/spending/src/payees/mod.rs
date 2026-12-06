@@ -35,13 +35,14 @@ pub use traits::PayeeRepositoryTrait;
 /// The form payee names are compared in: lowercase, without apostrophes, with
 /// other punctuation read as a space, trimmed and single-spaced, so `Joe's`,
 /// `JOES` and `Joe’s` are one name. `+` and `&` are kept: they tell `Disney+`
-/// from `Disney`. The frontend's `normalizePayeeName` must give the same.
+/// from `Disney`, and so are combining accents. The frontend's
+/// `normalizePayeeName` must give the same.
 pub fn normalize_payee_name(name: &str) -> String {
     name.to_lowercase()
         .chars()
         .filter(|c| !is_apostrophe(*c))
         .map(|c| {
-            if c.is_alphanumeric() || c == '+' || c == '&' {
+            if c.is_alphanumeric() || c == '+' || c == '&' || is_combining_mark(c) {
                 c
             } else {
                 ' '
@@ -51,6 +52,12 @@ pub fn normalize_payee_name(name: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A combining diacritical mark, such as the accent of an `á` written as `a`
+/// and U+0301: part of its letter, never a space.
+fn is_combining_mark(c: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&c)
 }
 
 fn is_apostrophe(c: char) -> bool {
@@ -100,6 +107,12 @@ mod tests {
             ("-- ** --", ""),
             ("ＳＨＯＰ １２３", "ｓｈｏｐ １２３"),
             ("مقهى، النخيل", "مقهى النخيل"),
+            // A combining accent stays on its letter, so a name written
+            // decomposed keeps its accent and is no other name.
+            ("Ma\u{303}i", "ma\u{303}i"),
+            ("Ma\u{301}i", "ma\u{301}i"),
+            ("M\u{e3}i", "m\u{e3}i"),
+            ("M\u{e1}i", "m\u{e1}i"),
         ] {
             assert_eq!(normalize_payee_name(name), normalized, "{name:?}");
         }

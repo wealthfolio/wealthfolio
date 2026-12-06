@@ -19,6 +19,12 @@ it.each([
   ["-- ** --", ""],
   ["ＳＨＯＰ １２３", "ｓｈｏｐ １２３"],
   ["مقهى، النخيل", "مقهى النخيل"],
+  // A combining accent stays on its letter, so a name written decomposed
+  // keeps its accent and is no other name.
+  ["Mãi", "mãi"],
+  ["Mái", "mái"],
+  ["Mãi", "mãi"],
+  ["Mái", "mái"],
 ])("compares %j as the backend does", (name, normalized) => {
   expect(normalizePayeeName(name)).toBe(normalized);
 });
