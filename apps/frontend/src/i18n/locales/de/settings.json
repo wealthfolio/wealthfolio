@@ -606,6 +606,7 @@
   "tax_create_category": "Kategorie erstellen",
   "tax_save_changes": "Änderungen speichern",
   "tax_delete_category": "Kategorie löschen",
+  "tax_delete_has_children": "Verschieben oder löschen Sie zuerst ihre Unterkategorien.",
   "tax_error_loading": "Fehler beim Laden der Taxonomie",
   "tax_no_categories_available": "Keine Kategorien verfügbar",
   "tax_select_category_aria": "Kategorie auswählen",
