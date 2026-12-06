@@ -536,6 +536,10 @@ struct ActivityPayeesBody {
     activity_ids: Vec<String>,
     #[serde(default)]
     payee_id: Option<String>,
+    /// Whether the payee's rules fill the rows' empty categories; absent is
+    /// yes.
+    #[serde(default)]
+    categorize: Option<bool>,
 }
 
 /// Sets the payee of transactions by hand; none clears it by hand.
@@ -543,14 +547,18 @@ async fn set_activity_payees(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<ActivityPayeesBody>,
 ) -> ApiResult<()> {
+    // A cleared payee leaves the category as the user left it.
+    let categorize = body.payee_id.is_some() && body.categorize.unwrap_or(true);
     state
         .cash_activity_service
         .set_payee(&body.activity_ids, body.payee_id)
         .await?;
-    state
-        .categorization_rules_service
-        .categorize_by_payee(&body.activity_ids)
-        .await;
+    if categorize {
+        state
+            .categorization_rules_service
+            .categorize_by_payee(&body.activity_ids)
+            .await;
+    }
     Ok(())
 }
 
@@ -571,10 +579,12 @@ async fn set_unresolved_payees(
         .cash_activity_service
         .set_unresolved_payees(&body.activity_ids, body.payee_id)
         .await?;
-    state
-        .categorization_rules_service
-        .categorize_by_payee(&body.activity_ids)
-        .await;
+    if count > 0 {
+        state
+            .categorization_rules_service
+            .categorize_by_payee(&body.activity_ids)
+            .await;
+    }
     Ok(Json(count))
 }
 

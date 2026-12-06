@@ -80,9 +80,11 @@ export const getPayeeUsage = async (): Promise<PayeeUsage[]> => {
 export const setActivityPayees = async (
   activityIds: string[],
   payeeId: string | null,
+  // Off when the user chose the category in the same edit, so it stays theirs.
+  categorize = true,
 ): Promise<void> => {
   try {
-    await invoke<void>("set_activity_payees", { activityIds, payeeId });
+    await invoke<void>("set_activity_payees", { activityIds, payeeId, categorize });
   } catch (e) {
     logger.error("Error setting activity payees.");
     throw e;
