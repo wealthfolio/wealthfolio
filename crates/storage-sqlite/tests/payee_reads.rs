@@ -564,13 +564,18 @@ async fn payees_are_set_and_resumed_in_the_spending_scope_only() {
     .await;
     fixture.activity("outside", "untracked", "WITHDRAWAL", "5");
     fixture.execute("UPDATE activities SET notes = 'RULED' WHERE id = 'ruled'");
-    let rule: wealthfolio_spending::categorization_rules::NewCategorizationRule =
-        serde_json::from_value(serde_json::json!({
-            "name": "Rule", "pattern": "RULED", "payeeId": "other",
-            "taxonomyId": "spending_categories", "categoryId": "cat_food"
-        }))
-        .unwrap();
-    fixture.rules.create(rule).await.unwrap();
+    for target in [
+        serde_json::json!({"payeeId": "other"}),
+        serde_json::json!({"taxonomyId": "spending_categories", "categoryId": "cat_food"}),
+    ] {
+        let mut rule = serde_json::json!({"name": "Rule", "pattern": "RULED"});
+        rule.as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
+        let rule: wealthfolio_spending::categorization_rules::NewCategorizationRule =
+            serde_json::from_value(rule).unwrap();
+        fixture.rules.create(rule).await.unwrap();
+    }
     let link = |id: &'static str| {
         let payees = fixture.payees.clone();
         async move {

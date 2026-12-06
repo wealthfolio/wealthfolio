@@ -847,7 +847,44 @@ async fn a_new_rule_names_a_payee_that_exists() {
     let mut untargeted = payee_rule("missing", "gone");
     untargeted.match_payee_id = None;
     assert!(db.rules.create(untargeted).await.is_err(), "the database");
+    let both = NewCategorizationRule {
+        taxonomy_id: Some("spending_categories".into()),
+        category_id: Some("cat_groceries".into()),
+        ..sets("both", &old)
+    };
+    assert!(db.rules.create(both).await.is_err(), "the database");
     assert_eq!(db.rules.list().await.unwrap().len(), 3);
+}
+
+/// A rule sets a payee or a category: an edit that would leave it setting
+/// both is refused.
+#[tokio::test]
+async fn an_edit_cannot_leave_a_rule_that_sets_a_payee_and_a_category() {
+    for reviewed in [false, true] {
+        let db = Db::new();
+        let cafe = db.create("Cafe").await.id;
+        let sets = NewCategorizationRule {
+            payee_id: Some(cafe.clone()),
+            ..text_rule("sets")
+        };
+        db.rules.create(sets).await.unwrap();
+        let add_category = UpdateCategorizationRule {
+            taxonomy_id: Some(Some("spending_categories".into())),
+            category_id: Some(Some("cat_groceries".into())),
+            ..Default::default()
+        };
+        assert!(db
+            .edit_rule("sets", reviewed, add_category.clone())
+            .await
+            .is_err());
+        let swap = UpdateCategorizationRule {
+            payee_id: Some(None),
+            ..add_category
+        };
+        let edited = db.edit_rule("sets", reviewed, swap).await.unwrap();
+        assert_eq!(edited.payee_id, None);
+        assert_eq!(edited.category_id.as_deref(), Some("cat_groceries"));
+    }
 }
 
 /// An edit is checked as the rule it would leave: what is matched and the
