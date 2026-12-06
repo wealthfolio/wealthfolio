@@ -398,25 +398,25 @@ export function formValuesToMetadata(values: AssetDetailsFormValues): Record<str
   // Type-specific fields (all use unified 'sub_type' for the type field)
   switch (values.kind) {
     case AlternativeAssetKind.PROPERTY:
-      if (values.address) metadata.address = values.address;
+      metadata.address = values.address ?? "";
       if (values.propertyType) metadata.sub_type = values.propertyType;
       break;
 
     case AlternativeAssetKind.VEHICLE:
       if (values.vehicleType) metadata.sub_type = values.vehicleType;
-      if (values.description) metadata.description = values.description;
+      metadata.description = values.description ?? "";
       break;
 
     case AlternativeAssetKind.COLLECTIBLE:
       if (values.collectibleType) metadata.sub_type = values.collectibleType;
-      if (values.description) metadata.description = values.description;
+      metadata.description = values.description ?? "";
       break;
 
     case AlternativeAssetKind.PRECIOUS_METAL:
       if (values.metalType) metadata.sub_type = values.metalType;
       if (values.quantity != null) metadata.quantity = values.quantity.toString();
       if (values.unit) metadata.unit = values.unit;
-      if (values.description) metadata.description = values.description;
+      metadata.description = values.description ?? "";
       break;
 
     case AlternativeAssetKind.LIABILITY: {
@@ -427,7 +427,7 @@ export function formValuesToMetadata(values: AssetDetailsFormValues): Record<str
     }
 
     case AlternativeAssetKind.OTHER:
-      if (values.description) metadata.description = values.description;
+      metadata.description = values.description ?? "";
       break;
   }
 
