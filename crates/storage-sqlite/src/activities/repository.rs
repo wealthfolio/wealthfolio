@@ -4280,6 +4280,12 @@ mod tests {
         assert!(payload.get("amount").is_none());
         assert!(payload.get("import_run_id").is_none());
         assert!(payload.get("source_group_id").is_none());
+        assert_eq!(payload["overlay"]["economics"]["amount"], "50");
+        assert_eq!(payload["overlay"]["economics"]["quantity"], "10");
+        assert_eq!(
+            payload["overlay"]["economics"]["activityDate"],
+            "2026-01-01T00:00:00+00:00"
+        );
     }
 
     #[tokio::test]
@@ -4887,7 +4893,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn broker_owned_only_edit_persists_locally_without_outbox() {
+    async fn broker_owned_only_edit_is_sent_to_paired_devices() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
@@ -4941,7 +4947,17 @@ mod tests {
             .expect("broker-owned local row");
         assert_eq!(row.0.as_deref(), Some("60.00"));
         assert_eq!(row.1, "2026-01-02T00:00:00+00:00");
-        assert_eq!(sync_outbox_count(&mut conn), 0);
+        let outbox = sync_outbox::table
+            .select((sync_outbox::entity, sync_outbox::payload))
+            .load::<(String, String)>(&mut conn)
+            .expect("sync outbox rows");
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].0, "broker_activity_user_patch");
+        let payload: serde_json::Value = serde_json::from_str(&outbox[0].1).expect("payload");
+        let economics = &payload["overlay"]["economics"];
+        assert_eq!(economics["amount"], "60.00");
+        assert_eq!(economics["activityDate"], "2026-01-02T00:00:00+00:00");
+        assert!(payload.get("account_id").is_none());
     }
 
     #[tokio::test]
