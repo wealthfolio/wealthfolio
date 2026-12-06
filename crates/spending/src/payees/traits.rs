@@ -42,8 +42,10 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// Makes the rows unresolved again, so the next pass can assign a payee.
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
 
-    /// Every link that says which payee an imported name was resolved to: set
-    /// by hand or from an import, never by a rule.
+    /// Every link that says which payee a row's bank text was resolved to:
+    /// set by hand or from an import, never by a rule. Each carries the text
+    /// [`super::bank_text`] picks from the row's imported name, description
+    /// and note; a row with none of them has no link here.
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>>;
     /// Sets the payees a pass found, all or none. Each row is checked again
     /// in the transaction: it must still accept one
