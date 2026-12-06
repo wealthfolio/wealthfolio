@@ -1202,6 +1202,68 @@ const matched = await ctx.api.spending.rerunRules();
 
 ---
 
+## Budgets API
+
+Read and write the user's native monthly spending budgets — the same groups and
+targets the Budget page edits. All methods use the high-risk `budgets`
+permission, like `spending.upsertBudgetTarget`.
+
+A target belongs to a period: `"default"` applies to every month, and a
+`"YYYY-MM"` target overrides it for that month.
+
+### Methods
+
+#### `getGroups(): Promise<BudgetGroup[]>`
+
+Lists the budget groups (Needs, Wants, …). Empty while Spending is disabled.
+
+#### `getTargets(periodKey: string): Promise<BudgetTarget[]>`
+
+Lists the targets stored for one period. For a month this returns only its
+overrides; the effective amount of a category without an override is its
+`"default"` target. Empty while Spending is disabled.
+
+```typescript
+const defaults = await ctx.api.budgets.getTargets("default");
+const october = await ctx.api.budgets.getTargets("2026-10");
+```
+
+#### `setTargets(periodKey: string, targets: BudgetTargetInput[]): Promise<BudgetTarget[]>`
+
+Creates or updates targets of one period in a single transaction and returns
+every target now stored for that period. Each input is matched by its category
+(or group, for a `group_buffer`), so repeating a call changes nothing — writing
+a year of targets is twelve idempotent calls. A category may appear only once
+per call, and must be a top-level category (budgets roll subcategories up into
+their parent). A target carrying a field of the other type — a `groupId` on a
+`category` target, or a `categoryId` or `taxonomyId` on a `group_buffer` — is
+invalid (`null` counts as absent). An invalid target rejects the whole call
+before anything is written.
+
+```typescript
+await ctx.api.budgets.setTargets("2026-10", [
+  { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+  { targetType: "category", categoryId: "cat_groceries", amount: "450.50" },
+  { targetType: "group_buffer", groupId: groupId, amount: 50 },
+]);
+```
+
+#### `deleteTargets(periodKey: string, ids: string[]): Promise<void>`
+
+Deletes targets of one period. Every id must belong to `periodKey`; if one
+doesn't, nothing is deleted and the promise rejects. Deleting a month override
+makes that month fall back to the `"default"` target.
+
+```typescript
+const overrides = await ctx.api.budgets.getTargets("2026-10");
+await ctx.api.budgets.deleteTargets(
+  "2026-10",
+  overrides.map((target) => target.id),
+);
+```
+
+---
+
 ## Contribution Limits API
 
 Manage investment contribution limits and calculations.

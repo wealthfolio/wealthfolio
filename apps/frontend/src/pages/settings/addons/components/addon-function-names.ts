@@ -98,6 +98,13 @@ export const FUNCTION_DISPLAY_NAMES: Record<string, string> = {
   "spending.deleteRule": "Delete auto-categorization rules",
   "spending.rerunRules": "Re-apply categorization rules to your transactions",
 
+  // BudgetsAPI functions
+  "budgets.getGroups": "View your budget groups",
+  "budgets.getTargets": "View your budget targets, default and monthly",
+  "budgets.setTargets":
+    "Create or update budget targets, including the defaults every month inherits",
+  "budgets.deleteTargets": "Delete budget targets, including the defaults every month inherits",
+
   // ContributionLimitsAPI functions
   "contributionLimits.getAll": "View contribution limits",
   "contributionLimits.create": "Set contribution limits",

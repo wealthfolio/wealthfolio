@@ -56,9 +56,15 @@ import {
   setActivityEvent,
 } from "@/features/spending/adapters/cash-activities";
 import { getSpendingContext } from "@/features/spending/adapters/settings";
-import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
+import {
+  deleteBudgetTargets,
+  getBudgetReadonly,
+  setBudgetTargets,
+  upsertBudgetTarget,
+} from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
 import { getSpendingReport } from "@/features/spending/adapters/reports";
+import { QueryKeys } from "@/lib/query-keys";
 import { openCsvFileDialog, openFileSaveDialog } from "@/adapters";
 import { createGoal, getGoals, getGoalFunding, saveGoalFunding, updateGoal } from "@/adapters";
 import {
@@ -180,6 +186,18 @@ export function clearAddonNavigationHandler(navigate: (route: string) => void) {
 
 export function setAddonQueryClient(queryClient: QueryClientLike) {
   hostQueryClient = queryClient;
+}
+
+// Targets feed the Budget and Insights pages and the report rollups, so an
+// add-on's write refreshes the same views as the host's own target edits.
+function refreshBudgetViews() {
+  for (const key of [
+    QueryKeys.SPENDING_BUDGET,
+    QueryKeys.SPENDING_REPORT,
+    QueryKeys.SPENDING_INSIGHT,
+  ]) {
+    hostQueryClient?.invalidateQueries({ queryKey: [key] });
+  }
 }
 
 /**
@@ -508,6 +526,16 @@ export function createAddonHostAPI(
       upsertCategorizationRule,
       deleteCategorizationRuleById: deleteCategorizationRule,
       rerunCategorizationRulesForAddon: rerunCategorizationRules,
+
+      setBudgetTargets: async (periodKey, targets) => {
+        const saved = await setBudgetTargets(periodKey, targets);
+        refreshBudgetViews();
+        return saved;
+      },
+      deleteBudgetTargets: async (periodKey, ids) => {
+        await deleteBudgetTargets(periodKey, ids);
+        refreshBudgetViews();
+      },
 
       getContributionLimit,
       createContributionLimit,

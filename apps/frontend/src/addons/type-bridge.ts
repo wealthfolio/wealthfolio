@@ -59,7 +59,12 @@ import type {
   CashActivitySearchRequest,
   CashActivitySearchResponse,
 } from "@/features/spending/types/cash-activity";
-import type { BudgetSnapshot, NewBudgetTarget } from "@/features/spending/types/budget";
+import type {
+  BudgetSnapshot,
+  BudgetTarget,
+  BudgetTargetInput,
+  NewBudgetTarget,
+} from "@/features/spending/types/budget";
 import type { SpendingEvent, EventType } from "@/features/spending/types/event";
 import type { SpendingContext } from "@/features/spending/adapters/settings";
 import type { MonthlyReport, ReportRequest } from "@/features/spending/types/report";
@@ -76,6 +81,7 @@ import type {
   ActivityType,
   AllocationDrift as SDKAllocationDrift,
   AllocationTarget as SDKAllocationTarget,
+  BudgetTargetInput as SDKBudgetTargetInput,
   CategorizationRule as SDKCategorizationRule,
   CategorizationRuleInput,
   Goal as SDKGoal,
@@ -112,6 +118,55 @@ function toSDKCategorizationRule(rule: InternalCategorizationRule): SDKCategoriz
     createdAt: rule.createdAt,
     updatedAt: rule.updatedAt,
   };
+}
+
+const DEFAULT_BUDGET_PERIOD = "default";
+
+/**
+ * SDK amounts may be numbers; the host stores decimal strings. Addons are
+ * untyped JavaScript at runtime, so the shape is checked before mapping: a
+ * conversion must never turn a malformed input into a valid target.
+ */
+function toInternalBudgetTargetInput(input: SDKBudgetTargetInput): BudgetTargetInput {
+  const raw = input as unknown as Record<string, unknown>;
+  const amount = raw?.amount;
+  const validAmount =
+    typeof amount === "string" || (typeof amount === "number" && Number.isFinite(amount));
+  if (!validAmount) {
+    throw new Error("Budget target amount must be a number or a decimal string");
+  }
+  // A field of the other target type is refused, not dropped: saving the rest
+  // would store a target the addon didn't ask for. Null counts as absent, so
+  // targets read back from getTargets can be written again.
+  const present = (field: string) => raw[field] !== undefined && raw[field] !== null;
+  if (raw.targetType === "group_buffer") {
+    if (typeof raw.groupId !== "string") {
+      throw new Error("A group_buffer target needs a string groupId");
+    }
+    if (present("categoryId") || present("taxonomyId")) {
+      throw new Error("A group_buffer target can't have a categoryId or taxonomyId");
+    }
+    return { targetType: "group_buffer", groupId: raw.groupId, amount: String(amount) };
+  }
+  if (raw.targetType === "category") {
+    if (present("groupId")) {
+      throw new Error("A category target can't have a groupId");
+    }
+    const taxonomyId = raw.taxonomyId ?? null;
+    if (
+      typeof raw.categoryId !== "string" ||
+      !(taxonomyId === null || typeof taxonomyId === "string")
+    ) {
+      throw new Error("A category target needs a string categoryId and taxonomyId");
+    }
+    return {
+      targetType: "category",
+      taxonomyId,
+      categoryId: raw.categoryId,
+      amount: String(amount),
+    };
+  }
+  throw new Error("Budget target type must be 'category' or 'group_buffer'");
 }
 
 /**
@@ -227,6 +282,10 @@ export interface InternalHostAPI {
   upsertCategorizationRule(rule: NewCategorizationRule): Promise<InternalCategorizationRule>;
   deleteCategorizationRuleById(id: string): Promise<void>;
   rerunCategorizationRulesForAddon(onlyUncategorized?: boolean): Promise<number>;
+
+  // Budgets
+  setBudgetTargets(periodKey: string, targets: BudgetTargetInput[]): Promise<BudgetTarget[]>;
+  deleteBudgetTargets(periodKey: string, ids: string[]): Promise<void>;
 
   // Contribution limits
   getContributionLimit(): Promise<ContributionLimit[]>;
@@ -876,6 +935,26 @@ export function createSDKHostAPIBridge(
     guard,
   );
   const spending = { ...spendingCategorization, ...spendingActivities, ...spendingBudgets };
+  // Groups and targets come from the read-only "default" snapshot: it computes
+  // no actuals, never seeds groups, and holds every period's targets, so
+  // getTargets filters by period.
+  const budgets = guardNamespace(
+    {
+      getGroups: async () =>
+        (await internalAPI.getBudgetReadonly(DEFAULT_BUDGET_PERIOD)).state.groups,
+      getTargets: async (periodKey: string) =>
+        (await internalAPI.getBudgetReadonly(DEFAULT_BUDGET_PERIOD)).state.targets.filter(
+          (target) => target.periodKey === periodKey,
+        ),
+      // Async so a malformed input rejects the call before anything is sent.
+      setTargets: async (periodKey: string, targets: SDKBudgetTargetInput[]) =>
+        internalAPI.setBudgetTargets(periodKey, targets.map(toInternalBudgetTargetInput)),
+      deleteTargets: (periodKey: string, ids: string[]) =>
+        internalAPI.deleteBudgetTargets(periodKey, ids),
+    },
+    "budgets",
+    guard,
+  );
   const contributionLimits = guardNamespace(
     {
       getAll: internalAPI.getContributionLimit,
@@ -968,6 +1047,7 @@ export function createSDKHostAPIBridge(
     performance: performance as unknown as SDKApiWithoutSecrets["performance"],
     exchangeRates: exchangeRates as unknown as SDKApiWithoutSecrets["exchangeRates"],
     spending: spending as unknown as SDKApiWithoutSecrets["spending"],
+    budgets: budgets as unknown as SDKApiWithoutSecrets["budgets"],
     contributionLimits: contributionLimits as unknown as SDKApiWithoutSecrets["contributionLimits"],
     goals: goals as unknown as SDKApiWithoutSecrets["goals"],
     settings: settings as unknown as SDKApiWithoutSecrets["settings"],
