@@ -3,9 +3,18 @@ import type { Payee, PayeeSummary, PayeeUsage, PayeeValue } from "../types/payee
 /** In a payee filter, the transactions without a payee. */
 export const NO_PAYEE_FILTER = "__none__";
 
-/** The form payee names are compared in, as the backend compares them. */
+/**
+ * The form payee names are compared in, as the backend's
+ * `normalize_payee_name` gives it: lowercase, without apostrophes, with other
+ * punctuation read as a space, trimmed and single-spaced. `+` and `&` are
+ * kept.
+ */
 export function normalizePayeeName(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
+  return name
+    .toLowerCase()
+    .replace(/['’‘`´ʼ]/g, "")
+    .replace(/[^\p{Alphabetic}\p{N}+&]+/gu, " ")
+    .trim();
 }
 
 /**
