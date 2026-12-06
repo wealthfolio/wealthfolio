@@ -8,6 +8,7 @@ import { AccountSelector } from "@/components/account-selector";
 import { AccountSelectorMobile } from "@/components/account-selector-mobile";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePlatform } from "@/hooks/use-platform";
+import { matchesAccept } from "@/lib/file-accept";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, ImportTemplateData } from "@/lib/types";
 import { ImportType } from "@/lib/types";
@@ -146,6 +147,23 @@ function CsvPreviewTable({ headers, rows, maxRows = 50 }: CsvPreviewTableProps) 
   );
 }
 
+// Each picked file gets its own preview, even if it shares another file's name,
+// size and modification time.
+const previewKeys = new WeakMap<File, number>();
+let lastPreviewKey = 0;
+function previewKey(file: File): number {
+  let key = previewKeys.get(file);
+  if (key === undefined) {
+    key = ++lastPreviewKey;
+    previewKeys.set(file, key);
+  }
+  return key;
+}
+
+// An Excel workbook, by its name or by the type the system reports for it.
+const XLSX_ACCEPT = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const FILE_ACCEPT = `.csv,text/csv,${XLSX_ACCEPT}`;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Preview Tabs Component
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,6 +179,9 @@ function CsvPreviewTabs({
 }) {
   const { t } = useTranslation();
   const [csvLines, setCsvLines] = useState<CSVLine[] | null>(null);
+  // An Excel file is binary, so only its parsed rows can be shown.
+  // A .csv name wins over a spreadsheet type the system may report for a CSV.
+  const hasRawText = matchesAccept(file, ".csv") || !matchesAccept(file, XLSX_ACCEPT);
 
   const handleTabChange = useCallback(
     (value: string) => {
@@ -187,14 +208,16 @@ function CsvPreviewTabs({
                 {t("activity:import.upload.rows", { count: rows.length })}
               </span>
             </div>
-            <TabsList className="bg-secondary flex space-x-1 rounded-full p-1">
-              <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="parsed">
-                {t("activity:import.upload.parsed")}
-              </TabsTrigger>
-              <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="raw">
-                {t("activity:import.upload.rawFile")}
-              </TabsTrigger>
-            </TabsList>
+            {hasRawText && (
+              <TabsList className="bg-secondary flex space-x-1 rounded-full p-1">
+                <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="parsed">
+                  {t("activity:import.upload.parsed")}
+                </TabsTrigger>
+                <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="raw">
+                  {t("activity:import.upload.rawFile")}
+                </TabsTrigger>
+              </TabsList>
+            )}
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -890,6 +913,8 @@ export function UploadStep() {
     (file: File | null) => {
       // Taking a ticket also discards parses still running for a removed file.
       const isLatestParse = startParse();
+      // A refusal belongs to the file it was for, not to the next one.
+      setParseError(null);
       if (file) {
         dispatch(setFile(file));
         parseFile({ file, isLatestParse });
@@ -997,11 +1022,16 @@ export function UploadStep() {
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              accept=".csv,text/csv"
+              accept={FILE_ACCEPT}
               isValid={!hasParseErrors}
               error={parseError}
             />
           </div>
+          {state.file && parseError && (
+            <p role="alert" className="text-destructive text-xs">
+              {parseError}
+            </p>
+          )}
         </div>
       </div>
 
@@ -1031,7 +1061,13 @@ export function UploadStep() {
 
       {/* CSV Preview */}
       {state.file && state.headers.length > 0 && (
-        <CsvPreviewTabs file={state.file} headers={state.headers} rows={state.parsedRows} />
+        <CsvPreviewTabs
+          // A new file starts on its parsed rows, without the last file's raw text.
+          key={previewKey(state.file)}
+          file={state.file}
+          headers={state.headers}
+          rows={state.parsedRows}
+        />
       )}
     </div>
   );
