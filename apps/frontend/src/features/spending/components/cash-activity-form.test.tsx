@@ -89,6 +89,26 @@ vi.mock("../adapters/payees", () => ({
   ...payeeAdapters,
   listPayees: () => Promise.resolve([{ id: "p-cafe", name: "Corner Cafe", mergedIds: [] }]),
 }));
+const categoryAdapters = vi.hoisted(() => ({
+  assignActivityCategory: vi.fn(),
+  unassignActivityCategory: vi.fn(),
+}));
+vi.mock("../adapters/cash-activities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../adapters/cash-activities")>()),
+  ...categoryAdapters,
+}));
+// The picker loads its own data; its trigger and clear action are what the
+// form wires up.
+vi.mock("./quick-categorize-popover", () => ({
+  QuickCategorizePopover: ({ trigger, onClear }: { trigger: ReactNode; onClear?: () => void }) => (
+    <>
+      {trigger}
+      <button type="button" onClick={onClear}>
+        Unpick
+      </button>
+    </>
+  ),
+}));
 vi.mock("./event-dialog-provider", () => ({
   useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
 }));
@@ -948,9 +968,37 @@ describe("CashActivityForm payee", () => {
     );
     expect(onSaved).toHaveBeenCalledWith("act-1", { category: undefined, payee: true });
     expect(payeeAdapters.createPayee).toHaveBeenCalledExactlyOnceWith({ name: "New Cafe" });
-    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"], "p-new");
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["act-1"],
+      "p-new",
+      true,
+    );
     expect(vi.mocked(updateActivity).mock.invocationCallOrder[0]).toBeLessThan(
       payeeAdapters.createPayee.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("leaves a category the user cleared in the same edit to them", async () => {
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      categoryTaxonomyId: "spending_categories",
+      categoryId: "cat_groceries",
+    } as unknown as Activity);
+    await user.click(screen.getByRole("button", { name: "Unpick" }));
+    await user.type(await openPayees(user), "New Cafe");
+    await user.click(await screen.findByText('Add "New Cafe"'));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    expect(categoryAdapters.unassignActivityCategory).toHaveBeenCalledExactlyOnceWith(
+      "act-1",
+      "spending_categories",
+    );
+    // The payee's rules don't fill the category back in.
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["act-1"],
+      "p-new",
+      false,
     );
   });
 
@@ -1023,7 +1071,11 @@ describe("CashActivityForm payee", () => {
     await user.type(screen.getByLabelText("Amount"), "12");
     await save(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(["new-1"], "p-cafe");
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["new-1"],
+      "p-cafe",
+      true,
+    );
   });
 
   it("does not offer to create a transaction again when only its payee failed", async () => {

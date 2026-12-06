@@ -540,7 +540,8 @@ export function CashActivityForm({
       } else if (payeeChange !== undefined) {
         try {
           const payeeId = await resolvePayeeId(payeeChange, (name) => createPayee({ name }));
-          await setActivityPayees([saved.id], payeeId);
+          // A category the user chose or cleared here stays as they left it.
+          await setActivityPayees([saved.id], payeeId, newCategory === oldCategory);
           payeeSet = !!payeeId;
         } catch (error) {
           // A new activity is saved by now, and saving again would create it
