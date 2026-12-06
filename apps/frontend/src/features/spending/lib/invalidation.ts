@@ -11,7 +11,15 @@ import { QueryKeys } from "@/lib/query-keys";
  * went stale after categorize/delete/event-edit. One helper keeps the set
  * consistent and grep-able.
  */
-export function invalidateSpendingCaches(qc: QueryClient, opts: { skip?: readonly string[] } = {}) {
+/** The part of a query client this needs; the add-on host passes a narrower client. */
+interface SpendingCacheClient {
+  invalidateQueries(filters: { queryKey: string[] }): unknown;
+}
+
+export function invalidateSpendingCaches(
+  qc: QueryClient | SpendingCacheClient,
+  opts: { skip?: readonly string[] } = {},
+) {
   const skip = new Set(opts.skip ?? []);
   const keys: string[] = [
     QueryKeys.SPENDING_TRANSACTIONS,

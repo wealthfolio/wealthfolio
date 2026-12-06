@@ -14,6 +14,7 @@ import {
   replaceActivitySplits,
   searchCashActivities,
   setActivityEvent,
+  setActivitySpendingExclusion,
   unassignActivityCategory,
   type BulkCategoryAssignment,
 } from "../adapters/cash-activities";
@@ -151,6 +152,18 @@ export function useClearActivitySplits() {
       invalidateSpendingCaches(queryClient);
     },
     onError: () => toast.error(i18n.t("common:notifications.failed_to_clear_split")),
+  });
+}
+
+export function useSetActivitySpendingExclusion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ activityId, excluded }: { activityId: string; excluded: boolean }) =>
+      setActivitySpendingExclusion(activityId, excluded),
+    onSuccess: () => {
+      invalidateSpendingCaches(queryClient);
+    },
+    onError: () => toast.error(i18n.t("spending:exclusion.failed")),
   });
 }
 
