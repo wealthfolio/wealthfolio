@@ -33,41 +33,62 @@ pub use suggestions::{
 pub use traits::PayeeRepositoryTrait;
 
 /// The form payee names are compared in: lowercase, without apostrophes, with
-/// other punctuation read as a space, trimmed and single-spaced, so `Joe's`,
-/// `JOES` and `Joe’s` are one name. `+` and `&` are kept: they tell `Disney+`
-/// from `Disney`, and so are combining accents. The frontend's
+/// punctuation and spaces read as one space, trimmed, so `Joe's`, `JOES` and
+/// `Joe’s` are one name. `+` and `&` are kept: they tell `Disney+` from
+/// `Disney`. Letters, digits and marks of every script are kept, also a mark
+/// written apart from its letter, so `नमक़` is not `नमक`. The frontend's
 /// `normalizePayeeName` must give the same.
 pub fn normalize_payee_name(name: &str) -> String {
     name.to_lowercase()
         .chars()
         .filter(|c| !is_apostrophe(*c))
-        .map(|c| {
-            if c.is_alphanumeric() || c == '+' || c == '&' || is_combining_mark(c) {
-                c
-            } else {
-                ' '
-            }
-        })
+        .map(|c| if is_separator(c) { ' ' } else { c })
         .collect::<String>()
-        .split_whitespace()
+        .split(' ')
+        .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// Combining marks, such as the accent of an `á` written as `a` and U+0301,
-/// or the voicing mark of a `ぎ` written as `き` and U+3099: part of their
-/// letter, never a space. The frontend's `COMBINING_MARKS` lists the same.
-const COMBINING_MARKS: [(char, char); 6] = [
-    ('\u{300}', '\u{36f}'),
-    ('\u{1ab0}', '\u{1aff}'),
-    ('\u{1dc0}', '\u{1dff}'),
-    ('\u{20d0}', '\u{20ff}'),
-    ('\u{3099}', '\u{309a}'),
-    ('\u{fe20}', '\u{fe2f}'),
+/// Punctuation and spaces outside ASCII, by code point, as both sides read
+/// them without Unicode tables. The frontend's `SEPARATORS` lists the same.
+// Letters and numbers inside these blocks stay: ª µ º, ² ³ ¹ ¼ ½ ¾, the
+// zero-width joiners Persian and Indic words need, and 々 〆 〇 〻 〼.
+const SEPARATORS: [(char, char); 25] = [
+    ('\u{85}', '\u{85}'),
+    ('\u{a0}', '\u{a9}'),
+    ('\u{ab}', '\u{b1}'),
+    ('\u{b4}', '\u{b4}'),
+    ('\u{b6}', '\u{b8}'),
+    ('\u{bb}', '\u{bb}'),
+    ('\u{bf}', '\u{bf}'),
+    ('\u{60c}', '\u{60c}'),
+    ('\u{61b}', '\u{61b}'),
+    ('\u{61f}', '\u{61f}'),
+    ('\u{66a}', '\u{66d}'),
+    ('\u{6d4}', '\u{6d4}'),
+    ('\u{1680}', '\u{1680}'),
+    ('\u{2000}', '\u{200b}'),
+    ('\u{200e}', '\u{206f}'),
+    ('\u{2e00}', '\u{2e7f}'),
+    ('\u{3000}', '\u{3004}'),
+    ('\u{3008}', '\u{303a}'),
+    ('\u{303d}', '\u{303f}'),
+    ('\u{fe10}', '\u{fe1f}'),
+    ('\u{fe30}', '\u{fe4f}'),
+    ('\u{ff01}', '\u{ff0f}'),
+    ('\u{ff1a}', '\u{ff20}'),
+    ('\u{ff3b}', '\u{ff40}'),
+    ('\u{ff5b}', '\u{ff65}'),
 ];
 
-fn is_combining_mark(c: char) -> bool {
-    COMBINING_MARKS
+/// Whether a character reads as a space: in ASCII, all but letters, digits,
+/// `+` and `&`; beyond it, [`SEPARATORS`].
+fn is_separator(c: char) -> bool {
+    if c.is_ascii() {
+        return !(c.is_ascii_alphanumeric() || c == '+' || c == '&');
+    }
+    SEPARATORS
         .iter()
         .any(|&(first, last)| (first..=last).contains(&c))
 }
@@ -128,6 +149,22 @@ mod tests {
             // A Japanese voicing mark, written apart: かぎ is not かき.
             ("\u{304b}\u{304d}\u{3099}", "\u{304b}\u{304d}\u{3099}"),
             ("\u{304b}\u{304d}", "\u{304b}\u{304d}"),
+            // Every script's marks stay: a Devanagari nukta, written apart.
+            (
+                "\u{928}\u{92e}\u{915}\u{93c}",
+                "\u{928}\u{92e}\u{915}\u{93c}",
+            ),
+            ("\u{928}\u{92e}\u{915}", "\u{928}\u{92e}\u{915}"),
+            // Full-width punctuation is a space.
+            ("Joe\u{2019}s\u{ff08}Diner\u{ff09}", "joes diner"),
+            // Letters and numbers in punctuation blocks stay.
+            ("\u{4f50}\u{3005}\u{6728}", "\u{4f50}\u{3005}\u{6728}"),
+            ("Caf\u{e9} \u{b5}", "caf\u{e9} \u{b5}"),
+            ("Studio\u{b2}", "studio\u{b2}"),
+            (
+                "\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}",
+                "\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}",
+            ),
         ] {
             assert_eq!(normalize_payee_name(name), normalized, "{name:?}");
         }

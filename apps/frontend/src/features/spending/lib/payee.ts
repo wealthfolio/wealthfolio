@@ -5,36 +5,60 @@ export const NO_PAYEE_FILTER = "__none__";
 
 /**
  * The form payee names are compared in, as the backend's
- * `normalize_payee_name` gives it: lowercase, without apostrophes, with other
- * punctuation read as a space, trimmed and single-spaced. `+`, `&` and
- * combining marks are kept.
+ * `normalize_payee_name` gives it: lowercase, without apostrophes, with
+ * punctuation and spaces read as one space, trimmed. `+` and `&` are kept, and
+ * so are letters, digits and marks of every script, also a mark written apart
+ * from its letter.
  */
 export function normalizePayeeName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/['’‘`´ʼ]/g, "")
-    .replace(/[^\p{Alphabetic}\p{N}+&]/gu, (char) => (isCombiningMark(char) ? char : " "))
-    .replace(/\s+/g, " ")
-    .trim();
+  return Array.from(name.toLowerCase().replace(/['’‘`´ʼ]/g, ""), (char) =>
+    isSeparator(char) ? " " : char,
+  )
+    .join("")
+    .split(" ")
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
- * Combining marks, such as the accent of an `á` written as `a` and U+0301, or
- * the voicing mark of a `ぎ` written as `き` and U+3099: part of their letter,
- * never a space. The backend's `COMBINING_MARKS` lists the same.
+ * Punctuation and spaces outside ASCII, by code point, as both sides read them
+ * without Unicode tables. The backend's `SEPARATORS` lists the same.
  */
-const COMBINING_MARKS: readonly (readonly [number, number])[] = [
-  [0x0300, 0x036f],
-  [0x1ab0, 0x1aff],
-  [0x1dc0, 0x1dff],
-  [0x20d0, 0x20ff],
-  [0x3099, 0x309a],
-  [0xfe20, 0xfe2f],
+// Letters and numbers inside these blocks stay: ª µ º, ² ³ ¹ ¼ ½ ¾, the
+// zero-width joiners Persian and Indic words need, and 々 〆 〇 〻 〼.
+const SEPARATORS: readonly (readonly [number, number])[] = [
+  [0x0085, 0x0085],
+  [0x00a0, 0x00a9],
+  [0x00ab, 0x00b1],
+  [0x00b4, 0x00b4],
+  [0x00b6, 0x00b8],
+  [0x00bb, 0x00bb],
+  [0x00bf, 0x00bf],
+  [0x060c, 0x060c],
+  [0x061b, 0x061b],
+  [0x061f, 0x061f],
+  [0x066a, 0x066d],
+  [0x06d4, 0x06d4],
+  [0x1680, 0x1680],
+  [0x2000, 0x200b],
+  [0x200e, 0x206f],
+  [0x2e00, 0x2e7f],
+  [0x3000, 0x3004],
+  [0x3008, 0x303a],
+  [0x303d, 0x303f],
+  [0xfe10, 0xfe1f],
+  [0xfe30, 0xfe4f],
+  [0xff01, 0xff0f],
+  [0xff1a, 0xff20],
+  [0xff3b, 0xff40],
+  [0xff5b, 0xff65],
 ];
 
-function isCombiningMark(char: string): boolean {
+/** In ASCII, all but letters, digits, `+` and `&`; beyond it, `SEPARATORS`. */
+function isSeparator(char: string): boolean {
   const code = char.codePointAt(0) ?? 0;
-  return COMBINING_MARKS.some(([first, last]) => code >= first && code <= last);
+  if (code < 0x80) return !/[a-z0-9+&]/.test(char);
+  return SEPARATORS.some(([first, last]) => code >= first && code <= last);
 }
 
 /**
