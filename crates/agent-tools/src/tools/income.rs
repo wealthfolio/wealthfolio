@@ -5,6 +5,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use wealthfolio_core::accounts::{account_in_aggregate_scope, AccountPurpose};
+use wealthfolio_core::portfolio::income::IncomeSummary;
+
+/// The periods the income service summarises.
+const INCOME_PERIODS: [&str; 4] = ["ALL", "YTD", "LAST_YEAR", "TWO_YEARS_AGO"];
+
+/// Zero-income summaries for every period, for when no account counts toward
+/// income: the requested period then reads as zero instead of missing.
+fn empty_income_summaries(currency: &str) -> Vec<IncomeSummary> {
+    INCOME_PERIODS
+        .iter()
+        .map(|period| IncomeSummary::new(period, currency.to_string()))
+        .collect()
+}
+
 use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
@@ -96,11 +111,23 @@ impl AgentTool for GetIncome {
     ) -> Result<AgentToolResult, AgentToolError> {
         let args: GetIncomeArgs = serde_json::from_value(args)?;
 
-        // Get income summaries from service
-        let summaries = env
-            .income_service()
-            .get_income_summary(None)
-            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        // Accounts the user left out of performance are skipped. An empty id list means
+        // "no filter" to the income service, so it must not be passed through.
+        let account_ids: Vec<String> = env
+            .account_service()
+            .get_non_archived_accounts()
+            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+            .into_iter()
+            .filter(|account| account_in_aggregate_scope(account, AccountPurpose::Income))
+            .map(|account| account.id)
+            .collect();
+        let summaries = if account_ids.is_empty() {
+            empty_income_summaries(&env.base_currency())
+        } else {
+            env.income_service()
+                .get_income_summary(Some(&account_ids))
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        };
 
         // Determine which period to return
         let period = args.period.unwrap_or_else(|| "YTD".to_string());
@@ -168,5 +195,24 @@ impl AgentTool for GetIncome {
         Ok(AgentToolResult {
             content: serde_json::to_value(output)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn empty_summaries_cover_every_period_with_zero_income() {
+        let summaries = empty_income_summaries("EUR");
+        for period in INCOME_PERIODS {
+            let summary = summaries
+                .iter()
+                .find(|s| s.period == period)
+                .expect("period present");
+            assert_eq!(summary.total_income, Decimal::ZERO);
+            assert_eq!(summary.currency, "EUR");
+        }
     }
 }
