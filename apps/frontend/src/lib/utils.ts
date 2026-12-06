@@ -9,7 +9,6 @@ import {
   isValid,
   parse,
   parseISO,
-  startOfMinute,
 } from "date-fns";
 import { twMerge } from "tailwind-merge";
 import { DECIMAL_PRECISION } from "./constants";
@@ -519,7 +518,11 @@ export function parseLocalDateTime(value: string): Date {
  * saved without the user seeing or choosing it.
  */
 export function currentMinute(): Date {
-  return startOfMinute(new Date());
+  // Truncate the epoch time rather than calling setSeconds(0, 0): in the
+  // repeated hour after a DST change, a local-time setter can move the date
+  // back an hour. Every time zone offset is a whole number of minutes.
+  const now = Date.now();
+  return new Date(now - (now % 60_000));
 }
 
 /**

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createFormatter } from "@wealthfolio/ui";
 import {
+  currentMinute,
   formatDate,
   formatDateISO,
   formatDateTime,
@@ -112,5 +113,23 @@ describe("timezone formatting", () => {
         { addSuffix: true },
       ),
     ).toBe("2 days ago");
+  });
+});
+
+describe("currentMinute", () => {
+  const originalTz = process.env.TZ;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    process.env.TZ = originalTz;
+  });
+
+  it("keeps the second pass of a repeated DST hour", () => {
+    process.env.TZ = "America/New_York";
+    // 01:35:42 EST, the second 01:35 on the night clocks fall back.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T06:35:42.123Z"));
+
+    expect(currentMinute().toISOString()).toBe("2026-11-01T06:35:00.000Z");
   });
 });
