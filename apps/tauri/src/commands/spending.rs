@@ -597,18 +597,24 @@ pub async fn get_payee_usage(state: ProfileAccess) -> Result<Vec<PayeeUsage>, St
 pub async fn set_activity_payees(
     activity_ids: Vec<String>,
     payee_id: Option<String>,
+    // Whether the payee's rules fill the rows' empty categories; absent is yes.
+    categorize: Option<bool>,
     state: ProfileAccess,
 ) -> Result<(), String> {
     let context = state.context()?;
+    // A cleared payee leaves the category as the user left it.
+    let categorize = payee_id.is_some() && categorize.unwrap_or(true);
     context
         .cash_activity_service()
         .set_payee(&activity_ids, payee_id)
         .await
         .map_err(|e| format!("Failed to set payee: {}", e))?;
-    context
-        .categorization_rules_service()
-        .categorize_by_payee(&activity_ids)
-        .await;
+    if categorize {
+        context
+            .categorization_rules_service()
+            .categorize_by_payee(&activity_ids)
+            .await;
+    }
     Ok(())
 }
 
@@ -626,10 +632,12 @@ pub async fn set_unresolved_payees(
         .set_unresolved_payees(&activity_ids, payee_id)
         .await
         .map_err(|e| format!("Failed to set payee: {}", e))?;
-    context
-        .categorization_rules_service()
-        .categorize_by_payee(&activity_ids)
-        .await;
+    if count > 0 {
+        context
+            .categorization_rules_service()
+            .categorize_by_payee(&activity_ids)
+            .await;
+    }
     Ok(count)
 }
 
