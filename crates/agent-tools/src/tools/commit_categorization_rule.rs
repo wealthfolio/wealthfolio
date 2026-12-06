@@ -80,6 +80,9 @@ fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
             ));
         }
     }
+    // The scope, amount and activity type checks the save would make.
+    wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
+        .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
     // Drafts are user-created rules, never preset imports. Do not let an MCP
     // caller mark a new rule as owned by a bundled preset.
     if rule.preset_id.is_some() || rule.preset_rule_key.is_some() || rule.preset_version.is_some() {

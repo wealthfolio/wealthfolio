@@ -63,7 +63,7 @@ async fn validate(env: &dyn AgentEnvironment, change: &Change) -> Result<(), Age
         }
         validate_target(env, rule, Some(&change.expected)).await?;
         wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
-            .map_err(|_| invalid())?;
+            .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
     }
     Ok(())
 }

@@ -65,6 +65,9 @@ pub struct ActivityDto {
     /// The statement's text, such as a bank's transaction description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The payee Spending shows for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
     #[serde(default)]
     pub needs_review: bool,
     /// Where the activity came from: MANUAL, CSV, or a sync provider.
@@ -279,6 +282,14 @@ impl AgentTool for SearchActivities {
         let total_row_count = response.meta.total_row_count as usize;
         let total_pages = ((total_row_count as i64) + page_size - 1) / page_size;
 
+        // A payee is extra detail: a search still answers without it.
+        let ids: Vec<String> = response.data.iter().map(|a| a.id.clone()).collect();
+        let mut payees = env
+            .cash_activity_service()
+            .payee_names(&ids)
+            .await
+            .unwrap_or_default();
+
         // Convert to DTOs
         let activities: Vec<ActivityDto> = response
             .data
@@ -291,6 +302,7 @@ impl AgentTool for SearchActivities {
                 let fx_rate = a.fx_rate.as_ref().and_then(|v| v.parse::<f64>().ok());
                 let amount = a.amount.as_ref().and_then(|s| s.parse::<f64>().ok());
                 let cash_balance = a.cash_balance.as_ref().and_then(|s| s.parse::<f64>().ok());
+                let payee = payees.remove(&a.id);
 
                 ActivityDto {
                     id: a.id,
@@ -317,6 +329,7 @@ impl AgentTool for SearchActivities {
                     account_name: Some(a.account_name),
                     notes: a.comment,
                     description: a.description,
+                    payee,
                     needs_review: a.needs_review,
                     source_system: a.source_system,
                     is_user_modified: a.is_user_modified,
