@@ -20,6 +20,7 @@ import {
   type AddonLocalizationSnapshot,
 } from "./addon-sandbox-localization";
 import { createPermissionGuard, type PermissionGuard } from "../type-bridge";
+import { cancelAddonExternalUrlConfirmation } from "../addon-external-url-confirm";
 import {
   ADDON_SANDBOX_RUNTIME_PROTOCOL_VERSION,
   loadAddonSandboxRuntimeAssets,
@@ -727,6 +728,7 @@ export class AddonIframeManager {
 
   private async stopRuntime(runtime: Runtime) {
     this.clearLoadTimeout(runtime);
+    cancelAddonExternalUrlConfirmation(runtime.addonId);
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
     const cancellation = createAddonLoadCancelledError(runtime.addonId);
@@ -787,6 +789,7 @@ export class AddonIframeManager {
 
   private async resetRuntimeForReload(runtime: Runtime) {
     runtime.isLoaded = false;
+    cancelAddonExternalUrlConfirmation(runtime.addonId);
     runtime.lastRenderedRouteKey = undefined;
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
@@ -1099,6 +1102,11 @@ export class AddonIframeManager {
   private async handleApiCall(runtime: Runtime, message: SandboxMessage) {
     if (!message.requestId || !message.method) {
       return;
+    }
+    // External pages open from the addon's UI, never on their own at launch.
+    // This also keeps the user's confirmation out of the load deadline.
+    if (message.method === "navigation.openExternal" && !runtime.isLoaded) {
+      throw new Error("Addons can open external URLs only after they have loaded");
     }
     const method = getMethod(runtime.api, message.method, ALLOWED_API_METHODS);
     const result = await method(...(message.args ?? []));

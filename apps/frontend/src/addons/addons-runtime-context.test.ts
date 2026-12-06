@@ -210,7 +210,11 @@ describe("addon external links", () => {
     await opening;
 
     // The dialog shows the addon name and host, never the full URL.
-    expect(request).toEqual({ addonName: "Bank Sync", host: "auth.provider.example" });
+    expect(request).toEqual({
+      addonId: "bank-addon",
+      addonName: "Bank Sync",
+      host: "auth.provider.example",
+    });
     expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
     expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/start?state=abc");
   });

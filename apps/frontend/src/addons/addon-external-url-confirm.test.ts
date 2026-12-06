@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  cancelAddonExternalUrlConfirmation,
   getAddonExternalUrlConfirmation,
   requestAddonExternalUrlConfirmation,
   settleAddonExternalUrlConfirmation,
   subscribeAddonExternalUrlConfirmation,
 } from "./addon-external-url-confirm";
 
-const REQUEST = { addonName: "Bank Sync", host: "auth.provider.example" };
+const REQUEST = { addonId: "bank-addon", addonName: "Bank Sync", host: "auth.provider.example" };
 
 describe("addon external URL confirmation", () => {
   afterEach(() => {
@@ -39,12 +40,27 @@ describe("addon external URL confirmation", () => {
     const first = requestAddonExternalUrlConfirmation(REQUEST);
 
     await expect(
-      requestAddonExternalUrlConfirmation({ addonName: "Other", host: "other.example" }),
+      requestAddonExternalUrlConfirmation({
+        addonId: "other-addon",
+        addonName: "Other",
+        host: "other.example",
+      }),
     ).rejects.toThrow("already waiting for confirmation");
     expect(getAddonExternalUrlConfirmation()).toEqual(REQUEST);
 
     settleAddonExternalUrlConfirmation(true);
     await expect(first).resolves.toBe(true);
+  });
+
+  it("declines the pending request only for the addon that owns it", async () => {
+    const confirmed = requestAddonExternalUrlConfirmation(REQUEST);
+
+    cancelAddonExternalUrlConfirmation("other-addon");
+    expect(getAddonExternalUrlConfirmation()).toEqual(REQUEST);
+
+    cancelAddonExternalUrlConfirmation("bank-addon");
+    await expect(confirmed).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
 
   it("ignores answers when nothing is waiting", () => {

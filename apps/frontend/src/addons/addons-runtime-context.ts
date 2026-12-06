@@ -614,6 +614,7 @@ export function createAddonHostAPI(
       openExternalUrl: async (url: string) => {
         const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
         const confirmed = await requestAddonExternalUrlConfirmation({
+          addonId,
           addonName: addonName || addonId,
           host: new URL(normalizedUrl).hostname,
         });
