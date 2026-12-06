@@ -354,6 +354,8 @@ const useGlobalEventListener = () => {
         }[];
       };
     }) => {
+      // The run is over; its start snapshot must not serve a later error.
+      waitingAtSyncStartRef.current = null;
       const { success, message, accountsSynced, activitiesSynced, holdingsSynced, newAccounts } =
         event.payload || {
           success: false,
@@ -455,6 +457,9 @@ const useGlobalEventListener = () => {
       });
       logger.error("Broker sync error: " + error);
 
+      // This run's snapshot only; an error without a start must not reuse an older one.
+      const waitingAtStart = waitingAtSyncStartRef.current;
+      waitingAtSyncStartRef.current = null;
       // A run can create accounts and then fail on their data: they still need a review.
       if (newAccounts && newAccounts.length > 0) {
         queryClientRef.current.invalidateQueries();
@@ -463,8 +468,6 @@ const useGlobalEventListener = () => {
       }
       // A run that failed while creating accounts reports none: the accounts waiting
       // now that were not waiting when it started are the ones it created.
-      const waitingAtStart = waitingAtSyncStartRef.current;
-      waitingAtSyncStartRef.current = null;
       if (!waitingAtStart) return;
       void (async () => {
         try {
@@ -472,7 +475,11 @@ const useGlobalEventListener = () => {
           const created = (await fetchAccountsToReview()).filter(
             (account) => !before.has(account.localAccountId),
           );
-          if (created.length > 0) announceNewAccounts(created, true);
+          if (created.length > 0) {
+            // As above: what the run changed besides accounts, such as Spending, is stale too.
+            queryClientRef.current.invalidateQueries();
+            announceNewAccounts(created, true);
+          }
         } catch {
           // The accounts stay marked and the Connect page lists them.
         }
