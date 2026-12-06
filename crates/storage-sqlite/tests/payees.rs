@@ -752,6 +752,7 @@ async fn a_renamed_payee_still_resolves_its_imported_name() {
         let history = db.repo.history().await.unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].by_hand, by_hand);
+        assert!(history[0].imported);
         let directory = db.repo.directory().await.unwrap();
         let resolved = PayeeHistory::new(&history, &directory);
         assert_eq!(resolved.payee_for("cafe*3021"), Some(cafe.as_str()));
@@ -776,6 +777,7 @@ async fn the_history_reads_the_description_then_the_note_of_a_row_without_an_imp
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].payee_id, cafe);
         assert!(history[0].by_hand);
+        assert!(!history[0].imported, "a description or note");
         history[0].text.clone()
     };
     db.execute(&format!(

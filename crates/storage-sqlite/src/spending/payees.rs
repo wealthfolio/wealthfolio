@@ -664,6 +664,7 @@ impl PayeeRepositoryTrait for PayeeRepository {
                 )?;
                 Some(PayeeHistoryLink {
                     text: text.to_string(),
+                    imported: bank_text(row.imported_name.as_deref(), None, None).is_some(),
                     payee_id: row.payee_id?,
                     by_hand: row.source == PAYEE_SOURCE_MANUAL,
                     updated_at: parse_dt(&row.updated_at).and_utc(),

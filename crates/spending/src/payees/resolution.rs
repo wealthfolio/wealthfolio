@@ -21,6 +21,9 @@ const MIN_AGREEING_BY_HAND: usize = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PayeeHistoryLink {
     pub text: String,
+    /// Whether the text is the row's imported name, not its description or
+    /// note.
+    pub imported: bool,
     pub payee_id: String,
     pub by_hand: bool,
     pub updated_at: DateTime<Utc>,
@@ -29,9 +32,12 @@ pub struct PayeeHistoryLink {
 /// The payee each bank text resolves to, decided once before a pass writes
 /// anything, so the result does not depend on the order of the rows. A text
 /// finds only links made for the same text, as payee names are compared.
+/// Imported names and descriptions are kept apart: a description such as
+/// `CARD PAYMENT` is shared by many payees, so it is decided more strictly.
 #[derive(Debug, Clone, Default)]
 pub struct PayeeHistory {
     payee_by_name: HashMap<String, String>,
+    payee_by_description: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -50,47 +56,79 @@ impl PayeeHistory {
     /// renamed payee attached to its imported name, and one hand-set link must
     /// not decide a name such as `PAYPAL *`, which belongs to a different
     /// payee each time.
+    ///
+    /// A description or a note is decided by hand-set links alone, as
+    /// agreeing corrections decide a name: the app's links there are its own
+    /// guesses from the same text, and one hand-set link must not spread to
+    /// every row that says `CARD PAYMENT`.
     pub fn new(links: &[PayeeHistoryLink], directory: &PayeeDirectory) -> Self {
-        let mut votes: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
+        let mut names: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
+        let mut descriptions: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
         for link in links {
-            let name = normalize_payee_name(&link.text);
+            if !link.imported && !link.by_hand {
+                continue;
+            }
+            let text = normalize_payee_name(&link.text);
             let Some(payee_id) = directory.canonical_id(&link.payee_id) else {
                 continue;
             };
-            if name.is_empty() {
+            if text.is_empty() {
                 continue;
             }
-            let votes = votes.entry(name).or_default().entry(payee_id).or_default();
+            let votes = if link.imported {
+                &mut names
+            } else {
+                &mut descriptions
+            };
+            let votes = votes.entry(text).or_default().entry(payee_id).or_default();
             votes.total += 1;
             votes.by_hand += usize::from(link.by_hand);
             votes.newest = votes.newest.max(Some(link.updated_at));
         }
         Self {
-            payee_by_name: votes
+            payee_by_name: names
                 .into_iter()
                 .filter_map(|(name, payees)| Some((name, decide(&payees)?.to_string())))
+                .collect(),
+            payee_by_description: descriptions
+                .into_iter()
+                .filter_map(|(text, payees)| Some((text, agreed_by_hand(&payees)?.to_string())))
                 .collect(),
         }
     }
 
-    pub fn payee_for(&self, text: &str) -> Option<&str> {
+    /// The payee an imported name resolves to.
+    pub fn payee_for(&self, imported_name: &str) -> Option<&str> {
         self.payee_by_name
+            .get(&normalize_payee_name(imported_name))
+            .map(String::as_str)
+    }
+
+    /// The payee a description or a note resolves to.
+    pub fn payee_for_description(&self, text: &str) -> Option<&str> {
+        self.payee_by_description
             .get(&normalize_payee_name(text))
             .map(String::as_str)
     }
 }
 
-fn decide<'a>(payees: &HashMap<&'a str, Votes>) -> Option<&'a str> {
+/// The payee that at least [`MIN_AGREEING_BY_HAND`] hand-set links, more
+/// than half of them, agree on.
+fn agreed_by_hand<'a>(payees: &HashMap<&'a str, Votes>) -> Option<&'a str> {
     let by_hand: usize = payees.values().map(|votes| votes.by_hand).sum();
     payees
         .iter()
         .find(|(_, votes)| votes.by_hand >= MIN_AGREEING_BY_HAND && votes.by_hand * 2 > by_hand)
-        .or_else(|| {
-            payees
-                .iter()
-                .max_by_key(|(id, votes)| (votes.total, votes.newest, Reverse(**id)))
-        })
         .map(|(id, _)| *id)
+}
+
+fn decide<'a>(payees: &HashMap<&'a str, Votes>) -> Option<&'a str> {
+    agreed_by_hand(payees).or_else(|| {
+        payees
+            .iter()
+            .max_by_key(|(id, votes)| (votes.total, votes.newest, Reverse(**id)))
+            .map(|(id, _)| *id)
+    })
 }
 
 /// The payee an automatic pass found for a transaction.
@@ -126,7 +164,9 @@ impl AutomaticPayee {
             });
         }
         let text = bank_text(None, description, notes)?;
-        Some(Self::History(history.payee_for(text)?.to_string()))
+        Some(Self::History(
+            history.payee_for_description(text)?.to_string(),
+        ))
     }
 
     pub fn source(&self) -> &'static str {
@@ -198,6 +238,7 @@ mod tests {
     fn link(payee: &str, by_hand: bool, day: u32) -> PayeeHistoryLink {
         PayeeHistoryLink {
             text: "PAYPAL *".into(),
+            imported: true,
             payee_id: payee.into(),
             by_hand,
             updated_at: Utc.with_ymd_and_hms(2026, 3, day, 0, 0, 0).unwrap(),
@@ -291,12 +332,19 @@ mod tests {
         assert_eq!(find(None, None), None);
     }
 
+    fn described(payee: &str, by_hand: bool) -> PayeeHistoryLink {
+        PayeeHistoryLink {
+            imported: false,
+            ..link(payee, by_hand, 1)
+        }
+    }
+
     /// Without an imported name, the description, else the note, finds the
     /// payee its exact text was resolved to before, and never makes one.
     #[test]
     fn a_description_or_note_only_finds_a_payee_it_was_resolved_to() {
         let payees = directory(&["a"], &[]);
-        let history = PayeeHistory::new(&[link("a", true, 1)], &payees);
+        let history = PayeeHistory::new(&[described("a", true), described("a", true)], &payees);
         let find = |name, description, notes| {
             AutomaticPayee::find(None, name, description, notes, &history)
         };
@@ -314,6 +362,43 @@ mod tests {
             find(Some("Cafe"), Some("PAYPAL *"), None),
             Some(AutomaticPayee::Named("Cafe".into()))
         );
+    }
+
+    /// A description is shared by many payees, so only agreeing corrections
+    /// decide it: never one alone, and never the app's own links.
+    #[test]
+    fn a_description_is_decided_by_agreeing_corrections_alone() {
+        let payees = directory(&["a", "b"], &[]);
+        let found = |links: Vec<PayeeHistoryLink>| {
+            PayeeHistory::new(&links, &payees)
+                .payee_for_description("paypal *")
+                .map(str::to_string)
+        };
+        let app_made = vec![described("b", false); 30];
+        assert_eq!(found(vec![described("a", true)]), None, "one alone");
+        assert_eq!(
+            found([vec![described("a", true)], app_made.clone()].concat()),
+            None,
+            "the app's links do not vote"
+        );
+        assert_eq!(
+            found([vec![described("a", true); 2], app_made].concat()).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            found(vec![described("a", true), described("b", true)]),
+            None,
+            "disagreeing"
+        );
+        assert_eq!(
+            found([vec![described("a", true); 2], vec![described("b", true); 2]].concat()),
+            None,
+            "not more than half"
+        );
+        // Imported names and descriptions do not decide each other.
+        assert_eq!(found(links("a", true, 3)), None);
+        let history = PayeeHistory::new(&vec![described("a", true); 2], &payees);
+        assert_eq!(history.payee_for("PAYPAL *"), None);
     }
 
     #[test]

@@ -203,6 +203,7 @@ impl PayeeRepositoryTrait for MemoryPayees {
                 )?;
                 Some(PayeeHistoryLink {
                     text: text.to_string(),
+                    imported: bank_text(link.imported_name.as_deref(), None, None).is_some(),
                     payee_id: link.payee_id.clone()?,
                     by_hand: link.source == PAYEE_SOURCE_MANUAL,
                     updated_at: Utc::now(),
