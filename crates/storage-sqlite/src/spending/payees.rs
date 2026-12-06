@@ -390,6 +390,13 @@ impl PayeeRepositoryTrait for PayeeRepository {
                     {
                         return Err(invalid("Another payee already has this name"));
                     }
+                    // A new name that is a brand's attaches it, as creating
+                    // the payee does. A brand chosen in the same edit wins.
+                    if normalized != row.normalized_name {
+                        if let Some(brand) = brands::match_name(&name) {
+                            row.brand_key = Some(brand.key.clone());
+                        }
+                    }
                     row.name = name;
                     row.normalized_name = normalized;
                 }
