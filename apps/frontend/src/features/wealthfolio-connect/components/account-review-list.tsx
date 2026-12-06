@@ -5,7 +5,9 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
-import { AnimatedToggleGroup, Spinner, Switch } from "@wealthfolio/ui";
+import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
+import { ExternalLink } from "@/components/external-link";
+import { RadioGroup, RadioGroupItem, Spinner, Switch } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
@@ -61,6 +63,66 @@ interface AccountReviewListProps {
 
 // The cloud sends short phrases; they are read here as sentences.
 const asSentence = (phrase: string) => (/[.!?]$/.test(phrase) ? phrase : `${phrase}.`);
+
+const TRACKING_MODES: { value: TrackingMode; labelKey: string; helpKey: string }[] = [
+  {
+    value: "HOLDINGS",
+    labelKey: "connect:newAccounts.holdings",
+    helpKey: "connect:newAccounts.holdingsHelp",
+  },
+  {
+    value: "TRANSACTIONS",
+    labelKey: "connect:newAccounts.transactions",
+    helpKey: "connect:newAccounts.transactionsHelp",
+  },
+];
+
+const TRACKING_MODES_DOCS_URL = "https://wealthfolio.app/docs/concepts/tracking-modes/";
+
+/** What each tracking mode means for a synced account; opens on click so touch works. */
+function TrackingModeInfo() {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground hover:text-foreground size-4 rounded-full p-0"
+          />
+        }
+      >
+        <Icons.Info className="size-3" />
+        <span className="sr-only">
+          {t("common:component.more_info_about", {
+            label: t("connect:newAccounts.trackingMode"),
+          })}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 space-y-2 text-xs" side="bottom" align="start">
+        {TRACKING_MODES.map((mode) => (
+          <p key={mode.value}>
+            <span className="font-medium">{t(mode.labelKey)}</span>
+            {": "}
+            <span className="text-muted-foreground">{t(mode.helpKey)}</span>
+          </p>
+        ))}
+        <p className="text-muted-foreground">
+          {t("connect:newAccounts.trackingModeChangeLater")}{" "}
+          <ExternalLink
+            href={TRACKING_MODES_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-foreground underline"
+          >
+            {t("settings:accounts.form_learn_more")}
+          </ExternalLink>
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 const NO_CONNECTIONS: BrokerConnection[] = [];
 const NO_PLATFORMS: Platform[] = [];
@@ -327,23 +389,31 @@ export function AccountReviewList({
 
                           <div className="order-3 col-span-2 col-start-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 empty:hidden sm:order-none sm:col-span-1 sm:col-start-auto sm:flex-col sm:items-end">
                             {!creditCard && (
-                              <AnimatedToggleGroup<TrackingMode>
-                                value={setup.trackingMode}
-                                onValueChange={(value) =>
-                                  updateSetup(acc.id, "trackingMode", value)
-                                }
-                                items={[
-                                  { value: "HOLDINGS", label: t("connect:newAccounts.holdings") },
-                                  {
-                                    value: "TRANSACTIONS",
-                                    label: t("connect:newAccounts.transactions"),
-                                  },
-                                ]}
-                                size="xs"
-                                rounded="md"
-                                className="bg-muted/30 border"
-                                aria-label={`${t("connect:newAccounts.trackingMode")} — ${acc.name}`}
-                              />
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                                <span className="text-muted-foreground flex items-center gap-1 text-xs">
+                                  <span aria-hidden>{t("connect:newAccounts.trackingMode")}</span>
+                                  <TrackingModeInfo />
+                                </span>
+                                <RadioGroup
+                                  value={setup.trackingMode}
+                                  onValueChange={(value) =>
+                                    updateSetup(acc.id, "trackingMode", value as TrackingMode)
+                                  }
+                                  disabled={isSaving}
+                                  aria-label={`${t("connect:newAccounts.trackingMode")} — ${acc.name}`}
+                                  className="flex items-center gap-4"
+                                >
+                                  {TRACKING_MODES.map((mode) => (
+                                    <label
+                                      key={mode.value}
+                                      className="flex cursor-pointer items-center gap-2 text-sm"
+                                    >
+                                      <RadioGroupItem value={mode.value} />
+                                      {t(mode.labelKey)}
+                                    </label>
+                                  ))}
+                                </RadioGroup>
+                              </div>
                             )}
                             {isSpendingEnabled && isSpendingAccountType(acc.accountType) && (
                               <label className="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
