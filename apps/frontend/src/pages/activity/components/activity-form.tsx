@@ -21,6 +21,7 @@ import { CashActivityReclassification } from "./cash-activity-reclassification";
 import type { AccountSelectOption } from "./forms/fields";
 import { useActivityForm } from "../hooks/use-activity-form";
 import { mapActivityTypeToPicker } from "../utils/activity-form-utils";
+import { isConversionActivity } from "../utils/conversion-counterpart";
 import { hasActivityForm, type PickerActivityType } from "../config/activity-form-config";
 
 // Re-export for consumers
@@ -44,8 +45,14 @@ interface ActivityFormProps {
   activity?: Partial<ActivityDetails>;
   open?: boolean;
   onClose?: () => void;
-  /** When true, hides the activity type picker (use when type is already determined) */
+  /**
+   * When true, hides the type picker while creating (the caller has already
+   * determined the type). Editing still offers "Change type", so a stored type
+   * can be corrected.
+   */
   hidePicker?: boolean;
+  /** Restricts the types the picker offers. Defaults to all types. */
+  allowedTypes?: readonly string[];
 }
 
 export function ActivityForm({
@@ -55,6 +62,7 @@ export function ActivityForm({
   open,
   onClose,
   hidePicker,
+  allowedTypes,
 }: ActivityFormProps) {
   const { t } = useTranslation();
   // Derive the editing state and stored type from activity prop
@@ -85,7 +93,28 @@ export function ActivityForm({
   // The stored type stands unless it has no editor, in which case the user's
   // pick stands in for it.
   const effectiveSelectedType = pickedType ?? (storedTypeIsEditable ? storedType : undefined);
-  const showPicker = !hidePicker && (!isEditing || !storedTypeIsEditable);
+
+  // "Change type" opens the picker for a row whose stored type does have an
+  // editor. Like the pick, it belongs to the row it was opened for.
+  const [changeTypeFor, setChangeTypeFor] = useState<string | undefined>(undefined);
+  const changingType = isEditing && changeTypeFor === activity?.id;
+  // A row of a linked conversion can't change type on its own: its other leg
+  // would lose its pair, so the save would be refused. It keeps the conversion form.
+  const canChangeType = isEditing && storedTypeIsEditable && !isConversionActivity(activity);
+  const showPicker = isEditing ? !storedTypeIsEditable || changingType : !hidePicker;
+  const handleCancelChangeType = useCallback(() => {
+    setChangeTypeFor(undefined);
+    setPick(undefined);
+  }, []);
+
+  const typeChanged =
+    isEditing && storedTypeIsEditable && !!pickedType && pickedType !== storedType;
+  const leavesLinkedTransfer =
+    typeChanged &&
+    storedType === "TRANSFER" &&
+    !!activity?.sourceGroupId &&
+    pickedType !== "TRANSFER";
+  const becomesTransfer = typeChanged && pickedType === "TRANSFER";
 
   // Filter accounts by selected activity type (exclude HOLDINGS accounts for unsupported types).
   // Transfers use the full account list so spending/saving accounts are valid counterparties.
@@ -106,24 +135,28 @@ export function ActivityForm({
     );
   }, [accounts, transferAccounts, effectiveSelectedType, isEditing, activity?.accountId]);
 
+  // Every way out (Cancel, a save, a reclassification, dismissing the sheet)
+  // drops the pending type change: callers keep the form mounted, so reopening
+  // the row must not bring back a type that was never saved.
+  const closeForm = useCallback(() => {
+    setPick(undefined);
+    setChangeTypeFor(undefined);
+    onClose?.();
+  }, [onClose]);
+
   // Use the activity form hook with the effective type
   const { defaultValues, isLoading, isError, error, handleSubmit } = useActivityForm({
     accounts: filteredAccounts,
     activity,
     selectedType: effectiveSelectedType,
-    onSuccess: onClose,
+    onSuccess: closeForm,
   });
 
-  // Handle sheet open change - reset state when closing
   const handleOpenChange = useCallback(
     (isOpen: boolean) => {
-      if (!isOpen) {
-        // Reset the picked type when sheet closes
-        setPick(undefined);
-        onClose?.();
-      }
+      if (!isOpen) closeForm();
     },
-    [onClose],
+    [closeForm],
   );
 
   return (
@@ -155,7 +188,7 @@ export function ActivityForm({
             accountType={
               accounts.find((account) => account.value === activity?.accountId)?.accountType
             }
-            onSuccess={onClose}
+            onSuccess={closeForm}
             disabled={isLoading}
           />
           {/* When editing, report the type the activity is stored under. Shown
@@ -167,17 +200,55 @@ export function ActivityForm({
               <span className="bg-primary/10 text-primary rounded-md px-2 py-1 font-medium">
                 {storedType ?? activity?.activityType}
               </span>
+              {canChangeType && !changingType && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0"
+                  onClick={() => setChangeTypeFor(activity?.id)}
+                >
+                  {t("activity:change_type")}
+                </Button>
+              )}
+              {canChangeType && changingType && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0"
+                  onClick={handleCancelChangeType}
+                >
+                  {t("activity:keep_type")}
+                </Button>
+              )}
             </div>
           )}
 
-          {/* Activity Type Picker - when creating, and when editing a row whose
-              stored type has no editor of its own */}
+          {/* Activity Type Picker - when creating, when editing a row whose
+              stored type has no editor of its own, and once "Change type" is
+              chosen */}
           {showPicker && (
             <ActivityTypePicker
               value={pickedType}
               onSelect={handleSelectType}
+              allowedTypes={allowedTypes}
               includeReclassificationTypes={isEditing && !storedTypeIsEditable}
+              editsOneRow={isEditing}
             />
+          )}
+
+          {leavesLinkedTransfer && (
+            <Alert>
+              <Icons.AlertCircle className="h-4 w-4" />
+              <AlertDescription>{t("activity:type_change_unlinks_transfer")}</AlertDescription>
+            </Alert>
+          )}
+          {becomesTransfer && (
+            <Alert>
+              <Icons.AlertCircle className="h-4 w-4" />
+              <AlertDescription>{t("activity:type_change_to_transfer_hint")}</AlertDescription>
+            </Alert>
           )}
 
           {/* Render the appropriate form */}
@@ -187,7 +258,7 @@ export function ActivityForm({
             accounts={filteredAccounts}
             defaultValues={defaultValues}
             onSubmit={handleSubmit}
-            onCancel={onClose}
+            onCancel={closeForm}
             isLoading={isLoading}
             isEditing={isEditing}
             originalActivity={activity}
@@ -206,7 +277,7 @@ export function ActivityForm({
         {/* Footer with Cancel button - only show when no form is selected */}
         {!effectiveSelectedType && (
           <SheetFooter>
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="outline" onClick={closeForm}>
               {t("common:cancel")}
             </Button>
           </SheetFooter>

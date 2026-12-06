@@ -35,6 +35,16 @@ describe("ActivityTypePicker reclassification types", () => {
 
     expect(screen.queryByTestId("activity-type-conversion")).not.toBeInTheDocument();
   });
+
+  it("keeps a conversion out of changing one stored row's type", () => {
+    const { unmount } = render(<ActivityTypePicker onSelect={vi.fn()} />);
+    expect(screen.getByTestId("activity-type-conversion")).toBeInTheDocument();
+    unmount();
+
+    render(<ActivityTypePicker onSelect={vi.fn()} editsOneRow />);
+    expect(screen.queryByTestId("activity-type-conversion")).not.toBeInTheDocument();
+    expect(screen.getByTestId("activity-type-deposit")).toBeInTheDocument();
+  });
 });
 
 describe("ActivityTypePicker grid keyboard", () => {
