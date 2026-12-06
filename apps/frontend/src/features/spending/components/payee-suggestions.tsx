@@ -253,9 +253,14 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
                         {existing && (
                           <Badge
                             variant="secondary"
-                            className="text-foreground shrink-0 rounded-sm px-1 font-normal"
+                            className="text-foreground max-w-[60%] shrink-0 truncate rounded-sm px-1 font-normal"
                           >
-                            {t("spending:payeeSuggestions.existing")}
+                            {/* A name it had before a merge says which payee it goes to. */}
+                            {normalizePayeeName(existing.name) === normalizePayeeName(name)
+                              ? t("spending:payeeSuggestions.existing")
+                              : t("spending:payeeSuggestions.existingNamed", {
+                                  name: existing.name,
+                                })}
                           </Badge>
                         )}
                         <span

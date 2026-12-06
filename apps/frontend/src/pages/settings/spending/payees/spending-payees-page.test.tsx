@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   deletePayee: vi.fn(),
   setEntityImage: vi.fn(),
   deleteEntityImage: vi.fn(),
+  rules: [] as unknown[],
 }));
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
@@ -61,6 +62,10 @@ vi.mock("@/features/spending/adapters/payees", () => ({
   updatePayee: mocks.updatePayee,
   mergePayee: mocks.mergePayee,
   deletePayee: mocks.deletePayee,
+}));
+vi.mock("@/features/spending/adapters/rules", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/spending/adapters/rules")>()),
+  listCategorizationRules: () => Promise.resolve(mocks.rules),
 }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({ isEnabled: true, isLoading: false }),
@@ -118,6 +123,7 @@ beforeEach(() => {
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
   mocks.suggestions = [];
+  mocks.rules = [];
   for (const fn of [mocks.createPayee, mocks.updatePayee, mocks.mergePayee, mocks.deletePayee]) {
     fn.mockResolvedValue(undefined);
   }
@@ -321,11 +327,20 @@ it("suggests merging payees of one brand into the more used one", async () => {
 });
 
 it("says what a delete leaves, and deletes", async () => {
+  mocks.rules = [
+    { id: "r-1", name: "Streaming", payeeId: null, matchPayeeId: "p-1" },
+    { id: "r-2", name: "Old Netflix name", payeeId: "p-old", matchPayeeId: null },
+    { id: "r-3", name: "Groceries", payeeId: "p-2", matchPayeeId: null },
+  ];
   const { user, refreshed } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Netflix/ }));
   await user.click(await screen.findByRole("button", { name: "Delete" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("The payee merged into it is deleted too.")).toBeInTheDocument();
+  // The rules that set it or match it, also by a payee merged into it.
+  expect(await dialog.findByText("Streaming")).toBeInTheDocument();
+  expect(dialog.getByText("Old Netflix name")).toBeInTheDocument();
+  expect(dialog.queryByText("Groceries")).not.toBeInTheDocument();
   expect(dialog.getByText("A later import can add it again.")).toBeInTheDocument();
   await user.click(dialog.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
@@ -498,7 +513,7 @@ it("shows the payee a found name goes to, also one it had before a merge", async
     </QueryClientProvider>,
   );
   const item = screen.getByRole("textbox", { name: "Payee name for Old Netflix" }).closest("li")!;
-  expect(await within(item).findByText("Already a payee")).toBeInTheDocument();
+  expect(await within(item).findByText("Already a payee: Netflix")).toBeInTheDocument();
   await waitFor(() =>
     expect(item.querySelector("img")?.getAttribute("src")).toBe("/ticker-logos/NFLX.png"),
   );
@@ -506,6 +521,9 @@ it("shows the payee a found name goes to, also one it had before a merge", async
   const name = within(item).getByRole("textbox");
   await userEvent.setup().type(name, "{Control>}a{/Control}old netflix ");
   expect(name).toHaveValue("old netflix ");
+  expect(within(item).getByText("Already a payee: Netflix")).toBeInTheDocument();
+  // Its own name needs no second mention.
+  await userEvent.setup().type(name, "{Control>}a{/Control}Netflix");
   expect(within(item).getByText("Already a payee")).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
