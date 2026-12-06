@@ -32,12 +32,32 @@ pub use suggestions::{
 };
 pub use traits::PayeeRepositoryTrait;
 
-/// The form payee names are compared in: trimmed, single-spaced, lowercase.
+/// The form payee names are compared in: lowercase, without apostrophes, with
+/// other punctuation read as a space, trimmed and single-spaced, so `Joe's`,
+/// `JOES` and `Joe’s` are one name. `+` and `&` are kept: they tell `Disney+`
+/// from `Disney`. The frontend's `normalizePayeeName` must give the same.
 pub fn normalize_payee_name(name: &str) -> String {
-    name.split_whitespace()
+    name.to_lowercase()
+        .chars()
+        .filter(|c| !is_apostrophe(*c))
+        .map(|c| {
+            if c.is_alphanumeric() || c == '+' || c == '&' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_lowercase()
+}
+
+fn is_apostrophe(c: char) -> bool {
+    matches!(
+        c,
+        '\'' | '\u{2019}' | '\u{2018}' | '`' | '\u{b4}' | '\u{2bc}'
+    )
 }
 
 /// A key that groups texts of one payee: lowercase, without the parts that
@@ -62,11 +82,27 @@ pub fn normalize_payee(text: &str) -> String {
 mod tests {
     use super::{normalize_payee, normalize_payee_name};
 
+    /// The same table is in the frontend's `lib/payee.test.ts`: both sides
+    /// must compare names alike.
     #[test]
-    fn names_compare_without_case_or_extra_spaces() {
-        assert_eq!(normalize_payee_name("  Café   NERO "), "café nero");
-        assert_eq!(normalize_payee_name("Cafe*3021"), "cafe*3021");
-        assert_eq!(normalize_payee_name(" \t "), "");
+    fn names_compare_without_case_punctuation_or_extra_spaces() {
+        for (name, normalized) in [
+            ("  Café   NERO ", "café nero"),
+            ("Cafe*3021", "cafe 3021"),
+            (" \t ", ""),
+            ("Joe's Diner", "joes diner"),
+            ("JOES DINER", "joes diner"),
+            ("Joe\u{2019}s Diner", "joes diner"),
+            ("Amazon.com", "amazon com"),
+            ("7-Eleven", "7 eleven"),
+            ("Disney+", "disney+"),
+            ("AT&T", "at&t"),
+            ("-- ** --", ""),
+            ("ＳＨＯＰ １２３", "ｓｈｏｐ １２３"),
+            ("مقهى، النخيل", "مقهى النخيل"),
+        ] {
+            assert_eq!(normalize_payee_name(name), normalized, "{name:?}");
+        }
     }
 
     #[test]
