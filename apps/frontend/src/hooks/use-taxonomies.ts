@@ -12,6 +12,7 @@ import {
   deleteCategory,
   moveCategory,
   importTaxonomyJson,
+  mergeTaxonomyJson,
   exportTaxonomyJson,
   getAssetTaxonomyAssignments,
   assignAssetToCategory,
@@ -222,6 +223,22 @@ export function useImportTaxonomy() {
     mutationFn: (jsonStr: string) => importTaxonomyJson(jsonStr),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.TAXONOMIES] });
+      invalidateAllocationTargetDriftCaches(queryClient);
+    },
+  });
+}
+
+export function useMergeTaxonomy() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ taxonomyId, jsonStr }: { taxonomyId: string; jsonStr: string }) =>
+      mergeTaxonomyJson(taxonomyId, jsonStr),
+    onSuccess: (_taxonomy, { taxonomyId }) => {
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.TAXONOMIES] });
+      queryClient.invalidateQueries({ queryKey: QueryKeys.taxonomy(taxonomyId) });
+      // Allocations carry category names and colours, which a merge can change.
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS] });
       invalidateAllocationTargetDriftCaches(queryClient);
     },
   });

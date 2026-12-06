@@ -173,6 +173,7 @@ export {
   getTaxonomies,
   getTaxonomy,
   importTaxonomyJson,
+  mergeTaxonomyJson,
   migrateLegacyClassifications,
   moveCategory,
   replaceAssetTaxonomyAssignments,

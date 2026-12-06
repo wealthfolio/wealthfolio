@@ -188,6 +188,14 @@ impl Error {
                 "WEIGHTED_CATEGORY_MOVE",
                 crate::taxonomies::WEIGHTED_CATEGORY_MOVE,
             ),
+            Self::Validation(ValidationError::DuplicateCategoryKey(_)) => PublicError::new(
+                "duplicate_category_key",
+                "A category key appears more than once in the file. Make each key unique, then import again.",
+            ),
+            Self::Validation(ValidationError::AmbiguousCategoryKey(_)) => PublicError::new(
+                "ambiguous_category_key",
+                "A category key in the file matches more than one category in this classification, so the file cannot be merged into it. Import it as a new classification instead.",
+            ),
             Self::Validation(_) => PublicError::invalid_input(),
             // The activity form names this refusal; only the static text is compared.
             Self::Activity(ActivityError::InvalidData(message))
@@ -453,6 +461,16 @@ pub enum ValidationError {
     /// targets weight top-level categories only.
     #[error("{}", crate::taxonomies::WEIGHTED_CATEGORY_MOVE)]
     WeightedCategoryMove,
+
+    /// A taxonomy file repeats a category key. The key comes from the user's
+    /// file, so only the desktop message, not the public one, repeats it.
+    #[error("The key \"{0}\" appears more than once in the file")]
+    DuplicateCategoryKey(String),
+
+    /// A key in a taxonomy file matches more than one category of the
+    /// classification it is merged into, so the match is ambiguous.
+    #[error("The key \"{0}\" names more than one category in this classification")]
+    AmbiguousCategoryKey(String),
 
     /// A loan action refused by the loan rules; the message is a stable code.
     #[error("{0}")]
@@ -739,6 +757,26 @@ mod public_error_tests {
             String::from(Error::Validation(ValidationError::WeightedCategoryMove)),
             "WEIGHTED_CATEGORY_MOVE"
         );
+    }
+
+    #[test]
+    fn a_repeated_or_ambiguous_category_key_is_explained_without_echoing_the_key() {
+        for (error, code) in [
+            (
+                ValidationError::DuplicateCategoryKey("gold".into()),
+                "duplicate_category_key",
+            ),
+            (
+                ValidationError::AmbiguousCategoryKey("gold".into()),
+                "ambiguous_category_key",
+            ),
+        ] {
+            let error = Error::Validation(error);
+            assert!(error.to_string().contains("\"gold\""));
+            let public = error.public_error();
+            assert_eq!(public.error_code, code);
+            assert!(!public.message.contains("gold"));
+        }
     }
 
     #[test]

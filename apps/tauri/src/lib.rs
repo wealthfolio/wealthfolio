@@ -521,6 +521,7 @@ pub fn run() {
             commands::taxonomy::delete_category,
             commands::taxonomy::move_category,
             commands::taxonomy::import_taxonomy_json,
+            commands::taxonomy::merge_taxonomy_json,
             commands::taxonomy::export_taxonomy_json,
             commands::taxonomy::get_asset_taxonomy_assignments,
             commands::taxonomy::assign_asset_to_category,

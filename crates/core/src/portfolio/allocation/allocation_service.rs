@@ -1512,6 +1512,9 @@ mod tests {
         async fn import_taxonomy_json(&self, _: &str) -> Result<Taxonomy> {
             unimplemented!()
         }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> Result<Taxonomy> {
+            unimplemented!()
+        }
         fn export_taxonomy_json(&self, _: &str) -> Result<String> {
             unimplemented!()
         }
@@ -1613,6 +1616,9 @@ mod tests {
             unimplemented!()
         }
         async fn import_taxonomy_json(&self, _: &str) -> Result<Taxonomy> {
+            unimplemented!()
+        }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> Result<Taxonomy> {
             unimplemented!()
         }
         fn export_taxonomy_json(&self, _: &str) -> Result<String> {

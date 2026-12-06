@@ -145,6 +145,21 @@ pub async fn import_taxonomy_json(
 }
 
 #[tauri::command]
+pub async fn merge_taxonomy_json(
+    taxonomy_id: String,
+    json_str: String,
+    state: ProfileAccess,
+) -> Result<Taxonomy, String> {
+    let context = state.context()?;
+    debug!("Merging taxonomy JSON into {}...", taxonomy_id);
+    context
+        .taxonomy_service()
+        .merge_taxonomy_json(&taxonomy_id, &json_str)
+        .await
+        .map_err(|e| format!("Failed to import taxonomy: {}", e))
+}
+
+#[tauri::command]
 pub async fn export_taxonomy_json(id: String, state: ProfileAccess) -> Result<String, String> {
     let context = state.context()?;
     debug!("Exporting taxonomy {} to JSON...", id);

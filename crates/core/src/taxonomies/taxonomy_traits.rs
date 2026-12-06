@@ -47,6 +47,14 @@ pub trait TaxonomyRepositoryTrait: Send + Sync {
     async fn delete_category_reviewed(&self, expected: Category) -> Result<usize>;
     async fn delete_category(&self, taxonomy_id: &str, category_id: &str) -> Result<usize>;
     async fn bulk_create_categories(&self, categories: Vec<NewCategory>) -> Result<usize>;
+    /// Applies an import merge in one transaction: `updates` change only a
+    /// category's name, colour and description; `creates` are added parent first.
+    async fn merge_categories(
+        &self,
+        taxonomy_id: &str,
+        updates: Vec<Category>,
+        creates: Vec<NewCategory>,
+    ) -> Result<usize>;
 
     // Assignment operations
     fn get_asset_assignments(&self, asset_id: &str) -> Result<Vec<AssetTaxonomyAssignment>>;
@@ -119,6 +127,8 @@ pub trait TaxonomyServiceTrait: Send + Sync {
 
     // Import/Export
     async fn import_taxonomy_json(&self, json_str: &str) -> Result<Taxonomy>;
+    /// Merges a taxonomy file into an existing taxonomy by category key.
+    async fn merge_taxonomy_json(&self, taxonomy_id: &str, json_str: &str) -> Result<Taxonomy>;
     fn export_taxonomy_json(&self, id: &str) -> Result<String>;
 
     // Assignment operations

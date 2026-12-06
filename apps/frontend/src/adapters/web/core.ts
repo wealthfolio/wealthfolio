@@ -207,6 +207,7 @@ export const COMMANDS: CommandMap = {
   merge_category: { method: "POST", path: "/spending/categories/merge" },
   move_category: { method: "POST", path: "/taxonomies/categories/move" },
   import_taxonomy_json: { method: "POST", path: "/taxonomies/import" },
+  merge_taxonomy_json: { method: "POST", path: "/taxonomies" },
   export_taxonomy_json: { method: "GET", path: "/taxonomies" },
   get_asset_taxonomy_assignments: { method: "GET", path: "/taxonomies/assignments/asset" },
   assign_asset_to_category: { method: "POST", path: "/taxonomies/assignments" },
@@ -1304,6 +1305,12 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     }
     case "import_taxonomy_json": {
       const { jsonStr } = payload as { jsonStr: string };
+      body = JSON.stringify({ jsonStr });
+      break;
+    }
+    case "merge_taxonomy_json": {
+      const { taxonomyId, jsonStr } = payload as { taxonomyId: string; jsonStr: string };
+      url += `/${encodeURIComponent(taxonomyId)}/import`;
       body = JSON.stringify({ jsonStr });
       break;
     }

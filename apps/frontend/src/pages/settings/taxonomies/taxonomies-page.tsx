@@ -16,9 +16,16 @@ import {
   buildCategoryTree,
   type TreeNode,
 } from "@wealthfolio/ui/components/ui/tree-view";
-import { useTaxonomies, useTaxonomy, useExportTaxonomy } from "@/hooks/use-taxonomies";
+import {
+  useTaxonomies,
+  useTaxonomy,
+  useExportTaxonomy,
+  useImportTaxonomy,
+  useMergeTaxonomy,
+} from "@/hooks/use-taxonomies";
 import { SettingsHeader } from "../settings-header";
 import { CategoryForm } from "./components/category-form";
+import { ImportTaxonomyMenu, type ImportTarget } from "./components/import-taxonomy-menu";
 import { MigrationBanner } from "./migration-banner";
 import { canAddCategories, canRestructureCategory } from "./category-permissions";
 import { toast } from "sonner";
@@ -36,6 +43,8 @@ export default function TaxonomiesPage() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const exportMutation = useExportTaxonomy();
+  const importMutation = useImportTaxonomy();
+  const mergeMutation = useMergeTaxonomy();
 
   // Auto-select first taxonomy if none selected
   const activeTaxonomyId = selectedTaxonomyId ?? taxonomies[0]?.id ?? null;
@@ -91,6 +100,24 @@ export default function TaxonomiesPage() {
       toast.success(t("settings:tax_export_success"));
     } catch {
       toast.error(t("settings:tax_export_error"));
+    }
+  };
+
+  const handleImport = async (target: ImportTarget, jsonStr: string) => {
+    try {
+      if (target === "merge" && activeTaxonomyId) {
+        await mergeMutation.mutateAsync({ taxonomyId: activeTaxonomyId, jsonStr });
+      } else {
+        const created = await importMutation.mutateAsync(jsonStr);
+        setSelectedTaxonomyId(created.id);
+        setSelectedCategoryId(null);
+        setIsCreatingCategory(false);
+      }
+      toast.success(t("settings:tax_import_success"));
+    } catch (error) {
+      toast.error(t("settings:tax_import_error"), {
+        description: error instanceof Error ? error.message : String(error),
+      });
     }
   };
 
@@ -171,7 +198,7 @@ export default function TaxonomiesPage() {
       {activeTaxonomyId && taxonomyWithCategories ? (
         <Card>
           {/* Header with export button */}
-          <div className="flex items-center justify-between border-b p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
             <div className="flex items-center gap-3">
               <span
                 className="h-4 w-4 rounded-full"
@@ -188,13 +215,18 @@ export default function TaxonomiesPage() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canAdd && (
                 <Button variant="default" size="sm" onClick={handleAddCategory}>
                   <Icons.Plus className="me-2 h-4 w-4" />
                   {t("settings:tax_add_category")}
                 </Button>
               )}
+              <ImportTaxonomyMenu
+                canMerge={canAdd}
+                disabled={importMutation.isPending || mergeMutation.isPending}
+                onImport={(target, json) => void handleImport(target, json)}
+              />
               <Button variant="outline" size="sm" onClick={handleExport}>
                 <Icons.Download className="me-2 h-4 w-4" />
                 {t("common:export")}

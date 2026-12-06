@@ -661,6 +661,94 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
             .await
     }
 
+    async fn merge_categories(
+        &self,
+        taxonomy_id: &str,
+        updates: Vec<Category>,
+        creates: Vec<NewCategory>,
+    ) -> Result<usize> {
+        let taxonomy_id = taxonomy_id.to_string();
+        self.writer
+            .exec_projected(move |conn, projection| -> Result<usize> {
+                let mut count = 0;
+                // A seeded row only changes locally, and its rename sends no bundle.
+                let user_rows_change =
+                    !creates.is_empty() || updates.iter().any(|c| !is_seeded(&taxonomy_id, &c.id));
+                let now = chrono::Utc::now().to_rfc3339();
+                // The merge was planned outside this transaction, from the rows
+                // then present. A matched row that is gone or has another key now
+                // was changed since, and so was a key planned as new that exists
+                // now: refuse rather than apply a stale plan.
+                let changed = || {
+                    wealthfolio_core::errors::DatabaseError::UniqueViolation(
+                        "The classification changed during the import; import the file again"
+                            .into(),
+                    )
+                };
+                for category in updates {
+                    let updated = diesel::update(
+                        taxonomy_categories::table
+                            .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                            .filter(taxonomy_categories::id.eq(&category.id))
+                            .filter(taxonomy_categories::key.eq(&category.key)),
+                    )
+                    .set((
+                        taxonomy_categories::name.eq(category.name),
+                        taxonomy_categories::color.eq(category.color),
+                        taxonomy_categories::description.eq(category.description),
+                        taxonomy_categories::updated_at.eq(&now),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                    if updated == 0 {
+                        return Err(changed().into());
+                    }
+                    count += updated;
+                }
+                // Parents come before their children, so each parent exists by now.
+                for category in creates {
+                    let key_taken = diesel::select(diesel::dsl::exists(
+                        taxonomy_categories::table
+                            .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                            .filter(taxonomy_categories::key.eq(&category.key)),
+                    ))
+                    .get_result::<bool>(conn)
+                    .map_err(StorageError::from)?;
+                    if key_taken {
+                        return Err(changed().into());
+                    }
+                    let mut db: NewCategoryDB = category.into();
+                    db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
+                    let id = db.id.as_deref().expect("category ID assigned above");
+                    ensure_user_category_id(&taxonomy_id, id)?;
+                    validate_category_tree(
+                        conn,
+                        &taxonomy_id,
+                        id,
+                        &db.key,
+                        db.parent_id.as_deref(),
+                    )?;
+                    count += diesel::insert_into(taxonomy_categories::table)
+                        .values(&db)
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                }
+
+                if count > 0 && user_rows_change {
+                    sync::queue_custom_taxonomy_bundle(
+                        conn,
+                        projection,
+                        &taxonomy_id,
+                        wealthfolio_core::sync::SyncOperation::Update,
+                    )
+                    .map_err(StorageError::from)?;
+                }
+
+                Ok(count)
+            })
+            .await
+    }
+
     fn get_asset_assignments(&self, asset_id: &str) -> Result<Vec<AssetTaxonomyAssignment>> {
         let mut conn = get_connection(&self.pool)?;
         let results = asset_taxonomy_assignments::table

@@ -811,6 +811,9 @@ mod tests {
         async fn import_taxonomy_json(&self, _json_str: &str) -> CoreResult<Taxonomy> {
             Ok(taxonomy("taxonomy-1"))
         }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> CoreResult<Taxonomy> {
+            Ok(taxonomy("taxonomy-1"))
+        }
 
         fn export_taxonomy_json(&self, _id: &str) -> CoreResult<String> {
             Ok("{}".to_string())
