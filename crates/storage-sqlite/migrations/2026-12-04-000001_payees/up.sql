@@ -54,15 +54,17 @@ CREATE TABLE spending_subscriptions (
 
 CREATE INDEX idx_spending_subscriptions_payee ON spending_subscriptions(payee_id);
 
--- A rule can set a payee (payee_id), and can test one instead of text: match
--- type 'payee' with match_payee_id. The check keeps the two together on every
--- write path, so clearing the payee cannot leave a rule that matches every
--- row, and such a rule never sets a payee itself.
+-- A rule can set a payee (payee_id) in place of a category, and can test one
+-- instead of text: match type 'payee' with match_payee_id. The check keeps
+-- the two together on every write path, so clearing the payee cannot leave a
+-- rule that matches every row, such a rule never sets a payee itself, and no
+-- rule sets both a payee and a category.
 ALTER TABLE spending_categorization_rules ADD COLUMN payee_id TEXT;
 ALTER TABLE spending_categorization_rules ADD COLUMN match_payee_id TEXT
     CHECK (
         (match_type = 'payee') = (match_payee_id IS NOT NULL)
         AND (match_type <> 'payee' OR payee_id IS NULL)
+        AND (payee_id IS NULL OR category_id IS NULL)
     );
 
 -- A payee's uploaded logo goes with the payee, as for every other owner of an
