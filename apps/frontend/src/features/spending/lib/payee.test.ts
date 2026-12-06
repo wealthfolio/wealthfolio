@@ -1,7 +1,27 @@
 import { expect, it } from "vitest";
 
 import type { Payee, PayeeUsage } from "../types/payee";
-import { payeeNamed, suggestPayeeMerges } from "./payee";
+import { normalizePayeeName, payeeNamed, suggestPayeeMerges } from "./payee";
+
+// The same table as `names_compare_without_case_punctuation_or_extra_spaces`
+// in crates/spending/src/payees/mod.rs.
+it.each([
+  ["  Café   NERO ", "café nero"],
+  ["Cafe*3021", "cafe 3021"],
+  [" \t ", ""],
+  ["Joe's Diner", "joes diner"],
+  ["JOES DINER", "joes diner"],
+  ["Joe’s Diner", "joes diner"],
+  ["Amazon.com", "amazon com"],
+  ["7-Eleven", "7 eleven"],
+  ["Disney+", "disney+"],
+  ["AT&T", "at&t"],
+  ["-- ** --", ""],
+  ["ＳＨＯＰ １２３", "ｓｈｏｐ １２３"],
+  ["مقهى، النخيل", "مقهى النخيل"],
+])("compares %j as the backend does", (name, normalized) => {
+  expect(normalizePayeeName(name)).toBe(normalized);
+});
 
 const payee = (id: string, name: string, brandKey?: string): Payee => ({
   id,
