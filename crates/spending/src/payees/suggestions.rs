@@ -106,6 +106,31 @@ pub fn bank_text<'a>(
 /// payee: only such words or a place, a cash machine, an aggregator alone, or
 /// a name too long to be one.
 pub fn suggested_payee_name(text: &str) -> Option<String> {
+    suggested_payee(text).map(|payee| payee.name)
+}
+
+/// A payee proposed for a bank text, as [`suggested_payee_name`] names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestedPayee {
+    pub name: String,
+    /// What groups the transactions it is proposed for: every word of the
+    /// merchant as names are compared, also those the name leaves out, so
+    /// `Joe's Diner` and `JOES DINER` are one, and `North County Animal
+    /// Hospital` and `North County Animal Pharmacy` are two.
+    pub key: String,
+}
+
+impl SuggestedPayee {
+    fn brand(brand: &brands::Brand) -> Self {
+        Self {
+            name: brand.name.clone(),
+            key: normalize_payee_name(&brand.name),
+        }
+    }
+}
+
+/// The payee [`suggested_payee_name`] proposes, with its grouping key.
+pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
     let text = text.to_lowercase();
     let raw: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '*' || c == '#')
@@ -132,7 +157,7 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
     // A brand whose name has digits or signs, such as `Microsoft 365` or
     // `Disney+`, is matched before the words are cleaned.
     if let Some(brand) = leading_brand(raw) {
-        return Some(brand.name.clone());
+        return Some(SuggestedPayee::brand(brand));
     }
     let mut words: Vec<&str> = Vec::new();
     for word in raw {
@@ -161,7 +186,7 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
         }
     }
     if let Some(brand) = leading_brand(&words) {
-        return Some(brand.name.clone());
+        return Some(SuggestedPayee::brand(brand));
     }
     if words
         .iter()
@@ -175,7 +200,10 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
         .map(|word| display_word(word))
         .collect::<Vec<_>>()
         .join(" ");
-    (name.chars().count() <= MAX_PAYEE_NAME_CHARS).then_some(name)
+    (name.chars().count() <= MAX_PAYEE_NAME_CHARS).then(|| SuggestedPayee {
+        name,
+        key: normalize_payee_name(&words.join(" ")),
+    })
 }
 
 /// The brand the longest run of leading words names.
@@ -183,14 +211,6 @@ fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
     (1..=words.len().min(MAX_NAME_WORDS + 1))
         .rev()
         .find_map(|count| brands::match_name(&words[..count].join(" ")))
-}
-
-/// What groups transactions under one proposed payee: the whole name as
-/// names are compared, so `Joe's Diner` and `JOES DINER` are one, and
-/// `New York Times` and `New York Life`, or `Oak and Ash` and `Oak Ash`, are
-/// two.
-pub fn suggestion_key(name: &str) -> String {
-    normalize_payee_name(name)
 }
 
 /// Whether a leading word is a payment service before the merchant: a short
@@ -338,7 +358,7 @@ mod tests {
 
     #[test]
     fn store_numbers_fold_into_one_key() {
-        let key = |text| suggestion_key(&suggested_payee_name(text).unwrap());
+        let key = |text| suggested_payee(text).unwrap().key;
         assert_eq!(
             key("STARBUCKS STORE 04287"),
             key("STARBUCKS 1123 TORONTO ON")
@@ -349,6 +369,11 @@ mod tests {
         assert_ne!(key("ST MARYS HOSPITAL"), key("ST MARYS PHARMACY"));
         assert_eq!(key("ST MARY'S HOSPITAL 0042"), key("ST MARYS HOSPITAL"));
         assert_ne!(key("OAK AND ASH 0042"), key("OAK ASH 0043"));
+        // The name shows three words; the key keeps them all.
+        assert_ne!(
+            key("NORTH COUNTY ANIMAL HOSPITAL #12"),
+            key("NORTH COUNTY ANIMAL PHARMACY #34")
+        );
     }
 
     #[test]
@@ -423,7 +448,7 @@ mod tests {
                 "{text:?}"
             );
         }
-        let key = |text| suggestion_key(&suggested_payee_name(text).unwrap());
+        let key = |text| suggested_payee(text).unwrap().key;
         assert_eq!(key("JOE'S DINER"), key("JOES DINER 0042"));
         assert_eq!(key("JOE\u{2019}S DINER"), key("JOES DINER"));
     }
@@ -540,6 +565,22 @@ mod tests {
         ("OAK AND ASH 0043", Some("oak and ash")),
         ("OAK ASH 0042", Some("oak ash")),
         ("OAK ASH 0043", Some("oak ash")),
+        (
+            "NORTH COUNTY ANIMAL HOSPITAL #12",
+            Some("north county animal hospital"),
+        ),
+        (
+            "NORTH COUNTY ANIMAL HOSPITAL #13",
+            Some("north county animal hospital"),
+        ),
+        (
+            "NORTH COUNTY ANIMAL PHARMACY #34",
+            Some("north county animal pharmacy"),
+        ),
+        (
+            "NORTH COUNTY ANIMAL PHARMACY #35",
+            Some("north county animal pharmacy"),
+        ),
         ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
         ("ATM# 0456 W MAIN SPRINGFIELD IL", None),
         ("FEE WAIVED", None),
@@ -572,11 +613,8 @@ mod tests {
         use std::collections::{HashMap, HashSet};
         let mut groups: HashMap<String, Vec<Option<&str>>> = HashMap::new();
         for (text, merchant) in texts {
-            if let Some(name) = suggested_payee_name(text) {
-                groups
-                    .entry(suggestion_key(&name))
-                    .or_default()
-                    .push(*merchant);
+            if let Some(payee) = suggested_payee(text) {
+                groups.entry(payee.key).or_default().push(*merchant);
             }
         }
         let mut keys_of: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -619,8 +657,8 @@ mod tests {
             .filter_map(|(_, merchant)| *merchant)
             .collect();
         let found = grouping(US_CARD_TEXTS);
-        assert_eq!(merchants.len(), 22);
-        assert_eq!(found.groups, 21);
+        assert_eq!(merchants.len(), 24);
+        assert_eq!(found.groups, 23);
         assert_eq!(found.not_merchants, 0);
         assert_eq!(found.mixed, 0);
         assert_eq!(found.split, 4);
