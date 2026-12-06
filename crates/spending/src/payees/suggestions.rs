@@ -82,11 +82,6 @@ const KEY_SKIPPED: &[&str] = &["the", "of", "and", "&"];
 /// At most this many words of a text make the name.
 const MAX_NAME_WORDS: usize = 3;
 
-/// At most this many words of a name make its grouping key, so a word left
-/// over from the place, as in `Burger Barn Capital`, does not split a
-/// merchant.
-const MAX_KEY_WORDS: usize = 2;
-
 /// The text a transaction's payee is proposed from: the name its source gave,
 /// else its description, else its note.
 pub fn bank_text<'a>(
@@ -184,13 +179,13 @@ fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
         .find_map(|count| brands::match_name(&words[..count].join(" ")))
 }
 
-/// What groups transactions under one proposed payee: the first words of the
-/// name as names are compared, so `Joe's Diner` and `JOES DINER` are one.
+/// What groups transactions under one proposed payee: the whole name as
+/// names are compared, so `Joe's Diner` and `JOES DINER` are one, and
+/// `New York Times` and `New York Life` are two.
 pub fn suggestion_key(name: &str) -> String {
     normalize_payee_name(name)
         .split(' ')
         .filter(|word| !KEY_SKIPPED.contains(word))
-        .take(MAX_KEY_WORDS)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -347,6 +342,9 @@ mod tests {
         );
         assert_eq!(key("COBS BREAD #12"), key("COBS BREAD 0099"));
         assert_ne!(key("COBS BREAD"), key("COBS CAFE"));
+        assert_ne!(key("NEW YORK TIMES 0042"), key("NEW YORK LIFE INS"));
+        assert_ne!(key("ST MARYS HOSPITAL"), key("ST MARYS PHARMACY"));
+        assert_eq!(key("ST MARY'S HOSPITAL 0042"), key("ST MARYS HOSPITAL"));
     }
 
     #[test]
@@ -505,6 +503,17 @@ mod tests {
         ("MAMA ROSAS 0042 SPRINGFIELD IL", Some("mama rosas")),
         ("AB&C MARKET 0042 SPRINGFIELD IL", Some("ab&c market")),
         ("AB&C MARKET 0043 SHELBYVILLE IL", Some("ab&c market")),
+        ("NEW YORK TIMES 0042", Some("new york times")),
+        ("NEW YORK TIMES 0117 NEW YORK NY", Some("new york times")),
+        ("NEW YORK LIFE INS", Some("new york life")),
+        ("NEW YORK LIFE INS 0042", Some("new york life")),
+        ("ST MARYS HOSPITAL", Some("st marys hospital")),
+        ("ST MARY'S HOSPITAL 0042", Some("st marys hospital")),
+        (
+            "ST MARYS PHARMACY 0042 SPRINGFIELD IL",
+            Some("st marys pharmacy"),
+        ),
+        ("ST MARYS PHARMACY", Some("st marys pharmacy")),
         ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
         ("ATM# 0456 W MAIN SPRINGFIELD IL", None),
         ("FEE WAIVED", None),
@@ -569,8 +578,10 @@ mod tests {
     }
 
     /// One suggestion per merchant, none for the bank's own lines. Before the
-    /// names were cut at store numbers and places, the 14 merchants made 13
-    /// groups, 9 of them split across several, and 6 groups were no merchant.
+    /// names were cut at store numbers and places, the first 14 merchants
+    /// made 13 groups, 9 of them split across several, and 6 groups were no
+    /// merchant. A key of the first two words made one group of each pair
+    /// that starts alike, such as `New York Times` and `New York Life`.
     #[test]
     fn us_card_texts_group_by_merchant() {
         let merchants: std::collections::HashSet<_> = US_CARD_TEXTS
@@ -578,7 +589,7 @@ mod tests {
             .filter_map(|(_, merchant)| *merchant)
             .collect();
         let found = grouping(US_CARD_TEXTS);
-        assert_eq!(merchants.len(), 14);
+        assert_eq!(merchants.len(), 18);
         assert_eq!(found.groups, merchants.len());
         assert_eq!(found.not_merchants, 0);
         assert_eq!(found.mixed, 0);
