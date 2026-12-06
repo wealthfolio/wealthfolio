@@ -7,6 +7,7 @@ import esHoldings from "@/i18n/locales/es/holdings.json";
 import frHoldings from "@/i18n/locales/fr/holdings.json";
 import jaHoldings from "@/i18n/locales/ja/holdings.json";
 import koHoldings from "@/i18n/locales/ko/holdings.json";
+import viHoldings from "@/i18n/locales/vi/holdings.json";
 import zhHoldings from "@/i18n/locales/zh/holdings.json";
 import zhTaxonomies from "@/i18n/locales/zh/taxonomies.json";
 import zhHantHoldings from "@/i18n/locales/zh-Hant/holdings.json";
@@ -153,6 +154,7 @@ describe("holdings type filters", () => {
       frHoldings,
       jaHoldings,
       koHoldings,
+      viHoldings,
       zhHoldings,
       zhHantHoldings,
     ]) {
@@ -170,6 +172,7 @@ describe("holdings type filters", () => {
       frHoldings,
       jaHoldings,
       koHoldings,
+      viHoldings,
       zhHoldings,
       zhHantHoldings,
     ]) {
