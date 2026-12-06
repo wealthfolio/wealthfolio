@@ -26,7 +26,8 @@ pub struct CreateCategorizationRuleArgs {
     /// when omitted, the tool generates "{pattern} → {category_path}".
     #[serde(default)]
     pub name: Option<String>,
-    /// Substring/pattern to match against the transaction notes/payee. Contains,
+    /// Substring/pattern to match against the transaction's notes, bank
+    /// description and imported payee name; one match is enough. Contains,
     /// starts_with, and exact matches are case-insensitive. For `matchType:
     /// "regex"` this is a Rust regex and is case-sensitive unless the pattern
     /// includes an inline flag such as `(?i)`.
@@ -90,8 +91,8 @@ const CREATE_CATEGORIZATION_RULE_DESCRIPTION: &str =
      \n\nUse `pattern: \"T&T\"` with default `matchType: \"contains\"` for typical \
      merchant-name hints. Get both `taxonomyId` and `categoryKey` from the `taxonomies` \
      list returned by `list_categorization_context`. When the hint names one of its \
-     `payees`, pass that payee as `matchPayeeId` instead of a pattern: it covers every \
-     way a bank spells the payee. To make a text set a payee, pass `pattern` with \
+     `payees`, pass that payee as `matchPayeeId` instead of a pattern: it matches \
+     every transaction that has that payee, or a payee merged into it. To make a text set a payee, pass `pattern` with \
      `payeeId`; a category is then optional. If the user scopes the hint to an \
      account, pass that account's ID as `accountId`.";
 
@@ -323,7 +324,7 @@ impl AgentTool for CreateCategorizationRule {
                 },
                 "pattern": {
                     "type": "string",
-                    "description": "Substring/pattern matched against transaction notes. contains/starts_with/exact are case-insensitive; regex is a Rust regex and is case-sensitive unless it uses an inline flag like (?i). For \"contains\" matchType use a distinctive merchant fragment (e.g. \"T&T\", \"COBS BREAD\")."
+                    "description": "Substring/pattern matched against the transaction's notes, bank description and imported payee name; one match is enough. contains/starts_with/exact are case-insensitive; regex is a Rust regex and is case-sensitive unless it uses an inline flag like (?i). For \"contains\" matchType use a distinctive merchant fragment (e.g. \"T&T\", \"COBS BREAD\")."
                 },
                 "matchType": {
                     "type": "string",

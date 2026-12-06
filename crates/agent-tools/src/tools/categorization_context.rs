@@ -126,6 +126,11 @@ pub struct Proposal {
     pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub taxonomy_id: String,
     pub category_id: String,
     pub category_path: String,
@@ -357,6 +362,7 @@ pub async fn compute_categorization_state(
         let date = act.activity_date.format("%Y-%m-%d").to_string();
         let notes_trimmed = act.notes.as_deref().map(truncate_notes);
         let description_trimmed = act.description.as_deref().map(truncate_notes);
+        let (payee, imported_payee) = payee_texts(target);
 
         let subject = RuleSubject::new(
             act,
@@ -380,6 +386,8 @@ pub async fn compute_categorization_state(
                         currency: act.currency.clone(),
                         notes: notes_trimmed.clone(),
                         description: description_trimmed.clone(),
+                        payee: payee.clone(),
+                        imported_payee: imported_payee.clone(),
                         taxonomy_id: tax_id,
                         category_id: cat_id,
                         category_path: path.clone(),
@@ -426,6 +434,8 @@ pub async fn compute_categorization_state(
                     currency: act.currency.clone(),
                     notes: notes_trimmed,
                     description: description_trimmed,
+                    payee,
+                    imported_payee,
                     taxonomy_id: tax_id,
                     category_id: cat_id,
                     category_path: path.clone(),
@@ -437,7 +447,6 @@ pub async fn compute_categorization_state(
             }
         }
 
-        let (payee, imported_payee) = payee_texts(target);
         unproposed.push(UnproposedActivity {
             activity_id: act.id.clone(),
             activity_date: date,
