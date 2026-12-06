@@ -215,12 +215,13 @@ fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
 
 /// Whether a leading word is a payment service before the merchant: a short
 /// processor code such as `SQ` always, a name such as `GOOGLE` only before a
-/// `*`, as it may be the payee itself.
+/// `*`, with or without spaces before it, as it may be the payee itself.
 fn is_aggregator(text: &str, word: &str) -> bool {
     AGGREGATORS.contains(&word)
         && (word.chars().count() <= 3
-            || text.contains(&format!("{word}*"))
-            || text.contains(&format!("{word} *")))
+            || text
+                .match_indices(word)
+                .any(|(at, _)| text[at + word.len()..].trim_start().starts_with('*')))
 }
 
 /// A word without the signs around it.
@@ -382,6 +383,9 @@ mod tests {
             ("SQ *MORNING OWL TORONTO #5523", Some("Morning Owl Toronto")),
             ("PAYPAL *SPOTIFY 4029357733", Some("Spotify")),
             ("GOOGLE *YouTube", Some("Youtube")),
+            ("GOOGLE  *YOUTUBE", Some("Youtube")),
+            ("GOOGLE\t*YOUTUBE", Some("Youtube")),
+            ("PAYPAL \t *SPOTIFY", Some("Spotify")),
             ("PAYPAL *", None),
             ("PAYPAL *12345", None),
             ("PAYPAL TRANSFER", None),
