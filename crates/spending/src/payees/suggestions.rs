@@ -76,8 +76,8 @@ const REGIONS: &[&str] = &[
     "wi", "wy", "ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yt",
 ];
 
-/// At most this many words of a text make the name.
-const MAX_NAME_WORDS: usize = 3;
+/// At most this many leading words of a text are looked up as a brand.
+const MAX_BRAND_WORDS: usize = 4;
 
 /// The text a transaction's payee is proposed from: the name its source gave,
 /// else its description, else its note.
@@ -93,7 +93,7 @@ pub fn bank_text<'a>(
 }
 
 /// The payee name proposed for a bank text: a bundled brand when the text
-/// starts with one, else the merchant's first words, in title case.
+/// starts with one, else the merchant's words, in title case.
 ///
 /// The merchant ends at the first store number, phone number or web address,
 /// and a trailing state or province is left out, so
@@ -196,7 +196,6 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
     }
     let name = words
         .iter()
-        .take(MAX_NAME_WORDS)
         .map(|word| display_word(word))
         .collect::<Vec<_>>()
         .join(" ");
@@ -208,7 +207,7 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
 
 /// The brand the longest run of leading words names.
 fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
-    (1..=words.len().min(MAX_NAME_WORDS + 1))
+    (1..=words.len().min(MAX_BRAND_WORDS))
         .rev()
         .find_map(|count| brands::match_name(&words[..count].join(" ")))
 }

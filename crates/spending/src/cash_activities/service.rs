@@ -3628,6 +3628,63 @@ mod tests {
         assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
     }
 
+    /// Two merchants whose names start alike are two suggestions, and
+    /// accepting both as proposed makes two payees.
+    #[tokio::test]
+    async fn merchants_that_start_alike_become_two_payees() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described(
+                    "h1",
+                    "WITHDRAWAL",
+                    5,
+                    Some("NORTH COUNTY ANIMAL HOSPITAL #12"),
+                ),
+                described(
+                    "h2",
+                    "WITHDRAWAL",
+                    7,
+                    Some("NORTH COUNTY ANIMAL HOSPITAL #13"),
+                ),
+                described(
+                    "p1",
+                    "WITHDRAWAL",
+                    4,
+                    Some("NORTH COUNTY ANIMAL PHARMACY #34"),
+                ),
+                described(
+                    "p2",
+                    "WITHDRAWAL",
+                    6,
+                    Some("NORTH COUNTY ANIMAL PHARMACY #35"),
+                ),
+            ],
+            &payees,
+        );
+        let accepted: Vec<AcceptedPayeeSuggestion> = service
+            .payee_suggestions("USD", "UTC")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| AcceptedPayeeSuggestion {
+                key: suggestion.key,
+                name: suggestion.name,
+            })
+            .collect();
+        assert_eq!(accepted.len(), 2);
+        let applied = service.accept_payee_suggestions(accepted).await.unwrap();
+        assert_eq!(applied.len(), 2);
+        assert_ne!(applied[0].payee_id, applied[1].payee_id);
+        assert_eq!(
+            payee_names(&payees),
+            [
+                "North County Animal Hospital",
+                "North County Animal Pharmacy"
+            ]
+        );
+    }
+
     /// Accepting sets the payees by hand on the rows still without one,
     /// creating those that do not exist. Undoing makes untouched rows
     /// automatic again and deletes a created payee nothing has any more; a
