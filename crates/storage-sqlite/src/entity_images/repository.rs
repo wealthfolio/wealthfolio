@@ -14,7 +14,7 @@ use wealthfolio_core::entity_images::{
     EntityImage, EntityImageKey, EntityImageOwner, EntityImageRepositoryTrait, EntityImageRole,
     EntityImageSummary,
 };
-use wealthfolio_core::errors::{DatabaseError, Error};
+use wealthfolio_core::errors::{DatabaseError, Error, ValidationError};
 use wealthfolio_core::Result;
 
 use super::model::EntityImageDB;
@@ -44,6 +44,18 @@ fn owner_exists(conn: &mut SqliteConnection, owner: EntityImageOwner, id: &str) 
         "SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?) AS present",
         owner_table(owner)
     ))
+    .bind::<Text, _>(id)
+    .get_result::<ExistsRow>(conn)
+    .map_err(StorageError::from)?;
+    Ok(row.present)
+}
+
+/// A payee merged into another is shown as that one, so an image of its own
+/// would never be seen.
+fn merged_away_payee(conn: &mut SqliteConnection, id: &str) -> Result<bool> {
+    let row = diesel::sql_query(
+        "SELECT EXISTS(SELECT 1 FROM spending_payee_merges WHERE source_id = ?) AS present",
+    )
     .bind::<Text, _>(id)
     .get_result::<ExistsRow>(conn)
     .map_err(StorageError::from)?;
@@ -144,6 +156,12 @@ impl EntityImageRepositoryTrait for EntityImageRepository {
                         "{owner} {}",
                         db.entity_id
                     ))));
+                }
+                if owner == EntityImageOwner::Payee && merged_away_payee(tx.conn(), &db.entity_id)?
+                {
+                    return Err(Error::Validation(ValidationError::InvalidInput(
+                        "This payee is merged into another; change that payee's logo".into(),
+                    )));
                 }
                 let existed = entity_images::table
                     .find(&db.id)
@@ -398,6 +416,26 @@ mod tests {
         }
         assert!(outbox(&repo, "entity_image").is_empty());
         assert!(stored_ids(&repo).is_empty());
+    }
+
+    #[tokio::test]
+    async fn upsert_rejects_a_payee_merged_into_another() {
+        let (repo, _dir) = setup().await;
+        insert_owner(&repo, EntityImageOwner::Payee, "old-cafe");
+        insert_owner(&repo, EntityImageOwner::Payee, "cafe");
+        exec(
+            &repo,
+            "INSERT INTO spending_payee_merges VALUES ('old-cafe', 'cafe', 't', 't')",
+        );
+        let err = repo
+            .upsert(image(EntityImageOwner::Payee, "old-cafe", "AAAA"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Validation(_)), "{err:?}");
+        assert!(outbox(&repo, "entity_image").is_empty());
+        repo.upsert(image(EntityImageOwner::Payee, "cafe", "AAAA"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -107,6 +107,28 @@ impl PayeeRepositoryTrait for MemoryPayees {
         Ok(())
     }
 
+    async fn delete_if_unused(&self, id: &str) -> Result<bool> {
+        self.check(&self.fail_writes)?;
+        let merged = self
+            .merges
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|merge| merge.source_id == id || merge.target_id == id);
+        let linked = self
+            .links
+            .lock()
+            .unwrap()
+            .values()
+            .any(|link| link.payee_id.as_deref() == Some(id));
+        let mut payees = self.payees.lock().unwrap();
+        if merged || linked || !payees.iter().any(|payee| payee.id == id) {
+            return Ok(false);
+        }
+        payees.retain(|payee| payee.id != id);
+        Ok(true)
+    }
+
     async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>> {
         self.check(&self.fail_reads)?;
         let ids: HashSet<&String> = ids.iter().collect();

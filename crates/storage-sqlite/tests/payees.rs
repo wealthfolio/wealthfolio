@@ -308,6 +308,80 @@ async fn a_payee_change_keeps_the_recurring_payment() {
         (link.payee_id, link.subscription_id.as_deref()),
         (None, Some("sub-1"))
     );
+
+    // Also on a transaction without an imported name, whose row would
+    // otherwise go.
+    let plain = [PLAIN.to_string()];
+    db.repo
+        .set_manual(&plain, Some(db.create("Bakery").await.id))
+        .await
+        .unwrap();
+    db.execute(&format!(
+        "UPDATE spending_activity_payees SET subscription_id = 'sub-2' \
+         WHERE activity_id = '{PLAIN}'"
+    ));
+    db.repo.resume_automatic(&plain).await.unwrap();
+    let link = db.link(PLAIN).await.unwrap();
+    assert_eq!(
+        (link.payee_id, link.subscription_id.as_deref()),
+        (None, Some("sub-2"))
+    );
+}
+
+/// Undoing an accepted suggestion deletes the payee it created only when
+/// nothing names it by then.
+#[tokio::test]
+async fn only_a_payee_nothing_names_is_deleted_if_unused() {
+    let db = Db::new();
+    let (linked, in_rule, matched, recurring, merged, target, unused) = (
+        db.create("Linked").await,
+        db.create("In rule").await,
+        db.create("Matched").await,
+        db.create("Recurring").await,
+        db.create("Merged").await,
+        db.create("Target").await,
+        db.create("Unused").await,
+    );
+    db.repo
+        .set_manual(&[IMPORTED.to_string()], Some(linked.id.clone()))
+        .await
+        .unwrap();
+    db.execute(&format!(
+        "INSERT INTO spending_categorization_rules (id, name, pattern, match_type, payee_id) \
+         VALUES ('r1', 'R1', 'CAFE', 'contains', '{}')",
+        in_rule.id
+    ));
+    db.execute(&format!(
+        "INSERT INTO spending_categorization_rules (id, name, pattern, match_type, match_payee_id) \
+         VALUES ('r2', 'R2', '', 'payee', '{}')",
+        matched.id
+    ));
+    db.execute(&format!(
+        "INSERT INTO spending_subscriptions VALUES ('sub-1', '{}', 'outflow', 'USD', \
+         'monthly', '2026-01-01', '10', 'active', 't', 't')",
+        recurring.id
+    ));
+    db.repo.merge(&merged.id, &target.id).await.unwrap();
+
+    for payee in [&linked, &in_rule, &matched, &recurring, &merged, &target] {
+        assert!(
+            !db.repo.delete_if_unused(&payee.id).await.unwrap(),
+            "{} is kept",
+            payee.name
+        );
+    }
+    assert!(db.repo.delete_if_unused(&unused.id).await.unwrap());
+    assert!(!db.repo.delete_if_unused(&unused.id).await.unwrap());
+    let left: Vec<String> = db
+        .repo
+        .directory()
+        .await
+        .unwrap()
+        .shown()
+        .map(|payee| payee.name.clone())
+        .collect();
+    assert!(!left.contains(&"Unused".to_string()));
+    assert!(left.contains(&"Target".to_string()));
 }
 
 #[tokio::test]
