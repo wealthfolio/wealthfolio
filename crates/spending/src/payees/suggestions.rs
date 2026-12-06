@@ -76,9 +76,6 @@ const REGIONS: &[&str] = &[
     "wi", "wy", "ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yt",
 ];
 
-/// Words a grouping key skips, so `Bank of A` and `Bank of B` stay apart.
-const KEY_SKIPPED: &[&str] = &["the", "of", "and", "&"];
-
 /// At most this many words of a text make the name.
 const MAX_NAME_WORDS: usize = 3;
 
@@ -190,13 +187,10 @@ fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
 
 /// What groups transactions under one proposed payee: the whole name as
 /// names are compared, so `Joe's Diner` and `JOES DINER` are one, and
-/// `New York Times` and `New York Life` are two.
+/// `New York Times` and `New York Life`, or `Oak and Ash` and `Oak Ash`, are
+/// two.
 pub fn suggestion_key(name: &str) -> String {
     normalize_payee_name(name)
-        .split(' ')
-        .filter(|word| !KEY_SKIPPED.contains(word))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// Whether a leading word is a payment service before the merchant: a short
@@ -354,6 +348,7 @@ mod tests {
         assert_ne!(key("NEW YORK TIMES 0042"), key("NEW YORK LIFE INS"));
         assert_ne!(key("ST MARYS HOSPITAL"), key("ST MARYS PHARMACY"));
         assert_eq!(key("ST MARY'S HOSPITAL 0042"), key("ST MARYS HOSPITAL"));
+        assert_ne!(key("OAK AND ASH 0042"), key("OAK ASH 0043"));
     }
 
     #[test]
@@ -541,6 +536,10 @@ mod tests {
         ("ACME COFFEE 0042 AUSTIN TX", Some("acme coffee")),
         ("ACME BOOKS TX", Some("acme books")),
         ("ACME BOOKS 0042 AUSTIN TX", Some("acme books")),
+        ("OAK AND ASH 0042", Some("oak and ash")),
+        ("OAK AND ASH 0043", Some("oak and ash")),
+        ("OAK ASH 0042", Some("oak ash")),
+        ("OAK ASH 0043", Some("oak ash")),
         ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
         ("ATM# 0456 W MAIN SPRINGFIELD IL", None),
         ("FEE WAIVED", None),
@@ -620,8 +619,8 @@ mod tests {
             .filter_map(|(_, merchant)| *merchant)
             .collect();
         let found = grouping(US_CARD_TEXTS);
-        assert_eq!(merchants.len(), 20);
-        assert_eq!(found.groups, 19);
+        assert_eq!(merchants.len(), 22);
+        assert_eq!(found.groups, 21);
         assert_eq!(found.not_merchants, 0);
         assert_eq!(found.mixed, 0);
         assert_eq!(found.split, 4);
