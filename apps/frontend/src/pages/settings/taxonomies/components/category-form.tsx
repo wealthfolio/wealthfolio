@@ -24,6 +24,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Spinner,
 } from "@wealthfolio/ui";
 import type { TaxonomyCategory } from "@/lib/types";
@@ -36,13 +41,19 @@ interface CategoryFormValues {
   key: string;
   color: string;
   description?: string | null;
+  parentId: string | null;
 }
+
+// Select items need a string value; this one stands for "no parent".
+const TOP_LEVEL = "__top_level__";
 
 interface CategoryFormProps {
   category?: TaxonomyCategory;
   taxonomyId: string;
   taxonomyColor?: string;
   isSystem?: boolean;
+  /** The taxonomy's categories, to choose a parent from; omit to hide the parent picker. */
+  categories?: TaxonomyCategory[];
   onClose: () => void;
   onCreate?: () => void;
   onDelete?: () => void;
@@ -59,11 +70,41 @@ function generateKey(name: string): string {
   return key || `cat_${Date.now()}`;
 }
 
+/**
+ * Every category that can parent `excludedId`, depth first with its depth: all of
+ * them except `excludedId` itself and its descendants, which would make a cycle.
+ */
+function parentCandidates(
+  categories: TaxonomyCategory[],
+  excludedId: string | undefined,
+): { category: TaxonomyCategory; depth: number }[] {
+  const byParent = new Map<string | null, TaxonomyCategory[]>();
+  for (const c of categories) {
+    const siblings = byParent.get(c.parentId ?? null) ?? [];
+    siblings.push(c);
+    byParent.set(c.parentId ?? null, siblings);
+  }
+  const result: { category: TaxonomyCategory; depth: number }[] = [];
+  const visit = (parentId: string | null, depth: number) => {
+    const children = (byParent.get(parentId) ?? [])
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    for (const c of children) {
+      if (c.id === excludedId) continue;
+      result.push({ category: c, depth });
+      visit(c.id, depth + 1);
+    }
+  };
+  visit(null, 0);
+  return result;
+}
+
 export function CategoryForm({
   category,
   taxonomyId,
   taxonomyColor,
   isSystem,
+  categories,
   onClose,
   onCreate,
   onDelete,
@@ -81,6 +122,7 @@ export function CategoryForm({
         key: z.string().min(1, t("settings:tax_key_required")),
         color: z.string().min(1, t("settings:tax_color_required")),
         description: z.string().optional().nullable(),
+        parentId: z.string().nullable(),
       }),
     [t],
   );
@@ -92,6 +134,7 @@ export function CategoryForm({
       key: category?.key ?? "",
       color: category?.color ?? taxonomyColor ?? "#808080",
       description: category?.description ?? "",
+      parentId: category?.parentId ?? null,
     },
   });
 
@@ -102,6 +145,7 @@ export function CategoryForm({
       key: category?.key ?? "",
       color: category?.color ?? taxonomyColor ?? "#808080",
       description: category?.description ?? "",
+      parentId: category?.parentId ?? null,
     });
   }, [category, taxonomyColor, form]);
 
@@ -118,7 +162,7 @@ export function CategoryForm({
       if (isCreateMode) {
         await createMutation.mutateAsync({
           taxonomyId,
-          parentId: null, // One level only
+          parentId: values.parentId,
           name: values.name,
           key: values.key,
           color: values.color,
@@ -134,6 +178,7 @@ export function CategoryForm({
           key: values.key,
           color: values.color,
           description: values.description ?? null,
+          parentId: values.parentId,
         });
         toast.success(t("settings:tax_category_updated"));
       }
@@ -162,6 +207,12 @@ export function CategoryForm({
 
   const isPending = createMutation.isPending || updateMutation.isPending;
   const currentColor = form.watch("color");
+  const showParentPicker = !!categories && !isSystem;
+  const parentOptions = useMemo(
+    () => (showParentPicker ? parentCandidates(categories, category?.id) : []),
+    [showParentPicker, categories, category?.id],
+  );
+  const hasChildren = !!category && !!categories?.some((c) => c.parentId === category.id);
 
   return (
     <div className="space-y-6">
@@ -199,6 +250,51 @@ export function CategoryForm({
               </FormItem>
             )}
           />
+
+          {showParentPicker && (
+            <FormField
+              control={form.control}
+              name="parentId"
+              render={({ field }) => {
+                const items = [
+                  { value: TOP_LEVEL, label: t("spending:category.topLevel"), depth: 0 },
+                  ...parentOptions.map(({ category: c, depth }) => ({
+                    value: c.id,
+                    label: getCategoryLabel(t, c.taxonomyId, c.id, c.name),
+                    depth,
+                  })),
+                ];
+                return (
+                  <FormItem>
+                    <FormLabel>{t("spending:category.parent")}</FormLabel>
+                    <Select
+                      items={items}
+                      value={field.value ?? TOP_LEVEL}
+                      onValueChange={(v) => field.onChange(v === TOP_LEVEL ? null : v)}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {items.map((item) => (
+                          <SelectItem
+                            key={item.value}
+                            value={item.value}
+                            style={{ paddingInlineStart: `${0.5 + item.depth}rem` }}
+                          >
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                );
+              }}
+            />
+          )}
 
           <FormField
             control={form.control}
@@ -281,6 +377,7 @@ export function CategoryForm({
                       size="sm"
                       className="text-destructive hover:text-destructive"
                       disabled={deleteMutation.isPending}
+                      aria-label={t("settings:tax_delete_category")}
                     />
                   }
                 >
@@ -294,14 +391,18 @@ export function CategoryForm({
                   <AlertDialogHeader>
                     <AlertDialogTitle>{t("settings:tax_delete_category")}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {t("settings:tax_delete_confirm_desc", { name: category?.name })}
+                      {hasChildren
+                        ? t("settings:tax_delete_has_children")
+                        : t("settings:tax_delete_confirm_desc", { name: category?.name })}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-                    <AlertDialogAction onClick={handleDelete} variant="destructive">
-                      {t("common:delete")}
-                    </AlertDialogAction>
+                    {!hasChildren && (
+                      <AlertDialogAction onClick={handleDelete} variant="destructive">
+                        {t("common:delete")}
+                      </AlertDialogAction>
+                    )}
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>

@@ -639,6 +639,7 @@
   "tax_create_category": "建立類別",
   "tax_save_changes": "儲存變更",
   "tax_delete_category": "刪除類別",
+  "tax_delete_has_children": "請先移動或刪除其子類別。",
   "tax_error_loading": "載入分類法時發生錯誤",
   "tax_no_categories_available": "無可用類別",
   "tax_select_category_aria": "選取一個類別",
