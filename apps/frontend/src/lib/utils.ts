@@ -9,6 +9,7 @@ import {
   isValid,
   parse,
   parseISO,
+  startOfMinute,
 } from "date-fns";
 import { twMerge } from "tailwind-merge";
 import { DECIMAL_PRECISION } from "./constants";
@@ -510,6 +511,15 @@ export function parseLocalDateTime(value: string): Date {
   const [hour = 0, minute = 0] = timePart.split(":").map((segment) => Number.parseInt(segment, 10));
   const parsed = new Date(year, (month ?? 1) - 1, day ?? 1, hour, minute);
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+/**
+ * The current time without seconds or milliseconds, for a new activity's date:
+ * the date picker edits only hours and minutes, so anything finer would be
+ * saved without the user seeing or choosing it.
+ */
+export function currentMinute(): Date {
+  return startOfMinute(new Date());
 }
 
 /**

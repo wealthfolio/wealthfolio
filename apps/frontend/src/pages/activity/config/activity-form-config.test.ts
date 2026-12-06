@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivityType, InstrumentType, METADATA_CONTRACT_MULTIPLIER } from "@/lib/constants";
 import { mapActivityTypeToPicker } from "../utils/activity-form-utils";
 import { feeFormSchema } from "../components/forms/fee-form";
@@ -314,5 +314,36 @@ describe("conversion defaults", () => {
       [],
     ) as { activityDate: Date };
     expect(defaults.activityDate.toISOString()).toBe(new Date(first).toISOString());
+  });
+});
+
+describe("date defaults", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The date picker shows hours and minutes only, so a new activity must not
+  // carry seconds the user can neither see nor change.
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "starts a new %s at the current minute",
+    (type) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 10, 27, 14, 35, 42, 123));
+
+      const defaults = ACTIVITY_FORM_CONFIG[type].getDefaults(undefined, []) as {
+        activityDate: Date;
+      };
+
+      expect(defaults.activityDate).toEqual(new Date(2026, 10, 27, 14, 35, 0, 0));
+    },
+  );
+
+  it("keeps a saved activity's seconds when editing it", () => {
+    const date = "2026-11-27T14:35:42.123Z";
+    const defaults = ACTIVITY_FORM_CONFIG.SELL.getDefaults({ date: new Date(date) }, []) as {
+      activityDate: Date;
+    };
+
+    expect(defaults.activityDate.toISOString()).toBe(date);
   });
 });
