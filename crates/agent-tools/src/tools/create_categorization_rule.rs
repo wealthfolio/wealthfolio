@@ -288,6 +288,8 @@ impl CreateCategorizationRule {
             preset_rule_key: None,
             preset_version: None,
         };
+        // Refused now rather than when the user saves the draft.
+        super::commit_categorization_rule::validate_draft(&new_rule)?;
 
         Ok(CreateCategorizationRuleOutput {
             draft_status: "draft".to_string(),

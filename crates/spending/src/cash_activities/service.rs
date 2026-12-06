@@ -135,16 +135,6 @@ impl CashActivityService {
         ActivityPayees::load(self.payees.as_ref(), &ids).await
     }
 
-    /// The payee shown for each of these transactions that has one, by
-    /// transaction.
-    pub async fn payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
-        let payees = self.payees_of(activity_ids.iter()).await?;
-        Ok(activity_ids
-            .iter()
-            .filter_map(|id| Some((id.clone(), payees.payee(id)?.name.clone())))
-            .collect())
-    }
-
     /// Fills each row's payee and imported name.
     async fn with_payees(&self, mut items: Vec<CashActivity>) -> Result<Vec<CashActivity>> {
         let payees = self
@@ -426,8 +416,9 @@ impl CashActivityService {
         let mut names: HashMap<String, HashMap<String, usize>> = HashMap::new();
         // Newest first, so a payee's first row has its newest date.
         for row in self.list(CashActivityFilter::default()).await? {
-            // A transfer between the user's accounts is no payee's business,
-            // as in Insights, even when it kept the payee it had before.
+            // What Insights leaves out is no payee's business either, even when
+            // it kept the payee it had before: transfers between the user's
+            // accounts, money back from savings and ignored rows.
             if row.cash_flow_bucket == CashFlowBucket::Neutral {
                 continue;
             }
