@@ -1021,7 +1021,7 @@
     "section_taxonomy": "分类法",
     "section_taxonomy_meta": "交易如何分类",
     "section_automation": "自动化",
-    "section_automation_meta": "按交易名称模式自动标记活动",
+    "section_automation_meta": "按文本或收款方自动标记活动",
     "module": {
       "tracker_status_aria": "跟踪器状态",
       "tracking_active": "跟踪已激活",
@@ -1119,7 +1119,7 @@
     "rules_overview": {
       "title": "分类规则",
       "load_error": "规则无法加载。",
-      "empty_description": "按交易名称模式自动标记交易。",
+      "empty_description": "按文本或收款方自动标记交易。",
       "setup_cta": "设置规则",
       "open_aria": "打开分类规则",
       "description": "管理将商家名称匹配到类别的正则表达式模式。",
@@ -1211,7 +1211,7 @@
     },
     "rules": {
       "heading": "分类规则",
-      "text": "按交易名称模式自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
+      "text": "按文本或收款方自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
       "load_error": "规则无法加载。",
       "rerun": "重新运行规则",
       "rerun_uncategorized": "对未分类项分类",

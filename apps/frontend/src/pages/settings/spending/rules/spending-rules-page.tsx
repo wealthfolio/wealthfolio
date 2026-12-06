@@ -40,7 +40,7 @@ import { PRESET_FLAGS } from "@/features/spending/components/rule-preset-constan
 import { RulePresetPicker } from "@/features/spending/components/rule-preset-picker";
 import { ruleFromForm, type RuleFormValues } from "@/features/spending/components/rule-form";
 import { useRuleFormOptions } from "@/features/spending/hooks/use-rule-form-options";
-import { useCreatePayee, usePayeeIndex } from "@/features/spending/hooks/use-payees";
+import { useCreatePayee, usePayeeIndex, usePayees } from "@/features/spending/hooks/use-payees";
 import {
   useCategorizationRuleMutations,
   useCategorizationRules,
@@ -64,6 +64,7 @@ export default function SpendingRulesPage() {
   const { data: presets = [], isError: presetsErrored, error: presetsError } = useRulePresets();
   const { categoryOptions, accountOptions, accountMeta, taxonomies } = useRuleFormOptions();
   const { create, update, remove, rerun } = useCategorizationRuleMutations();
+  const { isLoading: payeesLoading, isError: payeesErrored, error: payeesError } = usePayees();
   const payees = usePayeeIndex();
   const createPayee = useCreatePayee();
 
@@ -74,12 +75,17 @@ export default function SpendingRulesPage() {
   const [presetFilter, setPresetFilter] = useState<string | null>(null);
   const [confirmRerunAllOpen, setConfirmRerunAllOpen] = useState(false);
 
-  const isLoading = rulesLoading || taxonomies.some((taxonomy) => taxonomy.isLoading);
+  const isLoading =
+    rulesLoading || payeesLoading || taxonomies.some((taxonomy) => taxonomy.isLoading);
   const hasLoadError =
-    rulesErrored || presetsErrored || taxonomies.some((taxonomy) => taxonomy.isError);
+    rulesErrored ||
+    presetsErrored ||
+    payeesErrored ||
+    taxonomies.some((taxonomy) => taxonomy.isError);
   const loadError =
     rulesError?.message ??
     presetsError?.message ??
+    payeesError?.message ??
     taxonomies.find((taxonomy) => taxonomy.error)?.error?.message ??
     t("settings:spending.rules.load_error");
 

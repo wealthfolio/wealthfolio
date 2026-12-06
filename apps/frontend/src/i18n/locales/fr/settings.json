@@ -1063,7 +1063,7 @@
     "section_taxonomy": "Taxonomie",
     "section_taxonomy_meta": "Comment les transactions sont classées",
     "section_automation": "Automatisation",
-    "section_automation_meta": "Étiquetez automatiquement les activités par motifs de noms de transactions",
+    "section_automation_meta": "Étiquetez automatiquement les activités par leur texte ou leur bénéficiaire",
     "module": {
       "tracker_status_aria": "État du suivi",
       "tracking_active": "Suivi actif",
@@ -1168,7 +1168,7 @@
     "rules_overview": {
       "title": "Règles de catégorisation",
       "load_error": "Impossible de charger les règles.",
-      "empty_description": "Étiquetez automatiquement les transactions par motifs de noms.",
+      "empty_description": "Étiquetez automatiquement les transactions par leur texte ou leur bénéficiaire.",
       "setup_cta": "Configurer les règles",
       "open_aria": "Ouvrir les règles de catégorisation",
       "description": "Gérez les motifs regex qui associent les noms de commerçants aux catégories.",
@@ -1269,7 +1269,7 @@
     },
     "rules": {
       "heading": "Règles de catégorisation",
-      "text": "Étiquetez automatiquement les activités par motifs de noms de transactions. Lorsque plusieurs règles correspondent, celle de priorité supérieure l’emporte.",
+      "text": "Étiquetez automatiquement les activités par leur texte ou leur bénéficiaire. Lorsque plusieurs règles correspondent, celle de priorité supérieure l’emporte.",
       "load_error": "Impossible de charger les règles.",
       "rerun": "Réexécuter les règles",
       "rerun_uncategorized": "Catégoriser les non catégorisés",

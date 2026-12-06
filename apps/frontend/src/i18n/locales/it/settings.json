@@ -1060,7 +1060,7 @@
     "section_taxonomy": "Tassonomia",
     "section_taxonomy_meta": "Come vengono classificate le transazioni",
     "section_automation": "Automazione",
-    "section_automation_meta": "Etichetta automaticamente i movimenti in base a pattern nel nome della transazione",
+    "section_automation_meta": "Etichetta automaticamente i movimenti in base al testo o al beneficiario",
     "module": {
       "tracker_status_aria": "Stato del controllo spese",
       "tracking_active": "Monitoraggio attivo",
@@ -1165,7 +1165,7 @@
     "rules_overview": {
       "title": "Regole di categorizzazione",
       "load_error": "Impossibile caricare le regole.",
-      "empty_description": "Etichetta automaticamente le transazioni in base a pattern nel nome della transazione.",
+      "empty_description": "Etichetta automaticamente le transazioni in base al testo o al beneficiario.",
       "setup_cta": "Configura regole",
       "open_aria": "Apri le regole di categorizzazione",
       "description": "Gestisci i pattern regex che associano i nomi dei commercianti alle categorie.",
@@ -1266,7 +1266,7 @@
     },
     "rules": {
       "heading": "Regole di categorizzazione",
-      "text": "Etichetta automaticamente i movimenti in base a pattern nel nome della transazione. Quando più regole corrispondono, vince quella con priorità più alta.",
+      "text": "Etichetta automaticamente i movimenti in base al testo o al beneficiario. Quando più regole corrispondono, vince quella con priorità più alta.",
       "load_error": "Impossibile caricare le regole.",
       "rerun": "Riesegui regole",
       "rerun_uncategorized": "Categorizza i non categorizzati",

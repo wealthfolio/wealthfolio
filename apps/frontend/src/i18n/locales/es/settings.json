@@ -1060,7 +1060,7 @@
     "section_taxonomy": "Taxonomía",
     "section_taxonomy_meta": "Cómo se clasifican las transacciones",
     "section_automation": "Automatización",
-    "section_automation_meta": "Etiqueta automáticamente las actividades por patrones de nombre de transacción",
+    "section_automation_meta": "Etiqueta automáticamente las actividades por su texto o beneficiario",
     "module": {
       "tracker_status_aria": "Estado del control",
       "tracking_active": "Control activo",
@@ -1165,7 +1165,7 @@
     "rules_overview": {
       "title": "Reglas de categorización",
       "load_error": "No se pudieron cargar las reglas.",
-      "empty_description": "Etiqueta automáticamente las transacciones por patrones de nombre de transacción.",
+      "empty_description": "Etiqueta automáticamente las transacciones por su texto o beneficiario.",
       "setup_cta": "Configurar reglas",
       "open_aria": "Abrir las reglas de categorización",
       "description": "Gestiona patrones de expresiones regulares que asocian nombres de comercios a categorías.",
@@ -1266,7 +1266,7 @@
     },
     "rules": {
       "heading": "Reglas de categorización",
-      "text": "Etiqueta automáticamente las actividades por patrones de nombre de transacción. Cuando coinciden varias reglas, gana la de mayor prioridad.",
+      "text": "Etiqueta automáticamente las actividades por su texto o beneficiario. Cuando coinciden varias reglas, gana la de mayor prioridad.",
       "load_error": "No se pudieron cargar las reglas.",
       "rerun": "Volver a ejecutar reglas",
       "rerun_uncategorized": "Categorizar sin categoría",

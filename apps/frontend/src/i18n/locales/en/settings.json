@@ -992,7 +992,7 @@
     "section_taxonomy": "Taxonomy",
     "section_taxonomy_meta": "How transactions are classified",
     "section_automation": "Automation",
-    "section_automation_meta": "Auto-tag activities by transaction-name patterns",
+    "section_automation_meta": "Auto-tag activities by their text or payee",
     "module": {
       "tracker_status_aria": "Tracker status",
       "tracking_active": "Tracking active",
@@ -1091,7 +1091,7 @@
     "rules_overview": {
       "title": "Categorization rules",
       "load_error": "Rules could not load.",
-      "empty_description": "Auto-tag transactions by transaction-name patterns.",
+      "empty_description": "Auto-tag transactions by their text or payee.",
       "setup_cta": "Set up rules",
       "open_aria": "Open categorization rules",
       "description": "Manage regex patterns that match merchant names to categories.",
@@ -1187,7 +1187,7 @@
     },
     "rules": {
       "heading": "Categorization rules",
-      "text": "Automatically tag activities by transaction-name patterns. When multiple rules match, the higher-priority one wins.",
+      "text": "Automatically tag activities by their text or payee. When multiple rules match, the higher-priority one wins.",
       "load_error": "Rules could not load.",
       "rerun": "Re-run rules",
       "rerun_uncategorized": "Categorize uncategorized",
