@@ -56,11 +56,13 @@ export default function SpendingRulesPage() {
   const { t } = useTranslation();
   const { isEnabled, isLoading: settingsLoading } = useSpendingSettings();
   const {
-    data: rules = [],
+    data: allRules = [],
     isLoading: rulesLoading,
     isError: rulesErrored,
     error: rulesError,
   } = useCategorizationRules();
+  // Rules that set a payee are listed on the payee's sheet.
+  const rules = useMemo(() => allRules.filter((rule) => !rule.payeeId), [allRules]);
   const { data: presets = [], isError: presetsErrored, error: presetsError } = useRulePresets();
   const { categoryOptions, accountOptions, accountMeta, taxonomies } = useRuleFormOptions();
   const { create, update, remove, rerun } = useCategorizationRuleMutations();
@@ -156,10 +158,10 @@ export default function SpendingRulesPage() {
         if (!query) return true;
         const name = rule.name?.toLowerCase() ?? "";
         const pattern = rule.pattern?.toLowerCase() ?? "";
-        const payeeNames = [rule.payeeId, rule.matchPayeeId].map((id) =>
-          id ? payees?.get(id)?.name.toLowerCase() : undefined,
-        );
-        return [name, pattern, ...payeeNames].some((text) => text?.includes(query));
+        const payeeName = rule.matchPayeeId
+          ? payees?.get(rule.matchPayeeId)?.name.toLowerCase()
+          : undefined;
+        return [name, pattern, payeeName].some((text) => text?.includes(query));
       });
   }, [rules, searchQuery, presetFilter, payees]);
 
@@ -182,7 +184,7 @@ export default function SpendingRulesPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={rerun.isPending || rules.length === 0}
+                    disabled={rerun.isPending || allRules.length === 0}
                   />
                 }
               >

@@ -41,7 +41,10 @@ export interface RuleFormValues {
   matchType: RuleMatchType;
   /** The payee a rule of type "payee" matches, in place of the pattern. */
   matchPayee: PayeeValue | null;
-  /** The payee any other rule sets. */
+  /**
+   * The payee a text rule sets, in place of a category. Such a rule is made
+   * from the payee's sheet, which gives it here.
+   */
   payee: PayeeValue | null;
   taxonomyId?: string;
   categoryId?: string;
@@ -203,9 +206,20 @@ export interface RuleFormAccountOption {
   name: string;
 }
 
+/**
+ * Whether the form makes a rule that sets a payee, from the payee's sheet,
+ * rather than one that sets a category. A rule does only one of them.
+ */
+export function setsPayee(
+  rule?: Pick<CategorizationRule, "payeeId">,
+  initialValues?: Partial<RuleFormValues>,
+): boolean {
+  return Boolean(rule ? rule.payeeId : initialValues?.payee);
+}
+
 interface RuleFormProps {
   rule?: CategorizationRule;
-  /** What a new rule starts with. */
+  /** What a new rule starts with. With a payee, the rule sets that payee. */
   initialValues?: Partial<RuleFormValues>;
   /** Flat list of activity-scope categories from spending, income, and savings taxonomies. */
   categoryOptions: RuleFormCategoryOption[];
@@ -266,15 +280,20 @@ export function RuleForm({
     [t],
   );
 
+  const forPayee = setsPayee(rule, initialValues);
+
+  // A rule that sets a payee never matches one.
   const MATCH_TYPE_OPTIONS = useMemo<{ value: RuleMatchType; label: string }[]>(
     () => [
       { value: "contains", label: t("spending:rules.matchContainsLabel") },
       { value: "starts_with", label: t("spending:rules.matchStartsWithLabel") },
       { value: "exact", label: t("spending:rules.matchExactLabel") },
       { value: "regex", label: t("spending:rules.matchRegexLabel") },
-      { value: "payee", label: t("spending:rules.matchPayeeLabel") },
+      ...(forPayee
+        ? []
+        : [{ value: "payee" as const, label: t("spending:rules.matchPayeeLabel") }]),
     ],
-    [t],
+    [t, forPayee],
   );
 
   const form = useForm<RuleFormValues>({
@@ -452,86 +471,73 @@ export function RuleForm({
             )}
           />
 
-          <FormField
-            control={form.control as never}
-            name="categoryId"
-            render={({ field }) => {
-              const fieldValue = (field.value as string | undefined) ?? "";
-              const [, currentCatId] = fieldValue.split(":");
-              const currentOption = currentCatId
-                ? categoryOptions.find((opt) => opt.categoryId === currentCatId)
-                : undefined;
-              return (
-                <FormItem>
-                  <FormLabel>{t("spending:filters.category")}</FormLabel>
-                  <QuickCategorizePopover
-                    scope="all"
-                    selectedCategoryId={currentCatId ?? null}
-                    onSelect={(tax, catId) => field.onChange(`${tax}:${catId}`)}
-                    onClear={() => field.onChange("")}
-                    trigger={
-                      <FormControl>
-                        <button
-                          type="button"
-                          className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none"
-                          aria-label={
-                            currentOption
-                              ? t("spending:transactions.changeCategory", {
-                                  name: currentOption.label,
-                                })
-                              : t("spending:rules.selectCategory")
-                          }
-                        >
-                          {currentOption ? (
-                            <span className="flex min-w-0 items-center gap-2">
-                              <CategoryIconTile
-                                icon={currentOption.icon ?? null}
-                                color={currentOption.color ?? null}
-                                className="h-5 w-5"
-                                iconClassName="h-3 w-3"
-                              />
-                              <span className="truncate">
-                                {currentOption.parentName ? `${currentOption.parentName} / ` : ""}
-                                {currentOption.label}
+          {!forPayee && (
+            <FormField
+              control={form.control as never}
+              name="categoryId"
+              render={({ field }) => {
+                const fieldValue = (field.value as string | undefined) ?? "";
+                const [, currentCatId] = fieldValue.split(":");
+                const currentOption = currentCatId
+                  ? categoryOptions.find((opt) => opt.categoryId === currentCatId)
+                  : undefined;
+                return (
+                  <FormItem>
+                    <FormLabel>{t("spending:filters.category")}</FormLabel>
+                    <QuickCategorizePopover
+                      scope="all"
+                      selectedCategoryId={currentCatId ?? null}
+                      onSelect={(tax, catId) => field.onChange(`${tax}:${catId}`)}
+                      onClear={() => field.onChange("")}
+                      trigger={
+                        <FormControl>
+                          <button
+                            type="button"
+                            className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none"
+                            aria-label={
+                              currentOption
+                                ? t("spending:transactions.changeCategory", {
+                                    name: currentOption.label,
+                                  })
+                                : t("spending:rules.selectCategory")
+                            }
+                          >
+                            {currentOption ? (
+                              <span className="flex min-w-0 items-center gap-2">
+                                <CategoryIconTile
+                                  icon={currentOption.icon ?? null}
+                                  color={currentOption.color ?? null}
+                                  className="h-5 w-5"
+                                  iconClassName="h-3 w-3"
+                                />
+                                <span className="truncate">
+                                  {currentOption.parentName ? `${currentOption.parentName} / ` : ""}
+                                  {currentOption.label}
+                                </span>
                               </span>
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">
-                              {t("spending:rules.selectCategory")}
-                            </span>
-                          )}
-                          <Icons.ChevronDown
-                            className="ms-2 h-4 w-4 shrink-0 opacity-50"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </FormControl>
-                    }
-                  />
-                  <FormDescription>{t("spending:rules.categoryCompatibilityHint")}</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              );
-            }}
-          />
+                            ) : (
+                              <span className="text-muted-foreground">
+                                {t("spending:rules.selectCategory")}
+                              </span>
+                            )}
+                            <Icons.ChevronDown
+                              className="ms-2 h-4 w-4 shrink-0 opacity-50"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </FormControl>
+                      }
+                    />
+                    <FormDescription>
+                      {t("spending:rules.categoryCompatibilityHint")}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                );
+              }}
+            />
+          )}
         </div>
-
-        {!matchesPayee && (
-          <FormField
-            control={form.control as never}
-            name="payee"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t("spending:rules.setPayee")}</FormLabel>
-                <FormControl>
-                  <PayeeField value={field.value} onChange={field.onChange} canCreate />
-                </FormControl>
-                <FormDescription>{t("spending:rules.setPayeeHint")}</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        )}
 
         <div className="space-y-2">
           <div className="flex items-baseline gap-1.5">

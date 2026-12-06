@@ -33,6 +33,7 @@ import type { Payee, PayeeBrand, PayeeUsage, UpdatePayee } from "../types/payee"
 import { ColorPicker } from "./color-picker";
 import { IconPicker } from "./icon-picker";
 import { PayeeAvatar } from "./payee-avatar";
+import { PayeeMatchingRules } from "./payee-matching-rules";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
 
 interface PayeeSheetProps {
@@ -199,6 +200,7 @@ export function PayeeSheet({
                 )}
               </div>
             </Field>
+            {payee && <PayeeMatchingRules payee={payee} />}
             {payee && (
               <div className="flex flex-wrap gap-2 border-t pt-5">
                 <Button
