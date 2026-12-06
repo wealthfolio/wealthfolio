@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::cash_activities::model::CashFlowBucket;
 use crate::cash_activities::{CashActivity, CashActivityServiceTrait};
 use anyhow::Result;
 use tokio::sync::Mutex;
+use wealthfolio_core::activities::ActivityType;
 
 use rust_decimal::Decimal;
 
@@ -173,6 +174,9 @@ impl CategorizationRulesService {
             .as_deref()
             .unwrap_or(existing.pattern.as_str());
         validate_rule_pattern(&new_match_type, new_pattern)?;
+        if let Some(activity_type) = &patch.activity_type {
+            validate_rule_activity_type(activity_type.as_deref())?;
+        }
 
         // Resolve the post-patch amount condition, normalize it (clearing the
         // operator clears both values; only `between` keeps an upper value),
@@ -494,6 +498,37 @@ impl CategorizationRulesService {
         Ok(())
     }
 
+    /// Gives those of these transactions that are still uncategorized the
+    /// category a rule or their payee's usual category gives, as a run would.
+    /// Called once the user changed their payee. A failure is logged: the
+    /// payee change stands, and the next run categorizes them.
+    pub async fn categorize_by_payee(&self, activity_ids: &[String]) {
+        if let Err(err) = self.try_categorize_by_payee(activity_ids).await {
+            log::error!("Could not categorize transactions after a payee change: {err}");
+        }
+    }
+
+    async fn try_categorize_by_payee(&self, activity_ids: &[String]) -> Result<()> {
+        let _guard = self.rerun_lock.lock().await;
+        let account_ids = self.cash_service.payee_accounts(activity_ids).await?;
+        let mut run = self.load_run(&account_ids, true).await?;
+        let wanted: HashSet<&str> = activity_ids.iter().map(String::as_str).collect();
+        // The other rows of these accounts only vote for a payee's category.
+        let (rows, others): (Vec<_>, Vec<_>) = std::mem::take(&mut run.activities)
+            .into_iter()
+            .partition(|row| wanted.contains(row.activity.id.as_str()));
+        run.activities = rows;
+        run.history.extend(others);
+        let plan = plan_rerun(&run, run.payees.is_some());
+        self.assignment_service
+            .apply_rules_detailed(plan.by_rule, true)
+            .await?;
+        self.assignment_service
+            .apply_rules_detailed(plan.learned, true)
+            .await?;
+        Ok(())
+    }
+
     /// How many rows changed. None when nothing was sent to be written.
     async fn assign_payees(&self, run: &RuleRun, overwrite: bool) -> Result<Option<usize>> {
         let assignments = self.plan_payees(run, overwrite).await?;
@@ -714,6 +749,7 @@ pub fn validate_rule_input(rule: &NewCategorizationRule) -> Result<()> {
 }
 
 fn validate_new_rule_condition(rule: &NewCategorizationRule) -> Result<()> {
+    validate_rule_activity_type(rule.activity_type.as_deref())?;
     validate_rule_payees(
         rule.match_type,
         rule.payee_id.as_deref(),
@@ -763,6 +799,18 @@ fn validate_rule_pattern(match_type: &RuleMatchType, pattern: &str) -> Result<()
     compile_regex_pattern(pattern).map_err(|err| SpendingError::InvalidInput {
         message: format!("Invalid regex pattern: {err}"),
     })?;
+    Ok(())
+}
+
+/// A rule can only test an activity type an activity can have; any other one
+/// would never match.
+fn validate_rule_activity_type(activity_type: Option<&str>) -> Result<()> {
+    if activity_type.is_some_and(|value| value.parse::<ActivityType>().is_err()) {
+        return Err(SpendingError::InvalidInput {
+            message: "Unknown activity type".into(),
+        }
+        .into());
+    }
     Ok(())
 }
 
@@ -1229,6 +1277,16 @@ mod tests {
                     serde_json::from_value(row).map_err(Into::into)
                 })
                 .collect()
+        }
+        async fn payee_accounts(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+            let mut accounts: Vec<String> = self
+                .activities
+                .iter()
+                .filter(|a| activity_ids.contains(&a.id))
+                .map(|a| a.account_id.clone())
+                .collect();
+            accounts.dedup();
+            Ok(accounts)
         }
         async fn context(&self) -> Result<crate::cash_activities::SpendingContext> {
             unimplemented!()
@@ -2809,6 +2867,67 @@ mod tests {
         rule.match_type = RuleMatchType::Payee;
         rule.match_payee_id = Some(payee.to_string());
         rule
+    }
+
+    /// A payee set by hand gives its rows the category of a "payee is" rule
+    /// or the payee's usual category, but only those rows, and only while
+    /// they are uncategorized.
+    #[tokio::test]
+    async fn a_payee_set_by_hand_categorizes_its_rows() {
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Cafe");
+        payees.add_payee("Bakery");
+        for id in ["set", "categorized", "other"] {
+            payees.set_link(id, Some("Cafe"), None, "manual");
+        }
+        payees.set_link("bread", Some("Bakery"), None, "manual");
+        for id in ["voted-1", "voted-2"] {
+            payees.set_link(id, Some("Bakery"), None, "manual");
+        }
+        let activities = ["set", "categorized", "other", "bread", "voted-1", "voted-2"]
+            .iter()
+            .map(|id| mk_activity(id, "acct1", "LUNCH"))
+            .collect();
+        let assignments = vec![
+            mk_assignment("categorized", "spending_categories", "cat_mine", "manual"),
+            mk_assignment("voted-1", "spending_categories", "cat_bread", "manual"),
+            mk_assignment("voted-2", "spending_categories", "cat_bread", "manual"),
+        ];
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        *assignment_repo.existing.lock().unwrap() = assignments.clone();
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(vec![payee_rule("cafe", "Cafe", "cat_cafe", 1)]),
+            }),
+            Arc::new(MockActivityRepo {
+                activities,
+                assignments,
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+            payees.clone(),
+        );
+
+        service
+            .categorize_by_payee(&["set".into(), "categorized".into(), "bread".into()])
+            .await;
+
+        let mut written: Vec<_> = assignment_repo
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| (w.activity_id.clone(), w.category_id.clone()))
+            .collect();
+        written.sort();
+        assert_eq!(
+            written,
+            [
+                ("bread".to_string(), "cat_bread".to_string()),
+                ("set".to_string(), "cat_cafe".to_string()),
+            ]
+        );
     }
 
     /// Rules see the payee a row has after its payee was set in the same run:

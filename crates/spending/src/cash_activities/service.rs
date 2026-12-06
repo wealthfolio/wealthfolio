@@ -135,6 +135,16 @@ impl CashActivityService {
         ActivityPayees::load(self.payees.as_ref(), &ids).await
     }
 
+    /// The payee shown for each of these transactions that has one, by
+    /// transaction.
+    pub async fn payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let payees = self.payees_of(activity_ids.iter()).await?;
+        Ok(activity_ids
+            .iter()
+            .filter_map(|id| Some((id.clone(), payees.payee(id)?.name.clone())))
+            .collect())
+    }
+
     /// Fills each row's payee and imported name.
     async fn with_payees(&self, mut items: Vec<CashActivity>) -> Result<Vec<CashActivity>> {
         let payees = self
@@ -328,7 +338,7 @@ impl CashActivityService {
 
     /// Undoes accepted suggestions: the transactions that still have the
     /// payee they were given by hand find theirs automatically again, and a
-    /// payee accepting created is deleted once no transaction has it.
+    /// payee accepting created is deleted once nothing names it.
     pub async fn undo_payee_suggestions(&self, applied: Vec<AppliedPayeeSuggestion>) -> Result<()> {
         let in_scope: HashSet<String> = self
             .list_without_payees(CashActivityFilter::default())
@@ -361,19 +371,10 @@ impl CashActivityService {
                 deletable.push(suggestion.payee_id.as_str());
             }
         }
-        if deletable.is_empty() {
-            return Ok(());
-        }
-        let shown: HashSet<String> = self
-            .list(CashActivityFilter::default())
-            .await?
-            .into_iter()
-            .filter_map(|row| row.payee.map(|payee| payee.id))
-            .collect();
+        // One the user merged, or that a transaction, rule or recurring
+        // payment has meanwhile, is theirs now and stays.
         for payee_id in deletable {
-            if !shown.contains(payee_id) {
-                self.payees.delete(payee_id).await?;
-            }
+            self.payees.delete_if_unused(payee_id).await?;
         }
         Ok(())
     }
@@ -398,6 +399,12 @@ impl CashActivityService {
         Ok(account_ids)
     }
 
+    /// The accounts of these transactions, when their payees may all be
+    /// changed.
+    pub(super) async fn payee_accounts(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        self.ensure_payee_batch(activity_ids).await
+    }
+
     /// Makes the transactions' payees automatic again and returns their
     /// accounts. The rule service finds the payees afterwards.
     pub(super) async fn resume_payees(&self, activity_ids: &[String]) -> Result<Vec<String>> {
@@ -419,6 +426,11 @@ impl CashActivityService {
         let mut names: HashMap<String, HashMap<String, usize>> = HashMap::new();
         // Newest first, so a payee's first row has its newest date.
         for row in self.list(CashActivityFilter::default()).await? {
+            // A transfer between the user's accounts is no payee's business,
+            // as in Insights, even when it kept the payee it had before.
+            if row.cash_flow_bucket == CashFlowBucket::Neutral {
+                continue;
+            }
             let Some(payee) = row.payee else {
                 continue;
             };
@@ -3749,6 +3761,69 @@ mod tests {
             service.undo_payee_suggestions(vec![batch]).await.unwrap();
             assert_eq!(payee_names(&payees), left, "after {id}");
         }
+    }
+
+    /// A transfer between the user's accounts that kept its payee does not
+    /// count for that payee, as Insights leaves it out too.
+    #[tokio::test]
+    async fn payee_usage_leaves_out_transfers_between_own_accounts() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Cafe");
+        let mut out = described("t-out", "TRANSFER_OUT", 50, None);
+        let mut back = described("t-in", "TRANSFER_IN", 50, None);
+        out.source_group_id = Some("g1".into());
+        back.source_group_id = Some("g1".into());
+        let (service, _) = with_payees(
+            vec![described("spend", "WITHDRAWAL", 5, None), out, back],
+            &payees,
+        );
+        for id in ["spend", "t-out", "t-in"] {
+            payees.set_link(id, Some("Cafe"), None, "manual");
+        }
+
+        let usage = service.payee_usage("USD", "UTC").await.unwrap();
+
+        let counts: Vec<_> = usage
+            .iter()
+            .map(|payee| (payee.payee_id.as_str(), payee.transaction_count))
+            .collect();
+        assert_eq!(counts, [("Cafe", 1)]);
+    }
+
+    /// A payee merged before the undo is the user's now: the rows still find
+    /// theirs again, and the payee stays.
+    #[tokio::test]
+    async fn an_undo_keeps_a_created_payee_that_was_merged_meanwhile() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Bakery");
+        let (service, _) = with_payees(
+            vec![
+                described("b1", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("b2", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+            ],
+            &payees,
+        );
+        let applied = service
+            .accept_payee_suggestions(vec![AcceptedPayeeSuggestion {
+                key: "cobs bread".into(),
+                name: "Cobs".into(),
+            }])
+            .await
+            .unwrap();
+        payees
+            .merges
+            .lock()
+            .unwrap()
+            .push(crate::payees::PayeeMerge {
+                source_id: "Cobs".into(),
+                target_id: "Bakery".into(),
+            });
+
+        service.undo_payee_suggestions(applied).await.unwrap();
+
+        assert_eq!(payees.link("b1"), None);
+        assert_eq!(payees.link("b2"), None);
+        assert_eq!(payee_names(&payees), ["Bakery", "Cobs"]);
     }
 
     /// Once there are payees, a row without one is to review only when its
