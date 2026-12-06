@@ -10,10 +10,11 @@ use super::{brands, normalize_payee_name};
 /// seen once are left to the user.
 pub const MIN_SUGGESTED_TRANSACTIONS: usize = 2;
 
-/// Payment services whose text names the merchant after a `*`, as in
-/// `SQ *MORNING OWL`. Without a merchant there, the text names no payee.
+/// Payment services whose text names the merchant after them, with or
+/// without a `*`, as in `SQ *MORNING OWL` or `SP LAKE SHOP`. Without a
+/// merchant there, the text names no payee.
 const AGGREGATORS: &[&str] = &[
-    "paypal", "pp", "sq", "squ", "sp", "tst", "iz", "sumup", "zettle", "google",
+    "paypal", "pp", "sq", "squ", "sp", "tst", "iz", "sumup", "zettle", "google", "py", "fs", "par",
 ];
 
 /// Words that say how a card was used rather than who was paid.
@@ -53,10 +54,38 @@ const GENERIC: &[&str] = &[
     "charge",
     "from",
     "to",
+    "xfer",
+    "inst",
+    "instant",
+    "autopay",
+    "electronic",
+    "maintenance",
+    "rebate",
+    "waived",
+    "dispute",
+    "statement",
+    "cashback",
 ];
+
+/// US states and Canadian provinces, as card texts end: `… SPRINGFIELD IL`.
+/// `CO` is left out: it more often ends a company's name.
+const REGIONS: &[&str] = &[
+    "al", "ak", "az", "ar", "ca", "ct", "de", "dc", "fl", "ga", "hi", "id", "il", "in", "ia", "ks",
+    "ky", "la", "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm", "ny",
+    "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv",
+    "wi", "wy", "ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yt",
+];
+
+/// Words a grouping key skips, so `Bank of A` and `Bank of B` stay apart.
+const KEY_SKIPPED: &[&str] = &["the", "of", "and", "&"];
 
 /// At most this many words of a text make the name.
 const MAX_NAME_WORDS: usize = 3;
+
+/// At most this many words of a name make its grouping key, so a word left
+/// over from the place, as in `Burger Barn Capital`, does not split a
+/// merchant.
+const MAX_KEY_WORDS: usize = 2;
 
 /// The text a transaction's payee is proposed from: the name its source gave,
 /// else its description, else its note.
@@ -72,53 +101,77 @@ pub fn bank_text<'a>(
 }
 
 /// The payee name proposed for a bank text: a bundled brand when the text
-/// starts with one, else its first words without numbers, in title case.
-/// Leading words that only say what kind of movement it was are left out, so
-/// `ONLINE BILL PAYMENT HYDRO` is `Hydro`. None when the text names no payee:
-/// only such words, an aggregator alone, or a name too long to be one.
+/// starts with one, else the merchant's first words, in title case.
+///
+/// The merchant ends at the first store number, phone number or web address,
+/// and a trailing state or province goes with the city before it, so
+/// `BURGER BARN 0042 SPRINGFIELD IL` and `BURGER BARN SHELBYVILLE IL` are
+/// both `Burger Barn`. Leading words that only say what kind of movement it
+/// was are left out, so `ONLINE BILL PAYMENT HYDRO` is `Hydro`, and so is a
+/// payment service's name before the merchant's. None when the text names no
+/// payee: only such words or a place, an aggregator alone, or a name too long
+/// to be one.
 pub fn suggested_payee_name(text: &str) -> Option<String> {
     let text = text.to_lowercase();
-    // Leading words such as `POS` or `PAYMENT` go first, so the aggregator or
-    // brand after them is found as it is written.
-    let mut text = text.trim_start();
-    while let Some((word, rest)) = text.split_once(char::is_whitespace) {
-        if !NOISE.contains(&word) && !GENERIC.contains(&word) {
-            break;
-        }
-        text = rest.trim_start();
-    }
-    let merchant = match text.split_once('*') {
-        Some((prefix, rest)) if AGGREGATORS.contains(&prefix.trim()) => rest,
-        _ => text,
-    };
-    // A brand whose name has digits or signs, such as `Microsoft 365` or
-    // `Disney+`, is matched before the words are cleaned.
-    let raw: Vec<&str> = merchant
-        .split(|c: char| c.is_whitespace() || c == '*')
+    let raw: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c == '*' || c == '#')
+        .flat_map(split_glued_number)
         .filter(|word| !word.is_empty())
         .collect();
-    if let Some(brand) = leading_brand(&raw) {
-        return Some(brand.name.clone());
-    }
-    let words: Vec<&str> = merchant
-        .split(|c: char| c.is_whitespace() || c == '*')
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| {
-            !word.is_empty() && !word.chars().any(char::is_numeric) && !NOISE.contains(word)
+    // Leading words such as `POS` or `PAYMENT` go first, so the aggregator or
+    // brand after them is found as it is written.
+    let start = raw
+        .iter()
+        .position(|word| {
+            let word = clean(word);
+            !NOISE.contains(&word) && !GENERIC.contains(&word)
         })
-        .collect();
-    let start = words.iter().position(|word| !GENERIC.contains(word))?;
-    let words = &words[start..];
-    if let Some(brand) = leading_brand(words) {
+        .unwrap_or(raw.len());
+    // A number after a word such as `ATM` ends the text, as after a merchant.
+    let said_what = raw[..start]
+        .iter()
+        .any(|word| GENERIC.contains(&clean(word)));
+    let mut raw = &raw[start..];
+    if raw.len() > 1 && is_aggregator(&text, clean(raw[0])) {
+        raw = &raw[1..];
+    }
+    // A brand whose name has digits or signs, such as `Microsoft 365` or
+    // `Disney+`, is matched before the words are cleaned.
+    if let Some(brand) = leading_brand(raw) {
         return Some(brand.name.clone());
     }
-    if words.iter().all(|word| AGGREGATORS.contains(word)) {
+    let mut words: Vec<&str> = Vec::new();
+    for word in raw {
+        if is_reference(word) {
+            if said_what || !words.is_empty() {
+                break;
+            }
+            // A store number before the merchant.
+            continue;
+        }
+        let word = clean(word);
+        if !word.is_empty() && !NOISE.contains(&word) {
+            words.push(word);
+        }
+    }
+    let start = words.iter().position(|word| !GENERIC.contains(word))?;
+    let mut words = words.split_off(start);
+    if words.last().is_some_and(|word| REGIONS.contains(word)) && words.len() > 1 {
+        words.truncate(words.len() - 2);
+    }
+    if let Some(brand) = leading_brand(&words) {
+        return Some(brand.name.clone());
+    }
+    if words
+        .iter()
+        .all(|word| AGGREGATORS.contains(word) || GENERIC.contains(word) || REGIONS.contains(word))
+    {
         return None;
     }
     let name = words
         .iter()
         .take(MAX_NAME_WORDS)
-        .map(|word| title_case(word))
+        .map(|word| display_word(word))
         .collect::<Vec<_>>()
         .join(" ");
     (name.chars().count() <= MAX_PAYEE_NAME_CHARS).then_some(name)
@@ -131,9 +184,83 @@ fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
         .find_map(|count| brands::match_name(&words[..count].join(" ")))
 }
 
-/// What groups transactions under one proposed payee.
+/// What groups transactions under one proposed payee: the first words of the
+/// name as names are compared, so `Joe's Diner` and `JOES DINER` are one.
 pub fn suggestion_key(name: &str) -> String {
     normalize_payee_name(name)
+        .split(' ')
+        .filter(|word| !KEY_SKIPPED.contains(word))
+        .take(MAX_KEY_WORDS)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether a leading word is a payment service before the merchant: a short
+/// processor code such as `SQ` always, a name such as `GOOGLE` only before a
+/// `*`, as it may be the payee itself.
+fn is_aggregator(text: &str, word: &str) -> bool {
+    AGGREGATORS.contains(&word)
+        && (word.chars().count() <= 3
+            || text.contains(&format!("{word}*"))
+            || text.contains(&format!("{word} *")))
+}
+
+/// A word without the signs around it.
+fn clean(word: &str) -> &str {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+}
+
+/// A store or phone number, an order reference or a web address: what ends
+/// a merchant's name. A word with more letters than digits, such as
+/// `7-ELEVEN`, is a name.
+fn is_reference(word: &str) -> bool {
+    let digits = word.chars().filter(|c| c.is_numeric()).count();
+    (digits > 0 && digits >= word.chars().filter(|c| c.is_alphabetic()).count())
+        || word.contains('/')
+        || word.starts_with("www.")
+        || word.starts_with("http")
+}
+
+/// The parts of a word where a number of three or more digits meets letters,
+/// as a fixed-width bank field glues them: `0123SPRINGFIELD`.
+fn split_glued_number(word: &str) -> Vec<&str> {
+    let mut runs: Vec<(bool, usize, usize)> = Vec::new();
+    for (at, c) in word.char_indices() {
+        let numeric = c.is_numeric();
+        let end = at + c.len_utf8();
+        match runs.last_mut() {
+            Some((kind, _, run_end)) if *kind == numeric => *run_end = end,
+            _ => runs.push((numeric, at, end)),
+        }
+    }
+    let long_number = |&(numeric, start, end): &(bool, usize, usize)| {
+        numeric && word[start..end].chars().count() >= 3
+    };
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for pair in runs.windows(2) {
+        if long_number(&pair[0]) || long_number(&pair[1]) {
+            parts.push(&word[start..pair[1].1]);
+            start = pair[1].1;
+        }
+    }
+    parts.push(&word[start..]);
+    parts
+}
+
+/// A word of a proposed name: in title case, but a short acronym such as
+/// `CVS` or `AB&C` stays in capitals.
+fn display_word(word: &str) -> String {
+    let count = word.chars().count();
+    let acronym = (word.contains('&') && count <= 5)
+        || ((3..=4).contains(&count)
+            && word.chars().all(|c| c.is_ascii_alphabetic())
+            && !word.chars().any(|c| "aeiouy".contains(c)));
+    if acronym {
+        word.to_uppercase()
+    } else {
+        title_case(word)
+    }
 }
 
 fn title_case(word: &str) -> String {
@@ -154,10 +281,7 @@ mod tests {
             ("STARBUCKS STORE 04287", Some("Starbucks")),
             ("STARBUCKS 1123 TORONTO ON", Some("Starbucks")),
             ("AMAZON.COM*A1B2C3", Some("Amazon")),
-            (
-                "POS PURCHASE JOES CAFE #12 TORONTO ON",
-                Some("Joes Cafe Toronto"),
-            ),
+            ("POS PURCHASE JOES CAFE #12 TORONTO ON", Some("Joes Cafe")),
             ("COBS BREAD", Some("Cobs Bread")),
             ("Café Nero 0045", Some("Café Nero")),
             ("MICROSOFT 365 MSBILL.INFO", Some("Microsoft 365")),
@@ -193,7 +317,7 @@ mod tests {
             ("TELEKOM DEUTSCHLAND GMBH 0815", "Telekom Deutschland"),
             ("TELEKOM SLOVENIJE, D.D.", "Telekom Slovenije D.d"),
             ("INTACT DENTAL CLINIC", "Intact Dental Clinic"),
-            ("DELTA DENTAL OF CA", "Delta Dental Of"),
+            ("DELTA DENTAL OF CA", "Delta Dental"),
             ("E-TRANSFER ROSS SMITH", "Ross Smith"),
         ] {
             assert_eq!(
@@ -237,8 +361,71 @@ mod tests {
             ("SQ * 0042", None),
             ("SQ", None),
             ("SQ 0042", None),
+            // A processor's code leads the merchant without a `*` too.
+            ("SQ COFFEE HUT 0042", Some("Coffee Hut")),
+            ("SP LAKE SHOP", Some("Lake Shop")),
+            ("PAR*TACO HUT", Some("Taco Hut")),
+            ("PY SCHOOL DISTRICT", Some("School District")),
+            ("FS *GAMEXSTORE 855-555-0100", Some("Gamexstore")),
+            // A service's name does only before a `*`, so this is Google's.
+            ("GOOGLE CLOUD", Some("Google")),
         ] {
             assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_ends_at_a_number_or_address_and_leaves_the_place_out() {
+        for (text, name) in [
+            ("BURGER BARN 0042 SPRINGFIELD IL", Some("Burger Barn")),
+            ("BURGER BARN SHELBYVILLE IL", Some("Burger Barn")),
+            ("0063 BURGER BARN SHELBYVILLE IL", Some("Burger Barn")),
+            ("PIZZA PIE HTTPS://IPCHAIL", Some("Pizza Pie")),
+            ("PIZZA PIE WWW.PIZZAPIE.COM", Some("Pizza Pie")),
+            ("BIGBOXCOM#123 ANYTOWN MN", Some("Bigboxcom")),
+            // A number glued to a city is cut from it.
+            ("EXAMPLE AIR 0123456789SEATTLE WA", Some("Example Air")),
+            ("7-ELEVEN 0042", Some("7-eleven")),
+            ("HARBOR GRILL #0123", Some("Harbor Grill")),
+            // A place alone names no payee.
+            ("SPRINGFIELD IL", None),
+            ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
+        ] {
+            assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn apostrophes_and_short_acronyms_are_kept_as_written() {
+        for (text, name) in [
+            ("JOE'S DINER", "Joe's Diner"),
+            ("AB&C MARKET 0042", "AB&C Market"),
+            ("PDQ CAFE", "PDQ Cafe"),
+            ("BBQ PIT", "BBQ Pit"),
+            ("THE GYM", "The Gym"),
+        ] {
+            assert_eq!(
+                suggested_payee_name(text).as_deref(),
+                Some(name),
+                "{text:?}"
+            );
+        }
+        let key = |text| suggestion_key(&suggested_payee_name(text).unwrap());
+        assert_eq!(key("JOE'S DINER"), key("JOES DINER 0042"));
+        assert_eq!(key("JOE\u{2019}S DINER"), key("JOES DINER"));
+    }
+
+    #[test]
+    fn a_text_of_only_bank_words_names_no_payee() {
+        for text in [
+            "FEE WAIVED",
+            "MAINTENANCE FEE WAIVED",
+            "REBATE",
+            "STATEMENT CREDIT",
+            "INST XFER",
+            "AUTOPAY PAYMENT",
+        ] {
+            assert_eq!(suggested_payee_name(text), None, "{text:?}");
         }
     }
 
@@ -275,5 +462,126 @@ mod tests {
         assert_eq!(bank_text(Some(" "), Some("B"), Some("C")), Some("B"));
         assert_eq!(bank_text(None, None, Some("C")), Some("C"));
         assert_eq!(bank_text(None, Some(""), None), None);
+    }
+
+    /// US card texts shaped like those of a tester's bank export (PR #2788),
+    /// each with the merchant a person would file it under, or none for a
+    /// movement that names no merchant.
+    const US_CARD_TEXTS: &[(&str, Option<&str>)] = &[
+        ("BURGER BARN 0042 SPRINGFIELD IL", Some("burger barn")),
+        ("BURGER BARN 0117 SHELBYVILLE IL", Some("burger barn")),
+        ("BURGER BARN 0300 CAPITAL CITY", Some("burger barn")),
+        ("0063 BURGER BARN SHELBYVILLE IL", Some("burger barn")),
+        ("BURGER BARN #19 SHELBYVILLE IL", Some("burger barn")),
+        ("JOES DINER SPRINGFIELD IL", Some("joes diner")),
+        ("JOES DINER 0042 SHELBYVILLE IL", Some("joes diner")),
+        ("JOE'S DINER SPRINGFIELD IL", Some("joes diner")),
+        ("JOE\u{2019}S DINER 5555 SPRINGFIELD IL", Some("joes diner")),
+        ("SQ *COFFEE HUT #123 SPRINGFIELD IL", Some("coffee hut")),
+        ("SQ *COFFEE HUT #124 SPRINGFIELD IL", Some("coffee hut")),
+        ("SQ COFFEE HUT 0042", Some("coffee hut")),
+        ("SP LAKE SHOP", Some("lake shop")),
+        ("SP LAKE SHOP 0012", Some("lake shop")),
+        ("PET PALACE SPRINGFIELD IL", Some("pet palace")),
+        ("PET PALACE 0099 SHELBYVILLE IL", Some("pet palace")),
+        ("ACME CAFE 0042 SPRINGFIELD IL", Some("acme cafe")),
+        ("ACME CAFE 0043 SHELBYVILLE IL", Some("acme cafe")),
+        ("EXAMPLE AIR 0123456789SEATTLE WA", Some("example air")),
+        (
+            "EXAMPLE AIR 0123456789012SPRINGFIELD WA",
+            Some("example air"),
+        ),
+        ("BIGBOXCOM#123 ANYTOWN MN", Some("bigboxcom")),
+        ("BIGBOXCOM#456 SPRINGFIELD MN", Some("bigboxcom")),
+        ("PAR*TACO HUT", Some("taco hut")),
+        ("PAR*TACO HUT 0042", Some("taco hut")),
+        ("PY SCHOOL DISTRICT", Some("school district")),
+        ("PY *SCHOOL DISTRICT 12", Some("school district")),
+        ("FS *GAMEXSTORE", Some("gamexstore")),
+        ("FS *GAMEXSTORE 855-555-0100", Some("gamexstore")),
+        ("PIZZA PIE HTTPS://IPCHAIL", Some("pizza pie")),
+        ("PIZZA PIE 0042 SPRINGFIELD IL", Some("pizza pie")),
+        ("MAMA ROSA'S SPRINGFIELD IL", Some("mama rosas")),
+        ("MAMA ROSAS 0042 SPRINGFIELD IL", Some("mama rosas")),
+        ("AB&C MARKET 0042 SPRINGFIELD IL", Some("ab&c market")),
+        ("AB&C MARKET 0043 SHELBYVILLE IL", Some("ab&c market")),
+        ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
+        ("ATM# 0456 W MAIN SPRINGFIELD IL", None),
+        ("FEE WAIVED", None),
+        ("MAINTENANCE FEE WAIVED", None),
+        ("MAINTENANCE FEE WAIVED", None),
+        ("REBATE", None),
+        ("REBATE", None),
+        ("STATEMENT CREDIT", None),
+        ("STATEMENT CREDIT", None),
+        ("INST XFER", None),
+        ("INST XFER", None),
+        ("AUTOPAY PAYMENT", None),
+        ("AUTOPAY PAYMENT", None),
+    ];
+
+    /// What suggestions make of the texts, as `suggestion_groups` in the
+    /// cash activity service groups them.
+    struct Grouping {
+        /// Groups of at least [`MIN_SUGGESTED_TRANSACTIONS`] rows.
+        groups: usize,
+        /// Groups whose rows are no merchant.
+        not_merchants: usize,
+        /// Groups whose rows are more than one merchant.
+        mixed: usize,
+        /// Merchants whose rows are in more than one group, of any size.
+        split: usize,
+    }
+
+    fn grouping(texts: &[(&str, Option<&str>)]) -> Grouping {
+        use std::collections::{HashMap, HashSet};
+        let mut groups: HashMap<String, Vec<Option<&str>>> = HashMap::new();
+        for (text, merchant) in texts {
+            if let Some(name) = suggested_payee_name(text) {
+                groups
+                    .entry(suggestion_key(&name))
+                    .or_default()
+                    .push(*merchant);
+            }
+        }
+        let mut keys_of: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for (key, merchants) in &groups {
+            for merchant in merchants.iter().flatten() {
+                keys_of.entry(merchant).or_default().insert(key);
+            }
+        }
+        let suggested: Vec<&Vec<Option<&str>>> = groups
+            .values()
+            .filter(|rows| rows.len() >= MIN_SUGGESTED_TRANSACTIONS)
+            .collect();
+        Grouping {
+            groups: suggested.len(),
+            not_merchants: suggested
+                .iter()
+                .filter(|rows| rows.iter().any(Option::is_none))
+                .count(),
+            mixed: suggested
+                .iter()
+                .filter(|rows| rows.iter().collect::<HashSet<_>>().len() > 1)
+                .count(),
+            split: keys_of.values().filter(|keys| keys.len() > 1).count(),
+        }
+    }
+
+    /// One suggestion per merchant, none for the bank's own lines. Before the
+    /// names were cut at store numbers and places, the 14 merchants made 13
+    /// groups, 9 of them split across several, and 6 groups were no merchant.
+    #[test]
+    fn us_card_texts_group_by_merchant() {
+        let merchants: std::collections::HashSet<_> = US_CARD_TEXTS
+            .iter()
+            .filter_map(|(_, merchant)| *merchant)
+            .collect();
+        let found = grouping(US_CARD_TEXTS);
+        assert_eq!(merchants.len(), 14);
+        assert_eq!(found.groups, merchants.len());
+        assert_eq!(found.not_merchants, 0);
+        assert_eq!(found.mixed, 0);
+        assert_eq!(found.split, 0);
     }
 }
