@@ -174,7 +174,8 @@ impl PayeeRepositoryTrait for MemoryPayees {
             let Some(link) = links.get_mut(activity_id) else {
                 continue;
             };
-            if link.imported_name.is_some() {
+            // As in SQLite, a row that holds a recurring payment stays.
+            if link.imported_name.is_some() || link.subscription_id.is_some() {
                 link.payee_id = None;
                 link.source = PAYEE_SOURCE_IMPORT.into();
             } else {
