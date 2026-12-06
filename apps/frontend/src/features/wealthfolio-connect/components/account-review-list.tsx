@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { maskAccountNumber } from "@/lib/account-number";
 import { AccountType } from "@/lib/constants";
+import { newAccountSchema } from "@/lib/schemas";
 import type { Account, Platform, TrackingMode } from "@/lib/types";
 import {
   useSpendingSettings,
@@ -144,6 +145,14 @@ function nameToSave(account: Account, setup: AccountSetup): string {
   return setup.name.trim() ? setup.name : account.name;
 }
 
+/** The account form's name rule, for a name the user changed; a broker's name is kept as sent. */
+function nameErrorKey(account: Account, setup: AccountSetup): string | null {
+  const name = nameToSave(account, setup);
+  if (name === account.name) return null;
+  const result = newAccountSchema.shape.name.safeParse(name);
+  return result.success ? null : (result.error.issues[0]?.message ?? null);
+}
+
 /** Newly synced accounts, one card per broker connection, with what the user can change. */
 export function AccountReviewList({
   accounts,
@@ -161,6 +170,7 @@ export function AccountReviewList({
   const [edits, setEdits] = useState<Record<string, Partial<AccountSetup>>>({});
   const [spendingChoices, setSpendingChoices] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [triedSave, setTriedSave] = useState(false);
 
   const setupFor = (acc: Account): AccountSetup => ({
     name: acc.name,
@@ -250,6 +260,12 @@ export function AccountReviewList({
   };
 
   const handleSave = async () => {
+    const invalidNames = accounts.filter((acc) => nameErrorKey(acc, setupFor(acc)));
+    if (invalidNames.length > 0) {
+      setTriedSave(true);
+      setExpandedIds((prev) => new Set([...prev, ...invalidNames.map((acc) => acc.id)]));
+      return;
+    }
     setIsSaving(true);
     try {
       // Spending goes first: saving an account clears its mark, which takes it off this
@@ -352,6 +368,8 @@ export function AccountReviewList({
                     const setup = setupFor(acc);
                     const creditCard = isCreditCard(acc);
                     const expanded = expandedIds.has(acc.id);
+                    // Shown once Save has been tried, as the account form does.
+                    const nameError = triedSave ? nameErrorKey(acc, setup) : null;
                     const typeLabelKey = ACCOUNT_TYPE_LABEL_KEYS[acc.accountType];
                     const maskedNumber = maskAccountNumber(acc.accountNumber);
                     const impact = creditCard
@@ -470,7 +488,14 @@ export function AccountReviewList({
                                 id={`name-${acc.id}`}
                                 value={setup.name}
                                 onChange={(e) => updateSetup(acc.id, "name", e.target.value)}
+                                aria-invalid={nameError ? true : undefined}
+                                aria-describedby={nameError ? `name-error-${acc.id}` : undefined}
                               />
+                              {nameError && (
+                                <p id={`name-error-${acc.id}`} className="text-destructive text-xs">
+                                  {t(nameError)}
+                                </p>
+                              )}
                             </div>
                             <div className="space-y-2">
                               <Label htmlFor={`group-${acc.id}`}>
