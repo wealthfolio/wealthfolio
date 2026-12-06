@@ -600,7 +600,11 @@ async fn set_budget_targets(
         state
             .budget_service
             .set_targets(&payload.period_key, payload.targets)
-            .await?,
+            .await
+            .map_err(|error| match error.downcast::<wealthfolio_core::Error>() {
+                Ok(error) => ApiError::Core(error),
+                Err(error) => ApiError::Anyhow(error),
+            })?,
     ))
 }
 
@@ -921,9 +925,12 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/budget/snapshot", get(get_budget_readonly))
         .route("/spending/context", get(get_spending_context))
         .route("/spending/budget/targets", post(upsert_budget_target))
-        .route("/spending/budget/targets/bulk", post(set_budget_targets))
         .route(
-            "/spending/budget/targets/bulk-delete",
+            "/spending/budget/targets/bulk/upsert",
+            post(set_budget_targets),
+        )
+        .route(
+            "/spending/budget/targets/bulk/delete",
             post(delete_budget_targets),
         )
         .route(
