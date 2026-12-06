@@ -83,7 +83,8 @@ impl PayeeDirectory {
     }
 
     /// The shown payee for a name, the smallest ID when several match. A
-    /// merged payee's name finds the payee it was merged into.
+    /// merged payee's name finds the payee it was merged into, unless a shown
+    /// payee has the name itself, as after a rename to it.
     pub fn find_by_name(&self, name: &str) -> Option<&Payee> {
         let normalized = normalize_payee_name(name);
         if normalized.is_empty() {
@@ -92,8 +93,9 @@ impl PayeeDirectory {
         self.payees
             .values()
             .filter(|payee| payee.normalized_name == normalized)
-            .filter_map(|payee| self.get(&payee.id))
-            .min_by(|a, b| a.id.cmp(&b.id))
+            .filter_map(|payee| Some((self.get(&payee.id)?, payee)))
+            .min_by_key(|(shown, named)| (shown.id != named.id, &shown.id))
+            .map(|(shown, _)| shown)
     }
 }
 
@@ -196,5 +198,25 @@ mod tests {
         let merged_only =
             PayeeDirectory::new(vec![payee("p1", "AMZN"), payee("p9", "Amazon")], &merges);
         assert_eq!(merged_only.find_by_name("AMZN").unwrap().id, "p9");
+    }
+
+    /// A payee renamed to the name of one merged away is found by that name,
+    /// whatever the order of their IDs.
+    #[test]
+    fn a_name_finds_the_shown_payee_that_has_it_before_a_merged_one() {
+        let merges = [PayeeMerge {
+            source_id: "p1".into(),
+            target_id: "p0".into(),
+        }];
+        let payees = PayeeDirectory::new(
+            vec![
+                payee("p0", "Amazon"),
+                payee("p1", "AMZN"),
+                payee("p3", "amzn"),
+            ],
+            &merges,
+        );
+        assert_eq!(payees.find_by_name("AMZN").unwrap().id, "p3");
+        assert_eq!(payees.find_by_name("Amazon").unwrap().id, "p0");
     }
 }
