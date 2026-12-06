@@ -25,9 +25,10 @@ use crate::utils::chunk_for_sqlite;
 use wealthfolio_core::errors::ValidationError;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::payees::{
-    accepts_automatic_payee, brands, normalize_payee_name, validate_payee_name, ActivityPayee,
-    AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory, PayeeHistoryLink,
-    PayeeMerge, PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
+    accepts_automatic_payee, bank_text, brands, normalize_payee_name, validate_payee_name,
+    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory,
+    PayeeHistoryLink, PayeeMerge, PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT,
+    PAYEE_SOURCE_MANUAL,
 };
 
 /// Every field is in every payload, null included, so a cleared one is
@@ -631,20 +632,31 @@ impl PayeeRepositoryTrait for PayeeRepository {
 
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {
         let mut conn = get_connection(&self.pool)?;
-        let rows: Vec<ActivityPayeeDB> = spending_activity_payees::table
-            .filter(spending_activity_payees::payee_id.is_not_null())
-            .filter(spending_activity_payees::imported_name.is_not_null())
-            .filter(
-                spending_activity_payees::source.eq_any([PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_IMPORT]),
-            )
-            .select(ActivityPayeeDB::as_select())
-            .load(&mut conn)
-            .map_err(StorageError::from)?;
+        let rows: Vec<(ActivityPayeeDB, Option<String>, Option<String>)> =
+            spending_activity_payees::table
+                .inner_join(activities::table)
+                .filter(spending_activity_payees::payee_id.is_not_null())
+                .filter(
+                    spending_activity_payees::source
+                        .eq_any([PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_IMPORT]),
+                )
+                .select((
+                    ActivityPayeeDB::as_select(),
+                    activities::description,
+                    activities::notes,
+                ))
+                .load(&mut conn)
+                .map_err(StorageError::from)?;
         Ok(rows
             .into_iter()
-            .filter_map(|row| {
+            .filter_map(|(row, description, notes)| {
+                let text = bank_text(
+                    row.imported_name.as_deref(),
+                    description.as_deref(),
+                    notes.as_deref(),
+                )?;
                 Some(PayeeHistoryLink {
-                    imported_name: row.imported_name?,
+                    text: text.to_string(),
                     payee_id: row.payee_id?,
                     by_hand: row.source == PAYEE_SOURCE_MANUAL,
                     updated_at: parse_dt(&row.updated_at).and_utc(),

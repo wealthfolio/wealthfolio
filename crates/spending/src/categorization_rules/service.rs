@@ -472,6 +472,8 @@ impl CategorizationRulesService {
                 let payee = AutomaticPayee::find(
                     match_payee(&compiled, &run.subject(row)),
                     payees.imported_name(id),
+                    row.activity.description.as_deref(),
+                    row.activity.notes.as_deref(),
                     &history,
                 )?;
                 Some(AutomaticPayeeAssignment {
@@ -2575,6 +2577,18 @@ mod tests {
         activities: Vec<Activity>,
         payees: &Arc<MemoryPayees>,
     ) -> (CategorizationRulesService, Arc<MockAssignmentRepo>) {
+        payees
+            .texts
+            .lock()
+            .unwrap()
+            .extend(activities.iter().filter_map(|activity| {
+                let text = crate::payees::bank_text(
+                    None,
+                    activity.description.as_deref(),
+                    activity.notes.as_deref(),
+                )?;
+                Some((activity.id.clone(), text.to_string()))
+            }));
         let assignment_repo = Arc::new(MockAssignmentRepo::default());
         let service = CategorizationRulesService::new(
             Arc::new(MockRulesRepo {
@@ -2688,6 +2702,52 @@ mod tests {
                 writes
             );
         }
+    }
+
+    /// A row without an imported name gets the payee its exact description,
+    /// else its note, was given before. A text the history does not know
+    /// makes no payee, and a lone correction does not outvote what the app
+    /// found for a text such as `PAYPAL *`.
+    #[tokio::test]
+    async fn a_description_finds_the_payee_it_was_given_before() {
+        const JOES: &str = "JOES DINER 0042 SPRINGFIELD IL";
+        let described = |id: &str, text: &str| {
+            let mut activity = mk_activity(id, "acct1", "");
+            activity.description = Some(text.to_string());
+            activity
+        };
+        let activities = vec![
+            described("chosen", JOES),
+            described("same", JOES),
+            mk_activity("noted", "acct1", JOES),
+            described("other_store", "JOES DINER 0117 SHELBYVILLE IL"),
+            described("unknown", "BURGER BARN"),
+            described("pp_hand", "PAYPAL *"),
+            described("pp_1", "PAYPAL *"),
+            described("pp_2", "PAYPAL *"),
+            described("pp_new", "PAYPAL *"),
+        ];
+        let payees = Arc::new(MemoryPayees::default());
+        for id in ["Joe's Diner", "Shop A", "Shop B"] {
+            payees.add_payee(id);
+        }
+        payees.set_link("chosen", Some("Joe's Diner"), None, "manual");
+        payees.set_link("pp_hand", Some("Shop A"), None, "manual");
+        payees.set_link("pp_1", Some("Shop B"), None, "import");
+        payees.set_link("pp_2", Some("Shop B"), None, "import");
+        let (service, _) = payee_service(vec![], activities, &payees);
+        let summary = service
+            .rerun_detailed(&["acct1".to_string()], true)
+            .await
+            .unwrap();
+        assert_eq!(summary.payees_changed, 3);
+        assert_eq!(payees.link("same"), linked("Joe's Diner", "import"));
+        assert_eq!(payees.link("noted"), linked("Joe's Diner", "import"));
+        assert_eq!(payees.link("pp_new"), linked("Shop B", "import"));
+        assert_eq!(payees.link("other_store"), None);
+        assert_eq!(payees.link("unknown"), None);
+        assert_eq!(payees.link("pp_hand"), linked("Shop A", "manual"));
+        assert_eq!(payees.payees.lock().unwrap().len(), 3, "no payee is made");
     }
 
     /// A rule written against the old note text matches the payee column,
