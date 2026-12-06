@@ -10,7 +10,10 @@ import {
 import { canonicalizeActivitySubtype, shouldResolveImportAsset } from "@/lib/activity-utils";
 import type { ActivityImport } from "@/lib/types";
 import { type DateOrder, detectDateOrder, tryParseDate } from "@/lib/utils";
-import { isValid, parse, parseISO } from "date-fns";
+// By subpath: the date-fns index loads every function, and many tests reach this file.
+import { isValid } from "date-fns/isValid";
+import { parse } from "date-fns/parse";
+import { parseISO } from "date-fns/parseISO";
 import { findMappedActivityType } from "./activity-type-mapping";
 import { getDateFnsPattern } from "./date-format-options";
 import { analyzeMappedNumericColumns, getMappedColumnValue } from "./numeric-format";
