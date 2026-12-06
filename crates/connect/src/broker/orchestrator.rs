@@ -491,6 +491,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     #[test]
@@ -1101,5 +1102,116 @@ mod tests {
             vec![BrokerTrackingMode::Transactions]
         );
         assert_eq!(service.calls.lock().unwrap().save_holdings_calls, 0);
+    }
+
+    /// Returns token-1 until the cloud has expired it, then token-2, as the
+    /// token lifecycle refreshes a cached token near its expiry.
+    struct ExpiringTokenSource {
+        token_1_expired: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl crate::AccessTokenSource for ExpiringTokenSource {
+        async fn access_token(&self) -> Result<String> {
+            let expired = self.token_1_expired.load(Ordering::SeqCst);
+            Ok(if expired { "token-2" } else { "token-1" }.to_string())
+        }
+    }
+
+    /// Fake Connect cloud with two activity pages. Token-1 is accepted for one
+    /// page and expires right after it; token-2 is always accepted. Records the
+    /// bearer token of every request.
+    async fn serve_pages_with_expiring_token(
+        token_1_expired: Arc<AtomicBool>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let tokens = Arc::new(Mutex::new(Vec::new()));
+        let seen = tokens.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+                }
+                let request = String::from_utf8(request).unwrap();
+                let token = request
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                    .map(|(_, value)| value.trim().trim_start_matches("Bearer ").to_string())
+                    .unwrap_or_default();
+                seen.lock().unwrap().push(token.clone());
+                let accepted = match token.as_str() {
+                    "token-1" => !token_1_expired.swap(true, Ordering::SeqCst),
+                    "token-2" => true,
+                    _ => false,
+                };
+                let (status, body) = if !accepted {
+                    (
+                        401,
+                        r#"{"code":"AUTH_UNAUTHORIZED","message":"Authentication required"}"#,
+                    )
+                } else if request.contains("/activities?offset=0&") {
+                    (
+                        200,
+                        r#"{"data":[{"id":"activity-1"}],"pagination":{"has_more":true,"total":2}}"#,
+                    )
+                } else {
+                    (
+                        200,
+                        r#"{"data":[{"id":"activity-2"}],"pagination":{"has_more":false,"total":2}}"#,
+                    )
+                };
+                stream.write_all(format!(
+                    "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        (url, tokens, server)
+    }
+
+    #[tokio::test]
+    async fn activity_sync_continues_after_its_first_access_token_expires() {
+        let token_1_expired = Arc::new(AtomicBool::new(false));
+        let (url, tokens, server) = serve_pages_with_expiring_token(token_1_expired.clone()).await;
+        let client = crate::ConnectApiClient::with_token_source(
+            &url,
+            Arc::new(ExpiringTokenSource { token_1_expired }),
+        )
+        .unwrap();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "account-1",
+                "broker-1",
+                TrackingMode::Transactions,
+            )],
+            upsert_result: (1, 0, Vec::new(), 0),
+            ..MockSyncService::default()
+        });
+
+        let (activities, _) = orchestrator(service.clone())
+            .sync_account_data(
+                &client,
+                &HashSet::from(["broker-1".into()]),
+                &HashMap::from([("broker-1".into(), ready_status("2026-05-22", None))]),
+                &HashMap::new(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+
+        let calls = service.calls.lock().unwrap();
+        assert!(
+            calls.activity_failures.is_empty(),
+            "{:?}",
+            calls.activity_failures
+        );
+        assert_eq!(activities.accounts_synced, 1);
+        assert_eq!(activities.activities_upserted, 2);
+        assert_eq!(calls.activity_successes.len(), 1);
+        assert_eq!(*tokens.lock().unwrap(), vec!["token-1", "token-2"]);
     }
 }
