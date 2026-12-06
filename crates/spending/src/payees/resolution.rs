@@ -61,9 +61,10 @@ impl PayeeHistory {
     /// A description or a note is decided by hand-set links alone, as
     /// agreeing corrections decide a name: the app's links there are its own
     /// guesses from the same text, and one hand-set link must not spread to
-    /// every row that says `CARD PAYMENT`. A row the user cleared counts
-    /// there as a hand-set link to no payee: it is never the payee found, but
-    /// it keeps the others from being more than half.
+    /// every row that says `CARD PAYMENT`. A row the user cleared, or set to a
+    /// payee this device no longer has, counts there as a hand-set link to no
+    /// payee: it is never the payee found, but it keeps the others from being
+    /// more than half.
     pub fn new(links: &[PayeeHistoryLink], directory: &PayeeDirectory) -> Self {
         let mut names: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
         let mut descriptions: HashMap<String, HashMap<Option<&str>, Votes>> = HashMap::new();
@@ -75,13 +76,11 @@ impl PayeeHistory {
             if text.is_empty() {
                 continue;
             }
-            let payee_id = match link.payee_id.as_deref() {
-                Some(id) => match directory.canonical_id(id) {
-                    Some(id) => Some(id),
-                    None => continue,
-                },
-                None => None,
-            };
+            // No payee: one the user cleared, or one this device does not have.
+            let payee_id = link
+                .payee_id
+                .as_deref()
+                .and_then(|id| directory.canonical_id(id));
             let votes = match (link.imported, payee_id) {
                 (true, Some(payee_id)) => {
                     names.entry(text).or_default().entry(payee_id).or_default()
@@ -422,6 +421,23 @@ mod tests {
             Some("a")
         );
         assert_eq!(found(vec![cleared(); 3]), None);
+        // So does a correction to a payee this device no longer has.
+        assert_eq!(
+            found(
+                [
+                    vec![described("a", true); 2],
+                    vec![described("gone", true); 2]
+                ]
+                .concat()
+            ),
+            None,
+            "two against two for a deleted payee"
+        );
+        assert_eq!(
+            found([vec![described("a", true); 3], vec![described("gone", true)]].concat())
+                .as_deref(),
+            Some("a")
+        );
         // Imported names and descriptions do not decide each other.
         assert_eq!(found(links("a", true, 3)), None);
         let history = PayeeHistory::new(&vec![described("a", true); 2], &payees);
