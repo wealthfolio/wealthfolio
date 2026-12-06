@@ -1103,10 +1103,15 @@ export class AddonIframeManager {
     if (!message.requestId || !message.method) {
       return;
     }
-    // External pages open from the addon's UI, never on their own at launch.
-    // This also keeps the user's confirmation out of the load deadline.
-    if (message.method === "navigation.openExternal" && !runtime.isLoaded) {
-      throw new Error("Addons can open external URLs only after they have loaded");
+    // External pages open from the addon's UI, never on their own at launch,
+    // which also keeps the user's confirmation out of the load deadline. Once
+    // stopping begins, a new request could outlive the runtime, as stopRuntime
+    // has already declined the pending one.
+    if (
+      message.method === "navigation.openExternal" &&
+      (!runtime.isLoaded || runtime.stopPromise !== undefined)
+    ) {
+      throw new Error("Addons can open external URLs only while they are running");
     }
     const method = getMethod(runtime.api, message.method, ALLOWED_API_METHODS);
     const result = await method(...(message.args ?? []));

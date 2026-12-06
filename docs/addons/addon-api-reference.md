@@ -183,8 +183,8 @@ browser's popup blocker expects. Only one request can wait for confirmation at a
 time: a second call made while the dialog is open is refused.
 
 Call it once your addon has loaded, typically from a click handler in your UI.
-Calls made while the addon is still loading, such as from `enable()`, are
-refused, so an addon cannot open a page on its own at launch.
+Calls made while the addon is still loading, such as from `enable()`, or once it
+is stopping are refused, so an addon cannot open a page on its own at launch.
 
 ```json
 {
@@ -208,7 +208,7 @@ await ctx.api.navigation.openExternal(
 ```
 
 The promise rejects when the permission is missing, the URL is refused, the
-addon is still loading, the user declines, or another request is already
+addon is loading or stopping, the user declines, or another request is already
 waiting. Older hosts without this method reject the call as an unknown method.
 Keep a fallback such as showing the link with a copy button.
 
