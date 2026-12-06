@@ -28,6 +28,16 @@ it.each([
   // A Japanese voicing mark, written apart: かぎ is not かき.
   ["かぎ", "かぎ"],
   ["かき", "かき"],
+  // Every script's marks stay: a Devanagari nukta, written apart.
+  ["नमक़", "नमक़"],
+  ["नमक", "नमक"],
+  // Full-width punctuation is a space.
+  ["Joe’s（Diner）", "joes diner"],
+  // Letters and numbers in punctuation blocks stay.
+  ["\u4f50\u3005\u6728", "\u4f50\u3005\u6728"],
+  ["Caf\u00e9 \u00b5", "caf\u00e9 \u00b5"],
+  ["Studio\u00b2", "studio\u00b2"],
+  ["\u0645\u06cc\u200c\u0631\u0648\u0645", "\u0645\u06cc\u200c\u0631\u0648\u0645"],
 ])("compares %j as the backend does", (name, normalized) => {
   expect(normalizePayeeName(name)).toBe(normalized);
 });
