@@ -10,6 +10,7 @@ import {
 
 import {
   RuleForm,
+  setsPayee,
   type RuleFormAccountOption,
   type RuleFormCategoryOption,
   type RuleFormValues,
@@ -39,6 +40,7 @@ export function RuleEditModal({
   isLoading,
 }: RuleEditModalProps) {
   const { t } = useTranslation();
+  const forPayee = setsPayee(rule, initialValues);
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogContent className="sm:max-w-160">
@@ -46,7 +48,11 @@ export function RuleEditModal({
           <DialogTitle>
             {rule ? t("spending:rules.editTitle") : t("spending:rules.addTitle")}
           </DialogTitle>
-          <DialogDescription>{t("spending:rules.editDescription")}</DialogDescription>
+          <DialogDescription>
+            {forPayee
+              ? t("spending:payees.matchingDescription")
+              : t("spending:rules.editDescription")}
+          </DialogDescription>
         </DialogHeader>
         <RuleForm
           rule={rule}

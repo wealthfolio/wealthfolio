@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Payee, PayeeSuggestion, PayeeUsage } from "@/features/spending/types/payee";
+import type { CategorizationRule } from "@/features/spending/types/rule";
 import { entityImageRegistry } from "@/lib/entity-image-registry";
 import { QueryKeys } from "@/lib/query-keys";
 import {
@@ -27,6 +28,11 @@ const mocks = vi.hoisted(() => ({
   setEntityImage: vi.fn(),
   deleteEntityImage: vi.fn(),
   rules: [] as unknown[],
+  createRule: vi.fn(),
+  deleteRule: vi.fn(),
+}));
+vi.mock("@/features/spending/hooks/use-rule-form-options", () => ({
+  useRuleFormOptions: () => ({ categoryOptions: [], accountOptions: [] }),
 }));
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
@@ -66,6 +72,8 @@ vi.mock("@/features/spending/adapters/payees", () => ({
 vi.mock("@/features/spending/adapters/rules", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/spending/adapters/rules")>()),
   listCategorizationRules: () => Promise.resolve(mocks.rules),
+  createCategorizationRule: mocks.createRule,
+  deleteCategorizationRule: mocks.deleteRule,
 }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({ isEnabled: true, isLoading: false }),
@@ -124,9 +132,64 @@ beforeEach(() => {
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
   mocks.suggestions = [];
   mocks.rules = [];
-  for (const fn of [mocks.createPayee, mocks.updatePayee, mocks.mergePayee, mocks.deletePayee]) {
+  for (const fn of [
+    mocks.createPayee,
+    mocks.updatePayee,
+    mocks.mergePayee,
+    mocks.deletePayee,
+    mocks.createRule,
+    mocks.deleteRule,
+  ]) {
     fn.mockResolvedValue(undefined);
   }
+});
+
+it("lists the rules that set a payee in its sheet, and adds and removes them there", async () => {
+  const rule = (id: string, pattern: string, more: Partial<CategorizationRule>) =>
+    ({
+      id,
+      name: id,
+      pattern,
+      matchType: "contains",
+      priority: 0,
+      isGlobal: true,
+      ...more,
+    }) as CategorizationRule;
+  mocks.rules = [
+    rule("r-merged", "NFLX", { payeeId: "p-old" }),
+    rule("r-other", "CORNER", { matchType: "starts_with", payeeId: "p-2" }),
+    rule("r-category", "STREAMING", { taxonomyId: "spending_categories", categoryId: "c" }),
+  ];
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Netflix/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(await sheet.findByText("NFLX")).toBeInTheDocument();
+  expect(sheet.getByText("contains")).toBeInTheDocument();
+  expect(sheet.queryByText("CORNER")).not.toBeInTheDocument();
+  expect(sheet.queryByText("STREAMING")).not.toBeInTheDocument();
+
+  await user.click(sheet.getByRole("button", { name: 'Remove rule "NFLX"' }));
+  await waitFor(() => expect(mocks.deleteRule).toHaveBeenCalledWith("r-merged"));
+
+  // An unsaved edit of the payee is not saved by the rule's form.
+  await user.type(sheet.getByLabelText("Name"), " TV");
+  await user.click(sheet.getByRole("button", { name: "Add rule" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add rule" }));
+  expect(form.queryByRole("button", { name: "Select category" })).not.toBeInTheDocument();
+  await user.type(form.getByLabelText("Pattern"), "NETFLIX.COM");
+  await user.click(form.getByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.createRule).toHaveBeenCalled());
+  expect(mocks.createRule.mock.calls[0][0]).toMatchObject({
+    name: "Netflix",
+    pattern: "NETFLIX.COM",
+    matchType: "contains",
+    payeeId: "p-1",
+    categoryId: null,
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Add rule" })).not.toBeInTheDocument(),
+  );
+  expect(mocks.updatePayee).not.toHaveBeenCalled();
 });
 
 it("lists payees by name with their totals, and shows one with its details", async () => {
