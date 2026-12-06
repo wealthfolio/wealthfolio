@@ -256,7 +256,7 @@ describe("AddonIframeManager", () => {
     expect(onStopped).toHaveBeenCalledTimes(1);
   });
 
-  it("passes only the approved network hosts to the addon host API", async () => {
+  it("passes the addon name and only the approved network hosts to the addon host API", async () => {
     const manager = new AddonIframeManager();
     const starting = manager.startAddon({
       ...input,
@@ -267,7 +267,10 @@ describe("AddonIframeManager", () => {
     });
     const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
     await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
-    expect(createAddonHostAPI).toHaveBeenLastCalledWith("test-addon", undefined, ["a.example"]);
+    expect(createAddonHostAPI).toHaveBeenLastCalledWith("test-addon", undefined, {
+      addonName: "Test Addon",
+      approvedNetworkHosts: ["a.example"],
+    });
     await manager.stopAllAddons();
     await cancelled;
   });
