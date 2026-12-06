@@ -491,7 +491,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     #[test]
@@ -1213,5 +1213,56 @@ mod tests {
         assert_eq!(activities.activities_upserted, 2);
         assert_eq!(calls.activity_successes.len(), 1);
         assert_eq!(*tokens.lock().unwrap(), vec!["token-1", "token-2"]);
+    }
+
+    /// Always returns a token the fake cloud rejects, and counts lookups.
+    struct RejectedTokenSource {
+        lookups: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl crate::AccessTokenSource for RejectedTokenSource {
+        async fn access_token(&self) -> Result<String> {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            Ok("rejected-token".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_access_token_fails_the_sync_without_a_retry() {
+        let (url, tokens, server) =
+            serve_pages_with_expiring_token(Arc::new(AtomicBool::new(false))).await;
+        let source = Arc::new(RejectedTokenSource {
+            lookups: AtomicUsize::new(0),
+        });
+        let client = crate::ConnectApiClient::with_token_source(&url, source.clone()).unwrap();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "account-1",
+                "broker-1",
+                TrackingMode::Transactions,
+            )],
+            ..MockSyncService::default()
+        });
+
+        let (activities, _) = orchestrator(service.clone())
+            .sync_account_data(
+                &client,
+                &HashSet::from(["broker-1".into()]),
+                &HashMap::from([("broker-1".into(), ready_status("2026-05-22", None))]),
+                &HashMap::new(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+
+        let calls = service.calls.lock().unwrap();
+        assert_eq!(activities.accounts_synced, 0);
+        assert_eq!(calls.activity_failures.len(), 1);
+        assert!(calls.activity_failures[0]
+            .1
+            .contains("API error 401: AUTH_UNAUTHORIZED"));
+        assert_eq!(*tokens.lock().unwrap(), vec!["rejected-token"]);
+        assert_eq!(source.lookups.load(Ordering::SeqCst), 1);
     }
 }
