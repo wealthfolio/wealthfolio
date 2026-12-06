@@ -187,6 +187,24 @@ it("announces no sync when an account switches back to Holdings", async () => {
   await waitFor(() => expect(successToast).toHaveBeenCalledWith("Accounts reviewed"));
 });
 
+it("holds a changed name to the account form's rule before saving", async () => {
+  renderList([account({ meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Edit name and group/ }));
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "X" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("Name must be at least 2 characters.")).toBeVisible();
+  expect(screen.getByLabelText("Account name")).toHaveAttribute("aria-invalid", "true");
+  expect(mocks.updateAccount).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "IBKR" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(mocks.updateAccount).toHaveBeenCalledWith(expect.objectContaining({ name: "IBKR" })),
+  );
+});
+
 it("explains the tracking modes when asked", async () => {
   renderList([account({ meta: pendingMeta })]);
 
