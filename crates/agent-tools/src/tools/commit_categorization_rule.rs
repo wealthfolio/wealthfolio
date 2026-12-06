@@ -45,6 +45,7 @@ pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentTo
         rule.match_type,
         rule.payee_id.as_deref(),
         rule.match_payee_id.as_deref(),
+        rule.category_id.as_deref(),
     )
     .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
     if rule.pattern.len() > MAX_REGEX_PATTERN_LEN {
@@ -345,7 +346,10 @@ mod tests {
         use serde_json::json;
         assert!(with_category(json!({"matchType": "payee", "matchPayeeId": "p"})).is_ok());
         assert!(rule(json!({"pattern": "CAFE", "payeeId": "p"})).is_ok());
-        assert!(with_category(json!({"pattern": "CAFE", "payeeId": "p"})).is_ok());
+        assert!(
+            with_category(json!({"pattern": "CAFE", "payeeId": "p"})).is_err(),
+            "a payee or a category, not both"
+        );
 
         assert!(rule(json!({"matchType": "payee", "matchPayeeId": "p"})).is_err());
         assert!(with_category(json!({"matchType": "payee"})).is_err());

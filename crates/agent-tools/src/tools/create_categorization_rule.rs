@@ -46,7 +46,7 @@ pub struct CreateCategorizationRuleArgs {
     /// only unique within a taxonomy.
     #[serde(default)]
     pub taxonomy_id: String,
-    /// Payee the rule sets, also without a category.
+    /// Payee the rule sets, in place of a category.
     #[serde(default)]
     pub payee_id: Option<String>,
     /// Payee the rule matches, in place of `pattern`.
@@ -93,7 +93,8 @@ const CREATE_CATEGORIZATION_RULE_DESCRIPTION: &str =
      list returned by `list_categorization_context`. When the hint names one of its \
      `payees`, pass that payee as `matchPayeeId` instead of a pattern: it matches \
      every transaction that has that payee, or a payee merged into it. To make a text set a payee, pass `pattern` with \
-     `payeeId`; a category is then optional. If the user scopes the hint to an \
+     `payeeId` and no category: a rule sets a payee or a category, not both. If \
+     the user scopes the hint to an \
      account, pass that account's ID as `accountId`.";
 
 pub struct CreateCategorizationRule;
@@ -209,8 +210,13 @@ impl CreateCategorizationRule {
             None => RuleMatchType::Contains,
             Some(_) => RuleMatchType::Contains,
         };
-        validate_rule_payees(match_type, payee_id.as_deref(), match_payee_id.as_deref())
-            .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
+        validate_rule_payees(
+            match_type,
+            payee_id.as_deref(),
+            match_payee_id.as_deref(),
+            category.map(|(id, _)| id.as_str()),
+        )
+        .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
         if matches!(match_type, RuleMatchType::Regex) {
             compile_regex_pattern(&pattern).map_err(|_| {
                 AgentToolError::ExecutionFailed("invalid regex pattern".to_string())
@@ -339,7 +345,7 @@ impl AgentTool for CreateCategorizationRule {
                 },
                 "payeeId": {
                     "type": "string",
-                    "description": "Set this payee, from the payees in list_categorization_context, on what the pattern matches. The category is then optional."
+                    "description": "Set this payee, from the payees in list_categorization_context, on what the pattern matches. Not together with a category."
                 },
                 "categoryKey": {
                     "type": "string",
@@ -419,7 +425,7 @@ mod tests {
             assert!(json["properties"][field].is_object(), "{field}");
         }
         // Which fields are needed depends on the rule: `matchPayeeId` takes the
-        // place of `pattern`, and `payeeId` makes the category optional.
+        // place of `pattern`, and `payeeId` takes the place of the category.
         assert_eq!(json["required"], serde_json::json!([]));
     }
 

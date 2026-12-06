@@ -756,17 +756,20 @@ fn validate_new_rule_condition(rule: &NewCategorizationRule) -> Result<()> {
         rule.match_type,
         rule.payee_id.as_deref(),
         rule.match_payee_id.as_deref(),
+        rule.category_id.as_deref(),
     )?;
     validate_rule_pattern(&rule.match_type, &rule.pattern)
 }
 
-/// A rule names the payee it matches exactly when that is what it matches on,
-/// and then it sets none, so setting payees never depends on its own result.
-/// Every write checks the rule as it will be stored.
+/// A rule does one job: it sets a payee or a category, never both. It names
+/// the payee it matches exactly when that is what it matches on, and then it
+/// sets none, so setting payees never depends on its own result. Every write
+/// checks the rule as it will be stored.
 pub fn validate_rule_payees(
     match_type: RuleMatchType,
     payee_id: Option<&str>,
     match_payee_id: Option<&str>,
+    category_id: Option<&str>,
 ) -> Result<(), SpendingError> {
     let message = match (match_type, match_payee_id) {
         _ if [payee_id, match_payee_id]
@@ -775,6 +778,9 @@ pub fn validate_rule_payees(
             .any(|id| id.trim().is_empty()) =>
         {
             "A rule's payee ID cannot be blank"
+        }
+        _ if payee_id.is_some() && category_id.is_some() => {
+            "A rule sets a payee or a category, not both"
         }
         (RuleMatchType::Payee, None) => "Choose the payee this rule matches",
         (RuleMatchType::Payee, Some(_)) if payee_id.is_some() => {
@@ -3142,6 +3148,8 @@ mod tests {
         payees.set_link("named", Some("Cafe"), Some("BAKERY"), "rule");
         payees.set_link("unnamed", Some("Cafe"), None, "rule");
         let mut sets_cafe = mk_rule("sets", "COFFEE", "spending_categories", "cat", 1);
+        sets_cafe.taxonomy_id = None;
+        sets_cafe.category_id = None;
         sets_cafe.payee_id = Some("Cafe".into());
         let edited = |id: &str| {
             let mut activity = mk_activity(id, "acct1", "");
@@ -3187,6 +3195,14 @@ mod tests {
             assert!(service.create(rule.clone()).await.is_err(), "{rule:?}");
             assert!(service.upsert(rule).await.is_err());
         }
+        // A rule sets a payee or a category, not both.
+        let both = NewCategorizationRule {
+            taxonomy_id: Some("spending_categories".into()),
+            category_id: Some("cat".into()),
+            ..new_rule(Contains, Some("a"), None)
+        };
+        assert!(validate_rule_input(&both).is_err());
+        assert!(service.create(both).await.is_err());
         for (match_type, payee, matched) in [(Payee, None, Some("a")), (Contains, Some("a"), None)]
         {
             let rule = new_rule(match_type, payee, matched);

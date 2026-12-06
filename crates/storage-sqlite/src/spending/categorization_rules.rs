@@ -176,6 +176,7 @@ fn check_edited_rule(
         match_type,
         rule.payee_id.as_deref(),
         rule.match_payee_id.as_deref(),
+        rule.category_id.as_deref(),
     )
     .map_err(invalid)?;
     if match_type == RuleMatchType::Payee {

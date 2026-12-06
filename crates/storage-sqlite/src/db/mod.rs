@@ -1490,11 +1490,12 @@ mod migration_tests {
                 id TEXT NOT NULL PRIMARY KEY,
                 pattern TEXT NOT NULL,
                 match_type TEXT NOT NULL DEFAULT 'contains',
+                category_id TEXT,
                 account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE
              );
              INSERT INTO spending_categorization_rules VALUES
-                ('global', 'TESCO', 'contains', NULL),
-                ('scoped', '', 'exact', 'acc');",
+                ('global', 'TESCO', 'contains', 'groceries', NULL),
+                ('scoped', '', 'exact', NULL, 'acc');",
         )
         .unwrap();
         conn.execute_batch(include_str!(
@@ -1528,6 +1529,16 @@ mod migration_tests {
         )));
         assert!(!write(
             "UPDATE spending_categorization_rules SET match_payee_id = NULL WHERE id = 'tests'"
+        ));
+        // A rule sets a payee or a category, not both.
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'sets'"
+        ));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET payee_id = 'p' WHERE id = 'global'"
+        ));
+        assert!(write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'tests'"
         ));
 
         conn.execute("DELETE FROM accounts", []).unwrap();
