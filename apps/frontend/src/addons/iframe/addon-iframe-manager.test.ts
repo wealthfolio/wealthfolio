@@ -25,6 +25,11 @@ import {
 } from "../type-bridge";
 import { resetAddonSandboxRuntimeAssetsForTest } from "./addon-sandbox-assets";
 import { setAddonLocalizationSnapshot } from "./addon-sandbox-localization";
+import {
+  getAddonExternalUrlConfirmation,
+  requestAddonExternalUrlConfirmation,
+  settleAddonExternalUrlConfirmation,
+} from "../addon-external-url-confirm";
 import { loadAddonAsset } from "@/adapters";
 import { createAddonHostAPI } from "@/addons/addons-runtime-context";
 import { backendError, BackendError } from "@/lib/backend-error";
@@ -273,6 +278,78 @@ describe("AddonIframeManager", () => {
     });
     await manager.stopAllAddons();
     await cancelled;
+  });
+
+  it("lets an addon open external URLs only once it has loaded", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    const runtime = {
+      addonId: input.addonId,
+      api: { navigation: { openExternal } },
+      iframe: { contentWindow: { postMessage } },
+      isLoaded: false,
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    const message = {
+      type: "api",
+      method: "navigation.openExternal",
+      args: ["https://auth.provider.example/"],
+      requestId: "open",
+    };
+
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining("only after they have loaded") as unknown,
+      }),
+      "*",
+    );
+
+    runtime.isLoaded = true;
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://auth.provider.example/");
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+  });
+
+  it("declines a pending link confirmation only for the addon that stops", async () => {
+    const otherAddon = requestAddonExternalUrlConfirmation({
+      addonId: "other-addon",
+      addonName: "Other",
+      host: "other.example",
+    });
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    await manager.stopAllAddons();
+    await cancelled;
+
+    expect(getAddonExternalUrlConfirmation()?.addonId).toBe("other-addon");
+    settleAddonExternalUrlConfirmation(false);
+    await expect(otherAddon).resolves.toBe(false);
+
+    const second = new AddonIframeManager();
+    const restarting = second.startAddon(input);
+    const restartCancelled = expect(restarting).rejects.toMatchObject({
+      name: "AddonLoadCancelled",
+    });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    const ownRequest = requestAddonExternalUrlConfirmation({
+      addonId: input.addonId,
+      addonName: "Test Addon",
+      host: "auth.provider.example",
+    });
+    await second.stopAllAddons();
+    await restartCancelled;
+
+    await expect(ownRequest).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {

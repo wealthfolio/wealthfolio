@@ -3,6 +3,7 @@
 // wait at a time: further calls are refused instead of stacking dialogs.
 
 export interface AddonExternalUrlConfirmRequest {
+  addonId: string;
   addonName: string;
   host: string;
 }
@@ -17,7 +18,7 @@ const listeners = new Set<() => void>();
 
 function setPending(next: PendingConfirmation | null) {
   pending = next;
-  snapshot = next ? { addonName: next.addonName, host: next.host } : null;
+  snapshot = next ? { addonId: next.addonId, addonName: next.addonName, host: next.host } : null;
   for (const listener of listeners) {
     listener();
   }
@@ -42,6 +43,13 @@ export function settleAddonExternalUrlConfirmation(confirmed: boolean) {
   }
   setPending(null);
   current.resolve(confirmed);
+}
+
+/** Declines the pending request when it belongs to an addon that stopped. */
+export function cancelAddonExternalUrlConfirmation(addonId: string) {
+  if (pending?.addonId === addonId) {
+    settleAddonExternalUrlConfirmation(false);
+  }
 }
 
 export function subscribeAddonExternalUrlConfirmation(listener: () => void) {

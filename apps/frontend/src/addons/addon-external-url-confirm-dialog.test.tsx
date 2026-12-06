@@ -2,12 +2,13 @@ import { act, render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  getAddonExternalUrlConfirmation,
   requestAddonExternalUrlConfirmation,
   settleAddonExternalUrlConfirmation,
 } from "./addon-external-url-confirm";
 import { AddonExternalUrlConfirmDialog } from "./addon-external-url-confirm-dialog";
 
-const REQUEST = { addonName: "Bank Sync", host: "auth.provider.example" };
+const REQUEST = { addonId: "bank-addon", addonName: "Bank Sync", host: "auth.provider.example" };
 
 describe("AddonExternalUrlConfirmDialog", () => {
   afterEach(() => {
@@ -49,5 +50,19 @@ describe("AddonExternalUrlConfirmDialog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
     await expect(confirmed).resolves.toBe(false);
+  });
+
+  it("declines a pending request when it unmounts, so it cannot come back later", async () => {
+    const { unmount } = render(<AddonExternalUrlConfirmDialog />);
+
+    let confirmed!: Promise<boolean>;
+    act(() => {
+      confirmed = requestAddonExternalUrlConfirmation(REQUEST);
+    });
+    await screen.findByRole("alertdialog");
+    unmount();
+
+    await expect(confirmed).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
 });

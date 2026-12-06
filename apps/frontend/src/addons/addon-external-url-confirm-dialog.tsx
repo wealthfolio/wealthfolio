@@ -8,7 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@wealthfolio/ui";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getAddonExternalUrlConfirmation,
@@ -23,6 +23,10 @@ export function AddonExternalUrlConfirmDialog() {
     subscribeAddonExternalUrlConfirmation,
     getAddonExternalUrlConfirmation,
   );
+
+  // A request left open when the dialog unmounts, as on sign-out in the web
+  // build, must not come back in the next session.
+  useEffect(() => () => settleAddonExternalUrlConfirmation(false), []);
 
   return (
     <AlertDialog

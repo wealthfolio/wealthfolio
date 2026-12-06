@@ -943,12 +943,13 @@ export interface NavigationAPI {
    *
    * Each call asks the user to confirm, showing the addon name and the host,
    * and the host opens the page from that click. Only one request can wait for
-   * confirmation at a time.
+   * confirmation at a time, and calls made before the addon has finished
+   * loading, such as from `enable()`, are refused.
    * @param url The absolute HTTPS URL to open
    * @returns Promise that resolves once the user confirmed and the host handed
-   * the URL to the browser. It rejects when the user declines or another request
-   * is already waiting, so keep a fallback such as showing the link with a copy
-   * button.
+   * the URL to the browser. It rejects when the addon is still loading, the user
+   * declines, or another request is already waiting, so keep a fallback such
+   * as showing the link with a copy button.
    */
   openExternal(url: string): Promise<void>;
 }
