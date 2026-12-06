@@ -5245,6 +5245,224 @@ mod tests {
         assert_eq!(applied_event_count, 1);
     }
 
+    /// This device's own broker account and one broker activity, as its
+    /// broker sync imported them. The account id differs from the sender's.
+    fn insert_receiver_broker_activity(conn: &mut SqliteConnection) {
+        diesel::sql_query(
+            "INSERT INTO accounts \
+             (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
+              platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
+             VALUES ('receiver-own-account', 'Broker Account', 'cash', NULL, 'USD', 0, 1, \
+                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, NULL, NULL, 'SNAPTRADE', \
+                     'provider-account-1', 0, 'portfolio')",
+        )
+        .execute(conn)
+        .expect("insert broker account");
+        diesel::sql_query(
+            "INSERT INTO activities \
+             (id, account_id, asset_id, activity_type, activity_type_override, source_type, subtype, \
+              status, activity_date, settlement_date, quantity, unit_price, amount, fee, currency, \
+              fx_rate, notes, metadata, source_system, source_record_id, source_group_id, \
+              idempotency_key, import_run_id, is_user_modified, needs_review, created_at, updated_at) \
+             VALUES ('broker-activity', 'receiver-own-account', NULL, 'BUY', NULL, NULL, NULL, \
+                     'POSTED', '2026-01-01T00:00:00Z', NULL, '10', '5', '50', '1', 'USD', \
+                     NULL, NULL, NULL, 'SNAPTRADE', 'broker-record-1', NULL, \
+                     'broker-idempotency-1', NULL, 0, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(conn)
+        .expect("insert broker activity");
+    }
+
+    fn broker_patch_with_economics(economics: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "sourceSystem": "SNAPTRADE",
+            "providerAccountId": "provider-account-1",
+            "sourceRecordId": "broker-record-1",
+            "overlay": {
+                "notes": null,
+                "activityTypeOverride": null,
+                "subtype": null,
+                "needsReview": false,
+                "economics": economics
+            }
+        })
+    }
+
+    fn edited_economics() -> serde_json::Value {
+        serde_json::json!({
+            "activityDate": "2026-01-02T00:00:00Z",
+            "quantity": "12",
+            "unitPrice": "4.5",
+            "amount": "54",
+            "fee": null,
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        })
+    }
+
+    type BrokerEconomicsRow = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i32,
+    );
+
+    fn broker_economics_row(conn: &mut SqliteConnection, activity_id: &str) -> BrokerEconomicsRow {
+        activities::table
+            .find(activity_id)
+            .select((
+                activities::activity_date,
+                activities::quantity,
+                activities::unit_price,
+                activities::amount,
+                activities::fee,
+                activities::is_user_modified,
+            ))
+            .first(conn)
+            .expect("broker activity row")
+    }
+
+    fn broker_sync_upsert(activity_id: &str) -> ActivityUpsert {
+        ActivityUpsert {
+            id: activity_id.to_string(),
+            account_id: "receiver-own-account".to_string(),
+            asset_id: None,
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2026-01-01T00:00:00Z".to_string(),
+            quantity: Some(Decimal::new(10, 0)),
+            unit_price: Some(Decimal::new(5, 0)),
+            currency: "USD".to_string(),
+            fee: Some(Decimal::new(1, 0)),
+            tax: None,
+            amount: Some(Decimal::new(50, 0)),
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: Some(false),
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: Some("broker-record-1".to_string()),
+            source_group_id: None,
+            idempotency_key: Some("broker-idempotency-1".to_string()),
+            import_run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_carries_edited_amounts_past_broker_sync() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+        let entity_id = broker_activity_user_patch_entity_id(&identity);
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-economics-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply broker activity user patch");
+        assert!(applied);
+        let edited = (
+            "2026-01-02T00:00:00Z".to_string(),
+            Some("12".to_string()),
+            Some("4.5".to_string()),
+            Some("54".to_string()),
+            None,
+            1,
+        );
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+
+        // A date or amount this device couldn't read back is refused.
+        let mut unreadable = edited_economics();
+        unreadable["amount"] = serde_json::json!("fifty");
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id,
+            SyncOperation::Update,
+            "broker-patch-economics-2".to_string(),
+            "2026-02-02T00:00:00Z".to_string(),
+            2,
+            broker_patch_with_economics(unreadable),
+        )
+        .is_err());
+        drop(conn);
+
+        // This device's next broker sync keeps the user's numbers.
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_amounts_wait_for_the_broker_import() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            broker_activity_user_patch_entity_id(&identity),
+            SyncOperation::Update,
+            "broker-patch-economics-early".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("defer broker activity user patch");
+        assert!(!applied);
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported"),
+            (
+                "2026-01-02T00:00:00Z".to_string(),
+                Some("12".to_string()),
+                Some("4.5".to_string()),
+                Some("54".to_string()),
+                None,
+                1,
+            )
+        );
+    }
+
     fn insert_goal_for_test(conn: &mut SqliteConnection, goal_id: &str) -> Result<()> {
         let sql = format!(
             "INSERT INTO goals (id, title, description, target_amount, goal_type, status_lifecycle, status_health, priority, cover_image_key, currency, start_date, target_date, summary_current_value, summary_progress, projected_completion_date, projected_value_at_target_date, created_at, updated_at, summary_target_amount) VALUES ('{}', 'Sync Goal', NULL, 1000, 'custom', 'active', 'on_track', 1, NULL, 'USD', NULL, NULL, 0, 0, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1000)",

@@ -2,17 +2,19 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 use diesel::sqlite::SqliteConnection;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::str::FromStr;
 use std::sync::Mutex;
 use wealthfolio_core::activities::stored_type_override;
 use wealthfolio_core::errors::{DatabaseError, Error};
 use wealthfolio_core::sync::{should_apply_lww, SyncEntity, SyncOperation};
 use wealthfolio_core::Result;
 
-use crate::activities::ActivityDB;
+use crate::activities::{parse_db_datetime, ActivityDB};
 use crate::errors::StorageError;
 use crate::schema::{activities, sync_applied_events, sync_entity_metadata};
 use crate::sync::app_sync::{SyncAppliedEventDB, SyncEntityMetadataDB};
@@ -51,6 +53,70 @@ pub(crate) struct BrokerActivityUserOverlay {
     #[serde(default)]
     #[serde(alias = "needs_review")]
     pub needs_review: bool,
+    /// The activity's date and amounts as the user left them. Versions that
+    /// synced only the fields above send none; the receiver then keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub economics: Option<BrokerActivityUserEconomics>,
+}
+
+/// A broker activity's date and amounts, as stored. Sent in full: a field the
+/// user cleared arrives as null.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BrokerActivityUserEconomics {
+    pub activity_date: String,
+    pub quantity: Option<String>,
+    pub unit_price: Option<String>,
+    pub amount: Option<String>,
+    pub fee: Option<String>,
+    pub tax: Option<String>,
+    pub currency: String,
+    pub fx_rate: Option<String>,
+}
+
+impl BrokerActivityUserEconomics {
+    fn of(activity: &ActivityDB) -> Self {
+        Self {
+            activity_date: activity.activity_date.clone(),
+            quantity: activity.quantity.clone(),
+            unit_price: activity.unit_price.clone(),
+            amount: activity.amount.clone(),
+            fee: activity.fee.clone(),
+            tax: activity.tax.clone(),
+            currency: activity.currency.clone(),
+            fx_rate: activity.fx_rate.clone(),
+        }
+    }
+
+    /// Rejects a date or amount this device couldn't read back.
+    fn validate(&self) -> Result<()> {
+        let invalid = |field: &str| {
+            Error::Database(DatabaseError::Internal(format!(
+                "Invalid broker activity user patch {field}"
+            )))
+        };
+        if parse_db_datetime(&self.activity_date).is_none() {
+            return Err(invalid("date"));
+        }
+        if self.currency.trim().is_empty() {
+            return Err(invalid("currency"));
+        }
+        for (field, value) in [
+            ("quantity", &self.quantity),
+            ("unit price", &self.unit_price),
+            ("amount", &self.amount),
+            ("fee", &self.fee),
+            ("tax", &self.tax),
+            ("fx rate", &self.fx_rate),
+        ] {
+            if let Some(value) = value {
+                if Decimal::from_str(value.trim()).is_err() {
+                    return Err(invalid(field));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +225,7 @@ pub(crate) fn broker_activity_user_patch_request(
             activity_type_override: normalize_optional(activity.activity_type_override.as_deref()),
             subtype: normalize_optional(activity.subtype.as_deref()),
             needs_review: activity.needs_review != 0,
+            economics: Some(BrokerActivityUserEconomics::of(activity)),
         },
     };
 
@@ -180,6 +247,7 @@ pub(crate) fn broker_activity_user_overlay_changed(
         || normalize_optional(before.subtype.as_deref())
             != normalize_optional(after.subtype.as_deref())
         || before.needs_review != after.needs_review
+        || BrokerActivityUserEconomics::of(before) != BrokerActivityUserEconomics::of(after)
 }
 
 pub(crate) fn parse_broker_activity_user_patch_payload(
@@ -202,6 +270,9 @@ pub(crate) fn parse_broker_activity_user_patch_payload(
     parsed.overlay.activity_type_override =
         stored_type_override(parsed.overlay.activity_type_override.as_deref());
     parsed.overlay.subtype = normalize_optional(parsed.overlay.subtype.as_deref());
+    if let Some(economics) = &parsed.overlay.economics {
+        economics.validate()?;
+    }
     Ok(parsed)
 }
 
@@ -336,7 +407,7 @@ fn apply_broker_activity_user_patch_payload_tx(
         return Ok(BrokerActivityUserPatchApplyOutcome::MissingTarget);
     };
 
-    diesel::update(activities::table.find(activity_id))
+    diesel::update(activities::table.find(&activity_id))
         .set((
             activities::notes.eq(payload.overlay.notes),
             activities::activity_type_override.eq(payload.overlay.activity_type_override),
@@ -347,6 +418,21 @@ fn apply_broker_activity_user_patch_payload_tx(
         ))
         .execute(conn)
         .map_err(StorageError::from)?;
+    if let Some(economics) = payload.overlay.economics {
+        diesel::update(activities::table.find(activity_id))
+            .set((
+                activities::activity_date.eq(economics.activity_date),
+                activities::quantity.eq(economics.quantity),
+                activities::unit_price.eq(economics.unit_price),
+                activities::amount.eq(economics.amount),
+                activities::fee.eq(economics.fee),
+                activities::tax.eq(economics.tax),
+                activities::currency.eq(economics.currency),
+                activities::fx_rate.eq(economics.fx_rate),
+            ))
+            .execute(conn)
+            .map_err(StorageError::from)?;
+    }
 
     Ok(BrokerActivityUserPatchApplyOutcome::Applied)
 }
