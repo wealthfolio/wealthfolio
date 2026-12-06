@@ -8,10 +8,11 @@ use diesel::SqliteConnection;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use wealthfolio_core::taxonomies::is_user_category_id;
 use wealthfolio_core::taxonomies::{
     AssetTaxonomyAssignment, Category, CategoryReferences, NewAssetTaxonomyAssignment, NewCategory,
     NewTaxonomy, Taxonomy, TaxonomyRepositoryTrait, TaxonomyWithCategories,
-    TRANSACTION_CATEGORY_TAXONOMY_IDS,
+    EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TRANSACTION_CATEGORY_TAXONOMY_IDS,
 };
 use wealthfolio_core::Result;
 
@@ -191,6 +192,35 @@ fn validate_category_tree(
     Ok(())
 }
 
+/// Whether a category is a seeded row of an extensible system taxonomy: one that
+/// ships with every install rather than one a user added.
+fn is_seeded(taxonomy_id: &str, category_id: &str) -> bool {
+    EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id) && !is_user_category_id(category_id)
+}
+
+/// A seeded category can be renamed but not deleted or moved.
+fn ensure_not_seeded(taxonomy_id: &str, category_id: &str) -> Result<()> {
+    if is_seeded(taxonomy_id, category_id) {
+        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+            "A built-in category cannot be deleted or moved".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A category added to an extensible system taxonomy needs a generated id, or it
+/// would pass for a seeded row: undeletable, and left out of sync.
+fn ensure_user_category_id(taxonomy_id: &str, category_id: &str) -> Result<()> {
+    if is_seeded(taxonomy_id, category_id) {
+        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+            "A category added to a built-in classification takes a generated id".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 impl TaxonomyRepository {
     pub fn new(
         pool: Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
@@ -208,6 +238,21 @@ impl TaxonomyRepository {
         self.writer
             .exec_projected(move |conn, projection| -> Result<Category> {
                 check_expected_category(conn, &taxonomy_id, &id, expected.as_ref())?;
+                let stored_place = taxonomy_categories::table
+                    .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                    .filter(taxonomy_categories::id.eq(&id))
+                    .select((
+                        taxonomy_categories::parent_id,
+                        taxonomy_categories::sort_order,
+                    ))
+                    .first::<(Option<String>, i32)>(conn)
+                    .optional()
+                    .map_err(StorageError::from)?;
+                if stored_place.is_some_and(|(parent_id, sort_order)| {
+                    parent_id != category.parent_id || sort_order != category.sort_order
+                }) {
+                    ensure_not_seeded(&taxonomy_id, &id)?;
+                }
                 validate_category_tree(
                     conn,
                     &taxonomy_id,
@@ -247,14 +292,18 @@ impl TaxonomyRepository {
                     .first::<CategoryDB>(conn)
                     .map_err(StorageError::from)?;
 
-                // Emit taxonomy.update bundle (category modified)
-                sync::queue_custom_taxonomy_bundle(
-                    conn,
-                    projection,
-                    &taxonomy_id,
-                    wealthfolio_core::sync::SyncOperation::Update,
-                )
-                .map_err(StorageError::from)?;
+                // Emit taxonomy.update bundle (category modified). A seeded row
+                // does not sync, and a bundle would carry this device's possibly
+                // stale list of user rows, which replay treats as complete.
+                if !is_seeded(&taxonomy_id, &id) {
+                    sync::queue_custom_taxonomy_bundle(
+                        conn,
+                        projection,
+                        &taxonomy_id,
+                        wealthfolio_core::sync::SyncOperation::Update,
+                    )
+                    .map_err(StorageError::from)?;
+                }
 
                 Ok(Category::from(result))
             })
@@ -272,6 +321,7 @@ impl TaxonomyRepository {
         self.writer
             .exec_projected(move |conn, projection| -> Result<usize> {
                 check_expected_category(conn, &taxonomy_id, &category_id, expected.as_ref())?;
+                ensure_not_seeded(&taxonomy_id, &category_id)?;
                 // Recheck inside the existing writer transaction: read-side
                 // service checks cannot protect against a newly inserted reference.
                 let refs = category_references(conn, &taxonomy_id, &category_id)?;
@@ -487,6 +537,10 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                 let taxonomy_id = category.taxonomy_id.clone();
                 let mut db: NewCategoryDB = category.into();
                 db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
+                ensure_user_category_id(
+                    &taxonomy_id,
+                    db.id.as_deref().expect("category ID assigned above"),
+                )?;
                 validate_category_tree(
                     conn,
                     &taxonomy_id,
@@ -547,6 +601,10 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                     }
                     let mut db: NewCategoryDB = cat.into();
                     db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
+                    ensure_user_category_id(
+                        &db.taxonomy_id,
+                        db.id.as_deref().expect("category ID assigned above"),
+                    )?;
                     if TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&db.taxonomy_id.as_str()) && sync::category_merge_redirects(conn)?.iter().any(|r|
                         r.taxonomy_id == db.taxonomy_id && Some(&r.source_id) == db.id.as_ref()) {
                         return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
@@ -874,5 +932,131 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.parent_id, None);
+    }
+
+    fn new_region(key: &str, parent_id: Option<&str>) -> NewCategory {
+        NewCategory {
+            taxonomy_id: "regions".to_string(),
+            parent_id: parent_id.map(str::to_string),
+            name: key.to_string(),
+            key: key.to_string(),
+            color: "#808080".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_category_added_to_regions_syncs_without_the_seeded_rows() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+
+        let mut conn = get_connection(&repo.pool).unwrap();
+        let payload = sync::build_custom_taxonomy_payload(&mut conn, "regions")
+            .unwrap()
+            .expect("regions takes user categories, so it syncs");
+
+        let ids: Vec<&str> = payload.categories.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec![global.id.as_str()]);
+    }
+
+    #[tokio::test]
+    async fn a_seeded_category_cannot_be_deleted_or_moved() {
+        let (repo, _dir) = setup_repo();
+        let algeria = repo.get_category("regions", "country_DZ").unwrap().unwrap();
+
+        assert!(repo.delete_category("regions", "country_DZ").await.is_err());
+        assert!(repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..algeria.clone()
+            })
+            .await
+            .is_err());
+        assert!(repo
+            .update_category(Category {
+                sort_order: algeria.sort_order + 5,
+                ..algeria.clone()
+            })
+            .await
+            .is_err());
+        // Renaming a seeded category stays allowed, as before.
+        let renamed = repo
+            .update_category(Category {
+                name: "Algérie".to_string(),
+                ..algeria
+            })
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "Algérie");
+        assert_eq!(renamed.parent_id.as_deref(), Some("R4010"));
+    }
+
+    #[tokio::test]
+    async fn a_category_added_beneath_a_seeded_one_can_be_moved_and_deleted() {
+        let (repo, _dir) = setup_repo();
+        let maghreb = repo
+            .create_category(new_region("maghreb", Some("R4010")))
+            .await
+            .unwrap();
+
+        let moved = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..maghreb.clone()
+            })
+            .await
+            .unwrap();
+        assert_eq!(moved.parent_id.as_deref(), Some("R40"));
+        assert_eq!(
+            repo.delete_category("regions", &maghreb.id).await.unwrap(),
+            1
+        );
+    }
+
+    fn outbox_events(repo: &TaxonomyRepository) -> i64 {
+        let mut conn = get_connection(&repo.pool).unwrap();
+        crate::schema::sync_outbox::table
+            .count()
+            .get_result(&mut conn)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn renaming_a_seeded_category_sends_no_bundle() {
+        let (repo, _dir) = setup_repo();
+        repo.create_category(new_region("global", None))
+            .await
+            .unwrap();
+        let before = outbox_events(&repo);
+        assert!(before > 0, "adding a user category queues a bundle");
+
+        // A bundle from here would carry this device's list of user rows, and
+        // replaying it elsewhere deletes the rows it lacks.
+        let algeria = repo.get_category("regions", "country_DZ").unwrap().unwrap();
+        repo.update_category(Category {
+            name: "Algérie".to_string(),
+            ..algeria
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(outbox_events(&repo), before);
+    }
+
+    #[tokio::test]
+    async fn a_category_added_to_regions_must_take_a_generated_id() {
+        let (repo, _dir) = setup_repo();
+
+        let result = repo
+            .create_category(NewCategory {
+                id: Some("global".to_string()),
+                ..new_region("global", None)
+            })
+            .await;
+
+        assert!(result.is_err(), "a readable id would pass for a seeded row");
     }
 }

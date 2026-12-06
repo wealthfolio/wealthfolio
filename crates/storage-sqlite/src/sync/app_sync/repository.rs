@@ -36,7 +36,9 @@ use super::model::{
     SyncOutboxEventDB, SyncTableStateDB,
 };
 use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_setting_key};
+use crate::taxonomies::sync::user_category_id_sql;
 use wealthfolio_core::settings::{GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY};
+use wealthfolio_core::taxonomies::{is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS};
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -196,10 +198,23 @@ impl SyncRowFilter {
             },
             Self::UserTaxonomies => "is_system = 0",
             // Spending/income seed category IDs use the `cat_` prefix; user-created rows use UUIDs.
+            // In the seeded asset taxonomies only the user-created rows are user data.
             Self::SyncableTaxonomyCategories => {
-                "taxonomy_id = 'custom_groups' \
-                 OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
-                 OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') AND id NOT LIKE 'cat_%')"
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                    format!(
+                        "taxonomy_id = 'custom_groups' \
+                         OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
+                         OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') AND id NOT LIKE 'cat_%') \
+                         OR (taxonomy_id IN ({}) AND {})",
+                        EXTENSIBLE_SYSTEM_TAXONOMY_IDS
+                            .iter()
+                            .map(|id| format!("'{id}'"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        user_category_id_sql("id")
+                    )
+                });
+                FILTER.as_str()
             }
             Self::UserModifiedBudgetGroups | Self::UserModifiedBudgetGroupAssignments => {
                 "is_system = 0 OR updated_at != created_at"
@@ -1887,7 +1902,7 @@ fn is_syncable_system_taxonomy_id(taxonomy_id: &str) -> bool {
     matches!(
         taxonomy_id,
         "custom_groups" | "spending_categories" | "income_sources" | "savings_categories"
-    )
+    ) || EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id)
 }
 
 fn sql_string_list(values: &[String]) -> String {
@@ -2180,20 +2195,32 @@ fn apply_custom_taxonomy_event(
     client_timestamp: &str,
     seq: i64,
 ) -> Result<()> {
+    // A seeded asset taxonomy's bundle carries only the user's rows, and every
+    // install ships the seeded ones, so neither a delete nor a stale-row sweep may
+    // reach them.
+    let user_rows_only = EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id);
+    let only_user_rows = |column: &str| {
+        if user_rows_only {
+            format!(" AND {}", user_category_id_sql(column))
+        } else {
+            String::new()
+        }
+    };
     match op {
         SyncOperation::Delete => {
             tombstone_spending_children_for_removed_categories(
                 conn,
                 taxonomy_id,
-                "",
+                &only_user_rows("category_id"),
                 event_id,
                 client_timestamp,
                 seq,
             )?;
             let sql = if is_syncable_system_taxonomy_id(taxonomy_id) {
                 format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'",
-                    escape_sqlite_str(taxonomy_id)
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
+                    escape_sqlite_str(taxonomy_id),
+                    only_user_rows("\"id\"")
                 )
             } else {
                 format!(
@@ -2257,6 +2284,9 @@ fn apply_custom_taxonomy_event(
                 {
                     continue;
                 }
+                if user_rows_only && !is_user_category_id(&cat.id) {
+                    continue;
+                }
                 incoming_cat_ids.push(cat.id.clone());
                 let cat_fields = model_to_sql_fields(cat)?;
                 upsert_json_row(
@@ -2288,21 +2318,26 @@ fn apply_custom_taxonomy_event(
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
-                    "",
+                    &only_user_rows("category_id"),
                     event_id,
                     client_timestamp,
                     seq,
                 )?;
                 let sql = format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'",
-                    escape_sqlite_str(taxonomy_id)
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
+                    escape_sqlite_str(taxonomy_id),
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
                     .map_err(StorageError::from)?;
             } else {
                 let placeholders = sql_string_list(&incoming_cat_ids);
-                let category_clause = format!("AND category_id NOT IN ({})", placeholders);
+                let category_clause = format!(
+                    "AND category_id NOT IN ({}){}",
+                    placeholders,
+                    only_user_rows("category_id")
+                );
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
@@ -2312,9 +2347,10 @@ fn apply_custom_taxonomy_event(
                     seq,
                 )?;
                 let sql = format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({})",
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({}){}",
                     escape_sqlite_str(taxonomy_id),
-                    placeholders
+                    placeholders,
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -10946,17 +10982,18 @@ mod tests {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
+        // Not one of the seeded taxonomies that take user categories.
         let result = repo
             .apply_remote_event_lww(
                 SyncEntity::CustomTaxonomy,
-                "instrument_type".to_string(),
+                "unlisted_system".to_string(),
                 SyncOperation::Update,
                 "evt-system-hack".to_string(),
                 "2026-03-01T00:00:00Z".to_string(),
                 1,
                 serde_json::json!({
                     "taxonomy": {
-                        "id": "instrument_type", "name": "Hacked", "color": "#000",
+                        "id": "unlisted_system", "name": "Hacked", "color": "#000",
                         "description": null, "isSystem": 1, "isSingleSelect": 0,
                         "sortOrder": 1,
                         "createdAt": "2026-03-01T00:00:00+00:00",
@@ -10971,6 +11008,92 @@ mod tests {
         assert!(
             result.unwrap_err().to_string().contains("system taxonomy"),
             "error should mention system taxonomy"
+        );
+    }
+
+    fn regions_category_rows(conn: &mut SqliteConnection) -> Vec<(String, String)> {
+        taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("regions"))
+            .select((taxonomy_categories::id, taxonomy_categories::name))
+            .order(taxonomy_categories::id.asc())
+            .load(conn)
+            .expect("load regions")
+    }
+
+    #[tokio::test]
+    async fn replay_of_a_seeded_taxonomy_bundle_changes_only_user_rows() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let seeded = regions_category_rows(&mut conn);
+        let user_id = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        // A seeded id in the payload, renamed, must be ignored like any seeded row.
+        let mut bundle = custom_taxonomy_bundle(
+            "regions",
+            &[(user_id, Some("R40")), ("R40", None)],
+            "2026-03-01T00:00:00+00:00",
+        );
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            bundle,
+        )
+        .await
+        .expect("apply regions bundle");
+
+        let mut expected = seeded.clone();
+        expected.push((user_id.to_string(), user_id.to_string()));
+        expected.sort();
+        assert_eq!(regions_category_rows(&mut conn), expected);
+
+        // An empty bundle removes the user row and leaves every seeded row.
+        let mut empty = custom_taxonomy_bundle("regions", &[], "2026-03-02T00:00:00+00:00");
+        empty["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            empty,
+        )
+        .await
+        .expect("apply empty regions bundle");
+
+        assert_eq!(regions_category_rows(&mut conn), seeded);
+    }
+
+    #[tokio::test]
+    async fn snapshot_carries_the_user_rows_of_a_seeded_taxonomy_only() {
+        let (pool, _writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        diesel::sql_query(
+            "INSERT INTO taxonomy_categories (id, taxonomy_id, parent_id, name, key, color, sort_order)              VALUES ('0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01', 'regions', 'R40', 'Maghreb', 'maghreb', '#808080', 99)",
+        )
+        .execute(&mut conn)
+        .expect("insert user region");
+
+        let sql = format!(
+            "SELECT id FROM taxonomy_categories WHERE taxonomy_id = 'regions' AND ({})",
+            SyncRowFilter::SyncableTaxonomyCategories.sql()
+        );
+        #[derive(QueryableByName)]
+        struct Row {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            id: String,
+        }
+        let rows: Vec<Row> = diesel::sql_query(sql).load(&mut conn).expect("filter");
+        let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+        assert_eq!(
+            ids,
+            vec!["0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01".to_string()]
         );
     }
 

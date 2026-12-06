@@ -88,7 +88,9 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 7;
+/// Version 8 includes user categories of the seeded asset taxonomies; older
+/// restore filters would drop them and fail on assignments to them.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
 /// A remote snapshot is reusable only when it covers the required event cursor
 /// and contains at least the schema required by the local client.
