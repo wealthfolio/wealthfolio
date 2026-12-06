@@ -284,6 +284,8 @@ const useGlobalEventListener = () => {
       const accounts = await queryClientRef.current.fetchQuery({
         queryKey: [QueryKeys.ACCOUNTS, false],
         queryFn: () => getAccounts(false),
+        // Cached accounts would hide the ones this run created.
+        staleTime: 0,
       });
       return accounts
         .filter((account) => account.providerAccountId && isPendingReview(account))
