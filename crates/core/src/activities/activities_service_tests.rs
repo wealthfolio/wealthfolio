@@ -26070,6 +26070,81 @@ pub(crate) mod tests {
         repository.activities.lock().unwrap().clone()
     }
 
+    /// A row stored before its source sent payees is still found when the
+    /// source sends the same row again with a payee: on create, in the import
+    /// check and on import.
+    #[tokio::test]
+    async fn a_row_sent_again_with_a_payee_is_a_duplicate() {
+        let (service, repository) = statement_service();
+        let notes = "BEAN CAFE ANYTOWN IL REF-0001";
+        let row = |payee: Option<&str>, description: Option<&str>| NewActivity {
+            payee: payee.map(str::to_string),
+            description: description.map(str::to_string),
+            id: None,
+            account_id: "acc-1".to_string(),
+            asset: None,
+            activity_type: "WITHDRAWAL".to_string(),
+            subtype: None,
+            activity_date: "2024-03-02".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "GBP".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(dec!(12.34)),
+            status: None,
+            notes: Some(notes.to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        };
+        service
+            .create_activity(row(None, None))
+            .await
+            .expect("first create");
+
+        for (payee, description) in [
+            (None, None),
+            (None, Some(notes)),
+            (Some("Bean Cafe"), None),
+            (Some("Bean Cafe"), Some(notes)),
+        ] {
+            assert!(
+                service
+                    .create_activity(row(payee, description))
+                    .await
+                    .is_err(),
+                "{payee:?} {description:?}"
+            );
+        }
+        assert_eq!(stored_rows(&repository).len(), 1);
+
+        let mut with_payee = statement_row(1, None, Some(notes));
+        with_payee.amount = Some(dec!(12.34));
+        with_payee.payee = Some("Bean Cafe".to_string());
+        let checked = service
+            .check_activities_import(vec![with_payee.clone()])
+            .await
+            .expect("check");
+        assert!(checked[0].duplicate_of_id.is_some());
+        let result = service
+            .import_activities(vec![with_payee])
+            .await
+            .expect("import");
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 1);
+
+        // Another amount is another activity.
+        let mut other = row(Some("Bean Cafe"), None);
+        other.amount = Some(dec!(12.35));
+        service.create_activity(other).await.expect("other amount");
+    }
+
     #[tokio::test]
     async fn a_description_only_import_stores_the_text_as_the_description() {
         let (service, repository) = statement_service();
@@ -26914,10 +26989,11 @@ pub(crate) mod tests {
         assert_eq!(result.summary.imported, 1);
     }
 
-    /// A row imported since descriptions exist, without a payee name, is not
-    /// taken for the old import of a row that has one.
+    /// A row stored before its source sent payees is found when the source
+    /// sends it again with one. Each stored row takes one row of the file, so
+    /// a second payee's row with the same text and values still imports.
     #[tokio::test]
-    async fn a_payee_row_does_not_match_a_row_imported_after_the_change() {
+    async fn a_payee_row_matches_a_row_stored_before_its_source_sent_payees() {
         let (service, repository) = statement_service();
         repository.apply_description_migration();
         service
@@ -26925,15 +27001,42 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let result = service
-            .import_activities(vec![payee_row(
-                1,
-                Some("Tesco"),
-                Some("CARD PAYMENT"),
-                None,
-            )])
+            .import_activities(vec![
+                payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None),
+                payee_row(2, Some("Shell"), Some("CARD PAYMENT"), None),
+            ])
             .await
             .unwrap();
         assert_eq!(result.summary.imported, 1);
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// An import stored before descriptions is found by both text hints: the
+    /// file's own notes, and a payee row's key without its payee. The weaker
+    /// payee hint runs last, so the first row in the file keeps the match, in
+    /// the check as in the import.
+    #[tokio::test]
+    async fn the_payee_hint_does_not_take_a_row_an_earlier_line_matches() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Weekly shop"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let rows = vec![
+            statement_row(1, Some("CARD TESCO STORES 3021"), Some("Weekly shop")),
+            payee_row(2, Some("Tesco"), Some("Weekly shop"), None),
+        ];
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id.clone()));
+        assert_eq!(checked[1].duplicate_of_id, None);
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.activities[0].duplicate_of_id, Some(stored_id));
+        assert_eq!(result.activities[1].duplicate_of_id, None);
     }
 
     /// The payee hint composes with the symbol key, missing final cash and
