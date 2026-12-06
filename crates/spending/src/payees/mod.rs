@@ -28,8 +28,7 @@ pub use resolution::{
 };
 pub use service::PayeeService;
 pub use suggestions::{
-    bank_text, suggested_payee, suggested_payee_name, SuggestedPayee,
-    MIN_SUGGESTED_TRANSACTIONS,
+    bank_text, suggested_payee, suggested_payee_name, SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS,
 };
 pub use traits::PayeeRepositoryTrait;
 
@@ -55,10 +54,22 @@ pub fn normalize_payee_name(name: &str) -> String {
         .join(" ")
 }
 
-/// A combining diacritical mark, such as the accent of an `á` written as `a`
-/// and U+0301: part of its letter, never a space.
+/// Combining marks, such as the accent of an `á` written as `a` and U+0301,
+/// or the voicing mark of a `ぎ` written as `き` and U+3099: part of their
+/// letter, never a space. The frontend's `COMBINING_MARKS` lists the same.
+const COMBINING_MARKS: [(char, char); 6] = [
+    ('\u{300}', '\u{36f}'),
+    ('\u{1ab0}', '\u{1aff}'),
+    ('\u{1dc0}', '\u{1dff}'),
+    ('\u{20d0}', '\u{20ff}'),
+    ('\u{3099}', '\u{309a}'),
+    ('\u{fe20}', '\u{fe2f}'),
+];
+
 fn is_combining_mark(c: char) -> bool {
-    ('\u{300}'..='\u{36f}').contains(&c)
+    COMBINING_MARKS
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&c))
 }
 
 fn is_apostrophe(c: char) -> bool {
@@ -114,6 +125,9 @@ mod tests {
             ("Ma\u{301}i", "ma\u{301}i"),
             ("M\u{e3}i", "m\u{e3}i"),
             ("M\u{e1}i", "m\u{e1}i"),
+            // A Japanese voicing mark, written apart: かぎ is not かき.
+            ("\u{304b}\u{304d}\u{3099}", "\u{304b}\u{304d}\u{3099}"),
+            ("\u{304b}\u{304d}", "\u{304b}\u{304d}"),
         ] {
             assert_eq!(normalize_payee_name(name), normalized, "{name:?}");
         }
