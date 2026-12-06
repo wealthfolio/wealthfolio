@@ -25,6 +25,9 @@ it.each([
   ["Mái", "mái"],
   ["Mãi", "mãi"],
   ["Mái", "mái"],
+  // A Japanese voicing mark, written apart: かぎ is not かき.
+  ["かぎ", "かぎ"],
+  ["かき", "かき"],
 ])("compares %j as the backend does", (name, normalized) => {
   expect(normalizePayeeName(name)).toBe(normalized);
 });

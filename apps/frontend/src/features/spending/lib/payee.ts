@@ -7,7 +7,7 @@ export const NO_PAYEE_FILTER = "__none__";
  * The form payee names are compared in, as the backend's
  * `normalize_payee_name` gives it: lowercase, without apostrophes, with other
  * punctuation read as a space, trimmed and single-spaced. `+`, `&` and
- * combining accents (U+0300–U+036F) are kept.
+ * combining marks are kept.
  */
 export function normalizePayeeName(name: string): string {
   return name
@@ -18,10 +18,23 @@ export function normalizePayeeName(name: string): string {
     .trim();
 }
 
-/** A combining diacritical mark, part of the letter before it. */
+/**
+ * Combining marks, such as the accent of an `á` written as `a` and U+0301, or
+ * the voicing mark of a `ぎ` written as `き` and U+3099: part of their letter,
+ * never a space. The backend's `COMBINING_MARKS` lists the same.
+ */
+const COMBINING_MARKS: readonly (readonly [number, number])[] = [
+  [0x0300, 0x036f],
+  [0x1ab0, 0x1aff],
+  [0x1dc0, 0x1dff],
+  [0x20d0, 0x20ff],
+  [0x3099, 0x309a],
+  [0xfe20, 0xfe2f],
+];
+
 function isCombiningMark(char: string): boolean {
   const code = char.codePointAt(0) ?? 0;
-  return code >= 0x300 && code <= 0x36f;
+  return COMBINING_MARKS.some(([first, last]) => code >= first && code <= last);
 }
 
 /**
