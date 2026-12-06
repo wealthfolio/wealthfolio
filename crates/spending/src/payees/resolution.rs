@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(by_rule.unwrap().source(), "rule");
         let known = find(None, Some("paypal *"));
         assert_eq!(known, Some(AutomaticPayee::History("a".into())));
-        assert_eq!(known.unwrap().source(), "import");
+        assert_eq!(AutomaticPayee::History("a".into()).source(), "import");
         let new = find(None, Some("Cafe"));
         assert_eq!(new, Some(AutomaticPayee::Named("Cafe".into())));
         assert_eq!(new.unwrap().source(), "import");
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(find(None, Some(" paypal  * "), None), known);
         assert_eq!(find(None, None, Some("PAYPAL *")), known);
         assert_eq!(find(None, Some(""), Some("PAYPAL *")), known, "blank");
-        assert_eq!(known.unwrap().source(), "import");
+        assert_eq!(AutomaticPayee::History("a".into()).source(), "import");
         // The description comes before the note, and it is matched whole.
         assert_eq!(find(None, Some("Lunch"), Some("PAYPAL *")), None);
         assert_eq!(find(None, Some("PAYPAL * 0042"), None), None);
