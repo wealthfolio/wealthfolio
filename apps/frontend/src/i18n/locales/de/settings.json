@@ -1020,7 +1020,7 @@
     "section_taxonomy": "Taxonomie",
     "section_taxonomy_meta": "Wie Transaktionen klassifiziert werden",
     "section_automation": "Automatisierung",
-    "section_automation_meta": "Aktivitäten automatisch anhand von Transaktionsnamen-Mustern kennzeichnen",
+    "section_automation_meta": "Aktivitäten automatisch anhand von Text oder Empfänger kennzeichnen",
     "module": {
       "tracker_status_aria": "Tracker-Status",
       "tracking_active": "Verfolgung aktiv",
@@ -1119,7 +1119,7 @@
     "rules_overview": {
       "title": "Kategorisierungsregeln",
       "load_error": "Regeln konnten nicht geladen werden.",
-      "empty_description": "Transaktionen automatisch nach Transaktionsnamen-Mustern kennzeichnen.",
+      "empty_description": "Transaktionen automatisch nach Text oder Empfänger kennzeichnen.",
       "setup_cta": "Regeln einrichten",
       "open_aria": "Kategorisierungsregeln öffnen",
       "description": "Verwalten Sie Regex-Muster, die Händlernamen Kategorien zuordnen.",
@@ -1215,7 +1215,7 @@
     },
     "rules": {
       "heading": "Kategorisierungsregeln",
-      "text": "Kennzeichnen Sie Aktivitäten automatisch nach Transaktionsnamen-Mustern. Wenn mehrere Regeln zutreffen, gewinnt die mit höherer Priorität.",
+      "text": "Kennzeichnen Sie Aktivitäten automatisch nach Text oder Empfänger. Wenn mehrere Regeln zutreffen, gewinnt die mit höherer Priorität.",
       "load_error": "Regeln konnten nicht geladen werden.",
       "rerun": "Regeln erneut ausführen",
       "rerun_uncategorized": "Nicht kategorisierte kategorisieren",
