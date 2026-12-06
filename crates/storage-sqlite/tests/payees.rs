@@ -775,7 +775,7 @@ async fn the_history_reads_the_description_then_the_note_of_a_row_without_an_imp
 
     let text_of = |history: Vec<wealthfolio_spending::payees::PayeeHistoryLink>| {
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].payee_id, cafe);
+        assert_eq!(history[0].payee_id.as_deref(), Some(cafe.as_str()));
         assert!(history[0].by_hand);
         assert!(!history[0].imported, "a description or note");
         history[0].text.clone()
@@ -788,6 +788,14 @@ async fn the_history_reads_the_description_then_the_note_of_a_row_without_an_imp
         "UPDATE activities SET description = 'JOES DINER 0042' WHERE id = '{PLAIN}'"
     ));
     assert_eq!(text_of(db.repo.history().await.unwrap()), "JOES DINER 0042");
+
+    // A row the user cleared is in it, by hand and with no payee.
+    db.repo.set_manual(&row, None).await.unwrap();
+    let history = db.repo.history().await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].payee_id, None);
+    assert!(history[0].by_hand);
+    assert_eq!(history[0].text, "JOES DINER 0042");
 }
 
 /// A new rule; `payee_rule` matches the payee instead of the text.

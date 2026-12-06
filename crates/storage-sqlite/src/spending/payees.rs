@@ -642,10 +642,13 @@ impl PayeeRepositoryTrait for PayeeRepository {
         let rows: Vec<(ActivityPayeeDB, Option<String>, Option<String>)> =
             spending_activity_payees::table
                 .inner_join(activities::table)
-                .filter(spending_activity_payees::payee_id.is_not_null())
+                // A row the user cleared is a hand-set link to no payee.
                 .filter(
-                    spending_activity_payees::source
-                        .eq_any([PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_IMPORT]),
+                    spending_activity_payees::source.eq(PAYEE_SOURCE_MANUAL).or(
+                        spending_activity_payees::source
+                            .eq(PAYEE_SOURCE_IMPORT)
+                            .and(spending_activity_payees::payee_id.is_not_null()),
+                    ),
                 )
                 .select((
                     ActivityPayeeDB::as_select(),
@@ -665,7 +668,7 @@ impl PayeeRepositoryTrait for PayeeRepository {
                 Some(PayeeHistoryLink {
                     text: text.to_string(),
                     imported: bank_text(row.imported_name.as_deref(), None, None).is_some(),
-                    payee_id: row.payee_id?,
+                    payee_id: row.payee_id,
                     by_hand: row.source == PAYEE_SOURCE_MANUAL,
                     updated_at: parse_dt(&row.updated_at).and_utc(),
                 })
