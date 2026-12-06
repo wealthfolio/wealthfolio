@@ -280,11 +280,18 @@ describe("AddonIframeManager", () => {
     await cancelled;
   });
 
-  it("lets an addon open external URLs only once it has loaded", async () => {
+  it("lets an addon open external URLs only while it is loaded and not stopping", async () => {
     const manager = new AddonIframeManager();
     const postMessage = vi.fn();
     const openExternal = vi.fn().mockResolvedValue(undefined);
-    const runtime = {
+    const runtime: {
+      addonId: string;
+      api: unknown;
+      iframe: unknown;
+      isLoaded: boolean;
+      nonce: string;
+      stopPromise?: Promise<void>;
+    } = {
       addonId: input.addonId,
       api: { navigation: { openExternal } },
       iframe: { contentWindow: { postMessage } },
@@ -300,21 +307,27 @@ describe("AddonIframeManager", () => {
       args: ["https://auth.provider.example/"],
       requestId: "open",
     };
+    const refused = expect.objectContaining({
+      ok: false,
+      error: expect.stringContaining("only while they are running") as unknown,
+    });
 
+    // While loading, as from enable().
     await internals.dispatchMessage(runtime, message);
     expect(openExternal).not.toHaveBeenCalled();
-    expect(postMessage).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        ok: false,
-        error: expect.stringContaining("only after they have loaded") as unknown,
-      }),
-      "*",
-    );
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
 
     runtime.isLoaded = true;
     await internals.dispatchMessage(runtime, message);
     expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://auth.provider.example/");
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+
+    // While stopping, as a retry from the disable callback after stopRuntime
+    // declined the pending request.
+    runtime.stopPromise = new Promise<void>(() => undefined);
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
   });
 
   it("declines a pending link confirmation only for the addon that stops", async () => {
