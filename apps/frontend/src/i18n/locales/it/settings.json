@@ -1167,7 +1167,7 @@
       "empty_description": "Etichetta automaticamente le transazioni in base al testo o al beneficiario.",
       "setup_cta": "Configura regole",
       "open_aria": "Apri le regole di categorizzazione",
-      "description": "Gestisci i pattern regex che associano i nomi dei commercianti alle categorie.",
+      "description": "Gestisci le regole che etichettano le transazioni in base al testo o al beneficiario.",
       "stat_total": "Regole totali",
       "stat_regions": "Regioni installate",
       "stat_custom": "Regole personalizzate",

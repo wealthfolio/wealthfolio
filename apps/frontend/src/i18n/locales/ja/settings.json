@@ -1121,7 +1121,7 @@
       "empty_description": "テキストまたは支払先で自動的にタグを付けます。",
       "setup_cta": "ルールを設定",
       "open_aria": "分類ルールを開く",
-      "description": "店舗名とカテゴリを対応付ける正規表現パターンを管理します。",
+      "description": "テキストまたは支払先で取引にタグを付けるルールを管理します。",
       "stat_total": "ルール総数",
       "stat_regions": "導入済みの地域",
       "stat_custom": "カスタムルール",

@@ -1167,7 +1167,7 @@
       "empty_description": "Rotule automaticamente as transações pelo texto ou beneficiário.",
       "setup_cta": "Configurar regras",
       "open_aria": "Abrir as regras de categorização",
-      "description": "Gerencie padrões de expressões regulares que associam nomes de estabelecimentos a categorias.",
+      "description": "Gerencie as regras que rotulam as transações pelo texto ou beneficiário.",
       "stat_total": "Total de regras",
       "stat_regions": "Regiões instaladas",
       "stat_custom": "Regras personalizadas",
