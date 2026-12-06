@@ -1,5 +1,5 @@
 //! How a payee is found for a transaction without the user: from a rule, from
-//! what its imported name was resolved to before, or from the name itself.
+//! what its bank text was resolved to before, or from its imported name.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -7,25 +7,28 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 
 use super::{
-    normalize_payee_name, ActivityPayee, PayeeDirectory, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
-    PAYEE_SOURCE_RULE,
+    bank_text, normalize_payee_name, ActivityPayee, PayeeDirectory, PAYEE_SOURCE_IMPORT,
+    PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,
 };
 
 /// Hand-set links decide a name only when at least this many agree and they
 /// are more than half of the hand-set links for the name.
 const MIN_AGREEING_BY_HAND: usize = 2;
 
-/// A payee an imported name was resolved to, by hand or by the app.
+/// A payee a row's bank text was resolved to, by hand or by the app. The text
+/// is the one [`super::bank_text`] picks: the imported name, else the
+/// description, else the note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PayeeHistoryLink {
-    pub imported_name: String,
+    pub text: String,
     pub payee_id: String,
     pub by_hand: bool,
     pub updated_at: DateTime<Utc>,
 }
 
-/// The payee each imported name resolves to, decided once before a pass
-/// writes anything, so the result does not depend on the order of the rows.
+/// The payee each bank text resolves to, decided once before a pass writes
+/// anything, so the result does not depend on the order of the rows. A text
+/// finds only links made for the same text, as payee names are compared.
 #[derive(Debug, Clone, Default)]
 pub struct PayeeHistory {
     payee_by_name: HashMap<String, String>,
@@ -50,7 +53,7 @@ impl PayeeHistory {
     pub fn new(links: &[PayeeHistoryLink], directory: &PayeeDirectory) -> Self {
         let mut votes: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
         for link in links {
-            let name = normalize_payee_name(&link.imported_name);
+            let name = normalize_payee_name(&link.text);
             let Some(payee_id) = directory.canonical_id(&link.payee_id) else {
                 continue;
             };
@@ -70,9 +73,9 @@ impl PayeeHistory {
         }
     }
 
-    pub fn payee_for(&self, imported_name: &str) -> Option<&str> {
+    pub fn payee_for(&self, text: &str) -> Option<&str> {
         self.payee_by_name
-            .get(&normalize_payee_name(imported_name))
+            .get(&normalize_payee_name(text))
             .map(String::as_str)
     }
 }
@@ -95,27 +98,35 @@ fn decide<'a>(payees: &HashMap<&'a str, Votes>) -> Option<&'a str> {
 pub enum AutomaticPayee {
     /// The payee a rule sets.
     Rule(String),
-    /// The payee the imported name was resolved to before.
+    /// The payee the row's bank text was resolved to before.
     History(String),
     /// The shown payee with the imported name, created when there is none.
     Named(String),
 }
 
 impl AutomaticPayee {
-    /// The payee for a row: a rule first, then its imported name.
+    /// The payee for a row: a rule first, then its imported name, else its
+    /// description or note. Only an imported name makes a payee: a
+    /// description or a note finds only the payee its text was resolved to
+    /// before, so raw bank text never becomes a payee.
     pub fn find(
         rule_payee: Option<&str>,
         imported_name: Option<&str>,
+        description: Option<&str>,
+        notes: Option<&str>,
         history: &PayeeHistory,
     ) -> Option<Self> {
         if let Some(payee_id) = rule_payee {
             return Some(Self::Rule(payee_id.to_string()));
         }
-        let name = imported_name.filter(|name| !name.trim().is_empty())?;
-        Some(match history.payee_for(name) {
-            Some(payee_id) => Self::History(payee_id.to_string()),
-            None => Self::Named(name.to_string()),
-        })
+        if let Some(name) = imported_name.filter(|name| !name.trim().is_empty()) {
+            return Some(match history.payee_for(name) {
+                Some(payee_id) => Self::History(payee_id.to_string()),
+                None => Self::Named(name.to_string()),
+            });
+        }
+        let text = bank_text(None, description, notes)?;
+        Some(Self::History(history.payee_for(text)?.to_string()))
     }
 
     pub fn source(&self) -> &'static str {
@@ -186,7 +197,7 @@ mod tests {
 
     fn link(payee: &str, by_hand: bool, day: u32) -> PayeeHistoryLink {
         PayeeHistoryLink {
-            imported_name: "PAYPAL *".into(),
+            text: "PAYPAL *".into(),
             payee_id: payee.into(),
             by_hand,
             updated_at: Utc.with_ymd_and_hms(2026, 3, day, 0, 0, 0).unwrap(),
@@ -266,7 +277,7 @@ mod tests {
     fn a_rule_comes_before_the_history_and_the_history_before_the_name() {
         let payees = directory(&["a"], &[]);
         let history = PayeeHistory::new(&[link("a", false, 1)], &payees);
-        let find = |rule, name| AutomaticPayee::find(rule, name, &history);
+        let find = |rule, name| AutomaticPayee::find(rule, name, None, None, &history);
         let by_rule = find(Some("r"), Some("PAYPAL *"));
         assert_eq!(by_rule, Some(AutomaticPayee::Rule("r".into())));
         assert_eq!(by_rule.unwrap().source(), "rule");
@@ -278,6 +289,31 @@ mod tests {
         assert_eq!(new.unwrap().source(), "import");
         assert_eq!(find(None, Some("  ")), None);
         assert_eq!(find(None, None), None);
+    }
+
+    /// Without an imported name, the description, else the note, finds the
+    /// payee its exact text was resolved to before, and never makes one.
+    #[test]
+    fn a_description_or_note_only_finds_a_payee_it_was_resolved_to() {
+        let payees = directory(&["a"], &[]);
+        let history = PayeeHistory::new(&[link("a", true, 1)], &payees);
+        let find = |name, description, notes| {
+            AutomaticPayee::find(None, name, description, notes, &history)
+        };
+        let known = Some(AutomaticPayee::History("a".into()));
+        assert_eq!(find(None, Some(" paypal  * "), None), known);
+        assert_eq!(find(None, None, Some("PAYPAL *")), known);
+        assert_eq!(find(None, Some(""), Some("PAYPAL *")), known, "blank");
+        assert_eq!(known.unwrap().source(), "import");
+        // The description comes before the note, and it is matched whole.
+        assert_eq!(find(None, Some("Lunch"), Some("PAYPAL *")), None);
+        assert_eq!(find(None, Some("PAYPAL * 0042"), None), None);
+        assert_eq!(find(None, Some("Cafe"), None), None, "no payee is made");
+        // With an imported name, the description is not looked at.
+        assert_eq!(
+            find(Some("Cafe"), Some("PAYPAL *"), None),
+            Some(AutomaticPayee::Named("Cafe".into()))
+        );
     }
 
     #[test]

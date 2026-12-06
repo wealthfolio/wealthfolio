@@ -16,6 +16,9 @@ pub(crate) struct MemoryPayees {
     pub payees: Mutex<Vec<Payee>>,
     pub merges: Mutex<Vec<PayeeMerge>>,
     pub links: Mutex<HashMap<String, ActivityPayee>>,
+    /// Each activity's description, else its note, as the history reads them
+    /// from the activities.
+    pub texts: Mutex<HashMap<String, String>>,
     pub fail_reads: AtomicBool,
     pub fail_writes: AtomicBool,
     pub writes: AtomicUsize,
@@ -188,12 +191,18 @@ impl PayeeRepositoryTrait for MemoryPayees {
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {
         self.check(&self.fail_reads)?;
         let links = self.links.lock().unwrap();
+        let texts = self.texts.lock().unwrap();
         Ok(links
             .values()
             .filter(|link| link.source != PAYEE_SOURCE_RULE)
             .filter_map(|link| {
+                let text = bank_text(
+                    link.imported_name.as_deref(),
+                    texts.get(&link.activity_id).map(String::as_str),
+                    None,
+                )?;
                 Some(PayeeHistoryLink {
-                    imported_name: link.imported_name.clone()?,
+                    text: text.to_string(),
                     payee_id: link.payee_id.clone()?,
                     by_hand: link.source == PAYEE_SOURCE_MANUAL,
                     updated_at: Utc::now(),

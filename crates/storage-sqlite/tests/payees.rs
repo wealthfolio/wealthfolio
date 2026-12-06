@@ -738,6 +738,33 @@ async fn a_renamed_payee_still_resolves_its_imported_name() {
     }
 }
 
+/// A row without an imported name is in the history under its description,
+/// else its note; a blank description, as a cleared one is stored, is none.
+/// A row with neither is not in it.
+#[tokio::test]
+async fn the_history_reads_the_description_then_the_note_of_a_row_without_an_imported_name() {
+    let db = Db::new();
+    let cafe = db.create("Cafe").await.id;
+    let row = [PLAIN.to_string()];
+    db.repo.set_manual(&row, Some(cafe.clone())).await.unwrap();
+    assert!(db.repo.history().await.unwrap().is_empty());
+
+    let text_of = |history: Vec<wealthfolio_spending::payees::PayeeHistoryLink>| {
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].payee_id, cafe);
+        assert!(history[0].by_hand);
+        history[0].text.clone()
+    };
+    db.execute(&format!(
+        "UPDATE activities SET description = '', notes = 'lunch' WHERE id = '{PLAIN}'"
+    ));
+    assert_eq!(text_of(db.repo.history().await.unwrap()), "lunch");
+    db.execute(&format!(
+        "UPDATE activities SET description = 'JOES DINER 0042' WHERE id = '{PLAIN}'"
+    ));
+    assert_eq!(text_of(db.repo.history().await.unwrap()), "JOES DINER 0042");
+}
+
 /// A new rule; `payee_rule` matches the payee instead of the text.
 fn text_rule(id: &str) -> NewCategorizationRule {
     serde_json::from_value(serde_json::json!({"id": id, "name": id, "pattern": "CAFE"})).unwrap()
