@@ -449,6 +449,10 @@ struct RefreshTokenResponse {
 struct RefreshErrorResponse {
     error: Option<String>,
     error_description: Option<String>,
+    /// Supabase Auth error text.
+    msg: Option<String>,
+    /// Supabase gateway error text.
+    message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -694,11 +698,20 @@ async fn refresh_access_token(
             .as_ref()
             .and_then(|value| value.error.clone())
             .unwrap_or_default();
-        let error_message = parsed
+        let oauth_message = parsed
             .as_ref()
-            .and_then(|value| value.error_description.clone().or(value.error.clone()))
-            .unwrap_or_else(|| fallback_refresh_error_message(status.as_u16(), &body));
-        let invalid = is_session_invalid(status.as_u16(), &error_code, &error_message);
+            .and_then(|value| value.error_description.clone().or(value.error.clone()));
+        // Classify with the whole body, but report only parsed error fields:
+        // this message reaches logs and synced import records, and a raw body
+        // can be an HTML error page.
+        let invalid = is_session_invalid(
+            status.as_u16(),
+            &error_code,
+            oauth_message.as_deref().unwrap_or(&body),
+        );
+        let error_message = oauth_message
+            .or_else(|| parsed.and_then(|value| value.msg.or(value.message)))
+            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
         return Err(RefreshRequestError::new(
             invalid,
             format!(
@@ -720,15 +733,6 @@ async fn refresh_access_token(
             ),
         )
     })
-}
-
-fn fallback_refresh_error_message(status: u16, body: &str) -> String {
-    let body = body.trim();
-    if body.is_empty() {
-        format!("HTTP {}", status)
-    } else {
-        body.to_string()
-    }
 }
 
 fn is_session_invalid(status: u16, error_code: &str, message: &str) -> bool {
@@ -1753,12 +1757,54 @@ mod tests {
         assert!(is_session_invalid(401, "", "unauthorized"));
     }
 
-    #[test]
-    fn fallback_refresh_error_preserves_invalid_session_body() {
-        let message =
-            fallback_refresh_error_message(400, "non-json response: invalid refresh token");
+    #[tokio::test]
+    async fn refresh_errors_report_parsed_fields_but_classify_with_the_body() {
+        let (url, server) = serve_cloud(|request| {
+            let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+            match serde_json::from_str::<serde_json::Value>(body).unwrap()["refresh_token"]
+                .as_str()
+                .unwrap()
+            {
+                "html-invalid" => (
+                    400,
+                    "<html>non-json response: invalid refresh token body-marker</html>".into(),
+                ),
+                "html-outage" => (503, "<html>Bad gateway body-marker</html>".into()),
+                "supabase-auth" => (
+                    400,
+                    r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#.into(),
+                ),
+                "supabase-gateway" => (401, r#"{"message":"Invalid API key"}"#.into()),
+                _ => (
+                    400,
+                    r#"{"error":"invalid_grant","error_description":"Invalid Refresh Token: Already Used"}"#.into(),
+                ),
+            }
+        })
+        .await;
+        let config = TokenLifecycleConfig::new(url, "test-key".into());
 
-        assert!(is_session_invalid(400, "", &message));
+        for (refresh_token, invalid, message) in [
+            ("html-invalid", true, "HTTP 400 ("),
+            ("html-outage", false, "HTTP 503 ("),
+            (
+                "supabase-auth",
+                true,
+                "Invalid Refresh Token: Refresh Token Not Found (",
+            ),
+            ("supabase-gateway", true, "Invalid API key ("),
+            ("oauth", true, "Invalid Refresh Token: Already Used ("),
+        ] {
+            let error = refresh_access_token(refresh_token, &config)
+                .await
+                .unwrap_err();
+            assert_eq!(error.is_session_invalid(), invalid, "{refresh_token}");
+            assert!(error.message.starts_with(message), "{}", error.message);
+            assert!(error.message.contains("clientRequestId="));
+            assert!(!error.message.contains("body-marker"));
+            assert!(!error.message.contains("error_code"));
+        }
+        server.abort();
     }
     #[derive(Default)]
     struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
