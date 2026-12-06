@@ -74,7 +74,11 @@ const dayAdvance = {
 };
 
 async function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The app's own cache time, so a read that should reach the backend can't be
+  // answered from an earlier one.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } },
+  });
   const hook = renderHook(() => useGlobalEventListener(), {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
