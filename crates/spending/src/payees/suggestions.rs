@@ -99,9 +99,11 @@ pub fn bank_text<'a>(
 /// starts with one, else the merchant's first words, in title case.
 ///
 /// The merchant ends at the first store number, phone number or web address,
-/// and a trailing state or province goes with the city before it, so
-/// `BURGER BARN 0042 SPRINGFIELD IL` and `BURGER BARN SHELBYVILLE IL` are
-/// both `Burger Barn`. Leading words that only say what kind of movement it
+/// and a trailing state or province is left out, so
+/// `BURGER BARN 0042 SPRINGFIELD IL` is `Burger Barn` and `ACME COFFEE TX` is
+/// `Acme Coffee`. A city with no number before it stays in the name: it
+/// cannot be told from the merchant's own last word, and dropping that word
+/// would make one payee of two merchants. Leading words that only say what kind of movement it
 /// was are left out, so `ONLINE BILL PAYMENT HYDRO` is `Hydro`, and so is a
 /// payment service's name before the merchant's. None when the text names no
 /// payee: only such words or a place, a cash machine, an aggregator alone, or
@@ -152,7 +154,14 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
     let start = words.iter().position(|word| !GENERIC.contains(word))?;
     let mut words = words.split_off(start);
     if words.last().is_some_and(|word| REGIONS.contains(word)) && words.len() > 1 {
-        words.truncate(words.len() - 2);
+        words.pop();
+        // As in `DELTA DENTAL OF CA`: a name does not end with `of`.
+        if words
+            .last()
+            .is_some_and(|word| ["of", "and", "&"].contains(word))
+        {
+            words.pop();
+        }
     }
     if let Some(brand) = leading_brand(&words) {
         return Some(brand.name.clone());
@@ -376,8 +385,19 @@ mod tests {
     fn a_name_ends_at_a_number_or_address_and_leaves_the_place_out() {
         for (text, name) in [
             ("BURGER BARN 0042 SPRINGFIELD IL", Some("Burger Barn")),
-            ("BURGER BARN SHELBYVILLE IL", Some("Burger Barn")),
-            ("0063 BURGER BARN SHELBYVILLE IL", Some("Burger Barn")),
+            // Only the state goes: a city is told from the merchant's own
+            // last word only after a number.
+            (
+                "BURGER BARN SHELBYVILLE IL",
+                Some("Burger Barn Shelbyville"),
+            ),
+            (
+                "0063 BURGER BARN SHELBYVILLE IL",
+                Some("Burger Barn Shelbyville"),
+            ),
+            ("ACME COFFEE TX", Some("Acme Coffee")),
+            ("ACME BOOKS TX", Some("Acme Books")),
+            ("DINE IN", Some("Dine")),
             ("PIZZA PIE HTTPS://IPCHAIL", Some("Pizza Pie")),
             ("PIZZA PIE WWW.PIZZAPIE.COM", Some("Pizza Pie")),
             ("BIGBOXCOM#123 ANYTOWN MN", Some("Bigboxcom")),
@@ -385,8 +405,8 @@ mod tests {
             ("EXAMPLE AIR 0123456789SEATTLE WA", Some("Example Air")),
             ("7-ELEVEN 0042", Some("7-eleven")),
             ("HARBOR GRILL #0123", Some("Harbor Grill")),
-            // A place alone names no payee.
-            ("SPRINGFIELD IL", None),
+            ("SPRINGFIELD IL", Some("Springfield")),
+            // A cash machine's place names no payee.
             ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
         ] {
             assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
@@ -517,6 +537,10 @@ mod tests {
             Some("st marys pharmacy"),
         ),
         ("ST MARYS PHARMACY", Some("st marys pharmacy")),
+        ("ACME COFFEE TX", Some("acme coffee")),
+        ("ACME COFFEE 0042 AUSTIN TX", Some("acme coffee")),
+        ("ACME BOOKS TX", Some("acme books")),
+        ("ACME BOOKS 0042 AUSTIN TX", Some("acme books")),
         ("ATM# 0123 W MAIN SPRINGFIELD IL", None),
         ("ATM# 0456 W MAIN SPRINGFIELD IL", None),
         ("FEE WAIVED", None),
@@ -580,11 +604,15 @@ mod tests {
         }
     }
 
-    /// One suggestion per merchant, none for the bank's own lines. Before the
-    /// names were cut at store numbers and places, the first 14 merchants
-    /// made 13 groups, 9 of them split across several, and 6 groups were no
-    /// merchant. A key of the first two words made one group of each pair
-    /// that starts alike, such as `New York Times` and `New York Life`.
+    /// No suggestion is two merchants, and none is the bank's own lines.
+    /// Before the names were cut at store numbers and places, the first 14
+    /// merchants made 13 groups, 9 of them split across several, and 6 groups
+    /// were no merchant. A key of the first two words made one group of each
+    /// pair that starts alike, such as `New York Times` and `New York Life`,
+    /// and leaving out the word before a state made `ACME COFFEE TX` and
+    /// `ACME BOOKS TX` one. A city kept after a merchant without a store
+    /// number splits it, as `Joes Diner Springfield` from `Joes Diner`: the
+    /// user merges those in one step.
     #[test]
     fn us_card_texts_group_by_merchant() {
         let merchants: std::collections::HashSet<_> = US_CARD_TEXTS
@@ -592,10 +620,10 @@ mod tests {
             .filter_map(|(_, merchant)| *merchant)
             .collect();
         let found = grouping(US_CARD_TEXTS);
-        assert_eq!(merchants.len(), 18);
-        assert_eq!(found.groups, merchants.len());
+        assert_eq!(merchants.len(), 20);
+        assert_eq!(found.groups, 19);
         assert_eq!(found.not_merchants, 0);
         assert_eq!(found.mixed, 0);
-        assert_eq!(found.split, 0);
+        assert_eq!(found.split, 4);
     }
 }
