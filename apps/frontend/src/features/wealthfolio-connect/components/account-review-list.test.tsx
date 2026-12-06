@@ -83,7 +83,7 @@ it("saves the tracking mode chosen before its phone screen was hidden", async ()
     </QueryClientProvider>
   );
   const { rerender } = render(view(false));
-  fireEvent.click(await screen.findByRole("button", { name: "Holdings" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Holdings" }));
   fireEvent.click(screen.getByRole("button", { name: /Edit name and group/ }));
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "IBKR" } });
 
@@ -138,7 +138,12 @@ it("locks the rows while a save is being written", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   // The save writes what was chosen at the click; a later change would be lost.
-  await waitFor(() => expect(screen.getByRole("button", { name: "Transactions" })).toBeDisabled());
+  await waitFor(() =>
+    expect(screen.getByRole("radio", { name: "Transactions" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    ),
+  );
   expect(screen.getByLabelText("Account name")).toBeDisabled();
   expect(screen.getByLabelText("Group (optional)")).toBeDisabled();
   expect(screen.getByRole("button", { name: /Edit name and group/ })).toBeDisabled();
@@ -152,7 +157,7 @@ it("says a sync is starting when an account switches to Transactions", async () 
   renderList([account({ meta: pendingMeta })]);
 
   expect(screen.queryByRole("note")).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "Transactions" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Transactions" }));
   // Leaving Holdings rebuilds the account from its activities; the row says so.
   expect(screen.getByRole("note")).toHaveTextContent("Transactions mode needs an accurate ledger");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -170,7 +175,7 @@ it("says a sync is starting when an account switches to Transactions", async () 
 it("announces no sync when an account switches back to Holdings", async () => {
   renderList([account({ trackingMode: "TRANSACTIONS", meta: pendingMeta })]);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Holdings" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Holdings" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await waitFor(() =>
@@ -182,19 +187,32 @@ it("announces no sync when an account switches back to Holdings", async () => {
   await waitFor(() => expect(successToast).toHaveBeenCalledWith("Accounts reviewed"));
 });
 
+it("explains the tracking modes when asked", async () => {
+  renderList([account({ meta: pendingMeta })]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "More info about Tracking mode" }));
+
+  expect(await screen.findByText(/positions and balances your broker reports/)).toBeVisible();
+  expect(screen.getByText(/review the imported transactions/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Learn more" })).toHaveAttribute(
+    "href",
+    "https://wealthfolio.app/docs/concepts/tracking-modes/",
+  );
+});
+
 it("offers no tracking mode for a credit card", async () => {
   renderList([
     account({ accountType: "CREDIT_CARD", trackingMode: "TRANSACTIONS", meta: pendingMeta }),
   ]);
 
   await screen.findByRole("button", { name: "Save" });
-  expect(screen.queryByRole("button", { name: "Holdings" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Holdings" })).toBeNull();
 });
 
 it("keeps the defaults: clears the review mark and drops edits made in the sheet", async () => {
   renderList([account({ meta: pendingMeta })]);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Transactions" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Transactions" }));
   fireEvent.click(screen.getByRole("button", { name: "Keep defaults" }));
 
   await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledOnce());
