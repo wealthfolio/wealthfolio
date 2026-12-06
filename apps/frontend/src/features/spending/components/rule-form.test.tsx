@@ -99,11 +99,15 @@ it("offers Savings categories when editing a categorization rule", async () => {
 });
 
 describe("rule form payees", () => {
-  const renderForm = (rule?: Partial<CategorizationRule>) => {
+  const renderForm = (
+    rule?: Partial<CategorizationRule>,
+    initialValues?: Partial<RuleFormValues>,
+  ) => {
     const onSubmit = vi.fn<(values: RuleFormValues) => void>();
     render(
       <RuleForm
         rule={rule as CategorizationRule | undefined}
+        initialValues={initialValues}
         categoryOptions={[]}
         accountOptions={[]}
         onSubmit={onSubmit}
@@ -123,20 +127,25 @@ describe("rule form payees", () => {
     isGlobal: true,
   };
 
-  it("lets a rule set a payee it adds, without a category", async () => {
-    const { onSubmit, user } = renderForm();
-    await user.type(screen.getByLabelText("Rule name"), "Coffee");
+  it("sets a category, and never a payee", () => {
+    renderForm();
+    expect(screen.getByRole("button", { name: "Select category" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Set payee")).not.toBeInTheDocument();
+  });
+
+  it("sets the payee it is made for, without a category", async () => {
+    const { onSubmit, user } = renderForm(undefined, { name: "Cafe", payee: { id: "p-cafe" } });
+    expect(screen.queryByRole("button", { name: "Select category" })).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("Pattern"), "SQ COFFEE");
-    await user.click(screen.getByLabelText("Set payee"));
-    await user.type(await screen.findByPlaceholderText("Search or add a payee"), "New Cafe");
-    await user.click(await screen.findByText('Add "New Cafe"'));
     await user.click(screen.getByRole("button", { name: "Create rule" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      name: "Cafe",
       pattern: "SQ COFFEE",
       matchType: "contains",
-      payee: { name: "New Cafe" },
+      payee: { id: "p-cafe" },
+      categoryId: "",
     });
   });
 
