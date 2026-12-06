@@ -28,7 +28,7 @@ pub struct CommitCategorizationRuleOutput {
     pub created: CategorizationRule,
 }
 
-fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
+pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
     // The draft tool always assigns an ID. Requiring it here makes a retry
     // fail with a duplicate-ID error instead of silently creating two rules.
     if rule.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
@@ -378,6 +378,26 @@ mod tests {
             validate_draft(&rule),
             Err(AgentToolError::InvalidInput(_))
         ));
+    }
+
+    /// The draft tool runs this too, so an unknown activity type is refused
+    /// before the user reviews the draft.
+    #[test]
+    fn rejects_an_unknown_activity_type() {
+        let mut rule: NewCategorizationRule = serde_json::from_value(serde_json::json!({
+            "id": "rule-1", "name": "Coffee", "pattern": "CAFE", "matchType": "contains",
+            "taxonomyId": "spending_categories", "categoryId": "food", "activityType": "PURCHASE",
+            "amountOp": null, "amountValue": null, "amountValue2": null,
+            "priority": 0, "isGlobal": true, "accountId": null,
+            "presetId": null, "presetRuleKey": null, "presetVersion": null
+        }))
+        .unwrap();
+        assert!(matches!(
+            validate_draft(&rule),
+            Err(AgentToolError::InvalidInput(_))
+        ));
+        rule.activity_type = Some("WITHDRAWAL".to_string());
+        validate_draft(&rule).unwrap();
     }
 
     #[test]

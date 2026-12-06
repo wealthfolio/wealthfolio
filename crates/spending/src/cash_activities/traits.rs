@@ -1,6 +1,4 @@
 use crate::activity_assignments::{ActivityTaxonomyAssignment, BulkCategoryAssignment};
-use std::collections::HashMap;
-
 use anyhow::Result;
 use async_trait::async_trait;
 
@@ -44,12 +42,6 @@ pub trait CashActivityServiceTrait: Send + Sync {
     /// The payees, for reading a rule's references as they are shown.
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         Ok(PayeeDirectory::default())
-    }
-
-    /// The payee shown for each of these transactions that has one, by
-    /// transaction.
-    async fn payee_names(&self, _activity_ids: &[String]) -> Result<HashMap<String, String>> {
-        Ok(HashMap::new())
     }
 
     async fn set_event_reviewed(
@@ -110,10 +102,6 @@ impl CashActivityServiceTrait for CashActivityService {
 
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         CashActivityService::payee_directory(self).await
-    }
-
-    async fn payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
-        CashActivityService::payee_names(self, activity_ids).await
     }
 
     async fn set_event_reviewed(

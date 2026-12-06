@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS;
 use wealthfolio_spending::categorization_rules::{
-    CategorizationRule, NewCategorizationRule, RuleMatchType,
+    compile_regex_pattern, CategorizationRule, NewCategorizationRule, RuleMatchType,
 };
 
 fn invalid() -> AgentToolError {
@@ -62,10 +62,21 @@ async fn validate(env: &dyn AgentEnvironment, change: &Change) -> Result<(), Age
             return Err(invalid());
         }
         validate_target(env, rule, Some(&change.expected)).await?;
-        wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
-            .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
+        validate_rule_values(rule)?;
     }
     Ok(())
+}
+
+/// The checks the app runs on a rule it saves.
+fn validate_rule_values(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
+    // The regex error quotes the pattern, which the audit log must not keep.
+    if rule.match_type == RuleMatchType::Regex && compile_regex_pattern(&rule.pattern).is_err() {
+        return Err(AgentToolError::InvalidInput(
+            "rule.pattern is not a valid regex".to_string(),
+        ));
+    }
+    wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
+        .map_err(|err| AgentToolError::InvalidInput(err.to_string()))
 }
 
 /// A proposed rule that leaves out a payee field keeps the saved one; null
@@ -359,6 +370,24 @@ impl AgentTool for CommitCategorizationPreset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_invalid_regex_is_refused_without_quoting_it() {
+        let mut rule: NewCategorizationRule = serde_json::from_value(json!({
+            "id": "rule-1", "name": "Coffee", "pattern": "COBS(BREAD", "matchType": "regex",
+            "taxonomyId": "spending_categories", "categoryId": "food", "activityType": null,
+            "amountOp": null, "amountValue": null, "amountValue2": null,
+            "priority": 0, "isGlobal": true, "accountId": null,
+            "presetId": null, "presetRuleKey": null, "presetVersion": null
+        }))
+        .unwrap();
+        let error = validate_rule_values(&rule).unwrap_err().to_string();
+        assert!(!error.contains("COBS"), "{error}");
+        rule.pattern = "COBS (BREAD|BAKERY)".to_string();
+        validate_rule_values(&rule).unwrap();
+        rule.activity_type = Some("PURCHASE".to_string());
+        assert!(validate_rule_values(&rule).is_err());
+    }
 
     #[test]
     fn a_proposed_rule_keeps_omitted_payees_and_null_clears_them() {
