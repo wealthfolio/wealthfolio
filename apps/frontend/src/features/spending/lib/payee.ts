@@ -6,15 +6,22 @@ export const NO_PAYEE_FILTER = "__none__";
 /**
  * The form payee names are compared in, as the backend's
  * `normalize_payee_name` gives it: lowercase, without apostrophes, with other
- * punctuation read as a space, trimmed and single-spaced. `+` and `&` are
- * kept.
+ * punctuation read as a space, trimmed and single-spaced. `+`, `&` and
+ * combining accents (U+0300–U+036F) are kept.
  */
 export function normalizePayeeName(name: string): string {
   return name
     .toLowerCase()
     .replace(/['’‘`´ʼ]/g, "")
-    .replace(/[^\p{Alphabetic}\p{N}+&]+/gu, " ")
+    .replace(/[^\p{Alphabetic}\p{N}+&]/gu, (char) => (isCombiningMark(char) ? char : " "))
+    .replace(/\s+/g, " ")
     .trim();
+}
+
+/** A combining diacritical mark, part of the letter before it. */
+function isCombiningMark(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 0x300 && code <= 0x36f;
 }
 
 /**
