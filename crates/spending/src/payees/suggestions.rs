@@ -104,8 +104,8 @@ pub fn bank_text<'a>(
 /// both `Burger Barn`. Leading words that only say what kind of movement it
 /// was are left out, so `ONLINE BILL PAYMENT HYDRO` is `Hydro`, and so is a
 /// payment service's name before the merchant's. None when the text names no
-/// payee: only such words or a place, an aggregator alone, or a name too long
-/// to be one.
+/// payee: only such words or a place, a cash machine, an aggregator alone, or
+/// a name too long to be one.
 pub fn suggested_payee_name(text: &str) -> Option<String> {
     let text = text.to_lowercase();
     let raw: Vec<&str> = text
@@ -122,10 +122,10 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
             !NOISE.contains(&word) && !GENERIC.contains(&word)
         })
         .unwrap_or(raw.len());
-    // A number after a word such as `ATM` ends the text, as after a merchant.
-    let said_what = raw[..start]
-        .iter()
-        .any(|word| GENERIC.contains(&clean(word)));
+    // What follows `ATM` is where the machine is, not who was paid.
+    if raw[..start].iter().any(|word| clean(word) == "atm") {
+        return None;
+    }
     let mut raw = &raw[start..];
     if raw.len() > 1 && is_aggregator(&text, clean(raw[0])) {
         raw = &raw[1..];
@@ -138,10 +138,10 @@ pub fn suggested_payee_name(text: &str) -> Option<String> {
     let mut words: Vec<&str> = Vec::new();
     for word in raw {
         if is_reference(word) {
-            if said_what || !words.is_empty() {
+            if words.iter().any(|word| !GENERIC.contains(word)) {
                 break;
             }
-            // A store number before the merchant.
+            // A store number or a transfer's reference before the merchant.
             continue;
         }
         let word = clean(word);
@@ -445,6 +445,9 @@ mod tests {
             ("ONLINE BILL PAYMENT HYDRO", "Hydro"),
             ("ONLINE BILL PAYMENT TELCO", "Telco"),
             ("PAYMENT NETFLIX.COM", "Netflix"),
+            // A reference before the name is skipped, as a store number is.
+            ("INTERAC E-TRANSFER 123456 ROSS SMITH", "Ross Smith"),
+            ("BILL PAYMENT 0042 HYDRO ONE", "Hydro One"),
         ] {
             assert_eq!(
                 suggested_payee_name(text).as_deref(),
