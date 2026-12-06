@@ -5,17 +5,19 @@ import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { RuleFormValues } from "@/features/spending/components/rule-form";
-import type { NewCategorizationRule } from "@/features/spending/types/rule";
+import type { CategorizationRule, NewCategorizationRule } from "@/features/spending/types/rule";
 import SpendingRulesPage from "./spending-rules-page";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn<(rule: NewCategorizationRule) => Promise<void>>(),
   createPayee: vi.fn(),
   values: {} as RuleFormValues,
+  rules: [] as unknown[],
+  payees: [] as unknown[],
 }));
 
 vi.mock("@/features/spending/adapters/payees", () => ({
-  listPayees: () => Promise.resolve([]),
+  listPayees: () => Promise.resolve(mocks.payees),
   createPayee: mocks.createPayee,
 }));
 
@@ -27,7 +29,7 @@ vi.mock("@/hooks/use-taxonomies", () => ({
   useTaxonomy: () => ({ data: { categories: [] }, isLoading: false, isError: false }),
 }));
 vi.mock("@/features/spending/hooks/use-categorization-rules", () => ({
-  useCategorizationRules: () => ({ data: [], isLoading: false, isError: false }),
+  useCategorizationRules: () => ({ data: mocks.rules, isLoading: false, isError: false }),
   useRulePresets: () => ({ data: [], isError: false }),
   useCategorizationRuleMutations: () => ({
     create: useMutation({ mutationFn: (rule: NewCategorizationRule) => mocks.create(rule) }),
@@ -65,8 +67,41 @@ vi.mock("@/features/spending/components/rule-edit-modal", () => ({
 
 beforeEach(() => {
   mocks.values = values;
+  mocks.rules = [];
+  mocks.payees = [];
   mocks.create.mockReset().mockResolvedValue(undefined);
   mocks.createPayee.mockReset();
+});
+
+it("lists the rules that set no payee, and those whose payee is gone", async () => {
+  const rule = (id: string, more: Partial<CategorizationRule>): CategorizationRule => ({
+    id,
+    name: id,
+    pattern: id.toUpperCase(),
+    matchType: "contains",
+    priority: 0,
+    isGlobal: true,
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+    ...more,
+  });
+  mocks.rules = [
+    rule("coffee", { taxonomyId: "spending_categories", categoryId: "cat_food" }),
+    rule("cafe", { payeeId: "p-cafe" }),
+    rule("orphan", { payeeId: "p-gone" }),
+  ];
+  mocks.payees = [{ id: "p-cafe", name: "Cafe", mergedIds: [] }];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <SpendingRulesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  // A deleted payee has no sheet: its rules stay here, to be deleted.
+  expect(await screen.findByText("orphan")).toBeInTheDocument();
+  expect(screen.getByText("coffee")).toBeInTheDocument();
+  expect(screen.queryByText("cafe")).not.toBeInTheDocument();
 });
 
 it("saves the payees of a rule, creating a new one, and only those its type uses", async () => {

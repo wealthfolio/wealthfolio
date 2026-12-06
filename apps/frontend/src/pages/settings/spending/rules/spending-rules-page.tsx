@@ -61,13 +61,17 @@ export default function SpendingRulesPage() {
     isError: rulesErrored,
     error: rulesError,
   } = useCategorizationRules();
-  // Rules that set a payee are listed on the payee's sheet.
-  const rules = useMemo(() => allRules.filter((rule) => !rule.payeeId), [allRules]);
   const { data: presets = [], isError: presetsErrored, error: presetsError } = useRulePresets();
   const { categoryOptions, accountOptions, accountMeta, taxonomies } = useRuleFormOptions();
   const { create, update, remove, rerun } = useCategorizationRuleMutations();
   const { isLoading: payeesLoading, isError: payeesErrored, error: payeesError } = usePayees();
   const payees = usePayeeIndex();
+  // Rules that set a payee are listed on the payee's sheet. One whose payee
+  // is gone has no sheet, so it stays here to be deleted.
+  const rules = useMemo(
+    () => allRules.filter((rule) => !rule.payeeId || (payees && !payees.has(rule.payeeId))),
+    [allRules, payees],
+  );
   const createPayee = useCreatePayee();
 
   const [visibleModal, setVisibleModal] = useState(false);
