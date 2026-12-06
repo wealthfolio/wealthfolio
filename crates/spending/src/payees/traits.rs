@@ -24,6 +24,9 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// Deletes a shown payee and every payee merged into it. What names them
     /// is left as it is.
     async fn delete(&self, id: &str) -> Result<()>;
+    /// Deletes a payee that nothing names: no transaction, rule, recurring
+    /// payment or merge. Returns whether it was deleted.
+    async fn delete_if_unused(&self, id: &str) -> Result<bool>;
 
     async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>>;
     /// Sets the payee by hand, or clears it by hand when none is given. The

@@ -16,7 +16,10 @@ use uuid::Uuid;
 
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
-use crate::schema::{activities, spending_activity_payees, spending_payee_merges, spending_payees};
+use crate::schema::{
+    activities, spending_activity_payees, spending_categorization_rules, spending_payee_merges,
+    spending_payees, spending_subscriptions,
+};
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
 use crate::utils::chunk_for_sqlite;
 use wealthfolio_core::errors::ValidationError;
@@ -466,6 +469,63 @@ impl PayeeRepositoryTrait for PayeeRepository {
         Ok(())
     }
 
+    async fn delete_if_unused(&self, id: &str) -> Result<bool> {
+        let id = id.to_string();
+        let deleted = self
+            .writer
+            .exec_tx(move |tx| {
+                let conn = tx.conn();
+                let exists = spending_payees::table
+                    .find(&id)
+                    .count()
+                    .get_result::<i64>(conn)
+                    .map_err(StorageError::from)?
+                    > 0;
+                let merged = spending_payee_merges::table
+                    .filter(
+                        spending_payee_merges::source_id
+                            .eq(&id)
+                            .or(spending_payee_merges::target_id.eq(&id)),
+                    )
+                    .count()
+                    .get_result::<i64>(conn)
+                    .map_err(StorageError::from)?
+                    > 0;
+                let linked = spending_activity_payees::table
+                    .filter(spending_activity_payees::payee_id.eq(&id))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .map_err(StorageError::from)?
+                    > 0;
+                let in_rules = spending_categorization_rules::table
+                    .filter(
+                        spending_categorization_rules::payee_id
+                            .eq(&id)
+                            .or(spending_categorization_rules::match_payee_id.eq(&id)),
+                    )
+                    .count()
+                    .get_result::<i64>(conn)
+                    .map_err(StorageError::from)?
+                    > 0;
+                let recurring = spending_subscriptions::table
+                    .filter(spending_subscriptions::payee_id.eq(&id))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .map_err(StorageError::from)?
+                    > 0;
+                if !exists || merged || linked || in_rules || recurring {
+                    return Ok(false);
+                }
+                diesel::delete(spending_payees::table.find(&id))
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                tx.delete::<PayeeDB>(id);
+                Ok(true)
+            })
+            .await?;
+        Ok(deleted)
+    }
+
     async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>> {
         let mut conn = get_connection(&self.pool)?;
         let mut links = HashMap::new();
@@ -542,7 +602,9 @@ impl PayeeRepositoryTrait for PayeeRepository {
                     let Some(existing) = find_link(tx.conn(), &activity_id)? else {
                         continue;
                     };
-                    if existing.imported_name.is_some() {
+                    // The row stays while it holds something besides the
+                    // payee: the imported name, or the recurring payment.
+                    if existing.imported_name.is_some() || existing.subscription_id.is_some() {
                         let row = ActivityPayeeDB {
                             payee_id: None,
                             source: PAYEE_SOURCE_IMPORT.to_string(),
