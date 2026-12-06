@@ -2724,6 +2724,7 @@ mod tests {
         };
         let activities = vec![
             described("chosen", JOES),
+            described("chosen_too", JOES),
             described("same", JOES),
             mk_activity("noted", "acct1", JOES),
             described("other_store", "JOES DINER 0117 SHELBYVILLE IL"),
@@ -2738,6 +2739,7 @@ mod tests {
             payees.add_payee(id);
         }
         payees.set_link("chosen", Some("Joe's Diner"), None, "manual");
+        payees.set_link("chosen_too", Some("Joe's Diner"), None, "manual");
         payees.set_link("pp_hand", Some("Shop A"), None, "manual");
         payees.set_link("pp_1", Some("Shop B"), None, "import");
         payees.set_link("pp_2", Some("Shop B"), None, "import");
@@ -2746,14 +2748,55 @@ mod tests {
             .rerun_detailed(&["acct1".to_string()], true)
             .await
             .unwrap();
-        assert_eq!(summary.payees_changed, 3);
+        assert_eq!(summary.payees_changed, 2);
         assert_eq!(payees.link("same"), linked("Joe's Diner", "import"));
         assert_eq!(payees.link("noted"), linked("Joe's Diner", "import"));
-        assert_eq!(payees.link("pp_new"), linked("Shop B", "import"));
         assert_eq!(payees.link("other_store"), None);
         assert_eq!(payees.link("unknown"), None);
+        // One correction alone decides no description, and the app's own
+        // links on it do not vote.
+        assert_eq!(payees.link("pp_new"), None);
         assert_eq!(payees.link("pp_hand"), linked("Shop A", "manual"));
         assert_eq!(payees.payees.lock().unwrap().len(), 3, "no payee is made");
+    }
+
+    /// A description that many payees share, such as `CARD PAYMENT`, is not
+    /// spread by one correction: only two that agree, and more than half of
+    /// those made, decide it.
+    #[tokio::test]
+    async fn a_shared_description_needs_agreeing_corrections() {
+        for (hand, changed) in [
+            (&["Joe's Diner"][..], 0),
+            (&["Joe's Diner", "Joe's Diner"], 38),
+            (&["Joe's Diner", "Hydro"], 0),
+        ] {
+            let activities: Vec<Activity> = (0..40)
+                .map(|n| {
+                    let mut activity = mk_activity(&format!("row{n:02}"), "acct1", "");
+                    activity.description = Some("CARD PAYMENT".to_string());
+                    activity
+                })
+                .collect();
+            let payees = Arc::new(MemoryPayees::default());
+            for payee in ["Joe's Diner", "Hydro"] {
+                payees.add_payee(payee);
+            }
+            for (n, payee) in hand.iter().enumerate() {
+                payees.set_link(&format!("row{n:02}"), Some(payee), None, "manual");
+            }
+            let (service, _) = payee_service(vec![], activities, &payees);
+            let summary = service
+                .rerun_detailed(&["acct1".to_string()], true)
+                .await
+                .unwrap();
+            assert_eq!(summary.payees_changed, changed, "{hand:?}");
+            // A second run finds no more: the links it made do not vote.
+            let again = service
+                .rerun_detailed(&["acct1".to_string()], true)
+                .await
+                .unwrap();
+            assert_eq!(again.payees_changed, 0, "{hand:?}");
+        }
     }
 
     /// A rule written against the old note text matches the payee column,
