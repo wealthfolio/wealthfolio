@@ -1093,7 +1093,7 @@
       "empty_description": "Auto-tag transactions by their text or payee.",
       "setup_cta": "Set up rules",
       "open_aria": "Open categorization rules",
-      "description": "Manage regex patterns that match merchant names to categories.",
+      "description": "Manage the rules that tag transactions by their text or payee.",
       "stat_total": "Total rules",
       "stat_regions": "Installed regions",
       "stat_custom": "Custom rules",

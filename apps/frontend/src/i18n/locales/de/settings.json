@@ -1122,7 +1122,7 @@
       "empty_description": "Transaktionen automatisch nach Text oder Empfänger kennzeichnen.",
       "setup_cta": "Regeln einrichten",
       "open_aria": "Kategorisierungsregeln öffnen",
-      "description": "Verwalten Sie Regex-Muster, die Händlernamen Kategorien zuordnen.",
+      "description": "Verwalten Sie die Regeln, die Transaktionen nach Text oder Empfänger kennzeichnen.",
       "stat_total": "Regeln gesamt",
       "stat_regions": "Installierte Regionen",
       "stat_custom": "Eigene Regeln",
