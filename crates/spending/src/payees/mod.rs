@@ -84,7 +84,7 @@ const SEPARATORS: [(char, char); 25] = [
 
 /// Whether a character reads as a space: in ASCII, all but letters, digits,
 /// `+` and `&`; beyond it, [`SEPARATORS`].
-fn is_separator(c: char) -> bool {
+pub(crate) fn is_separator(c: char) -> bool {
     if c.is_ascii() {
         return !(c.is_ascii_alphanumeric() || c == '+' || c == '&');
     }
