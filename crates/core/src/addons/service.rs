@@ -427,6 +427,12 @@ pub fn detect_addon_permissions(addon_files: &[AddonFile]) -> Vec<AddonPermissio
             "Access to declared external HTTPS hosts",
         ),
         (
+            "external-links",
+            "navigation",
+            vec!["openExternal"],
+            "Open pages in the browser on approved network hosts",
+        ),
+        (
             "ui",
             "ui",
             vec![

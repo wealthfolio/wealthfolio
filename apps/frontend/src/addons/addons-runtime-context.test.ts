@@ -1,6 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/adapters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/adapters")>()),
+  openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { openUrlInBrowser } from "@/adapters";
 import {
   clearAddonRegistrations,
+  createAddonHostAPI,
   getDynamicRoutes,
   registerAddonNavItem,
   registerAddonRoute,
@@ -164,5 +172,88 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon external links", () => {
+  const permissions = [
+    {
+      category: "external-links",
+      purpose: "Open the provider sign-in page",
+      functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+    },
+  ];
+
+  afterEach(() => {
+    vi.mocked(openUrlInBrowser).mockClear();
+  });
+
+  it("opens the normalized URL through the platform adapter", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+
+    await api.navigation.openExternal("HTTPS://Auth.Provider.Example/start?state=abc");
+
+    expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/start?state=abc");
+  });
+
+  it("replaces launcher errors, which can echo the URL, with a fixed message", async () => {
+    vi.mocked(openUrlInBrowser).mockRejectedValueOnce(
+      new Error(
+        'Failed to open external link: Launcher "/usr/bin/open" "--" "https://auth.provider.example/start?state=very-secret" failed',
+      ),
+    );
+    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+
+    const error = await api.navigation
+      .openExternal("https://auth.provider.example/start?state=very-secret")
+      .then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("Could not open the external URL");
+    expect((error as Error).message).not.toContain("very-secret");
+    expect((error as Error).message).not.toContain("auth.provider.example");
+  });
+
+  it("refuses hosts the user has not approved", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+
+    await expect(api.navigation.openExternal("https://attacker.test/?d=1")).rejects.toThrow(
+      "not an approved network host",
+    );
+    await expect(api.navigation.openExternal("http://auth.provider.example/")).rejects.toThrow(
+      "HTTPS",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("does not open subdomains of an approved wildcard host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, ["*.provider.example"]);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "not an approved network host",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses every URL when the addon has no approved network host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "not an approved network host",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses addons without the external-links permission", async () => {
+    const api = createAddonHostAPI("bank-addon", [], ["auth.provider.example"]);
+
+    await expect(
+      api.navigation.openExternal("https://auth.provider.example/"),
+    ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 });

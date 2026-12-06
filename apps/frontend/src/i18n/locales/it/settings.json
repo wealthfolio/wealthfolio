@@ -1906,7 +1906,8 @@
       "events_onUpdateError": "Monitorare gli errori di aggiornamento del portafoglio",
       "events_onSyncStart": "Monitorare l’avvio della sincronizzazione del mercato",
       "events_onSyncComplete": "Monitorare il completamento della sincronizzazione del mercato",
-      "network_request": "Inviare richieste di rete mediate"
+      "network_request": "Inviare richieste di rete mediate",
+      "external-links_openExternal": "Aprire pagine nel browser"
     },
     "categories": {
       "accounts": {
@@ -1988,6 +1989,10 @@
       "network": {
         "name": "Accesso alla rete",
         "description": "Accesso agli host HTTPS esterni dichiarati tramite il broker di rete dell’host"
+      },
+      "external-links": {
+        "name": "Link esterni",
+        "description": "Aprire pagine nel browser, solo su host di rete approvati"
       }
     }
   },
