@@ -1171,7 +1171,7 @@
       "empty_description": "Étiquetez automatiquement les transactions par leur texte ou leur bénéficiaire.",
       "setup_cta": "Configurer les règles",
       "open_aria": "Ouvrir les règles de catégorisation",
-      "description": "Gérez les motifs regex qui associent les noms de commerçants aux catégories.",
+      "description": "Gérez les règles qui étiquettent les transactions par leur texte ou leur bénéficiaire.",
       "stat_total": "Total des règles",
       "stat_regions": "Régions installées",
       "stat_custom": "Règles personnalisées",

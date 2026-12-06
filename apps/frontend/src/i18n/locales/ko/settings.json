@@ -1122,7 +1122,7 @@
       "empty_description": "텍스트나 수취인으로 거래를 자동 태그하세요.",
       "setup_cta": "규칙 설정",
       "open_aria": "분류 규칙 열기",
-      "description": "가맹점 이름을 카테고리에 매칭하는 정규식 패턴을 관리하세요.",
+      "description": "텍스트나 수취인으로 거래를 태그하는 규칙을 관리하세요.",
       "stat_total": "전체 규칙",
       "stat_regions": "설치된 지역",
       "stat_custom": "사용자 지정 규칙",

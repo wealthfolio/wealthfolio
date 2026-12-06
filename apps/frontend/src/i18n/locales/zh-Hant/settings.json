@@ -1135,7 +1135,7 @@
       "empty_description": "按文字或收款方自動標記交易。",
       "setup_cta": "設定規則",
       "open_aria": "開啟分類規則",
-      "description": "管理將商家名稱比對到類別的正則表達式模式。",
+      "description": "管理依文字或收款方標記交易的規則。",
       "stat_total": "規則總數",
       "stat_regions": "已安裝的地區",
       "stat_custom": "自訂規則",

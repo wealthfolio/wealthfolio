@@ -1168,7 +1168,7 @@
       "empty_description": "Etiqueta automáticamente las transacciones por su texto o beneficiario.",
       "setup_cta": "Configurar reglas",
       "open_aria": "Abrir las reglas de categorización",
-      "description": "Gestiona patrones de expresiones regulares que asocian nombres de comercios a categorías.",
+      "description": "Gestiona las reglas que etiquetan las transacciones por su texto o beneficiario.",
       "stat_total": "Total de reglas",
       "stat_regions": "Regiones instaladas",
       "stat_custom": "Reglas personalizadas",
