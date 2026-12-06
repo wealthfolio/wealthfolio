@@ -195,6 +195,7 @@ impl PayeeRepositoryTrait for MemoryPayees {
         Ok(links
             .values()
             .filter(|link| link.source != PAYEE_SOURCE_RULE)
+            .filter(|link| link.payee_id.is_some() || link.source == PAYEE_SOURCE_MANUAL)
             .filter_map(|link| {
                 let text = bank_text(
                     link.imported_name.as_deref(),
@@ -204,7 +205,7 @@ impl PayeeRepositoryTrait for MemoryPayees {
                 Some(PayeeHistoryLink {
                     text: text.to_string(),
                     imported: bank_text(link.imported_name.as_deref(), None, None).is_some(),
-                    payee_id: link.payee_id.clone()?,
+                    payee_id: link.payee_id.clone(),
                     by_hand: link.source == PAYEE_SOURCE_MANUAL,
                     updated_at: Utc::now(),
                 })

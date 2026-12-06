@@ -24,7 +24,8 @@ pub struct PayeeHistoryLink {
     /// Whether the text is the row's imported name, not its description or
     /// note.
     pub imported: bool,
-    pub payee_id: String,
+    /// None for a row the user cleared: no payee, by hand.
+    pub payee_id: Option<String>,
     pub by_hand: bool,
     pub updated_at: DateTime<Utc>,
 }
@@ -60,27 +61,38 @@ impl PayeeHistory {
     /// A description or a note is decided by hand-set links alone, as
     /// agreeing corrections decide a name: the app's links there are its own
     /// guesses from the same text, and one hand-set link must not spread to
-    /// every row that says `CARD PAYMENT`.
+    /// every row that says `CARD PAYMENT`. A row the user cleared counts
+    /// there as a hand-set link to no payee: it is never the payee found, but
+    /// it keeps the others from being more than half.
     pub fn new(links: &[PayeeHistoryLink], directory: &PayeeDirectory) -> Self {
         let mut names: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
-        let mut descriptions: HashMap<String, HashMap<&str, Votes>> = HashMap::new();
+        let mut descriptions: HashMap<String, HashMap<Option<&str>, Votes>> = HashMap::new();
         for link in links {
             if !link.imported && !link.by_hand {
                 continue;
             }
             let text = normalize_payee_name(&link.text);
-            let Some(payee_id) = directory.canonical_id(&link.payee_id) else {
-                continue;
-            };
             if text.is_empty() {
                 continue;
             }
-            let votes = if link.imported {
-                &mut names
-            } else {
-                &mut descriptions
+            let payee_id = match link.payee_id.as_deref() {
+                Some(id) => match directory.canonical_id(id) {
+                    Some(id) => Some(id),
+                    None => continue,
+                },
+                None => None,
             };
-            let votes = votes.entry(text).or_default().entry(payee_id).or_default();
+            let votes = match (link.imported, payee_id) {
+                (true, Some(payee_id)) => {
+                    names.entry(text).or_default().entry(payee_id).or_default()
+                }
+                (true, None) => continue,
+                (false, payee_id) => descriptions
+                    .entry(text)
+                    .or_default()
+                    .entry(payee_id)
+                    .or_default(),
+            };
             votes.total += 1;
             votes.by_hand += usize::from(link.by_hand);
             votes.newest = votes.newest.max(Some(link.updated_at));
@@ -92,7 +104,7 @@ impl PayeeHistory {
                 .collect(),
             payee_by_description: descriptions
                 .into_iter()
-                .filter_map(|(text, payees)| Some((text, agreed_by_hand(&payees)?.to_string())))
+                .filter_map(|(text, payees)| Some((text, agreed_by_hand(&payees)??.to_string())))
                 .collect(),
         }
     }
@@ -112,9 +124,9 @@ impl PayeeHistory {
     }
 }
 
-/// The payee that at least [`MIN_AGREEING_BY_HAND`] hand-set links, more
-/// than half of them, agree on.
-fn agreed_by_hand<'a>(payees: &HashMap<&'a str, Votes>) -> Option<&'a str> {
+/// What at least [`MIN_AGREEING_BY_HAND`] hand-set links, more than half of
+/// them, agree on.
+fn agreed_by_hand<K: Copy>(payees: &HashMap<K, Votes>) -> Option<K> {
     let by_hand: usize = payees.values().map(|votes| votes.by_hand).sum();
     payees
         .iter()
@@ -239,7 +251,7 @@ mod tests {
         PayeeHistoryLink {
             text: "PAYPAL *".into(),
             imported: true,
-            payee_id: payee.into(),
+            payee_id: Some(payee.into()),
             by_hand,
             updated_at: Utc.with_ymd_and_hms(2026, 3, day, 0, 0, 0).unwrap(),
         }
@@ -395,6 +407,21 @@ mod tests {
             None,
             "not more than half"
         );
+        // A row the user cleared counts against the others, and never wins.
+        let cleared = || PayeeHistoryLink {
+            payee_id: None,
+            ..described("a", true)
+        };
+        assert_eq!(
+            found([vec![described("a", true); 2], vec![cleared(); 2]].concat()),
+            None,
+            "two against two clears"
+        );
+        assert_eq!(
+            found([vec![described("a", true); 3], vec![cleared()]].concat()).as_deref(),
+            Some("a")
+        );
+        assert_eq!(found(vec![cleared(); 3]), None);
         // Imported names and descriptions do not decide each other.
         assert_eq!(found(links("a", true, 3)), None);
         let history = PayeeHistory::new(&vec![described("a", true); 2], &payees);

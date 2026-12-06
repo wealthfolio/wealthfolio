@@ -2765,10 +2765,14 @@ mod tests {
     /// those made, decide it.
     #[tokio::test]
     async fn a_shared_description_needs_agreeing_corrections() {
+        const JOES: Option<&str> = Some("Joe's Diner");
+        // `None`: a row the user cleared.
         for (hand, changed) in [
-            (&["Joe's Diner"][..], 0),
-            (&["Joe's Diner", "Joe's Diner"], 38),
-            (&["Joe's Diner", "Hydro"], 0),
+            (&[JOES][..], 0),
+            (&[JOES, JOES], 38),
+            (&[JOES, Some("Hydro")], 0),
+            (&[JOES, JOES, None, None], 0),
+            (&[JOES, JOES, JOES, None], 36),
         ] {
             let activities: Vec<Activity> = (0..40)
                 .map(|n| {
@@ -2782,7 +2786,7 @@ mod tests {
                 payees.add_payee(payee);
             }
             for (n, payee) in hand.iter().enumerate() {
-                payees.set_link(&format!("row{n:02}"), Some(payee), None, "manual");
+                payees.set_link(&format!("row{n:02}"), *payee, None, "manual");
             }
             let (service, _) = payee_service(vec![], activities, &payees);
             let summary = service
