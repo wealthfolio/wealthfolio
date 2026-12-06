@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
-//! Bulk budget target writes (`POST /api/v1/spending/budget/targets/bulk` and
-//! `/bulk-delete`): a refused batch is a client error and changes nothing.
+//! HTTP status, atomicity, and compatibility of budget target writes.
 use std::{net::SocketAddr, time::Duration};
 
 use axum::{
@@ -50,7 +49,7 @@ async fn send(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
 async fn set_targets(app: &Router, period: &str, targets: Value) -> (StatusCode, Value) {
     send(
         app,
-        "/api/v1/spending/budget/targets/bulk",
+        "/api/v1/spending/budget/targets/bulk/upsert",
         json!({ "periodKey": period, "targets": targets }),
     )
     .await
@@ -94,7 +93,7 @@ async fn deleting_a_target_of_another_month_is_a_bad_request_and_deletes_nothing
 
     let (status, body) = send(
         &app,
-        "/api/v1/spending/budget/targets/bulk-delete",
+        "/api/v1/spending/budget/targets/bulk/delete",
         json!({ "periodKey": "2026-10", "ids": [october, november] }),
     )
     .await;
@@ -104,7 +103,7 @@ async fn deleting_a_target_of_another_month_is_a_bad_request_and_deletes_nothing
 
     let (status, body) = send(
         &app,
-        "/api/v1/spending/budget/targets/bulk-delete",
+        "/api/v1/spending/budget/targets/bulk/delete",
         json!({ "periodKey": "2026-10", "ids": [october] }),
     )
     .await;
@@ -142,5 +141,66 @@ async fn a_target_with_fields_of_the_other_type_rejects_the_whole_batch() {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(stored(&app, "2026-10").await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_budget_group_is_a_conflict_and_rolls_back_the_batch() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    let period = "2026-10";
+    saved_id(&app, period, "cat_housing", "1200").await;
+    let before = stored(&app, period).await;
+
+    let (status, body) = set_targets(
+        &app,
+        period,
+        json!([
+            { "targetType": "category", "categoryId": "cat_housing", "amount": "1300" },
+            { "targetType": "group_buffer", "groupId": "removed-group", "amount": "50" }
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["errorCode"], "conflict");
+    assert_eq!(stored(&app, period).await, before);
+}
+
+#[tokio::test]
+async fn bulk_routes_do_not_shadow_single_target_deletion() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    let targets_path = "/api/v1/spending/budget/targets";
+    for (id, period) in [("bulk", "2026-10"), ("bulk-delete", "2026-11")] {
+        let (status, body) = send(
+            &app,
+            targets_path,
+            json!({
+                "id": id, "periodKey": period, "targetType": "category",
+                "taxonomyId": "spending_categories", "categoryId": "cat_housing", "amount": "1200"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, targets) = set_targets(&app, period, json!([])).await;
+        assert_eq!(status, StatusCode::OK, "{targets}");
+        assert_eq!(targets[0]["id"], id);
+
+        let request = Request::builder()
+            .method("DELETE")
+            .uri(format!("{targets_path}/{id}?periodKey={period}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{id}");
+        assert!(stored(&app, period).await.is_empty(), "{id}");
     }
 }
