@@ -42,9 +42,9 @@ use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
 use crate::payees::{
-    bank_text, normalize_payee, suggested_payee_name, suggestion_key, validate_payee_name,
-    ActivityPayees, NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
-    MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
+    bank_text, normalize_payee, suggested_payee, validate_payee_name, ActivityPayees, NewPayee,
+    PayeeDirectory, PayeeRepositoryTrait, PayeeSummary, SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS,
+    PAYEE_SOURCE_MANUAL,
 };
 use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
 use crate::settings::SpendingSettingsService;
@@ -2048,16 +2048,14 @@ fn suggestion_groups<'a>(
         .iter()
         .filter(|row| row.cash_flow_bucket == CashFlowBucket::Spending)
     {
-        let Some((text, name)) = proposed_payee(row, payees) else {
+        let Some((text, SuggestedPayee { name, key })) = proposed_payee(row, payees) else {
             continue;
         };
-        let group = groups
-            .entry(suggestion_key(&name))
-            .or_insert_with(|| SuggestionGroup {
-                names: HashMap::new(),
-                texts: HashMap::new(),
-                rows: Vec::new(),
-            });
+        let group = groups.entry(key).or_insert_with(|| SuggestionGroup {
+            names: HashMap::new(),
+            texts: HashMap::new(),
+            rows: Vec::new(),
+        });
         *group.names.entry(name).or_default() += 1;
         *group.texts.entry(text).or_default() += 1;
         group.rows.push(row);
@@ -2082,8 +2080,8 @@ fn recurring_without_payee(
         }
         let Some(text) = payee_text(activity, payees)
             .map(|text| {
-                suggested_payee_name(text)
-                    .map(|name| suggestion_key(&name))
+                suggested_payee(text)
+                    .map(|payee| payee.key)
                     .unwrap_or_else(|| normalize_payee(text))
             })
             .filter(|text| !text.is_empty())
@@ -2108,21 +2106,21 @@ fn lacks_payee(row: &CashActivity, payees: &ActivityPayees) -> bool {
     ) && payees.is_unresolved(&row.activity.id)
 }
 
-/// The bank text of a transaction without a payee, and the name proposed
+/// The bank text of a transaction without a payee, and the payee proposed
 /// from it.
 fn proposed_payee<'a>(
     row: &'a CashActivity,
     payees: &'a ActivityPayees,
-) -> Option<(&'a str, String)> {
+) -> Option<(&'a str, SuggestedPayee)> {
     if !lacks_payee(row, payees) {
         return None;
     }
     let text = payee_text(&row.activity, payees)?;
-    Some((text, suggested_payee_name(text)?))
+    Some((text, suggested_payee(text)?))
 }
 
 fn proposed_payee_name(row: &CashActivity, payees: &ActivityPayees) -> Option<String> {
-    proposed_payee(row, payees).map(|(_, name)| name)
+    proposed_payee(row, payees).map(|(_, payee)| payee.name)
 }
 
 /// The text a transaction's payee is proposed from.
