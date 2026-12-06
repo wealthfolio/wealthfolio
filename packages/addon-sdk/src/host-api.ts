@@ -940,11 +940,15 @@ export interface NavigationAPI {
    * `https:`, carry no credentials, and point to a host the user approved in
    * the manifest's `network` section: exact hosts only; wildcard entries are
    * ignored. Local hosts and IP addresses are refused.
+   *
+   * Each call asks the user to confirm, showing the addon name and the host,
+   * and the host opens the page from that click. Only one request can wait for
+   * confirmation at a time.
    * @param url The absolute HTTPS URL to open
-   * @returns Promise that resolves once the host has handed the URL to the browser.
-   * On the web build, a popup blocker can stop the page from opening without
-   * rejecting, so call this directly from a click handler and keep a fallback,
-   * such as showing the link with a copy button.
+   * @returns Promise that resolves once the user confirmed and the host handed
+   * the URL to the browser. It rejects when the user declines or another request
+   * is already waiting, so keep a fallback such as showing the link with a copy
+   * button.
    */
   openExternal(url: string): Promise<void>;
 }

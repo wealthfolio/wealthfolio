@@ -532,11 +532,10 @@ export class AddonIframeManager {
     const loadPromise = new Promise<AddonRuntimeHandle>((resolve, reject) => {
       runtime = {
         addonId: input.addonId,
-        api: createAddonHostAPI(
-          input.addonId,
-          input.permissions,
-          input.manifest.network?.approvedHosts,
-        ),
+        api: createAddonHostAPI(input.addonId, input.permissions, {
+          addonName: input.manifest.name,
+          approvedNetworkHosts: input.manifest.network?.approvedHosts,
+        }),
         assets: new Map((input.assets ?? []).map((asset) => [asset.id, asset])),
         assetLoads: new Map(),
         code: input.code,

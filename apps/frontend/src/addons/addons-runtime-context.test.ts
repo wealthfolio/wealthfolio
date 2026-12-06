@@ -7,6 +7,10 @@ vi.mock("@/adapters", async (importOriginal) => ({
 
 import { openUrlInBrowser } from "@/adapters";
 import {
+  getAddonExternalUrlConfirmation,
+  settleAddonExternalUrlConfirmation,
+} from "./addon-external-url-confirm";
+import {
   clearAddonRegistrations,
   createAddonHostAPI,
   getDynamicRoutes,
@@ -183,18 +187,70 @@ describe("addon external links", () => {
       functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
     },
   ];
+  const options = { addonName: "Bank Sync", approvedNetworkHosts: ["auth.provider.example"] };
+
+  // Waits for the confirmation dialog request, then answers it.
+  async function answerConfirmation(confirmed: boolean) {
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    const request = getAddonExternalUrlConfirmation();
+    settleAddonExternalUrlConfirmation(confirmed);
+    return request;
+  }
 
   afterEach(() => {
+    settleAddonExternalUrlConfirmation(false);
     vi.mocked(openUrlInBrowser).mockClear();
   });
 
-  it("opens the normalized URL through the platform adapter", async () => {
-    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+  it("asks the user, then opens the normalized URL through the platform adapter", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
 
-    await api.navigation.openExternal("HTTPS://Auth.Provider.Example/start?state=abc");
+    const opening = api.navigation.openExternal("HTTPS://Auth.Provider.Example/start?state=abc");
+    const request = await answerConfirmation(true);
+    await opening;
 
+    // The dialog shows the addon name and host, never the full URL.
+    expect(request).toEqual({ addonName: "Bank Sync", host: "auth.provider.example" });
     expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
     expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/start?state=abc");
+  });
+
+  it("does not open anything when the user declines", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation.openExternal("https://auth.provider.example/start");
+    const rejected = expect(opening).rejects.toThrow("The user declined to open the external URL");
+    await answerConfirmation(false);
+    await rejected;
+
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second request while one is waiting for confirmation", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const first = api.navigation.openExternal("https://auth.provider.example/first");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    await expect(
+      api.navigation.openExternal("https://auth.provider.example/second"),
+    ).rejects.toThrow("already waiting for confirmation");
+    await answerConfirmation(true);
+    await first;
+
+    expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/first");
+  });
+
+  it("falls back to the addon id when the manifest has no name", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, {
+      approvedNetworkHosts: ["auth.provider.example"],
+    });
+
+    const opening = api.navigation.openExternal("https://auth.provider.example/");
+    const request = await answerConfirmation(true);
+    await opening;
+
+    expect(request?.addonName).toBe("bank-addon");
   });
 
   it("replaces launcher errors, which can echo the URL, with a fixed message", async () => {
@@ -203,14 +259,16 @@ describe("addon external links", () => {
         'Failed to open external link: Launcher "/usr/bin/open" "--" "https://auth.provider.example/start?state=very-secret" failed',
       ),
     );
-    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+    const api = createAddonHostAPI("bank-addon", permissions, options);
 
-    const error = await api.navigation
+    const opening = api.navigation
       .openExternal("https://auth.provider.example/start?state=very-secret")
       .then(
         () => undefined,
         (reason: unknown) => reason,
       );
+    await answerConfirmation(true);
+    const error = await opening;
 
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe("Could not open the external URL");
@@ -218,8 +276,8 @@ describe("addon external links", () => {
     expect((error as Error).message).not.toContain("auth.provider.example");
   });
 
-  it("refuses hosts the user has not approved", async () => {
-    const api = createAddonHostAPI("bank-addon", permissions, ["auth.provider.example"]);
+  it("refuses hosts the user has not approved without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
 
     await expect(api.navigation.openExternal("https://attacker.test/?d=1")).rejects.toThrow(
       "not an approved network host",
@@ -227,11 +285,14 @@ describe("addon external links", () => {
     await expect(api.navigation.openExternal("http://auth.provider.example/")).rejects.toThrow(
       "HTTPS",
     );
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 
   it("does not open subdomains of an approved wildcard host", async () => {
-    const api = createAddonHostAPI("bank-addon", permissions, ["*.provider.example"]);
+    const api = createAddonHostAPI("bank-addon", permissions, {
+      approvedNetworkHosts: ["*.provider.example"],
+    });
 
     await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
       "not an approved network host",
@@ -248,12 +309,13 @@ describe("addon external links", () => {
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 
-  it("refuses addons without the external-links permission", async () => {
-    const api = createAddonHostAPI("bank-addon", [], ["auth.provider.example"]);
+  it("refuses addons without the external-links permission without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", [], options);
 
     await expect(
       api.navigation.openExternal("https://auth.provider.example/"),
     ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 });

@@ -176,6 +176,12 @@ publish a page, such as `*.github.io`, it could forward its URL anywhere.
 Redirects that the opened page performs afterwards happen in the browser and are
 not checked.
 
+Each call then asks the user to confirm in a Wealthfolio dialog that shows your
+addon's name and the host, never the full URL. The page opens only from the
+user's click on Open, which on the web build is also the user gesture the
+browser's popup blocker expects. Only one request can wait for confirmation at a
+time: a second call made while the dialog is open is refused.
+
 ```json
 {
   "permissions": [
@@ -197,14 +203,10 @@ await ctx.api.navigation.openExternal(
 );
 ```
 
-The promise rejects when the permission is missing or the URL is refused. Older
-hosts without this method reject the call as an unknown method, so keep a
-fallback such as a copy button if your addon supports them.
-
-On the web build, the browser's popup blocker can stop the page from opening
-without rejecting the promise. Call `openExternal` directly from a click
-handler, without awaiting a network request in between, and keep a fallback such
-as showing the link with a copy button.
+The promise rejects when the permission is missing, the URL is refused, the user
+declines, or another request is already waiting. Older hosts without this method
+reject the call as an unknown method. Keep a fallback such as showing the link
+with a copy button.
 
 ---
 

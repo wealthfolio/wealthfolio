@@ -2,6 +2,7 @@ import type { AddonContext, Permission, SidebarItemConfig } from "@wealthfolio/a
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
 import { normalizeAddonExternalUrl } from "./addon-external-url";
+import { requestAddonExternalUrlConfirmation } from "./addon-external-url-confirm";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -471,10 +472,16 @@ function createAddonScopedStorage(addonId: string) {
   };
 }
 
+interface AddonHostAPIOptions {
+  /** Name shown to the user when the addon asks to open a page. */
+  addonName?: string;
+  approvedNetworkHosts?: readonly string[];
+}
+
 export function createAddonHostAPI(
   addonId: string,
   permissions?: Permission[],
-  approvedNetworkHosts: readonly string[] = [],
+  { addonName, approvedNetworkHosts = [] }: AddonHostAPIOptions = {},
 ): AddonContext["api"] {
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
@@ -606,6 +613,13 @@ export function createAddonHostAPI(
       },
       openExternalUrl: async (url: string) => {
         const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
+        const confirmed = await requestAddonExternalUrlConfirmation({
+          addonName: addonName || addonId,
+          host: new URL(normalizedUrl).hostname,
+        });
+        if (!confirmed) {
+          throw new Error("The user declined to open the external URL");
+        }
         try {
           await openUrlInBrowser(normalizedUrl);
         } catch {
