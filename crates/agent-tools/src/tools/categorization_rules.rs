@@ -179,8 +179,8 @@ impl AgentTool for ListCategorizationRules {
          (origin user/preset/addon). Each rule matches an activity's notes, \
          description or imported payee name by `pattern` and `matchType`, or its \
          payee by `matchPayeeId`, optionally only for one `activityType`, an \
-         amount condition or one account. It assigns `categoryId` in \
-         `taxonomyId`, sets the payee `payeeId`, or both. When several rules \
+         amount condition or one account. It either assigns `categoryId` in \
+         `taxonomyId` or sets the payee `payeeId`, never both. When several rules \
          match, the highest `priority` wins, separately for the category and \
          for the payee; rules are returned in that order. list_categorization_context already \
          applies these rules, so rows they match do not appear in its \
@@ -440,6 +440,14 @@ impl AgentTool for PreviewCategorizationRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule sets a payee or a category, as `validate_rule_payees` checks.
+    #[test]
+    fn the_listing_says_a_rule_sets_a_payee_or_a_category() {
+        let description = ListCategorizationRules.description();
+        assert!(description.contains("never both"), "{description}");
+        assert!(!description.contains("or both"), "{description}");
+    }
 
     #[test]
     fn addon_id_reads_the_rule_id_prefix() {
