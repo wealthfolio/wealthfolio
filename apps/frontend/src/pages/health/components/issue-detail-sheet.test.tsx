@@ -523,6 +523,50 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByTestId("scroll-area")).not.toContainElement(links[0]);
   });
 
+  it("opens a one-asset row whose provider is off at the asset, with settings first", () => {
+    const assetRoute = "/holdings/119551?tab=quotes&healthContext=price";
+    renderIssueSheet({
+      ...baseIssue,
+      severity: "ERROR",
+      category: "PRICE_STALENESS",
+      code: "quote_sync_provider_off",
+      params: { count: 1, symbol: "119551", provider: "AMFI", providerId: "AMFI" },
+      title: "AMFI is turned off for 119551",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "marketData",
+          code: "PREFERRED_PROVIDER_TURNED_OFF",
+          title: "AMFI is turned off",
+          explanation: "Price sync failed.",
+          evidence: [{ label: "119551", value: "1 failure(s)", route: assetRoute }],
+          actions: [
+            {
+              primary: true,
+              kind: "navigate",
+              route: "/settings/market-data",
+              query: { healthContext: "marketData" },
+              label: "Review Market Data",
+            },
+            {
+              primary: false,
+              kind: "fix",
+              id: "retry_sync",
+              label: "Retry Sync",
+              payload: ["119551"],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /119551/ })).toHaveAttribute("href", assetRoute);
+    const settings = screen.getByRole("link", { name: /View Market Data/i });
+    expect(settings).toHaveAttribute("href", "/settings/market-data?healthContext=marketData");
+    const retry = screen.getByRole("button", { name: /Retry Sync/i });
+    expect(settings.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("runs the primary fix action from the diagnostic action button", async () => {
     const user = userEvent.setup();
     const onRunFixAction = vi.fn();

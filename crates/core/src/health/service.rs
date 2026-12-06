@@ -4533,6 +4533,7 @@ mod tests {
                     last_error: None,
                     market_value: 100_000.0,
                     has_synced_before: true,
+                    turned_off_provider: None,
                 }],
                 &ctx,
             ));

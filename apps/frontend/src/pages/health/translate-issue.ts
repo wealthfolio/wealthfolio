@@ -1,6 +1,7 @@
 import type { FormattingApi } from "@wealthfolio/ui";
 import type { TFunction } from "i18next";
 
+import { getProviderName } from "@/lib/provider-labels";
 import type { EngineActivityIssue, FixAction, HealthIssue, NavigateAction } from "@/lib/types";
 
 // Prefer the translated `health:issues.<code>.<field>` (interpolated with the
@@ -13,8 +14,13 @@ export function translateIssueText(
 ): string {
   const fallback = issue[field];
   if (!issue.code) return fallback;
+  const params: Record<string, unknown> = { ...(issue.params ?? {}) };
+  // Name a provider as Market data settings does.
+  if (typeof params.providerId === "string" && typeof params.provider === "string") {
+    params.provider = getProviderName(t, params.providerId, params.provider);
+  }
   return t(`health:issues.${issue.code}.${field}`, {
-    ...(issue.params ?? {}),
+    ...params,
     defaultValue: fallback,
   });
 }
