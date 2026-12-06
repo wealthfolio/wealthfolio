@@ -205,8 +205,22 @@ async fn a_brand_is_matched_once_and_then_belongs_to_the_user() {
         Some(&serde_json::Value::Null),
         "a cleared field is sent as null"
     );
+    // A rename to a brand's name attaches it, as creating the payee does,
+    // unless the same edit chooses the brand.
     let back = db.rename(&netflix.id, "Netflix").await.unwrap();
-    assert_eq!(back.brand_key, None, "a rename never matches again");
+    assert_eq!(back.brand_key.as_deref(), Some("netflix"));
+    let rename = |name: &str, brand_key: Option<&str>| UpdatePayee {
+        name: Some(name.to_string()),
+        ..patch(brand_key)
+    };
+    let chosen = db
+        .service
+        .update(&netflix.id, rename("Spotify", None))
+        .await
+        .unwrap();
+    assert_eq!(chosen.brand_key, None);
+    let same_name = db.rename(&netflix.id, " SPOTIFY ").await.unwrap();
+    assert_eq!(same_name.brand_key, None, "the name did not change");
     assert!(db
         .service
         .update(&netflix.id, patch(Some("not-a-brand")))
@@ -228,6 +242,15 @@ async fn a_rename_cannot_take_a_shown_payees_name() {
     db.rename(&cafe.id, "Roaster")
         .await
         .expect("a merged payee's name is free");
+
+    // The name then finds the payee renamed to it, also when the payee the
+    // merged one shows is older.
+    let target = db.create("Target").await;
+    let merged = db.create("Merged").await;
+    db.service.merge(&merged.id, &target.id).await.unwrap();
+    let renamed = db.create("Other").await;
+    db.rename(&renamed.id, "Merged").await.unwrap();
+    assert_eq!(db.create("MERGED").await.id, renamed.id);
 }
 
 #[tokio::test]
