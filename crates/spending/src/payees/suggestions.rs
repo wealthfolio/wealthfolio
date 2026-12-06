@@ -4,7 +4,7 @@
 
 use wealthfolio_core::activities::MAX_PAYEE_NAME_CHARS;
 
-use super::{brands, normalize_payee_name};
+use super::{brands, is_separator, normalize_payee_name};
 
 /// A name is proposed for a group of at least this many transactions. Texts
 /// seen once are left to the user.
@@ -173,7 +173,9 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
             words.push(word);
         }
     }
-    let start = words.iter().position(|word| !GENERIC.contains(word))?;
+    let start = words
+        .iter()
+        .position(|word| !GENERIC.contains(word) && names_something(word))?;
     let mut words = words.split_off(start);
     if words.last().is_some_and(|word| REGIONS.contains(word)) && words.len() > 1 {
         words.pop();
@@ -188,10 +190,12 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
     if let Some(brand) = leading_brand(&words) {
         return Some(SuggestedPayee::brand(brand));
     }
-    if words
-        .iter()
-        .all(|word| AGGREGATORS.contains(word) || GENERIC.contains(word) || REGIONS.contains(word))
-    {
+    if words.iter().all(|word| {
+        AGGREGATORS.contains(word)
+            || GENERIC.contains(word)
+            || REGIONS.contains(word)
+            || !names_something(word)
+    }) {
         return None;
     }
     let name = words
@@ -223,9 +227,15 @@ fn is_aggregator(text: &str, word: &str) -> bool {
                 .any(|(at, _)| text[at + word.len()..].trim_start().starts_with('*')))
 }
 
-/// A word without the signs around it.
+/// A word without the punctuation around it, as names are compared: `&`,
+/// `+` and marks stay, so `OAK & ASH` is not `OAK ASH`.
 fn clean(word: &str) -> &str {
-    word.trim_matches(|c: char| !c.is_alphanumeric())
+    word.trim_matches(is_separator)
+}
+
+/// Whether a word has a letter or a digit: `&` alone names no one.
+fn names_something(word: &str) -> bool {
+    word.chars().any(char::is_alphanumeric)
 }
 
 /// A store or phone number, an order reference or a web address: what ends
@@ -373,6 +383,16 @@ mod tests {
         assert_ne!(
             key("NORTH COUNTY ANIMAL HOSPITAL #12"),
             key("NORTH COUNTY ANIMAL PHARMACY #34")
+        );
+        // `&`, `+` and a mark written apart are part of the name.
+        assert_ne!(key("OAK & ASH #12"), key("OAK ASH #34"));
+        assert_ne!(
+            key("\u{304b}\u{304d}\u{3099} #12"),
+            key("\u{304b}\u{304d} #34")
+        );
+        assert_eq!(
+            suggested_payee_name("OAK & ASH #12").as_deref(),
+            Some("Oak & Ash")
         );
     }
 
