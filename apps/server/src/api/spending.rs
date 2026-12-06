@@ -118,11 +118,16 @@ fn spawn_auto_categorize(state: &AppState, account_ids: Vec<String>) {
     let rules_service = state.categorization_rules_service.clone();
     tokio::spawn(async move {
         match rules_service
-            .rerun_all(&account_ids, /* only_uncategorized */ true)
+            .rerun_detailed(&account_ids, /* only_uncategorized */ true)
             .await
         {
-            Ok(count) if count > 0 => {
-                tracing::info!("Auto-categorization matched {} transaction(s)", count);
+            // What was written, not what matched: most matches change nothing.
+            Ok(summary) if summary.decisions.changed > 0 || summary.payees_changed > 0 => {
+                tracing::info!(
+                    "Auto-categorization changed {} categories and {} payees",
+                    summary.decisions.changed,
+                    summary.payees_changed
+                );
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("Auto-categorization failed: {}", e),
@@ -542,6 +547,10 @@ async fn set_activity_payees(
         .cash_activity_service
         .set_payee(&body.activity_ids, body.payee_id)
         .await?;
+    state
+        .categorization_rules_service
+        .categorize_by_payee(&body.activity_ids)
+        .await;
     Ok(())
 }
 
@@ -562,6 +571,10 @@ async fn set_unresolved_payees(
         .cash_activity_service
         .set_unresolved_payees(&body.activity_ids, body.payee_id)
         .await?;
+    state
+        .categorization_rules_service
+        .categorize_by_payee(&body.activity_ids)
+        .await;
     Ok(Json(count))
 }
 

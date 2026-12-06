@@ -1,4 +1,6 @@
 use crate::activity_assignments::{ActivityTaxonomyAssignment, BulkCategoryAssignment};
+use std::collections::HashMap;
+
 use anyhow::Result;
 use async_trait::async_trait;
 
@@ -33,9 +35,21 @@ pub trait CashActivityServiceTrait: Send + Sync {
         Err(anyhow::anyhow!("Payees unavailable"))
     }
 
+    /// The accounts of these transactions, when their payees may all be
+    /// changed.
+    async fn payee_accounts(&self, _activity_ids: &[String]) -> Result<Vec<String>> {
+        Err(anyhow::anyhow!("Payees unavailable"))
+    }
+
     /// The payees, for reading a rule's references as they are shown.
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         Ok(PayeeDirectory::default())
+    }
+
+    /// The payee shown for each of these transactions that has one, by
+    /// transaction.
+    async fn payee_names(&self, _activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        Ok(HashMap::new())
     }
 
     async fn set_event_reviewed(
@@ -90,8 +104,16 @@ impl CashActivityServiceTrait for CashActivityService {
         CashActivityService::resume_payees(self, activity_ids).await
     }
 
+    async fn payee_accounts(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        CashActivityService::payee_accounts(self, activity_ids).await
+    }
+
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         CashActivityService::payee_directory(self).await
+    }
+
+    async fn payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        CashActivityService::payee_names(self, activity_ids).await
     }
 
     async fn set_event_reviewed(

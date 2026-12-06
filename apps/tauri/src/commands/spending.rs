@@ -77,11 +77,15 @@ fn spawn_auto_categorize(context: Arc<ServiceContext>, account_ids: Vec<String>)
         // Keep the context alive so database maintenance can see this job.
         match context
             .categorization_rules_service()
-            .rerun_all(&account_ids, /* only_uncategorized */ true)
+            .rerun_detailed(&account_ids, /* only_uncategorized */ true)
             .await
         {
-            Ok(count) if count > 0 => {
-                info!("Auto-categorization matched {} transaction(s)", count);
+            // What was written, not what matched: most matches change nothing.
+            Ok(summary) if summary.decisions.changed > 0 || summary.payees_changed > 0 => {
+                info!(
+                    "Auto-categorization changed {} categories and {} payees",
+                    summary.decisions.changed, summary.payees_changed
+                );
             }
             Ok(_) => {}
             Err(e) => warn!("Auto-categorization failed: {}", e),
@@ -600,7 +604,12 @@ pub async fn set_activity_payees(
         .cash_activity_service()
         .set_payee(&activity_ids, payee_id)
         .await
-        .map_err(|e| format!("Failed to set payee: {}", e))
+        .map_err(|e| format!("Failed to set payee: {}", e))?;
+    context
+        .categorization_rules_service()
+        .categorize_by_payee(&activity_ids)
+        .await;
+    Ok(())
 }
 
 /// Sets a payee by hand on the transactions that still have none. Returns how
@@ -612,11 +621,16 @@ pub async fn set_unresolved_payees(
     state: ProfileAccess,
 ) -> Result<usize, String> {
     let context = state.context()?;
-    context
+    let count = context
         .cash_activity_service()
         .set_unresolved_payees(&activity_ids, payee_id)
         .await
-        .map_err(|e| format!("Failed to set payee: {}", e))
+        .map_err(|e| format!("Failed to set payee: {}", e))?;
+    context
+        .categorization_rules_service()
+        .categorize_by_payee(&activity_ids)
+        .await;
+    Ok(count)
 }
 
 /// The transactions similar to this one that have no payee yet.
