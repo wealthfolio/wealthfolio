@@ -10,7 +10,7 @@ use axum::{
     extract::State,
     http::{
         header::{AUTHORIZATION, COOKIE, SET_COOKIE},
-        HeaderMap, HeaderValue, Request, StatusCode,
+        HeaderMap, HeaderName, HeaderValue, Request, StatusCode,
     },
     middleware::Next,
     response::{IntoResponse, Response},
@@ -70,6 +70,13 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>(state: AuthState) -> axum
         .burst_size(5)
         .finish()
         .expect("valid governor config");
+    // Rate limit the one-time code redemption the same way: codes are
+    // 256-bit random, but a guessed-code spray costs nothing to refuse.
+    let oidc_code_governor = GovernorConfigBuilder::default()
+        .per_second(12)
+        .burst_size(5)
+        .finish()
+        .expect("valid governor config");
 
     axum::Router::new()
         .route("/auth/status", get(auth_status))
@@ -87,6 +94,11 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>(state: AuthState) -> axum
         .route(
             "/auth/oidc/callback",
             get(oidc::oidc_callback).layer(GovernorLayer::new(oidc_governor)),
+        )
+        .route(
+            "/auth/oidc/code",
+            axum::routing::post(oidc::oidc_redeem_code)
+                .layer(GovernorLayer::new(oidc_code_governor)),
         )
         .with_state(state)
 }
@@ -169,6 +181,11 @@ pub struct LoginRequest {
 pub struct LoginResponse {
     pub authenticated: bool,
     pub expires_in: u64,
+    /// The session JWT, only when the login asked for a Bearer-token
+    /// session (see `TOKEN_SESSION_REQUEST_HEADER`). Plain browsers never
+    /// see this key; they authenticate with the `Set-Cookie` session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -273,12 +290,19 @@ impl AuthManager {
 
     /// Mints a fresh session JWT and builds the `Set-Cookie` value for it.
     /// Shared by password login and OIDC callback so both yield the same session.
-    /// Returns `(set_cookie_value, ttl_secs)`.
-    pub fn issue_session_cookie(&self, headers: &HeaderMap) -> Result<(String, u64), AuthError> {
+    /// Returns `(token, set_cookie_value, ttl_secs)`. The token is returned
+    /// alongside the cookie so login can hand the SAME token to a Bearer
+    /// client: the profile scope is bound to the token's session id, so a
+    /// second mint would make cookie calls and Bearer calls belong to two
+    /// different owners and every Bearer call would 423.
+    pub fn issue_session_cookie(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(String, String, u64), AuthError> {
         let token = self.issue_token()?;
         let ttl_secs = self.expires_in().as_secs();
         let cookie = build_session_cookie(&token, ttl_secs, self.should_secure_cookie(headers));
-        Ok((cookie, ttl_secs))
+        Ok((token, cookie, ttl_secs))
     }
 
     /// Resolve whether the `Secure` cookie attribute should be set for this request.
@@ -385,6 +409,27 @@ pub fn decode_secret_key(raw: &str) -> anyhow::Result<Vec<u8>> {
 
 const SESSION_COOKIE_NAME: &str = "wf_session";
 
+/// Login request header a Remote Mode client sends (`x-wf-token-session: 1`)
+/// to ask for the session JWT in the JSON body as well as the cookie.
+/// WebKit (Tauri WKWebView) drops cross-site cookies even with
+/// `SameSite=None; Secure`, so the Tauri shell authenticates with the Bearer
+/// token instead; plain browsers keep the cookie and never send this.
+pub(crate) const TOKEN_SESSION_REQUEST_HEADER: &str = "x-wf-token-session";
+/// Response header carrying a refreshed session JWT when the request
+/// authenticated with `Authorization: Bearer`. Cookie clients keep the
+/// `Set-Cookie` refresh only. The frontend reads this cross-origin, so CORS
+/// must expose it (see `api::cors_layer`).
+pub(crate) const SESSION_TOKEN_RESPONSE_HEADER: &str = "x-wf-session-token";
+
+/// True when the login request asks for the session token in the response
+/// body (see `TOKEN_SESSION_REQUEST_HEADER`).
+pub(crate) fn wants_token_session(headers: &HeaderMap) -> bool {
+    headers
+        .get(TOKEN_SESSION_REQUEST_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "1")
+}
+
 fn build_session_cookie(token: &str, max_age_secs: u64, secure: bool) -> String {
     let secure_attr = if secure { "; Secure" } else { "" };
     format!(
@@ -405,11 +450,21 @@ pub async fn login(
 ) -> Result<Response, AuthError> {
     let auth = state.auth.as_ref().ok_or(AuthError::NotConfigured)?.clone();
     auth.verify_password(&payload.password)?;
-    let (cookie_value, ttl_secs) = auth.issue_session_cookie(&headers)?;
+    let (session_token, cookie_value, ttl_secs) = auth.issue_session_cookie(&headers)?;
+    // Bearer-token clients (Tauri shell) get the SAME token in the body
+    // that the cookie carries (see `issue_session_cookie`): the profile
+    // scope is bound to the token's session id. Browsers keep the
+    // cookie-only shape (no `token` key).
+    let token = if wants_token_session(&headers) {
+        Some(session_token)
+    } else {
+        None
+    };
 
     let body = LoginResponse {
         authenticated: true,
         expires_in: ttl_secs,
+        token,
     };
 
     let mut response = Json(body).into_response();
@@ -501,6 +556,11 @@ pub(crate) async fn require_backup_session(
 
     let token = extract_token(&request)?;
     let claims = auth.validate_token(&token)?;
+    // Bearer clients (Tauri shell) cannot read the refreshed cookie, so a
+    // sliding refresh must also return the new token in a response header.
+    // Cookie clients ignore that header. `extract_token` above already
+    // proved a present `Authorization` header is a valid Bearer token.
+    let used_bearer = request.headers().contains_key(AUTHORIZATION);
 
     // Sliding session: refresh the cookie when past 50% of TTL
     let needs_refresh = claims.sid.is_empty() || auth.should_refresh(&claims);
@@ -523,6 +583,13 @@ pub(crate) async fn require_backup_session(
             let cookie = build_session_cookie(&new_token, ttl_secs, secure.unwrap_or(false));
             if let Ok(val) = HeaderValue::from_str(&cookie) {
                 response.headers_mut().insert(SET_COOKIE, val);
+            }
+            if used_bearer {
+                if let Ok(val) = HeaderValue::from_str(&new_token) {
+                    response
+                        .headers_mut()
+                        .insert(HeaderName::from_static(SESSION_TOKEN_RESPONSE_HEADER), val);
+                }
             }
         }
     }
@@ -722,5 +789,179 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
         assert_eq!(error.into_response().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    fn login_manager() -> Arc<AuthManager> {
+        Arc::new(
+            AuthManager::new(&AuthConfig {
+                password_hash: Some(
+                    "$argon2id$v=19$m=4096,t=3,p=1$d2VhbHRoZm9saW8tc2FsdA$H+IzgsqdErEeLxJGkDfCqgOLLhq9LURZCFy+YZAygFg"
+                        .into(),
+                ),
+                jwt_secret: vec![0u8; 32],
+                access_token_ttl: Duration::from_secs(3600),
+                cookie_secure: CookieSecurePolicy::Auto,
+            })
+            .unwrap(),
+        )
+    }
+
+    async fn login_body(
+        manager: Arc<AuthManager>,
+        token_header: bool,
+    ) -> (serde_json::Value, Option<String>) {
+        let mut headers = HeaderMap::new();
+        if token_header {
+            headers.insert(TOKEN_SESSION_REQUEST_HEADER, HeaderValue::from_static("1"));
+        }
+        let state = AuthState {
+            auth: Some(manager),
+            oidc: None,
+        };
+        let response = login(
+            State(state),
+            headers,
+            Json(LoginRequest {
+                password: "correct horse battery staple".to_string(),
+            }),
+        )
+        .await
+        .unwrap();
+        let cookie_token = response
+            .headers()
+            .get(SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                v.split(';')
+                    .next()
+                    .and_then(|pair| pair.trim().strip_prefix("wf_session="))
+                    .map(str::to_string)
+            });
+        assert!(
+            cookie_token.is_some(),
+            "login still sets the cookie session"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (serde_json::from_slice(&body).unwrap(), cookie_token)
+    }
+
+    #[test]
+    fn wants_token_session_only_for_header_value_1() {
+        let mut headers = HeaderMap::new();
+        assert!(!wants_token_session(&headers));
+        headers.insert(TOKEN_SESSION_REQUEST_HEADER, HeaderValue::from_static("0"));
+        assert!(!wants_token_session(&headers));
+        headers.insert(TOKEN_SESSION_REQUEST_HEADER, HeaderValue::from_static("1"));
+        assert!(wants_token_session(&headers));
+    }
+
+    #[tokio::test]
+    async fn login_with_token_header_returns_valid_token() {
+        let manager = login_manager();
+        let (value, cookie_token) = login_body(manager.clone(), true).await;
+        assert_eq!(value["authenticated"], true);
+        let token = value["token"]
+            .as_str()
+            .expect("token field present with the request header");
+        manager.validate_token(token).unwrap();
+        // The body token MUST be the same token the cookie carries: the
+        // profile scope is bound to the token's session id, so a second
+        // mint would make cookie calls and Bearer calls belong to two
+        // different owners (every Bearer call would 423).
+        assert_eq!(Some(token), cookie_token.as_deref());
+    }
+
+    #[tokio::test]
+    async fn login_without_token_header_returns_no_token() {
+        let manager = login_manager();
+        let (value, _cookie_token) = login_body(manager, false).await;
+        assert_eq!(value["authenticated"], true);
+        assert!(
+            value.get("token").is_none(),
+            "plain browsers keep the cookie-only shape"
+        );
+    }
+
+    /// A token minted 2000s ago against a 3600s TTL: past the 50% sliding
+    /// refresh threshold but still valid.
+    fn aged_token() -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as usize;
+        let claims = Claims {
+            sub: "wealthfolio-web".to_string(),
+            iat: now - 2000,
+            exp: now + 1600,
+            sid: uuid::Uuid::new_v4().to_string(),
+        };
+        encode(
+            &Header::default(),
+            &claims,
+            &EncodingKey::from_secret(&[0u8; 32]),
+        )
+        .unwrap()
+    }
+
+    async fn refresh_response_headers(token: &str, use_bearer: bool) -> HeaderMap {
+        let manager = Arc::new(make_manager(CookieSecurePolicy::Auto));
+        let app = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn_with_state(
+                Some(manager),
+                require_backup_session,
+            ));
+        let request = if use_bearer {
+            Request::builder()
+                .uri("/")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        } else {
+            Request::builder()
+                .uri("/")
+                .header(COOKIE, format!("{SESSION_COOKIE_NAME}={token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        use tower::ServiceExt;
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response.headers().clone()
+    }
+
+    #[tokio::test]
+    async fn refresh_emits_token_header_for_bearer_only() {
+        let manager = Arc::new(make_manager(CookieSecurePolicy::Auto));
+        let aged = aged_token();
+        let bearer_headers = refresh_response_headers(&aged, true).await;
+        assert!(
+            bearer_headers.contains_key(SET_COOKIE),
+            "refresh still sets the cookie"
+        );
+        let refreshed = bearer_headers
+            .get(SESSION_TOKEN_RESPONSE_HEADER)
+            .expect("Bearer refresh carries the new token in a header")
+            .to_str()
+            .unwrap()
+            .to_string();
+        manager.validate_token(&refreshed).unwrap();
+
+        let cookie_headers = refresh_response_headers(&aged, false).await;
+        assert!(cookie_headers.contains_key(SET_COOKIE));
+        assert!(
+            !cookie_headers.contains_key(SESSION_TOKEN_RESPONSE_HEADER),
+            "cookie clients get the refresh in the cookie only"
+        );
+
+        let fresh = manager.issue_token().unwrap();
+        let fresh_headers = refresh_response_headers(&fresh, true).await;
+        assert!(
+            !fresh_headers.contains_key(SESSION_TOKEN_RESPONSE_HEADER),
+            "no refresh, no token header"
+        );
+        assert!(!fresh_headers.contains_key(SET_COOKIE));
     }
 }

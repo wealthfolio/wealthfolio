@@ -1,10 +1,10 @@
 import type { BackupFailure } from "./backup-error";
 import { DatabaseIcon } from "@phosphor-icons/react/dist/csr/Database";
-import { getDatabaseBackupDownloadUrl, isWeb, openDatabaseBackupFolder } from "@/adapters";
+import { downloadDatabaseBackup, isWeb, openDatabaseBackupFolder } from "@/adapters";
 import { usePlatform } from "@/hooks/use-platform";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useDateFormatting, buttonVariants, useLocalizationSettings } from "@wealthfolio/ui";
+import { useDateFormatting, useLocalizationSettings } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
@@ -53,6 +53,36 @@ export function BackupRestoreForm() {
   );
   const [deleting, setDeleting] = useState<SelectedBackup | null>(null);
   const [original, setOriginal] = useState<SelectedBackup | null>(null);
+  const [downloadError, setDownloadError] = useState<{
+    filename: string;
+    message: string;
+  } | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const handleDownloadOriginal = async () => {
+    if (!original || downloading) return;
+    const { filename } = original;
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      // Authenticated download: a plain <a href> cannot send the
+      // Authorization header and 401s in the Remote Mode shell.
+      await downloadDatabaseBackup(filename);
+      // Only close this dialog: an earlier download finishing must not
+      // close a dialog opened for a different backup meanwhile.
+      setOriginal((current) => (current?.filename === filename ? null : current));
+    } catch {
+      // Keep the error with the backup that produced it: a late failure
+      // from A must not greet B's dialog if the user switched meanwhile.
+      setDownloadError({
+        filename,
+        message: t("settings:backup_original_download_failed", {
+          defaultValue: "Could not download that backup. Try again.",
+        }),
+      });
+    } finally {
+      setDownloading(false);
+    }
+  };
   const busy = create.isPending || remove.isPending || exporting !== null || restoring !== null;
   const canOpenFolder = !isWeb && !!platform?.is_desktop;
   const latest = backups.data?.reduce<Date | null>((newest, backup) => {
@@ -242,7 +272,12 @@ export function BackupRestoreForm() {
                             ? {
                                 icon: Icons.FileArchive,
                                 label: t("settings:backup_original_advanced"),
-                                onSelect: () => setOriginal(selected),
+                                onSelect: () => {
+                                  // A stale error from the previous backup
+                                  // must not greet the new dialog.
+                                  setDownloadError(null);
+                                  setOriginal(selected);
+                                },
                               }
                             : {
                                 icon: Icons.Download,
@@ -302,19 +337,20 @@ export function BackupRestoreForm() {
               <DialogTitle>{t("settings:backup_original_advanced")}</DialogTitle>
               <DialogDescription>{t("settings:backup_original_warning")}</DialogDescription>
             </DialogHeader>
+            {downloadError && downloadError.filename === original?.filename ? (
+              <p className="text-destructive text-sm" role="alert">
+                {downloadError.message}
+              </p>
+            ) : null}
             <DialogFooter>
               <Button variant="ghost" onClick={() => setOriginal(null)}>
                 {t("common:cancel")}
               </Button>
               {original && (
-                <a
-                  href={getDatabaseBackupDownloadUrl(original.filename)}
-                  onClick={() => setOriginal(null)}
-                  className={buttonVariants()}
-                >
+                <Button onClick={handleDownloadOriginal} disabled={downloading}>
                   <Icons.Download aria-hidden />
                   {t("settings:backup_original_save")}
-                </a>
+                </Button>
               )}
             </DialogFooter>
           </DialogContent>

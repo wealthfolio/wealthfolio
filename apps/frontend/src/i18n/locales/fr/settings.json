@@ -2018,5 +2018,12 @@
       "internalTransfer": "Virement interne",
       "notExternal": "Non marqué comme externe"
     }
+  },
+  "remoteMode": {
+    "changeServer": "Changer de serveur",
+    "connectionFailed": "Connexion impossible. Vérifiez que le serveur est accessible et que l’authentification est activée.",
+    "setup": {
+      "authRequired": "Activez l’authentification par mot de passe ou l’authentification unique sur ce serveur pour utiliser le mode distant."
+    }
   }
 }
