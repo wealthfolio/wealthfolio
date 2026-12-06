@@ -303,6 +303,7 @@ describe("new accounts after a broker sync", () => {
 
     // The run created a card, then failed before it could report it.
     mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase"), waiting("card", "Citi")]);
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     fire("listenBrokerSyncError", { error: "account 2 failed" });
 
     await waitFor(() => expect(mocks.toast.custom).toHaveBeenCalledTimes(1));
@@ -312,6 +313,27 @@ describe("new accounts after a broker sync", () => {
     expect(renderToast().props.accounts).toEqual([
       { localAccountId: "card", institutionName: "Citi" },
     ]);
+    // The run may also have put the card in Spending; the review must not show stale settings.
+    expect(invalidate).toHaveBeenCalledWith();
+    invalidate.mockRestore();
+  });
+
+  it("does not reuse a finished run's snapshot for a later error", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+    fire("listenBrokerSyncComplete", { success: true, message: "ok" });
+
+    // A later run fails before it starts; the card from another source is not its doing.
+    mocks.getAccounts.mockResolvedValue([waiting("old", "Chase"), waiting("card", "Citi")]);
+    fire("listenBrokerSyncError", { error: "client not ready" });
+
+    await act(() => Promise.resolve());
+    expect(mocks.getAccounts).toHaveBeenCalledTimes(1);
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+    mocks.getAccounts.mockResolvedValue([]);
   });
 
   it("announces nothing when a failed sync left no new account waiting", async () => {
