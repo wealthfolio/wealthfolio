@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   acceptSuggestions: vi.fn(),
   undoSuggestions: vi.fn(),
   usage: vi.fn(),
+  matching: vi.fn(),
   createPayee: vi.fn(),
   updatePayee: vi.fn(),
   mergePayee: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock("@/features/spending/adapters/payees", () => ({
   getPayeeUsage: () => mocks.usage(),
   getPayeeSuggestions: () => Promise.resolve(mocks.suggestions),
   getLookalikePayees: () => Promise.resolve(mocks.lookalikes),
+  getPayeeMatching: (id: string) => mocks.matching(id),
   acceptPayeeSuggestions: mocks.acceptSuggestions,
   undoPayeeSuggestions: mocks.undoSuggestions,
   listPayeeBrands: () =>
@@ -134,6 +136,7 @@ beforeEach(() => {
     payee("p-2", "Corner Cafe", { icon: "Coffee", color: "#ef4444" }),
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 0 });
   mocks.suggestions = [];
   mocks.lookalikes = [];
   mocks.rules = [];
@@ -222,6 +225,36 @@ it("lists the rules that set a payee in its sheet, and adds, edits and removes t
     expect(screen.queryByRole("dialog", { name: "Add rule" })).not.toBeInTheDocument(),
   );
   expect(mocks.updatePayee).not.toHaveBeenCalled();
+});
+
+it("shows the bank texts that find a payee in its sheet, the first five of them", async () => {
+  const texts = ["NETFLIX DIGITAL", "NFLX STREAM", "NETFLIX", "NFLX DVD", "NETFLIX INC", "NFLX 2"];
+  mocks.matching.mockResolvedValue({
+    texts: texts.map((text, index) => ({ text, transactionCount: 6 - index })),
+    unmatchedCount: 0,
+  });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Netflix/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(
+    await sheet.findByText("New transactions get this payee when their bank text is one of these."),
+  ).toBeInTheDocument();
+  expect(sheet.getByText("NETFLIX DIGITAL")).toBeInTheDocument();
+  expect(sheet.getByText("6 transactions")).toBeInTheDocument();
+  expect(sheet.getByText("NETFLIX INC")).toBeInTheDocument();
+  expect(sheet.queryByText("NFLX 2")).not.toBeInTheDocument();
+  expect(sheet.getByText("1 more text")).toBeInTheDocument();
+  expect(mocks.matching).toHaveBeenCalledWith("p-1");
+});
+
+it("says when no bank text finds a payee", async () => {
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 3 });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(
+    await sheet.findByText("No bank text finds this payee yet. A rule can match new transactions."),
+  ).toBeInTheDocument();
 });
 
 it("lists payees by name with their totals, and shows one with its details", async () => {

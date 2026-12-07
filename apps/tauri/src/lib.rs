@@ -364,6 +364,7 @@ pub fn run() {
             commands::spending::delete_payee,
             commands::spending::get_payee_usage,
             commands::spending::get_lookalike_payees,
+            commands::spending::get_payee_matching,
             commands::spending::get_subscriptions,
             commands::spending::decide_subscription,
             commands::spending::update_subscription,
