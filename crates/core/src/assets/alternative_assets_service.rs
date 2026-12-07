@@ -737,7 +737,9 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                         &request.asset_id,
                         request.name.as_deref(),
                         Some(&display_code),
-                        updated_metadata.clone(),
+                        // An empty result still has to be written, or clearing the
+                        // last detail would leave the stored one in place.
+                        Some(updated_metadata.clone().unwrap_or_else(|| json!({}))),
                         request.notes.as_deref(),
                     )
                     .await?;

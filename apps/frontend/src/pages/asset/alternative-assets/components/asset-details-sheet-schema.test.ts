@@ -267,17 +267,33 @@ it("sends a cleared description or address so the saved one is removed", () => {
     AlternativeAssetKind.PRECIOUS_METAL,
     AlternativeAssetKind.OTHER,
   ]) {
-    const values = getDefaultDetailsFormValues(kind, "Asset", { description: "Old" });
-    expect(formValuesToMetadata({ ...values, description: "" } as typeof values)).toHaveProperty(
-      "description",
-      "",
-    );
+    const saved = { description: "Old" };
+    const values = getDefaultDetailsFormValues(kind, "Asset", saved);
+    expect(
+      formValuesToMetadata({ ...values, description: "" } as typeof values, saved),
+    ).toHaveProperty("description", "");
   }
-  const property = getDefaultDetailsFormValues(AlternativeAssetKind.PROPERTY, "Home", {
-    address: "1 Main St",
-  });
-  expect(formValuesToMetadata({ ...property, address: "" } as typeof property)).toHaveProperty(
-    "address",
-    "",
+  const savedProperty = { address: "1 Main St" };
+  const property = getDefaultDetailsFormValues(
+    AlternativeAssetKind.PROPERTY,
+    "Home",
+    savedProperty,
   );
+  expect(
+    formValuesToMetadata({ ...property, address: "" } as typeof property, savedProperty),
+  ).toHaveProperty("address", "");
+});
+
+it("leaves out a description or address that was already blank", () => {
+  for (const kind of [
+    AlternativeAssetKind.VEHICLE,
+    AlternativeAssetKind.COLLECTIBLE,
+    AlternativeAssetKind.PRECIOUS_METAL,
+    AlternativeAssetKind.OTHER,
+  ]) {
+    const values = getDefaultDetailsFormValues(kind, "Asset", {});
+    expect(formValuesToMetadata(values, {})).not.toHaveProperty("description");
+  }
+  const property = getDefaultDetailsFormValues(AlternativeAssetKind.PROPERTY, "Home", {});
+  expect(formValuesToMetadata(property, {})).not.toHaveProperty("address");
 });
