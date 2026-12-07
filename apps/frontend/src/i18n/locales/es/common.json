@@ -31,7 +31,7 @@
   "addon_load_failed": "No se pudo cargar la vista del complemento",
   "addon_start_failed": "No se pudo iniciar el complemento «{{id}}»",
   "addon_open_external_title": "¿Abrir página externa?",
-  "addon_open_external_desc": "El complemento {{addonName}} quiere abrir {{host}} en tu navegador.",
+  "addon_open_external_desc": "El complemento <addon/> quiere abrir <destination/> en tu navegador.",
   "addon_open_external_confirm": "Abrir",
   "refresh": "Actualizar",
   "export": "Exportar",

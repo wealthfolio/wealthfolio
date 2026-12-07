@@ -616,7 +616,8 @@ export function createAddonHostAPI(
         const confirmed = await requestAddonExternalUrlConfirmation({
           addonId,
           addonName: addonName || addonId,
-          host: new URL(normalizedUrl).hostname,
+          // `host` keeps a non-default port, so the user sees where the page opens.
+          host: new URL(normalizedUrl).host,
         });
         if (!confirmed) {
           throw new Error("The user declined to open the external URL");

@@ -252,6 +252,17 @@ describe("addon external links", () => {
     expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/first");
   });
 
+  it("shows a non-default port with the host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation.openExternal("https://auth.provider.example:8443/start");
+    const request = await answerConfirmation(true);
+    await opening;
+
+    expect(request?.host).toBe("auth.provider.example:8443");
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example:8443/start");
+  });
+
   it("refuses without asking while the dialog is unmounted", async () => {
     unmountDialog();
     const api = createAddonHostAPI("bank-addon", permissions, options);

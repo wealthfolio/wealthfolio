@@ -31,7 +31,7 @@
   "addon_load_failed": "애드온 보기를 불러오지 못했습니다",
   "addon_start_failed": "'{{id}}' 애드온을 시작하지 못했습니다",
   "addon_open_external_title": "외부 페이지를 열까요?",
-  "addon_open_external_desc": "{{addonName}} 애드온이 브라우저에서 {{host}}을(를) 열려고 합니다.",
+  "addon_open_external_desc": "<addon/> 애드온이 브라우저에서 <destination/>을(를) 열려고 합니다.",
   "addon_open_external_confirm": "열기",
   "refresh": "새로고침",
   "export": "내보내기",
