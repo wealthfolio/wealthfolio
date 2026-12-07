@@ -4351,6 +4351,76 @@ pub(crate) mod tests {
             Some("oaa1-xstu")
         );
         assert_eq!(asset_service.get_assets().unwrap().len(), 1);
+        assert!(
+            asset_service
+                .resolve_import_asset_input_batches
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "searched for a listing"
+        );
+    }
+
+    /// Sync asks no provider about option contracts or tickers it already
+    /// holds: they take the broker's currency or the stored asset's, and the
+    /// spec carries it, so creating the asset asks nothing either.
+    #[tokio::test]
+    async fn sync_asks_no_provider_about_options_or_stored_tickers() {
+        let account = create_test_account("acc-usd", "USD");
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(account.clone());
+        let asset_service = Arc::new(MockAssetService::new());
+        let mut listed = create_test_asset_with_instrument(
+            "oaa1-xstu",
+            "OAA1",
+            Some("XSTU"),
+            Some(InstrumentType::Equity),
+            "EUR",
+        );
+        listed.instrument_key = Some("EQUITY:OAA1@XSTU".to_string());
+        asset_service.add_asset(listed);
+        // Its quote lookup panics, so any provider call fails the test.
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            Arc::new(RecordingQuoteService::default()),
+        );
+        let mut option_buy = broker_buy(&account.id, "AAPL260116C00200000", "USD");
+        option_buy.asset.as_mut().unwrap().instrument_type = Some("OPTION".to_string());
+        option_buy.amount = Some(dec!(25000));
+
+        let result = service
+            .prepare_activities_for_sync(
+                vec![option_buy, broker_buy(&account.id, "OAA1", "USD")],
+                &account,
+            )
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert!(
+            asset_service
+                .resolve_import_asset_input_batches
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "searched for a listing"
+        );
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let spec_for = |symbol: &str| {
+            batches[0]
+                .iter()
+                .find(|spec| spec.instrument_symbol.as_deref() == Some(symbol))
+                .unwrap()
+        };
+        let option = spec_for("AAPL260116C00200000");
+        assert_eq!(option.instrument_exchange_mic, None);
+        assert_eq!(option.requested_quote_ccy.as_deref(), Some("USD"));
+        let stored = spec_for("OAA1");
+        assert_eq!(stored.id.as_deref(), Some("oaa1-xstu"));
+        assert_eq!(stored.requested_quote_ccy.as_deref(), Some("EUR"));
     }
 
     #[tokio::test]

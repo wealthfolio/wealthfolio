@@ -107,6 +107,54 @@ type SymbolResolutionKey = (String, String, Option<String>);
 use uuid::Uuid;
 use wealthfolio_market_data::{canonicalize_exchange_mic, mic_to_currency};
 
+/// The stored assets, read once for a batch of activities and looked up for
+/// each row, so a page of broker activities doesn't list the table per row.
+struct StoredAssetIndex {
+    assets: Vec<Asset>,
+    by_instrument_key: HashMap<String, usize>,
+    by_symbol: HashMap<String, Vec<usize>>,
+}
+
+impl StoredAssetIndex {
+    fn new(assets: Vec<Asset>) -> Self {
+        let mut by_instrument_key = HashMap::new();
+        let mut by_symbol: HashMap<String, Vec<usize>> = HashMap::new();
+        for (idx, asset) in assets.iter().enumerate() {
+            if let Some(key) = &asset.instrument_key {
+                by_instrument_key.entry(key.clone()).or_insert(idx);
+            }
+            if let Some(symbol) = &asset.instrument_symbol {
+                by_symbol
+                    .entry(symbol.trim().to_uppercase())
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        Self {
+            assets,
+            by_instrument_key,
+            by_symbol,
+        }
+    }
+
+    /// The first stored asset with this instrument key.
+    fn with_instrument_key(&self, key: &str) -> Option<&Asset> {
+        self.by_instrument_key
+            .get(key)
+            .and_then(|idx| self.assets.get(*idx))
+    }
+
+    /// Stored assets whose symbol is `symbol`, ignoring case and surrounding
+    /// spaces, in stored order.
+    fn with_symbol(&self, symbol: &str) -> impl Iterator<Item = &Asset> {
+        self.by_symbol
+            .get(&symbol.trim().to_uppercase())
+            .into_iter()
+            .flatten()
+            .filter_map(|idx| self.assets.get(*idx))
+    }
+}
+
 /// A complete trade is identified by quantity and unit price. Its final cash
 /// amount is derived accounting data and may legitimately change when charges
 /// are corrected, so it must not create a different duplicate fingerprint.
@@ -4283,42 +4331,47 @@ impl ActivityService {
             .collect()
     }
 
-    /// Upper-case tickers broker sync doesn't search a listing for: an equity
-    /// has no exchange and no asset of that ticker is on a listing, however the
-    /// asset is priced. The user cleared the exchange or none was ever known,
-    /// and a search can file a private fund such as Fidelity's `OAA1` under an
-    /// unrelated company's listing.
-    fn tickers_kept_without_exchange(&self) -> Result<HashSet<String>> {
-        let ticker = |asset: &Asset| {
-            asset
+    /// The exchange broker sync gives a stored equity ticker that arrives
+    /// without one, by upper-case ticker:
+    /// - one listing holds the ticker: that listing, so new trades stay on the
+    ///   asset already holding it;
+    /// - no listing does: none, however the asset is priced. The user cleared
+    ///   the exchange or none was ever known, and a search can file a private
+    ///   fund such as Fidelity's `OAA1` under an unrelated company's listing.
+    ///
+    /// Tickers on several listings, or not stored, are absent: sync searches.
+    fn stored_equity_listings(assets: &[Asset]) -> HashMap<String, Option<String>> {
+        let mut listings: HashMap<String, HashSet<String>> = HashMap::new();
+        for asset in assets
+            .iter()
+            .filter(|asset| asset.instrument_type == Some(InstrumentType::Equity))
+        {
+            let Some(ticker) = asset
                 .instrument_symbol
                 .as_deref()
                 .map(|symbol| symbol.trim().to_uppercase())
                 .filter(|symbol| !symbol.is_empty())
-        };
-        let has_exchange = |asset: &Asset| {
-            asset
+            else {
+                continue;
+            };
+            let exchanges = listings.entry(ticker).or_default();
+            if let Some(mic) = asset
                 .instrument_exchange_mic
                 .as_deref()
-                .is_some_and(|mic| !mic.trim().is_empty())
-        };
-        let equities: Vec<Asset> = self
-            .asset_service
-            .get_assets()?
+                .map(str::trim)
+                .filter(|mic| !mic.is_empty())
+            {
+                exchanges.insert(mic.to_uppercase());
+            }
+        }
+        listings
             .into_iter()
-            .filter(|asset| asset.instrument_type == Some(InstrumentType::Equity))
-            .collect();
-        let listed: HashSet<String> = equities
-            .iter()
-            .filter(|asset| has_exchange(asset))
-            .filter_map(ticker)
-            .collect();
-        Ok(equities
-            .iter()
-            .filter(|asset| !has_exchange(asset))
-            .filter_map(ticker)
-            .filter(|symbol| !listed.contains(symbol))
-            .collect())
+            .filter_map(|(ticker, exchanges)| match exchanges.len() {
+                0 => Some((ticker, None)),
+                1 => Some((ticker, exchanges.into_iter().next())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Creates a quote from activity data to serve as a price fallback.
@@ -4760,7 +4813,18 @@ impl ActivityService {
         instrument_type: Option<&InstrumentType>,
         quote_ccy: Option<&str>,
     ) -> Option<String> {
-        let assets = self.asset_service.get_assets().unwrap_or_default();
+        let stored = StoredAssetIndex::new(self.asset_service.get_assets().unwrap_or_default());
+        Self::find_stored_asset_id(&stored, symbol, exchange_mic, instrument_type, quote_ccy)
+    }
+
+    /// `find_existing_asset_id` over assets already read.
+    fn find_stored_asset_id(
+        stored: &StoredAssetIndex,
+        symbol: &str,
+        exchange_mic: Option<&str>,
+        instrument_type: Option<&InstrumentType>,
+        quote_ccy: Option<&str>,
+    ) -> Option<String> {
         let upper_symbol = symbol.to_uppercase();
         let expected_key = instrument_type.and_then(|itype| match itype {
             InstrumentType::Crypto | InstrumentType::Fx => quote_ccy.and_then(|ccy| {
@@ -4816,18 +4880,15 @@ impl ActivityService {
 
         if let Some(ref key) = expected_key {
             // Pass 1: exact instrument key match
-            for asset in &assets {
-                if asset.instrument_key.as_deref() == Some(key) {
-                    return Some(asset.id.clone());
-                }
+            if let Some(asset) = stored.with_instrument_key(key) {
+                return Some(asset.id.clone());
             }
             // Pass 2: fallback for legacy misclassified options
-            if let Some(ref fallback) = fallback_equity_key {
-                for asset in &assets {
-                    if asset.instrument_key.as_deref() == Some(fallback.as_str()) {
-                        return Some(asset.id.clone());
-                    }
-                }
+            if let Some(asset) = fallback_equity_key
+                .as_deref()
+                .and_then(|fallback| stored.with_instrument_key(fallback))
+            {
+                return Some(asset.id.clone());
             }
         }
 
@@ -4839,12 +4900,15 @@ impl ActivityService {
                 InstrumentType::Bond,
                 quote_ccy.unwrap_or("USD").to_string(),
             )];
-            if let Some(id) = resolve_bond_aliases(&specs, &assets)[0].asset_id.clone() {
+            if let Some(id) = resolve_bond_aliases(&specs, &stored.assets)[0]
+                .asset_id
+                .clone()
+            {
                 return Some(id);
             }
         }
 
-        for asset in &assets {
+        for asset in stored.with_symbol(symbol) {
             if let (Some(ref a_symbol), Some(ref a_type)) =
                 (&asset.instrument_symbol, &asset.instrument_type)
             {
@@ -5827,6 +5891,7 @@ impl ActivityService {
         &self,
         activity: &NewActivity,
         account: &Account,
+        stored: &StoredAssetIndex,
         symbol_mic_cache: &HashMap<String, Option<String>>,
         mode: PreparationMode,
         quote_ccy_cache: &mut QuoteCcyCache,
@@ -6043,17 +6108,20 @@ impl ActivityService {
             let existing_asset_quote_ccy = self
                 .existing_asset_quote_ccy_by_id(submitted_asset_id.as_deref())
                 .or_else(|| {
-                    self.asset_service.existing_quote_ccy_by_symbol(
+                    crate::assets::existing_quote_ccy_among(
+                        stored.with_symbol(&normalized_symbol),
                         normalized_symbol.as_str(),
                         exchange_mic.as_deref(),
                         instrument_type.as_ref(),
                     )
                 });
+            // Options take the broker's currency: a provider quote for each
+            // contract is slow, and fails once the contract has expired.
             let allow_provider_lookup = allow_live_resolution
                 && quote_mode != Some(QuoteMode::Manual)
                 && !matches!(
                     instrument_type.as_ref(),
-                    Some(InstrumentType::Crypto | InstrumentType::Fx)
+                    Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
                 );
             let has_deterministic_precedence = normalize_quote_ccy_code(quote_ccy_input.as_deref())
                 .is_some()
@@ -6077,10 +6145,15 @@ impl ActivityService {
                 Some(currency.as_str()),
             )
             .unwrap_or_else(|| (currency.clone(), QuoteCcyResolutionSource::TerminalFallback));
-            if matches!(
-                resolution_source,
-                QuoteCcyResolutionSource::ExplicitInput | QuoteCcyResolutionSource::ProviderQuote
-            ) {
+            // Sync settles the currency here, so `ensure_assets` has nothing
+            // to ask a provider about.
+            if mode.is_sync()
+                || matches!(
+                    resolution_source,
+                    QuoteCcyResolutionSource::ExplicitInput
+                        | QuoteCcyResolutionSource::ProviderQuote
+                )
+            {
                 quote_ccy_for_asset = Some(resolved_quote_ccy.clone());
             }
             resolved_quote_ccy
@@ -6108,7 +6181,8 @@ impl ActivityService {
         let existing_id = if instrument_type == Some(InstrumentType::Bond) {
             submitted_asset_id
         } else {
-            self.find_existing_asset_id(
+            Self::find_stored_asset_id(
+                stored,
                 &asset_symbol,
                 asset_exchange_mic.as_deref(),
                 instrument_type.as_ref(),
@@ -9711,38 +9785,53 @@ impl ActivityService {
         let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
 
-        // 1. Batch resolve symbols → MICs when live resolution is enabled.
-        let symbol_mic_cache: HashMap<String, Option<String>> = if mode.allows_live_resolution() {
-            let kept_without_exchange = self.tickers_kept_without_exchange()?;
-            let symbols_to_resolve: HashSet<SymbolResolutionKey> = activities
-                .iter()
-                .filter_map(|a| {
-                    let symbol = a.get_symbol_code()?;
-                    let has_mic = a.get_exchange_mic().is_some();
-                    let instrument_type_input =
-                        Self::parse_instrument_type(a.get_instrument_type());
-                    let is_non_security_instrument = matches!(
-                        instrument_type_input,
-                        Some(InstrumentType::Crypto | InstrumentType::Fx)
-                    );
-                    let is_cash = symbol.starts_with("CASH:");
-                    if !has_mic
-                        && !is_cash
-                        && !is_non_security_instrument
-                        && !kept_without_exchange.contains(&symbol.trim().to_uppercase())
-                    {
-                        Some((symbol.to_string(), account_currency.clone(), None))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
+        // A failed read must not look like an empty portfolio: sync would
+        // search for, and could create, assets the user already holds.
+        let stored_assets = StoredAssetIndex::new(self.asset_service.get_assets()?);
 
-            self.resolve_symbols_batch(symbols_to_resolve)
-                .await
-                .into_iter()
-                .map(|((symbol, _, _), output)| (symbol, output.exchange_mic))
-                .collect()
+        // 1. Exchanges for symbols sent without one, when live resolution is
+        // enabled. A ticker already stored keeps its asset's listing; only a
+        // new one is searched. Options never are: OCC symbols carry no venue.
+        let symbol_mic_cache: HashMap<String, Option<String>> = if mode.allows_live_resolution() {
+            let stored_listings = Self::stored_equity_listings(&stored_assets.assets);
+            let mut symbol_mic_cache = HashMap::new();
+            let mut symbols_to_resolve: HashSet<SymbolResolutionKey> = HashSet::new();
+            for activity in &activities {
+                let Some(symbol) = activity.get_symbol_code() else {
+                    continue;
+                };
+                let has_mic = activity.get_exchange_mic().is_some();
+                let instrument_type_input =
+                    Self::parse_instrument_type(activity.get_instrument_type());
+                let takes_no_exchange = matches!(
+                    instrument_type_input,
+                    Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
+                );
+                let is_cash = symbol.starts_with("CASH:");
+                if has_mic || is_cash || takes_no_exchange {
+                    continue;
+                }
+                match stored_listings.get(&symbol.trim().to_uppercase()) {
+                    Some(listing) => {
+                        symbol_mic_cache.insert(symbol.to_string(), listing.clone());
+                    }
+                    None => {
+                        symbols_to_resolve.insert((
+                            symbol.to_string(),
+                            account_currency.clone(),
+                            None,
+                        ));
+                    }
+                }
+            }
+
+            symbol_mic_cache.extend(
+                self.resolve_symbols_batch(symbols_to_resolve)
+                    .await
+                    .into_iter()
+                    .map(|((symbol, _, _), output)| (symbol, output.exchange_mic)),
+            );
+            symbol_mic_cache
         } else {
             HashMap::new()
         };
@@ -9790,6 +9879,7 @@ impl ActivityService {
                 .build_asset_spec(
                     activity,
                     account,
+                    &stored_assets,
                     &symbol_mic_cache,
                     mode,
                     &mut quote_ccy_cache,
