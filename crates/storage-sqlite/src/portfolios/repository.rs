@@ -381,10 +381,8 @@ mod tests {
         let (receiver, _receiver_dir) = setup();
         let broker_account = create_broker_account(&sender).await;
         create_broker_account(&receiver).await;
-        // Only the portfolio's own events reach the receiver.
-        diesel::delete(sync_outbox::table)
-            .execute(&mut get_connection(&sender.pool).unwrap())
-            .unwrap();
+        // Broker account creates don't sync: older devices would make a second copy.
+        assert!(outbox_events(&sender).is_empty());
 
         let portfolio = sender
             .create(NewPortfolio {

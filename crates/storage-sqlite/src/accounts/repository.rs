@@ -9,6 +9,7 @@ use crate::db::{get_connection, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::accounts;
 use crate::schema::accounts::dsl::*;
+use crate::schema::sync_entity_metadata;
 
 use super::model::AccountDB;
 use wealthfolio_core::accounts::{
@@ -16,6 +17,7 @@ use wealthfolio_core::accounts::{
     PENDING_REVIEW_META_KEY,
 };
 use wealthfolio_core::errors::{DatabaseError, Error, Result};
+use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 
 /// Each device's broker sync creates its own copy of a broker account, and those
 /// creates don't sync. Deriving the id from the broker's identity gives every
@@ -37,6 +39,28 @@ fn broker_account_row_id(provider_name: &str, broker_id: &str) -> String {
     uuid::Builder::from_custom_bytes(bytes)
         .into_uuid()
         .to_string()
+}
+
+/// Whether this device already used a derived id: an account detached from its
+/// broker keeps its row, and a deleted account leaves a sync tombstone that would
+/// refuse every later edit of a recreated copy. Such a copy gets a random id, as
+/// every broker account did before.
+fn derived_id_is_taken(conn: &mut SqliteConnection, derived: &str) -> Result<bool> {
+    let held: i64 = accounts
+        .find(derived)
+        .count()
+        .get_result(conn)
+        .map_err(StorageError::from)?;
+    let entity_name = serde_json::to_value(SyncEntity::Account)?;
+    let delete_name = serde_json::to_value(SyncOperation::Delete)?;
+    let deleted: i64 = sync_entity_metadata::table
+        .filter(sync_entity_metadata::entity.eq(entity_name.as_str().unwrap_or_default()))
+        .filter(sync_entity_metadata::entity_id.eq(derived))
+        .filter(sync_entity_metadata::last_op.eq(delete_name.as_str().unwrap_or_default()))
+        .count()
+        .get_result(conn)
+        .map_err(StorageError::from)?;
+    Ok(held > 0 || deleted > 0)
 }
 
 /// Repository for managing account data in the database
@@ -72,7 +96,12 @@ impl AccountRepositoryTrait for AccountRepository {
                     (Some(provider_name), Some(broker_id))
                         if !provider_name.trim().is_empty() && !broker_id.trim().is_empty() =>
                     {
-                        broker_account_row_id(provider_name, broker_id)
+                        let derived = broker_account_row_id(provider_name, broker_id);
+                        if derived_id_is_taken(tx.conn(), &derived)? {
+                            uuid::Uuid::new_v4().to_string()
+                        } else {
+                            derived
+                        }
                     }
                     _ => uuid::Uuid::new_v4().to_string(),
                 };
@@ -478,8 +507,53 @@ mod tests {
 
         assert_eq!(copy.id, other_copy.id);
         assert_ne!(copy.id, second.id);
-        assert!(uuid::Uuid::parse_str(&copy.id).is_ok());
         assert_ne!(manual.id, other_manual.id);
+        // Stored ids depend on this derivation never changing.
+        assert_eq!(copy.id, "f552b238-3fec-83f1-82e3-c9075090ca16");
+    }
+
+    #[tokio::test]
+    async fn a_recreated_broker_account_avoids_its_deleted_id() {
+        let (repo, _pool, _dir) = setup().await;
+        let deleted = repo
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        repo.delete(&deleted.id).await.unwrap();
+
+        // Broker sync recreates the account. A copy under the deleted id would
+        // have every later edit refused by the delete's sync tombstone.
+        let recreated = repo
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+
+        assert_ne!(recreated.id, deleted.id);
+    }
+
+    #[tokio::test]
+    async fn a_broker_account_detached_and_linked_again_keeps_both_copies() {
+        let (repo, pool, _dir) = setup().await;
+        let detached = repo
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        diesel::update(accounts_dsl::accounts.find(&detached.id))
+            .set((
+                accounts_dsl::provider.eq(None::<String>),
+                accounts_dsl::provider_account_id.eq(None::<String>),
+            ))
+            .execute(&mut conn)
+            .unwrap();
+
+        let linked = repo
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+
+        assert_ne!(linked.id, detached.id);
+        assert!(repo.get_by_id(&detached.id).is_ok());
     }
 
     #[tokio::test]
