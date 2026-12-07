@@ -342,7 +342,9 @@ export function AccountReviewList({
                 <div className="flex min-h-14 items-center gap-3 border-b px-4 py-2">
                   <BrokerageLogo brokerage={group.brokerage} name={group.name} />
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-base font-semibold">{group.name}</h2>
+                    <h2 dir="auto" className="truncate text-base font-semibold rtl:text-right">
+                      {group.name}
+                    </h2>
                     <p className="text-muted-foreground text-xs">
                       {t("connect:connections.accountCount", { count: group.accounts.length })}
                     </p>
@@ -390,7 +392,9 @@ export function AccountReviewList({
                           />
                           <div className="min-w-0">
                             <p className="flex items-baseline gap-2 text-sm font-medium">
-                              <span className="truncate">{setup.name || acc.name}</span>
+                              <span dir="auto" className="truncate rtl:text-right">
+                                {setup.name || acc.name}
+                              </span>
                               {maskedNumber && (
                                 <span
                                   dir="ltr"
