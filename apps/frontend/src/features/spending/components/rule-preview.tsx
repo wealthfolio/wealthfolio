@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useWatch, type Control } from "react-hook-form";
@@ -45,6 +46,7 @@ export function RulePreview({ control }: { control: Control<RuleFormValues> }) {
   const { t } = useTranslation();
   const { formatDate } = useDateFormatting();
   const { isBalanceHidden } = useBalancePrivacy();
+  const headingId = useId();
   const values = useWatch({ control }) as RuleFormValues;
   // Text, so an unchanged rule is the same value from one render to the next.
   const key = useDebouncedValue(JSON.stringify(previewDraft(values)), PREVIEW_DELAY_MS);
@@ -60,7 +62,7 @@ export function RulePreview({ control }: { control: Control<RuleFormValues> }) {
 
   return (
     <section aria-live="polite" className="bg-muted/50 space-y-2 rounded-md border p-3">
-      <p className="text-xs font-medium">
+      <p id={headingId} className="text-xs font-medium">
         {data.matchCount > 0
           ? t("spending:rules.previewMatches", { count: data.matchCount })
           : t("spending:rules.previewNoMatches")}
@@ -71,27 +73,32 @@ export function RulePreview({ control }: { control: Control<RuleFormValues> }) {
         </p>
       )}
       {data.examples.length > 0 && (
-        <ul className="divide-y rounded-md border">
-          {data.examples.map((row) => (
-            <li key={row.activityId} className="flex items-center gap-3 px-3 py-2 text-xs">
-              <span className="text-muted-foreground shrink-0 tabular-nums">
-                {formatDate(row.date)}
-              </span>
-              <code dir="auto" className="min-w-0 flex-1 truncate font-mono">
-                {row.text ?? "—"}
-              </code>
-              {row.amount !== null && (
-                <span className="shrink-0 tabular-nums">
-                  <AmountDisplay
-                    value={Math.abs(row.amount)}
-                    currency={row.currency}
-                    isHidden={isBalanceHidden}
-                  />
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        // A table, so the dates, texts and amounts line up in columns.
+        <table aria-labelledby={headingId} className="w-full text-xs">
+          <tbody className="divide-y">
+            {data.examples.map((row) => (
+              <tr key={row.activityId}>
+                <td className="text-muted-foreground py-1.5 pe-3 whitespace-nowrap tabular-nums">
+                  {formatDate(row.date)}
+                </td>
+                <td className="w-full max-w-0 py-1.5">
+                  <code dir="auto" className="block truncate font-mono">
+                    {row.text ?? "—"}
+                  </code>
+                </td>
+                <td className="py-1.5 ps-3 text-end whitespace-nowrap tabular-nums">
+                  {row.amount !== null && (
+                    <AmountDisplay
+                      value={Math.abs(row.amount)}
+                      currency={row.currency}
+                      isHidden={isBalanceHidden}
+                    />
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );
