@@ -436,6 +436,9 @@ export function RuleForm({
           />
         )}
 
+        {/* Next to what it matches by, so it is read as the pattern is typed. */}
+        <RulePreview control={form.control as never} />
+
         <div className="grid grid-cols-2 gap-4">
           <FormField
             control={form.control as never}
@@ -636,56 +639,58 @@ export function RuleForm({
           )}
         </div>
 
-        <FormField
-          control={form.control as never}
-          name="accountId"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.scopeLabel")}</FormLabel>
-              <Select
-                items={[
-                  { value: ALL_ACCOUNTS, label: t("common:component.all_accounts") },
-                  ...scopeOptions.map((account) => ({ value: account.id, label: account.name })),
-                ]}
-                onValueChange={(val) => field.onChange(val === ALL_ACCOUNTS ? null : val)}
-                value={(field.value as string | null) ?? ALL_ACCOUNTS}
-              >
-                <FormControl>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  <SelectItem value={ALL_ACCOUNTS}>{t("common:component.all_accounts")}</SelectItem>
-                  {scopeOptions.map((account) => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {account.name}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            control={form.control as never}
+            name="accountId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.scopeLabel")}</FormLabel>
+                <Select
+                  items={[
+                    { value: ALL_ACCOUNTS, label: t("common:component.all_accounts") },
+                    ...scopeOptions.map((account) => ({ value: account.id, label: account.name })),
+                  ]}
+                  onValueChange={(val) => field.onChange(val === ALL_ACCOUNTS ? null : val)}
+                  value={(field.value as string | null) ?? ALL_ACCOUNTS}
+                >
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value={ALL_ACCOUNTS}>
+                      {t("common:component.all_accounts")}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormDescription>{t("spending:rules.scopeHint")}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                    {scopeOptions.map((account) => (
+                      <SelectItem key={account.id} value={account.id}>
+                        {account.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormDescription>{t("spending:rules.scopeHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control as never}
-          name="priority"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.priorityLabel")}</FormLabel>
-              <FormControl>
-                <Input type="number" min={0} {...field} />
-              </FormControl>
-              <FormDescription>{t("spending:rules.priorityHint")}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <RulePreview control={form.control as never} />
+          <FormField
+            control={form.control as never}
+            name="priority"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.priorityLabel")}</FormLabel>
+                <FormControl>
+                  <Input type="number" min={0} {...field} />
+                </FormControl>
+                <FormDescription>{t("spending:rules.priorityHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
 
         <div className="flex justify-end gap-2 pt-4">
           <Button type="button" variant="outline" onClick={onCancel}>
