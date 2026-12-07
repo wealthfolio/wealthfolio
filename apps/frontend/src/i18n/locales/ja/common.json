@@ -31,7 +31,7 @@
   "addon_load_failed": "アドオン画面を読み込めませんでした",
   "addon_start_failed": "アドオン「{{id}}」を起動できませんでした",
   "addon_open_external_title": "外部ページを開きますか？",
-  "addon_open_external_desc": "アドオン「{{addonName}}」がブラウザで {{host}} を開こうとしています。",
+  "addon_open_external_desc": "アドオン「<addon/>」がブラウザで <destination/> を開こうとしています。",
   "addon_open_external_confirm": "開く",
   "refresh": "更新",
   "export": "エクスポート",

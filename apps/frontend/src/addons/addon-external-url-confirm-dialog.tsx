@@ -9,7 +9,7 @@ import {
   AlertDialogTitle,
 } from "@wealthfolio/ui";
 import { useEffect, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import {
   getAddonExternalUrlConfirmation,
   mountAddonExternalUrlConfirmationDialog,
@@ -43,10 +43,16 @@ export function AddonExternalUrlConfirmDialog() {
         <AlertDialogHeader>
           <AlertDialogTitle>{t("common:addon_open_external_title")}</AlertDialogTitle>
           <AlertDialogDescription>
-            {t("common:addon_open_external_desc", {
-              addonName: request?.addonName ?? "",
-              host: request?.host ?? "",
-            })}
+            {/* Separate <bdi> elements keep the addon name from changing how the
+                destination reads in right-to-left text. The values are
+                children, not interpolated, so a name cannot add markup. */}
+            <Trans
+              i18nKey="common:addon_open_external_desc"
+              components={{
+                addon: <bdi>{request?.addonName ?? ""}</bdi>,
+                destination: <bdi>{request?.host ?? ""}</bdi>,
+              }}
+            />
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

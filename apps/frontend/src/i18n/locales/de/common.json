@@ -39,7 +39,7 @@
   "addon_load_failed": "Add-on-Ansicht konnte nicht geladen werden",
   "addon_start_failed": "Add-on „{{id}}“ konnte nicht gestartet werden",
   "addon_open_external_title": "Externe Seite öffnen?",
-  "addon_open_external_desc": "Das Add-on {{addonName}} möchte {{host}} in Ihrem Browser öffnen.",
+  "addon_open_external_desc": "Das Add-on <addon/> möchte <destination/> in Ihrem Browser öffnen.",
   "addon_open_external_confirm": "Öffnen",
   "refresh": "Aktualisieren",
   "export": "Exportieren",
