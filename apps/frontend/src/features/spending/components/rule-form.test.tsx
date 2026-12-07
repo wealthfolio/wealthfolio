@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@/test/render";
+import { render, screen, waitFor, within } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -237,7 +237,10 @@ describe("rule form preview", () => {
     await user.type(screen.getByLabelText("Pattern"), "amazon");
     expect(await screen.findByText("Matches 2 transactions")).toBeInTheDocument();
     expect(screen.getByText("1 of them shows another payee.")).toBeInTheDocument();
-    expect(screen.getByText("AMAZON.COM*2K4LM0AB3")).toBeInTheDocument();
+    // Each example is a row of the table the count names.
+    const examples = screen.getByRole("table", { name: "Matches 2 transactions" });
+    expect(within(examples).getAllByRole("row")).toHaveLength(1);
+    expect(within(examples).getByText("AMAZON.COM*2K4LM0AB3")).toBeInTheDocument();
     // Asked once the typing stops, for the rule the form describes.
     expect(preview).toHaveBeenCalledTimes(1);
     expect(preview.mock.calls[0][0]).toMatchObject({
