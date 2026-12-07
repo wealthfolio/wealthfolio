@@ -18,11 +18,12 @@ const mocks = vi.hoisted(() => ({
   decide: vi.fn(),
   createPayee: vi.fn(),
   setActivityPayees: vi.fn(),
+  update: vi.fn(),
 }));
 vi.mock("../adapters/subscriptions", () => ({
   getSubscriptions: mocks.get,
   decideSubscription: mocks.decide,
-  updateSubscription: vi.fn(),
+  updateSubscription: mocks.update,
   mergeSubscriptionDuplicates: vi.fn(),
 }));
 vi.mock("../adapters/payees", () => ({
@@ -95,6 +96,26 @@ const overview = (more: Partial<SubscriptionsOverview> = {}): SubscriptionsOverv
   totals: [],
   ...more,
 });
+
+// A saved recurring payment that the transaction tx-1 paid.
+const saved = {
+  ...terms,
+  id: "s-1",
+  payeeId: "p-netflix",
+  payee: netflix,
+  status: "active",
+  varies: false,
+  nextDate: "2026-12-09",
+  late: null,
+  newAmount: null,
+  lastPayment: null,
+  duplicateIds: [],
+  payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
+  priceChanges: [],
+  yearlyAmount: 191.88,
+  categoryId: null,
+  dueDates: [],
+} satisfies SubscriptionView;
 
 function renderMenu(row: CashActivity, data = overview()) {
   mocks.get.mockResolvedValue(data);
@@ -256,29 +277,23 @@ describe("Make recurring", () => {
   });
 
   it("opens the recurring payment it paid", async () => {
-    const saved = {
-      ...terms,
-      id: "s-1",
-      payeeId: "p-netflix",
-      payee: netflix,
-      status: "active",
-      varies: false,
-      nextDate: "2026-12-09",
-      late: null,
-      newAmount: null,
-      lastPayment: null,
-      duplicateIds: [],
-      payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
-      priceChanges: [],
-      yearlyAmount: 191.88,
-      categoryId: null,
-      dueDates: [],
-    } satisfies SubscriptionView;
     const user = renderMenu(activity(), overview({ subscriptions: [saved] }));
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "View recurring" }));
     const sheet = within(await screen.findByRole("dialog"));
     expect(sheet.getByText("$191.88")).toBeInTheDocument();
+  });
+
+  it("keeps the sheet open, with the saved setting, when the amount is set to vary", async () => {
+    mocks.update.mockResolvedValue({ ...saved, varies: true });
+    const user = renderMenu(activity(), overview({ subscriptions: [saved] }));
+    await openMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: "View recurring" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    mocks.get.mockResolvedValue(overview({ subscriptions: [{ ...saved, varies: true }] }));
+    await user.click(sheet.getByRole("switch", { name: "Amount varies" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("s-1", { varies: true }));
+    await waitFor(() => expect(sheet.getByRole("switch", { name: "Amount varies" })).toBeChecked());
   });
 });
 
@@ -375,24 +390,6 @@ describe("Recurring actions on a phone's transaction card", () => {
   });
 
   it("opens the recurring payment it paid", async () => {
-    const saved = {
-      ...terms,
-      id: "s-1",
-      payeeId: "p-netflix",
-      payee: netflix,
-      status: "active",
-      varies: false,
-      nextDate: "2026-12-09",
-      late: null,
-      newAmount: null,
-      lastPayment: null,
-      duplicateIds: [],
-      payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
-      priceChanges: [],
-      yearlyAmount: 191.88,
-      categoryId: null,
-      dueDates: [],
-    } satisfies SubscriptionView;
     const user = renderCard(activity(), overview({ subscriptions: [saved] }));
     await openCardMenu(user);
     await user.click(await screen.findByRole("button", { name: "View recurring" }));
