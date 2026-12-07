@@ -280,8 +280,21 @@ pub(crate) fn activity_update_invalidates_spending_splits(
         || type_override(before.activity_type_override.as_deref())
             != type_override(after.activity_type_override.as_deref())
         || before.subtype != after.subtype
-        || before.amount != after.amount
+        || !same_amount(before.amount.as_deref(), after.amount.as_deref())
         || before.source_group_id != after.source_group_id
+}
+
+/// Whether two stored amounts are the same number: "60" and "60.00" are.
+fn same_amount(before: Option<&str>, after: Option<&str>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            match (Decimal::from_str(before), Decimal::from_str(after)) {
+                (Ok(before), Ok(after)) => before == after,
+                _ => before == after,
+            }
+        }
+        (before, after) => before == after,
+    }
 }
 
 fn project_activity_update(
