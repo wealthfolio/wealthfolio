@@ -34,6 +34,7 @@ import type {
 import { CategoryIconTile } from "./category-chips";
 import { PayeeField } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
+import { RulePreview } from "./rule-preview";
 
 export interface RuleFormValues {
   name: string;
@@ -683,6 +684,8 @@ export function RuleForm({
             </FormItem>
           )}
         />
+
+        <RulePreview control={form.control as never} />
 
         <div className="flex justify-end gap-2 pt-4">
           <Button type="button" variant="outline" onClick={onCancel}>

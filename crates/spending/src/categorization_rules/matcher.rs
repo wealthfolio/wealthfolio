@@ -228,6 +228,12 @@ fn best_match<'c, 'r: 'c>(
     best
 }
 
+/// Whether the rule's conditions hold for the subject, whatever the other
+/// rules say.
+pub fn matches_rule(compiled: &CompiledRule<'_>, subject: &RuleSubject<'_>) -> bool {
+    best_match(std::iter::once(compiled), subject).is_some()
+}
+
 /// The rule that wins among those that take part in categorizing, whatever
 /// taxonomy its category is in.
 pub fn match_compiled<'r>(

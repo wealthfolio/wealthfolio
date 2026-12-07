@@ -252,6 +252,7 @@ export const COMMANDS: CommandMap = {
   delete_categorization_rule: { method: "DELETE", path: "/spending/rules" },
   rerun_categorization_rules: { method: "POST", path: "/spending/rules/rerun" },
   rerun_categorization_rules_detailed: { method: "POST", path: "/spending/rules/rerun/detailed" },
+  preview_categorization_rule: { method: "POST", path: "/spending/rules/preview" },
   list_rule_presets: { method: "GET", path: "/spending/rule-presets" },
   import_rule_preset: { method: "POST", path: "/spending/rule-presets" },
   remove_rule_preset: { method: "DELETE", path: "/spending/rule-presets" },
@@ -1584,7 +1585,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "list_categorization_rules":
     case "list_rule_presets":
       break;
-    case "create_categorization_rule": {
+    case "create_categorization_rule":
+    case "preview_categorization_rule": {
       const { rule } = payload as { rule: Record<string, unknown> };
       body = JSON.stringify(rule);
       break;

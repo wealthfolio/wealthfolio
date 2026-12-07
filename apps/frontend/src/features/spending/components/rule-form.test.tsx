@@ -8,6 +8,9 @@ import type { CategorizationRule } from "../types/rule";
 
 import { RuleForm, buildRuleFormSchema, ruleAmountPayload, type RuleFormValues } from "./rule-form";
 
+const preview = vi.hoisted(() => vi.fn());
+vi.mock("../adapters/rules", () => ({ previewCategorizationRule: preview }));
+
 vi.mock("../adapters/payees", () => ({
   listPayees: vi.fn().mockResolvedValue([
     { id: "p-cafe", name: "Corner Cafe", mergedIds: ["p-old"] },
@@ -195,6 +198,61 @@ describe("rule form payees", () => {
         payee: { id: "p-bakery" },
       }),
     ).toEqual([["categoryId"]]);
+  });
+});
+
+describe("rule form preview", () => {
+  const renderForm = (initialValues?: Partial<RuleFormValues>) => {
+    render(
+      <RuleForm
+        initialValues={initialValues}
+        categoryOptions={[]}
+        accountOptions={[]}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+      { wrapper: QueryWrapper },
+    );
+    return userEvent.setup();
+  };
+
+  it("shows what the pattern would match as it is typed", async () => {
+    preview.mockReset().mockResolvedValue({
+      matchCount: 2,
+      otherPayeeCount: 1,
+      examples: [
+        {
+          activityId: "a-1",
+          date: "2026-11-02T00:00:00Z",
+          text: "AMAZON.COM*2K4LM0AB3",
+          amount: -12.5,
+          currency: "USD",
+          payeeId: null,
+        },
+      ],
+    });
+    const user = renderForm({ payee: { id: "p-cafe" } });
+    expect(preview).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Pattern"), "amazon");
+    expect(await screen.findByText("Matches 2 transactions")).toBeInTheDocument();
+    expect(screen.getByText("1 of them shows another payee.")).toBeInTheDocument();
+    expect(screen.getByText("AMAZON.COM*2K4LM0AB3")).toBeInTheDocument();
+    // Asked once the typing stops, for the rule the form describes.
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(preview.mock.calls[0][0]).toMatchObject({
+      pattern: "amazon",
+      matchType: "contains",
+      payeeId: "p-cafe",
+      isGlobal: true,
+    });
+  });
+
+  it("sends a payee typed as a new name as none, and says when nothing matches", async () => {
+    preview.mockReset().mockResolvedValue({ matchCount: 0, otherPayeeCount: 0, examples: [] });
+    renderForm({ pattern: "ZZZ", payee: { name: "Brand New" } });
+    expect(await screen.findByText("Matches no transactions yet")).toBeInTheDocument();
+    expect(preview.mock.calls[0][0]).toMatchObject({ pattern: "ZZZ", payeeId: null });
   });
 });
 

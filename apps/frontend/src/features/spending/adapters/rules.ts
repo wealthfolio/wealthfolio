@@ -10,6 +10,7 @@ export {
   deleteCategorizationRule,
   rerunCategorizationRules,
   rerunCategorizationRulesDetailed,
+  previewCategorizationRule,
 } from "../../../adapters/shared/spending";
 
 export const listRulePresets = async (): Promise<RulePresetSummary[]> => {

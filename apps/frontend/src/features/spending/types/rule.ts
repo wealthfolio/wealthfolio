@@ -69,6 +69,26 @@ export interface NewCategorizationRule {
   presetVersion?: string | null;
 }
 
+/** What a rule not yet saved would match among the spending transactions. */
+export interface RulePreview {
+  matchCount: number;
+  /** Of those, the ones that show another payee than the one the rule sets. */
+  otherPayeeCount: number;
+  /** The newest of them. */
+  examples: RulePreviewRow[];
+}
+
+export interface RulePreviewRow {
+  activityId: string;
+  date: string;
+  /** The imported payee name, else the description, else the notes. */
+  text: string | null;
+  amount: number | null;
+  currency: string;
+  /** The payee shown for it. */
+  payeeId: string | null;
+}
+
 export interface UpdateCategorizationRule {
   name?: string;
   pattern?: string;

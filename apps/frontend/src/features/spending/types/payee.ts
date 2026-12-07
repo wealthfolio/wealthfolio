@@ -41,8 +41,10 @@ export interface PayeeMatching {
   texts: PayeeBankText[];
   /** The payee's transactions whose text would not find it again. */
   unmatchedCount: number;
-  /** A word of its name to offer as a "contains" rule, when its texts keep changing. */
+  /** Words of its name to offer as a "contains" rule, when its texts keep changing. */
   suggestedPattern: string | null;
+  /** A few of those texts, newest first: what the offered rule is for. */
+  unmatchedExamples: string[];
 }
 
 /** A payee proposed for transactions without one, grouped by their bank text. */

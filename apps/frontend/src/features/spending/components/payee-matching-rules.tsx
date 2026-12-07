@@ -63,6 +63,15 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
           <p className="text-xs">
             {t("spending:payees.ruleOffer", { count: found.unmatchedCount, pattern: offered })}
           </p>
+          <ul className="text-muted-foreground space-y-0.5 text-xs">
+            {found.unmatchedExamples.map((text) => (
+              <li key={text}>
+                <code dir="auto" className="block truncate font-mono">
+                  {text}
+                </code>
+              </li>
+            ))}
+          </ul>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
