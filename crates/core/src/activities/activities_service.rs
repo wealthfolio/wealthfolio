@@ -4156,8 +4156,11 @@ impl ActivityService {
             if !sent_payee {
                 continue;
             }
+            // Such a row may also predate the source's record IDs, so it was
+            // keyed by its values; a row stored with an ID matched exactly.
             let mut without_payee = activity.clone();
             without_payee.payee = None;
+            without_payee.source_record_id = None;
             if let Some(key) = Self::build_import_idempotency_key(&without_payee, account_id) {
                 lookups.push((position, key));
             }
