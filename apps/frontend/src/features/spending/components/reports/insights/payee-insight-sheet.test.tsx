@@ -124,7 +124,7 @@ it("shows the period, how it compares, a year by month and the categories", () =
   expect(sheet.getByText("All time").parentElement).toHaveTextContent("$900.0040 transactions");
   const strip = sheet.getByRole("img", { name: "Activity in 10 of the last 12 months" });
   expect(strip.querySelector('[data-month="2025-01"]')).toHaveClass("bg-muted");
-  expect(strip.querySelector('[data-month="2025-12"]')).toHaveClass("bg-foreground/60");
+  expect(strip.querySelector('[data-month="2025-12"]')).toHaveClass("bg-chart-1");
 
   // Only categories with spending, the largest first.
   const items = sheet.getAllByRole("listitem");
