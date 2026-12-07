@@ -20894,31 +20894,40 @@ pub(crate) mod tests {
         }
     }
 
+    /// A row forced over a match in the other asset form keeps its own key,
+    /// which no stored row holds, so each form finds its own row next time.
     #[tokio::test]
     async fn force_import_overrides_an_other_form_duplicate() {
         let (service, repository, _) = qa_import_service("USD", Vec::new());
-        let mut row = qa_msft_buy_row();
-        service.import_activities(vec![row.clone()]).await.unwrap();
+        let by_symbol = qa_msft_buy_row();
+        service
+            .import_activities(vec![by_symbol.clone()])
+            .await
+            .unwrap();
+        let mut row = by_symbol.clone();
         row.asset_id = repository.get_activities().unwrap()[0].asset_id.clone();
         let mut forced = row.clone();
         forced.force_import = true;
         let mut fresh = row.clone();
         fresh.date = "2024-05-03".to_string();
         let result = service
-            .import_activities(vec![row, forced, fresh.clone(), fresh])
+            .import_activities(vec![row.clone(), forced, fresh.clone(), fresh])
             .await
             .unwrap();
         assert_eq!(result.summary.imported, 2);
         assert_eq!(result.summary.duplicates, 2);
         let stored = repository.get_activities().unwrap();
         assert_eq!(stored.len(), 3);
-        assert_eq!(
-            stored
-                .iter()
-                .filter(|row| row.idempotency_key.is_none())
-                .count(),
-            1
-        );
+        assert!(stored.iter().all(|row| row.idempotency_key.is_some()));
+
+        let mut asset_form = row;
+        asset_form.line_number = Some(2);
+        let result = service
+            .import_activities(vec![by_symbol, asset_form])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(repository.get_activities().unwrap().len(), 3);
     }
 
     fn qa_msft_buy_row_with_source_id(source_record_id: &str) -> ActivityImport {
@@ -25228,6 +25237,12 @@ pub(crate) mod tests {
         }
         assert_eq!(stored_rows(&repository).len(), 1);
 
+        // A source that starts sending record IDs with its payees.
+        let mut with_record_id = row(Some("Bean Cafe"), None);
+        with_record_id.source_record_id = Some("statement-ref-1".to_string());
+        assert!(service.create_activity(with_record_id).await.is_err());
+        assert_eq!(stored_rows(&repository).len(), 1);
+
         let mut with_payee = statement_row(1, None, Some(notes));
         with_payee.amount = Some(dec!(12.34));
         with_payee.payee = Some("Bean Cafe".to_string());
@@ -25247,6 +25262,17 @@ pub(crate) mod tests {
         let mut other = row(Some("Bean Cafe"), None);
         other.amount = Some(dec!(12.35));
         service.create_activity(other).await.expect("other amount");
+
+        // A source that sent record IDs before it sent payees.
+        let mut by_id = row(None, None);
+        by_id.amount = Some(dec!(20));
+        by_id.source_record_id = Some("statement-ref-2".to_string());
+        service
+            .create_activity(by_id.clone())
+            .await
+            .expect("with record ID");
+        by_id.payee = Some("Bean Cafe".to_string());
+        assert!(service.create_activity(by_id).await.is_err());
     }
 
     #[tokio::test]
@@ -26219,6 +26245,138 @@ pub(crate) mod tests {
             );
             let result = service.import_activities(vec![import]).await.unwrap();
             assert_eq!(result.summary.imported, u32::from(edited), "{case}");
+        }
+    }
+
+    /// A trade stored before its source sent payees, keyed by its description
+    /// before its cash was derived or by its symbol, is found by the payee
+    /// hint in that form too, once the stored asset and values agree.
+    #[tokio::test]
+    async fn the_payee_hint_reads_every_form_of_the_key() {
+        for (by_symbol, other_asset, edited) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                let row = &mut stored[0];
+                row.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+                row.idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    "BUY",
+                    &row.activity_date,
+                    Some(if by_symbol { "CUSTOM" } else { "asset-custom" }),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    // A symbol key from before the cash was derived is not
+                    // read for exact keys either.
+                    by_symbol.then_some(dec!(105)),
+                    None,
+                    "EUR",
+                    None,
+                    Some("BOUGHT 7 CUSTOM @ 15"),
+                ));
+                if other_asset {
+                    row.asset_id = Some("asset-other".to_string());
+                }
+                if edited {
+                    row.amount = Some(dec!(106));
+                }
+            }
+            import.payee = Some("Broker Ltd".to_string());
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+
+            let case = format!("symbol {by_symbol}, other asset {other_asset}, edited {edited}");
+            let duplicate = !other_asset && !edited;
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                duplicate.then_some("legacy-trade"),
+                "{case}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!duplicate), "{case}");
+        }
+    }
+
+    /// A row that matches its own record ID does not also take, by its values,
+    /// the activity stored without one that a later payee row belongs to.
+    #[tokio::test]
+    async fn a_row_matched_by_its_record_id_leaves_its_values_match_free() {
+        let (service, repository) = statement_service();
+        let mut by_id = statement_row(1, Some("CARD PAYMENT"), None);
+        by_id.source_record_id = Some("statement-ref-1".to_string());
+        service
+            .import_activities(vec![by_id.clone()])
+            .await
+            .unwrap();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 2);
+        let without_id = stored
+            .iter()
+            .find(|row| row.source_record_id.is_none())
+            .unwrap()
+            .id
+            .clone();
+        let rows = vec![
+            by_id,
+            payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+        ];
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[1].duplicate_of_id, Some(without_id));
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// A payee row imported over its match keeps its own key, so the next
+    /// import of both rows finds each one and adds nothing.
+    #[tokio::test]
+    async fn a_forced_payee_row_keeps_its_own_key() {
+        for second_copy in [false, true] {
+            let (service, repository) = statement_service();
+            repository.apply_description_migration();
+            service
+                .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+                .await
+                .unwrap();
+            let mut forced = payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None);
+            forced.force_import = true;
+            // Or a second copy of the row forced, after the first matched.
+            let rows = if second_copy {
+                vec![
+                    payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None),
+                    forced,
+                ]
+            } else {
+                vec![forced]
+            };
+            let result = service.import_activities(rows).await.unwrap();
+            assert_eq!(result.summary.imported, 1, "second copy {second_copy}");
+            assert!(stored_rows(&repository)
+                .iter()
+                .all(|row| row.idempotency_key.is_some()));
+
+            reimport_finds_no_new_rows(
+                &service,
+                vec![
+                    statement_row(1, Some("CARD PAYMENT"), None),
+                    payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+                ],
+            )
+            .await;
+            assert_eq!(stored_rows(&repository).len(), 2);
         }
     }
 
