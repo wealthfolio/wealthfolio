@@ -110,6 +110,7 @@ import {
   type TransactionDayGroup,
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
+import { payeeUndoToast } from "../lib/payee";
 import { useCashActivityPage, useCashActivitySearch } from "../hooks/use-cash-activity-search";
 import { toActivityDetails } from "../lib/spending-grid";
 import { localDateBoundaryToISOString } from "../lib/timezone";
@@ -124,7 +125,7 @@ import {
 import { usePayeeFilterOptions } from "../hooks/use-payee-filter-options";
 import { useResumeActivityPayees, useSetActivityPayees } from "../hooks/use-payees";
 import { useEventTypes, useSpendingEvents } from "../hooks/use-spending-events";
-import type { PayeeValue } from "../types/payee";
+import type { HandPayee, PayeeValue } from "../types/payee";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import type {
@@ -609,6 +610,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       () => items.map((it) => toRowVM(it, allCategories)),
       [items, allCategories],
     );
+    // The rows on screen now, in the list or the grid, for an undo that runs later.
+    const shownRef = useRef(items);
+    shownRef.current = showGrid ? gridPage.items : items;
 
     /** Account is only worth a slot in the row when the results span several. */
     const showAccount = useMemo(
@@ -872,25 +876,63 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         ),
       [resumePayees],
     );
+    /**
+     * Sets payees by hand again, as they were before they were reset. The
+     * reset left categories alone, so this does too. A row whose payee was
+     * chosen by hand again since keeps that newer choice.
+     */
+    const handleRestorePayees = useCallback(
+      async (links: HandPayee[]) => {
+        const current = new Map(shownRef.current.map((item) => [item.id, item]));
+        const byPayee = new Map<string | null, string[]>();
+        for (const { activityId, payeeId } of links) {
+          const now = current.get(activityId);
+          if (now?.payeeByHand && (now.payee?.id ?? null) !== payeeId) continue;
+          byPayee.set(payeeId, [...(byPayee.get(payeeId) ?? []), activityId]);
+        }
+        let restored = 0;
+        for (const [payeeId, activityIds] of byPayee) {
+          try {
+            await setPayees({
+              activityIds,
+              payee: payeeId ? { id: payeeId } : null,
+              categorize: false,
+            });
+            restored += activityIds.length;
+          } catch {
+            // The hook reports a failure; the other payees are still put back.
+          }
+        }
+        if (restored > 0) toast.success(t("spending:payees.setCount", { count: restored }));
+      },
+      [setPayees, t],
+    );
     const bulkPayeeIds = () =>
       rows
         .filter((row) => selectedRowIds.has(row.activity.id) && hasPayee(row.activity))
         .map((row) => row.activity.id);
     /** Only a payee the user set or cleared by hand can be reset. */
-    const handPayeeIds = rows
+    const handPayees: HandPayee[] = rows
       .filter(
         (row) =>
           selectedRowIds.has(row.activity.id) && hasPayee(row.activity) && row.activity.payeeByHand,
       )
-      .map((row) => row.activity.id);
+      .map((row) => ({ activityId: row.activity.id, payeeId: row.activity.payee?.id ?? null }));
     /** Transfers between the user's accounts have no payee and are left out. */
     const handleBulkPayee = async (
       change: (ids: string[]) => Promise<boolean>,
       ids = bulkPayeeIds(),
+      /** What the change replaced, when it can be put back. */
+      replaced?: HandPayee[],
     ) => {
       // Kept on a failure, so the selection can be tried again.
       if (ids.length > 0 && !(await change(ids))) return;
-      if (ids.length > 0) toast.success(t("spending:payees.setCount", { count: ids.length }));
+      if (ids.length > 0) {
+        toast.success(
+          t("spending:payees.setCount", { count: ids.length }),
+          replaced && payeeUndoToast(t, () => void handleRestorePayees(replaced)),
+        );
+      }
       setSelectedRowIds(new Set());
     };
 
@@ -1377,8 +1419,13 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             onTagEvent={handleBulkSetEvent}
             onSetPayee={(payee) => handleBulkPayee((ids) => handleSetPayee(ids, payee))}
             onResumePayee={
-              handPayeeIds.length > 0
-                ? () => handleBulkPayee(handleResumePayee, handPayeeIds)
+              handPayees.length > 0
+                ? () =>
+                    handleBulkPayee(
+                      handleResumePayee,
+                      handPayees.map((link) => link.activityId),
+                      handPayees,
+                    )
                 : undefined
             }
             onDelete={handleBulkDelete}
@@ -1413,6 +1460,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           <SpendingActivityDataGrid
             onSetPayee={handleSetPayee}
             onResumePayee={handleResumePayee}
+            onRestorePayees={handleRestorePayees}
             items={gridPage.items}
             accounts={spendingAccounts}
             categories={allCategories}

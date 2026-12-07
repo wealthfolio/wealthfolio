@@ -1225,7 +1225,7 @@
       "add": "Regel hinzufügen",
       "error_title": "Regeln konnten nicht geladen werden",
       "empty_title": "Noch keine Regeln",
-      "empty_description": "Wählen Sie oben eine Länder-Vorlage, um gängige Händlerregeln zu erstellen, oder erstellen Sie eigene Regeln, um beim Import oder beim Anlegen von Aktivitäten automatisch Kategorien zuzuweisen.",
+      "empty_description": "Wählen Sie oben eine Länder-Vorlage, um Regeln für gängige Geschäfte zu erstellen, oder erstellen Sie eigene Regeln, um beim Import oder beim Anlegen von Aktivitäten automatisch Kategorien zuzuweisen.",
       "add_manually": "Regel manuell hinzufügen",
       "search_placeholder": "Nach Regelname oder Muster suchen…",
       "search_aria": "Regeln durchsuchen",

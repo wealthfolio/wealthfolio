@@ -18,14 +18,17 @@ import {
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
 import type { PayeeValue } from "../types/payee";
+import type { SubscriptionView } from "../types/subscription";
 import { ActionPalette } from "@/components/action-palette";
 import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
 
 import { CategoryIcon } from "./category-chips";
+import { MakeRecurringSheet, recurringDirection, useRecurringAction } from "./make-recurring";
 import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
+import { SubscriptionSheet } from "./subscription-sheet";
 import {
   NEEDS_REVIEW_CARD_CLASS,
   NeedsReviewMark,
@@ -125,6 +128,13 @@ function TransactionCardImpl({
     !!onLoanPayment && activityType === "WITHDRAWAL" && account?.accountType === AccountType.CASH;
   // Minutes only, matching the desktop row — the seconds-bearing formatDateTime
   // is too verbose for a line that now carries just the time and the account.
+  const direction = recurringDirection(a);
+  const [recurring, setRecurring] = useState<SubscriptionView | "new" | null>(null);
+  const recurringAction = useRecurringAction(a, {
+    onView: setRecurring,
+    onMake: () => setRecurring("new"),
+    enabled: menuOpen && !!direction,
+  });
   const time = formatTime(a.activityDate, {
     hour: "numeric",
     minute: "numeric",
@@ -346,6 +356,7 @@ function TransactionCardImpl({
                       },
                     ]
                   : []),
+                ...(direction ? [{ icon: Icons.RefreshCw, ...recurringAction }] : []),
                 {
                   icon: Icons.Copy,
                   label: t("spending:transactions.duplicate"),
@@ -411,6 +422,11 @@ function TransactionCardImpl({
           }
         />
       </div>
+      {recurring === "new" && direction ? (
+        <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
+      ) : recurring && recurring !== "new" ? (
+        <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+      ) : null}
     </Card>
   );
 }

@@ -1275,7 +1275,7 @@
       "add": "Aggiungi regola",
       "error_title": "Impossibile caricare le regole",
       "empty_title": "Ancora nessuna regola",
-      "empty_description": "Scegli un preset per paese qui sopra per avviare regole comuni per i commercianti, oppure crea le tue regole per assegnare automaticamente le categorie durante l'importazione o alla creazione di un movimento.",
+      "empty_description": "Scegli un preset per paese qui sopra per avviare regole per gli esercizi commerciali più comuni, oppure crea le tue regole per assegnare automaticamente le categorie durante l'importazione o alla creazione di un movimento.",
       "add_manually": "Aggiungi regola manualmente",
       "search_placeholder": "Cerca per nome regola o pattern…",
       "search_aria": "Cerca regole",

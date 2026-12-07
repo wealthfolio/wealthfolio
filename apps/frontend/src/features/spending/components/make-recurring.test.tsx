@@ -10,6 +10,7 @@ import { render, screen, waitFor, within } from "@/test/render";
 import type { TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
 import type { SubscriptionsOverview, SubscriptionView } from "../types/subscription";
+import { TransactionCard } from "./transaction-card";
 import { TransactionRowActions } from "./transaction-row-actions";
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +35,23 @@ vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { timezone: "America/Toronto", baseCurrency: "USD" } }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+// The phone card's menu asks the platform for haptics.
+vi.mock("@/hooks/use-platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-platform")>()),
+  usePlatform: () => ({ isIOS: false, isMobile: false }),
+}));
+// What the phone card's category and event pickers read.
+vi.mock("@/hooks/use-taxonomies", () => ({
+  useTaxonomy: () => ({ data: null, isLoading: false }),
+}));
+vi.mock("../hooks/use-spending-events", () => ({
+  useSpendingEvents: () => ({ data: [], isLoading: false }),
+  useEventTypes: () => ({ data: [], isLoading: false }),
+  useEventSpendingSummaries: () => ({ data: [], isLoading: false }),
+}));
+vi.mock("./event-dialog-provider", () => ({
+  useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
+}));
 // The payee list measures itself.
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -226,6 +244,123 @@ describe("Make recurring", () => {
     const user = renderMenu(activity(), overview({ subscriptions: [saved] }));
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "View recurring" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText("$191.88")).toBeInTheDocument();
+  });
+});
+
+describe("Recurring actions on a phone's transaction card", () => {
+  function renderCard(row: CashActivity, data = overview()) {
+    mocks.get.mockResolvedValue(data);
+    const handler = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PrivacyProvider>
+          <MemoryRouter>
+            <TransactionCard
+              row={
+                {
+                  activity: row,
+                  category: null,
+                  splitCount: 0,
+                  needsReview: false,
+                } as TransactionRowVM
+              }
+              account={{ id: "acct", accountType: "CASH", currency: "USD" } as Account}
+              event={null}
+              eventTypeColor={null}
+              showAccount={false}
+              selectionMode={false}
+              isSelected={false}
+              onToggleSelect={handler}
+              onAssignCategory={handler}
+              onClearCategory={handler}
+              onSetEvent={handler}
+              onSetPayee={handler}
+              onResumePayee={handler}
+              onMarkReimbursement={handler}
+              onEditSplits={handler}
+              onEdit={handler}
+              onDuplicate={handler}
+              onDelete={handler}
+            />
+          </MemoryRouter>
+        </PrivacyProvider>
+      </QueryClientProvider>,
+    );
+    return userEvent.setup();
+  }
+  const openCardMenu = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Row actions" }));
+
+  it("reads the payments only once the menu opens, and makes a new one", async () => {
+    const user = renderCard(activity());
+    expect(mocks.get).not.toHaveBeenCalled();
+    await openCardMenu(user);
+    const make = await screen.findByRole("button", { name: "Make recurring…" });
+    await waitFor(() => expect(make).toBeEnabled());
+    await user.click(make);
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Track as recurring" }));
+    await waitFor(() => expect(mocks.decide).toHaveBeenCalledOnce());
+    expect(mocks.decide.mock.lastCall?.[0]).toMatchObject({
+      payeeId: "p-netflix",
+      activityIds: ["tx-1"],
+    });
+  });
+
+  it("is not offered for a transfer", async () => {
+    const user = renderCard(activity({ cashFlowBucket: "neutral" }));
+    await openCardMenu(user);
+    expect(await screen.findByRole("button", { name: "Duplicate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /recurring/i })).toBe(null);
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it("confirms the payments found that it is part of", async () => {
+    const user = renderCard(
+      activity(),
+      overview({
+        proposals: [
+          {
+            ...terms,
+            payee: netflix,
+            nextDate: "2026-12-09",
+            payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
+          },
+        ],
+      }),
+    );
+    await openCardMenu(user);
+    await user.click(await screen.findByRole("button", { name: "Confirm as recurring" }));
+    await waitFor(() => expect(mocks.decide).toHaveBeenCalledOnce());
+    expect(mocks.decide.mock.lastCall?.[0]).toMatchObject({
+      status: "active",
+      activityIds: ["tx-1"],
+    });
+  });
+
+  it("opens the recurring payment it paid", async () => {
+    const saved = {
+      ...terms,
+      id: "s-1",
+      payeeId: "p-netflix",
+      payee: netflix,
+      status: "active",
+      nextDate: "2026-12-09",
+      late: null,
+      newAmount: null,
+      lastPayment: null,
+      duplicateIds: [],
+      payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
+      yearlyAmount: 191.88,
+      categoryId: null,
+      dueDates: [],
+    } satisfies SubscriptionView;
+    const user = renderCard(activity(), overview({ subscriptions: [saved] }));
+    await openCardMenu(user);
+    await user.click(await screen.findByRole("button", { name: "View recurring" }));
     const sheet = within(await screen.findByRole("dialog"));
     expect(sheet.getByText("$191.88")).toBeInTheDocument();
   });
