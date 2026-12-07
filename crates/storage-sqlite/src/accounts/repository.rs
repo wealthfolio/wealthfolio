@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use diesel::prelude::*;
 use diesel::r2d2::{self, Pool};
 use diesel::sqlite::SqliteConnection;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 use crate::db::{get_connection, WriteHandle};
@@ -15,6 +16,28 @@ use wealthfolio_core::accounts::{
     PENDING_REVIEW_META_KEY,
 };
 use wealthfolio_core::errors::{DatabaseError, Error, Result};
+
+/// Each device's broker sync creates its own copy of a broker account, and those
+/// creates don't sync. Deriving the id from the broker's identity gives every
+/// device the same id for it, so records that name the account sync between
+/// devices. Accounts already stored keep their ids. The derivation is part of
+/// every broker account's id: never change it.
+const BROKER_ACCOUNT_ID_DOMAIN: &str = "wealthfolio-broker-account-v1";
+
+fn broker_account_row_id(provider_name: &str, broker_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [BROKER_ACCOUNT_ID_DOMAIN, provider_name, broker_id] {
+        hasher.update(part.len().to_string().as_bytes());
+        hasher.update(b":");
+        hasher.update(part.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
 
 /// Repository for managing account data in the database
 pub struct AccountRepository {
@@ -42,7 +65,17 @@ impl AccountRepositoryTrait for AccountRepository {
         self.writer
             .exec_tx(move |tx| {
                 let mut account_db: AccountDB = new_account.into();
-                account_db.id = uuid::Uuid::new_v4().to_string();
+                account_db.id = match (
+                    account_db.provider.as_deref(),
+                    account_db.provider_account_id.as_deref(),
+                ) {
+                    (Some(provider_name), Some(broker_id))
+                        if !provider_name.trim().is_empty() && !broker_id.trim().is_empty() =>
+                    {
+                        broker_account_row_id(provider_name, broker_id)
+                    }
+                    _ => uuid::Uuid::new_v4().to_string(),
+                };
                 // Another device's edit can add this broker account after broker
                 // sync checked for it; refuse a second copy.
                 if let Some(broker_id) = account_db.provider_account_id.as_deref() {
@@ -413,6 +446,40 @@ mod tests {
             .get_result(&mut conn)
             .unwrap();
         assert_eq!(copies, 1);
+    }
+
+    fn broker_account(account_name: &str, broker_account_id: &str) -> NewAccount {
+        let mut input = new_account(account_name);
+        input.provider = Some("SNAPTRADE".to_string());
+        input.provider_account_id = Some(broker_account_id.to_string());
+        input
+    }
+
+    #[tokio::test]
+    async fn a_broker_account_gets_the_same_id_on_every_device() {
+        // Each device's broker sync creates its own copy of the account.
+        let (device, _pool, _dir) = setup().await;
+        let (other_device, _other_pool, _other_dir) = setup().await;
+
+        let copy = device
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        let other_copy = other_device
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        let second = device
+            .create(broker_account("Card", "broker-2"))
+            .await
+            .unwrap();
+        let manual = device.create(new_account("Manual")).await.unwrap();
+        let other_manual = other_device.create(new_account("Manual")).await.unwrap();
+
+        assert_eq!(copy.id, other_copy.id);
+        assert_ne!(copy.id, second.id);
+        assert!(uuid::Uuid::parse_str(&copy.id).is_ok());
+        assert_ne!(manual.id, other_manual.id);
     }
 
     #[tokio::test]
