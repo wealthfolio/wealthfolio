@@ -743,6 +743,7 @@ diesel::table! {
         status -> Text,
         created_at -> Text,
         updated_at -> Text,
+        varies -> Bool,
     }
 }
 

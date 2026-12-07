@@ -225,7 +225,13 @@ function Summary({
   const groups = groupByMonth(active, month);
   // Of what is paid out, as the bar and what is left are.
   const paidCount = groups.paid.filter(isSpending).length;
-  const dueCount = paidCount + groups.comingUp.filter(isSpending).length;
+  // One late from an earlier month with nothing due in this one is not counted,
+  // as it is not in what is left.
+  const dueCount =
+    paidCount +
+    groups.comingUp
+      .filter(isSpending)
+      .filter(({ dueDates }) => dueDates.some((day) => day.startsWith(month))).length;
   const progress = spending?.thisMonth;
   const share =
     progress && progress.paid + progress.left > 0
@@ -1088,12 +1094,18 @@ function SubscriptionRow({
   );
 }
 
-/** Income has a sign, as both kinds are in one list. */
+/**
+ * Income has a sign, as both kinds are in one list. While a new price is
+ * offered it is the amount, as in the calendar and the sheet.
+ */
 function Amount({
   direction,
   expectedAmount,
+  newAmount,
   currency,
-}: Pick<SubscriptionProposal, "direction" | "expectedAmount" | "currency">) {
+}: Pick<SubscriptionProposal, "direction" | "expectedAmount" | "currency"> & {
+  newAmount?: number | null;
+}) {
   const { money } = useSubscriptionText();
   const isIncome = direction === "inflow";
   return (
@@ -1101,7 +1113,7 @@ function Amount({
       className={cn("shrink-0 text-sm tabular-nums", isIncome ? "text-success" : "font-medium")}
     >
       {isIncome && "+"}
-      {money(expectedAmount, currency)}
+      {money(newAmount ?? expectedAmount, currency)}
     </span>
   );
 }

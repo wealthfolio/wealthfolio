@@ -1279,6 +1279,8 @@
     "yearlyCostLabel": "每年费用",
     "yearlyIncomeLabel": "每年收入",
     "editAmount": "编辑预计金额",
+    "varies": "金额不固定",
+    "variesHint": "适用于每次金额都不同的账单，例如水电费。到期日的任何金额都算数，也不会建议新价格。",
     "schedule": "周期",
     "editSchedule": "编辑周期",
     "dueOn": "到期日",

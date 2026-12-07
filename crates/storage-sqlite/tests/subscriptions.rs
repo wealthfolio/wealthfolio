@@ -200,6 +200,7 @@ impl Fixture {
             expected_amount: self::amount(amount),
             status: SubscriptionStatus::Active,
             activity_ids: Vec::new(),
+            varies: false,
         };
         self.service.decide(new).await.unwrap().id
     }
@@ -244,6 +245,7 @@ fn decision(found: &SubscriptionProposal, status: SubscriptionStatus) -> NewSubs
         expected_amount: found.expected_amount,
         status,
         activity_ids: Vec::new(),
+        varies: false,
     }
 }
 
@@ -422,6 +424,19 @@ async fn a_decision_needs_a_payee_and_valid_values() {
             currency: " ".into(),
             ..decision(&found, Active)
         },
+        NewSubscription {
+            expected_amount: amount("1000000000000.01"),
+            ..decision(&found, Active)
+        },
+        // Not a currency code: letters only, as exchange rates take them.
+        NewSubscription {
+            currency: "EUR/USD".into(),
+            ..decision(&found, Active)
+        },
+        NewSubscription {
+            currency: "US1".into(),
+            ..decision(&found, Active)
+        },
         decision(&found, Paused),
         decision(&found, Cancelled),
     ] {
@@ -444,6 +459,9 @@ async fn a_decision_needs_a_payee_and_valid_values() {
         fixture.service.update(&id, patch, "UTC")
     };
     assert!(update(None, Some(amount("-1"))).await.is_err());
+    assert!(update(None, Some(amount("1000000000001"))).await.is_err());
+    assert!(update(None, Some(amount("1000000000000"))).await.is_ok());
+    assert!(update(None, Some(found.expected_amount)).await.is_ok());
     let missing = fixture
         .service
         .update("gone", UpdateSubscription::default(), "UTC");
@@ -530,6 +548,7 @@ async fn a_payment_is_kept_with_what_it_was_made_recurring_as() {
         expected_amount: amount("20"),
         status: SubscriptionStatus::Active,
         activity_ids: vec![first.clone(), "gone".into()],
+        varies: false,
     };
     let unkept = NewSubscription {
         payee_id: "employer".into(),
@@ -587,7 +606,7 @@ async fn a_saved_subscription_can_be_dismissed_and_confirmed_again() {
     // The same series, saved on another device.
     fixture.execute(&format!(
         "INSERT INTO spending_subscriptions VALUES ('other', 'netflix', 'outflow', 'EUR', \
-         'monthly', '{}', '{}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+         'monthly', '{}', '{}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 0)",
         found.anchor_date, found.expected_amount
     ));
     let overview = fixture.overview().await;
@@ -707,7 +726,7 @@ async fn duplicates_are_shown_once_and_merged_on_request() {
     let insert = |id: &str, payee: &str, rest: &str, status: &str, updated: &str| {
         fixture.execute(&format!(
             "INSERT INTO spending_subscriptions VALUES ('{id}', '{payee}', 'outflow', 'EUR', \
-             {rest}, '{status}', '2026-01-01T00:00:00Z', '2026-{updated}T00:00:00Z')"
+             {rest}, '{status}', '2026-01-01T00:00:00Z', '2026-{updated}T00:00:00Z', 0)"
         ));
     };
     let monthly = "'monthly', '2026-01-05', '10'";
@@ -805,7 +824,7 @@ async fn a_payment_kept_with_a_duplicate_stays_with_the_one_that_counts() {
         fixture.execute(&format!(
             "INSERT INTO spending_subscriptions VALUES ('{id}', 'netflix', 'outflow', 'EUR', \
              'monthly', '2026-03-05', '20', 'active', '2026-01-01T00:00:00Z', \
-             '2026-{updated}T00:00:00Z')"
+             '2026-{updated}T00:00:00Z', 0)"
         ));
     };
     insert("a", "03-02");
@@ -908,6 +927,10 @@ async fn a_new_price_is_offered_and_kept_with_its_subscription() {
     assert_eq!(view.subscription.expected_amount, amount("10"));
     assert_eq!(view.late, None, "it was paid");
     assert_eq!(paid(view), ["12", "01", "02", "03", "04"]);
+    // While the new price is offered, every figure is of it.
+    assert_eq!(view.amount(), amount("13"));
+    assert_eq!(view.yearly_amount, amount("156"));
+    assert_eq!(overview.totals[0].by_currency[0].monthly, amount("13"));
 
     let patch = UpdateSubscription {
         expected_amount: Some(amount("13")),
@@ -985,6 +1008,7 @@ async fn totals_are_converted_only_when_every_one_can_be() {
         expected_amount: amount("3000"),
         status: SubscriptionStatus::Active,
         activity_ids: Vec::new(),
+        varies: false,
     };
     salary.currency = " EUR ".into();
     fixture.service.decide(salary).await.unwrap();
@@ -1264,6 +1288,7 @@ async fn a_month_says_what_was_paid_and_what_is_left() {
         expected_amount: amount("30"),
         status: SubscriptionStatus::Active,
         activity_ids: Vec::new(),
+        varies: false,
     };
     fixture.service.decide(gym).await.unwrap();
 
@@ -1300,5 +1325,164 @@ async fn a_month_says_what_was_paid_and_what_is_left() {
             paid: amount("10"),
             left: amount("30"),
         })
+    );
+}
+
+/// A bill whose amount varies is paid by any amount on a day it is due. No
+/// other price is offered for it, and it is not late because of the amount.
+#[tokio::test]
+async fn a_bill_whose_amount_varies_is_paid_by_any_amount() {
+    let fixture = Fixture::new().await;
+    let pay = |day, amount| fixture.pay("checking", "WITHDRAWAL", "netflix", day, amount);
+    pay("2026-01-05", "80");
+    pay("2026-02-06", "131.4");
+    pay("2026-03-05", "64");
+    pay("2026-04-04", "64.5");
+    let id = fixture
+        .saved("netflix", "EUR", "80", Cadence::Monthly)
+        .await;
+    let shown = async || {
+        let view = fixture.overview().await.subscriptions.remove(0);
+        let days: Vec<String> = view.payments.iter().map(|p| p.date.to_string()).collect();
+        (
+            days,
+            view.next_date.unwrap().to_string(),
+            view.late.map(|late| late.expected_date.to_string()),
+            view.new_amount,
+            view.price_changes.len(),
+        )
+    };
+
+    // At one amount, February was missed and the last two are a new price.
+    let (days, _, _, new, changes) = shown().await;
+    assert_eq!(days, ["2026-01-05", "2026-03-05", "2026-04-04"]);
+    assert_eq!((new, changes), (Some(amount("64.5")), 1));
+    let late = fixture.overview_on("2026-02-20").await.subscriptions[0]
+        .late
+        .clone();
+    assert!(late.is_some(), "131.40 is not the 80 expected");
+
+    let patch = UpdateSubscription {
+        varies: Some(true),
+        ..Default::default()
+    };
+    let updated = fixture.service.update(&id, patch, "UTC").await.unwrap();
+    assert!(updated.varies);
+    assert_eq!(fixture.sent().last().unwrap().2["varies"], true);
+    assert!(fixture.repo.list().await.unwrap()[0].varies);
+
+    let (days, next, late, new, changes) = shown().await;
+    assert_eq!(
+        days,
+        ["2026-01-05", "2026-02-06", "2026-03-05", "2026-04-04"]
+    );
+    assert_eq!(next, "2026-05-05");
+    assert_eq!((late, new, changes), (None, None, 0));
+    let late = fixture.overview_on("2026-02-20").await.subscriptions[0]
+        .late
+        .clone();
+    assert_eq!(late, None, "any amount paid February");
+    assert!(fixture.overview().await.proposals.is_empty());
+
+    // Off again, as Undo does: the payments it found only while it varied
+    // are not kept with it.
+    let patch = UpdateSubscription {
+        varies: Some(false),
+        ..Default::default()
+    };
+    fixture.service.update(&id, patch, "UTC").await.unwrap();
+    let (days, _, _, new, _) = shown().await;
+    assert_eq!(days, ["2026-01-05", "2026-03-05", "2026-04-04"]);
+    assert_eq!(new, Some(amount("64.5")));
+
+    // Saved as one that varies, as "Make recurring" does.
+    let made = NewSubscription {
+        payee_id: "employer".into(),
+        direction: PaymentDirection::Inflow,
+        currency: "EUR".into(),
+        cadence: Cadence::Monthly,
+        anchor_date: "2026-01-28".parse().unwrap(),
+        expected_amount: amount("3000"),
+        status: SubscriptionStatus::Active,
+        activity_ids: Vec::new(),
+        varies: true,
+    };
+    assert!(fixture.service.decide(made).await.unwrap().varies);
+}
+
+/// What is left this month is of this month's days. A payment of last month
+/// that is still in its grace days is late, and not added to it.
+#[tokio::test]
+async fn last_months_open_payment_is_late_and_not_left_this_month() {
+    let fixture = Fixture::new().await;
+    fixture.fx.initialize().unwrap();
+    for day in ["2026-01-28", "2026-02-28"] {
+        fixture.pay("checking", "WITHDRAWAL", "netflix", day, "30");
+    }
+    let rent = NewSubscription {
+        payee_id: "netflix".into(),
+        direction: PaymentDirection::Outflow,
+        currency: "EUR".into(),
+        cadence: Cadence::Monthly,
+        anchor_date: "2026-01-28".parse().unwrap(),
+        expected_amount: amount("30"),
+        status: SubscriptionStatus::Active,
+        activity_ids: Vec::new(),
+        varies: false,
+    };
+    fixture.service.decide(rent).await.unwrap();
+    let shown = async |day: &str| {
+        let overview = fixture.overview_on(day).await;
+        let view = &overview.subscriptions[0];
+        (
+            view.next_date.unwrap().to_string(),
+            view.late
+                .as_ref()
+                .map(|late| late.expected_date.to_string()),
+            overview.totals[0].this_month.clone().unwrap().left,
+        )
+    };
+
+    // March 28 is open until April 8. Only April 28 is April's.
+    assert_eq!(
+        shown("2026-04-03").await,
+        ("2026-03-28".into(), Some("2026-03-28".into()), amount("30"))
+    );
+    // In its own month an open date is not late, and is left to pay.
+    assert_eq!(
+        shown("2026-03-30").await,
+        ("2026-03-28".into(), None, amount("30"))
+    );
+    // Once its grace days are over it is missed, as before.
+    assert_eq!(
+        shown("2026-04-09").await,
+        ("2026-04-28".into(), Some("2026-03-28".into()), amount("30"))
+    );
+}
+
+/// Amounts that agree are one price: only a payment that does not agree with
+/// the one before it is a price change.
+#[tokio::test]
+async fn a_price_change_is_a_payment_that_does_not_agree_with_the_one_before() {
+    let fixture = Fixture::new().await;
+    let pay = |day, amount| fixture.pay("checking", "WITHDRAWAL", "netflix", day, amount);
+    pay("2025-11-05", "10");
+    pay("2025-12-05", "10.3");
+    pay("2026-01-05", "9.9");
+    pay("2026-02-05", "13");
+    pay("2026-03-05", "13.2");
+    fixture
+        .saved("netflix", "EUR", "10", Cadence::Monthly)
+        .await;
+    let view = fixture.overview().await.subscriptions.remove(0);
+    assert_eq!(view.payments.len(), 5);
+    let changes: Vec<_> = view
+        .price_changes
+        .iter()
+        .map(|change| (change.date.to_string(), change.from, change.to))
+        .collect();
+    assert_eq!(
+        changes,
+        [("2026-02-05".to_string(), amount("9.9"), amount("13"))]
     );
 }

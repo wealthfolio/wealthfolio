@@ -1366,6 +1366,8 @@
     "yearlyCostLabel": "Costo annuo",
     "yearlyIncomeLabel": "Entrata annua",
     "editAmount": "Modifica importo previsto",
+    "varies": "L'importo varia",
+    "variesHint": "Per le bollette che cambiano ogni volta, come le utenze. Qualsiasi importo in una data di scadenza conta, e non viene proposto un nuovo prezzo.",
     "schedule": "Pianificazione",
     "editSchedule": "Modifica pianificazione",
     "dueOn": "Scadenza il",

@@ -1290,6 +1290,8 @@
     "yearlyCostLabel": "每年費用",
     "yearlyIncomeLabel": "每年收入",
     "editAmount": "編輯預計金額",
+    "varies": "金額不固定",
+    "variesHint": "適用於每次金額都不同的帳單，例如水電費。到期日的任何金額都算數，也不會建議新價格。",
     "schedule": "週期",
     "editSchedule": "編輯週期",
     "dueOn": "到期日",

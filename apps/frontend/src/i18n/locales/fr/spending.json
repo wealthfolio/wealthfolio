@@ -1366,6 +1366,8 @@
     "yearlyCostLabel": "Coût annuel",
     "yearlyIncomeLabel": "Revenu annuel",
     "editAmount": "Modifier le montant prévu",
+    "varies": "Montant variable",
+    "variesHint": "Pour les factures qui changent à chaque fois, comme l'énergie. Tout montant à une date d'échéance compte, et aucun nouveau prix n'est proposé.",
     "schedule": "Échéancier",
     "editSchedule": "Modifier l'échéancier",
     "dueOn": "Échéance le",

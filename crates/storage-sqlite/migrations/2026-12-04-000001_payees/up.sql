@@ -49,7 +49,9 @@ CREATE TABLE spending_subscriptions (
     expected_amount TEXT NOT NULL,
     status TEXT NOT NULL,                          -- 'active' | 'paused' | 'cancelled' | 'dismissed'
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    -- The amount varies, as a utility bill's does: any amount on its due date pays it.
+    varies BOOLEAN NOT NULL DEFAULT 0
 );
 
 CREATE INDEX idx_spending_subscriptions_payee ON spending_subscriptions(payee_id);
