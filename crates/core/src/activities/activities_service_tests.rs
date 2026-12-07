@@ -4390,9 +4390,9 @@ pub(crate) mod tests {
     }
 
     /// Sync never searches for an option contract, and asks no provider the
-    /// currency of one or of a ticker it already holds: they take the broker's
-    /// currency or the stored asset's, and the spec carries it, so creating
-    /// the asset asks nothing either.
+    /// currency of one or of a ticker it already holds. An option takes the
+    /// broker's currency and the spec carries it, so creating the asset asks
+    /// nothing either; a held ticker links to its asset, which keeps its own.
     #[tokio::test]
     async fn sync_asks_no_provider_about_options_or_stored_tickers() {
         let account = create_test_account("acc-usd", "USD");
@@ -4465,7 +4465,53 @@ pub(crate) mod tests {
         }
         let stored = spec_for("OAA1");
         assert_eq!(stored.id.as_deref(), Some("oaa1-xstu"));
-        assert_eq!(stored.requested_quote_ccy.as_deref(), Some("EUR"));
+    }
+
+    /// A currency sync only guessed, here from a London listing when the
+    /// provider gave none, stays open so creating the asset can still ask the
+    /// provider for the real one.
+    #[tokio::test]
+    async fn sync_leaves_a_guessed_currency_for_asset_creation_to_settle() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        let mut buy = broker_buy(&account.id, "CSPX", "USD");
+        buy.asset.as_mut().unwrap().exchange_mic = Some("XLON".to_string());
+
+        let result = service
+            .prepare_activities_for_sync(vec![buy], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let spec = &batches[0][0];
+        assert_eq!(spec.instrument_symbol.as_deref(), Some("CSPX"));
+        assert_eq!(spec.requested_quote_ccy, None);
+    }
+
+    /// Saving cash needs no asset, so a failed asset-list read doesn't stop
+    /// it; only sync, which searches by what it holds, refuses to go on.
+    #[tokio::test]
+    async fn save_prepares_cash_when_the_asset_list_cannot_be_read() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
+
+        let result = service
+            .prepare_activities_for_save(
+                vec![create_test_cash_create(
+                    "cash-1",
+                    &account.id,
+                    "DEPOSIT",
+                    "USD",
+                )],
+                &account,
+            )
+            .await
+            .expect("save preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.prepared.len(), 1);
     }
 
     #[tokio::test]
