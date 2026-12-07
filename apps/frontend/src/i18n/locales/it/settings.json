@@ -26,6 +26,8 @@
   "auto_update_title": "Aggiornamenti automatici",
   "auto_update_enable": "Attiva la ricerca automatica di aggiornamenti",
   "auto_update_description": "Se attivo, Wealthfolio cercherà automaticamente gli aggiornamenti all'avvio dell'applicazione. Puoi comunque cercare aggiornamenti manualmente dal menu Aiuto.",
+  "return_method_title": "Metodo di rendimento",
+  "return_method_description": "Scegli il rendimento mostrato nella Dashboard, nei tuoi conti e in Performance.",
   "auto_update_error_description": "Impossibile aggiornare le impostazioni di aggiornamento automatico. Riprova.",
   "database_encryption_title": "Crittografia del database",
   "database_encryption_enable": "Crittografa i dati archiviati",
@@ -564,7 +566,7 @@
     "form_archive_label": "Archivia questo conto",
     "form_archive_hint": "— viene rimosso dal portafoglio, può essere ripristinato in seguito",
     "mode_switch_title": "Passa alla modalità Transazioni",
-    "mode_switch_description": "Il valore del tuo conto e lo storico della performance verranno ricostruiti interamente dalle transazioni. Le istantanee delle posizioni esistenti verranno eliminate.",
+    "mode_switch_description": "Il valore del tuo conto e lo storico della performance verranno ricostruiti interamente dalle transazioni. Le istantanee delle posizioni esistenti vengono conservate ma non usate finché il conto segue le transazioni; tornando a Posizioni vengono usate di nuovo.",
     "mode_switch_checklist_title": "Assicurati che le tue transazioni siano complete",
     "mode_switch_checklist_recorded": "Tutti gli acquisti, le vendite, i depositi e i prelievi sono registrati",
     "mode_switch_checklist_accurate": "Date, quantità e prezzi sono corretti",
@@ -817,6 +819,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Individua l'elemento che contiene il prezzo. I numeri vengono analizzati automaticamente.",
     "headers_auth": "Header e autenticazione (facoltativo)",
+    "credential_header": "Valore di {{header}}",
+    "credential_header_help": "Salva la chiave API o il valore completo dell’intestazione (ad esempio Bearer seguito dalla chiave). Prova qui la fonte, poi abilita il fornitore in Dati di mercato.",
     "headers_secret_help": "Anteponi __SECRET__ ai valori segreti per crittografarli.",
     "map_response_fields": "Mappa i campi della risposta",
     "map_hint_auto": "AUTO",
@@ -1527,6 +1531,10 @@
         "label": "Classificazione degli asset — applica/scrittura",
         "description": "Applica le bozze di classificazione revisionate. Richiede l'ambito suggerimento."
       },
+      "market_data_configure": {
+        "label": "Configura fonti di prezzi personalizzate",
+        "description": "Crea, modifica e prova fonti pubbliche di dati di mercato. Configura le chiavi API in Wealthfolio."
+      },
       "market_data_write": {
         "label": "Dati di mercato — scrittura",
         "description": "Salva prezzi (quotazioni) revisionati, aggiorna o sostituisce lo storico prezzi di un asset e cambia come viene quotato: simbolo, borsa, valuta di quotazione, modalità di quotazione o provider di dati. Richiede l'ambito posizioni (lettura)."
@@ -1927,7 +1935,8 @@
       "events_onUpdateError": "Monitorare gli errori di aggiornamento del portafoglio",
       "events_onSyncStart": "Monitorare l’avvio della sincronizzazione del mercato",
       "events_onSyncComplete": "Monitorare il completamento della sincronizzazione del mercato",
-      "network_request": "Inviare richieste di rete mediate"
+      "network_request": "Inviare richieste di rete mediate",
+      "external-links_openExternal": "Aprire pagine nel browser"
     },
     "categories": {
       "accounts": {
@@ -2009,6 +2018,10 @@
       "network": {
         "name": "Accesso alla rete",
         "description": "Accesso agli host HTTPS esterni dichiarati tramite il broker di rete dell’host"
+      },
+      "external-links": {
+        "name": "Link esterni",
+        "description": "Aprire pagine nel browser, solo su host di rete approvati"
       }
     }
   },

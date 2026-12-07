@@ -26,6 +26,8 @@
   "auto_update_title": "自动更新",
   "auto_update_enable": "启用自动检查更新",
   "auto_update_description": "启用后，Wealthfolio 将在应用启动时自动检查更新。您仍可从帮助菜单手动检查更新。",
+  "return_method_title": "回报计算方法",
+  "return_method_description": "选择在仪表板、账户和业绩中显示的回报。",
   "auto_update_error_description": "更新自动更新设置失败。请重试。",
   "database_encryption_title": "数据库加密",
   "database_encryption_enable": "加密已存储的数据",
@@ -561,7 +563,7 @@
     "form_archive_label": "归档此账户",
     "form_archive_hint": "——从投资组合中移除，可稍后恢复",
     "mode_switch_title": "切换到交易模式",
-    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照将被删除。",
+    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照会保留，但在账户按交易跟踪期间不会使用；切换回持仓模式后会再次使用。",
     "mode_switch_checklist_title": "请确保您的交易记录完整",
     "mode_switch_checklist_recorded": "所有买入、卖出、存入和取出均已记录",
     "mode_switch_checklist_accurate": "日期、数量和价格均准确无误",
@@ -802,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "定位包含价格的元素。数字会被自动解析。",
     "headers_auth": "请求头与认证（可选）",
+    "credential_header": "{{header}} 的值",
+    "credential_header_help": "保存 API 密钥或完整请求头值（例如 Bearer 后接密钥）。在此测试数据源，然后在市场数据中启用提供商。",
     "headers_secret_help": "在机密值前加上 __SECRET__ 前缀以进行加密。",
     "map_response_fields": "映射响应字段",
     "map_hint_auto": "自动",
@@ -1469,6 +1473,10 @@
         "label": "资产分类 — 应用/写入",
         "description": "应用已审核的分类草稿。需要建议作用域。"
       },
+      "market_data_configure": {
+        "label": "配置自定义价格源",
+        "description": "创建、编辑和测试公开的市场数据源。请在 Wealthfolio 中设置 API 密钥。"
+      },
       "market_data_write": {
         "label": "市场数据——写入",
         "description": "保存已审核的价格（报价），刷新或替换资产的价格历史，并更改资产的定价方式：代码、交易所、报价货币、报价模式或数据提供商。需要持仓与价值（读取）作用域。"
@@ -1847,7 +1855,8 @@
       "events_onUpdateError": "监测投资组合更新错误",
       "events_onSyncStart": "监测行情同步开始",
       "events_onSyncComplete": "监测行情同步完成",
-      "network_request": "发送代理网络请求"
+      "network_request": "发送代理网络请求",
+      "external-links_openExternal": "在浏览器中打开页面"
     },
     "categories": {
       "accounts": {
@@ -1929,6 +1938,10 @@
       "network": {
         "name": "网络访问",
         "description": "通过主机网络代理访问已声明的外部 HTTPS 主机"
+      },
+      "external-links": {
+        "name": "外部链接",
+        "description": "在浏览器中打开页面，仅限已批准的网络主机"
       }
     }
   },

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", () => ({
@@ -24,7 +25,14 @@ import {
 } from "../type-bridge";
 import { resetAddonSandboxRuntimeAssetsForTest } from "./addon-sandbox-assets";
 import { setAddonLocalizationSnapshot } from "./addon-sandbox-localization";
+import {
+  getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
+  requestAddonExternalUrlConfirmation,
+  settleAddonExternalUrlConfirmation,
+} from "../addon-external-url-confirm";
 import { loadAddonAsset } from "@/adapters";
+import { createAddonHostAPI } from "@/addons/addons-runtime-context";
 import { backendError, BackendError } from "@/lib/backend-error";
 
 const input = {
@@ -252,6 +260,112 @@ describe("AddonIframeManager", () => {
     await manager.stopAllAddons();
     await cancelled;
     expect(onStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the addon name and only the approved network hosts to the addon host API", async () => {
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon({
+      ...input,
+      manifest: {
+        ...input.manifest,
+        network: { allowedHosts: ["a.example", "b.example"], approvedHosts: ["a.example"] },
+      },
+    });
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    expect(createAddonHostAPI).toHaveBeenLastCalledWith("test-addon", undefined, {
+      addonName: "Test Addon",
+      approvedNetworkHosts: ["a.example"],
+    });
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it("lets an addon open external URLs only while it is loaded and not stopping", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    const runtime: {
+      addonId: string;
+      api: unknown;
+      iframe: unknown;
+      isLoaded: boolean;
+      nonce: string;
+      stopPromise?: Promise<void>;
+    } = {
+      addonId: input.addonId,
+      api: { navigation: { openExternal } },
+      iframe: { contentWindow: { postMessage } },
+      isLoaded: false,
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    const message = {
+      type: "api",
+      method: "navigation.openExternal",
+      args: ["https://auth.provider.example/"],
+      requestId: "open",
+    };
+    const refused = expect.objectContaining({
+      ok: false,
+      error: expect.stringContaining("only while they are running") as unknown,
+    });
+
+    // While loading, as from enable().
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+
+    runtime.isLoaded = true;
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://auth.provider.example/");
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+
+    // While stopping, as a retry from the disable callback after stopRuntime
+    // declined the pending request.
+    runtime.stopPromise = new Promise<void>(() => undefined);
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+  });
+
+  it("declines a pending link confirmation only for the addon that stops", async () => {
+    const unmountDialog = mountAddonExternalUrlConfirmationDialog();
+    const otherAddon = requestAddonExternalUrlConfirmation({
+      addonId: "other-addon",
+      addonName: "Other",
+      host: "other.example",
+    });
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    await manager.stopAllAddons();
+    await cancelled;
+
+    expect(getAddonExternalUrlConfirmation()?.addonId).toBe("other-addon");
+    settleAddonExternalUrlConfirmation(false);
+    await expect(otherAddon).resolves.toBe(false);
+
+    const second = new AddonIframeManager();
+    const restarting = second.startAddon(input);
+    const restartCancelled = expect(restarting).rejects.toMatchObject({
+      name: "AddonLoadCancelled",
+    });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    const ownRequest = requestAddonExternalUrlConfirmation({
+      addonId: input.addonId,
+      addonName: "Test Addon",
+      host: "auth.provider.example",
+    });
+    await second.stopAllAddons();
+    await restartCancelled;
+
+    await expect(ownRequest).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    unmountDialog();
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {

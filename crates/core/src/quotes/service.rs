@@ -150,6 +150,7 @@ fn instrument_key_from_search_result(result: &SymbolSearchResult) -> Option<Stri
         instrument_symbol: canonical.instrument_symbol,
         instrument_exchange_mic: canonical.instrument_exchange_mic,
         instrument_type: Some(instrument_type),
+        broker_instrument_subtype: None,
         quote_ccy: canonical.quote_ccy.unwrap_or_default(),
         requested_quote_ccy: None,
         kind: AssetKind::Investment,

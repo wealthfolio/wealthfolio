@@ -26,6 +26,8 @@
   "auto_update_title": "Automatic updates",
   "auto_update_enable": "Enable automatic update checks",
   "auto_update_description": "When enabled, Wealthfolio will automatically check for updates when the application starts. You can still manually check for updates from the Help menu.",
+  "return_method_title": "Return method",
+  "return_method_description": "Choose the return shown on the Dashboard, your accounts and Performance.",
   "auto_update_error_description": "Failed to update auto-update settings. Please try again.",
   "database_encryption_title": "Database encryption",
   "database_encryption_enable": "Encrypt data at rest",
@@ -520,7 +522,7 @@
     "form_archive_label": "Archive this account",
     "form_archive_hint": "— removes from portfolio, can restore later",
     "mode_switch_title": "Switch to Transactions mode",
-    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots will be deleted.",
+    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots are kept but not used while the account tracks transactions; switching back to Holdings uses them again.",
     "mode_switch_checklist_title": "Make sure your transactions are complete",
     "mode_switch_checklist_recorded": "All buys, sells, deposits & withdrawals are recorded",
     "mode_switch_checklist_accurate": "Dates, quantities & prices are accurate",
@@ -761,6 +763,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Target the element containing the price. Numbers are auto-parsed.",
     "headers_auth": "Headers & auth (optional)",
+    "credential_header": "Value for {{header}}",
+    "credential_header_help": "Save the API key or full header value (for example, Bearer followed by the key). Test the feed here, then enable the provider in Market Data.",
     "headers_secret_help": "Prefix secret values with __SECRET__ to encrypt them.",
     "map_response_fields": "Map response fields",
     "map_hint_auto": "AUTO",
@@ -1445,6 +1449,10 @@
         "label": "Asset classification — apply/write",
         "description": "Apply reviewed asset classifications. Requires the suggest scope."
       },
+      "market_data_configure": {
+        "label": "Configure custom price feeds",
+        "description": "Create, edit, and test public market data feeds. Set up API keys in Wealthfolio."
+      },
       "market_data_write": {
         "label": "Market data — write",
         "description": "Save reviewed prices (quotes), refresh or replace an asset's price history, and change how an asset is priced: its symbol, exchange, quote currency, quote mode or data provider. Requires the holdings read scope."
@@ -1874,7 +1882,8 @@
       "events_onUpdateError": "Monitor portfolio update errors",
       "events_onSyncStart": "Monitor market sync start",
       "events_onSyncComplete": "Monitor market sync completion",
-      "network_request": "Send brokered network requests"
+      "network_request": "Send brokered network requests",
+      "external-links_openExternal": "Open pages in your browser"
     },
     "categories": {
       "accounts": {
@@ -1956,6 +1965,10 @@
       "network": {
         "name": "Network Access",
         "description": "Access to declared external HTTPS hosts through the host network broker"
+      },
+      "external-links": {
+        "name": "External Links",
+        "description": "Open pages in your browser, only on approved network hosts"
       }
     }
   },

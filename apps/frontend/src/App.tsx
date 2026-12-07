@@ -2,6 +2,7 @@ import { ActivitySplitReviewProvider } from "@/features/spending/components/acti
 import { ProfileShell } from "@/features/profiles/profile-shell";
 import { NativeDatabaseGate } from "@/features/database-recovery/native-database-gate";
 import { isWeb } from "@/adapters";
+import { AddonExternalUrlConfirmDialog } from "@/addons/addon-external-url-confirm-dialog";
 import { AddonRuntimeLoader } from "@/addons/addon-runtime-loader";
 import { setAddonQueryClient } from "@/addons/addons-runtime-context";
 import { AssetLogoRegistrySync } from "@/components/asset-logo-registry-sync";
@@ -49,6 +50,7 @@ function App() {
           <TooltipProvider>
             <Toaster mobileOffset={{ top: "68px" }} closeButton expand={false} />
             <AddonRuntimeLoader />
+            <AddonExternalUrlConfirmDialog />
             <ActivitySplitReviewProvider>
               <EventDialogProvider>
                 <AssetLogoRegistrySync />

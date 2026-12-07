@@ -202,7 +202,8 @@
     "newAccountsDescription_one": "{{count}} 個帳戶在開始同步前需要快速設定。",
     "newAccountsDescription_other": "{{count}} 個帳戶在開始同步前需要快速設定。",
     "reviewAccounts": "檢查帳戶",
-    "setUp": "設定"
+    "setUp": "設定",
+    "reviewTitle": "待檢查的新帳戶"
   },
   "devices": {
     "thisDevice": "此裝置",
@@ -290,22 +291,37 @@
   "newAccounts": {
     "title": "發現新帳戶",
     "description": "選取如何追蹤每個帳戶。你可以稍後變更。",
-    "trackingInfo": "<strong>交易</strong>模式會追蹤每筆交易，提供完整的績效分析。<strong>持有部位</strong>模式只匯入快照，可用指標較少。<docsLink>了解更多</docsLink>",
     "accountName": "帳戶名稱",
     "group": "群組（選填）",
     "groupPlaceholder": "例如：退休",
     "trackingMode": "追蹤模式",
     "transactions": "交易",
-    "transactionsDescription": "完整績效分析",
     "holdings": "持有部位",
-    "holdingsDescription": "僅快照",
-    "holdingsWarning": "沒有交易歷史時，可用的績效指標會受到限制。",
+    "holdingsHelp": "使用經紀商每次同步時回報的持倉和餘額。無需維護，但報酬和損益資訊有限。",
+    "transactionsHelp": "根據每筆交易、股息和轉帳重建帳戶。你可以取得完整的報酬、成本基礎和收入，但需要檢查匯入的交易，並補上經紀商遺漏的內容。",
+    "trackingModeChangeLater": "你可以稍後在帳戶設定中變更。",
     "notNow": "暫不",
     "saving": "正在儲存…",
     "saveAndSync": "儲存並同步",
     "configured": "帳戶已設定",
     "configuredDescription": "正在使用你選取的設定開始同步…",
-    "saveFailed": "儲存帳戶失敗"
+    "saveFailed": "儲存帳戶失敗",
+    "reviewTitle_one": "檢查 {{count}} 個新帳戶",
+    "reviewTitle_other": "檢查 {{count}} 個新帳戶",
+    "reviewDescription": "請檢查每個帳戶，如有不對之處，請修改。",
+    "holdingsImpact": "僅餘額和持倉",
+    "transactionsImpact": "每筆交易，完整績效",
+    "cardImpact": "消費和還款",
+    "trackInSpending": "計入支出",
+    "editDetails": "編輯 {{name}} 的名稱和群組",
+    "keepDefaults": "保留預設設定",
+    "save": "儲存",
+    "reviewed": "帳戶已檢查",
+    "nothingToReview": "沒有待檢查的帳戶。",
+    "loadFailed": "載入帳戶失敗",
+    "limitationsFor": "關於 {{broker}}：",
+    "ledgerTitle": "交易模式需要準確的交易記錄",
+    "ledgerBody": "此帳戶的價值和績效將根據其活動重新計算。下次同步後，請檢查這些活動：缺少或錯誤的活動會導致餘額和報酬不正確。"
   },
   "errors": {
     "unknown": "未知錯誤"

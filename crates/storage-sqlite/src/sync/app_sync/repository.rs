@@ -758,6 +758,79 @@ fn synced_quote_day_is_taken(
     Ok(taken.count > 0)
 }
 
+/// This device's id for a broker account another device synced under its own
+/// id. Each device's broker sync creates its own account, and those creates
+/// don't sync, so an edit made on another device names an id this device
+/// doesn't have. Matched on the broker account id alone, as broker sync
+/// matches accounts. None when this device holds the synced id, the account
+/// isn't a broker account, or this device holds no copy or more than one.
+fn local_id_of_synced_broker_account(
+    conn: &mut SqliteConnection,
+    payload: &serde_json::Value,
+    id: &str,
+) -> Result<Option<String>> {
+    #[derive(QueryableByName)]
+    struct LocalId {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        id: String,
+    }
+    let Some(provider_account_id) = payload
+        .get("provider_account_id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut copies = diesel::sql_query(
+        "SELECT id FROM accounts \
+         WHERE provider_account_id = ? \
+           AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?) \
+         LIMIT 2",
+    )
+    .bind::<diesel::sql_types::Text, _>(provider_account_id)
+    .bind::<diesel::sql_types::Text, _>(id)
+    .load::<LocalId>(conn)
+    .map_err(StorageError::from)?;
+    if copies.len() == 1 {
+        return Ok(copies.pop().map(|copy| copy.id));
+    }
+    Ok(None)
+}
+
+/// Whether a synced account would be a second copy of a broker account this
+/// device already holds under another id. Reached only when this device holds
+/// more than one copy, so replay can't tell which one the edit is for;
+/// one copy takes the edit under this device's id instead.
+fn synced_account_copies_a_broker_account(
+    conn: &mut SqliteConnection,
+    fields: &[(String, serde_json::Value)],
+    id: &str,
+) -> Result<bool> {
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+    let Some(provider_account_id) = fields
+        .iter()
+        .find(|(column, _)| column == "provider_account_id")
+        .and_then(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(false);
+    };
+    let copies = diesel::sql_query(
+        "SELECT count(*) AS count FROM accounts \
+         WHERE provider_account_id = ? \
+           AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)",
+    )
+    .bind::<diesel::sql_types::Text, _>(provider_account_id)
+    .bind::<diesel::sql_types::Text, _>(id)
+    .get_result::<Count>(conn)
+    .map_err(StorageError::from)?;
+    Ok(copies.count > 0)
+}
+
 fn synced_snapshot_payload_is_safe(fields: &[(String, serde_json::Value)]) -> bool {
     let source = fields
         .iter()
@@ -2447,7 +2520,7 @@ fn apply_remote_event_lww_tx(
     conn: &mut SqliteConnection,
     pending: &BrokerActivityPatchQueue,
     entity: SyncEntity,
-    entity_id_value: String,
+    mut entity_id_value: String,
     op: SyncOperation,
     event_id_value: String,
     client_timestamp_value: String,
@@ -2464,6 +2537,32 @@ fn apply_remote_event_lww_tx(
         .is_some();
     if already_applied {
         return Ok(false);
+    }
+
+    // Another device's edit to its copy of a broker account applies to this
+    // device's copy, and competes with this device's edits under its id.
+    // An account this device deleted stays deleted, so a late edit to it doesn't
+    // reach the copy broker sync made since. A payload naming another account is
+    // left for the id check below to refuse.
+    if entity == SyncEntity::Account && op != SyncOperation::Delete {
+        let deleted_here = load_entity_metadata_tx(conn, &enum_to_db(&entity)?, &entity_id_value)?
+            .map(|meta| enum_from_db::<SyncOperation>(&meta.last_op))
+            .transpose()?
+            == Some(SyncOperation::Delete);
+        let names_event_account = payload_json
+            .get("id")
+            .is_none_or(|id| payload_value_matches_entity_id(id, &entity_id_value));
+        let local_id = if deleted_here || !names_event_account {
+            None
+        } else {
+            local_id_of_synced_broker_account(conn, &payload_json, &entity_id_value)?
+        };
+        if let Some(local_id) = local_id {
+            if let Some(payload_id) = payload_json.get_mut("id") {
+                *payload_id = serde_json::Value::String(local_id.clone());
+            }
+            entity_id_value = local_id;
+        }
     }
 
     let entity_db = enum_to_db(&wire_entity)?;
@@ -2684,6 +2783,14 @@ fn apply_remote_event_lww_tx(
                         );
                         applied_entity_change = false;
                     }
+                    if entity == SyncEntity::Account
+                        && synced_account_copies_a_broker_account(conn, &fields, &entity_id_value)?
+                    {
+                        log::warn!(
+                            "Skipping a synced account: this device holds more than one copy of its broker account"
+                        );
+                        applied_entity_change = false;
+                    }
                     if entity == SyncEntity::Snapshot && !synced_snapshot_payload_is_safe(&fields) {
                         log::warn!(
                             "Skipping synced snapshot '{}' with an unsupported source or malformed date",
@@ -2705,6 +2812,18 @@ fn apply_remote_event_lww_tx(
                         ));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
+                    if entity == SyncEntity::SpendingSetting
+                        && entity_id_value
+                            == wealthfolio_spending::settings::SETTING_KEY_ACCOUNT_IDS
+                    {
+                        if let Some((_, serde_json::Value::String(value))) =
+                            fields.iter_mut().find(|(k, _)| k == "setting_value")
+                        {
+                            *value = crate::spending::settings::spending_account_ids_from_sync(
+                                conn, value,
+                            )?;
+                        }
+                    }
                     if !crate::spending::category_merge::normalize_synced_reference(
                         conn,
                         entity,
@@ -5153,6 +5272,361 @@ mod tests {
             .get_result(&mut conn)
             .expect("applied event count after replay");
         assert_eq!(applied_event_count, 1);
+    }
+
+    /// This device's own broker account and one broker activity, as its
+    /// broker sync imported them. The account id differs from the sender's.
+    fn insert_receiver_broker_activity(conn: &mut SqliteConnection) {
+        diesel::sql_query(
+            "INSERT INTO accounts \
+             (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
+              platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
+             VALUES ('receiver-own-account', 'Broker Account', 'cash', NULL, 'USD', 0, 1, \
+                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, NULL, NULL, 'SNAPTRADE', \
+                     'provider-account-1', 0, 'portfolio')",
+        )
+        .execute(conn)
+        .expect("insert broker account");
+        diesel::sql_query(
+            "INSERT INTO activities \
+             (id, account_id, asset_id, activity_type, activity_type_override, source_type, subtype, \
+              status, activity_date, settlement_date, quantity, unit_price, amount, fee, currency, \
+              fx_rate, notes, metadata, source_system, source_record_id, source_group_id, \
+              idempotency_key, import_run_id, is_user_modified, needs_review, created_at, updated_at) \
+             VALUES ('broker-activity', 'receiver-own-account', NULL, 'BUY', NULL, NULL, NULL, \
+                     'POSTED', '2026-01-01T00:00:00Z', NULL, '10', '5', '50', '1', 'USD', \
+                     NULL, NULL, NULL, 'SNAPTRADE', 'broker-record-1', NULL, \
+                     'broker-idempotency-1', NULL, 0, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(conn)
+        .expect("insert broker activity");
+    }
+
+    fn broker_patch_with_economics(economics: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "sourceSystem": "SNAPTRADE",
+            "providerAccountId": "provider-account-1",
+            "sourceRecordId": "broker-record-1",
+            "overlay": {
+                "notes": null,
+                "activityTypeOverride": null,
+                "subtype": null,
+                "needsReview": false,
+                "economics": economics
+            }
+        })
+    }
+
+    fn edited_economics() -> serde_json::Value {
+        serde_json::json!({
+            "activityDate": "2026-01-02T00:00:00Z",
+            "quantity": "12",
+            "unitPrice": "4.5",
+            "amount": "54",
+            "fee": null,
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        })
+    }
+
+    type BrokerEconomicsRow = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i32,
+    );
+
+    fn broker_economics_row(conn: &mut SqliteConnection, activity_id: &str) -> BrokerEconomicsRow {
+        activities::table
+            .find(activity_id)
+            .select((
+                activities::activity_date,
+                activities::quantity,
+                activities::unit_price,
+                activities::amount,
+                activities::fee,
+                activities::is_user_modified,
+            ))
+            .first(conn)
+            .expect("broker activity row")
+    }
+
+    fn broker_sync_upsert(activity_id: &str) -> ActivityUpsert {
+        ActivityUpsert {
+            id: activity_id.to_string(),
+            account_id: "receiver-own-account".to_string(),
+            asset_id: None,
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2026-01-01T00:00:00Z".to_string(),
+            quantity: Some(Decimal::new(10, 0)),
+            unit_price: Some(Decimal::new(5, 0)),
+            currency: "USD".to_string(),
+            fee: Some(Decimal::new(1, 0)),
+            tax: None,
+            amount: Some(Decimal::new(50, 0)),
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: Some(false),
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: Some("broker-record-1".to_string()),
+            source_group_id: None,
+            idempotency_key: Some("broker-idempotency-1".to_string()),
+            import_run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_carries_edited_amounts_past_broker_sync() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+        let entity_id = broker_activity_user_patch_entity_id(&identity);
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-economics-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply broker activity user patch");
+        assert!(applied);
+        let edited = (
+            "2026-01-02T00:00:00Z".to_string(),
+            Some("12".to_string()),
+            Some("4.5".to_string()),
+            Some("54".to_string()),
+            None,
+            1,
+        );
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+
+        // A date or amount this device couldn't read back is refused, including
+        // a padded number, which is stored as sent and would read back as zero.
+        for (seq, amount) in [(2, "fifty"), (3, " 54 ")] {
+            let mut unreadable = edited_economics();
+            unreadable["amount"] = serde_json::json!(amount);
+            assert!(apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-economics-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                broker_patch_with_economics(unreadable),
+            )
+            .is_err());
+        }
+        drop(conn);
+
+        // This device's next broker sync keeps the user's numbers.
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_drops_spending_splits_when_the_amount_changes() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::sql_query(
+            "INSERT INTO spending_activity_splits \
+             (id, activity_id, taxonomy_id, category_id, amount, note, sort_order, created_at, updated_at) \
+             VALUES ('receiver-split', 'broker-activity', 'spending_categories', 'cat_food', '50', NULL, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&mut conn)
+        .expect("insert spending split");
+        let split_count = |conn: &mut SqliteConnection| -> i64 {
+            crate::schema::spending_activity_splits::table
+                .count()
+                .get_result(conn)
+                .expect("split count")
+        };
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+        let unchanged = serde_json::json!({
+            "activityDate": "2026-01-01T00:00:00Z",
+            "quantity": "10",
+            "unitPrice": "5",
+            "amount": "50",
+            "fee": "1",
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        });
+
+        // A note edit carries the same numbers, so the splits still add up,
+        // even when the amount is written with more decimals.
+        let mut rescaled = unchanged.clone();
+        rescaled["amount"] = serde_json::json!("50.00");
+        let mut note_only = broker_patch_with_economics(rescaled);
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-splits-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            note_only,
+        )
+        .expect("apply note edit"));
+        assert_eq!(split_count(&mut conn), 1);
+
+        // A new amount leaves the old splits wrong, as a local edit would.
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id,
+            SyncOperation::Update,
+            "broker-patch-splits-2".to_string(),
+            "2026-02-02T00:00:00Z".to_string(),
+            2,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply amount edit"));
+        assert_eq!(split_count(&mut conn), 0);
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_amounts_wait_for_the_broker_import() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            broker_activity_user_patch_entity_id(&identity),
+            SyncOperation::Update,
+            "broker-patch-economics-early".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("defer broker activity user patch");
+        assert!(!applied);
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported"),
+            (
+                "2026-01-02T00:00:00Z".to_string(),
+                Some("12".to_string()),
+                Some("4.5".to_string()),
+                Some("54".to_string()),
+                None,
+                1,
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn broker_activity_note_patch_keeps_a_waiting_amount_edit() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+
+        // An amount edit, then a note edit, both before this device imports the activity.
+        let mut note_only = broker_patch_with_economics(serde_json::Value::Null);
+        note_only["overlay"]
+            .as_object_mut()
+            .expect("overlay")
+            .remove("economics");
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        for (seq, payload) in [
+            (1, broker_patch_with_economics(edited_economics())),
+            (2, note_only),
+        ] {
+            assert!(!apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-waiting-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                payload,
+            )
+            .expect("defer broker activity user patch"));
+        }
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported").3,
+            Some("54".to_string())
+        );
+        let notes: Option<String> = activities::table
+            .find("broker-activity-imported")
+            .select(activities::notes)
+            .first(&mut conn)
+            .expect("imported activity");
+        assert_eq!(notes.as_deref(), Some("Lunch"));
     }
 
     fn insert_goal_for_test(conn: &mut SqliteConnection, goal_id: &str) -> Result<()> {
@@ -11888,5 +12362,371 @@ mod tests {
             .expect("count categories");
         assert_eq!(category_count, 0);
         assert!(!repo.has_applied_event("evt-orphan-iso").expect("applied"));
+    }
+
+    /// This device's own copy of a broker account, as its broker sync made it.
+    fn insert_broker_account_for_test(
+        conn: &mut SqliteConnection,
+        account_id: &str,
+        provider_account_id: &str,
+    ) {
+        insert_account_for_test(conn, account_id).expect("insert account");
+        diesel::update(accounts::table.find(account_id))
+            .set((
+                accounts::provider.eq("SNAPTRADE"),
+                accounts::provider_account_id.eq(provider_account_id),
+            ))
+            .execute(conn)
+            .expect("link broker account");
+    }
+
+    /// An edit another device made to its own copy of a broker account.
+    fn broker_account_event(
+        account_id: &str,
+        provider_account_id: Option<&str>,
+        op: SyncOperation,
+        timestamp: &str,
+        seq: i64,
+    ) -> ReplayBatchEvent {
+        let mut payload = account_payload(account_id, "unused", provider_account_id);
+        payload["platform_id"] = serde_json::Value::Null;
+        (
+            SyncEntity::Account,
+            account_id.to_string(),
+            op,
+            format!("evt-{account_id}-{seq}"),
+            timestamp.to_string(),
+            seq,
+            payload,
+        )
+    }
+
+    async fn apply_one(repo: &AppSyncRepository, event: ReplayBatchEvent) -> bool {
+        let (entity, entity_id, op, event_id, timestamp, seq, payload) = event;
+        repo.apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .expect("apply event")
+    }
+
+    fn count_account_activities(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> i64 {
+        let mut conn = get_connection(pool).expect("conn");
+        activities::table
+            .filter(activities::account_id.eq(account_id))
+            .select(count_star())
+            .first(&mut conn)
+            .expect("count activities")
+    }
+
+    fn stored_account_name(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> String {
+        let mut conn = get_connection(pool).expect("conn");
+        accounts::table
+            .find(account_id)
+            .select(accounts::name)
+            .first(&mut conn)
+            .expect("stored account")
+    }
+
+    fn renamed_broker_account_event(
+        account_id: &str,
+        name: &str,
+        op: SyncOperation,
+        timestamp: &str,
+        seq: i64,
+    ) -> ReplayBatchEvent {
+        let mut event = broker_account_event(account_id, Some("broker-1"), op, timestamp, seq);
+        event.6["name"] = serde_json::json!(name);
+        event
+    }
+
+    #[tokio::test]
+    async fn replay_applies_another_devices_edit_to_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_cash_activity_for_test(&mut conn, "act-b", "acc-b").expect("activity");
+        }
+
+        // The other device renames its own copy, which this device holds as acc-b.
+        let rename = renamed_broker_account_event(
+            "acc-a",
+            "Renamed on A",
+            SyncOperation::Update,
+            "2026-03-01T00:00:10Z",
+            1,
+        );
+        assert!(apply_one(&repo, rename.clone()).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+        // The conflict clock is kept under this device's id.
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-b")
+            .expect("metadata")
+            .is_some());
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-a")
+            .expect("metadata")
+            .is_none());
+
+        // The same event again changes nothing; an older edit loses to it.
+        assert!(!apply_one(&repo, rename).await);
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Older name",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:05Z",
+                    2,
+                ),
+            )
+            .await
+        );
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+
+        // A create from an older version, with another provider name, also
+        // lands on this device's copy.
+        let mut create = renamed_broker_account_event(
+            "acc-a",
+            "Created on A",
+            SyncOperation::Create,
+            "2026-03-01T00:00:20Z",
+            3,
+        );
+        create.6["provider"] = serde_json::json!("PLAID");
+        assert!(apply_one(&repo, create).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Created on A");
+
+        // A delete names only the other device's id, so this device's account
+        // and its activity stay.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                4,
+            ),
+        )
+        .await;
+        assert_eq!(count_account_rows(&pool, "acc-b"), 1);
+        assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_keeps_a_deleted_or_mismatched_account_edit_off_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+        let original_name = stored_account_name(&pool, "acc-b");
+
+        // An event that names one account but carries another's id is refused,
+        // even though its broker account matches this device's copy.
+        let (entity, entity_id, op, event_id, timestamp, seq, mut payload) =
+            renamed_broker_account_event(
+                "acc-a",
+                "Mismatched",
+                SyncOperation::Update,
+                "2026-03-01T00:00:05Z",
+                1,
+            );
+        payload["id"] = serde_json::json!("acc-c");
+        assert!(repo
+            .apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .is_err());
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+
+        // Once this device has recorded acc-a as deleted, an edit made to it
+        // before the delete and delivered after it stays off this device's copy.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                2,
+            ),
+        )
+        .await;
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Edited before the delete",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    3,
+                ),
+            )
+            .await
+        );
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+    }
+
+    #[tokio::test]
+    async fn replay_skips_an_edit_when_this_device_holds_two_copies() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_broker_account_for_test(&mut conn, "acc-dup", "broker-1");
+        }
+
+        // Neither copy can be told apart, so the edit adds no third one.
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Renamed on A",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+            )
+            .await
+        );
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_ne!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_ne!(stored_account_name(&pool, "acc-dup"), "Renamed on A");
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-a")
+            .expect("metadata")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn replay_applies_other_accounts_under_their_own_id() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            // Two copies already here: an edit to one of them still applies.
+            insert_broker_account_for_test(&mut conn, "acc-dup", "broker-1");
+        }
+
+        let cases = [
+            // This device has the id, though another account shares its broker id.
+            ("acc-dup", Some("broker-1"), "Renamed copy"),
+            // A broker account this device doesn't have.
+            ("acc-new", Some("broker-2"), "New broker account"),
+            // A manual account, and a blank broker id.
+            ("acc-manual", None, "Manual"),
+            ("acc-blank", Some("  "), "Blank broker id"),
+        ];
+        for (seq, (account_id, provider_account_id, name)) in cases.into_iter().enumerate() {
+            let mut event = broker_account_event(
+                account_id,
+                provider_account_id,
+                SyncOperation::Update,
+                "2026-03-01T00:00:10Z",
+                seq as i64 + 1,
+            );
+            event.6["name"] = serde_json::json!(name);
+            assert!(apply_one(&repo, event).await, "{account_id} applies");
+            assert_eq!(stored_account_name(&pool, account_id), name);
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_page_applies_an_edit_to_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_portfolio_for_test(&mut conn, "pf-dup", "Duplicate").expect("portfolio");
+        }
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Renamed on A",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+                // A record for the other device's id still has no account to
+                // point at here.
+                (
+                    SyncEntity::PortfolioAccount,
+                    "pfm_pf-dup_acc-a".to_string(),
+                    SyncOperation::Create,
+                    "evt-pfm-dup".to_string(),
+                    "2026-03-01T00:00:11Z".to_string(),
+                    2,
+                    serde_json::json!({
+                        "id": "pfm_pf-dup_acc-a",
+                        "portfolio_id": "pf-dup",
+                        "account_id": "acc-a",
+                        "sort_order": 0,
+                        "created_at": "2026-03-01T00:00:11Z"
+                    }),
+                ),
+                platform_create_event("platform-dup", 3),
+            ])
+            .await
+            .expect("the page applies");
+
+        assert_eq!(applied, 2);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_eq!(count_platform_rows(&pool, "platform-dup"), 1);
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(!repo.has_applied_event("evt-pfm-dup").expect("applied"));
+    }
+
+    #[tokio::test]
+    async fn replay_page_adds_a_broker_account_after_deleting_the_copy_it_replaces() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+
+        repo.apply_remote_events_lww_batch(vec![
+            broker_account_event(
+                "acc-b",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:10Z",
+                1,
+            ),
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Update,
+                "2026-03-01T00:00:11Z",
+                2,
+            ),
+        ])
+        .await
+        .expect("the page applies");
+
+        assert_eq!(count_account_rows(&pool, "acc-b"), 0);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 1);
     }
 }

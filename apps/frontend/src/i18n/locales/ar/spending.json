@@ -369,6 +369,7 @@
     "saveChanges": "حفظ التغييرات",
     "saving": "جارٍ الحفظ...",
     "until": "حتى {{date}}",
+    "from": "من {{date}}",
     "update": "تحديث",
     "updating": "جارٍ التحديث..."
   },
@@ -800,17 +801,17 @@
     "title": "الميزانية الإجمالية"
   },
   "period": {
+    "last7Days": "آخر 7 أيام",
+    "custom": "مخصص",
     "month": "شهر",
     "year": "سنة",
     "previousPeriod": "الفترة السابقة",
     "nextPeriod": "الفترة التالية",
-    "previousYears": "سنوات سابقة",
-    "nextYears": "سنوات لاحقة",
     "chooseCustomDates": "اختر تواريخ مخصصة",
+    "monthOrYear": "شهر أو سنة",
     "chooseMonth": "اختر شهرًا",
     "clearMonth": "مسح اختيار الشهر",
     "endDate": "تاريخ الانتهاء",
-    "invalidRange": "يجب أن يكون تاريخ الانتهاء في تاريخ البدء أو بعده",
     "lastMonth": "الشهر الماضي",
     "mtdShort": "منذ بداية الشهر",
     "pickMonth": "اختر شهرًا محددًا",

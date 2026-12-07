@@ -1,10 +1,29 @@
 import type { AccountValuation, PerformanceResult } from "@/lib/types";
 import { render, screen } from "@/test/render";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import AccountMetrics from "./account-metrics";
 
+vi.mock("@/hooks/use-return-method", () => ({
+  useReturnMethod: () => ({ returnView: "twr", setReturnView: vi.fn() }),
+}));
+
 vi.mock("@/pages/account/performance-grid", () => ({
-  PerformanceGrid: () => <div>performance-grid</div>,
+  PerformanceGrid: ({ onOpenRisk }: { onOpenRisk?: () => void }) => (
+    <div>
+      performance-grid
+      {onOpenRisk && (
+        <button type="button" onClick={onOpenRisk}>
+          open-risk
+        </button>
+      )}
+    </div>
+  ),
+}));
+
+vi.mock("@/pages/performance/risk-detail-sheet", () => ({
+  RiskDetailSheet: ({ open, itemName }: { open: boolean; itemName?: string }) =>
+    open ? <div role="dialog">{`risk:${itemName}`}</div> : null,
 }));
 
 vi.mock("./use-balance-update", () => ({
@@ -83,8 +102,7 @@ function createPerformance(overrides: Partial<PerformanceResult> = {}): Performa
   return {
     scope: { id: "account-1", currency: "USD" },
     period: { startDate: "2026-06-01", endDate: "2026-06-30" },
-    mode: "valueReturn",
-    returns: { valueReturn: null },
+    returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
     attribution: {
       contributions: 0,
       distributions: 0,
@@ -101,21 +119,34 @@ function createPerformance(overrides: Partial<PerformanceResult> = {}): Performa
     basisStatus: "complete",
     summary: {
       amount: null,
-      percent: null,
-      method: "valueReturn",
       basis: "bookBasis",
       quality: "partial",
       amountStatus: "unavailable",
-      percentStatus: "unavailable",
       basisStatus: "complete",
       reasons: [],
     },
-    series: [],
     ...overrides,
   };
 }
 
 describe("AccountMetrics", () => {
+  it("keeps the risk details open while a refresh shows the skeleton", async () => {
+    const props = {
+      valuation: createValuation(),
+      performance: createPerformance(),
+      accountName: "Brokerage",
+    };
+    const { rerender } = render(<AccountMetrics {...props} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open-risk" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("risk:Brokerage");
+
+    rerender(<AccountMetrics {...props} isLoading />);
+    expect(screen.getByText("performance-grid")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "open-risk" })).toBeNull();
+    expect(screen.getByRole("dialog")).toHaveTextContent("risk:Brokerage");
+  });
+
   it("shows unrealized P&L after cost basis for transaction accounts with complete basis", () => {
     render(
       <AccountMetrics
@@ -223,14 +254,12 @@ describe("AccountMetrics", () => {
           performanceEligibleValueBase: 150,
         })}
         performance={createPerformance({
+          returns: { twr: {}, moneyWeighted: {}, returnOnCost: { period: 0.5 } },
           summary: {
             amount: 50,
-            percent: 0.5,
-            method: "valueReturn",
             basis: "bookBasis",
             quality: "ok",
             amountStatus: "complete",
-            percentStatus: "complete",
             basisStatus: "complete",
             reasons: [],
           },

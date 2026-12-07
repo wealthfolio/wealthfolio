@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use log::{debug, info};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::broker::{
@@ -59,6 +60,8 @@ struct ApiConnection {
     updated_at: Option<String>,
     name: Option<String>,
     status: Option<String>,
+    #[serde(default)]
+    known_limitations: Vec<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -132,6 +135,30 @@ struct ApiErrorResponse {
 // Connect API Client
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Supplies the access token for each Connect request, so a client that
+/// outlives one token keeps working.
+#[async_trait]
+pub trait AccessTokenSource: Send + Sync {
+    async fn access_token(&self) -> Result<String>;
+}
+
+#[derive(Clone)]
+enum Authorization {
+    Fixed(HeaderValue),
+    Source(Arc<dyn AccessTokenSource>),
+}
+
+impl std::fmt::Debug for Authorization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Authorization([redacted])")
+    }
+}
+
+fn bearer_header(access_token: &str) -> Result<HeaderValue> {
+    HeaderValue::from_str(&format!("Bearer {}", access_token))
+        .map_err(|e| Error::Unexpected(format!("Invalid access token format: {}", e)))
+}
+
 /// HTTP client for the Wealthfolio Connect cloud API.
 ///
 /// This client provides methods for:
@@ -149,11 +176,14 @@ struct ApiErrorResponse {
 pub struct ConnectApiClient {
     client: reqwest::Client,
     base_url: String,
-    auth_header: HeaderValue,
+    authorization: Authorization,
 }
 
 impl ConnectApiClient {
-    /// Create a new Connect API client.
+    /// Create a new Connect API client that sends one fixed access token.
+    ///
+    /// Use [`ConnectApiClient::with_token_source`] for clients that run longer
+    /// than a single request or check.
     ///
     /// # Arguments
     ///
@@ -165,9 +195,20 @@ impl ConnectApiClient {
     /// Returns an error if the access token format is invalid or the HTTP client
     /// cannot be initialized.
     pub fn new(base_url: &str, access_token: &str) -> Result<Self> {
-        let auth_header = HeaderValue::from_str(&format!("Bearer {}", access_token))
-            .map_err(|e| Error::Unexpected(format!("Invalid access token format: {}", e)))?;
+        let auth_header = bearer_header(access_token)?;
+        Self::build(base_url, Authorization::Fixed(auth_header))
+    }
 
+    /// Create a Connect API client that asks `token_source` for the access
+    /// token before every request.
+    pub fn with_token_source(
+        base_url: &str,
+        token_source: Arc<dyn AccessTokenSource>,
+    ) -> Result<Self> {
+        Self::build(base_url, Authorization::Source(token_source))
+    }
+
+    fn build(base_url: &str, authorization: Authorization) -> Result<Self> {
         let client = wealthfolio_http::client_builder()
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
             .build()
@@ -176,15 +217,22 @@ impl ConnectApiClient {
         Ok(Self {
             client,
             base_url: base_url.trim_end_matches('/').to_string(),
-            auth_header,
+            authorization,
         })
     }
 
+    async fn auth_header(&self) -> Result<HeaderValue> {
+        match &self.authorization {
+            Authorization::Fixed(header) => Ok(header.clone()),
+            Authorization::Source(source) => bearer_header(&source.access_token().await?),
+        }
+    }
+
     /// Create default headers for API requests.
-    fn headers(&self, client_request_id: &str) -> Result<HeaderMap> {
+    async fn headers(&self, client_request_id: &str) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(AUTHORIZATION, self.auth_header.clone());
+        headers.insert(AUTHORIZATION, self.auth_header().await?);
         headers.insert(
             CLIENT_REQUEST_ID_HEADER,
             header_value(client_request_id).map_err(Error::Unexpected)?,
@@ -192,13 +240,13 @@ impl ConnectApiClient {
         Ok(headers)
     }
 
-    fn account_headers(
+    async fn account_headers(
         &self,
         client_request_id: &str,
         tracking_mode: BrokerTrackingMode,
         account_context: Option<&BrokerAccountContext>,
     ) -> Result<HeaderMap> {
-        let mut headers = self.headers(client_request_id)?;
+        let mut headers = self.headers(client_request_id).await?;
         headers.insert(
             TRACKING_MODE_HEADER_NAME,
             HeaderValue::from_static(tracking_mode.as_header_value()),
@@ -248,9 +296,10 @@ impl ConnectApiClient {
         let url = format!("{}{}", self.base_url, path);
         let headers = match tracking_mode {
             Some(tracking_mode) => {
-                self.account_headers(&context.client_request_id, tracking_mode, account_context)?
+                self.account_headers(&context.client_request_id, tracking_mode, account_context)
+                    .await?
             }
-            None => self.headers(&context.client_request_id)?,
+            None => self.headers(&context.client_request_id).await?,
         };
 
         let response = self
@@ -492,6 +541,7 @@ impl BrokerApiClient for ConnectApiClient {
                     disabled_date: None,
                     updated_at: c.updated_at,
                     name: c.name,
+                    known_limitations: c.known_limitations,
                 }
             })
             .collect();
@@ -668,11 +718,12 @@ mod tests {
         assert!(is_log_safe_request_id(&fallback));
     }
 
-    #[test]
-    fn headers_include_client_request_id_without_x_request_id() {
+    #[tokio::test]
+    async fn headers_include_client_request_id_without_x_request_id() {
         let client = ConnectApiClient::new("https://api.wealthfolio.app", "test-token").unwrap();
         let headers = client
             .headers("app:00000000-0000-4000-8000-000000000000")
+            .await
             .unwrap();
 
         assert_eq!(
@@ -809,8 +860,8 @@ mod tests {
         handle.join().expect("server thread");
     }
 
-    #[test]
-    fn optional_account_context_never_breaks_request_headers() {
+    #[tokio::test]
+    async fn optional_account_context_never_breaks_request_headers() {
         let client = ConnectApiClient::new("https://api.wealthfolio.app", "test-token").unwrap();
         for raw_type in ["", "\r\ninjected: value", "épargne", &"X".repeat(65)] {
             let headers = client
@@ -822,12 +873,14 @@ mod tests {
                         raw_type: Some(raw_type.into()),
                     }),
                 )
+                .await
                 .unwrap();
             assert!(!headers.contains_key(ACCOUNT_RAW_TYPE_HEADER_NAME));
             assert_eq!(headers.get(TRACKING_MODE_HEADER_NAME).unwrap(), "holdings");
         }
         let headers = client
             .account_headers("app:request", BrokerTrackingMode::Holdings, None)
+            .await
             .unwrap();
         assert!(!headers.contains_key(ACCOUNT_TYPE_HEADER_NAME));
         assert!(!headers.contains_key(ACCOUNT_RAW_TYPE_HEADER_NAME));

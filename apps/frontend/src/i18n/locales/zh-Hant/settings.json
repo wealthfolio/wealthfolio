@@ -26,6 +26,8 @@
   "auto_update_title": "自動更新",
   "auto_update_enable": "開啟自動檢查更新",
   "auto_update_description": "開啟後，Wealthfolio 會在啟動時自動檢查更新。你仍可從「說明」選單手動檢查。",
+  "return_method_title": "報酬計算方法",
+  "return_method_description": "選擇在儀表板、帳戶和績效中顯示的報酬。",
   "auto_update_error_description": "無法更新自動更新設定，請重試。",
   "database_encryption_title": "資料庫加密",
   "database_encryption_enable": "加密儲存的資料",
@@ -561,7 +563,7 @@
     "form_archive_label": "封存此帳戶",
     "form_archive_hint": "從投資組合中移除，之後仍可還原",
     "mode_switch_title": "切換到交易模式",
-    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會被刪除。",
+    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會保留，但在帳戶按交易追蹤期間不會使用；切換回持有部位模式後會再次使用。",
     "mode_switch_checklist_title": "請確認交易紀錄完整",
     "mode_switch_checklist_recorded": "所有買入、賣出、存入與提領都已記錄",
     "mode_switch_checklist_accurate": "日期、數量與價格都正確無誤",
@@ -802,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "定位包含價格的元素。數字會被自動解析。",
     "headers_auth": "請求標頭與驗證（選填）",
+    "credential_header": "{{header}} 的值",
+    "credential_header_help": "儲存 API 金鑰或完整標頭值（例如 Bearer 後接金鑰）。在此測試資料來源，然後到市場資料啟用供應商。",
     "headers_secret_help": "在機密值前加上 __SECRET__ 前綴以進行加密。",
     "map_response_fields": "對應回應欄位",
     "map_hint_auto": "自動",
@@ -1486,6 +1490,10 @@
         "label": "資產分類 — 套用/寫入",
         "description": "套用已審核的分類草稿。需要建議範圍。"
       },
+      "market_data_configure": {
+        "label": "設定自訂價格來源",
+        "description": "建立、編輯和測試公開的市場資料來源。請在 Wealthfolio 中設定 API 金鑰。"
+      },
       "market_data_write": {
         "label": "市場資料 — 寫入",
         "description": "儲存已審核的價格（報價），重新整理或取代資產的歷史價格，並變更資產的報價方式：代號、交易所、報價幣別、報價模式或資料來源。需要持有部位與價值（讀取）範圍。"
@@ -1874,7 +1882,8 @@
       "events_onUpdateError": "監測投資組合更新錯誤",
       "events_onSyncStart": "監測行情同步開始",
       "events_onSyncComplete": "監測行情同步完成",
-      "network_request": "傳送代理網路請求"
+      "network_request": "傳送代理網路請求",
+      "external-links_openExternal": "在瀏覽器中開啟頁面"
     },
     "categories": {
       "accounts": {
@@ -1956,6 +1965,10 @@
       "network": {
         "name": "網路存取",
         "description": "透過主機網路代理存取已宣告的外部 HTTPS 主機"
+      },
+      "external-links": {
+        "name": "外部連結",
+        "description": "在瀏覽器中開啟頁面，僅限已核准的網路主機"
       }
     }
   },

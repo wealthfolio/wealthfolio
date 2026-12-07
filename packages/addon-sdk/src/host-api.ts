@@ -932,6 +932,29 @@ export interface NavigationAPI {
    * @returns Promise that resolves when navigation is complete
    */
   navigate(route: string): Promise<void>;
+
+  /**
+   * Open an HTTPS page in the user's default browser.
+   *
+   * Requires the `external-links` permission. The URL must be absolute, use
+   * `https:`, carry no credentials, and point to a host the user approved in
+   * the manifest's `network` section: exact hosts only; wildcard entries are
+   * ignored. Local hosts and IP addresses are refused.
+   *
+   * Each call asks the user to confirm, showing the addon name and the host
+   * (with its port when not 443), and the host opens the page from that click.
+   * Only one request can wait for confirmation at a time. Calls made before
+   * the addon has finished loading, such as from `enable()`, once it is
+   * stopping, or while Wealthfolio cannot show the dialog are refused.
+   * @param url The absolute HTTPS URL to open
+   * @returns Promise that resolves once the user confirmed and the host handed
+   * the URL on. On desktop the system launcher received it; on web the browser
+   * was only asked to open a tab, which a popup blocker can still stop. It
+   * rejects when the addon is loading or stopping, the dialog cannot be shown,
+   * the user declines, or another request is already waiting. Keep a fallback
+   * such as showing the link with a copy button, even after the call resolves.
+   */
+  openExternal(url: string): Promise<void>;
 }
 
 /**

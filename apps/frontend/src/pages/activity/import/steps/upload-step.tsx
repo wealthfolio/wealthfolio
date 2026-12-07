@@ -997,7 +997,7 @@ export function UploadStep() {
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              accept=".csv"
+              accept=".csv,text/csv"
               isValid={!hasParseErrors}
               error={parseError}
             />

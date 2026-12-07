@@ -91,9 +91,9 @@
       "message": "일부 보유 종목의 스냅샷 날짜에 대해 생성된 평가 항목이 없습니다. 누락된 가격, 수동 평가액 또는 환율을 수정한 후 계좌 기록을 재구성하세요."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "평가 데이터 범위가 불완전함",
-      "title_other": "평가 항목 {{count}}건의 시장 가치가 불완전함",
-      "message": "일부 생성된 평가 항목의 시장 가치 범위가 불완전합니다. 성과 계산은 정확성을 보장하기 위해 영향을 받는 수익률을 사용 불가 또는 저하 상태로 표시합니다. 누락된 가격이나 수동 평가액을 확인하세요."
+      "title_one": "가격 또는 평가액 확인 필요",
+      "title_other": "가격 또는 평가액 {{count}}건 확인 필요",
+      "message": "일부 보유 종목은 보유 기간 중 사용할 수 있는 가격이 없는 날이 있었습니다. 0인 가격은 사용되지 않습니다. 자동으로 가져온 가격이 0이면 심볼이 잘못되었거나 가격이 너무 작아 제공업체가 제공하지 못하는 것일 수 있습니다. 해당 날짜에는 이러한 종목이 취득원가로 평가됩니다. 옵션은 평가에서 제외되며, 취득원가가 없거나 이를 환산할 환율이 없는 종목도 마찬가지입니다. 따라서 일부 수익률이 불완전하거나 제공되지 않을 수 있습니다. 자동 가격을 다시 가져오거나 누락된 가격을 직접 추가하세요."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "취득원가 범위가 불완전함",
@@ -209,7 +209,9 @@
     "update_value": "평가액 업데이트",
     "review_transaction": "거래 검토",
     "review_entry": "항목 검토",
-    "match_option_expiry_contracts": "일치하는 계약 사용"
+    "match_option_expiry_contracts": "일치하는 계약 사용",
+    "undo": "실행 취소",
+    "restore": "복원"
   },
   "updatedAt": "{{time}} 업데이트됨",
   "healthy": {
@@ -221,9 +223,8 @@
     "retry": "다시 시도"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio가 이 날짜들에 이월된 가격을 사용하고 있습니다. 실제 거래일의 가격을 다시 가져오거나 추가하세요. 해당 날짜가 휴장일이었다면 문제를 무시하세요.",
     "pricesByInvestment": "투자 자산별 가격",
-    "pricesByInvestmentHint": "투자 자산을 열어 가격을 다시 가져오거나 추가하세요. 해당 날짜가 휴장일이었다면 문제를 무시하세요.",
+    "pricesByInvestmentHint": "투자 자산을 열어 가격을 다시 가져오거나 추가하세요.",
     "priceHistoryNeedsReview": "가격 기록 검토 필요",
     "missingTradingDay_one": "누락된 거래일 1일: {{dates}}",
     "missingTradingDay_other": "누락된 거래일 {{count}}일: {{dates}}",
@@ -299,5 +300,11 @@
     "insufficient_quantity": "이 거래는 {{asset}} {{requested}}단위를 차감하지만 보유 수량은 {{held}}단위뿐이었습니다. 나머지 {{excess}}단위에는 취득 원가가 없습니다.",
     "missing_final_cash": "이 기장된 거래에는 최종 현금 금액이 없어 현금 잔액이 변경되지 않았습니다.",
     "option_expiry_not_option": "이 옵션 만기는 옵션 계약이 아닌 {{asset}}을(를) 지정하고 있어 아무것도 변경되지 않았습니다. 만기된 계약에 연결하세요."
+  },
+  "dismissed": {
+    "filter": "숨김",
+    "note": "이 문제를 숨겼습니다. 데이터가 바뀌면 다시 표시됩니다.",
+    "noOpenTitle": "열린 문제가 없습니다",
+    "show_other": "숨긴 문제 {{count}}개 보기"
   }
 }

@@ -3,6 +3,7 @@ import { parseLocalDate } from "@/lib/utils";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { getContributionLimit, getSnapshots, searchActivities } from "@/adapters";
 import { HistoryChart } from "@/components/history-chart";
+import { ReturnPercent } from "@/components/return-percent";
 import type { HistoryChartMarkerTone } from "@/components/history-chart-marker";
 import { activityMarkerLabel, activityMarkerTone } from "@/pages/asset/asset-history-markers";
 import type { ActivityDetails } from "@/lib/types";
@@ -12,7 +13,6 @@ import {
   CardHeader,
   CardTitle,
   GainAmount,
-  GainPercent,
   AnimatedToggleGroup,
   IntervalSelector,
   getInitialIntervalData,
@@ -47,11 +47,7 @@ import {
   HoldingType,
   isLiabilityAccountType,
 } from "@/lib/constants";
-import {
-  performanceSummaryReturn,
-  performancePeriodPnl,
-  simpleReturnFromNetContribution,
-} from "@/lib/performance";
+import { performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -621,15 +617,13 @@ const AccountPage = () => {
   }, [appTimezone, cashAuditActivities, selectedCashAuditTarget]);
 
   const frontendGainLossAmount = performancePeriodPnl(accountPerformance);
-  const frontendSummaryReturn = performanceSummaryReturn(accountPerformance);
+  // An account valued without every exchange rate has no all-time gain.
+  const isAllTimeIncomplete =
+    metricsValuation != null && !isValuationComplete(metricsValuation.valueStatus);
   const allTimeReturnAmount =
-    metricsValuation && isValuationComplete(metricsValuation.valueStatus)
+    metricsValuation && !isAllTimeIncomplete
       ? metricsValuation.totalValue - metricsValuation.netContribution
       : null;
-  const allTimeSimpleReturn = simpleReturnFromNetContribution(
-    allTimeReturnAmount,
-    metricsValuation?.netContribution,
-  );
   const gainLossAmountToDisplay =
     selectedIntervalCode === "ALL" && !isHoldingsMode
       ? allTimeReturnAmount
@@ -682,25 +676,13 @@ const AccountPage = () => {
     setSelectedIntervalCode(code);
   };
 
-  const percentageToDisplay = useMemo(() => {
-    // Holdings mode has no transaction cash-flow history, so show value return.
-    if (isHoldingsMode) {
-      return frontendSummaryReturn;
-    }
-    if (selectedIntervalCode === "ALL") {
-      return allTimeSimpleReturn;
-    }
-    if (accountPerformance) {
-      return performanceSummaryReturn(accountPerformance);
-    }
-    return null;
-  }, [
-    accountPerformance,
-    selectedIntervalCode,
-    frontendSummaryReturn,
-    allTimeSimpleReturn,
-    isHoldingsMode,
-  ]);
+  // The return in the chosen method, or a labelled stand-in when the account
+  // cannot support it, opening the same popover as on the Dashboard. An
+  // incomplete all-time valuation has no return, as it has no gain.
+  const accountReturnResult =
+    selectedIntervalCode === "ALL" && !isHoldingsMode && isAllTimeIncomplete
+      ? null
+      : accountPerformance;
 
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
@@ -1065,12 +1047,14 @@ const AccountPage = () => {
               <Card className="col-span-1 overflow-hidden lg:col-span-2">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0">
                   <CardTitle className="text-md">
-                    <PortfolioUpdateTrigger
-                      lastCalculatedAt={displayedSourceDataAsOf}
-                      notices={displayedValuationNotices}
-                    >
-                      <div className="flex items-start gap-2">
-                        <div>
+                    <div className="flex items-start gap-2">
+                      <div>
+                        {/* Only the value opens the update card on hover: the
+                            return below opens its own popover, as on the Dashboard. */}
+                        <PortfolioUpdateTrigger
+                          lastCalculatedAt={displayedSourceDataAsOf}
+                          notices={displayedValuationNotices}
+                        >
                           <p className="pt-3 text-xl font-bold">
                             {isCurrentValuationLoading ? (
                               <Skeleton className="h-8 w-36" />
@@ -1085,42 +1069,37 @@ const AccountPage = () => {
                               />
                             )}
                           </p>
-                          {!hasPerformanceError && (
-                            // One line tall in every state: the animated gain is taller than
-                            // a line of text, so loading it in place of N/A, or hiding
-                            // balances, would move the page below.
-                            <div
-                              data-testid="account-gain-row"
-                              className="flex h-5 items-center gap-2 text-sm"
-                            >
-                              {gainLossAmountToDisplay == null ? (
-                                <span className="text-muted-foreground text-sm font-light">
-                                  {t("account:not_available")}
-                                </span>
-                              ) : (
-                                <GainAmount
-                                  className="text-sm font-light"
-                                  value={gainLossAmountToDisplay}
-                                  currency={gainLossCurrencyToDisplay}
-                                  displayCurrency={showGainLossCurrency}
-                                />
-                              )}
-                              {percentageToDisplay == null ? (
-                                <span className="text-muted-foreground bg-foreground/10 rounded-md px-2 py-px text-xs font-light">
-                                  {t("account:not_available")}
-                                </span>
-                              ) : (
-                                <GainPercent
-                                  value={percentageToDisplay}
-                                  variant="badge"
-                                  className="text-xs"
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
+                        </PortfolioUpdateTrigger>
+                        {!hasPerformanceError && (
+                          // One line tall in every state: the animated gain is taller than
+                          // a line of text, so loading it in place of N/A, or hiding
+                          // balances, would move the page below.
+                          <div
+                            data-testid="account-gain-row"
+                            className="flex h-5 items-center gap-2 text-sm"
+                          >
+                            {gainLossAmountToDisplay == null ? (
+                              <span className="text-muted-foreground text-sm font-light">
+                                {t("account:not_available")}
+                              </span>
+                            ) : (
+                              <GainAmount
+                                className="text-sm font-light"
+                                value={gainLossAmountToDisplay}
+                                currency={gainLossCurrencyToDisplay}
+                                displayCurrency={showGainLossCurrency}
+                              />
+                            )}
+                            <ReturnPercent
+                              result={accountReturnResult}
+                              variant="badge"
+                              className="text-xs"
+                              unavailableClassName="bg-foreground/10 rounded-md px-2 py-px text-xs font-light"
+                            />
+                          </div>
+                        )}
                       </div>
-                    </PortfolioUpdateTrigger>
+                    </div>
                   </CardTitle>
                   <div className="-mt-3 flex items-center gap-1 self-start">
                     <PrivacyToggle />
@@ -1205,6 +1184,8 @@ const AccountPage = () => {
                   hideBalanceEdit={isHoldingsMode || isLiabilityAccount}
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
+                  isAllTime={selectedIntervalCode === "ALL"}
+                  accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")
                   }

@@ -217,7 +217,7 @@ export function ActivityDataGrid({
             assetId: "",
             assetSymbol: "CASH",
             isExternal: false,
-            metadata: { flow: { is_external: false } },
+            metadata: leg.metadata,
             _amountEdited: true,
           }));
           setLocalTransactions((prev) => [...duplicates, ...prev]);

@@ -4,6 +4,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `ctx.api.navigation.openExternal(url)` opens an HTTPS page in the user's
+  browser, since the sandbox blocks `window.open` and `target="_blank"`. It
+  needs the new `external-links` permission, and the host only opens absolute
+  `https:` URLs without credentials, on a `network` host the user approved
+  (exact hosts only; wildcard entries are ignored), never on a local host or an
+  IP address. Each call asks the user to confirm, showing the addon name and the
+  host, and calls made before the addon has finished loading or once it is
+  stopping are refused.
+- `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
+  `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
+  `flows` saying whether the money in and out is `confirmed`, `inferred` or
+  `missing`, and `parts` for the two halves of a mixed scope. `startDate` is set
+  when the amounts open later than `period.startDate`: an account that earned
+  income before any money was put in is measured, by both return methods, from
+  the close before its first deposit.
+- `PerformanceResult.unclassifiedTransfers`: the transfers in the period that
+  are neither matched to another account nor marked external, which withhold the
+  time- and money-weighted returns.
+- A benchmark asked to replay an account's deposits and withdrawals that has
+  none to replay (the account's own money-weighted return is unavailable, or the
+  scope could not be resolved to any account) leaves its `moneyWeighted` view
+  empty with the reason code `BENCHMARK_REPLAY_UNAVAILABLE`; its `twr` view is
+  still the price return.
+
+### Breaking
+
+- `PerformanceResult.returns` holds one view per return method, each with its
+  own meaning for every kind of account: `twr` (time-weighted), `moneyWeighted`
+  (the internal rate of return on the dated deposits and withdrawals, for the
+  period) and `returnOnCost` (ROI, gain over the capital put in: book cost for a
+  holdings account over its full history, and the summed gains over the summed
+  capital for a scope that mixes holdings and transactions accounts). Each view
+  has `period`, `annualized`, `series` and an `unavailableReason` when `period`
+  is missing. `annualized` is the same return over a year and is present from
+  one year of history; ROI has none. A holdings account, and a scope that
+  includes one, has no `moneyWeighted` return. The flat `twr`, `annualizedTwr`,
+  `irr`, `annualizedIrr`, `valueReturn` and `annualizedValueReturn` fields are
+  removed; `valueReturn` meant something different for holdings, transaction and
+  mixed scopes.
+- `PerformanceResult.mode`, the top-level `series`, `summary.percent`,
+  `summary.method`, `summary.percentStatus` and the `ReturnMethod` type are
+  removed. Read the curve from `returns.<view>.series`, and pick the view to
+  show from `Settings.defaultReturnMetric` (`'twr'` or `'irr'`).
+
 ## [3.13.1] - 2026-11-18
 
 ### Changed

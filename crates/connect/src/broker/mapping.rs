@@ -249,7 +249,10 @@ pub fn build_activity_metadata(activity: &AccountUniversalActivity) -> Option<St
         }
         if let Some(ref sym_type) = symbol.symbol_type {
             if let Some(ref code) = sym_type.code {
-                sym_meta.insert("symbol_type_code".to_string(), serde_json::json!(code));
+                sym_meta.insert(
+                    activities::BROKER_SYMBOL_TYPE_CODE_KEY.to_string(),
+                    serde_json::json!(code),
+                );
             }
         }
         if let Some(ref currency) = symbol.currency {
@@ -259,7 +262,10 @@ pub fn build_activity_metadata(activity: &AccountUniversalActivity) -> Option<St
         }
 
         if !sym_meta.is_empty() {
-            metadata.insert("symbol".to_string(), serde_json::Value::Object(sym_meta));
+            metadata.insert(
+                activities::BROKER_SYMBOL_METADATA_KEY.to_string(),
+                serde_json::Value::Object(sym_meta),
+            );
         }
     }
 

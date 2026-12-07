@@ -2296,6 +2296,268 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_cost_rule_migration_marks_accounts_from_their_first_degraded_day() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc2', 'Complete', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc3', 'Already dirty', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc4', 'Archived', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'HOLDINGS', 1)",
+        );
+        consume_all(&db).await;
+        // acc3 is already waiting from an earlier day than its degraded one.
+        sql(
+            &db,
+            "UPDATE activities SET account_id = 'acc3', activity_date = '2025-01-03T00:00:00Z' WHERE id = 'sell-1'",
+        );
+        let waiting = dirty(&db, "acc3").unwrap();
+        for (account, day, status) in [
+            ("acc1", 2, "COMPLETE"),
+            ("acc1", 4, "UNAVAILABLE"),
+            ("acc1", 3, "PARTIAL_UNPRICED"),
+            ("acc2", 2, "COMPLETE"),
+            ("acc3", 6, "PARTIAL_UNPRICED"),
+            // An archived account is not valued, and a row whose account is
+            // gone names nothing to value.
+            ("acc4", 2, "PARTIAL_UNPRICED"),
+            ("gone", 2, "PARTIAL_UNPRICED"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO daily_account_valuation (id, account_id, valuation_date, \
+                     account_currency, base_currency, fx_rate_to_base, cash_balance, \
+                     investment_market_value, total_value, cost_basis, net_contribution, \
+                     external_flow_source, value_status, basis_status) \
+                     VALUES ('{account}-{day}', '{account}', '2025-01-0{day}', 'USD', 'USD', '1', \
+                     '0', '0', '0', '0', '0', 'NO_FLOW', '{status}', 'COMPLETE')"
+                ),
+            );
+        }
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-11-23-000001_revalue_unquoted_positions/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc1").as_deref(), Some("2025-01-03"));
+        assert_eq!(dirty(&db, "acc2"), None);
+        assert_eq!(dirty(&db, "acc3"), Some(waiting));
+        assert_eq!(dirty(&db, "acc4"), None);
+        assert_eq!(marker(&db, "gone"), None);
+        assert_eq!(dirty(&db, "@all"), None);
+    }
+
+    #[tokio::test]
+    async fn the_same_instant_ordering_migration_marks_accounts_with_shared_timestamps() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-shared', 'Shared', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-distinct', 'Distinct', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-draft', 'Draft', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-earlier', 'Earlier dirty', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-archived', 'Archived', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 1)",
+        );
+        for (id, account, date, status) in [
+            ("s1", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s2", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s3", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("s4", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("d1", "acc-distinct", "2026-11-25T14:00:00+00:00", "POSTED"),
+            ("d2", "acc-distinct", "2026-11-25T15:00:00+00:00", "POSTED"),
+            ("dr1", "acc-draft", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("dr2", "acc-draft", "2026-11-25T00:00:00+00:00", "DRAFT"),
+            ("e1", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("e2", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a1", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a2", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, created_at, updated_at) \
+                     VALUES ('{id}', '{account}', NULL, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, '{status}', \
+                     datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+        // acc-earlier is already waiting from an earlier date than its shared timestamp.
+        sql(
+            &db,
+            "INSERT INTO projection_state (scope, dirty_from, version) VALUES ('acc-earlier', '2026-01-01', 1) \
+             ON CONFLICT (scope) DO UPDATE SET dirty_from = '2026-01-01', version = version + 1",
+        );
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-02-000001_reproject_same_instant_activities/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc-shared").as_deref(), Some("2026-11-24"));
+        assert_eq!(dirty(&db, "acc-distinct"), None);
+        assert_eq!(dirty(&db, "acc-draft"), None);
+        assert_eq!(dirty(&db, "acc-earlier").as_deref(), Some("2026-01-01"));
+        assert_eq!(dirty(&db, "acc-archived"), None);
+    }
+
+    #[tokio::test]
+    async fn the_historical_broker_date_backfill_normalizes_unmodified_non_crypto_rows_only() {
+        use diesel::sql_types::Text;
+        use diesel::{QueryableByName, RunQueryDsl};
+
+        #[derive(QueryableByName)]
+        struct ActivityDateRow {
+            #[diesel(sql_type = Text)]
+            id: String,
+            #[diesel(sql_type = Text)]
+            activity_date: String,
+        }
+
+        let db = setup();
+        // Reset the one-time completion marker set during `setup()` so this
+        // test simulates upgrading an existing pre-backfill database.
+        sql(
+            &db,
+            "DELETE FROM app_settings WHERE setting_key = 'migration.synced_utc_midnight_backfill_v1'",
+        );
+        sql(
+            &db,
+            "INSERT INTO app_settings (setting_key, setting_value) VALUES ('timezone', 'America/New_York') \
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        );
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-schwab', 'Schwab', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-crypto', 'Coinbase', 'CRYPTOCURRENCY', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0)",
+        );
+        sql(
+            &db,
+            "INSERT INTO assets (id, kind, instrument_type, instrument_symbol, quote_ccy, quote_mode, is_active, created_at, updated_at) \
+             VALUES ('asset-btc', 'INVESTMENT', 'CRYPTO', 'BTC', 'USD', 'MARKET', 1, datetime('now'), datetime('now'))",
+        );
+        for (id, account, asset, date, source_system, user_modified) in [
+            (
+                "schwab-est",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edt",
+                "acc-schwab",
+                "NULL",
+                "2026-07-15T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-intraday",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T14:32:10+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edited",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                1,
+            ),
+            (
+                "schwab-btc",
+                "acc-schwab",
+                "'asset-btc'",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "manual-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'MANUAL'",
+                0,
+            ),
+            (
+                "csv-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'CSV'",
+                0,
+            ),
+            (
+                "crypto-acc-row",
+                "acc-crypto",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, source_system, is_user_modified, \
+                     created_at, updated_at) \
+                     VALUES ('{id}', '{account}', {asset}, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, \
+                     'POSTED', {source_system}, {user_modified}, datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        let updated = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(updated, 2);
+
+        let rows: std::collections::HashMap<String, String> = diesel::sql_query(
+            "SELECT id, activity_date FROM activities WHERE account_id IN ('acc-schwab', 'acc-crypto')",
+        )
+        .load::<ActivityDateRow>(&mut conn)
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.id, row.activity_date))
+        .collect();
+
+        assert_eq!(rows["schwab-est"], "2026-11-25T05:00:00+00:00");
+        assert_eq!(rows["schwab-edt"], "2026-07-15T04:00:00+00:00");
+        assert_eq!(rows["schwab-intraday"], "2026-11-25T14:32:10+00:00");
+        assert_eq!(rows["schwab-edited"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["schwab-btc"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["manual-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["csv-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["crypto-acc-row"], "2026-11-25T00:00:00+00:00");
+        // Updating activity_date fires `projection_activity_update` for the affected account.
+        assert_eq!(dirty(&db, "acc-schwab").as_deref(), Some("2026-07-14"));
+        assert_eq!(dirty(&db, "acc-crypto"), None);
+
+        // Second run is a no-op (idempotent).
+        let second = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(second, 0);
+    }
+
+    #[tokio::test]
     async fn an_fx_asset_arriving_after_its_rates_in_a_sync_batch_marks_its_conversions() {
         use wealthfolio_core::sync::{SyncEntity, SyncOperation};
         let db = setup();

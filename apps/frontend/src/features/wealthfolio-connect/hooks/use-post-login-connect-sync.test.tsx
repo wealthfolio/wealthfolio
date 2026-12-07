@@ -18,21 +18,9 @@ const authServiceMocks = vi.hoisted(() => ({
   postLoginBootstrap: vi.fn(),
 }));
 
-const toastMocks = vi.hoisted(() => ({
-  toast: {
-    loading: vi.fn(),
-  },
-}));
-
-vi.mock("react-i18next", () => {
-  const t = (key: string) =>
-    key === "connect:sync.syncingBrokerData" ? "Syncing broker data..." : key;
-  return { useTranslation: () => ({ t }) };
-});
 vi.mock("@/adapters", () => adapterMocks);
 vi.mock("../providers/wealthfolio-connect-provider", () => connectMocks);
 vi.mock("../services/auth-service", () => authServiceMocks);
-vi.mock("@wealthfolio/ui/components/ui/use-toast", () => toastMocks);
 
 const brokerStartedResult = {
   brokerSync: { status: "started" },
@@ -136,17 +124,17 @@ describe("usePostLoginConnectSync", () => {
     );
   });
 
-  it("shows a broker sync toast only when broker bootstrap starts", async () => {
+  it("logs when broker bootstrap starts", async () => {
     renderHook(() => usePostLoginConnectSync({ enabled: true }));
 
     await waitFor(() => {
-      expect(toastMocks.toast.loading).toHaveBeenCalledWith("Syncing broker data...", {
-        id: "broker-sync-start",
-      });
+      expect(adapterMocks.logger.info).toHaveBeenCalledWith(
+        "Post-login broker sync started after auth-callback",
+      );
     });
   });
 
-  it("does not show a broker sync toast for skipped broker and device bootstrap", async () => {
+  it("does not warn for skipped broker and device bootstrap", async () => {
     authServiceMocks.postLoginBootstrap.mockResolvedValue(skippedResult);
 
     renderHook(() => usePostLoginConnectSync({ enabled: true }));
@@ -154,11 +142,11 @@ describe("usePostLoginConnectSync", () => {
     await waitFor(() => {
       expect(authServiceMocks.postLoginBootstrap).toHaveBeenCalledTimes(1);
     });
-    expect(toastMocks.toast.loading).not.toHaveBeenCalled();
+    expect(adapterMocks.logger.info).not.toHaveBeenCalled();
     expect(adapterMocks.logger.warn).not.toHaveBeenCalled();
   });
 
-  it("logs unexpected skipped errors without showing a broker sync toast", async () => {
+  it("logs unexpected skipped errors", async () => {
     authServiceMocks.postLoginBootstrap.mockResolvedValue({
       brokerSync: { status: "skipped", reason: "error" },
       deviceSync: { status: "skipped", reason: "error" },
@@ -174,7 +162,6 @@ describe("usePostLoginConnectSync", () => {
     expect(adapterMocks.logger.warn).toHaveBeenCalledWith(
       "Post-login device sync bootstrap skipped due to an unexpected error",
     );
-    expect(toastMocks.toast.loading).not.toHaveBeenCalled();
   });
 
   it("logs bootstrap rejection and keeps the request pending", async () => {

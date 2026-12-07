@@ -570,8 +570,8 @@ export function usePortfolioData(ctx: AddonContext, accountId?: string) {
           itemId: accountId,
         });
         console.log(
-          performanceData.returns.twr,
-          performanceData.returns.irr,
+          performanceData.returns.twr.period,
+          performanceData.returns.moneyWeighted.period,
           performanceData.risk.maxDrawdown,
         );
         setPerformance(performanceData);
@@ -589,9 +589,13 @@ export function usePortfolioData(ctx: AddonContext, accountId?: string) {
 }
 ```
 
-`performanceData.returns.irr` is the selected-period money-weighted return.
-`performanceData.returns.annualizedIrr` is the annualized XIRR on the same dated
-cash flows.
+`performanceData.returns` holds one view per return method, each with `period`,
+`annualized`, `series` and an `unavailableReason` when `period` is missing:
+`twr` (time-weighted), `moneyWeighted` (the internal rate of return on the dated
+deposits and withdrawals, for the period; `annualized` is the same rate over a
+year, from one year of history) and `returnOnCost` (ROI: gain over book cost for
+holdings accounts over their full history, and summed gains over summed capital
+for a scope that mixes holdings and transactions accounts).
 
 ## 🔐 Security & Permissions
 
@@ -615,10 +619,12 @@ cash flows.
 | `accounts`            | High       | Access and create accounts                   |
 | `snapshots`           | High       | Access and modify holdings snapshots         |
 | `network`             | High       | Request declared external HTTPS hosts        |
+| `external-links`      | High       | Open pages on approved network hosts         |
 | `secrets`             | High       | Store and use secrets through the OS keyring |
 
-`ui`, `navigation`, `query`, `toast`, `logger`, and `storage` are baseline
-capabilities and must not be declared as permissions.
+`ui`, `navigation.navigate`, `query`, `toast`, `logger`, and `storage` are
+baseline capabilities and must not be declared as permissions.
+`navigation.openExternal` is not: it requires the `external-links` permission.
 
 ### Declaring Permissions
 
@@ -894,6 +900,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
+| `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
 The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See

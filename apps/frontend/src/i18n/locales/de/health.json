@@ -91,9 +91,9 @@
       "message": "Für einige Bestands-Snapshot-Daten gibt es keine generierten Bewertungszeilen. Erstellen Sie den Kontoverlauf neu, nachdem Sie fehlende Kurse, manuelle Bewertungen oder Wechselkurse korrigiert haben."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "Bewertungsabdeckung ist unvollständig",
-      "title_other": "{{count}} Bewertungszeilen haben einen unvollständigen Marktwert",
-      "message": "Einige generierte Bewertungszeilen haben eine unvollständige Marktwertabdeckung. Die Performance schützt die Korrektheit, indem betroffene Renditen als nicht verfügbar oder eingeschränkt markiert werden; überprüfen Sie fehlende Kurse oder manuelle Bewertungen."
+      "title_one": "Ein Preis oder Wert muss geprüft werden",
+      "title_other": "{{count}} Preise oder Werte müssen geprüft werden",
+      "message": "Für einige Positionen gab es an Tagen, an denen Sie sie gehalten haben, keinen Kurs, der genutzt werden kann. Kurse von 0 zählen nicht. Bei automatischen Kursen kann eine 0 bedeuten, dass das Symbol falsch oder der Kurs so klein ist, dass der Anbieter ihn nicht liefern kann. An diesen Tagen werden diese Positionen zu ihren Anschaffungskosten bewertet. Optionen sowie Positionen ohne Anschaffungskosten oder ohne Wechselkurs dafür werden ausgelassen. Daher können einige Renditen unvollständig oder nicht verfügbar sein. Laden Sie automatische Kurse neu oder fügen Sie die fehlenden Kurse selbst hinzu."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Kostenbasisabdeckung ist unvollständig",
@@ -209,7 +209,9 @@
     "update_value": "Wert aktualisieren",
     "review_transaction": "Transaktion prüfen",
     "review_entry": "Eintrag prüfen",
-    "match_option_expiry_contracts": "Zugeordnete Kontrakte verwenden"
+    "match_option_expiry_contracts": "Zugeordnete Kontrakte verwenden",
+    "undo": "Rückgängig",
+    "restore": "Wiederherstellen"
   },
   "updatedAt": "Aktualisiert um {{time}}",
   "healthy": {
@@ -221,9 +223,8 @@
     "retry": "Erneut versuchen"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio verwendet für diese Daten fortgeschriebene Kurse. Aktualisieren Sie die Kurse oder fügen Sie Kurse für echte Handelstage hinzu; verwerfen Sie das Problem, wenn die Daten Feier- oder handelsfreie Tage waren.",
     "pricesByInvestment": "Kurse nach Anlage",
-    "pricesByInvestmentHint": "Öffnen Sie eine Anlage, um Kurse zu aktualisieren oder hinzuzufügen. Wenn die Daten Feier- oder handelsfreie Tage waren, verwerfen Sie das Problem.",
+    "pricesByInvestmentHint": "Öffnen Sie eine Anlage, um Kurse zu aktualisieren oder hinzuzufügen.",
     "priceHistoryNeedsReview": "Kurshistorie muss überprüft werden",
     "missingTradingDay_one": "1 fehlender Handelstag: {{dates}}",
     "missingTradingDay_other": "{{count}} fehlende Handelstage: {{dates}}",
@@ -300,5 +301,12 @@
     "insufficient_quantity": "Diese Transaktion entfernt {{requested}} Einheiten von {{asset}}, es wurden jedoch nur {{held}} gehalten. Die verbleibenden {{excess}} Einheiten haben keine Kostenbasis.",
     "missing_final_cash": "Diese gebuchte Transaktion hat keinen endgültigen Barbetrag und hat daher den Barbestand nicht verändert.",
     "option_expiry_not_option": "Dieser Optionsverfall nennt {{asset}}, das kein Optionskontrakt ist, daher hat er nichts verändert. Verknüpfen Sie ihn mit dem verfallenen Kontrakt."
+  },
+  "dismissed": {
+    "filter": "Ausgeblendet",
+    "note": "Du hast dieses Problem ausgeblendet. Es erscheint wieder, wenn sich seine Daten ändern.",
+    "noOpenTitle": "Keine offenen Probleme",
+    "show_one": "{{count}} ausgeblendetes Problem anzeigen",
+    "show_other": "{{count}} ausgeblendete Probleme anzeigen"
   }
 }

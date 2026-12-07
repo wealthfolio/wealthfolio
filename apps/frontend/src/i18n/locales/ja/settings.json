@@ -26,6 +26,8 @@
   "auto_update_title": "自動アップデート",
   "auto_update_enable": "アップデートの自動確認を有効にする",
   "auto_update_description": "有効にすると、アプリケーションの起動時にWealthfolioが自動的にアップデートを確認します。ヘルプメニューから手動で確認することもできます。",
+  "return_method_title": "リターンの計算方法",
+  "return_method_description": "ダッシュボード、口座、パフォーマンスに表示するリターンを選びます。",
   "auto_update_error_description": "自動アップデート設定の更新に失敗しました。もう一度お試しください。",
   "database_encryption_title": "データベースの暗号化",
   "database_encryption_enable": "保存データを暗号化する",
@@ -561,7 +563,7 @@
     "form_archive_label": "この口座をアーカイブする",
     "form_archive_hint": "— ポートフォリオから除外(後から復元可能)",
     "mode_switch_title": "取引ベースに切り替え",
-    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは削除されます。",
+    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは保持されますが、取引ベースの間は使用されません。残高ベースに戻すと再び使用されます。",
     "mode_switch_checklist_title": "取引データがすべて揃っているか確認してください",
     "mode_switch_checklist_recorded": "買付、売却、入金、出金がすべて記録されている",
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",
@@ -802,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "価格を含む要素を指定します。数値は自動的に解析されます。",
     "headers_auth": "ヘッダーと認証(任意)",
+    "credential_header": "{{header}} の値",
+    "credential_header_help": "API キーまたはヘッダー値全体（例：Bearer に続けてキー）を保存します。ここでフィードをテストしてから、市場データでプロバイダーを有効にしてください。",
     "headers_secret_help": "値の先頭に__SECRET__を付けると暗号化されます。",
     "map_response_fields": "レスポンス項目の対応付け",
     "map_hint_auto": "自動",
@@ -1469,6 +1473,10 @@
         "label": "資産分類 — 適用・書き込み",
         "description": "確認済みの分類の下書きを適用します。提案のスコープが必要です。"
       },
+      "market_data_configure": {
+        "label": "カスタム価格フィードを設定",
+        "description": "公開の市場データフィードを作成、編集、テストします。API キーは Wealthfolio で設定してください。"
+      },
       "market_data_write": {
         "label": "市場データ — 書き込み",
         "description": "確認済みの価格(相場)を保存し、資産の価格履歴を更新または置き換え、価格の取得方法(銘柄コード、取引所、建値通貨、価格取得モード、データプロバイダー)を変更します。保有銘柄と評価額(読み取り)のスコープが必要です。"
@@ -1847,7 +1855,8 @@
       "events_onUpdateError": "ポートフォリオ更新エラーを監視",
       "events_onSyncStart": "市場データ同期開始を監視",
       "events_onSyncComplete": "市場データ同期完了を監視",
-      "network_request": "仲介ネットワークリクエストを送信"
+      "network_request": "仲介ネットワークリクエストを送信",
+      "external-links_openExternal": "ブラウザでページを開く"
     },
     "categories": {
       "accounts": {
@@ -1929,6 +1938,10 @@
       "network": {
         "name": "ネットワークアクセス",
         "description": "ホストのネットワーク仲介を通じた宣言済み外部 HTTPS ホストへのアクセス"
+      },
+      "external-links": {
+        "name": "外部リンク",
+        "description": "承認済みのネットワークホストに限り、ブラウザでページを開く"
       }
     }
   },

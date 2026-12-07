@@ -13,9 +13,6 @@ export function useSyncBrokerData() {
   const { t } = useTranslation();
   return useMutation({
     mutationFn: syncBrokerData,
-    onSuccess: () => {
-      toast.loading(t("connect:sync.syncingBrokerData"), { id: "broker-sync-start" });
-    },
     onError: (error) => {
       toast.error(
         t("connect:sync.startFailed", {

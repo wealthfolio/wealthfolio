@@ -26,6 +26,8 @@
   "auto_update_title": "Atualizações automáticas",
   "auto_update_enable": "Ativar a busca automática de atualizações",
   "auto_update_description": "Quando ativado, o Wealthfolio buscará atualizações automaticamente ao iniciar o aplicativo. Você também pode buscar atualizações manualmente pelo menu Ajuda.",
+  "return_method_title": "Método de rentabilidade",
+  "return_method_description": "Escolha a rentabilidade mostrada no Painel, nas suas contas e em Desempenho.",
   "auto_update_error_description": "Não foi possível atualizar as configurações de atualização automática. Tente novamente.",
   "database_encryption_title": "Criptografia do banco de dados",
   "database_encryption_enable": "Criptografar os dados armazenados",
@@ -564,7 +566,7 @@
     "form_archive_label": "Arquivar esta conta",
     "form_archive_hint": "— removida da carteira, pode ser restaurada depois",
     "mode_switch_title": "Mudar para o modo Transações",
-    "mode_switch_description": "O valor da sua conta e o histórico de desempenho serão reconstruídos completamente a partir das transações. Os instantâneos de posições existentes serão excluídos.",
+    "mode_switch_description": "O valor da sua conta e o histórico de desempenho serão reconstruídos completamente a partir das transações. Os instantâneos de posições existentes são mantidos, mas não são usados enquanto a conta acompanha transações; voltar para Posições os usa novamente.",
     "mode_switch_checklist_title": "Verifique se suas transações estão completas",
     "mode_switch_checklist_recorded": "Todas as compras, vendas, depósitos e saques estão registrados",
     "mode_switch_checklist_accurate": "As datas, quantidades e preços estão corretos",
@@ -817,6 +819,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Aponte para o elemento que contém o preço. Os números são analisados automaticamente.",
     "headers_auth": "Cabeçalhos e autenticação (opcional)",
+    "credential_header": "Valor de {{header}}",
+    "credential_header_help": "Salve a chave de API ou o valor completo do cabeçalho (por exemplo, Bearer seguido da chave). Teste a fonte aqui e depois ative o provedor em Dados de mercado.",
     "headers_secret_help": "Prefixe __SECRET__ aos valores secretos para criptografá-los.",
     "map_response_fields": "Mapear campos da resposta",
     "map_hint_auto": "AUTO",
@@ -1527,6 +1531,10 @@
         "label": "Classificação de ativos — Classificação: aplicar/gravar",
         "description": "Aplicar rascunhos de classificação revisados. Requer o escopo de sugestão."
       },
+      "market_data_configure": {
+        "label": "Configurar fontes de preços personalizadas",
+        "description": "Crie, edite e teste fontes públicas de dados de mercado. Configure as chaves de API no Wealthfolio."
+      },
       "market_data_write": {
         "label": "Dados de mercado: gravar",
         "description": "Salvar preços (cotações) revisados, atualizar ou substituir o histórico de preços de um ativo e mudar como ele é cotado: símbolo, bolsa, moeda de cotação, modo de cotação ou provedor de dados. Requer o escopo de posições (leitura)."
@@ -1927,7 +1935,8 @@
       "events_onUpdateError": "Monitorar erros de atualização da carteira",
       "events_onSyncStart": "Monitorar o início da sincronização de mercado",
       "events_onSyncComplete": "Monitorar a conclusão da sincronização de mercado",
-      "network_request": "Enviar solicitações de rede intermediadas"
+      "network_request": "Enviar solicitações de rede intermediadas",
+      "external-links_openExternal": "Abrir páginas no seu navegador"
     },
     "categories": {
       "accounts": {
@@ -2009,6 +2018,10 @@
       "network": {
         "name": "Acesso à rede",
         "description": "Acesso a hosts HTTPS externos declarados por meio do intermediário de rede do aplicativo hospedeiro"
+      },
+      "external-links": {
+        "name": "Links externos",
+        "description": "Abrir páginas no seu navegador, apenas em hosts de rede aprovados"
       }
     }
   },

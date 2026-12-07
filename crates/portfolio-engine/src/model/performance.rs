@@ -6,7 +6,8 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::scalar::Currency;
+use super::canonical::TrackingMode;
+use super::scalar::{AccountId, ActivityId, Currency};
 use super::valuation::BasisStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -47,21 +48,46 @@ pub enum SummaryStatus {
     Unavailable,
 }
 
+/// One way of measuring return over the period: its value for the period,
+/// its yearly rate where one is computed, its cumulative curve when a
+/// series was requested, and why the period value is missing when it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ReturnView {
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub period: Option<Decimal>,
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub annualized: Option<Decimal>,
+    #[serde(default)]
+    pub series: Vec<SeriesPoint>,
+    #[serde(default)]
+    pub unavailable_reason: Option<QualityNote>,
+}
+
+impl ReturnView {
+    pub(crate) fn unavailable(reason: QualityNote) -> Self {
+        Self {
+            unavailable_reason: Some(reason),
+            ..Self::default()
+        }
+    }
+}
+
+/// Every return the engine computes for a scope. Each view keeps one
+/// meaning for every kind of scope; a host picks which one to show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Returns {
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub twr: Option<Decimal>,
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub annualized_twr: Option<Decimal>,
-    /// Period money-weighted return derived from the annualized XIRR.
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub irr: Option<Decimal>,
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub annualized_irr: Option<Decimal>,
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub value_return: Option<Decimal>,
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub annualized_value_return: Option<Decimal>,
+    /// Time-weighted: compounded sub-period returns, so deposits and
+    /// withdrawals do not move it.
+    pub twr: ReturnView,
+    /// Money-weighted: the internal rate of return on the dated deposits
+    /// and withdrawals, for the period; the yearly rate is the same rate
+    /// over a year. Only for scopes whose accounts all record them.
+    pub money_weighted: ReturnView,
+    /// ROI, the gain over the capital put in: book cost for a holdings
+    /// account over its full history, and for a scope mixing holdings and
+    /// transactions accounts the sum of their gains over the sum of their
+    /// capital. It has no yearly rate.
+    pub return_on_cost: ReturnView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -95,6 +121,92 @@ impl Attribution {
     }
 }
 
+/// How the money in and out of a period is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FlowKnowledge {
+    /// Recorded transactions.
+    #[default]
+    Confirmed,
+    /// Estimated: read from the change between two holdings snapshots, or
+    /// from a fallback when a transaction's amount was not recorded.
+    Inferred,
+    /// A flow in the period has no known amount or boundary.
+    Missing,
+}
+
+impl FlowKnowledge {
+    /// The weaker of two: one missing or inferred part marks the total.
+    pub(crate) fn combine(self, other: Self) -> Self {
+        use FlowKnowledge::*;
+        match (self, other) {
+            (Missing, _) | (_, Missing) => Missing,
+            (Inferred, _) | (_, Inferred) => Inferred,
+            _ => Confirmed,
+        }
+    }
+}
+
+/// The amounts a period's return is built from, in base currency, so a host
+/// can show what stands behind the percentage. An amount that does not apply
+/// to the scope, or cannot be known, is absent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Amounts {
+    /// The close the amounts open on, when it is later than the period's
+    /// start: an account that earned income before any money was put in is
+    /// measured from the close before its first deposit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<NaiveDate>,
+    /// Value at the opening close; zero when the period opens at inception.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub start_value: Option<Decimal>,
+    /// Money put in: deposits and transfers in; in an account that does not
+    /// track cash, purchases.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub money_in: Option<Decimal>,
+    /// Money taken out.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub money_out: Option<Decimal>,
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub gain: Option<Decimal>,
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub end_value: Option<Decimal>,
+    /// The capital an ROI divides the gain by: book cost for a holdings
+    /// account over its full history, the summed capital of a mixed scope.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub capital: Option<Decimal>,
+    pub flows: FlowKnowledge,
+    /// A mixed scope's two halves: its accounts tracked by transactions and
+    /// those tracked by holdings.
+    #[serde(default)]
+    pub parts: Vec<AmountsPart>,
+}
+
+/// The gain and capital of the accounts of one tracking mode in a mixed
+/// scope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AmountsPart {
+    pub tracking: TrackingMode,
+    #[serde(with = "crate::model::decimal_serde")]
+    pub gain: Decimal,
+    #[serde(with = "crate::model::decimal_serde")]
+    pub capital: Decimal,
+}
+
+/// A transfer in the period that is neither matched to another account nor
+/// marked external: the reason a return is withheld.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnclassifiedTransfer {
+    pub activity: ActivityId,
+    pub account: AccountId,
+    pub date: NaiveDate,
+    /// In `currency`, unsigned; absent for a transfer of securities.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub amount: Option<Decimal>,
+    pub currency: Currency,
+    pub outflow: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Risk {
     #[serde(default, with = "crate::model::decimal_serde::option")]
@@ -105,6 +217,55 @@ pub struct Risk {
     pub trough_date: Option<NaiveDate>,
     pub recovery_date: Option<NaiveDate>,
     pub drawdown_duration_days: Option<i64>,
+    /// Annualised return divided by the depth of the maximum drawdown as
+    /// reported.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub calmar_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised volatility, with a zero
+    /// risk-free rate. The return is the compounded one reported beside it,
+    /// not the mean of the period returns, and the volatility is of log
+    /// returns, so it can be negative while the mean period return is
+    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// volatility without one of the returns.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sharpe_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised downside deviation: losses
+    /// below zero only, the target a zero risk-free rate implies.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sortino_ratio: Option<Decimal>,
+    /// Why each ratio above is absent. Set whenever the risk figures were
+    /// computed and the ratio was not.
+    #[serde(default)]
+    pub calmar_unavailable_reason: Option<RatioNote>,
+    #[serde(default)]
+    pub sharpe_unavailable_reason: Option<RatioNote>,
+    #[serde(default)]
+    pub sortino_unavailable_reason: Option<RatioNote>,
+    /// Number of return observations in the series the figures above were
+    /// computed from. Volatility, and so Sharpe and Sortino, use the same
+    /// observations less any loss of 100% or more, which has no log return.
+    #[serde(default)]
+    pub period_count: Option<usize>,
+}
+
+/// Why a risk ratio is absent: a stable code a host can localise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RatioNote {
+    /// The window is too short to annualise its return.
+    UnderAYear,
+    /// The window is long enough, but its return, or the samples the
+    /// deviations come from, are incomplete.
+    IncompleteHistory,
+    /// Calmar: the window has no drawdown to divide by.
+    NoDrawdown,
+    /// Sharpe: the returns do not vary.
+    NoVolatility,
+    /// Sortino: no return was a loss.
+    NoLosses,
+    /// Sharpe and Sortino: a loss of 100% or more has no log return, so the
+    /// deviations cannot include it.
+    TotalLoss,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,16 +279,18 @@ pub struct DataQuality {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Metric {
-    Irr,
-    ValueReturn,
+    Twr,
+    MoneyWeighted,
+    ReturnOnCost,
     Pnl,
 }
 
 impl fmt::Display for Metric {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Irr => "IRR",
-            Self::ValueReturn => "Value return",
+            Self::Twr => "TWR",
+            Self::MoneyWeighted => "Money-weighted return",
+            Self::ReturnOnCost => "ROI",
             Self::Pnl => "P&L",
         })
     }
@@ -185,10 +348,7 @@ pub enum QualityNote {
     NonPositiveStartingQuote,
     PriceSeriesOutOfRange,
     SymbolPriceOnly,
-    SymbolTwrNotApplicable,
-    SymbolIrrNotApplicable,
     HoldingsTwrNotApplicable,
-    HoldingsIrrNotApplicable,
     HoldingsReturnOutOfRange,
     FlowsNotInferred {
         metric: Metric,
@@ -208,10 +368,19 @@ pub enum QualityNote {
         subject: Subject,
     },
     HoldingsFlowsEstimated,
+    HoldingsMoneyWeightedNotApplicable,
+    ReturnOnCostNotApplicable,
+    MoneyWeightedUnknownFlow,
+    MoneyWeightedNoCapital,
+    MoneyWeightedNoSolution,
+    MoneyWeightedOutOfRange,
+    /// A benchmark asked to replay a scope's money could not: the scope's
+    /// own money-weighted return is unavailable, or its history could not be
+    /// read.
+    BenchmarkReplayUnavailable,
     CoverageUnavailable {
         metric: Metric,
     },
-    TransactionNonPositiveStart,
     NetContributionFlows,
     DegradedFlowProvenance,
     PartialUnpricedRows,
@@ -231,12 +400,6 @@ pub enum QualityNote {
         date: NaiveDate,
     },
     TwrNoChain,
-    IrrTwoPointsRequired,
-    IrrUnknownFlow,
-    IrrInsufficientFlows,
-    IrrNoSignChange,
-    IrrCannotEvaluate,
-    IrrNoConvergence,
     AttributionIncomplete {
         #[serde(with = "crate::model::decimal_serde")]
         difference: Decimal,
@@ -268,7 +431,7 @@ pub enum QualityNote {
     },
     MixedScope,
     MixedTwrNotApplicable,
-    MixedIrrNotApplicable,
+    MixedMoneyWeightedNotApplicable,
     MixedSkippedTwoPoints {
         account: String,
     },
@@ -290,9 +453,6 @@ pub enum QualityNote {
     MixedPercentNoDenominator {
         account: String,
     },
-    MixedPercentCoverage {
-        account: String,
-    },
     MixedCoverageDiffers,
     MixedReturnOutOfRange,
     MixedNonPositiveDenominators,
@@ -301,6 +461,73 @@ pub enum QualityNote {
         #[serde(with = "crate::model::decimal_serde")]
         delta: Decimal,
     },
+}
+
+impl QualityNote {
+    /// Stable `SCREAMING_SNAKE_CASE` code matching this note's serialized
+    /// `"code"` tag, without allocating a JSON representation.
+    pub const fn code(&self) -> &'static str {
+        use QualityNote::*;
+        match self {
+            TwoValuationPointsRequired => "TWO_VALUATION_POINTS_REQUIRED",
+            NoAccountsSelected => "NO_ACCOUNTS_SELECTED",
+            ScopeHistoryIncomplete { .. } => "SCOPE_HISTORY_INCOMPLETE",
+            ScopeMetricsUnavailable => "SCOPE_METRICS_UNAVAILABLE",
+            TwoQuotePointsRequired => "TWO_QUOTE_POINTS_REQUIRED",
+            NonPositiveStartingQuote => "NON_POSITIVE_STARTING_QUOTE",
+            PriceSeriesOutOfRange => "PRICE_SERIES_OUT_OF_RANGE",
+            SymbolPriceOnly => "SYMBOL_PRICE_ONLY",
+            HoldingsTwrNotApplicable => "HOLDINGS_TWR_NOT_APPLICABLE",
+            HoldingsReturnOutOfRange => "HOLDINGS_RETURN_OUT_OF_RANGE",
+            FlowsNotInferred { .. } => "FLOWS_NOT_INFERRED",
+            HoldingsValueReturnUnavailable => "HOLDINGS_VALUE_RETURN_UNAVAILABLE",
+            HoldingsNonPositiveStart => "HOLDINGS_NON_POSITIVE_START",
+            NonPositiveBookBasis { .. } => "NON_POSITIVE_BOOK_BASIS",
+            IncompleteBookBasis { .. } => "INCOMPLETE_BOOK_BASIS",
+            PnlUnavailable { .. } => "PNL_UNAVAILABLE",
+            HoldingsFlowsEstimated => "HOLDINGS_FLOWS_ESTIMATED",
+            HoldingsMoneyWeightedNotApplicable => "HOLDINGS_MONEY_WEIGHTED_NOT_APPLICABLE",
+            ReturnOnCostNotApplicable => "RETURN_ON_COST_NOT_APPLICABLE",
+            MoneyWeightedUnknownFlow => "MONEY_WEIGHTED_UNKNOWN_FLOW",
+            MoneyWeightedNoCapital => "MONEY_WEIGHTED_NO_CAPITAL",
+            MoneyWeightedNoSolution => "MONEY_WEIGHTED_NO_SOLUTION",
+            MoneyWeightedOutOfRange => "MONEY_WEIGHTED_OUT_OF_RANGE",
+            BenchmarkReplayUnavailable => "BENCHMARK_REPLAY_UNAVAILABLE",
+            CoverageUnavailable { .. } => "COVERAGE_UNAVAILABLE",
+            NetContributionFlows => "NET_CONTRIBUTION_FLOWS",
+            DegradedFlowProvenance => "DEGRADED_FLOW_PROVENANCE",
+            PartialUnpricedRows => "PARTIAL_UNPRICED_ROWS",
+            TwrUnknownFlow { .. } => "TWR_UNKNOWN_FLOW",
+            TwrCoverageUnavailable { .. } => "TWR_COVERAGE_UNAVAILABLE",
+            TwrNegativeValue { .. } => "TWR_NEGATIVE_VALUE",
+            TwrNegativeDenominator { .. } => "TWR_NEGATIVE_DENOMINATOR",
+            TwrOutOfRange { .. } => "TWR_OUT_OF_RANGE",
+            TwrNoChain => "TWR_NO_CHAIN",
+            AttributionIncomplete { .. } => "ATTRIBUTION_INCOMPLETE",
+            AttributionSkipped { .. } => "ATTRIBUTION_SKIPPED",
+            RealizedSkipped { .. } => "REALIZED_SKIPPED",
+            RealizedSkippedAcquisitionFx { .. } => "REALIZED_SKIPPED_ACQUISITION_FX",
+            ScopedFxSkippedRate { .. } => "SCOPED_FX_SKIPPED_RATE",
+            ScopedFxSkippedRange { .. } => "SCOPED_FX_SKIPPED_RANGE",
+            CashFxUnavailable { .. } => "CASH_FX_UNAVAILABLE",
+            ExternalMarkerIgnored { .. } => "EXTERNAL_MARKER_IGNORED",
+            MixedScope => "MIXED_SCOPE",
+            MixedTwrNotApplicable => "MIXED_TWR_NOT_APPLICABLE",
+            MixedMoneyWeightedNotApplicable => "MIXED_MONEY_WEIGHTED_NOT_APPLICABLE",
+            MixedSkippedTwoPoints { .. } => "MIXED_SKIPPED_TWO_POINTS",
+            MixedSkippedNegative { .. } => "MIXED_SKIPPED_NEGATIVE",
+            MixedHoldingsFlowsEstimated { .. } => "MIXED_HOLDINGS_FLOWS_ESTIMATED",
+            MixedExcludedFlows { .. } => "MIXED_EXCLUDED_FLOWS",
+            MixedExcludedBasis { .. } => "MIXED_EXCLUDED_BASIS",
+            MixedPercentExcluded { .. } => "MIXED_PERCENT_EXCLUDED",
+            MixedPercentNoDenominator { .. } => "MIXED_PERCENT_NO_DENOMINATOR",
+            MixedCoverageDiffers => "MIXED_COVERAGE_DIFFERS",
+            MixedReturnOutOfRange => "MIXED_RETURN_OUT_OF_RANGE",
+            MixedNonPositiveDenominators => "MIXED_NON_POSITIVE_DENOMINATORS",
+            MixedSeriesUnavailable => "MIXED_SERIES_UNAVAILABLE",
+            MixedAttributionUnreconciled { .. } => "MIXED_ATTRIBUTION_UNRECONCILED",
+        }
+    }
 }
 
 impl fmt::Display for QualityNote {
@@ -316,20 +543,23 @@ impl fmt::Display for QualityNote {
             NonPositiveStartingQuote => f.write_str("Performance unavailable: starting quote price is non-positive."),
             PriceSeriesOutOfRange => f.write_str("Performance unavailable: the price series is outside the supported range."),
             SymbolPriceOnly => f.write_str("Symbol-only performance uses price quotes only; dividends and distributions are excluded unless the quote series is total-return adjusted."),
-            SymbolTwrNotApplicable => f.write_str("TWR unavailable for symbol-only price performance because there is no portfolio cash-flow scope."),
-            SymbolIrrNotApplicable => f.write_str("IRR unavailable for symbol-only price performance because there are no user cash flows."),
             HoldingsTwrNotApplicable => f.write_str("TWR unavailable for holdings-only scopes because transaction cash flows are not tracked."),
-            HoldingsIrrNotApplicable => f.write_str("IRR unavailable for holdings-only scopes because transaction cash flows are not tracked."),
-            HoldingsReturnOutOfRange => f.write_str("Value return unavailable for holdings-only scope because the compounded return is outside the supported range."),
+            HoldingsReturnOutOfRange => f.write_str("TWR unavailable for holdings-only scope because the compounded return is outside the supported range."),
             FlowsNotInferred { metric, subject } => write!(f, "{metric} unavailable for {subject} because external cash flows could not be inferred from snapshots."),
-            HoldingsValueReturnUnavailable => f.write_str("Value return unavailable for holdings-only scope."),
-            HoldingsNonPositiveStart => f.write_str("Value return unavailable for holdings-only scope because starting total value is zero or negative."),
+            HoldingsValueReturnUnavailable => f.write_str("ROI unavailable for holdings-only scope."),
+            HoldingsNonPositiveStart => f.write_str("TWR unavailable for holdings-only scope because starting total value is zero or negative."),
             NonPositiveBookBasis { metric, subject } => write!(f, "{metric} unavailable for {subject} because ending book basis is zero or negative."),
             IncompleteBookBasis { metric, subject } => write!(f, "{metric} unavailable for {subject} because book basis is incomplete."),
             PnlUnavailable { subject } => write!(f, "P&L unavailable for {subject}."),
             HoldingsFlowsEstimated => f.write_str("External cash flows for this holdings-tracked scope are estimated from position and cash changes between snapshots; cash income received between snapshots may not be captured in period gains."),
+            HoldingsMoneyWeightedNotApplicable => f.write_str("Money-weighted return unavailable for a holdings account because its deposits and withdrawals are not recorded."),
+            ReturnOnCostNotApplicable => f.write_str("ROI (gain over what was paid) applies to holdings accounts over their full history."),
+            MoneyWeightedUnknownFlow => f.write_str("Money-weighted return unavailable because a deposit or withdrawal in the period has no known amount."),
+            MoneyWeightedNoCapital => f.write_str("Money-weighted return unavailable because no capital was invested on average over the period."),
+            MoneyWeightedNoSolution => f.write_str("Money-weighted return unavailable because no rate of return fits the deposits, withdrawals and values in the period."),
+            MoneyWeightedOutOfRange => f.write_str("Money-weighted return unavailable because it is outside the supported range."),
+            BenchmarkReplayUnavailable => f.write_str("The benchmark's money-weighted return is unavailable because the selected accounts' deposits and withdrawals could not be replayed into it: their own money-weighted return is unavailable."),
             CoverageUnavailable { metric } => write!(f, "{metric} unavailable because valuation coverage is unavailable at the period start or end; review missing prices or manual valuations."),
-            TransactionNonPositiveStart => f.write_str("Value return unavailable for transaction-mode scope because starting value is zero or negative."),
             NetContributionFlows => f.write_str("External cash flows were inferred from net contribution deltas for part of this period because gross daily flow data was unavailable; same-day deposits and withdrawals may be netted."),
             DegradedFlowProvenance => f.write_str("External cash flow provenance is incomplete for part of this period; return and attribution results may include degraded flow data."),
             PartialUnpricedRows => f.write_str("Some valuation rows exclude unpriced held positions; returns are computed on the priced subset and may not represent the full scope."),
@@ -339,12 +569,6 @@ impl fmt::Display for QualityNote {
             TwrNegativeDenominator { date } => write!(f, "TWR unavailable for {date} because the return denominator (opening value + inflow) is negative. {REVIEW}"),
             TwrOutOfRange { date } => write!(f, "TWR unavailable for {date} because the compounded return is outside the supported range."),
             TwrNoChain => f.write_str("TWR unavailable: no period starts with positive opening value and denominator of at least 1 base currency unit."),
-            IrrTwoPointsRequired => f.write_str("IRR unavailable: at least two valuation points are required."),
-            IrrUnknownFlow => f.write_str("IRR unavailable because an external flow amount or transfer boundary is unknown."),
-            IrrInsufficientFlows => f.write_str("IRR unavailable: insufficient dated cash flows."),
-            IrrNoSignChange => f.write_str("IRR unavailable: cash flows do not change sign."),
-            IrrCannotEvaluate => f.write_str("IRR unavailable: solver could not evaluate cash flows."),
-            IrrNoConvergence => f.write_str("IRR unavailable: solver did not converge."),
             AttributionIncomplete { difference, tolerance } => write!(f, "Performance attribution is incomplete for this period. Difference: {difference}; tolerance: {tolerance}. Review Health Center for possible data issues."),
             AttributionSkipped { component, activity } => write!(f, "{component} attribution skipped for activity {activity} because FX conversion failed."),
             RealizedSkipped { disposal } => write!(f, "Realized P&L attribution skipped for disposal {disposal} because FX conversion was unavailable."),
@@ -353,9 +577,9 @@ impl fmt::Display for QualityNote {
             ScopedFxSkippedRange { account } => write!(f, "Scoped FX attribution skipped for account {account} because its converted movement is outside the supported range."),
             CashFxUnavailable { account, date } => write!(f, "Cash FX attribution is incomplete for account {account} on {date} because its exposure or valuation rate is unavailable."),
             ExternalMarkerIgnored { group } => write!(f, "Transfer group {group} ignored external transfer metadata because the valid pair is internal to the selected scope."),
-            MixedScope => f.write_str("This scope mixes transaction-mode and holdings-mode accounts, so TWR and IRR are unavailable. The return is a value return over account-level components."),
+            MixedScope => f.write_str("This scope mixes transaction-mode and holdings-mode accounts, so time-weighted and money-weighted returns are unavailable. ROI adds up each account's gain and invested capital."),
             MixedTwrNotApplicable => f.write_str("TWR unavailable for mixed transaction and holdings scopes."),
-            MixedIrrNotApplicable => f.write_str("IRR unavailable for mixed transaction and holdings scopes."),
+            MixedMoneyWeightedNotApplicable => f.write_str("Money-weighted return unavailable for mixed transaction and holdings scopes because holdings accounts have no recorded deposits and withdrawals."),
             MixedSkippedTwoPoints { account } => write!(f, "Mixed performance skipped account {account} because at least two valuation points are required."),
             MixedSkippedNegative { account } => write!(f, "Mixed performance skipped account {account} because it has negative portfolio value in its history. Please review the underlying transactions and holdings."),
             MixedHoldingsFlowsEstimated { account } => write!(f, "External cash flows for holdings account {account} are estimated from position and cash changes between snapshots."),
@@ -363,10 +587,9 @@ impl fmt::Display for QualityNote {
             MixedExcludedBasis { account } => write!(f, "Mixed performance excluded account {account} from all-time gain/loss because its holdings basis is incomplete or unavailable."),
             MixedPercentExcluded { account } => write!(f, "Mixed performance percentage excluded account {account} because its summary amount is unavailable."),
             MixedPercentNoDenominator { account } => write!(f, "Mixed performance percentage unavailable because account {account} contributes to the summary amount but has no valid return denominator."),
-            MixedPercentCoverage { account } => write!(f, "Mixed performance percentage unavailable because account {account} is in scope but has no complete summary amount or return denominator."),
-            MixedCoverageDiffers => f.write_str("Value return unavailable for mixed scope because summary amount and denominator coverage differ."),
-            MixedReturnOutOfRange => f.write_str("Value return unavailable for mixed scope because it is outside the supported range."),
-            MixedNonPositiveDenominators => f.write_str("Value return unavailable for mixed scope because all account-level denominators are zero or negative."),
+            MixedCoverageDiffers => f.write_str("ROI unavailable for mixed scope because some accounts have no gain or invested capital to add up."),
+            MixedReturnOutOfRange => f.write_str("ROI unavailable for mixed scope because it is outside the supported range."),
+            MixedNonPositiveDenominators => f.write_str("ROI unavailable for mixed scope because no capital was invested on average."),
             MixedSeriesUnavailable => f.write_str("Return series unavailable for mixed scopes because transaction and holdings components use different baselines."),
             MixedAttributionUnreconciled { delta } => write!(f, "Mixed performance attribution did not reconcile to the summary amount; unreconciled delta is {delta}."),
         }
@@ -377,13 +600,9 @@ impl fmt::Display for QualityNote {
 pub struct Summary {
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub amount: Option<Decimal>,
-    #[serde(default, with = "crate::model::decimal_serde::option")]
-    pub percent: Option<Decimal>,
-    pub method: ReturnMethod,
     pub basis: SummaryBasis,
     pub quality: QualityStatus,
     pub amount_status: SummaryStatus,
-    pub percent_status: SummaryStatus,
     pub basis_status: BasisStatus,
     pub reasons: Vec<QualityNote>,
 }
@@ -392,12 +611,9 @@ impl Default for Summary {
     fn default() -> Self {
         Self {
             amount: None,
-            percent: None,
-            method: ReturnMethod::NotApplicable,
             basis: SummaryBasis::NotApplicable,
             quality: QualityStatus::NotApplicable,
             amount_status: SummaryStatus::Unavailable,
-            percent_status: SummaryStatus::Unavailable,
             basis_status: BasisStatus::NotApplicable,
             reasons: Vec::new(),
         }
@@ -424,16 +640,22 @@ pub struct PerformanceResult {
     pub data_quality: DataQuality,
     pub basis_status: BasisStatus,
     pub summary: Summary,
-    pub series: Vec<SeriesPoint>,
     pub is_holdings_mode: bool,
     pub is_mixed_tracking_mode: bool,
-    /// Dated holdings scope with an unpriceable transition: summary amount
-    /// and percent stay unavailable through every summary refresh. Internal
+    /// What the returns are built from.
+    #[serde(default)]
+    pub amounts: Amounts,
+    /// Transfers in the period whose boundary is unknown; any one withholds
+    /// the time- and money-weighted returns.
+    #[serde(default)]
+    pub unclassified_transfers: Vec<UnclassifiedTransfer>,
+    /// Dated holdings scope with an unpriceable transition: the summary
+    /// amount and every return stay unavailable through every refresh. Internal
     /// to `measure`; not part of the result a host reads.
     #[serde(skip)]
     pub(crate) holdings_flows_unavailable: bool,
-    /// A period endpoint is UNAVAILABLE: IRR, value return and the headline
-    /// amount stay unavailable through every summary refresh. Internal to
+    /// A period endpoint is UNAVAILABLE: every return and the headline
+    /// amount stay unavailable through every refresh. Internal to
     /// `measure`; not part of the result a host reads.
     #[serde(skip)]
     pub(crate) coverage_unavailable: bool,
@@ -463,9 +685,185 @@ mod tests {
             "Performance attribution is incomplete for this period. Difference: -5; tolerance: 2.09. Review Health Center for possible data issues."
         );
         let json = serde_json::to_value(&residual).unwrap();
+        assert_eq!(json["code"], residual.code());
         assert_eq!(json["code"], "ATTRIBUTION_INCOMPLETE");
         assert_eq!(json["difference"], "-5");
         let back: QualityNote = serde_json::from_value(json).unwrap();
         assert_eq!(back, residual);
+        assert_eq!(
+            note.code(),
+            serde_json::to_value(&note).unwrap()["code"]
+                .as_str()
+                .unwrap()
+        );
+        assert_eq!(
+            QualityNote::BenchmarkReplayUnavailable.code(),
+            serde_json::to_value(QualityNote::BenchmarkReplayUnavailable).unwrap()["code"]
+                .as_str()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn every_quality_note_code_matches_its_serde_tag() {
+        use QualityNote::*;
+        let date = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+        let acc = || "acc-1".to_string();
+        let all_variants = [
+            TwoValuationPointsRequired,
+            NoAccountsSelected,
+            ScopeHistoryIncomplete { detail: "d".into() },
+            ScopeMetricsUnavailable,
+            TwoQuotePointsRequired,
+            NonPositiveStartingQuote,
+            PriceSeriesOutOfRange,
+            SymbolPriceOnly,
+            HoldingsTwrNotApplicable,
+            HoldingsReturnOutOfRange,
+            FlowsNotInferred {
+                metric: Metric::Twr,
+                subject: Subject::HoldingsScope,
+            },
+            HoldingsValueReturnUnavailable,
+            HoldingsNonPositiveStart,
+            NonPositiveBookBasis {
+                metric: Metric::ReturnOnCost,
+                subject: Subject::HoldingsScope,
+            },
+            IncompleteBookBasis {
+                metric: Metric::Pnl,
+                subject: Subject::HoldingsScope,
+            },
+            PnlUnavailable {
+                subject: Subject::HoldingsScope,
+            },
+            HoldingsFlowsEstimated,
+            HoldingsMoneyWeightedNotApplicable,
+            ReturnOnCostNotApplicable,
+            MoneyWeightedUnknownFlow,
+            MoneyWeightedNoCapital,
+            MoneyWeightedNoSolution,
+            MoneyWeightedOutOfRange,
+            BenchmarkReplayUnavailable,
+            CoverageUnavailable {
+                metric: Metric::MoneyWeighted,
+            },
+            NetContributionFlows,
+            DegradedFlowProvenance,
+            PartialUnpricedRows,
+            TwrUnknownFlow { date },
+            TwrCoverageUnavailable { date },
+            TwrNegativeValue { date },
+            TwrNegativeDenominator { date },
+            TwrOutOfRange { date },
+            TwrNoChain,
+            AttributionIncomplete {
+                difference: dec!(1),
+                tolerance: dec!(0.5),
+            },
+            AttributionSkipped {
+                component: Component::Income,
+                activity: "act-1".into(),
+            },
+            RealizedSkipped {
+                disposal: "disp-1".into(),
+            },
+            RealizedSkippedAcquisitionFx {
+                disposal: "disp-1".into(),
+            },
+            ScopedFxSkippedRate { account: acc() },
+            ScopedFxSkippedRange { account: acc() },
+            CashFxUnavailable {
+                account: acc(),
+                date,
+            },
+            ExternalMarkerIgnored {
+                group: "grp-1".into(),
+            },
+            MixedScope,
+            MixedTwrNotApplicable,
+            MixedMoneyWeightedNotApplicable,
+            MixedSkippedTwoPoints { account: acc() },
+            MixedSkippedNegative { account: acc() },
+            MixedHoldingsFlowsEstimated { account: acc() },
+            MixedExcludedFlows { account: acc() },
+            MixedExcludedBasis { account: acc() },
+            MixedPercentExcluded { account: acc() },
+            MixedPercentNoDenominator { account: acc() },
+            MixedCoverageDiffers,
+            MixedReturnOutOfRange,
+            MixedNonPositiveDenominators,
+            MixedSeriesUnavailable,
+            MixedAttributionUnreconciled { delta: dec!(1) },
+        ];
+        // Exhaustive match so adding a new QualityNote variant reminds this test to cover it.
+        for note in &all_variants {
+            let serialized = serde_json::to_value(note).unwrap();
+            assert_eq!(
+                note.code(),
+                serialized["code"].as_str().unwrap(),
+                "code() drifted from serde tag for {note:?}"
+            );
+            match note {
+                TwoValuationPointsRequired
+                | NoAccountsSelected
+                | ScopeHistoryIncomplete { .. }
+                | ScopeMetricsUnavailable
+                | TwoQuotePointsRequired
+                | NonPositiveStartingQuote
+                | PriceSeriesOutOfRange
+                | SymbolPriceOnly
+                | HoldingsTwrNotApplicable
+                | HoldingsReturnOutOfRange
+                | FlowsNotInferred { .. }
+                | HoldingsValueReturnUnavailable
+                | HoldingsNonPositiveStart
+                | NonPositiveBookBasis { .. }
+                | IncompleteBookBasis { .. }
+                | PnlUnavailable { .. }
+                | HoldingsFlowsEstimated
+                | HoldingsMoneyWeightedNotApplicable
+                | ReturnOnCostNotApplicable
+                | MoneyWeightedUnknownFlow
+                | MoneyWeightedNoCapital
+                | MoneyWeightedNoSolution
+                | MoneyWeightedOutOfRange
+                | BenchmarkReplayUnavailable
+                | CoverageUnavailable { .. }
+                | NetContributionFlows
+                | DegradedFlowProvenance
+                | PartialUnpricedRows
+                | TwrUnknownFlow { .. }
+                | TwrCoverageUnavailable { .. }
+                | TwrNegativeValue { .. }
+                | TwrNegativeDenominator { .. }
+                | TwrOutOfRange { .. }
+                | TwrNoChain
+                | AttributionIncomplete { .. }
+                | AttributionSkipped { .. }
+                | RealizedSkipped { .. }
+                | RealizedSkippedAcquisitionFx { .. }
+                | ScopedFxSkippedRate { .. }
+                | ScopedFxSkippedRange { .. }
+                | CashFxUnavailable { .. }
+                | ExternalMarkerIgnored { .. }
+                | MixedScope
+                | MixedTwrNotApplicable
+                | MixedMoneyWeightedNotApplicable
+                | MixedSkippedTwoPoints { .. }
+                | MixedSkippedNegative { .. }
+                | MixedHoldingsFlowsEstimated { .. }
+                | MixedExcludedFlows { .. }
+                | MixedExcludedBasis { .. }
+                | MixedPercentExcluded { .. }
+                | MixedPercentNoDenominator { .. }
+                | MixedCoverageDiffers
+                | MixedReturnOutOfRange
+                | MixedNonPositiveDenominators
+                | MixedSeriesUnavailable
+                | MixedAttributionUnreconciled { .. } => {}
+            }
+        }
+        assert_eq!(all_variants.len(), 57);
     }
 }

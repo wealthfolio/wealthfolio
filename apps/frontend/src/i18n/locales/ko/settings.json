@@ -26,6 +26,8 @@
   "auto_update_title": "자동 업데이트",
   "auto_update_enable": "자동 업데이트 확인 사용",
   "auto_update_description": "이 옵션을 사용하면 Wealthfolio가 앱을 시작할 때 자동으로 업데이트를 확인합니다. 도움말 메뉴에서 수동으로 업데이트를 확인할 수도 있습니다.",
+  "return_method_title": "수익률 계산 방식",
+  "return_method_description": "대시보드, 계좌, 성과에 표시할 수익률을 선택하세요.",
   "auto_update_error_description": "자동 업데이트 설정을 저장하지 못했습니다. 다시 시도해 주세요.",
   "database_encryption_title": "데이터베이스 암호화",
   "database_encryption_enable": "저장된 데이터 암호화",
@@ -561,7 +563,7 @@
     "form_archive_label": "이 계좌 보관",
     "form_archive_hint": "— 포트폴리오에서 제외, 나중에 복원 가능",
     "mode_switch_title": "거래 모드로 전환",
-    "mode_switch_description": "계좌 가치와 성과 기록이 거래 내역을 기반으로 완전히 재구성됩니다. 기존 보유 종목 스냅샷은 삭제됩니다.",
+    "mode_switch_description": "계좌 가치와 성과 기록이 거래 내역을 기반으로 완전히 재구성됩니다. 기존 보유 종목 스냅샷은 보존되지만 거래 내역 모드에서는 사용되지 않으며, 보유 종목 모드로 되돌리면 다시 사용됩니다.",
     "mode_switch_checklist_title": "거래 내역이 완전한지 확인하세요",
     "mode_switch_checklist_recorded": "모든 매수, 매도, 입금, 출금이 기록되어 있습니다",
     "mode_switch_checklist_accurate": "날짜, 수량, 가격이 정확합니다",
@@ -802,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "가격이 포함된 요소를 지정하세요. 숫자는 자동으로 파싱됩니다.",
     "headers_auth": "헤더 및 인증 (선택 사항)",
+    "credential_header": "{{header}} 값",
+    "credential_header_help": "API 키 또는 전체 헤더 값(예: Bearer 뒤에 키)을 저장하세요. 여기서 피드를 테스트한 뒤 시장 데이터에서 제공업체를 활성화하세요.",
     "headers_secret_help": "암호화하려면 비밀 값 앞에 __SECRET__을 붙이세요.",
     "map_response_fields": "응답 필드 매핑",
     "map_hint_auto": "자동",
@@ -1469,6 +1473,10 @@
         "label": "자산 분류 — 적용/쓰기",
         "description": "검토된 분류 초안을 적용합니다. 제안 범위가 필요합니다."
       },
+      "market_data_configure": {
+        "label": "맞춤 가격 피드 설정",
+        "description": "공개 시장 데이터 피드를 만들고 편집하고 테스트합니다. API 키는 Wealthfolio에서 설정하세요."
+      },
       "market_data_write": {
         "label": "시장 데이터 — 쓰기",
         "description": "검토된 가격(시세)을 저장하고, 자산의 가격 이력을 새로 고치거나 교체하며, 자산의 가격 산정 방식(심볼, 거래소, 호가 통화, 시세 모드, 데이터 제공업체)을 변경합니다. 보유 종목 및 가치 (읽기) 범위가 필요합니다."
@@ -1847,7 +1855,8 @@
       "events_onUpdateError": "포트폴리오 업데이트 오류 모니터링",
       "events_onSyncStart": "시장 동기화 시작 모니터링",
       "events_onSyncComplete": "시장 동기화 완료 모니터링",
-      "network_request": "중개 네트워크 요청 보내기"
+      "network_request": "중개 네트워크 요청 보내기",
+      "external-links_openExternal": "브라우저에서 페이지 열기"
     },
     "categories": {
       "accounts": {
@@ -1929,6 +1938,10 @@
       "network": {
         "name": "네트워크 접근",
         "description": "호스트 네트워크 중개자를 통해 선언된 외부 HTTPS 호스트에 접근"
+      },
+      "external-links": {
+        "name": "외부 링크",
+        "description": "승인된 네트워크 호스트에 한해 브라우저에서 페이지 열기"
       }
     }
   },

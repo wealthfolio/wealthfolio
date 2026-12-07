@@ -8,7 +8,7 @@ license = "AGPL-3.0"
 repository = "https://github.com/wealthfolio/wealthfolio"
 
 [build-dependencies]
-tauri-build = { version = "2.5", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 zeroize = { workspace = true }
@@ -23,9 +23,9 @@ wealthfolio-spending = { workspace = true }
 wealthfolio-agent-tools = { workspace = true }
 
 # Tauri
-tauri = { version = "2.12.5", features = [] }
-tauri-plugin-fs = "2.5"
-tauri-plugin-dialog = "2"
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-fs = "2.8"
+tauri-plugin-dialog = "2.9"
 tauri-plugin-shell = "2"
 tauri-plugin-log = "2"
 tauri-plugin-deep-link = "2"
@@ -54,7 +54,7 @@ tokio-util = "0.7"
 
 [dev-dependencies]
 tempfile = "3"
-tauri = { version = "2.12.5", features = ["test"] }
+tauri = { version = "2.13.0", features = ["test"] }
 
 [features]
 default = ["connect-sync", "device-sync"]
@@ -109,7 +109,7 @@ android-native-keyring-store = "1.0.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The WebKitGTK version Tauri uses, for the Edit menu (see menu.rs).
-webkit2gtk = "2.0"
+webkit2gtk = "3.0"
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 # Compatibility fixture only: verify credentials written by our previous backend.

@@ -202,7 +202,8 @@
     "newAccountsDescription_one": "{{count}} account needs a quick setup before we can start syncing.",
     "newAccountsDescription_other": "{{count}} accounts need a quick setup before we can start syncing.",
     "reviewAccounts": "Review accounts",
-    "setUp": "Set up"
+    "setUp": "Set up",
+    "reviewTitle": "New accounts to review"
   },
   "devices": {
     "thisDevice": "This device",
@@ -290,22 +291,37 @@
   "newAccounts": {
     "title": "New accounts found",
     "description": "Choose how to track each account. You can change this later.",
-    "trackingInfo": "<strong>Transactions</strong> mode tracks every trade for full performance analytics. <strong>Holdings</strong> mode imports snapshots only with limited metrics. <docsLink>Learn more</docsLink>",
     "accountName": "Account name",
     "group": "Group (optional)",
     "groupPlaceholder": "e.g., Retirement",
     "trackingMode": "Tracking mode",
     "transactions": "Transactions",
-    "transactionsDescription": "Full performance analytics",
     "holdings": "Holdings",
-    "holdingsDescription": "Snapshots only",
-    "holdingsWarning": "Performance metrics will be limited without transaction history.",
+    "holdingsHelp": "Uses the positions and balances your broker reports at each sync. No upkeep, but returns and gains are limited.",
+    "transactionsHelp": "Rebuilds the account from every trade, dividend and transfer. You get full returns, cost basis and income, but you'll need to review the imported transactions and add anything the broker missed.",
+    "trackingModeChangeLater": "You can change this later in the account's settings.",
     "notNow": "Not now",
     "saving": "Saving...",
     "saveAndSync": "Save and sync",
     "configured": "Accounts configured",
     "configuredDescription": "Starting sync with your selected settings...",
-    "saveFailed": "Failed to save accounts"
+    "saveFailed": "Failed to save accounts",
+    "reviewTitle_one": "Review {{count}} new account",
+    "reviewTitle_other": "Review {{count}} new accounts",
+    "reviewDescription": "Check each account and change anything that looks wrong.",
+    "holdingsImpact": "Balances and positions only",
+    "transactionsImpact": "Every trade, full performance",
+    "cardImpact": "Charges and payments",
+    "trackInSpending": "Track in Spending",
+    "editDetails": "Edit name and group of {{name}}",
+    "keepDefaults": "Keep defaults",
+    "save": "Save",
+    "reviewed": "Accounts reviewed",
+    "nothingToReview": "No accounts to review.",
+    "loadFailed": "Failed to load accounts",
+    "limitationsFor": "For {{broker}}:",
+    "ledgerTitle": "Transactions mode needs an accurate ledger",
+    "ledgerBody": "This account's value and performance will be rebuilt from its activities. After the next sync, review the activities: a missing or wrong one gives wrong balances and returns."
   },
   "errors": {
     "unknown": "Unknown error"

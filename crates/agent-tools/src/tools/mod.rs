@@ -27,6 +27,7 @@ pub mod commit_categorization_rule;
 pub mod commit_transaction_categories;
 pub mod contribution_limits;
 pub mod create_categorization_rule;
+mod custom_providers;
 pub(crate) mod date_bounds;
 pub mod exchange_rates;
 pub mod goals;
@@ -352,6 +353,9 @@ pub fn asset_market_data_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(refresh_market_data::RefreshMarketData),
         Arc::new(asset_update::PrepareAssetUpdate),
         Arc::new(asset_update::CommitAssetUpdate),
+        Arc::new(custom_providers::CustomProviderTool::Create),
+        Arc::new(custom_providers::CustomProviderTool::Update),
+        Arc::new(custom_providers::CustomProviderTool::Test),
     ]
 }
 

@@ -274,7 +274,7 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn resolve_public_addresses(url: &Url) -> Result<Vec<SocketAddr>, String> {
+pub(crate) async fn resolve_public_addresses(url: &Url) -> Result<Vec<SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "Addon network URL must include a host".to_string())?;
@@ -308,7 +308,7 @@ async fn resolve_public_addresses(url: &Url) -> Result<Vec<SocketAddr>, String> 
     Ok(resolved)
 }
 
-fn is_blocked_request_header(name: &str) -> bool {
+pub(crate) fn is_blocked_request_header(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "connection"

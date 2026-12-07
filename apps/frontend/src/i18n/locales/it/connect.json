@@ -223,7 +223,8 @@
     "newAccountsDescription_many": "{{count}} conti richiedono una configurazione rapida prima di poter iniziare la sincronizzazione.",
     "newAccountsDescription_other": "{{count}} conti richiedono una configurazione rapida prima di poter iniziare la sincronizzazione.",
     "reviewAccounts": "Rivedi conti",
-    "setUp": "Configura"
+    "setUp": "Configura",
+    "reviewTitle": "Nuovi conti da controllare"
   },
   "devices": {
     "thisDevice": "Questo dispositivo",
@@ -312,22 +313,38 @@
   "newAccounts": {
     "title": "Nuovi conti trovati",
     "description": "Scegli come monitorare ogni conto. Potrai modificarlo in seguito.",
-    "trackingInfo": "La modalità <strong>Transazioni</strong> registra ogni operazione per un'analisi completa delle performance. La modalità <strong>Posizioni</strong> importa solo le istantanee con metriche limitate. <docsLink>Scopri di più</docsLink>",
     "accountName": "Nome conto",
     "group": "Gruppo (facoltativo)",
     "groupPlaceholder": "es. Pensione",
     "trackingMode": "Modalità di tracciamento",
     "transactions": "Transazioni",
-    "transactionsDescription": "Analisi delle performance complete",
     "holdings": "Posizioni",
-    "holdingsDescription": "Solo istantanee",
-    "holdingsWarning": "Le metriche di performance saranno limitate senza lo storico delle transazioni.",
+    "holdingsHelp": "Usa le posizioni e i saldi che il tuo broker comunica a ogni sincronizzazione. Nessuna manutenzione, ma rendimenti e guadagni sono limitati.",
+    "transactionsHelp": "Ricostruisce il conto da ogni operazione, dividendo e trasferimento. Ottieni rendimenti completi, costo di carico e proventi, ma dovrai controllare le transazioni importate e aggiungere ciò che il broker ha omesso.",
+    "trackingModeChangeLater": "Potrai modificarlo in seguito nelle impostazioni del conto.",
     "notNow": "Non ora",
     "saving": "Salvataggio...",
     "saveAndSync": "Salva e sincronizza",
     "configured": "Conti configurati",
     "configuredDescription": "Avvio della sincronizzazione con le impostazioni selezionate...",
-    "saveFailed": "Impossibile salvare i conti"
+    "saveFailed": "Impossibile salvare i conti",
+    "reviewTitle_one": "Controlla {{count}} nuovo conto",
+    "reviewTitle_many": "Controlla {{count}} nuovi conti",
+    "reviewTitle_other": "Controlla {{count}} nuovi conti",
+    "reviewDescription": "Controlla ogni conto e modifica ciò che non va.",
+    "holdingsImpact": "Solo saldi e posizioni",
+    "transactionsImpact": "Ogni operazione, performance complete",
+    "cardImpact": "Addebiti e pagamenti",
+    "trackInSpending": "Includi in Spese",
+    "editDetails": "Modifica nome e gruppo di {{name}}",
+    "keepDefaults": "Mantieni predefiniti",
+    "save": "Salva",
+    "reviewed": "Conti controllati",
+    "nothingToReview": "Nessun conto da controllare.",
+    "loadFailed": "Impossibile caricare i conti",
+    "limitationsFor": "Per {{broker}}:",
+    "ledgerTitle": "La modalità Transazioni richiede un registro accurato",
+    "ledgerBody": "Il valore e il rendimento di questo conto saranno ricostruiti dalle sue attività. Dopo la prossima sincronizzazione, controlla le attività: una mancante o errata produce saldi e rendimenti sbagliati."
   },
   "errors": {
     "unknown": "Errore sconosciuto"

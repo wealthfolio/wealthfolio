@@ -1036,6 +1036,7 @@ export interface Settings {
   /** Text size name (small, default, large, extra-large). Absent on hosts without it. */
   textSize?: string;
   baseCurrency: string;
+  /** Return method the person chose: 'twr' time-weighted, 'irr' money-weighted; legacy 'valueReturn' reads as money-weighted. */
   defaultReturnMetric: 'twr' | 'irr' | 'valueReturn';
   timezone?: string;
   onboardingCompleted: boolean;
@@ -1273,16 +1274,66 @@ export interface ReturnData {
 export interface PerformanceResult {
   scope: PerformanceScopeDescriptor;
   period: PerformancePeriod;
-  mode: ReturnMethod;
   returns: PerformanceReturns;
   attribution: PerformanceAttribution;
   risk: PerformanceRisk;
   dataQuality: PerformanceDataQuality;
   basisStatus?: BasisStatus;
   summary?: PerformanceSummary;
-  series: ReturnData[];
   isHoldingsMode?: boolean;
   isMixedTrackingMode?: boolean;
+  /** What the returns are built from. */
+  amounts?: PerformanceAmounts;
+  /** Transfers in the period that withhold the time- and money-weighted returns. */
+  unclassifiedTransfers?: PerformanceUnclassifiedTransfer[];
+}
+
+/** How the money in and out of a period is known. */
+export type PerformanceFlowKnowledge = 'confirmed' | 'inferred' | 'missing';
+
+/** The gain and capital of the accounts of one tracking mode in a mixed scope. */
+export interface PerformanceAmountsPart {
+  tracking: 'TRANSACTIONS' | 'HOLDINGS';
+  gain: number;
+  capital: number;
+}
+
+/**
+ * The amounts a period's return is built from, in the scope's currency. An
+ * amount that does not apply to the scope, or cannot be known, is missing.
+ */
+export interface PerformanceAmounts {
+  /**
+   * The day the amounts open on, when it is later than the period's start: an
+   * account that earned income before any money was put in is measured from
+   * the close before its first deposit.
+   */
+  startDate?: string | null;
+  startValue?: number | null;
+  /** Deposits and transfers in; purchases in an account that does not track cash. */
+  moneyIn?: number | null;
+  moneyOut?: number | null;
+  gain?: number | null;
+  endValue?: number | null;
+  /** What an ROI divides the gain by: book cost, or a mixed scope's capital. */
+  capital?: number | null;
+  flows: PerformanceFlowKnowledge;
+  /** A mixed scope's transactions accounts and its holdings accounts. */
+  parts?: PerformanceAmountsPart[];
+}
+
+/**
+ * A transfer that is neither matched to another account nor marked external;
+ * it withholds the time- and money-weighted returns of its period.
+ */
+export interface PerformanceUnclassifiedTransfer {
+  activityId: string;
+  accountId: string;
+  date: string;
+  /** Unsigned, in `currency`; missing for a transfer of securities. */
+  amount?: number | null;
+  currency: string;
+  outflow: boolean;
 }
 
 /** @deprecated Use PerformanceResult. */
@@ -1298,12 +1349,6 @@ export interface PerformancePeriod {
   endDate?: string | null;
 }
 
-export type ReturnMethod =
-  | 'timeWeighted'
-  | 'valueReturn'
-  | 'symbolPriceBased'
-  | 'notApplicable';
-
 export type PerformanceSummaryBasis =
   | 'marketValue'
   | 'bookBasis'
@@ -1313,25 +1358,33 @@ export type PerformanceSummaryStatus = 'complete' | 'unavailable';
 
 export interface PerformanceSummary {
   amount?: number | null;
-  percent?: number | null;
-  method: ReturnMethod;
   basis: PerformanceSummaryBasis;
   quality: PerformanceDataQuality['status'];
   amountStatus: PerformanceSummaryStatus;
-  percentStatus: PerformanceSummaryStatus;
   basisStatus: BasisStatus;
   reasons: string[];
 }
 
+/** One way of measuring return; `period` is missing when the scope cannot support it. */
+export interface PerformanceReturnView {
+  period?: number | null;
+  /** Yearly rate: the same return over a year, from one year of history. ROI has none. */
+  annualized?: number | null;
+  /** Cumulative curve, filled by `calculateHistory` only. */
+  series?: ReturnData[];
+  /** Why `period` is missing. */
+  unavailableReason?: string | null;
+  /** Stable code of `unavailableReason` (e.g. `MIXED_TWR_NOT_APPLICABLE`). */
+  unavailableReasonCode?: string | null;
+}
+
 export interface PerformanceReturns {
-  twr?: number | null;
-  annualizedTwr?: number | null;
-  /** Selected-period money-weighted return derived from annualized XIRR. */
-  irr?: number | null;
-  /** Annualized XIRR using dated cash flows. */
-  annualizedIrr?: number | null;
-  valueReturn?: number | null;
-  annualizedValueReturn?: number | null;
+  /** Time-weighted: deposits and withdrawals do not move it. */
+  twr: PerformanceReturnView;
+  /** Money-weighted: the internal rate of return on the dated deposits and withdrawals. */
+  moneyWeighted: PerformanceReturnView;
+  /** ROI, gain over the capital put in: holdings accounts over their full history, and mixed scopes. */
+  returnOnCost: PerformanceReturnView;
 }
 
 export interface PerformanceAttribution {
@@ -1346,6 +1399,15 @@ export interface PerformanceAttribution {
   residual: number;
 }
 
+/** Why a risk ratio is missing. */
+export type RiskRatioNote =
+  | 'UNDER_A_YEAR'
+  | 'INCOMPLETE_HISTORY'
+  | 'NO_DRAWDOWN'
+  | 'NO_VOLATILITY'
+  | 'NO_LOSSES'
+  | 'TOTAL_LOSS';
+
 export interface PerformanceRisk {
   volatility?: number | null;
   maxDrawdown?: number | null;
@@ -1353,6 +1415,18 @@ export interface PerformanceRisk {
   troughDate?: string | null;
   recoveryDate?: string | null;
   drawdownDurationDays?: number | null;
+  /** Yearly time-weighted return over the max drawdown; from one year of history. */
+  calmarRatio?: number | null;
+  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  sharpeRatio?: number | null;
+  /** Yearly time-weighted return over the volatility of the losses only. */
+  sortinoRatio?: number | null;
+  /** Why each ratio is missing, when the risk figures were computed. */
+  calmarUnavailableReason?: RiskRatioNote | null;
+  sharpeUnavailableReason?: RiskRatioNote | null;
+  sortinoUnavailableReason?: RiskRatioNote | null;
+  /** Number of returns the risk figures are computed from. */
+  periodCount?: number | null;
 }
 
 export interface PerformanceDataQuality {

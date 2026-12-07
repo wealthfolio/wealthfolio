@@ -26,6 +26,8 @@
   "auto_update_title": "Mises à jour automatiques",
   "auto_update_enable": "Activer la vérification automatique des mises à jour",
   "auto_update_description": "Lorsqu'elle est activée, Wealthfolio vérifiera automatiquement les mises à jour au démarrage de l'application. Vous pouvez toujours vérifier manuellement les mises à jour depuis le menu Aide.",
+  "return_method_title": "Méthode de rendement",
+  "return_method_description": "Choisissez le rendement affiché dans le tableau de bord, vos comptes et Performance.",
   "auto_update_error_description": "Échec de la mise à jour des paramètres de mise à jour automatique. Veuillez réessayer.",
   "database_encryption_title": "Chiffrement de la base de données",
   "database_encryption_enable": "Chiffrer les données stockées",
@@ -566,7 +568,7 @@
     "form_archive_label": "Archiver ce compte",
     "form_archive_hint": "— retiré du portefeuille, restaurable plus tard",
     "mode_switch_title": "Passer en mode Transactions",
-    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants seront supprimés.",
+    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants sont conservés, mais ne sont pas utilisés tant que le compte suit les transactions ; revenir en mode Positions les réutilise.",
     "mode_switch_checklist_title": "Assurez-vous que vos transactions sont complètes",
     "mode_switch_checklist_recorded": "Tous les achats, ventes, dépôts et retraits sont enregistrés",
     "mode_switch_checklist_accurate": "Les dates, quantités et prix sont exacts",
@@ -819,6 +821,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Ciblez l'élément contenant le prix. Les nombres sont analysés automatiquement.",
     "headers_auth": "En-têtes et authentification (optionnel)",
+    "credential_header": "Valeur de {{header}}",
+    "credential_header_help": "Enregistrez la clé API ou la valeur complète de l’en-tête (par exemple, Bearer suivi de la clé). Testez la source ici, puis activez le fournisseur dans Données de marché.",
     "headers_secret_help": "Préfixez les valeurs secrètes avec __SECRET__ pour les chiffrer.",
     "map_response_fields": "Mapper les champs de réponse",
     "map_hint_auto": "AUTO",
@@ -1527,6 +1531,10 @@
         "label": "Classification des actifs — appliquer/écrire",
         "description": "Appliquer des brouillons de classification révisés. Nécessite la portée suggestion."
       },
+      "market_data_configure": {
+        "label": "Configurer les sources de cours personnalisées",
+        "description": "Créez, modifiez et testez des sources publiques de données de marché. Configurez les clés API dans Wealthfolio."
+      },
       "market_data_write": {
         "label": "Données de marché — écrire",
         "description": "Enregistrer des cours révisés, actualiser ou remplacer l'historique des cours d'un actif et modifier sa cotation : symbole, bourse, devise de cotation, mode de cotation ou fournisseur de données. Nécessite la portée positions (lecture)."
@@ -1927,7 +1935,8 @@
       "events_onUpdateError": "Suivre les erreurs de mise à jour du portefeuille",
       "events_onSyncStart": "Suivre le démarrage de la synchronisation du marché",
       "events_onSyncComplete": "Suivre la fin de la synchronisation du marché",
-      "network_request": "Envoyer des requêtes réseau relayées"
+      "network_request": "Envoyer des requêtes réseau relayées",
+      "external-links_openExternal": "Ouvrir des pages dans votre navigateur"
     },
     "categories": {
       "accounts": {
@@ -2009,6 +2018,10 @@
       "network": {
         "name": "Accès réseau",
         "description": "Accès aux hôtes HTTPS externes déclarés via le relais réseau de l’application hôte"
+      },
+      "external-links": {
+        "name": "Liens externes",
+        "description": "Ouvrir des pages dans votre navigateur, uniquement sur les hôtes réseau approuvés"
       }
     }
   },

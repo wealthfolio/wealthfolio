@@ -17,7 +17,7 @@ concurrency:
 jobs:
   changes:
     name: Detect changes
-    timeout-minutes: 5
+    timeout-minutes: 3
     runs-on: ubuntu-latest
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -29,7 +29,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Blobless clone preserves the full commit graph for merge-base diffs
+          # without downloading historical file blobs.
           fetch-depth: 0
+          filter: blob:none
       - name: Test CI helpers
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Classify changed files
@@ -41,8 +44,10 @@ jobs:
           git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files"
           python3 .github/scripts/ci_changes.py < "$RUNNER_TEMP/changed-files" >> "$GITHUB_OUTPUT"
 
-  translation-parity:
-    name: Translation parity
+  frontend-guards:
+    # Fast Node-only checks that require no pnpm install; folded into one job
+    # running in parallel so every failure is reported without extra runner boot.
+    name: Frontend Guards
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
@@ -52,31 +57,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
-      - name: Test translation checker
-        run: node --test apps/frontend/scripts/check-translations.test.mjs
-      - name: Check every language and namespace
-        run: node apps/frontend/scripts/check-translations.mjs
-
-  design-ratchet:
-    name: Design ratchet
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-      - name: Check that no file gains design-system debt
-        run: node scripts/design-ratchet.mjs
+      - name: Run translation parity and design ratchet
+        run: |
+          python3 .github/scripts/run_parallel.py \
+            --task "Translation checker tests=node --test apps/frontend/scripts/check-translations.test.mjs" \
+            --task "Translation parity=node apps/frontend/scripts/check-translations.mjs" \
+            --task "Design ratchet=node scripts/design-ratchet.mjs"
 
   formatting:
     name: Formatting
     needs: changes
     if: needs.changes.outputs.formatting == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -85,12 +78,14 @@ jobs:
           node-version-file: .node-version
           # No `cache: pnpm`: restore plus warm install is no faster than a cold
           # install, and each PR would save its own ~120 MB copy.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # oxfmt is a root devDependency; --filter . avoids installing frontend/UI
+      # workspace packages just to format-check.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter .
       - run: pnpm format:check
 
   frontend-check:
     name: Frontend Check
-    timeout-minutes: 30
+    timeout-minutes: 10
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
@@ -115,49 +110,68 @@ jobs:
       - name: Build package types
         run: pnpm run build:types
 
-      - name: Lint
-        run: pnpm lint
-
-      - name: Type check packages
-        # Declarations are already built above; the frontend build runs its type check.
-        run: pnpm --filter './packages/*' -r type-check
+      - name: Lint, type check packages, themes, and build in parallel
+        # All five tasks read the built package declarations and write only to
+        # gitignored build outputs (dist/ and apps/frontend/public/__generated__).
+        run: |
+          python3 .github/scripts/run_parallel.py \
+            --task "Oxlint=pnpm exec oxlint --type-aware apps/frontend packages/ui packages/addon-sdk" \
+            --task "ESLint=pnpm -r lint:eslint" \
+            --task "Type check packages=pnpm --filter './packages/*' -r type-check" \
+            --task "Check generated theme CSS=pnpm themes:check" \
+            --task "Build frontend=pnpm build"
 
       - name: Run script tests
-        # The frontend unit tests run in the Frontend Tests job.
+        # Runs after the parallel lint/build step because frontend-tooling.test.mjs
+        # creates temporary fixture files with intentional lint errors under src/.
         run: pnpm test:scripts
 
-      - name: Check the generated theme CSS
-        # Fails when src/themes/generated is stale against the definitions, or a
-        # definition breaks the generator's rules (unknown tokens, font stacks
-        # without "Rubik Arabic", component rules). Contrast is checked by the
-        # on-demand design-system suite, not here.
-        run: pnpm themes:check
+  addon-sandbox:
+    # Runs in parallel with Frontend Check and Frontend Tests only when addon
+    # runtime, shared UI/SDK, styles, localization, or build inputs change.
+    name: Addon Sandbox E2E
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.addon_sandbox == 'true'
+    runs-on: ubuntu-latest
 
-      - name: Build frontend
-        run: pnpm build
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-      - name: Install addon sandbox browsers
-        if: needs.changes.outputs.addon_sandbox == 'true'
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install addon sandbox browsers and build frontend
+        run: |
+          python3 .github/scripts/run_parallel.py \
+            --task "Install addon sandbox browsers=pnpm exec playwright install --with-deps chromium firefox webkit" \
+            --task "Build frontend=pnpm run build:types && pnpm build"
 
       - name: Run addon sandbox browser tests
-        if: needs.changes.outputs.addon_sandbox == 'true'
         run: pnpm test:e2e:addon-sandbox
         env:
           WF_ADDON_SANDBOX_SKIP_BUILD: "true"
 
   frontend-tests:
-    # Vitest takes longer than every other Frontend Check step together, so it
-    # runs alongside them, split into two shards.
+    # Vitest runs across four shards alongside Frontend Check.
     name: Frontend Tests (${{ matrix.shard }})
-    timeout-minutes: 20
+    timeout-minutes: 10
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
 
     steps:
       - name: Checkout code
@@ -179,9 +193,9 @@ jobs:
       - name: Run tests
         run: pnpm --filter frontend exec vitest run --shard=${{ matrix.shard }}
 
-  rust-check:
-    name: Rust Check
-    timeout-minutes: 45
+  rust-lint:
+    name: Rust Lint & AI Tests
+    timeout-minutes: 15
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -198,6 +212,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -224,24 +241,106 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
-      - name: Test
-        run: cargo test --locked --workspace
+      - name: Test AI tools with fixture support
+        run: cargo nextest run --locked -p wealthfolio-ai --features test-utils --no-fail-fast
+
+  rust-tests-storage-server:
+    name: Rust Tests (Storage & Server)
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: "-C debuginfo=0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pr-rust-check
+          save-if: false
+
+      - name: Test storage-sqlite and server
+        # Neither crate links GTK/WebKit, so this job skips system apt installs
+        # and Tauri compilation while running the two heaviest test crates.
+        run:
+          cargo nextest run --locked -p wealthfolio-storage-sqlite -p wealthfolio-server
+          --no-fail-fast
         env:
           # Required for outbox tests in storage-sqlite
           CONNECT_API_URL: http://test.local
 
-      - name: Test AI tools with fixture support
-        run: cargo test --locked -p wealthfolio-ai --features test-utils
-
       - name: Check release build (src-server)
         run: cargo check --locked -p wealthfolio-server --release
+
+  rust-tests-workspace:
+    name: Rust Tests (Workspace & Doctests)
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: "-C debuginfo=0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pr-rust-check
+          save-if: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
+
+      - name: Create dist folder for Tauri context
+        run:
+          mkdir -p dist && echo '<!DOCTYPE html><html><head></head><body></body></html>' >
+          dist/index.html
+
+      - name: Test remaining workspace crates
+        # Runs every workspace crate except the two covered by
+        # rust-tests-storage-server so newly added crates are always tested.
+        run:
+          cargo nextest run --locked --workspace --exclude wealthfolio-storage-sqlite --exclude
+          wealthfolio-server --no-fail-fast
+        env:
+          CONNECT_API_URL: http://test.local
+
+      - name: Test workspace doctests
+        # cargo-nextest does not execute doc tests; run them separately so
+        # coverage never shrinks.
+        run: cargo test --locked --workspace --doc
 
   android-check:
     name: Android compile check
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -278,7 +377,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -303,17 +402,19 @@ jobs:
 
   build-status:
     name: Build Status
-    timeout-minutes: 5
+    timeout-minutes: 3
     runs-on: ubuntu-latest
     needs:
       [
         changes,
         formatting,
-        translation-parity,
-        design-ratchet,
+        frontend-guards,
         frontend-check,
+        addon-sandbox,
         frontend-tests,
-        rust-check,
+        rust-lint,
+        rust-tests-storage-server,
+        rust-tests-workspace,
         android-check,
         ios-check,
       ]
@@ -330,22 +431,29 @@ jobs:
           IOS_REQUIRED: ${{ needs.changes.outputs.ios }}
           IOS_RESULT: ${{ needs.ios-check.result }}
           FRONTEND_REQUIRED: ${{ needs.changes.outputs.frontend }}
+          ADDON_SANDBOX_REQUIRED: ${{ needs.changes.outputs.addon_sandbox }}
           RUST_REQUIRED: ${{ needs.changes.outputs.rust }}
-          TRANSLATION_RESULT: ${{ needs.translation-parity.result }}
-          DESIGN_RATCHET_RESULT: ${{ needs.design-ratchet.result }}
+          FRONTEND_GUARDS_RESULT: ${{ needs.frontend-guards.result }}
           FRONTEND_RESULT: ${{ needs.frontend-check.result }}
+          ADDON_SANDBOX_RESULT: ${{ needs.addon-sandbox.result }}
           FRONTEND_TESTS_RESULT: ${{ needs.frontend-tests.result }}
-          RUST_RESULT: ${{ needs.rust-check.result }}
+          RUST_LINT_RESULT: ${{ needs.rust-lint.result }}
+          RUST_TESTS_STORAGE_SERVER_RESULT: ${{ needs.rust-tests-storage-server.result }}
+          RUST_TESTS_WORKSPACE_RESULT: ${{ needs.rust-tests-workspace.result }}
         run: |
           test "$CHANGES_RESULT" = success
           if [ "$FRONTEND_REQUIRED" = true ]; then
             test "$FRONTEND_RESULT" = success
             test "$FRONTEND_TESTS_RESULT" = success
-            test "$TRANSLATION_RESULT" = success
-            test "$DESIGN_RATCHET_RESULT" = success
+            test "$FRONTEND_GUARDS_RESULT" = success
+          fi
+          if [ "$ADDON_SANDBOX_REQUIRED" = true ]; then
+            test "$ADDON_SANDBOX_RESULT" = success
           fi
           if [ "$RUST_REQUIRED" = true ]; then
-            test "$RUST_RESULT" = success
+            test "$RUST_LINT_RESULT" = success
+            test "$RUST_TESTS_STORAGE_SERVER_RESULT" = success
+            test "$RUST_TESTS_WORKSPACE_RESULT" = success
           fi
           if [ "$FORMATTING_REQUIRED" = true ]; then
             test "$FORMATTING_RESULT" = success

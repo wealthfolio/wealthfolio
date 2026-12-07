@@ -43,7 +43,7 @@ import {
   TooltipTrigger,
 } from "@wealthfolio/ui/components/ui/tooltip";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { listBrokerConnections } from "../services/broker-service";
@@ -51,7 +51,7 @@ import type { ImportRun } from "../types";
 
 import type { Device } from "@/features/devices-sync/types";
 import type { Account } from "@/lib/types";
-import { NewAccountsFoundModal } from "../components/new-accounts-found-modal";
+import { REVIEW_ACCOUNTS_URL } from "../lib/account-review";
 import { getBrokerSyncRunNeedsReviewMessage } from "../lib/broker-sync-messages";
 import {
   buildAttentionItems,
@@ -127,22 +127,6 @@ export default function ConnectPage() {
     enabled: isConnected && showBrokerSync,
     staleTime: 30000,
   });
-
-  const [showNewAccountsModal, setShowNewAccountsModal] = useState(false);
-  const [pendingNewAccounts, setPendingNewAccounts] = useState<Account[]>([]);
-
-  useEffect(() => {
-    const handler = (e: CustomEvent<{ localAccountId: string }[]>) => {
-      const accountIds = new Set(e.detail.map((info) => info.localAccountId));
-      const matchingAccounts = localAccounts.filter((acc) => accountIds.has(acc.id));
-      if (matchingAccounts.length > 0) {
-        setPendingNewAccounts(matchingAccounts);
-        setShowNewAccountsModal(true);
-      }
-    };
-    window.addEventListener("open-new-accounts-modal", handler as EventListener);
-    return () => window.removeEventListener("open-new-accounts-modal", handler as EventListener);
-  }, [localAccounts]);
 
   const recentActivity = useMemo(() => {
     if (!importRunsData?.pages) return [];
@@ -308,10 +292,6 @@ export default function ConnectPage() {
                       items={attentionItems}
                       isSyncing={isSyncRunning}
                       onRetry={() => syncBrokerData()}
-                      onSetup={(accounts) => {
-                        setPendingNewAccounts(accounts);
-                        setShowNewAccountsModal(true);
-                      }}
                     />
                   )}
                   <BrokeragesCard
@@ -394,15 +374,6 @@ export default function ConnectPage() {
           </div>
         </div>
       </PageContent>
-
-      <NewAccountsFoundModal
-        open={showNewAccountsModal}
-        onOpenChange={setShowNewAccountsModal}
-        accounts={pendingNewAccounts}
-        onComplete={() => {
-          setPendingNewAccounts([]);
-        }}
-      />
     </Page>
   );
 }
@@ -485,12 +456,10 @@ function AttentionCard({
   items,
   isSyncing,
   onRetry,
-  onSetup,
 }: {
   items: AttentionItem[];
   isSyncing: boolean;
   onRetry: () => void;
-  onSetup: (accounts: Account[]) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -504,13 +473,7 @@ function AttentionCard({
       </h2>
       <ul className="divide-y">
         {items.map((item) => (
-          <AttentionRow
-            key={item.key}
-            item={item}
-            isSyncing={isSyncing}
-            onRetry={onRetry}
-            onSetup={onSetup}
-          />
+          <AttentionRow key={item.key} item={item} isSyncing={isSyncing} onRetry={onRetry} />
         ))}
       </ul>
     </Card>
@@ -521,12 +484,10 @@ function AttentionRow({
   item,
   isSyncing,
   onRetry,
-  onSetup,
 }: {
   item: AttentionItem;
   isSyncing: boolean;
   onRetry: () => void;
-  onSetup: (accounts: Account[]) => void;
 }) {
   const { t } = useTranslation();
   const buttonClass = "pointer-coarse:h-11 shrink-0";
@@ -597,18 +558,20 @@ function AttentionRow({
       break;
     case "setup":
       icon = <InfoIcon weight="duotone" className="text-muted-foreground size-5 shrink-0" />;
-      title = t("connect:setup.newAccountsTitle");
-      details = [item.accounts.map((account) => account.name).join(", ")];
-      action = (
-        <Button
-          size="sm"
-          variant="outline"
-          className={buttonClass}
-          onClick={() => onSetup(item.accounts)}
-        >
-          {t("connect:setup.setUp")}
-        </Button>
-      );
+      {
+        // Accounts with no tracking mode are not syncing yet; the others only need a look.
+        const needsSetup = item.accounts.some((account) => account.trackingMode === "NOT_SET");
+        title = needsSetup ? t("connect:setup.newAccountsTitle") : t("connect:setup.reviewTitle");
+        details = [item.accounts.map((account) => account.name).join(", ")];
+        action = (
+          <Link
+            to={REVIEW_ACCOUNTS_URL}
+            className={cn(buttonVariants({ size: "sm", variant: "outline" }), buttonClass)}
+          >
+            {needsSetup ? t("connect:setup.setUp") : t("common:globalEvents.review")}
+          </Link>
+        );
+      }
       break;
   }
 

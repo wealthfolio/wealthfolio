@@ -1,6 +1,8 @@
 import type { AddonContext, Permission, SidebarItemConfig } from "@wealthfolio/addon-sdk";
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
+import { normalizeAddonExternalUrl } from "./addon-external-url";
+import { requestAddonExternalUrlConfirmation } from "./addon-external-url-confirm";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -59,7 +61,7 @@ import { getSpendingContext } from "@/features/spending/adapters/settings";
 import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
 import { getSpendingReport } from "@/features/spending/adapters/reports";
-import { openCsvFileDialog, openFileSaveDialog } from "@/adapters";
+import { openCsvFileDialog, openFileSaveDialog, openUrlInBrowser } from "@/adapters";
 import { createGoal, getGoals, getGoalFunding, saveGoalFunding, updateGoal } from "@/adapters";
 import {
   listenFileDrop as listenImportFileDrop,
@@ -470,9 +472,16 @@ function createAddonScopedStorage(addonId: string) {
   };
 }
 
+interface AddonHostAPIOptions {
+  /** Name shown to the user when the addon asks to open a page. */
+  addonName?: string;
+  approvedNetworkHosts?: readonly string[];
+}
+
 export function createAddonHostAPI(
   addonId: string,
   permissions?: Permission[],
+  { addonName, approvedNetworkHosts = [] }: AddonHostAPIOptions = {},
 ): AddonContext["api"] {
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
@@ -600,6 +609,24 @@ export function createAddonHostAPI(
           hostNavigate(route);
         } else {
           navigateWithoutReload(route);
+        }
+      },
+      openExternalUrl: async (url: string) => {
+        const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
+        const confirmed = await requestAddonExternalUrlConfirmation({
+          addonId,
+          addonName: addonName || addonId,
+          // `host` keeps a non-default port, so the user sees where the page opens.
+          host: new URL(normalizedUrl).host,
+        });
+        if (!confirmed) {
+          throw new Error("The user declined to open the external URL");
+        }
+        try {
+          await openUrlInBrowser(normalizedUrl);
+        } catch {
+          // Launcher errors can echo the URL, and this message reaches the host log.
+          throw new Error("Could not open the external URL");
         }
       },
 

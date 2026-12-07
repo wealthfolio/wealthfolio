@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { copyText } from "@wealthfolio/ui/lib/clipboard";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

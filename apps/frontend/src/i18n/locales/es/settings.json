@@ -26,6 +26,8 @@
   "auto_update_title": "Actualizaciones automáticas",
   "auto_update_enable": "Activar la búsqueda automática de actualizaciones",
   "auto_update_description": "Cuando está activado, Wealthfolio buscará actualizaciones automáticamente al iniciar la aplicación. También puedes buscar actualizaciones manualmente desde el menú Ayuda.",
+  "return_method_title": "Método de rentabilidad",
+  "return_method_description": "Elige la rentabilidad que se muestra en el Panel, tus cuentas y Rendimiento.",
   "auto_update_error_description": "No se pudieron actualizar los ajustes de actualización automática. Inténtalo de nuevo.",
   "database_encryption_title": "Cifrado de la base de datos",
   "database_encryption_enable": "Cifrar los datos almacenados",
@@ -564,7 +566,7 @@
     "form_archive_label": "Archivar esta cuenta",
     "form_archive_hint": "— se elimina de la cartera, se puede restaurar después",
     "mode_switch_title": "Cambiar al modo Transacciones",
-    "mode_switch_description": "El valor de tu cuenta y el historial de rendimiento se reconstruirán por completo a partir de las transacciones. Las instantáneas de posiciones existentes se eliminarán.",
+    "mode_switch_description": "El valor de tu cuenta y el historial de rendimiento se reconstruirán por completo a partir de las transacciones. Las instantáneas de posiciones existentes se conservan, pero no se usan mientras la cuenta siga transacciones; al volver a Posiciones se usan de nuevo.",
     "mode_switch_checklist_title": "Asegúrate de que tus transacciones estén completas",
     "mode_switch_checklist_recorded": "Todas las compras, ventas, depósitos y retiradas están registradas",
     "mode_switch_checklist_accurate": "Las fechas, cantidades y precios son correctos",
@@ -817,6 +819,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Apunta al elemento que contiene el precio. Los números se analizan automáticamente.",
     "headers_auth": "Encabezados y autenticación (opcional)",
+    "credential_header": "Valor de {{header}}",
+    "credential_header_help": "Guarda la clave de API o el valor completo de la cabecera (por ejemplo, Bearer seguido de la clave). Prueba la fuente aquí y luego activa el proveedor en Datos de mercado.",
     "headers_secret_help": "Antepón __SECRET__ a los valores secretos para cifrarlos.",
     "map_response_fields": "Asignar campos de la respuesta",
     "map_hint_auto": "AUTO",
@@ -1527,6 +1531,10 @@
         "label": "Clasificación de activos — Clasificación: aplicar/escribir",
         "description": "Aplicar borradores de clasificación revisados. Requiere el ámbito de sugerencia."
       },
+      "market_data_configure": {
+        "label": "Configurar fuentes de precios personalizadas",
+        "description": "Crea, edita y prueba fuentes públicas de datos de mercado. Configura las claves de API en Wealthfolio."
+      },
       "market_data_write": {
         "label": "Datos de mercado: escribir",
         "description": "Guardar precios (cotizaciones) revisados, actualizar o reemplazar el historial de precios de un activo y cambiar cómo se cotiza: su símbolo, mercado, divisa de cotización, modo de cotización o proveedor de datos. Requiere el ámbito de posiciones (lectura)."
@@ -1927,7 +1935,8 @@
       "events_onUpdateError": "Supervisar errores de actualización de la cartera",
       "events_onSyncStart": "Supervisar el inicio de la sincronización de mercado",
       "events_onSyncComplete": "Supervisar la finalización de la sincronización de mercado",
-      "network_request": "Enviar solicitudes de red intermediadas"
+      "network_request": "Enviar solicitudes de red intermediadas",
+      "external-links_openExternal": "Abrir páginas en su navegador"
     },
     "categories": {
       "accounts": {
@@ -2009,6 +2018,10 @@
       "network": {
         "name": "Acceso a la red",
         "description": "Acceso a servidores HTTPS externos declarados a través del intermediario de red de la aplicación anfitriona"
+      },
+      "external-links": {
+        "name": "Enlaces externos",
+        "description": "Abrir páginas en su navegador, solo en servidores de red aprobados"
       }
     }
   },

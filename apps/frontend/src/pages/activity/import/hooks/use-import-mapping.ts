@@ -458,8 +458,9 @@ export function computeFieldMappings(
     for (const [field, header] of Object.entries(
       sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
     )) {
-      if (!header) continue;
-      if (Array.isArray(header)) {
+      if (header === "") {
+        result[field] = "";
+      } else if (Array.isArray(header)) {
         // Keep fallback array if at least one header exists in the CSV
         if (header.some((h) => headerSet.has(h))) {
           result[field] = header;
