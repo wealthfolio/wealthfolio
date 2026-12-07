@@ -519,6 +519,13 @@ pub fn map_broker_activity(
         .and_then(|s| s.currency.as_ref())
         .and_then(|c| c.code.clone())
         .filter(|c| !c.trim().is_empty());
+    let underlying_currency = activity
+        .option_symbol
+        .as_ref()
+        .and_then(|o| o.underlying_symbol.as_ref())
+        .and_then(|u| u.currency.as_ref())
+        .and_then(|c| c.code.clone())
+        .filter(|c| !c.trim().is_empty());
 
     let currency_code = resolve_currency(&[
         activity_currency.as_deref().unwrap_or(""),
@@ -582,7 +589,12 @@ pub fn map_broker_activity(
                 kind: kind_hint,
                 name: asset_name,
                 quote_mode: None,
-                quote_ccy: symbol_currency.clone(),
+                // Most brokers send options without a symbol. The contract
+                // trades in its underlying's currency, which sync then keeps
+                // rather than falling back to the row's or the account's.
+                quote_ccy: symbol_currency
+                    .clone()
+                    .or_else(|| underlying_currency.clone().filter(|_| is_option_activity)),
                 instrument_type: if is_option_activity {
                     Some("OPTION".to_string())
                 } else if is_crypto {
@@ -1113,6 +1125,37 @@ mod tests {
         assert_eq!(symbol.kind.as_deref(), Some("OPTION"));
         assert_eq!(symbol.exchange_mic, None);
         assert_eq!(mapped.subtype.as_deref(), Some("POSITION_OPEN"));
+    }
+
+    /// A US option in a CAD account, sent with no symbol and no row currency:
+    /// the contract keeps its underlying's USD, not the account's CAD.
+    #[test]
+    fn test_map_broker_activity_gives_an_option_its_underlying_currency() {
+        let activity = AccountUniversalActivity {
+            id: Some("act-opt-cad".to_string()),
+            activity_type: Some("BUY".to_string()),
+            option_type: Some("BUY_TO_OPEN".to_string()),
+            option_symbol: Some(AccountUniversalActivityOptionSymbol {
+                ticker: Some("AAPL  261218C00240000".to_string()),
+                underlying_symbol: Some(AccountUniversalActivityUnderlyingSymbol {
+                    currency: Some(AccountUniversalActivityCurrency {
+                        code: Some("USD".to_string()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let mapped = map_broker_activity(&activity, "acct-1", Some("CAD"), Some("CAD")).unwrap();
+        let symbol = mapped
+            .asset
+            .expect("option activities should produce symbol");
+
+        assert_eq!(mapped.currency, "CAD");
+        assert_eq!(symbol.quote_ccy.as_deref(), Some("USD"));
     }
 
     /// The live Wealthsimple/SnapTrade shape for a Cboe Canada ETF: the exchange
