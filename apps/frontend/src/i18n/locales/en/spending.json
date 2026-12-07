@@ -1290,6 +1290,8 @@
     "yearlyCostLabel": "Yearly cost",
     "yearlyIncomeLabel": "Yearly income",
     "editAmount": "Edit expected amount",
+    "varies": "Amount varies",
+    "variesHint": "For bills that change each time, like utilities. Any amount on a due date counts, and no new price is suggested.",
     "schedule": "Schedule",
     "editSchedule": "Edit schedule",
     "dueOn": "Due on",

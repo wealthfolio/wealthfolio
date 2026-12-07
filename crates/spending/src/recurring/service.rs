@@ -10,7 +10,7 @@ use wealthfolio_core::fx::currency::currency_minor_unit;
 use wealthfolio_core::fx::FxServiceTrait;
 use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_default};
 
-use super::detector::{detect, Payment, SavedSchedule};
+use super::detector::{agrees, detect, Payment, SavedSchedule};
 use super::model::*;
 use super::schedule::{Cadence, Schedule, POSTING_GRACE_DAYS};
 use super::traits::SubscriptionRepositoryTrait;
@@ -127,6 +127,7 @@ impl SubscriptionService {
                     schedule: subscription.schedule(),
                     expected_amount: subscription.expected_amount,
                     changed_on: activity_date_in_tz(subscription.updated_at, timezone),
+                    varies: subscription.varies,
                 })
                 .collect();
             let (memberships, candidates) = detect(&payments, &schedules, unit, as_of);
@@ -160,8 +161,11 @@ impl SubscriptionService {
                     .filter(|duplicate| !duplicate.is_dismissed())
                     .map(|duplicate| duplicate.id)
                     .collect();
-                let yearly_amount = saved.subscription.expected_amount
-                    * Decimal::from(saved.subscription.cadence.payments_per_year());
+                // One whose amount varies has no price to change.
+                let price_changes = match saved.subscription.varies {
+                    true => Vec::new(),
+                    false => price_changes(&payments, &paid, unit),
+                };
                 let mut view = SubscriptionView {
                     subscription: saved.subscription,
                     payee: payee.clone(),
@@ -174,7 +178,8 @@ impl SubscriptionService {
                         .iter()
                         .map(|index| (&payments[*index]).into())
                         .collect(),
-                    yearly_amount,
+                    price_changes,
+                    yearly_amount: Decimal::ZERO,
                     category_id: last_payment.and_then(|payment| payment.category_id.clone()),
                     due_dates: Vec::new(),
                 };
@@ -188,14 +193,23 @@ impl SubscriptionService {
                     let last_slot = last_paid.map(|(slot, _)| slot).max(kept_slot);
                     if let Some(due) = view.subscription.schedule().next_due(last_slot, as_of) {
                         view.next_date = Some(due.date);
-                        view.late = due.first_missed.map(|expected_date| LatePayment {
-                            expected_date,
-                            imported: last_payment
-                                .and_then(|payment| newest_by_account.get(&payment.account_id))
-                                .is_some_and(|newest| *newest >= expected_date),
-                        });
+                        // One of an earlier month that is still in its grace
+                        // days is late too: it is not this month's to pay.
+                        let overdue = (last_slot.is_some() && Some(due.date) < as_of.with_day(1))
+                            .then_some(due.date);
+                        view.late = due
+                            .first_missed
+                            .or(overdue)
+                            .map(|expected_date| LatePayment {
+                                expected_date,
+                                imported: last_payment
+                                    .and_then(|payment| newest_by_account.get(&payment.account_id))
+                                    .is_some_and(|newest| *newest >= expected_date),
+                            });
                     }
                 }
+                view.yearly_amount =
+                    view.amount() * Decimal::from(view.subscription.cadence.payments_per_year());
                 let list = match view.subscription.is_dismissed() {
                     true => &mut overview.dismissed,
                     false => &mut overview.subscriptions,
@@ -302,7 +316,8 @@ impl SubscriptionService {
                 let views: Vec<&SubscriptionView> = active()
                     .filter(|view| view.subscription.direction == direction)
                     .collect();
-                for subscription in views.iter().map(|view| &view.subscription) {
+                for view in &views {
+                    let subscription = &view.subscription;
                     let total = by_currency
                         .entry(&subscription.currency)
                         .or_insert_with(|| CurrencyRunRate {
@@ -311,8 +326,7 @@ impl SubscriptionService {
                             count: 0,
                         });
                     total.count += 1;
-                    total.monthly +=
-                        monthly_amount(subscription.expected_amount, subscription.cadence);
+                    total.monthly += monthly_amount(view.amount(), subscription.cadence);
                 }
                 let by_currency: Vec<CurrencyRunRate> = by_currency.into_values().collect();
                 if by_currency.is_empty() {
@@ -344,7 +358,8 @@ impl SubscriptionService {
 
 impl SubscriptionService {
     /// What these subscriptions paid in the month of `as_of`, and what they
-    /// expect from their next date to its end, in `base`.
+    /// expect on its days from their next date on, in `base`. A date of an
+    /// earlier month that is still open is late, and not this month's.
     fn this_month(
         &self,
         views: &[&SubscriptionView],
@@ -368,8 +383,8 @@ impl SubscriptionService {
             let left = view
                 .next_date
                 .map(|next| {
-                    let amount = view.new_amount.unwrap_or(subscription.expected_amount);
-                    amount * Decimal::from(due_between(subscription.schedule(), next, end))
+                    let from = next.max(start);
+                    view.amount() * Decimal::from(due_between(subscription.schedule(), from, end))
                 })
                 .unwrap_or_default();
             let convert = |amount| {
@@ -426,6 +441,21 @@ fn due_between(schedule: Schedule, next: NaiveDate, end: NaiveDate) -> u32 {
     count
 }
 
+/// Where one of these payments, which are in order, is not the price of the
+/// one before it, by the rule that finds a new price: within 5% of what was
+/// paid before is the same price.
+fn price_changes(payments: &[Payment], paid: &[usize], unit: Decimal) -> Vec<PriceChange> {
+    paid.windows(2)
+        .map(|pair| (&payments[pair[0]], &payments[pair[1]]))
+        .filter(|(before, payment)| !agrees(payment.amount, before.amount, unit))
+        .map(|(before, payment)| PriceChange {
+            date: payment.date,
+            from: before.amount,
+            to: payment.amount,
+        })
+        .collect()
+}
+
 fn summary(payees: &PayeeDirectory, id: &str) -> Option<PayeeSummary> {
     payees.get(id).map(PayeeSummary::from)
 }
@@ -437,6 +467,45 @@ fn monthly_amount(amount: Decimal, cadence: Cadence) -> Decimal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 105.10 after 100 is found as a new price, so it is listed as a change
+    /// too, though 100 is within 5% of 105.10.
+    #[test]
+    fn a_price_change_is_measured_from_the_price_before() {
+        let payment = |day: u32, amount: Decimal| Payment {
+            activity_id: day.to_string(),
+            account_id: "checking".into(),
+            date: NaiveDate::from_ymd_opt(2026, day, 5).unwrap(),
+            amount,
+            excluded: false,
+            category_id: None,
+            subscription_id: None,
+        };
+        let hundred = Decimal::from(100);
+        let more = Decimal::new(10510, 2);
+        let payments = [payment(1, hundred), payment(2, more), payment(3, more)];
+        let changes = price_changes(&payments, &[0, 1, 2], Decimal::new(1, 2));
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].from, changes[0].to), (hundred, more));
+    }
+
+    #[test]
+    fn a_currency_of_four_letters_is_a_currency() {
+        let new = |currency: &str| NewSubscription {
+            payee_id: "p".into(),
+            direction: PaymentDirection::Outflow,
+            currency: currency.into(),
+            cadence: Cadence::Monthly,
+            anchor_date: NaiveDate::from_ymd_opt(2026, 1, 5).unwrap(),
+            expected_amount: Decimal::from(10),
+            status: SubscriptionStatus::Active,
+            activity_ids: vec![],
+            varies: false,
+        };
+        assert!(new("USDT").validate().is_ok());
+        assert!(new("").validate().is_err());
+        assert!(new("US1").validate().is_err());
+    }
 
     #[test]
     fn the_due_dates_run_twelve_months_from_the_first_of_the_month() {

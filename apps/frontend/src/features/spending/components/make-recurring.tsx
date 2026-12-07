@@ -10,6 +10,7 @@ import {
   MoneyInput,
   RadioGroup,
   RadioGroupItem,
+  Switch,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -27,10 +28,11 @@ import { useSubscriptionText } from "../hooks/use-subscription-text";
 import { formatZonedDateKey } from "../lib/timezone";
 import type { CashActivity } from "../types/cash-activity";
 import type { PayeeValue } from "../types/payee";
-import type {
-  PaymentDirection,
-  SubscriptionCadence,
-  SubscriptionView,
+import {
+  MAX_EXPECTED_AMOUNT,
+  type PaymentDirection,
+  type SubscriptionCadence,
+  type SubscriptionView,
 } from "../types/subscription";
 import { PayeeAvatar } from "./payee-avatar";
 import { PayeeField } from "./payee-picker";
@@ -154,8 +156,15 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
   );
   const [amount, setAmount] = useState<number | undefined>(Math.abs(activity.netAmount));
   const [cadence, setCadence] = useState<SubscriptionCadence>("monthly");
+  const [varies, setVaries] = useState(false);
   const pending = decide.isPending || createPayee.isPending || setPayees.isPending;
-  const canSave = !pending && payee !== null && amount !== undefined && amount > 0;
+  // Checked here too: a refused amount would leave the payee already set.
+  const canSave =
+    !pending &&
+    payee !== null &&
+    amount !== undefined &&
+    amount > 0 &&
+    amount <= MAX_EXPECTED_AMOUNT;
   const anchorDate = formatZonedDateKey(
     new Date(activity.activityDate),
     settings?.timezone?.trim() || undefined,
@@ -182,6 +191,7 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
         expectedAmount: amount,
         status: "active",
         activityIds: [activity.id],
+        varies,
       });
       toast.success(t("spending:transactions.nowRecurring", { name: target.name }));
       onClose();
@@ -241,6 +251,7 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
                 onValueChange={(value) => setAmount(value)}
                 disabled={pending}
               />
+              <VariesSwitch checked={varies} onChange={setVaries} disabled={pending} />
             </div>
 
             <div className="space-y-2">
@@ -262,6 +273,36 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
         </form>
       </SheetContent>
     </Sheet>
+  );
+}
+
+interface VariesSwitchProps {
+  checked: boolean;
+  onChange: (varies: boolean) => void;
+  disabled?: boolean;
+}
+
+/** Whether the amount differs each time, as a utility bill's does. */
+export function VariesSwitch({ checked, onChange, disabled }: VariesSwitchProps) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <div className="flex items-start justify-between gap-3 pt-1">
+      <div className="min-w-0">
+        <Label id={id}>{t("spending:subscriptions.varies")}</Label>
+        <p id={`${id}-hint`} className="text-muted-foreground mt-0.5 text-xs">
+          {t("spending:subscriptions.variesHint")}
+        </p>
+      </div>
+      <Switch
+        size="sm"
+        checked={checked}
+        onCheckedChange={onChange}
+        disabled={disabled}
+        aria-labelledby={id}
+        aria-describedby={`${id}-hint`}
+      />
+    </div>
   );
 }
 

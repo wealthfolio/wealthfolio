@@ -537,7 +537,7 @@ async fn a_snapshot_round_trip_keeps_payees_and_what_names_them() {
              ('{BROKER_ROW}', '{CAFE}', NULL, 'manual', 'sub-1', '2026-04-01', '2026-04-01');
              INSERT INTO spending_subscriptions VALUES \
              ('sub-1', '{CAFE}', 'outflow', 'USD', 'monthly', '2026-03-10', '4.5', \
-             'dismissed', '2026-04-01', '2026-04-01');"
+             'dismissed', '2026-04-01', '2026-04-01', 1);"
         ))
         .unwrap();
 
@@ -557,6 +557,40 @@ async fn a_snapshot_round_trip_keeps_payees_and_what_names_them() {
         .first(&mut restored.conn())
         .unwrap();
     assert_eq!(status, "dismissed");
+    assert!(varies(&restored, "sub-1"), "a snapshot carries the setting");
+}
+
+fn varies(device: &Device, id: &str) -> bool {
+    spending_subscriptions::table
+        .find(id)
+        .select(spending_subscriptions::varies)
+        .first(&mut device.conn())
+        .unwrap()
+}
+
+/// The amount-varies setting is applied from another device's write, and a
+/// write that omits it, as an app without the setting sends, leaves it.
+#[tokio::test]
+async fn a_subscription_event_carries_whether_its_amount_varies() {
+    let payload = |varies: Option<bool>, minute: u32| {
+        let mut payload = json!({
+            "id": "sub-1", "payeeId": CAFE, "direction": "outflow", "currency": "USD",
+            "cadence": "monthly", "anchorDate": "2026-03-10", "expectedAmount": "4.5",
+            "status": "active",
+            "createdAt": "2026-04-01T09:00:00Z", "updatedAt": "2026-04-01T09:00:00Z",
+        });
+        if let Some(varies) = varies {
+            payload["varies"] = json!(varies);
+        }
+        put(SyncEntity::SpendingSubscription, "sub-1", minute, payload)
+    };
+    let device = Device::new();
+    device.replay_page(&[payload(None, 1)]).await;
+    assert!(!varies(&device, "sub-1"), "off unless it says so");
+    device.replay_page(&[payload(Some(true), 2)]).await;
+    assert!(varies(&device, "sub-1"));
+    device.replay_page(&[payload(None, 3)]).await;
+    assert!(varies(&device, "sub-1"));
 }
 
 /// Accepted limit: snapshots carry no delete tombstones, so an edit made

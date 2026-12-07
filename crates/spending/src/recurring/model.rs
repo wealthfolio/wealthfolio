@@ -74,6 +74,10 @@ pub struct Subscription {
     pub status: SubscriptionStatus,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Its amount differs each time, as a utility bill's does: any amount on
+    /// a day it is due pays it, and no other amount is a new price.
+    #[serde(default)]
+    pub varies: bool,
 }
 
 impl Subscription {
@@ -104,6 +108,10 @@ impl Subscription {
             )
     }
 }
+
+/// The most a recurring payment can expect: more than any payment in any
+/// currency, and far from where a year of them no longer fits a decimal.
+pub const MAX_EXPECTED_AMOUNT: i64 = 1_000_000_000_000;
 
 /// A saved subscription with a payee this device has, and its duplicates.
 #[derive(Debug, Clone)]
@@ -163,6 +171,8 @@ pub struct NewSubscription {
     /// whatever their amount and day.
     #[serde(default)]
     pub activity_ids: Vec<String>,
+    #[serde(default)]
+    pub varies: bool,
 }
 
 impl NewSubscription {
@@ -173,8 +183,9 @@ impl NewSubscription {
         ) {
             return Err(invalid("A found subscription is confirmed or dismissed"));
         }
-        if self.currency.trim().is_empty() {
-            return Err(invalid("A subscription needs a currency"));
+        // Letters only, of any length (USDT), as exchange rates take them.
+        if self.currency.is_empty() || !self.currency.chars().all(char::is_alphabetic) {
+            return Err(invalid("A subscription needs a currency code"));
         }
         validate_amount(self.expected_amount)
     }
@@ -189,6 +200,7 @@ pub struct UpdateSubscription {
     pub cadence: Option<Cadence>,
     /// Any day it is due; the others follow from it.
     pub anchor_date: Option<NaiveDate>,
+    pub varies: Option<bool>,
 }
 
 impl UpdateSubscription {
@@ -205,6 +217,9 @@ impl UpdateSubscription {
 fn validate_amount(amount: Decimal) -> Result<(), SpendingError> {
     if amount <= Decimal::ZERO {
         return Err(invalid("The expected amount must be more than zero"));
+    }
+    if amount > Decimal::from(MAX_EXPECTED_AMOUNT) {
+        return Err(invalid("The expected amount is too large"));
     }
     Ok(())
 }
@@ -277,13 +292,33 @@ pub struct SubscriptionView {
     pub duplicate_ids: Vec<String>,
     /// The payments found for it, oldest first, from the last two years.
     pub payments: Vec<SeriesPayment>,
-    /// What the expected amount comes to in a year, in its currency.
+    /// Where one of those payments does not agree with the one before it,
+    /// oldest first. None for one whose amount varies.
+    pub price_changes: Vec<PriceChange>,
+    /// What its amount comes to in a year, in its currency.
     pub yearly_amount: Decimal,
     /// The category of the last payment, if it has one.
     pub category_id: Option<String>,
     /// For an active one, the days it is due from the first of this month,
     /// for twelve months.
     pub due_dates: Vec<NaiveDate>,
+}
+
+impl SubscriptionView {
+    /// What a payment of it is taken to be: the new price while one is
+    /// offered, else the expected amount.
+    pub fn amount(&self) -> Decimal {
+        self.new_amount.unwrap_or(self.subscription.expected_amount)
+    }
+}
+
+/// A payment at another price than the one before it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceChange {
+    pub date: NaiveDate,
+    pub from: Decimal,
+    pub to: Decimal,
 }
 
 /// A found series the user has not decided about.

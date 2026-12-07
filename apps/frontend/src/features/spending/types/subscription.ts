@@ -19,6 +19,8 @@ export interface Subscription extends SeriesTerms {
   id: string;
   payeeId: string;
   status: SubscriptionStatus;
+  /** Any amount on a day it is due pays it, and no other amount is a new price. */
+  varies: boolean;
 }
 
 /** Confirms a found series as active, or dismisses it. */
@@ -27,6 +29,7 @@ export interface NewSubscription extends SeriesTerms {
   status: "active" | "dismissed";
   /** The payments it was found from or made from, which are kept with it. */
   activityIds?: string[];
+  varies?: boolean;
 }
 
 /** An omitted field is left as it is. */
@@ -36,6 +39,18 @@ export interface UpdateSubscription {
   cadence?: SubscriptionCadence;
   /** YYYY-MM-DD: any day it is due; the others follow from it. */
   anchorDate?: string;
+  varies?: boolean;
+}
+
+/** The most a recurring payment can expect; the backend refuses more. */
+export const MAX_EXPECTED_AMOUNT = 1_000_000_000_000;
+
+/** A payment at another price than the one before it. */
+export interface PriceChange {
+  /** YYYY-MM-DD, the user's day. */
+  date: string;
+  from: number;
+  to: number;
 }
 
 export interface SeriesPayment {
@@ -63,7 +78,9 @@ export interface SubscriptionView extends Subscription {
   duplicateIds: string[];
   /** The payments found for it, oldest first, from the last two years. */
   payments: SeriesPayment[];
-  /** What the expected amount comes to in a year, in its currency. */
+  /** Where a payment does not agree with the one before it, oldest first. */
+  priceChanges: PriceChange[];
+  /** What its amount, the new one while one is offered, comes to in a year. */
   yearlyAmount: number;
   /** The category of the last payment, if it has one. */
   categoryId: string | null;

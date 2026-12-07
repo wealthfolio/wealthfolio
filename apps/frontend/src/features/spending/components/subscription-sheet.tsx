@@ -20,8 +20,13 @@ import { cn, formatDateISO, parseLocalDate } from "@/lib/utils";
 import { usePayeeUsage } from "../hooks/use-payees";
 import { useSubscriptionMutations } from "../hooks/use-subscriptions";
 import { useSubscriptionText } from "../hooks/use-subscription-text";
-import type { SeriesPayment, SubscriptionView, UpdateSubscription } from "../types/subscription";
-import { CadencePicker } from "./make-recurring";
+import {
+  MAX_EXPECTED_AMOUNT,
+  type SeriesPayment,
+  type SubscriptionView,
+  type UpdateSubscription,
+} from "../types/subscription";
+import { CadencePicker, VariesSwitch } from "./make-recurring";
 import { PayeeAvatar } from "./payee-avatar";
 
 /** Months shown in a subscription's history. */
@@ -99,7 +104,8 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
               {text.money(yearlyAmount, currency)}
             </p>
             <p className="text-muted-foreground text-sm tabular-nums">
-              {text.money(expectedAmount, currency)} ·{" "}
+              {/* The amount of the next payment, as every list shows it. */}
+              {text.money(newAmount ?? expectedAmount, currency)} ·{" "}
               {text.schedule({ cadence: subscription.cadence, nextDate: null })}
             </p>
           </section>
@@ -177,6 +183,13 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
               pending={pending}
               onSave={(amount) => save({ expectedAmount: amount })}
             />
+            <div className="py-3">
+              <VariesSwitch
+                checked={subscription.varies}
+                onChange={(varies) => void save({ varies })}
+                disabled={pending}
+              />
+            </div>
             <ScheduleRow subscription={subscription} pending={pending} onSave={save} />
             <div className="flex items-center justify-between gap-3 py-3 text-sm">
               <span className="text-muted-foreground">{t("spending:payees.transactions")}</span>
@@ -362,7 +375,12 @@ function AmountRow({ subscription, pending, onSave }: AmountRowProps) {
   // elsewhere meanwhile.
   const [edited, setEdited] = useState<{ amount?: number }>();
   const amount = edited ? edited.amount : expectedAmount;
-  const canSave = !pending && amount !== undefined && amount > 0 && amount !== expectedAmount;
+  const canSave =
+    !pending &&
+    amount !== undefined &&
+    amount > 0 &&
+    amount <= MAX_EXPECTED_AMOUNT &&
+    amount !== expectedAmount;
   const label = t("spending:subscriptions.expectedAmount", { currency });
 
   if (!editing) {
@@ -467,19 +485,15 @@ function History({ subscription, history }: HistoryProps) {
   const { t } = useTranslation();
   const text = useSubscriptionText();
   const { formatCalendarDate } = useDateFormatting();
-  const { payments, currency, late, nextDate } = subscription;
+  const { priceChanges, currency, late, nextDate } = subscription;
   const { months, paid } = history;
   const lateMonth = late?.expectedDate.slice(0, 7);
   const nextMonth = nextDate?.slice(0, 7);
   const amounts = [...paid.values()];
   const largest = Math.max(...amounts, 0);
   const varies = new Set(amounts).size > 1;
-  const changes = payments
-    .flatMap((payment, index) => {
-      const before = payments[index - 1];
-      return before && before.amount !== payment.amount ? [{ before, payment }] : [];
-    })
-    .slice(-PRICE_CHANGES);
+  // Which amounts are another price is the server's to say.
+  const changes = priceChanges.slice(-PRICE_CHANGES);
 
   return (
     <section className="space-y-2">
@@ -530,12 +544,12 @@ function History({ subscription, history }: HistoryProps) {
           </span>
         ))}
       </div>
-      {changes.map(({ before, payment }) => (
-        <p key={payment.activityId} className="text-muted-foreground text-sm">
+      {changes.map(({ date, from, to }) => (
+        <p key={date} className="text-muted-foreground text-sm">
           {t("spending:subscriptions.priceChange", {
-            from: text.money(before.amount, currency),
-            to: text.money(payment.amount, currency),
-            date: text.date(payment.date),
+            from: text.money(from, currency),
+            to: text.money(to, currency),
+            date: text.date(date),
           })}
         </p>
       ))}
