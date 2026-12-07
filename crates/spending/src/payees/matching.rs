@@ -26,7 +26,16 @@ pub struct PayeeMatching {
     /// The payee's transactions whose text finds no payee or another one, so
     /// a new transaction with the same text would not get this payee.
     pub unmatched_count: usize,
+    /// Words of the payee's name to offer as a "contains" rule, when the
+    /// payee's texts keep changing: every one of those transactions' texts
+    /// has it, and no other payee's does.
+    pub suggested_pattern: Option<String>,
 }
+
+/// So few texts that miss may be chance, and a rule would not pay off.
+const MIN_UNMATCHED_FOR_RULE: usize = 3;
+/// A shorter word, such as `the` or `co`, is in too many texts.
+const MIN_PATTERN_CHARS: usize = 4;
 
 impl PayeeMatching {
     /// Reads the payee's links, including those of payees merged into it, as
@@ -45,13 +54,15 @@ impl PayeeMatching {
             count: usize,
         }
         let mut found: HashMap<String, Found> = HashMap::new();
-        let mut unmatched_count = 0;
+        let mut unmatched: Vec<&str> = Vec::new();
+        let mut others: Vec<&str> = Vec::new();
         for link in links {
             let payee = link
                 .payee_id
                 .as_deref()
                 .and_then(|id| directory.canonical_id(id));
             if payee != Some(payee_id) {
+                others.push(&link.text);
                 continue;
             }
             let resolved = if link.imported {
@@ -60,7 +71,7 @@ impl PayeeMatching {
                 history.payee_for_description(&link.text)
             };
             if resolved != Some(payee_id) {
-                unmatched_count += 1;
+                unmatched.push(&link.text);
                 continue;
             }
             let entry = found
@@ -88,11 +99,45 @@ impl PayeeMatching {
                 .cmp(&a.transaction_count)
                 .then_with(|| a.text.cmp(&b.text))
         });
+        let suggested_pattern = directory
+            .get(payee_id)
+            .and_then(|payee| suggested_pattern(&payee.name, &unmatched, &others));
         Self {
             texts,
-            unmatched_count,
+            unmatched_count: unmatched.len(),
+            suggested_pattern,
         }
     }
+}
+
+/// The longest run of words of the payee's name that every text that misses
+/// has, as a "contains" rule reads it, and that no other payee's text has.
+fn suggested_pattern(name: &str, unmatched: &[&str], others: &[&str]) -> Option<String> {
+    if unmatched.len() < MIN_UNMATCHED_FOR_RULE {
+        return None;
+    }
+    let upper =
+        |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| text.to_uppercase()).collect() };
+    let (unmatched, others) = (upper(unmatched), upper(others));
+    let normalized = normalize_payee_name(name).to_uppercase();
+    let words: Vec<&str> = normalized.split(' ').collect();
+    (0..words.len())
+        .flat_map(|start| (start + 1..=words.len()).map(move |end| (start, end)))
+        .map(|(start, end)| &words[start..end])
+        .filter(|run| {
+            run.iter()
+                .all(|word| word.chars().all(char::is_alphanumeric))
+        })
+        .map(|run| run.join(" "))
+        .filter(|phrase| {
+            phrase.chars().filter(|c| c.is_alphanumeric()).count() >= MIN_PATTERN_CHARS
+                && unmatched.iter().all(|text| text.contains(phrase.as_str()))
+                && !others.iter().any(|text| text.contains(phrase.as_str()))
+        })
+        .fold(None, |longest: Option<String>, phrase| match longest {
+            Some(longest) if longest.chars().count() >= phrase.chars().count() => Some(longest),
+            _ => Some(phrase),
+        })
 }
 
 #[cfg(test)]
@@ -204,6 +249,56 @@ mod tests {
         assert_eq!(
             matching("old-shop", &links, &payees),
             PayeeMatching::default()
+        );
+    }
+
+    #[test]
+    fn offers_a_word_of_the_name_every_missed_text_has_and_no_other_payee_has() {
+        let payees = directory(&["amazon", "shop"], &[]);
+        let missed = |count: u32| -> Vec<PayeeHistoryLink> {
+            (1..=count)
+                .map(|day| link(&format!("Amazon.com*REF{day}"), "amazon", false, true, day))
+                .collect()
+        };
+        let pattern =
+            |links: &[PayeeHistoryLink]| matching("amazon", links, &payees).suggested_pattern;
+
+        assert_eq!(pattern(&missed(3)).as_deref(), Some("AMAZON"));
+        assert_eq!(pattern(&missed(2)), None, "two may be chance");
+
+        let mut shared = missed(3);
+        shared.push(link("AMAZON PRIME VIDEO", "shop", false, true, 9));
+        assert_eq!(
+            pattern(&shared),
+            None,
+            "a rule would take another payee's rows"
+        );
+
+        let mut elsewhere = missed(3);
+        elsewhere.push(link("CARD 1234", "amazon", false, true, 9));
+        assert_eq!(pattern(&elsewhere), None, "not every missed text has it");
+    }
+
+    #[test]
+    fn offers_the_longest_run_of_the_names_words_rather_than_one_word() {
+        let name = "Whole Foods Market";
+        let payees = directory(&[name, "sprouts"], &[]);
+        let mut links: Vec<PayeeHistoryLink> = (1..=3)
+            .map(|day| {
+                link(
+                    &format!("WHOLE FOODS MARKET #{day}"),
+                    name,
+                    false,
+                    true,
+                    day,
+                )
+            })
+            .collect();
+        links.push(link("SPROUTS FARMERS MARKET", "sprouts", false, true, 9));
+
+        assert_eq!(
+            matching(name, &links, &payees).suggested_pattern.as_deref(),
+            Some("WHOLE FOODS MARKET")
         );
     }
 }
