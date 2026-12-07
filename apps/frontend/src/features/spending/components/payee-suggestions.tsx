@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
 import { usePayeeBrands, usePayeeIndex, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
-import { normalizePayeeName, payeeNamed } from "../lib/payee";
+import { payeeNamed, sameName } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
@@ -205,15 +205,12 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
               // it had before a merge, else creates one with the brand of its
               // name. The found name comes with the payee it resolves to.
               const existing =
-                normalizePayeeName(name) === normalizePayeeName(suggestion.name) &&
-                suggestion.payeeId
+                sameName(name, suggestion.name) && suggestion.payeeId
                   ? payeeIndex?.get(suggestion.payeeId)
                   : name.trim()
                     ? payeeNamed(payees, name)
                     : undefined;
-              const brand = brands.find(
-                (candidate) => normalizePayeeName(candidate.name) === normalizePayeeName(name),
-              );
+              const brand = brands.find((candidate) => sameName(candidate.name, name));
               const [text, ...others] = suggestion.texts;
               return (
                 <li key={suggestion.key} className="flex items-center gap-3 px-4 py-2.5">
@@ -256,7 +253,7 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
                             className="text-foreground h-auto max-w-[60%] shrink-0 rounded-sm px-1 font-normal break-words whitespace-normal"
                           >
                             {/* A name it had before a merge says which payee it goes to. */}
-                            {normalizePayeeName(existing.name) === normalizePayeeName(name)
+                            {sameName(existing.name, name)
                               ? t("spending:payeeSuggestions.existing")
                               : t("spending:payeeSuggestions.existingNamed", {
                                   name: existing.name,

@@ -60,6 +60,12 @@ impl PayeeService {
         Ok((&self.repo.update(id, patch).await?).into())
     }
 
+    /// Groups of payees that look like one, as
+    /// [`super::PayeeDirectory::lookalikes`] finds them.
+    pub async fn lookalikes(&self) -> Result<Vec<Vec<String>>> {
+        Ok(self.repo.directory().await?.lookalikes())
+    }
+
     pub async fn merge(&self, source_id: &str, target_id: &str) -> Result<()> {
         self.repo.merge(source_id, target_id).await
     }

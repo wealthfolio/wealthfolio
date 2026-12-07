@@ -182,7 +182,8 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub payee_by_hand: bool,
-    /// The payee name proposed from the bank text, while no payee was found.
+    /// The payee name proposed from the bank text, while no payee was found:
+    /// as a payee that already has it writes it, else as the text gives it.
     /// Nothing creates it until the user picks it.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]

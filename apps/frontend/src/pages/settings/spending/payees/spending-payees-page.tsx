@@ -22,9 +22,9 @@ import { PayeeDeleteDialog } from "@/features/spending/components/payee-delete-d
 import { PayeeMergeDialog } from "@/features/spending/components/payee-merge-dialog";
 import { PayeeSheet } from "@/features/spending/components/payee-sheet";
 import { PayeeSuggestionsPrompt } from "@/features/spending/components/payee-suggestions";
-import { usePayees, usePayeeUsage } from "@/features/spending/hooks/use-payees";
+import { useLookalikePayees, usePayees, usePayeeUsage } from "@/features/spending/hooks/use-payees";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
-import { normalizePayeeName, suggestPayeeMerges } from "@/features/spending/lib/payee";
+import { searchKey } from "@/features/spending/lib/payee";
 import type { Payee, PayeeUsage } from "@/features/spending/types/payee";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -44,6 +44,7 @@ export default function SpendingPayeesPage() {
   const { data: payees, isLoading, isError, refetch } = usePayees();
   // The totals are extra: the list works while they load, or without them.
   const { data: usage } = usePayeeUsage();
+  const { data: lookalikes } = useLookalikePayees();
 
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -56,9 +57,21 @@ export default function SpendingPayeesPage() {
     () => [...(payees ?? [])].sort((a, b) => compareNames(a.name, b.name)),
     [payees, compareNames],
   );
-  const suggestions = useMemo(() => suggestPayeeMerges(payees ?? [], usage), [payees, usage]);
-  const needle = normalizePayeeName(search);
-  const found = sorted.filter((payee) => normalizePayeeName(payee.name).includes(needle));
+  // Of payees that look like one, the most used stays: the others are offered
+  // to merge into it, once the counts are known.
+  const suggestions = useMemo(() => {
+    if (!usage) return [];
+    const byId = new Map((payees ?? []).map((payee) => [payee.id, payee]));
+    const used = (payee: Payee) => usage?.get(payee.id)?.transactionCount ?? 0;
+    return (lookalikes ?? []).flatMap((ids) => {
+      const [target, ...sources] = ids
+        .flatMap((id) => byId.get(id) ?? [])
+        .sort((a, b) => used(b) - used(a) || compareNames(a.name, b.name));
+      return target ? sources.map((source) => ({ source, target })) : [];
+    });
+  }, [payees, lookalikes, usage, compareNames]);
+  const needle = searchKey(search);
+  const found = sorted.filter((payee) => searchKey(payee.name).includes(needle));
   const open = payees?.find((payee) => payee.id === openId);
 
   if (!settingsLoading && !isEnabled) {
