@@ -177,10 +177,12 @@ Redirects that the opened page performs afterwards happen in the browser and are
 not checked.
 
 Each call then asks the user to confirm in a Wealthfolio dialog that shows your
-addon's name and the host, never the full URL. The page opens only from the
-user's click on Open, which on the web build is also the user gesture the
-browser's popup blocker expects. Only one request can wait for confirmation at a
-time: a second call made while the dialog is open is refused.
+addon's name and the host, with its port when it is not 443, never the full URL.
+The page opens only from the user's click on Open, which on the web build is
+also the user gesture the browser's popup blocker expects. Only one request can
+wait for confirmation at a time: a second call made while the dialog is open is
+refused. Calls made while Wealthfolio cannot show the dialog, such as while the
+user is on the profile screens, are refused rather than queued.
 
 Call it once your addon has loaded, typically from a click handler in your UI.
 Calls made while the addon is still loading, such as from `enable()`, or once it
@@ -208,9 +210,16 @@ await ctx.api.navigation.openExternal(
 ```
 
 The promise rejects when the permission is missing, the URL is refused, the
-addon is loading or stopping, the user declines, or another request is already
-waiting. Older hosts without this method reject the call as an unknown method.
-Keep a fallback such as showing the link with a copy button.
+addon is loading or stopping, the dialog cannot be shown, the user declines, or
+another request is already waiting. Older hosts without this method reject the
+call as an unknown method.
+
+A resolved promise does not prove the page opened. On desktop, it means
+Wealthfolio handed the URL to the system launcher. On the web build, it only
+means the browser was asked to open a new tab: a popup blocker or browser
+setting can still stop it, and the host cannot tell. Keep a fallback such as
+showing the link with a copy button, and leave it available after the call
+resolves.
 
 ---
 
