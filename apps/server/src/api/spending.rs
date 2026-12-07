@@ -25,7 +25,8 @@ use wealthfolio_spending::cash_activities::{
     CashActivitySearchRequest, CashActivitySearchResponse, PayeeSuggestion, PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
-    CategorizationRule, CategorizationRunSummary, NewCategorizationRule, UpdateCategorizationRule,
+    CategorizationRule, CategorizationRunSummary, NewCategorizationRule, RulePreview,
+    UpdateCategorizationRule,
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
@@ -425,6 +426,23 @@ async fn rerun_categorization_rules_detailed(
         state
             .categorization_rules_service
             .rerun_detailed(&settings.account_ids, body.only_uncategorized)
+            .await?,
+    ))
+}
+
+/// What a rule not yet saved would match among the spending transactions.
+async fn preview_categorization_rule(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(rule): Json<NewCategorizationRule>,
+) -> ApiResult<Json<RulePreview>> {
+    let settings = state.spending_settings_service.get().await?;
+    if !settings.enabled {
+        return Ok(Json(RulePreview::default()));
+    }
+    Ok(Json(
+        state
+            .categorization_rules_service
+            .preview_rule(&settings.account_ids, rule)
             .await?,
     ))
 }
@@ -1140,6 +1158,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/spending/rules/upsert", post(upsert_categorization_rule))
         .route("/spending/rules/rerun", post(rerun_categorization_rules))
+        .route("/spending/rules/preview", post(preview_categorization_rule))
         .route(
             "/spending/rules/rerun/detailed",
             post(rerun_categorization_rules_detailed),

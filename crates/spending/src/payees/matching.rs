@@ -30,12 +30,17 @@ pub struct PayeeMatching {
     /// payee's texts keep changing: every one of those transactions' texts
     /// has it, and no other payee's does.
     pub suggested_pattern: Option<String>,
+    /// A few of those transactions' texts, newest first, each once: what the
+    /// offered rule is for.
+    pub unmatched_examples: Vec<String>,
 }
 
 /// So few texts that miss may be chance, and a rule would not pay off.
 const MIN_UNMATCHED_FOR_RULE: usize = 3;
 /// A shorter word, such as `the` or `co`, is in too many texts.
 const MIN_PATTERN_CHARS: usize = 4;
+/// Texts shown with the offer.
+const UNMATCHED_EXAMPLES: usize = 3;
 
 impl PayeeMatching {
     /// Reads the payee's links, including those of payees merged into it, as
@@ -54,7 +59,7 @@ impl PayeeMatching {
             count: usize,
         }
         let mut found: HashMap<String, Found> = HashMap::new();
-        let mut unmatched: Vec<&str> = Vec::new();
+        let mut unmatched: Vec<&PayeeHistoryLink> = Vec::new();
         let mut others: Vec<&str> = Vec::new();
         for link in links {
             let payee = link
@@ -71,7 +76,7 @@ impl PayeeMatching {
                 history.payee_for_description(&link.text)
             };
             if resolved != Some(payee_id) {
-                unmatched.push(&link.text);
+                unmatched.push(link);
                 continue;
             }
             let entry = found
@@ -99,13 +104,26 @@ impl PayeeMatching {
                 .cmp(&a.transaction_count)
                 .then_with(|| a.text.cmp(&b.text))
         });
+        unmatched.sort_by_key(|link| std::cmp::Reverse(link.updated_at));
+        let unmatched_texts: Vec<&str> = unmatched.iter().map(|link| link.text.as_str()).collect();
         let suggested_pattern = directory
             .get(payee_id)
-            .and_then(|payee| suggested_pattern(&payee.name, &unmatched, &others));
+            .and_then(|payee| suggested_pattern(&payee.name, &unmatched_texts, &others));
+        let mut unmatched_examples: Vec<String> = Vec::new();
+        for text in &unmatched_texts {
+            let text = text.trim();
+            if unmatched_examples.len() == UNMATCHED_EXAMPLES {
+                break;
+            }
+            if !unmatched_examples.iter().any(|shown| shown == text) {
+                unmatched_examples.push(text.to_string());
+            }
+        }
         Self {
             texts,
             unmatched_count: unmatched.len(),
             suggested_pattern,
+            unmatched_examples,
         }
     }
 }
@@ -264,6 +282,11 @@ mod tests {
             |links: &[PayeeHistoryLink]| matching("amazon", links, &payees).suggested_pattern;
 
         assert_eq!(pattern(&missed(3)).as_deref(), Some("AMAZON"));
+        assert_eq!(
+            matching("amazon", &missed(4), &payees).unmatched_examples,
+            ["Amazon.com*REF4", "Amazon.com*REF3", "Amazon.com*REF2"],
+            "the newest three"
+        );
         assert_eq!(pattern(&missed(2)), None, "two may be chance");
 
         let mut shared = missed(3);
