@@ -2808,6 +2808,18 @@ fn apply_remote_event_lww_tx(
                         ));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
+                    if entity == SyncEntity::SpendingSetting
+                        && entity_id_value
+                            == wealthfolio_spending::settings::SETTING_KEY_ACCOUNT_IDS
+                    {
+                        if let Some((_, serde_json::Value::String(value))) =
+                            fields.iter_mut().find(|(k, _)| k == "setting_value")
+                        {
+                            *value = crate::spending::settings::spending_account_ids_from_sync(
+                                conn, value,
+                            )?;
+                        }
+                    }
                     if !crate::spending::category_merge::normalize_synced_reference(
                         conn,
                         entity,
