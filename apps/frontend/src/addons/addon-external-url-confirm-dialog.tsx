@@ -12,6 +12,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
   settleAddonExternalUrlConfirmation,
   subscribeAddonExternalUrlConfirmation,
 } from "./addon-external-url-confirm";
@@ -24,9 +25,10 @@ export function AddonExternalUrlConfirmDialog() {
     getAddonExternalUrlConfirmation,
   );
 
-  // A request left open when the dialog unmounts, as on sign-out in the web
-  // build, must not come back in the next session.
-  useEffect(() => () => settleAddonExternalUrlConfirmation(false), []);
+  // Requests are refused while the dialog is unmounted, as behind the profile
+  // screens or after sign-out, and one left open is declined on unmount, so
+  // none can appear once the user returns.
+  useEffect(() => mountAddonExternalUrlConfirmationDialog(), []);
 
   return (
     <AlertDialog

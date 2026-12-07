@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
@@ -8,6 +8,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
 import { openUrlInBrowser } from "@/adapters";
 import {
   getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
   settleAddonExternalUrlConfirmation,
 } from "./addon-external-url-confirm";
 import {
@@ -197,8 +198,14 @@ describe("addon external links", () => {
     return request;
   }
 
+  let unmountDialog: () => void;
+
+  beforeEach(() => {
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+  });
+
   afterEach(() => {
-    settleAddonExternalUrlConfirmation(false);
+    unmountDialog();
     vi.mocked(openUrlInBrowser).mockClear();
   });
 
@@ -243,6 +250,17 @@ describe("addon external links", () => {
 
     expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
     expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/first");
+  });
+
+  it("refuses without asking while the dialog is unmounted", async () => {
+    unmountDialog();
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "cannot be confirmed right now",
+    );
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 
   it("falls back to the addon id when the manifest has no name", async () => {

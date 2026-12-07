@@ -5,6 +5,11 @@ import { profileChangesChannel } from "./api";
 import { ProfileShell } from "./profile-shell";
 import { ProfileMenu } from "./profile-menu";
 import { MobileProfileMenu } from "./mobile-profile-menu";
+import { AddonExternalUrlConfirmDialog } from "@/addons/addon-external-url-confirm-dialog";
+import {
+  getAddonExternalUrlConfirmation,
+  requestAddonExternalUrlConfirmation,
+} from "@/addons/addon-external-url-confirm";
 const mocks = vi.hoisted(() => ({
   isWeb: true,
   changed: () => {},
@@ -534,6 +539,35 @@ it("only edits the password when its management action is expanded", async () =>
   expect(mocks.command.mock.calls.some(([command]) => command === "set_profile_password")).toBe(
     false,
   );
+});
+
+it("does not show an addon link request made while profile settings are open", async () => {
+  const linkRequest = {
+    addonId: "bank-addon",
+    addonName: "Bank Sync",
+    host: "auth.provider.example",
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ProfileShell>
+        <ProfileMenu collapsed />
+        <AddonExternalUrlConfirmDialog />
+        <div>Private portfolio</div>
+      </ProfileShell>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Private portfolio")).toBeInTheDocument();
+
+  await menuAction("Profile settings");
+  expect(screen.queryByText("Private portfolio")).not.toBeInTheDocument();
+  await expect(requestAddonExternalUrlConfirmation(linkRequest)).rejects.toThrow(
+    "cannot be confirmed right now",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("Private portfolio")).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(getAddonExternalUrlConfirmation()).toBeNull();
 });
 
 it("requires proof and removes an existing password only when disabling is saved", async () => {

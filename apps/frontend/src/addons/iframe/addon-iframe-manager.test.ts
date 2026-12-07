@@ -27,6 +27,7 @@ import { resetAddonSandboxRuntimeAssetsForTest } from "./addon-sandbox-assets";
 import { setAddonLocalizationSnapshot } from "./addon-sandbox-localization";
 import {
   getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
   requestAddonExternalUrlConfirmation,
   settleAddonExternalUrlConfirmation,
 } from "../addon-external-url-confirm";
@@ -331,6 +332,7 @@ describe("AddonIframeManager", () => {
   });
 
   it("declines a pending link confirmation only for the addon that stops", async () => {
+    const unmountDialog = mountAddonExternalUrlConfirmationDialog();
     const otherAddon = requestAddonExternalUrlConfirmation({
       addonId: "other-addon",
       addonName: "Other",
@@ -363,6 +365,7 @@ describe("AddonIframeManager", () => {
 
     await expect(ownRequest).resolves.toBe(false);
     expect(getAddonExternalUrlConfirmation()).toBeNull();
+    unmountDialog();
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {

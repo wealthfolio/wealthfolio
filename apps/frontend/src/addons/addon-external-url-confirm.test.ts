@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cancelAddonExternalUrlConfirmation,
   getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
   requestAddonExternalUrlConfirmation,
   settleAddonExternalUrlConfirmation,
   subscribeAddonExternalUrlConfirmation,
@@ -10,8 +11,14 @@ import {
 const REQUEST = { addonId: "bank-addon", addonName: "Bank Sync", host: "auth.provider.example" };
 
 describe("addon external URL confirmation", () => {
+  let unmountDialog: () => void;
+
+  beforeEach(() => {
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+  });
+
   afterEach(() => {
-    settleAddonExternalUrlConfirmation(false);
+    unmountDialog();
   });
 
   it("exposes the pending request and resolves with the user's answer", async () => {
@@ -59,6 +66,27 @@ describe("addon external URL confirmation", () => {
     expect(getAddonExternalUrlConfirmation()).toEqual(REQUEST);
 
     cancelAddonExternalUrlConfirmation("bank-addon");
+    await expect(confirmed).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
+
+  it("refuses requests while the dialog is unmounted", async () => {
+    unmountDialog();
+
+    await expect(requestAddonExternalUrlConfirmation(REQUEST)).rejects.toThrow(
+      "cannot be confirmed right now",
+    );
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
+
+  it("declines the pending request when the dialog unmounts", async () => {
+    const confirmed = requestAddonExternalUrlConfirmation(REQUEST);
+
+    unmountDialog();
+
     await expect(confirmed).resolves.toBe(false);
     expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
