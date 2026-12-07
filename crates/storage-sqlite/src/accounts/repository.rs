@@ -14,7 +14,7 @@ use wealthfolio_core::accounts::{
     normalize_account_number, Account, AccountRepositoryTrait, AccountUpdate, NewAccount,
     PENDING_REVIEW_META_KEY,
 };
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{DatabaseError, Error, Result};
 
 /// Repository for managing account data in the database
 pub struct AccountRepository {
@@ -43,6 +43,20 @@ impl AccountRepositoryTrait for AccountRepository {
             .exec_tx(move |tx| {
                 let mut account_db: AccountDB = new_account.into();
                 account_db.id = uuid::Uuid::new_v4().to_string();
+                // Another device's edit can add this broker account after broker
+                // sync checked for it; refuse a second copy.
+                if let Some(broker_id) = account_db.provider_account_id.as_deref() {
+                    let copies: i64 = accounts
+                        .filter(provider_account_id.eq(broker_id))
+                        .count()
+                        .get_result(tx.conn())
+                        .map_err(StorageError::from)?;
+                    if copies > 0 {
+                        return Err(Error::Database(DatabaseError::UniqueViolation(
+                            "a copy of this broker account already exists".to_string(),
+                        )));
+                    }
+                }
                 // A broker-synced account keeps the number its broker sends.
                 if account_db.provider_account_id.is_none() {
                     account_db.account_number = match account_db.account_number.take() {
@@ -365,6 +379,40 @@ mod tests {
         let updated = repo.update(update).await.unwrap();
         assert_eq!(updated.group, None);
         assert_eq!(repo.get_by_id(&account.id).unwrap().group, None);
+    }
+
+    #[tokio::test]
+    async fn create_refuses_a_second_copy_of_a_broker_account() {
+        let (repo, pool, _dir) = setup().await;
+        // Another device's edit to this broker account replays after broker
+        // sync read the accounts and before it creates its own copy.
+        let mut conn = get_connection(&pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived, provider, provider_account_id) \
+             VALUES ('other-device-id', 'Card', 'CREDIT_CARD', 'USD', 0, 1, datetime('now'), \
+             datetime('now'), 'TRANSACTIONS', 0, 'SNAPTRADE', 'broker-1')",
+        )
+        .execute(&mut conn)
+        .unwrap();
+
+        let mut input = new_account("Card");
+        input.provider = Some("SNAPTRADE".to_string());
+        input.provider_account_id = Some("broker-1".to_string());
+        let result = repo.create(input).await;
+
+        assert!(matches!(
+            result,
+            Err(wealthfolio_core::Error::Database(
+                wealthfolio_core::errors::DatabaseError::UniqueViolation(_)
+            ))
+        ));
+        let copies: i64 = accounts_dsl::accounts
+            .filter(accounts_dsl::provider_account_id.eq("broker-1"))
+            .count()
+            .get_result(&mut conn)
+            .unwrap();
+        assert_eq!(copies, 1);
     }
 
     #[tokio::test]
