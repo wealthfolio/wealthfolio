@@ -260,7 +260,9 @@ fn queue_activity_update_outbox(
     .is_some()
     {
         if broker_activity_user_overlay_changed(before, after) {
-            if let Some(request) = broker_activity_user_patch_request(after, provider_account_id)? {
+            if let Some(request) =
+                broker_activity_user_patch_request(before, after, provider_account_id)?
+            {
                 tx.queue_outbox(request);
             }
         }
@@ -280,12 +282,12 @@ pub(crate) fn activity_update_invalidates_spending_splits(
         || type_override(before.activity_type_override.as_deref())
             != type_override(after.activity_type_override.as_deref())
         || before.subtype != after.subtype
-        || !same_amount(before.amount.as_deref(), after.amount.as_deref())
+        || !same_decimal(before.amount.as_deref(), after.amount.as_deref())
         || before.source_group_id != after.source_group_id
 }
 
-/// Whether two stored amounts are the same number: "60" and "60.00" are.
-fn same_amount(before: Option<&str>, after: Option<&str>) -> bool {
+/// Whether two stored numbers are the same: "60" and "60.00" are.
+pub(crate) fn same_decimal(before: Option<&str>, after: Option<&str>) -> bool {
     match (before, after) {
         (Some(before), Some(after)) => {
             match (Decimal::from_str(before), Decimal::from_str(after)) {
@@ -4296,12 +4298,8 @@ mod tests {
         assert!(payload.get("amount").is_none());
         assert!(payload.get("import_run_id").is_none());
         assert!(payload.get("source_group_id").is_none());
-        assert_eq!(payload["overlay"]["economics"]["amount"], "50");
-        assert_eq!(payload["overlay"]["economics"]["quantity"], "10");
-        assert_eq!(
-            payload["overlay"]["economics"]["activityDate"],
-            "2026-01-01T00:00:00+00:00"
-        );
+        // The amounts and date were left alone, so the paired device keeps its own.
+        assert!(payload["overlay"].get("economics").is_none());
     }
 
     #[tokio::test]
@@ -4906,6 +4904,113 @@ mod tests {
             .first::<Option<String>>(&mut conn)
             .expect("cleared override");
         assert_eq!(cleared_override, None);
+    }
+
+    #[tokio::test]
+    async fn broker_note_edit_keeps_the_paired_devices_own_amounts() {
+        // The paired device edited this amount to 60 before amounts synced, so the
+        // two devices disagree; that edit must survive a note added here.
+        let (receiver_pool, receiver_writer, _receiver_dir) = setup_db();
+        {
+            let mut conn = get_connection(&receiver_pool).expect("receiver conn");
+            insert_broker_account_and_import_run(&mut conn);
+            insert_broker_activity(
+                &mut conn,
+                BrokerActivitySeed {
+                    id: "receiver-activity",
+                    activity_type: "BUY",
+                    activity_type_override: None,
+                    source_system: "SNAPTRADE",
+                    source_record_id: "broker-record-note",
+                    amount: "60",
+                    notes: "Broker note",
+                    subtype: None,
+                },
+            );
+            diesel::update(activities::table.find("receiver-activity"))
+                .set(activities::is_user_modified.eq(1))
+                .execute(&mut conn)
+                .expect("receiver's own edit");
+        }
+
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_and_import_run(&mut conn);
+            insert_broker_activity(
+                &mut conn,
+                BrokerActivitySeed {
+                    id: "sender-activity",
+                    activity_type: "BUY",
+                    activity_type_override: None,
+                    source_system: "SNAPTRADE",
+                    source_record_id: "broker-record-note",
+                    amount: "50",
+                    notes: "Broker note",
+                    subtype: None,
+                },
+            );
+        }
+        // The edit form sends every field back; numbers may come back in another
+        // scale and the date in another format, with the same values.
+        ActivityRepository::new(pool.clone(), writer)
+            .update_activity(ActivityUpdate {
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "sender-activity".to_string(),
+                account_id: "broker-local-account".to_string(),
+                asset: None,
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2026-01-01T00:00:00.000Z".to_string(),
+                quantity: Some(Some(Decimal::new(10, 0))),
+                unit_price: Some(Some(Decimal::new(500, 2))),
+                currency: "USD".to_string(),
+                fee: Some(Some(Decimal::new(100, 2))),
+                tax: None,
+                amount: Some(Some(Decimal::new(5000, 2))),
+                status: Some(ActivityStatus::Posted),
+                needs_review: None,
+                notes: Some(Some("Lunch with a client".to_string())),
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("note edit");
+
+        let (entity_id, payload) = {
+            let mut conn = get_connection(&pool).expect("conn");
+            let rows = sync_outbox::table
+                .select((sync_outbox::entity_id, sync_outbox::payload))
+                .load::<(String, String)>(&mut conn)
+                .expect("sync outbox rows");
+            assert_eq!(rows.len(), 1);
+            let payload: serde_json::Value =
+                serde_json::from_str(&rows[0].1).expect("patch payload");
+            assert!(payload["overlay"].get("economics").is_none());
+            (rows[0].0.clone(), payload)
+        };
+
+        AppSyncRepository::new(receiver_pool.clone(), receiver_writer)
+            .apply_remote_event_lww(
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id,
+                SyncOperation::Update,
+                "note-edit-event".to_string(),
+                "2026-02-01T00:00:00Z".to_string(),
+                1,
+                payload,
+            )
+            .await
+            .expect("apply note edit");
+        let mut conn = get_connection(&receiver_pool).expect("receiver conn");
+        let (amount, notes) = activities::table
+            .find("receiver-activity")
+            .select((activities::amount, activities::notes))
+            .first::<(Option<String>, Option<String>)>(&mut conn)
+            .expect("receiver activity");
+        assert_eq!(amount.as_deref(), Some("60"));
+        assert_eq!(notes.as_deref(), Some("Lunch with a client"));
     }
 
     #[tokio::test]

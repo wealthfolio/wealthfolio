@@ -15,7 +15,7 @@ use wealthfolio_core::sync::{should_apply_lww, SyncEntity, SyncOperation};
 use wealthfolio_core::Result;
 
 use crate::activities::{
-    activity_update_invalidates_spending_splits, parse_db_datetime, ActivityDB,
+    activity_update_invalidates_spending_splits, parse_db_datetime, same_decimal, ActivityDB,
 };
 use crate::errors::StorageError;
 use crate::schema::{
@@ -57,14 +57,15 @@ pub(crate) struct BrokerActivityUserOverlay {
     #[serde(default)]
     #[serde(alias = "needs_review")]
     pub needs_review: bool,
-    /// The activity's date and amounts as the user left them. Versions that
-    /// synced only the fields above send none; the receiver then keeps its own.
+    /// The activity's date and amounts as the user left them, sent only by an
+    /// edit that changed them. Without them the receiver keeps its own, as it
+    /// does for versions that synced only the fields above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub economics: Option<BrokerActivityUserEconomics>,
 }
 
-/// A broker activity's date and amounts, as stored. Sent in full: a field the
-/// user cleared arrives as null.
+/// A broker activity's date and amounts, as stored. Sent in full once any of
+/// them changed: a field the user cleared arrives as null.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BrokerActivityUserEconomics {
@@ -79,6 +80,31 @@ pub(crate) struct BrokerActivityUserEconomics {
 }
 
 impl BrokerActivityUserEconomics {
+    /// The economics an edit changed, by value: the edit form sends every field
+    /// back, so "50" may return as "50.00" and the date in another format.
+    fn changed_by(before: &ActivityDB, after: &ActivityDB) -> Option<Self> {
+        let same_date = match (
+            parse_db_datetime(&before.activity_date),
+            parse_db_datetime(&after.activity_date),
+        ) {
+            (Some(before), Some(after)) => before == after,
+            _ => before.activity_date == after.activity_date,
+        };
+        let unchanged = same_date
+            && before.currency == after.currency
+            && [
+                (&before.quantity, &after.quantity),
+                (&before.unit_price, &after.unit_price),
+                (&before.amount, &after.amount),
+                (&before.fee, &after.fee),
+                (&before.tax, &after.tax),
+                (&before.fx_rate, &after.fx_rate),
+            ]
+            .into_iter()
+            .all(|(before, after)| same_decimal(before.as_deref(), after.as_deref()));
+        (!unchanged).then(|| Self::of(after))
+    }
+
     fn of(activity: &ActivityDB) -> Self {
         Self {
             activity_date: activity.activity_date.clone(),
@@ -209,6 +235,7 @@ pub(crate) fn broker_activity_user_patch_entity_id(identity: &BrokerActivityIden
 }
 
 pub(crate) fn broker_activity_user_patch_request(
+    before: &ActivityDB,
     activity: &ActivityDB,
     provider_account_id: Option<&str>,
 ) -> Result<Option<OutboxWriteRequest>> {
@@ -229,7 +256,7 @@ pub(crate) fn broker_activity_user_patch_request(
             activity_type_override: normalize_optional(activity.activity_type_override.as_deref()),
             subtype: normalize_optional(activity.subtype.as_deref()),
             needs_review: activity.needs_review != 0,
-            economics: Some(BrokerActivityUserEconomics::of(activity)),
+            economics: BrokerActivityUserEconomics::changed_by(before, activity),
         },
     };
 
@@ -251,7 +278,7 @@ pub(crate) fn broker_activity_user_overlay_changed(
         || normalize_optional(before.subtype.as_deref())
             != normalize_optional(after.subtype.as_deref())
         || before.needs_review != after.needs_review
-        || BrokerActivityUserEconomics::of(before) != BrokerActivityUserEconomics::of(after)
+        || BrokerActivityUserEconomics::changed_by(before, after).is_some()
 }
 
 pub(crate) fn parse_broker_activity_user_patch_payload(
@@ -483,6 +510,13 @@ fn defer_broker_activity_user_patch(
     });
     if !should_replace {
         return;
+    }
+    // A newer edit that left the amounts alone keeps the ones still waiting.
+    let mut payload = payload;
+    if payload.overlay.economics.is_none() {
+        payload.overlay.economics = guard
+            .get(entity_id)
+            .and_then(|existing| existing.payload.overlay.economics.clone());
     }
 
     guard.insert(
