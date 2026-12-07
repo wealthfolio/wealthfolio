@@ -20,7 +20,7 @@ import { useNameComparator } from "@/hooks/use-name-comparator";
 import { cn } from "@/lib/utils";
 
 import { usePayeeIndex, usePayees } from "../hooks/use-payees";
-import { normalizePayeeName } from "../lib/payee";
+import { nameKey, sameName, searchKey } from "../lib/payee";
 import type { PayeeSummary, PayeeValue } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 
@@ -64,18 +64,20 @@ export function PayeeCommand({
     [payees, compareNames],
   );
   const typed = search.trim();
-  const needle = normalizePayeeName(search);
+  const needle = searchKey(search);
   const found = sorted.filter(
-    (payee) => payee.id !== excludedId && normalizePayeeName(payee.name).includes(needle),
+    (payee) => payee.id !== excludedId && searchKey(payee.name).includes(needle),
   );
-  const exists = payees.some((payee) => normalizePayeeName(payee.name) === needle);
-  const showCreate = canCreate && !isLoading && needle !== "" && !exists;
+  // Adding a name another payee has, as the backend compares them, gives that
+  // payee.
+  const exists = payees.some((payee) => sameName(payee.name, search));
+  // A name of signs only is a name too, as the backend takes it.
+  const showCreate = canCreate && !isLoading && nameKey(search) !== "" && !exists;
   // Before anything is typed, the payee the bank text names comes first, or
-  // is offered to add.
+  // is offered to add. The backend gives the name as a payee that has it
+  // writes it.
   const suggested = needle === "" ? suggestedName?.trim() : undefined;
-  const suggestedPayee =
-    suggested &&
-    found.find((payee) => normalizePayeeName(payee.name) === normalizePayeeName(suggested));
+  const suggestedPayee = suggested && found.find((payee) => payee.name === suggested);
   if (suggestedPayee) found.unshift(...found.splice(found.indexOf(suggestedPayee), 1));
   const showSuggested = canCreate && !isLoading && !!suggested && !suggestedPayee;
   const showClear = onClear && needle === "";

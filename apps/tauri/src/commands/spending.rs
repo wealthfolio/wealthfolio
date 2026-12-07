@@ -592,6 +592,17 @@ pub async fn get_payee_usage(state: ProfileAccess) -> Result<Vec<PayeeUsage>, St
         .map_err(|e| format!("Failed to load payee usage: {}", e))
 }
 
+/// Groups of payees that look like one.
+#[tauri::command]
+pub async fn get_lookalike_payees(state: ProfileAccess) -> Result<Vec<Vec<String>>, String> {
+    state
+        .context()?
+        .payee_service()
+        .lookalikes()
+        .await
+        .map_err(|e| format!("Failed to find look-alike payees: {}", e))
+}
+
 /// Sets the payee of transactions by hand; none clears it by hand.
 #[tauri::command]
 pub async fn set_activity_payees(

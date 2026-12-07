@@ -530,6 +530,13 @@ async fn get_payee_usage(
     ))
 }
 
+/// Groups of payees that look like one.
+async fn get_lookalike_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<Vec<String>>>> {
+    Ok(Json(state.payee_service.lookalikes().await?))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivityPayeesBody {
@@ -1146,6 +1153,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/payees/{id}/merge", post(merge_payee))
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))
+        .route("/spending/lookalike-payees", get(get_lookalike_payees))
         .route(
             "/spending/payee-suggestions",
             get(get_payee_suggestions).post(accept_payee_suggestions),

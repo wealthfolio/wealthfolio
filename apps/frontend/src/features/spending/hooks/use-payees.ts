@@ -8,6 +8,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import {
   createPayee,
   deletePayee,
+  getLookalikePayees,
   getPayeeSuggestions,
   getPayeeUsage,
   listPayeeBrands,
@@ -54,6 +55,15 @@ export function usePayeeUsage() {
 }
 
 const usageByPayee = (usage: PayeeUsage[]) => new Map(usage.map((row) => [row.payeeId, row]));
+
+/** Groups of payees that look like one, by ID. */
+export function useLookalikePayees() {
+  return useQuery<string[][], Error>({
+    // Under the payees' key, so what changes payees refreshes this too.
+    queryKey: [QueryKeys.SPENDING_PAYEES, "lookalikes"],
+    queryFn: getLookalikePayees,
+  });
+}
 
 /** The payees proposed for transactions without one, by money. */
 export function usePayeeSuggestions(enabled = true) {

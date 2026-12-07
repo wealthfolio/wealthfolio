@@ -148,6 +148,11 @@ describe.each([
     expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
     expect(screen.queryByText(/^Add "/)).not.toBeInTheDocument();
 
+    // A name of signs only finds nothing, and can still be added.
+    await user.clear(await search());
+    await user.type(await search(), "﴿﴾");
+    expect(await screen.findByText('Add "﴿﴾"')).toBeInTheDocument();
+
     await user.clear(await search());
     await user.type(await search(), "New Dentist");
     await user.click(await screen.findByText('Add "New Dentist"'));
@@ -169,11 +174,12 @@ describe.each([
 
   it("lists first the payee that already has the suggested name", async () => {
     const user = userEvent.setup();
-    renderItem(activity({ suggestedPayeeName: "corner  CAFE" }));
+    // The backend gives the name as the payee that has it writes it.
+    renderItem(activity({ suggestedPayeeName: "مخبز الزاوية" }));
     await user.click(screen.getByRole("button", { name: "Set payee" }));
     await search();
     const options = await screen.findAllByRole("option");
-    expect(options[0]).toHaveTextContent("Corner Cafe");
+    expect(options[0]).toHaveTextContent("مخبز الزاوية");
     expect(screen.queryByText(/^Add "/)).not.toBeInTheDocument();
   });
 

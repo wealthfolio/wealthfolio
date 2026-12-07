@@ -103,7 +103,10 @@ export interface CashActivity extends Activity {
   importedPayee?: string | null;
   /** The user set or cleared the payee by hand. */
   payeeByHand?: boolean;
-  /** The payee name proposed from the bank text while there is no payee. */
+  /**
+   * The payee name proposed from the bank text while there is no payee: as a
+   * payee that already has it writes it, else as the text gives it.
+   */
   suggestedPayeeName?: string | null;
   /** Transfer pair validity for effective TRANSFER_IN / TRANSFER_OUT rows. */
   transferLinkStatus?: TransferLinkStatus | null;

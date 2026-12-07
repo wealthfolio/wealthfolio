@@ -28,7 +28,7 @@ import {
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
 
 import { usePayeeBrands, usePayeeMutations, usePayees } from "../hooks/use-payees";
-import { normalizePayeeName, payeeNamed } from "../lib/payee";
+import { payeeNamed, searchKey } from "../lib/payee";
 import type { Payee, PayeeBrand, PayeeUsage, UpdatePayee } from "../types/payee";
 import { ColorPicker } from "./color-picker";
 import { IconPicker } from "./icon-picker";
@@ -340,8 +340,8 @@ function BrandPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const needle = normalizePayeeName(search);
-  const found = brands.filter((brand) => normalizePayeeName(brand.name).includes(needle));
+  const needle = searchKey(search);
+  const found = brands.filter((brand) => searchKey(brand.name).includes(needle));
   const choose = (key: string | null) => {
     onChange(key);
     setOpen(false);

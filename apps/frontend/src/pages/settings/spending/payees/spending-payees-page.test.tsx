@@ -18,6 +18,7 @@ import SpendingPayeesPage from "./spending-payees-page";
 const mocks = vi.hoisted(() => ({
   payees: [] as unknown[],
   suggestions: [] as unknown[],
+  lookalikes: [] as unknown[],
   acceptSuggestions: vi.fn(),
   undoSuggestions: vi.fn(),
   usage: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@/features/spending/adapters/payees", () => ({
   listPayees: () => Promise.resolve(mocks.payees),
   getPayeeUsage: () => mocks.usage(),
   getPayeeSuggestions: () => Promise.resolve(mocks.suggestions),
+  getLookalikePayees: () => Promise.resolve(mocks.lookalikes),
   acceptPayeeSuggestions: mocks.acceptSuggestions,
   undoPayeeSuggestions: mocks.undoSuggestions,
   listPayeeBrands: () =>
@@ -131,6 +133,7 @@ beforeEach(() => {
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
   mocks.suggestions = [];
+  mocks.lookalikes = [];
   mocks.rules = [];
   for (const fn of [
     mocks.createPayee,
@@ -368,8 +371,10 @@ it("offers to merge instead of taking another payee's name", async () => {
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
-it("suggests merging payees of one brand into the more used one", async () => {
+it("offers to merge look-alike payees into the most used one", async () => {
   mocks.payees = [...mocks.payees, payee("p-3", "Netflix Intl", { brandKey: "netflix" })];
+  // A payee the list no longer has is left out. p-1 has the transactions.
+  mocks.lookalikes = [["p-3", "p-1", "p-gone"]];
   const { user } = renderPage();
   const suggestion = within(
     await screen.findByRole("region", { name: "These may be the same payee" }),
@@ -377,6 +382,7 @@ it("suggests merging payees of one brand into the more used one", async () => {
   await waitFor(() =>
     expect(suggestion.getByRole("button", { name: "Merge Netflix Intl" })).toBeInTheDocument(),
   );
+  expect(suggestion.getAllByRole("listitem")).toHaveLength(1);
   await user.click(suggestion.getByRole("button", { name: "Merge Netflix Intl" }));
   const dialog = within(await screen.findByRole("alertdialog"));
 
@@ -387,6 +393,35 @@ it("suggests merging payees of one brand into the more used one", async () => {
   await user.click(screen.getByRole("option", { name: /Corner Cafe/ }));
   await user.click(dialog.getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(mocks.mergePayee).toHaveBeenCalledWith("p-3", "p-2"));
+});
+
+it("offers a merge only once it knows which payee is the most used", async () => {
+  mocks.payees = [...mocks.payees, payee("p-3", "Netflix Intl", { brandKey: "netflix" })];
+  mocks.lookalikes = [["p-1", "p-3"]];
+  let answer: (usage: PayeeUsage[]) => void = () => undefined;
+  mocks.usage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  renderPage();
+  await screen.findByRole("button", { name: /Netflix Intl/ });
+  expect(screen.queryByRole("region", { name: "These may be the same payee" })).toBeNull();
+
+  // The payee that sorts last has the transactions.
+  await act(async () => answer([usageOf("p-1", 1), usageOf("p-3", 20)]));
+  const suggestion = within(
+    await screen.findByRole("region", { name: "These may be the same payee" }),
+  );
+  expect(suggestion.getByRole("button", { name: "Merge Netflix" })).toBeInTheDocument();
+});
+
+it("offers no merge when the counts do not load", async () => {
+  mocks.payees = [...mocks.payees, payee("p-3", "Netflix Intl", { brandKey: "netflix" })];
+  mocks.lookalikes = [["p-1", "p-3"]];
+  mocks.usage.mockRejectedValue(new Error("offline"));
+  renderPage();
+  await screen.findByRole("button", { name: /Netflix Intl/ });
+  await waitFor(() => expect(mocks.usage).toHaveBeenCalled());
+  // Settle the failed request.
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "These may be the same payee" })).toBeNull();
 });
 
 it("says what a delete leaves, and deletes", async () => {

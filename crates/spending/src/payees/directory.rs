@@ -8,6 +8,8 @@ pub struct PayeeDirectory {
     payees: HashMap<String, Payee>,
     /// Payee to the payee it is shown as, for every payee on this device.
     canonical: HashMap<String, String>,
+    /// Normalized name to the payees that have it, merged ones included.
+    by_name: HashMap<String, Vec<String>>,
 }
 
 impl PayeeDirectory {
@@ -30,7 +32,18 @@ impl PayeeDirectory {
             .keys()
             .map(|id| (id.clone(), follow(id, &redirects).to_string()))
             .collect();
-        Self { payees, canonical }
+        let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+        for payee in payees.values() {
+            by_name
+                .entry(payee.normalized_name.clone())
+                .or_default()
+                .push(payee.id.clone());
+        }
+        Self {
+            payees,
+            canonical,
+            by_name,
+        }
     }
 
     /// The ID of the payee a stored reference stands for, or none when this
@@ -90,12 +103,58 @@ impl PayeeDirectory {
         if normalized.is_empty() {
             return None;
         }
-        self.payees
-            .values()
-            .filter(|payee| payee.normalized_name == normalized)
-            .filter_map(|payee| Some((self.get(&payee.id)?, payee)))
-            .min_by_key(|(shown, named)| (shown.id != named.id, &shown.id))
+        self.by_name
+            .get(&normalized)?
+            .iter()
+            .filter_map(|id| Some((self.get(id)?, id)))
+            .min_by_key(|(shown, named)| (&shown.id != *named, &shown.id))
             .map(|(shown, _)| shown)
+    }
+
+    /// Groups of shown payees that look like one: joined by a brand or a
+    /// name they share, as two devices can each create one, also through
+    /// another payee of the group or one merged into it. Each group and the
+    /// list are by ID.
+    pub fn lookalikes(&self) -> Vec<Vec<String>> {
+        let mut shown: Vec<&Payee> = self.shown().collect();
+        shown.sort_by(|a, b| a.id.cmp(&b.id));
+        // Each payee's group, as the first payee of it, joined by shared keys.
+        let mut leader: Vec<usize> = (0..shown.len()).collect();
+        fn root(leader: &mut [usize], mut at: usize) -> usize {
+            while leader[at] != at {
+                leader[at] = leader[leader[at]];
+                at = leader[at];
+            }
+            at
+        }
+        let index: HashMap<&str, usize> = shown
+            .iter()
+            .enumerate()
+            .map(|(at, payee)| (payee.id.as_str(), at))
+            .collect();
+        // A merged payee's brand and name stand for the payee it joined.
+        let mut named: Vec<(usize, &Payee)> = self
+            .payees
+            .values()
+            .filter_map(|payee| Some((*index.get(self.canonical_id(&payee.id)?)?, payee)))
+            .collect();
+        named.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+        let mut first_with: HashMap<(bool, &str), usize> = HashMap::new();
+        for (at, payee) in named {
+            let name = Some((false, payee.normalized_name.as_str()));
+            let brand = payee.brand_key.as_deref().map(|key| (true, key));
+            for key in [name, brand].into_iter().flatten() {
+                let other = *first_with.entry(key).or_insert(at);
+                let (a, b) = (root(&mut leader, at), root(&mut leader, other));
+                leader[a.max(b)] = a.min(b);
+            }
+        }
+        let mut groups: Vec<Vec<String>> = vec![Vec::new(); shown.len()];
+        for (at, payee) in shown.iter().enumerate() {
+            groups[root(&mut leader, at)].push(payee.id.clone());
+        }
+        groups.retain(|group| group.len() > 1);
+        groups
     }
 }
 
@@ -218,5 +277,49 @@ mod tests {
         );
         assert_eq!(payees.find_by_name("AMZN").unwrap().id, "p3");
         assert_eq!(payees.find_by_name("Amazon").unwrap().id, "p0");
+    }
+
+    #[test]
+    fn payees_that_share_a_brand_or_a_name_are_grouped() {
+        let branded = |id: &str, name: &str, brand: Option<&str>| Payee {
+            brand_key: brand.map(str::to_string),
+            ..payee(id, name)
+        };
+        let payees = PayeeDirectory::new(
+            vec![
+                branded("a", "Netflix", Some("netflix")),
+                branded("b", "Netflix Intl", Some("netflix")),
+                // Through b's name.
+                branded("c", "NETFLIX  intl", None),
+                branded("d", "Corner Cafe", None),
+                branded("e", "Other", Some("ikea")),
+                branded("f", "corner cafe", None),
+            ],
+            &[],
+        );
+        assert_eq!(payees.lookalikes(), [vec!["a", "b", "c"], vec!["d", "f"]]);
+
+        // Once b joins a, c still looks like a through b's name.
+        let merged_b = PayeeDirectory::new(
+            vec![
+                branded("a", "Netflix", Some("netflix")),
+                branded("b", "Netflix Intl", Some("netflix")),
+                branded("c", "NETFLIX  intl", None),
+            ],
+            &[PayeeMerge {
+                source_id: "b".into(),
+                target_id: "a".into(),
+            }],
+        );
+        assert_eq!(merged_b.lookalikes(), [vec!["a", "c"]]);
+
+        let merged = PayeeDirectory::new(
+            vec![payee("a", "One"), payee("b", "One")],
+            &[PayeeMerge {
+                source_id: "a".into(),
+                target_id: "b".into(),
+            }],
+        );
+        assert!(merged.lookalikes().is_empty());
     }
 }

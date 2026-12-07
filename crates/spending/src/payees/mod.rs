@@ -36,8 +36,8 @@ pub use traits::PayeeRepositoryTrait;
 /// punctuation and spaces read as one space, trimmed, so `Joe's`, `JOES` and
 /// `Joe’s` are one name. `+` and `&` are kept: they tell `Disney+` from
 /// `Disney`. Letters, digits and marks of every script are kept, also a mark
-/// written apart from its letter, so `नमक़` is not `नमक`. The frontend's
-/// `normalizePayeeName` must give the same.
+/// written apart from its letter, so `नमक़` is not `नमक`. Only the backend
+/// compares names: the frontend asks it, or only searches.
 pub fn normalize_payee_name(name: &str) -> String {
     name.to_lowercase()
         .chars()
@@ -122,8 +122,6 @@ pub fn normalize_payee(text: &str) -> String {
 mod tests {
     use super::{normalize_payee, normalize_payee_name};
 
-    /// The same table is in the frontend's `lib/payee.test.ts`: both sides
-    /// must compare names alike.
     #[test]
     fn names_compare_without_case_punctuation_or_extra_spaces() {
         for (name, normalized) in [
