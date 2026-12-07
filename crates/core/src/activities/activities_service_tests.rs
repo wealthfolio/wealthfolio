@@ -27011,6 +27011,29 @@ pub(crate) mod tests {
         assert_eq!(stored_rows(&repository).len(), 2);
     }
 
+    /// A source that starts sending payees and record IDs at once still finds
+    /// the rows it sent before, keyed by their text and values alone.
+    #[tokio::test]
+    async fn a_row_sent_with_a_payee_and_a_record_id_matches_one_stored_without_both() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let mut row = payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None);
+        row.source_record_id = Some("statement-ref-1".to_string());
+
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id));
+        let result = service.import_activities(vec![row]).await.unwrap();
+        assert_eq!(result.summary.imported, 0);
+    }
+
     /// An import stored before descriptions is found by both text hints: the
     /// file's own notes, and a payee row's key without its payee. The weaker
     /// payee hint runs last, so the first row in the file keeps the match, in
