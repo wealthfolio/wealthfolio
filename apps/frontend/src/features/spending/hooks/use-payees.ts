@@ -134,16 +134,25 @@ export function useCreatePayee() {
   });
 }
 
+interface SetActivityPayees {
+  activityIds: string[];
+  payee: PayeeValue | null;
+  /** False leaves categories alone, as when a payee is put back. */
+  categorize?: boolean;
+}
+
 /**
  * Sets the payee of transactions by hand, creating the payee of a new name
  * first; null clears it by hand.
  */
 export function useSetActivityPayees() {
   const queryClient = useQueryClient();
-  return useMutation<void, Error, { activityIds: string[]; payee: PayeeValue | null }>({
-    mutationFn: async ({ activityIds, payee }) => {
+  return useMutation<void, Error, SetActivityPayees>({
+    mutationFn: async ({ activityIds, payee, categorize = true }) => {
       const payeeId = await resolvePayeeId(payee, (name) => createPayee({ name }));
-      await setActivityPayees(activityIds, payeeId);
+      await (categorize
+        ? setActivityPayees(activityIds, payeeId)
+        : setActivityPayees(activityIds, payeeId, false));
     },
     onError: () => toast.error(i18n.t("spending:payees.setFailed")),
     // Also after a failure: the payee may have been created.

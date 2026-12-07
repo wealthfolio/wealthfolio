@@ -36,6 +36,8 @@ const harness = vi.hoisted(() => ({
   },
   setPayee: vi.fn(),
   resumePayee: vi.fn(),
+  restorePayees: vi.fn(),
+  sonnerSuccess: vi.fn(),
   saveActivities: vi.fn(),
   bulkAssign: vi.fn(),
   unassign: vi.fn(),
@@ -56,6 +58,7 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => {
   };
 });
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({ toast: harness.toast }));
+vi.mock("sonner", () => ({ toast: { success: harness.sonnerSuccess, error: vi.fn() } }));
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), trace: vi.fn() },
@@ -142,6 +145,7 @@ function renderGrid(items: CashActivity[]) {
     <SpendingActivityDataGrid
       onSetPayee={harness.setPayee}
       onResumePayee={harness.resumePayee}
+      onRestorePayees={harness.restorePayees}
       items={items}
       accounts={[ACCOUNT]}
       categories={new Map()}
@@ -233,6 +237,13 @@ describe("SpendingActivityDataGrid", () => {
     ]);
     // Only the row whose payee was set by hand.
     expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
+    // Only the reset can be undone: what the user had set by hand is known.
+    const undos = harness.sonnerSuccess.mock.calls.map(([, options]) => options?.action);
+    expect(undos.slice(0, 2)).toEqual([undefined, undefined]);
+    act(() => undos[2].onClick());
+    expect(harness.restorePayees).toHaveBeenCalledExactlyOnceWith([
+      { activityId: "a2", payeeId: null },
+    ]);
 
     expect(harness.saveActivities).not.toHaveBeenCalled();
     expect(rows().find((row) => row.id === "a1")?.comment).toBe("Edited");

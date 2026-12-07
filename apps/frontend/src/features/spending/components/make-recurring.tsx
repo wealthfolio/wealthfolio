@@ -51,20 +51,23 @@ export function recurringDirection(activity: CashActivity): PaymentDirection | n
   return null;
 }
 
-interface RecurringMenuItemProps {
-  activity: CashActivity;
+interface RecurringActionOptions {
   onView: (subscription: SubscriptionView) => void;
   onMake: () => void;
+  /** False while its menu is closed, so the payments are read only once it opens. */
+  enabled?: boolean;
 }
 
 /**
- * The row menu's way to a transaction's recurring payment: the saved one it
- * paid, the found one it is part of, or a new one. Rendered only while the
- * menu is open, so the payments are read only then.
+ * A menu's way to a transaction's recurring payment: the saved one it paid,
+ * the found one it is part of, or a new one.
  */
-export function RecurringMenuItem({ activity, onView, onMake }: RecurringMenuItemProps) {
+export function useRecurringAction(
+  activity: CashActivity,
+  { onView, onMake, enabled = true }: RecurringActionOptions,
+) {
   const { t } = useTranslation();
-  const { data } = useSubscriptions();
+  const { data } = useSubscriptions(enabled);
   const { decide } = useSubscriptionMutations();
   const paid = ({ payments }: { payments: { activityId: string }[] }) =>
     payments.some((payment) => payment.activityId === activity.id);
@@ -72,47 +75,56 @@ export function RecurringMenuItem({ activity, onView, onMake }: RecurringMenuIte
   const found = saved ? undefined : data?.proposals.find(paid);
 
   if (saved) {
-    return (
-      <DropdownMenuItem onClick={() => onView(saved)}>
-        <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />
-        {t("spending:transactions.viewRecurring")}
-      </DropdownMenuItem>
-    );
+    return {
+      label: t("spending:transactions.viewRecurring"),
+      disabled: false,
+      onClick: () => onView(saved),
+    };
   }
   if (found) {
     const { payee, payments, direction, currency, cadence, anchorDate, expectedAmount } = found;
-    return (
-      <DropdownMenuItem
-        disabled={decide.isPending}
-        onClick={() =>
-          decide.mutate(
-            {
-              payeeId: payee.id,
-              direction,
-              currency,
-              cadence,
-              anchorDate,
-              expectedAmount,
-              status: "active",
-              activityIds: payments.map((payment) => payment.activityId),
-            },
-            {
-              onSuccess: () =>
-                toast.success(t("spending:transactions.nowRecurring", { name: payee.name })),
-            },
-          )
-        }
-      >
-        <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />
-        {t("spending:transactions.confirmRecurring")}
-      </DropdownMenuItem>
-    );
+    return {
+      label: t("spending:transactions.confirmRecurring"),
+      disabled: decide.isPending,
+      onClick: () =>
+        decide.mutate(
+          {
+            payeeId: payee.id,
+            direction,
+            currency,
+            cadence,
+            anchorDate,
+            expectedAmount,
+            status: "active",
+            activityIds: payments.map((payment) => payment.activityId),
+          },
+          {
+            onSuccess: () =>
+              toast.success(t("spending:transactions.nowRecurring", { name: payee.name })),
+          },
+        ),
+    };
   }
+  // Before the payments are read, a new one is all it can offer.
+  return { label: t("spending:transactions.makeRecurring"), disabled: !data, onClick: onMake };
+}
+
+interface RecurringMenuItemProps {
+  activity: CashActivity;
+  onView: (subscription: SubscriptionView) => void;
+  onMake: () => void;
+}
+
+/**
+ * The row menu's item for a transaction's recurring payment. Rendered only
+ * while the menu is open, so the payments are read only then.
+ */
+export function RecurringMenuItem({ activity, onView, onMake }: RecurringMenuItemProps) {
+  const { label, disabled, onClick } = useRecurringAction(activity, { onView, onMake });
   return (
-    // Before the payments are read, a new one is all it can offer.
-    <DropdownMenuItem disabled={!data} onClick={onMake}>
+    <DropdownMenuItem disabled={disabled} onClick={onClick}>
       <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />
-      {t("spending:transactions.makeRecurring")}
+      {label}
     </DropdownMenuItem>
   );
 }

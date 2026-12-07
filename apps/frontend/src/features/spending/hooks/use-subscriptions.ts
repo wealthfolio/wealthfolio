@@ -17,10 +17,11 @@ import type {
   UpdateSubscription,
 } from "../types/subscription";
 
-export function useSubscriptions() {
+export function useSubscriptions(enabled = true) {
   return useQuery<SubscriptionsOverview, Error>({
     queryKey: [QueryKeys.SPENDING_SUBSCRIPTIONS],
     queryFn: getSubscriptions,
+    enabled,
   });
 }
 

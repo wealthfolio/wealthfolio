@@ -1197,7 +1197,7 @@
       "add": "Add rule",
       "error_title": "Rules could not load",
       "empty_title": "No rules yet",
-      "empty_description": "Pick a country preset above to seed common merchant rules, or create your own rules to automatically assign categories during import or on activity create.",
+      "empty_description": "Pick a country preset above to seed rules for common businesses, or create your own rules to automatically assign categories during import or on activity create.",
       "add_manually": "Add rule manually",
       "search_placeholder": "Search by rule name or pattern…",
       "search_aria": "Search rules",

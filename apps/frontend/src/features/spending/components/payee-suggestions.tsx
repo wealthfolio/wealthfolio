@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
 import { usePayeeBrands, usePayeeIndex, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
-import { payeeNamed, sameName } from "../lib/payee";
+import { payeeNamed, payeeUndoToast, sameName } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
@@ -35,7 +35,6 @@ import { SelectionCheckbox } from "./selection-checkbox";
 
 /** The suggestions ticked when the review opens: those with the most money. */
 export const PRESELECTED_SUGGESTIONS = 20;
-const UNDO_DURATION = 12_000;
 /**
  * Transactions per undo request, which keeps one within the web server's body
  * limit. A payee accepting created is deleted with the last of its batches.
@@ -158,10 +157,10 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
       ),
     onSuccess: (applied) => {
       const set = applied.reduce((sum, { activityIds }) => sum + activityIds.length, 0);
-      toast.success(t("spending:payees.setCount", { count: set }), {
-        duration: UNDO_DURATION,
-        action: { label: t("spending:payeeSuggestions.undo"), onClick: () => void undo(applied) },
-      });
+      toast.success(
+        t("spending:payees.setCount", { count: set }),
+        payeeUndoToast(t, () => void undo(applied)),
+      );
       onClose();
     },
     onError: () => toast.error(t("spending:payees.setFailed")),
