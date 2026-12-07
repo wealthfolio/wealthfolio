@@ -115,3 +115,22 @@ it("shows no parent picker in a taxonomy the user cannot edit", () => {
 
   expect(screen.queryByRole("combobox", { name: "Parent category" })).toBeNull();
 });
+
+it("keeps a parent's name in its own direction, in the list and once chosen", async () => {
+  const user = userEvent.setup();
+  render(
+    <CategoryForm
+      category={metals}
+      taxonomyId="custom_groups"
+      categories={categories}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const picker = screen.getByRole("combobox", { name: "Parent category" });
+  expect(picker.querySelector("bdi")).toHaveTextContent("Commodities");
+
+  await user.click(picker);
+  const option = await screen.findByRole("option", { name: "Technology" });
+  expect(option.querySelector("bdi")).toHaveTextContent("Technology");
+});

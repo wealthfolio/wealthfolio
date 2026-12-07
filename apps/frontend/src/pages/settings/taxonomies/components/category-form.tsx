@@ -260,7 +260,7 @@ export function CategoryForm({
                   { value: TOP_LEVEL, label: t("spending:category.topLevel"), depth: 0 },
                   ...parentOptions.map(({ category: c, depth }) => ({
                     value: c.id,
-                    label: getCategoryLabel(t, c.taxonomyId, c.id, c.name),
+                    label: <bdi>{getCategoryLabel(t, c.taxonomyId, c.id, c.name)}</bdi>,
                     depth,
                   })),
                 ];
