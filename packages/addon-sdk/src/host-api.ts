@@ -941,15 +941,18 @@ export interface NavigationAPI {
    * the manifest's `network` section: exact hosts only; wildcard entries are
    * ignored. Local hosts and IP addresses are refused.
    *
-   * Each call asks the user to confirm, showing the addon name and the host,
-   * and the host opens the page from that click. Only one request can wait for
-   * confirmation at a time, and calls made before the addon has finished
-   * loading, such as from `enable()`, or once it is stopping are refused.
+   * Each call asks the user to confirm, showing the addon name and the host
+   * (with its port when not 443), and the host opens the page from that click.
+   * Only one request can wait for confirmation at a time. Calls made before
+   * the addon has finished loading, such as from `enable()`, once it is
+   * stopping, or while Wealthfolio cannot show the dialog are refused.
    * @param url The absolute HTTPS URL to open
    * @returns Promise that resolves once the user confirmed and the host handed
-   * the URL to the browser. It rejects when the addon is loading or stopping,
-   * the user declines, or another request is already waiting, so keep a
-   * fallback such as showing the link with a copy button.
+   * the URL on. On desktop the system launcher received it; on web the browser
+   * was only asked to open a tab, which a popup blocker can still stop. It
+   * rejects when the addon is loading or stopping, the dialog cannot be shown,
+   * the user declines, or another request is already waiting. Keep a fallback
+   * such as showing the link with a copy button, even after the call resolves.
    */
   openExternal(url: string): Promise<void>;
 }
