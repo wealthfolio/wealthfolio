@@ -21,6 +21,7 @@ use super::model::EntityImageDB;
 use crate::db::{get_connection, DbPool, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::entity_images;
+use crate::spending::payees::load_directory;
 
 /// The table holding each owner type's records.
 fn owner_table(owner: EntityImageOwner) -> &'static str {
@@ -51,15 +52,10 @@ fn owner_exists(conn: &mut SqliteConnection, owner: EntityImageOwner, id: &str) 
 }
 
 /// A payee merged into another is shown as that one, so an image of its own
-/// would never be seen.
+/// would never be seen. A merge the directory ignores, such as one into a
+/// payee deleted on another device, leaves the payee shown.
 fn merged_away_payee(conn: &mut SqliteConnection, id: &str) -> Result<bool> {
-    let row = diesel::sql_query(
-        "SELECT EXISTS(SELECT 1 FROM spending_payee_merges WHERE source_id = ?) AS present",
-    )
-    .bind::<Text, _>(id)
-    .get_result::<ExistsRow>(conn)
-    .map_err(StorageError::from)?;
-    Ok(row.present)
+    Ok(load_directory(conn)?.canonical_id(id) != Some(id))
 }
 
 #[derive(QueryableByName)]
@@ -436,6 +432,31 @@ mod tests {
         repo.upsert(image(EntityImageOwner::Payee, "cafe", "AAAA"))
             .await
             .unwrap();
+    }
+
+    /// The directory decides: a merge into a payee this device no longer has
+    /// is ignored, and of two opposite merges the smallest ID is shown.
+    #[tokio::test]
+    async fn upsert_accepts_a_payee_whose_merge_is_ignored() {
+        let (repo, _dir) = setup().await;
+        insert_owner(&repo, EntityImageOwner::Payee, "old-cafe");
+        insert_owner(&repo, EntityImageOwner::Payee, "a");
+        insert_owner(&repo, EntityImageOwner::Payee, "b");
+        exec(
+            &repo,
+            "INSERT INTO spending_payee_merges VALUES \
+             ('old-cafe', 'gone', 't', 't'), ('a', 'b', 't', 't'), ('b', 'a', 't', 't')",
+        );
+        for id in ["old-cafe", "a"] {
+            repo.upsert(image(EntityImageOwner::Payee, id, "AAAA"))
+                .await
+                .unwrap();
+        }
+        let err = repo
+            .upsert(image(EntityImageOwner::Payee, "b", "AAAA"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Validation(_)), "{err:?}");
     }
 
     #[tokio::test]
