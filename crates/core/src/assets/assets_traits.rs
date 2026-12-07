@@ -213,17 +213,18 @@ pub trait AssetServiceTrait: Send + Sync {
         let is_manual = matches!(quote_mode, Some(QuoteMode::Manual));
         let has_explicit_requested_quote_ccy =
             normalize_quote_ccy_code(requested_quote_ccy).is_some();
+        // Only a market-priced security with no currency of its own needs a
+        // stored asset's. Finding one can read every asset, so it comes last.
+        if is_non_security || is_manual || has_explicit_requested_quote_ccy {
+            return Ok(());
+        }
 
         let existing_quote_ccy = symbol_id
             .and_then(|id| self.get_asset_by_id(id).ok())
             .and_then(|asset| normalize_quote_ccy_code(Some(asset.quote_ccy.as_str())))
             .or_else(|| self.existing_quote_ccy_by_symbol(symbol, exchange_mic, instrument_type));
 
-        if !is_non_security
-            && !is_manual
-            && !has_explicit_requested_quote_ccy
-            && existing_quote_ccy.is_none()
-        {
+        if existing_quote_ccy.is_none() {
             return Err(crate::activities::ActivityError::InvalidData(
                 crate::errors::QUOTE_CURRENCY_REQUIRED_MESSAGE.to_string(),
             )
@@ -297,11 +298,16 @@ mod tests {
     use super::*;
     use crate::errors::{DatabaseError, Error};
 
-    struct TestAssetService;
+    #[derive(Default)]
+    struct TestAssetService {
+        asset_list_reads: std::sync::atomic::AtomicUsize,
+    }
 
     #[async_trait::async_trait]
     impl AssetServiceTrait for TestAssetService {
         fn get_assets(&self) -> Result<Vec<Asset>> {
+            self.asset_list_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(Vec::new())
         }
 
@@ -384,7 +390,7 @@ mod tests {
 
     #[test]
     fn validate_persisted_symbol_metadata_allows_manual_mode_without_quote_currency() {
-        let service = TestAssetService;
+        let service = TestAssetService::default();
 
         let result = service.validate_persisted_symbol_metadata(
             "NFLX",
@@ -400,7 +406,7 @@ mod tests {
 
     #[test]
     fn validate_persisted_symbol_metadata_rejects_market_mode_without_quote_currency() {
-        let service = TestAssetService;
+        let service = TestAssetService::default();
 
         let result = service.validate_persisted_symbol_metadata(
             "NFLX",
@@ -416,5 +422,29 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("Quote currency is required"));
+    }
+
+    /// A row that gives its own currency needs no stored asset's, so the
+    /// check reads no assets: imports call it for every row.
+    #[test]
+    fn validate_persisted_symbol_metadata_reads_no_assets_when_the_row_has_a_currency() {
+        let service = TestAssetService::default();
+
+        let result = service.validate_persisted_symbol_metadata(
+            "NFLX",
+            None,
+            Some("XNAS"),
+            Some(&InstrumentType::Equity),
+            Some(QuoteMode::Market),
+            Some("USD"),
+        );
+
+        assert!(result.is_ok());
+        assert_eq!(
+            service
+                .asset_list_reads
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
     }
 }
