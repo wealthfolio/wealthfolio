@@ -10,6 +10,7 @@ import {
   mergeSubscriptionDuplicates,
   updateSubscription,
 } from "../adapters/subscriptions";
+import { payeeUndoToast } from "../lib/payee";
 import type {
   NewSubscription,
   Subscription,
@@ -25,6 +26,13 @@ export function useSubscriptions(enabled = true) {
   });
 }
 
+interface UpdateVariables {
+  id: string;
+  patch: UpdateSubscription;
+  /** What to say once it is saved, and the values Undo puts back. */
+  undo?: { message: string; patch: UpdateSubscription };
+}
+
 export function useSubscriptionMutations() {
   const queryClient = useQueryClient();
   const options = {
@@ -38,9 +46,27 @@ export function useSubscriptionMutations() {
     mutationFn: decideSubscription,
     ...options,
   });
-  const update = useMutation<Subscription, Error, { id: string; patch: UpdateSubscription }>({
+  // Outside the mutation, as the sheet that saved is closed by then.
+  const revert = async (id: string, patch: UpdateSubscription) => {
+    try {
+      await updateSubscription(id, patch);
+      toast.success(i18n.t("spending:subscriptions.undone"));
+    } catch {
+      options.onError();
+    } finally {
+      void options.onSettled();
+    }
+  };
+  const update = useMutation<Subscription, Error, UpdateVariables>({
     mutationFn: ({ id, patch }) => updateSubscription(id, patch),
     ...options,
+    onSuccess: (_, { id, undo }) => {
+      if (!undo) return;
+      toast.success(
+        undo.message,
+        payeeUndoToast(i18n.t, () => void revert(id, undo.patch)),
+      );
+    },
   });
   const merge = useMutation<string, Error, string>({
     mutationFn: mergeSubscriptionDuplicates,

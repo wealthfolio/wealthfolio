@@ -196,7 +196,7 @@ export function RecurringStage() {
         </Card>
         <div className="space-y-6">
           <Card className="p-5">
-            <DueCalendar subscriptions={subscriptions} />
+            <DueCalendar subscriptions={subscriptions} onOpen={openSheet} />
           </Card>
           <WhereItGoes active={active} currency={currency} />
         </div>
@@ -416,8 +416,12 @@ function RecurringRow({
   const { payee, nextDate, payments } = subscription;
   const cadence = text.schedule({ cadence: subscription.cadence, nextDate: null });
   const last = payments[payments.length - 1];
+  // Income is received, not paid.
+  const paidOn = isSpending(subscription)
+    ? "spending:recurring.paidOn"
+    : "spending:recurring.receivedOn";
   const when = paidThisMonth
-    ? last && t("spending:recurring.paidOn", { date: text.shortDate(last.date) })
+    ? last && t(paidOn, { date: text.shortDate(last.date) })
     : nextDate && [text.shortDate(nextDate), daysAway(nextDate)].filter(Boolean).join(" · ");
   const note = text.rowNote(subscription);
   return (
@@ -459,7 +463,13 @@ interface DayEntry {
  * A month with the days payments fall on: paid ones filled, due ones ringed.
  * Back a year, of the payments loaded, and ahead a year, of the due days.
  */
-function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
+function DueCalendar({
+  subscriptions,
+  onOpen,
+}: {
+  subscriptions: SubscriptionView[];
+  onOpen: (subscription: SubscriptionView) => void;
+}) {
   const { t } = useTranslation();
   const { formatCalendarDate } = useDateFormatting();
   const weekStartsOn = useDateFnsLocale().options?.weekStartsOn ?? 0;
@@ -494,6 +504,12 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
       (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`,
     ),
   ];
+  // Income is received and expected; spending is paid and due.
+  const legend = subscriptions.every(isSpending)
+    ? PAID_AND_DUE.outflow
+    : subscriptions.some(isSpending)
+      ? PAID_AND_DUE.both
+      : PAID_AND_DUE.inflow;
   const dayNames = Array.from({ length: 7 }, (_, index) =>
     formatCalendarDate(dayKey(new Date(2026, 7, 2 + ((index + weekStartsOn) % 7))), {
       weekday: "narrow",
@@ -540,54 +556,84 @@ function DueCalendar({ subscriptions }: { subscriptions: SubscriptionView[] }) {
           const entries = days.get(day) ?? [];
           const isPaid = entries.some((entry) => entry.paid);
           const isDue = entries.length > 0 && !isPaid;
+          const isToday = day === todayKey;
           const className = cn(
             "mx-auto flex size-8 items-center justify-center rounded-full tabular-nums",
             isPaid && "bg-success-subtle text-success-subtle-foreground font-semibold",
             isDue && "border-foreground/40 text-foreground border font-semibold",
             entries.length === 0 && "text-muted-foreground",
-            day === todayKey && entries.length === 0 && "bg-muted text-foreground font-semibold",
+            isToday && entries.length === 0 && "bg-muted text-foreground font-semibold",
+            // A day with payments keeps its own look, and a dot says it is today.
+            isToday && entries.length > 0 && TODAY_DOT,
           );
+          const current = isToday ? ("date" as const) : undefined;
           if (entries.length === 0) {
             return (
-              <span key={day} data-day={day} className={className}>
+              <span key={day} data-day={day} aria-current={current} className={className}>
                 {Number(day.slice(8))}
               </span>
             );
           }
-          return <CalendarDay key={day} day={day} entries={entries} className={className} />;
+          return (
+            <CalendarDay
+              key={day}
+              day={day}
+              entries={entries}
+              className={className}
+              aria-current={current}
+              onOpen={onOpen}
+            />
+          );
         })}
       </div>
       <p className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <span className="flex items-center gap-1.5">
           <span className="bg-success/65 size-2.5 rounded-full" aria-hidden="true" />
-          {t("spending:recurring.legendPaid")}
+          {t(legend.paid)}
         </span>
         <span className="flex items-center gap-1.5">
           <span className="border-foreground/40 size-2.5 rounded-full border" aria-hidden="true" />
-          {t("spending:recurring.legendDue")}
+          {t(legend.due)}
         </span>
       </p>
     </section>
   );
 }
 
+/** A dot under the number of a day that also shows payments. */
+const TODAY_DOT =
+  "relative after:absolute after:bottom-0.5 after:size-1 after:rounded-full after:bg-current";
+
+/** What a calendar's marks are called, by what the payments are. */
+const PAID_AND_DUE = {
+  outflow: { paid: "spending:recurring.legendPaid", due: "spending:recurring.legendDue" },
+  inflow: { paid: "spending:recurring.legendReceived", due: "spending:recurring.legendExpected" },
+  both: {
+    paid: "spending:recurring.legendPaidOrReceived",
+    due: "spending:recurring.legendDueOrExpected",
+  },
+} as const;
+
 interface CalendarDayProps {
   day: string;
   entries: DayEntry[];
   className: string;
+  "aria-current"?: "date";
+  onOpen: (subscription: SubscriptionView) => void;
 }
 
-/** A day with payments, which lists them when opened. */
-function CalendarDay({ day, entries, className }: CalendarDayProps) {
+/** A day with payments, which lists them when opened. Each opens its sheet. */
+function CalendarDay({ day, entries, className, onOpen, ...props }: CalendarDayProps) {
   const { t } = useTranslation();
   const { formatCalendarDate } = useDateFormatting();
   const { money } = useSubscriptionText();
+  const [open, setOpen] = useState(false);
   const label = formatCalendarDate(day, { month: "long", day: "numeric", year: "numeric" });
   const names = entries.map(({ subscription }) => subscription.payee.name).join(", ");
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={<button type="button" data-day={day} />}
+        render={<button type="button" data-day={day} {...props} />}
         aria-label={`${label}: ${names}`}
         className={cn(
           className,
@@ -596,27 +642,42 @@ function CalendarDay({ day, entries, className }: CalendarDayProps) {
       >
         {Number(day.slice(8))}
       </PopoverTrigger>
-      <PopoverContent className="w-64 p-3" align="center">
-        <p className="text-muted-foreground mb-2 text-xs font-medium">{label}</p>
-        <ul className="space-y-2">
-          {entries.map(({ subscription, amount, paid }, index) => (
-            <li key={`${subscription.id}-${index}`} className="flex items-center gap-2 text-sm">
-              <PayeeAvatar payee={subscription.payee} className="size-6" />
-              <span className="min-w-0 flex-1">
-                <span dir="auto" className="block truncate font-medium">
-                  {subscription.payee.name}
-                </span>
-                <span
-                  className={cn("block text-xs", paid ? "text-success" : "text-muted-foreground")}
+      <PopoverContent className="w-64 p-2" align="center">
+        <p className="text-muted-foreground mb-1 px-1 text-xs font-medium">{label}</p>
+        <ul>
+          {entries.map(({ subscription, amount, paid }, index) => {
+            const words = PAID_AND_DUE[subscription.direction];
+            return (
+              <li key={`${subscription.id}-${index}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpen(subscription);
+                  }}
+                  className="hover:bg-muted/60 focus-visible:ring-ring flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-start text-sm outline-none focus-visible:ring-2"
                 >
-                  {paid ? t("spending:recurring.legendPaid") : t("spending:recurring.legendDue")}
-                </span>
-              </span>
-              <span className="shrink-0 font-medium tabular-nums">
-                {money(amount, subscription.currency)}
-              </span>
-            </li>
-          ))}
+                  <PayeeAvatar payee={subscription.payee} className="size-6" />
+                  <span className="min-w-0 flex-1">
+                    <span dir="auto" className="block truncate font-medium rtl:text-right">
+                      {subscription.payee.name}
+                    </span>
+                    <span
+                      className={cn(
+                        "block text-xs",
+                        paid ? "text-success" : "text-muted-foreground",
+                      )}
+                    >
+                      {t(paid ? words.paid : words.due)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-medium tabular-nums">
+                    {money(amount, subscription.currency)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </PopoverContent>
     </Popover>

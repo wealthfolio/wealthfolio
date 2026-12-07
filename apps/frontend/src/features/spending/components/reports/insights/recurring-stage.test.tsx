@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   merge: vi.fn(),
   suggestions: vi.fn(),
   toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   timezone: undefined as string | undefined,
 }));
 vi.mock("../../../adapters/payees", () => ({
@@ -45,7 +46,9 @@ vi.mock("../../../adapters/subscriptions", () => ({
   updateSubscription: mocks.update,
   mergeSubscriptionDuplicates: mocks.merge,
 }));
-vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { error: mocks.toastError, success: mocks.toastSuccess },
+}));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
 }));
@@ -142,7 +145,7 @@ function renderCard(...overviews: SubscriptionsOverview[]) {
   for (const value of overviews.slice(0, -1)) mocks.get.mockResolvedValueOnce(value);
   if (overviews.length > 0) mocks.get.mockResolvedValue(overviews[overviews.length - 1]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { container } = render(
+  const { container, unmount } = render(
     <QueryClientProvider client={client}>
       <PrivacyProvider>
         <MemoryRouter>
@@ -152,7 +155,7 @@ function renderCard(...overviews: SubscriptionsOverview[]) {
     </QueryClientProvider>,
   );
   const refresh = () => act(() => client.refetchQueries());
-  return { container, refresh, user: userEvent.setup() };
+  return { container, unmount, refresh, user: userEvent.setup() };
 }
 
 /** Opens the review of the payments found. */
@@ -175,6 +178,9 @@ async function openSheet(user: ReturnType<typeof userEvent.setup>, name: string)
   return within(await screen.findByRole("dialog"));
 }
 
+/** The day the tests run on. */
+const TODAY = "2026-12-01";
+
 beforeEach(() => {
   // Only the date: what is upcoming counts from today.
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -184,6 +190,7 @@ beforeEach(() => {
     mock.mockReset();
   }
   mocks.toastError.mockReset();
+  mocks.toastSuccess.mockReset();
   mocks.timezone = undefined;
   mocks.suggestions.mockResolvedValue([]);
   localStorage.clear();
@@ -338,7 +345,7 @@ describe("what it shows", () => {
     expect(group("Coming up")[0]).toBe("PastEvery month · Nov 28$10.00");
     expect(group("Paid this month")).toEqual([
       "DoneEvery month · Paid Dec 1$10.00",
-      "SalaryEvery month · Paid Dec 1+$10.00",
+      "SalaryEvery month · Received Dec 1+$10.00",
     ]);
     expect(group("Later").map((row) => row?.split("Every")[0])).toEqual(["Yearly"]);
     expect(screen.getByText("1 of 4 paid")).toBeInTheDocument();
@@ -412,6 +419,8 @@ describe("what it shows", () => {
         .getByText("Missed")
         .closest("li"),
     ).toHaveTextContent("MissedDue$12.00");
+    // Only spending is shown, so the legend says paid and due.
+    expect(screen.getByText("Paid").parentElement).toHaveTextContent("PaidDue");
     await user.keyboard("{Escape}");
 
     // A day lists what falls on it.
@@ -424,6 +433,81 @@ describe("what it shows", () => {
     expect(screen.getByText("January 2027")).toBeInTheDocument();
     expect(day("2027-01-05")).toHaveClass("border-foreground/40");
     expect(day("2027-01-01")).toHaveAttribute("aria-label", "January 1, 2027: Done");
+  });
+
+  it("opens a recurring payment from its line in a day's list", async () => {
+    const { user } = renderCard(
+      overview({
+        subscriptions: [
+          view("netflix", "Netflix", { dueDates: ["2026-12-05"] }),
+          view("gym", "Gym", { dueDates: ["2026-12-05"], yearlyAmount: 480 }),
+        ],
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "December 5, 2026: Netflix, Gym" }));
+    const popover = within(await screen.findByRole("dialog"));
+    await user.click(popover.getByRole("button", { name: /Gym/ }));
+    // The day's list gives way to the sheet of the one chosen.
+    const sheet = within(await screen.findByRole("dialog", { name: "Gym" }));
+    expect(sheet.getByText("Yearly cost").nextElementSibling).toHaveTextContent("$480.00");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("marks today also on a day with payments", async () => {
+    renderCard(
+      overview({
+        subscriptions: [
+          view("due", "Due", { nextDate: TODAY, dueDates: [TODAY] }),
+          view("other", "Other", { dueDates: ["2026-12-20"] }),
+        ],
+      }),
+    );
+    const day = (key: string) => document.querySelector(`[data-day="${key}"]`);
+    expect(await screen.findByText("December 2026")).toBeInTheDocument();
+    expect(day(TODAY)?.tagName).toBe("BUTTON");
+    expect(day(TODAY)).toHaveAttribute("aria-current", "date");
+    expect(day(TODAY)).toHaveClass("after:bg-current", "border-foreground/40");
+    expect(day("2026-12-20")).not.toHaveAttribute("aria-current");
+    expect(day("2026-12-20")).not.toHaveClass("after:bg-current");
+  });
+
+  it("says income is received and expected, not paid and due", async () => {
+    const salary = view("job", "Employer", {
+      direction: "inflow",
+      nextDate: "2027-01-01",
+      dueDates: ["2027-01-01"],
+      payments: [{ activityId: "s", date: "2026-12-01", amount: 3000 }],
+    });
+    const pension = view("pension", "Pension", {
+      direction: "inflow",
+      nextDate: "2026-12-28",
+      dueDates: ["2026-12-28"],
+    });
+    const { user, unmount } = renderCard(overview({ subscriptions: [salary, pension] }));
+    // Its row, where it was received this month.
+    const [row] = await screen.findAllByRole("button", { name: /Employer/ });
+    expect(row).toHaveTextContent("Received Dec 1");
+    expect(row).not.toHaveTextContent("Paid");
+    // The calendar's legend and a day's list.
+    const legend = screen.getByText("Received").parentElement;
+    expect(legend).toHaveTextContent("ReceivedExpected");
+    await user.click(screen.getByRole("button", { name: "December 1, 2026: Employer" }));
+    let popover = within(await screen.findByRole("dialog"));
+    expect(popover.getByRole("button", { name: /Employer/ })).toHaveTextContent(
+      "EmployerReceived$3,000.00",
+    );
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "December 28, 2026: Pension" }));
+    popover = within(await screen.findByRole("dialog"));
+    expect(popover.getByRole("button", { name: /Pension/ })).toHaveTextContent(
+      "PensionExpected$10.00",
+    );
+    unmount();
+
+    // With spending beside it, the legend names both.
+    renderCard(overview({ subscriptions: [salary, view("netflix", "Netflix")] }));
+    expect(await screen.findByText("Paid or received")).toBeInTheDocument();
+    expect(screen.getByText("Due or expected")).toBeInTheDocument();
   });
 
   it("goes back a year, with what was paid, also by one stopped since", async () => {
@@ -865,6 +949,108 @@ describe("decisions", () => {
     expect(varies).toHaveAccessibleDescription(/Any amount on a due date counts/);
     await user.click(varies);
     await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith("power", { varies: true }));
+    // The sheet stays, and the switch is its own undo: no toast offers one.
+    expect(sheet.getByRole("switch", { name: "Amount varies" })).toBeInTheDocument();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("says what was saved, and puts the old values back on Undo", async () => {
+    mocks.update.mockResolvedValue({});
+    const saved = view("netflix", "Netflix", { status: "active", nextDate: "2026-12-05" });
+    const { user } = renderCard(overview({ subscriptions: [saved] }));
+    /** The last message, and what its Undo does. */
+    const said = () => {
+      const [message, options] = mocks.toastSuccess.mock.lastCall ?? [];
+      return { message, label: options?.action?.label, undo: options?.action?.onClick };
+    };
+    const closed = () =>
+      waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    for (const [button, message, status] of [
+      ["Mark as paused", "Netflix marked as paused", "paused"],
+      ["Mark as cancelled", "Netflix marked as cancelled", "cancelled"],
+      ["Not a recurring payment", "Netflix is no longer a recurring payment", "dismissed"],
+    ]) {
+      const sheet = await openSheet(user, "Netflix");
+      await user.click(sheet.getByRole("button", { name: button }));
+      await closed();
+      expect(mocks.update).toHaveBeenLastCalledWith("netflix", { status });
+      expect(said()).toMatchObject({ message, label: "Undo" });
+      await act(async () => said().undo());
+      expect(mocks.update).toHaveBeenLastCalledWith("netflix", { status: "active" });
+      expect(mocks.toastSuccess).toHaveBeenLastCalledWith("Change undone.");
+    }
+
+    // A saved amount goes back to the one it had.
+    let sheet = await openSheet(user, "Netflix");
+    await user.click(sheet.getByRole("button", { name: "Edit expected amount" }));
+    await user.clear(sheet.getByLabelText("Expected amount (USD)"));
+    await user.type(sheet.getByLabelText("Expected amount (USD)"), "12.5");
+    await user.click(sheet.getByRole("button", { name: "Save" }));
+    await closed();
+    expect(said()).toMatchObject({ message: "Netflix saved", label: "Undo" });
+    await act(async () => said().undo());
+    expect(mocks.update).toHaveBeenLastCalledWith("netflix", { expectedAmount: 10 });
+
+    // A schedule goes back to its cadence and the day it was saved with.
+    sheet = await openSheet(user, "Netflix");
+    await user.click(sheet.getByRole("button", { name: "Edit schedule" }));
+    await user.click(sheet.getByRole("radio", { name: "Every year" }));
+    await user.click(sheet.getByRole("button", { name: "Save" }));
+    await closed();
+    expect(mocks.update).toHaveBeenLastCalledWith("netflix", {
+      cadence: "yearly",
+      anchorDate: "2026-12-05",
+    });
+    const { undo } = said();
+    await act(async () => undo());
+    expect(mocks.update).toHaveBeenLastCalledWith("netflix", {
+      cadence: "monthly",
+      anchorDate: "2026-01-05",
+    });
+
+    // An Undo that fails says so.
+    mocks.update.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => undo());
+    expect(mocks.toastError).toHaveBeenCalledOnce();
+  });
+
+  it("explains what marking it paused or cancelled does", async () => {
+    const { user } = renderCard(overview({ subscriptions: [view("netflix", "Netflix")] }));
+    const sheet = await openSheet(user, "Netflix");
+    const cancel = sheet.getByRole("button", { name: "Mark as cancelled" });
+    expect(cancel.closest("section")).toHaveTextContent(
+      "This only changes what Wealthfolio expects. It doesn't pause or cancel anything with the payee.",
+    );
+  });
+
+  it("lists the payments matched to it, the newest first", async () => {
+    const payments = Array.from({ length: 8 }, (_, index) => ({
+      activityId: `p${index}`,
+      date: `2026-${String(index + 1).padStart(2, "0")}-05`,
+      amount: 10 + index,
+    }));
+    const { user } = renderCard(
+      overview({ subscriptions: [view("netflix", "Netflix", { payments })] }),
+    );
+    const sheet = await openSheet(user, "Netflix");
+    const list = within(sheet.getByRole("region", { name: "Matched payments" }));
+    const rows = () => list.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows()).toHaveLength(6);
+    expect(rows()[0]).toBe("Aug 5, 2026$17.00");
+    await user.click(list.getByRole("button", { name: "Show more" }));
+    expect(rows()).toHaveLength(8);
+    expect(rows()[7]).toBe("Jan 5, 2026$10.00");
+  });
+
+  it("moves focus into the form that Edit opens", async () => {
+    const { user } = renderCard(overview({ subscriptions: [view("netflix", "Netflix")] }));
+    const sheet = await openSheet(user, "Netflix");
+    await user.click(sheet.getByRole("button", { name: "Edit expected amount" }));
+    expect(sheet.getByLabelText("Expected amount (USD)")).toHaveFocus();
+    await user.click(sheet.getByRole("button", { name: "Cancel" }));
+    await user.click(sheet.getByRole("button", { name: "Edit schedule" }));
+    expect(sheet.getByRole("radio", { name: "Every month" })).toHaveFocus();
   });
 
   it("follows an amount changed elsewhere until it is edited", async () => {

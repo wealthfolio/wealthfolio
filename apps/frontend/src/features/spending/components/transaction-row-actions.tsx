@@ -24,7 +24,7 @@ import {
 import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
 import type { SubscriptionView } from "../types/subscription";
 import { MakeRecurringSheet, RecurringMenuItem, recurringDirection } from "./make-recurring";
-import { SubscriptionSheet } from "./subscription-sheet";
+import { SavedSubscriptionSheet } from "./subscription-sheet";
 
 export interface TransactionRowActionsProps {
   row: TransactionRowVM;
@@ -149,7 +149,7 @@ export function TransactionRowActions({
       {recurring === "new" && direction ? (
         <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
       ) : recurring && recurring !== "new" ? (
-        <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+        <SavedSubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
       ) : null}
     </>
   );
