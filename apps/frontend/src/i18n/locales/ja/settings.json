@@ -1793,6 +1793,8 @@
       "spending_saveRule": "自動分類ルールを作成または更新",
       "spending_deleteRule": "自動分類ルールを削除",
       "spending_rerunRules": "取引に分類ルールを再適用",
+      "spending_listExclusions": "支出から除外された取引を表示",
+      "spending_setExclusion": "取引を支出の合計から除外、または再び含める",
       "contributionLimits_getAll": "拠出上限を表示",
       "contributionLimits_create": "拠出上限を設定",
       "contributionLimits_update": "拠出上限を変更",

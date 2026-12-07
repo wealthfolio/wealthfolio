@@ -895,13 +895,17 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `spending.saveRule(rule)`                  | Create or update an addon-owned rule        | `spending`            |
 | `spending.deleteRule(ruleKey)`             | Delete an addon-owned rule                  | `spending`            |
 | `spending.rerunRules(onlyUncategorized?)`  | Re-run categorization rules                 | `spending`            |
+| `spending.listExclusions()`                | List activities excluded from Spending      | `spending`            |
+| `spending.setExclusion(id, excluded)`      | Exclude or include an activity in Spending  | `spending`            |
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
-The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See
-the [complete API reference](../../docs/addons/addon-api-reference.md).
+The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer;
+`spending.listExclusions` and `spending.setExclusion` need a release after
+3.13.1 (they are listed under Unreleased in the changelog). See the
+[complete API reference](../../docs/addons/addon-api-reference.md).
 
 ### Localization
 
