@@ -5,6 +5,50 @@ use super::assets_model::{
 use super::{AssetResolutionInput, AssetResolutionOutput};
 use crate::errors::Result;
 
+/// The quote currency of the first of `assets` with this market identity:
+/// symbol (ignoring case), optional type, and exchange (none matches none).
+pub fn existing_quote_ccy_among<'a>(
+    assets: impl IntoIterator<Item = &'a Asset>,
+    symbol: &str,
+    exchange_mic: Option<&str>,
+    instrument_type: Option<&InstrumentType>,
+) -> Option<String> {
+    let symbol = symbol.trim();
+    if symbol.is_empty() {
+        return None;
+    }
+    let upper_symbol = symbol.to_uppercase();
+    let upper_mic = exchange_mic
+        .map(str::trim)
+        .filter(|mic| !mic.is_empty())
+        .map(str::to_uppercase);
+
+    assets.into_iter().find_map(|asset| {
+        let asset_symbol = asset.instrument_symbol.as_deref()?.trim().to_uppercase();
+        if asset_symbol != upper_symbol {
+            return None;
+        }
+
+        if let Some(expected_type) = instrument_type {
+            if asset.instrument_type.as_ref() != Some(expected_type) {
+                return None;
+            }
+        }
+
+        match (
+            upper_mic.as_deref(),
+            asset.instrument_exchange_mic.as_deref(),
+        ) {
+            (Some(expected), Some(actual)) if actual.eq_ignore_ascii_case(expected) => {}
+            (Some(_), _) => return None,
+            (None, Some(_)) => return None,
+            (None, None) => {}
+        }
+
+        normalize_quote_ccy_code(Some(asset.quote_ccy.as_str()))
+    })
+}
+
 /// Trait defining the contract for Asset service operations.
 #[async_trait::async_trait]
 pub trait AssetServiceTrait: Send + Sync {
@@ -143,40 +187,12 @@ pub trait AssetServiceTrait: Send + Sync {
         exchange_mic: Option<&str>,
         instrument_type: Option<&InstrumentType>,
     ) -> Option<String> {
-        let symbol = symbol.trim();
-        if symbol.is_empty() {
-            return None;
-        }
-        let upper_symbol = symbol.to_uppercase();
-        let upper_mic = exchange_mic
-            .map(str::trim)
-            .filter(|mic| !mic.is_empty())
-            .map(str::to_uppercase);
-
-        self.get_assets().ok()?.into_iter().find_map(|asset| {
-            let asset_symbol = asset.instrument_symbol.as_deref()?.trim().to_uppercase();
-            if asset_symbol != upper_symbol {
-                return None;
-            }
-
-            if let Some(expected_type) = instrument_type {
-                if asset.instrument_type.as_ref() != Some(expected_type) {
-                    return None;
-                }
-            }
-
-            match (
-                upper_mic.as_deref(),
-                asset.instrument_exchange_mic.as_deref(),
-            ) {
-                (Some(expected), Some(actual)) if actual.eq_ignore_ascii_case(expected) => {}
-                (Some(_), _) => return None,
-                (None, Some(_)) => return None,
-                (None, None) => {}
-            }
-
-            normalize_quote_ccy_code(Some(asset.quote_ccy.as_str()))
-        })
+        existing_quote_ccy_among(
+            &self.get_assets().ok()?,
+            symbol,
+            exchange_mic,
+            instrument_type,
+        )
     }
 
     /// Validates symbol metadata required for persistence-only user save flows.
