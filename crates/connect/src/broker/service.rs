@@ -30,7 +30,7 @@ use wealthfolio_core::assets::{
     build_option_metadata, Asset, AssetServiceTrait, AssetSpec, BrokerInstrumentSubtype,
     InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{DatabaseError, Error, Result};
 use wealthfolio_core::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use wealthfolio_core::fx::currency::{normalize_amount, normalize_currency_code};
 use wealthfolio_core::portfolio::snapshot::{
@@ -530,7 +530,18 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             };
 
             // Create the account via AccountService (handles FX rate registration)
-            let account = self.account_service.create_account(new_account).await?;
+            // Another device's edit can add this account after the check above.
+            let account = match self.account_service.create_account(new_account).await {
+                Err(Error::Database(DatabaseError::UniqueViolation(_))) => {
+                    debug!(
+                        "Account arrived from another device, skipping: {}",
+                        provider_account_id
+                    );
+                    skipped += 1;
+                    continue;
+                }
+                result => result?,
+            };
 
             // A new card is a spending account; Spending adds it only while it is turned on.
             if joins_spending_when_synced(&account.account_type) {
