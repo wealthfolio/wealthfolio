@@ -308,7 +308,7 @@
     "saveFailed": "儲存帳戶失敗",
     "reviewTitle_one": "檢查 {{count}} 個新帳戶",
     "reviewTitle_other": "檢查 {{count}} 個新帳戶",
-    "reviewDescription": "它們已在同步。如有不對之處，請修改。",
+    "reviewDescription": "請檢查每個帳戶，如有不對之處，請修改。",
     "holdingsImpact": "僅餘額和持倉",
     "transactionsImpact": "每筆交易，完整績效",
     "cardImpact": "消費和還款",
@@ -318,6 +318,7 @@
     "save": "儲存",
     "reviewed": "帳戶已檢查",
     "nothingToReview": "沒有待檢查的帳戶。",
+    "loadFailed": "載入帳戶失敗",
     "limitationsFor": "關於 {{broker}}：",
     "ledgerTitle": "交易模式需要準確的交易記錄",
     "ledgerBody": "此帳戶的價值和績效將根據其活動重新計算。下次同步後，請檢查這些活動：缺少或錯誤的活動會導致餘額和報酬不正確。"

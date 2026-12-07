@@ -331,7 +331,7 @@
     "reviewTitle_one": "Vérifier {{count}} nouveau compte",
     "reviewTitle_many": "Vérifier {{count}} nouveaux comptes",
     "reviewTitle_other": "Vérifier {{count}} nouveaux comptes",
-    "reviewDescription": "Ils sont déjà en cours de synchronisation. Modifiez ce qui ne convient pas.",
+    "reviewDescription": "Vérifiez chaque compte et modifiez ce qui ne convient pas.",
     "holdingsImpact": "Soldes et positions uniquement",
     "transactionsImpact": "Chaque transaction, performance complète",
     "cardImpact": "Débits et paiements",
@@ -341,6 +341,7 @@
     "save": "Enregistrer",
     "reviewed": "Comptes vérifiés",
     "nothingToReview": "Aucun compte à vérifier.",
+    "loadFailed": "Échec du chargement des comptes",
     "limitationsFor": "Pour {{broker}} :",
     "ledgerTitle": "Le mode Transactions exige un historique exact",
     "ledgerBody": "La valeur et la performance de ce compte seront recalculées à partir de ses activités. Après la prochaine synchronisation, vérifiez les activités : une activité manquante ou erronée fausse les soldes et les rendements."

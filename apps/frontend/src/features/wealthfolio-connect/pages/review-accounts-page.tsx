@@ -4,6 +4,15 @@ import { WEALTHFOLIO_CONNECT_PORTAL_URL } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
 import { useQuery } from "@tanstack/react-query";
+import {
+  Button,
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Icons,
+} from "@wealthfolio/ui";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountReviewList } from "../components/account-review-list";
@@ -18,7 +27,12 @@ export default function ReviewAccountsPage() {
   const { t } = useTranslation();
   const goBack = useBackNavigation("/connect");
   const { isConnected, userInfo } = useWealthfolioConnect();
-  const { accounts: localAccounts, isLoading } = useAccounts({
+  const {
+    accounts: localAccounts,
+    isLoading,
+    isError,
+    refetch,
+  } = useAccounts({
     filterActive: false,
     includeArchived: false,
   });
@@ -72,6 +86,21 @@ export default function ReviewAccountsPage() {
               platforms={platforms}
               onDone={goBack}
             />
+          ) : isError ? (
+            // An empty list after a failed read says nothing about what waits for review.
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Icons.AlertTriangle />
+                </EmptyMedia>
+                <EmptyTitle>{t("connect:newAccounts.loadFailed")}</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" onClick={() => void refetch()}>
+                  {t("common:retry")}
+                </Button>
+              </EmptyContent>
+            </Empty>
           ) : (
             !isLoading && (
               <p className="text-muted-foreground py-12 text-center text-sm">

@@ -331,7 +331,7 @@
     "reviewTitle_one": "Revisar {{count}} nova conta",
     "reviewTitle_many": "Revisar {{count}} novas contas",
     "reviewTitle_other": "Revisar {{count}} novas contas",
-    "reviewDescription": "Elas já estão sincronizando. Altere o que não estiver certo.",
+    "reviewDescription": "Confira cada conta e altere o que não estiver certo.",
     "holdingsImpact": "Apenas saldos e posições",
     "transactionsImpact": "Cada operação, desempenho completo",
     "cardImpact": "Cobranças e pagamentos",
@@ -341,6 +341,7 @@
     "save": "Salvar",
     "reviewed": "Contas revisadas",
     "nothingToReview": "Nenhuma conta para revisar.",
+    "loadFailed": "Erro ao carregar as contas",
     "limitationsFor": "Para {{broker}}:",
     "ledgerTitle": "O modo Transações precisa de um registro exato",
     "ledgerBody": "O valor e o desempenho desta conta serão reconstruídos a partir das atividades. Após a próxima sincronização, revise as atividades: uma atividade ausente ou incorreta gera saldos e retornos errados."
