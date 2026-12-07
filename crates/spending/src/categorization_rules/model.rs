@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -279,6 +279,33 @@ mod tests {
             Some(Some("55".parse::<Decimal>().unwrap()))
         );
     }
+}
+
+/// What a rule not yet saved would match among the transactions. Other rules
+/// are not consulted, so one of higher priority may still win some of them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePreview {
+    pub match_count: usize,
+    /// Of those, the transactions that show a payee other than the one the
+    /// rule sets. None for a rule that sets no payee.
+    pub other_payee_count: usize,
+    /// The newest of them.
+    pub examples: Vec<RulePreviewRow>,
+}
+
+/// A transaction a rule would match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePreviewRow {
+    pub activity_id: String,
+    pub date: DateTime<Utc>,
+    /// The imported payee name, else the description, else the notes.
+    pub text: Option<String>,
+    pub amount: Option<Decimal>,
+    pub currency: String,
+    /// The payee shown for it.
+    pub payee_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

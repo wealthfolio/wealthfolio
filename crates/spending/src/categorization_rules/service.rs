@@ -12,11 +12,11 @@ use rust_decimal::Decimal;
 use super::learning::CategoryVotes;
 use super::matcher::{
     compile_regex_pattern, compile_rules, match_compiled, match_compiled_for_taxonomy, match_payee,
-    CompiledRule, RuleSubject, MAX_REGEX_PATTERN_LEN,
+    matches_rule, CompiledRule, RuleSubject, MAX_REGEX_PATTERN_LEN,
 };
 use super::model::{
-    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType,
-    UpdateCategorizationRule,
+    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType, RulePreview,
+    RulePreviewRow, UpdateCategorizationRule,
 };
 use super::presets::{self, ImportPresetResult, RemovePresetResult, RulePresetSummary};
 use super::traits::CategorizationRulesRepositoryTrait;
@@ -25,7 +25,7 @@ use crate::activity_assignments::{
 };
 use crate::error::SpendingError;
 use crate::payees::{
-    accepts_automatic_payee, ActivityPayee, ActivityPayees, AutomaticPayee,
+    accepts_automatic_payee, bank_text, ActivityPayee, ActivityPayees, AutomaticPayee,
     AutomaticPayeeAssignment, PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
 };
 
@@ -383,6 +383,75 @@ impl CategorizationRulesService {
             payees_changed,
             decisions,
         })
+    }
+
+    /// What a rule not yet saved would match among the accounts'
+    /// transactions, read as a re-run reads them. Writes nothing. The payees
+    /// it names need not exist yet: one typed as a new name is sent as none.
+    pub async fn preview_rule(
+        &self,
+        account_ids: &[String],
+        draft: NewCategorizationRule,
+    ) -> Result<RulePreview> {
+        validate_rule_scope(draft.is_global, draft.account_id.as_deref())?;
+        validate_rule_activity_type(draft.activity_type.as_deref())?;
+        validate_rule_pattern(&draft.match_type, &draft.pattern)?;
+        validate_rule_amount(draft.amount_op, draft.amount_value, draft.amount_value2)?;
+        if account_ids.is_empty() {
+            return Ok(RulePreview::default());
+        }
+        let run = self.load_run(account_ids, false).await?;
+        let rule = [draft_rule(draft)];
+        let no_payees = PayeeDirectory::default();
+        let directory = run
+            .payees
+            .as_ref()
+            .map_or(&no_payees, |payees| &payees.directory);
+        let compiled = compile_rules(&rule, directory);
+        let sets = rule[0]
+            .payee_id
+            .as_deref()
+            .and_then(|id| directory.canonical_id(id));
+
+        let mut preview = RulePreview::default();
+        let mut matched: Vec<(&CashActivity, Option<&str>)> = Vec::new();
+        for row in &run.activities {
+            let subject = run.subject(row);
+            if !matches_rule(&compiled[0], &subject) {
+                continue;
+            }
+            preview.match_count += 1;
+            if sets.is_some() && subject.payee_id.is_some_and(|shown| Some(shown) != sets) {
+                preview.other_payee_count += 1;
+            }
+            matched.push((row, subject.payee_id));
+        }
+        matched.sort_by_key(|(row, _)| std::cmp::Reverse(row.activity.activity_date));
+        preview.examples = matched
+            .into_iter()
+            .take(RULE_PREVIEW_EXAMPLES)
+            .map(|(row, payee_id)| {
+                let activity = &row.activity;
+                let imported = run
+                    .payees
+                    .as_ref()
+                    .and_then(|payees| payees.imported_name(&activity.id));
+                RulePreviewRow {
+                    activity_id: activity.id.clone(),
+                    date: activity.activity_date,
+                    text: bank_text(
+                        imported,
+                        activity.description.as_deref(),
+                        activity.notes.as_deref(),
+                    )
+                    .map(|text| text.trim().to_string()),
+                    amount: activity.amount,
+                    currency: activity.currency.clone(),
+                    payee_id: payee_id.map(str::to_string),
+                }
+            })
+            .collect();
+        Ok(preview)
     }
 
     /// With `history`, also the rows of the other opted-in accounts.
@@ -744,6 +813,36 @@ fn assignment(
 }
 
 /// Pure native validation for previews and reviewed rule edits.
+/// Transactions a rule preview lists.
+const RULE_PREVIEW_EXAMPLES: usize = 5;
+
+/// A rule not yet saved, as the matcher reads one.
+fn draft_rule(draft: NewCategorizationRule) -> CategorizationRule {
+    CategorizationRule {
+        id: draft.id.unwrap_or_default(),
+        name: draft.name,
+        pattern: draft.pattern,
+        match_type: draft.match_type,
+        taxonomy_id: draft.taxonomy_id,
+        category_id: draft.category_id,
+        activity_type: draft.activity_type,
+        amount_op: draft.amount_op,
+        amount_value: draft.amount_value,
+        amount_value2: draft.amount_value2,
+        priority: draft.priority,
+        is_global: draft.is_global,
+        account_id: draft.account_id,
+        preset_id: draft.preset_id,
+        preset_rule_key: draft.preset_rule_key,
+        preset_version: draft.preset_version,
+        preset_modified: false,
+        created_at: Default::default(),
+        updated_at: Default::default(),
+        payee_id: draft.payee_id,
+        match_payee_id: draft.match_payee_id,
+    }
+}
+
 pub fn validate_rule_input(rule: &NewCategorizationRule) -> Result<()> {
     validate_rule_scope(rule.is_global, rule.account_id.as_deref())?;
     validate_new_rule_condition(rule)?;
@@ -2614,6 +2713,89 @@ mod tests {
 
     fn linked(payee: &str, source: &str) -> Option<(Option<String>, String)> {
         Some((Some(payee.to_string()), source.to_string()))
+    }
+
+    /// A preview reads every row of the accounts as a run does, counts those
+    /// that show another payee than the one the rule sets, lists the newest
+    /// first, and writes nothing.
+    #[tokio::test]
+    async fn a_rule_preview_lists_what_the_rule_would_match() {
+        let dated = |id: &str, notes: &str, day: i64| {
+            let mut activity = mk_activity(id, "acct1", notes);
+            activity.activity_date = Utc::now() - chrono::Duration::days(day);
+            activity
+        };
+        let activities = vec![
+            dated("mine", "AMAZON.COM*1", 3),
+            dated("theirs", "AMAZON MKTPL*2", 1),
+            dated("none", "Amazon Prime", 2),
+            dated("costco", "COSTCO WHSE", 0),
+            {
+                let mut other = dated("elsewhere", "AMAZON.COM*3", 0);
+                other.account_id = "acct2".into();
+                other
+            },
+        ];
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Amazon");
+        payees.add_payee("Shop");
+        payees.set_link("mine", Some("Amazon"), None, "manual");
+        payees.set_link("theirs", Some("Shop"), None, "manual");
+        let (service, assignments) = payee_service(vec![], activities, &payees);
+        let draft = NewCategorizationRule {
+            pattern: "amazon".into(),
+            taxonomy_id: None,
+            category_id: None,
+            payee_id: Some("Amazon".into()),
+            ..base_new_rule()
+        };
+
+        let preview = service
+            .preview_rule(&["acct1".to_string()], draft.clone())
+            .await
+            .unwrap();
+        assert_eq!((preview.match_count, preview.other_payee_count), (3, 1));
+        let rows: Vec<(&str, Option<&str>, Option<&str>)> = preview
+            .examples
+            .iter()
+            .map(|row| {
+                (
+                    row.activity_id.as_str(),
+                    row.text.as_deref(),
+                    row.payee_id.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("theirs", Some("AMAZON MKTPL*2"), Some("Shop")),
+                ("none", Some("Amazon Prime"), None),
+                ("mine", Some("AMAZON.COM*1"), Some("Amazon")),
+            ]
+        );
+        assert_eq!(payees.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(assignments.writes.lock().unwrap().is_empty());
+
+        let category_rule = NewCategorizationRule {
+            pattern: "amazon".into(),
+            ..base_new_rule()
+        };
+        let preview = service
+            .preview_rule(&["acct1".to_string()], category_rule)
+            .await
+            .unwrap();
+        assert_eq!((preview.match_count, preview.other_payee_count), (3, 0));
+
+        let bad_regex = NewCategorizationRule {
+            pattern: "(".into(),
+            match_type: RuleMatchType::Regex,
+            ..draft
+        };
+        assert!(service
+            .preview_rule(&["acct1".to_string()], bad_regex)
+            .await
+            .is_err());
     }
 
     /// Both modes resolve rows without a payee. Only an overwriting run

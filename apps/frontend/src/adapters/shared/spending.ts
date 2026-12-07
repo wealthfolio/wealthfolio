@@ -4,6 +4,7 @@ import type {
   CategorizationRule,
   CategorizationRunSummary,
   NewCategorizationRule,
+  RulePreview,
   UpdateCategorizationRule,
 } from "@/features/spending/types/rule";
 import type { SpendingSettings } from "@/features/spending/types";
@@ -54,6 +55,18 @@ export const createCategorizationRule = async (
     return await invoke<CategorizationRule>("create_categorization_rule", { rule });
   } catch (e) {
     logger.error("Error creating categorization rule.");
+    throw e;
+  }
+};
+
+/** What a rule not yet saved would match among the spending transactions. */
+export const previewCategorizationRule = async (
+  rule: NewCategorizationRule,
+): Promise<RulePreview> => {
+  try {
+    return await invoke<RulePreview>("preview_categorization_rule", { rule });
+  } catch (e) {
+    logger.error("Error previewing categorization rule.");
     throw e;
   }
 };

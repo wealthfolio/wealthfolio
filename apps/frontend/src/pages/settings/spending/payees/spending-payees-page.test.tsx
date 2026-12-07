@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   deleteEntityImage: vi.fn(),
   rules: [] as unknown[],
   createRule: vi.fn(),
+  previewRule: vi.fn(),
   updateRule: vi.fn(),
   deleteRule: vi.fn(),
 }));
@@ -78,6 +79,7 @@ vi.mock("@/features/spending/adapters/rules", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/spending/adapters/rules")>()),
   listCategorizationRules: () => Promise.resolve(mocks.rules),
   createCategorizationRule: mocks.createRule,
+  previewCategorizationRule: mocks.previewRule,
   updateCategorizationRule: mocks.updateRule,
   deleteCategorizationRule: mocks.deleteRule,
 }));
@@ -136,10 +138,16 @@ beforeEach(() => {
     payee("p-2", "Corner Cafe", { icon: "Coffee", color: "#ef4444" }),
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 0, suggestedPattern: null });
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 0,
+    suggestedPattern: null,
+    unmatchedExamples: [],
+  });
   mocks.suggestions = [];
   mocks.lookalikes = [];
   mocks.rules = [];
+  mocks.previewRule.mockResolvedValue({ matchCount: 0, otherPayeeCount: 0, examples: [] });
   for (const fn of [
     mocks.createPayee,
     mocks.updatePayee,
@@ -233,6 +241,7 @@ it("shows the bank texts that find a payee in its sheet, the first five of them"
     texts: texts.map((text, index) => ({ text, transactionCount: 6 - index })),
     unmatchedCount: 0,
     suggestedPattern: null,
+    unmatchedExamples: [],
   });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Netflix/ }));
@@ -249,7 +258,12 @@ it("shows the bank texts that find a payee in its sheet, the first five of them"
 });
 
 it("says when no bank text finds a payee", async () => {
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 3, suggestedPattern: null });
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 3,
+    suggestedPattern: null,
+    unmatchedExamples: [],
+  });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
   const sheet = within(await screen.findByRole("dialog"));
@@ -259,16 +273,25 @@ it("says when no bank text finds a payee", async () => {
 });
 
 it("offers a rule for the texts history misses, and fills it in", async () => {
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 4,
+    suggestedPattern: "CORNER",
+    unmatchedExamples: ["CORNER SHOP 0042", "CORNER SHOP 0043"],
+  });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
   const sheet = within(await screen.findByRole("dialog"));
   const offer = await sheet.findByText(
     "The bank texts of 4 transactions don't repeat, so new ones like them won't get this payee. Match texts containing “CORNER”?",
   );
+  expect(within(offer.parentElement!).getByText("CORNER SHOP 0042")).toBeInTheDocument();
+  mocks.previewRule.mockResolvedValue({ matchCount: 6, otherPayeeCount: 0, examples: [] });
   await user.click(within(offer.parentElement!).getByRole("button", { name: "Add rule" }));
   const form = within(await screen.findByRole("dialog", { name: "Add rule" }));
   expect(form.getByLabelText("Pattern")).toHaveValue("CORNER");
+  expect(await form.findByText("Matches 6 transactions")).toBeInTheDocument();
+  expect(mocks.previewRule.mock.lastCall?.[0]).toMatchObject({ pattern: "CORNER", payeeId: "p-2" });
   await user.click(form.getByRole("button", { name: "Create rule" }));
   await waitFor(() => expect(mocks.createRule).toHaveBeenCalled());
   expect(mocks.createRule.mock.calls[0][0]).toMatchObject({
@@ -280,7 +303,12 @@ it("offers a rule for the texts history misses, and fills it in", async () => {
 });
 
 it("hides the rule offer when asked", async () => {
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 4,
+    suggestedPattern: "CORNER",
+    unmatchedExamples: [],
+  });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
   const sheet = within(await screen.findByRole("dialog"));
@@ -290,7 +318,12 @@ it("hides the rule offer when asked", async () => {
 });
 
 it("offers no rule while one already sets the payee", async () => {
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 4,
+    suggestedPattern: "CORNER",
+    unmatchedExamples: [],
+  });
   mocks.rules = [
     {
       id: "r-1",

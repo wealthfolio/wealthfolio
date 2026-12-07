@@ -21,7 +21,7 @@ use wealthfolio_spending::cash_activities::{
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, ImportPresetResult, NewCategorizationRule,
-    RemovePresetResult, RulePresetSummary, UpdateCategorizationRule,
+    RemovePresetResult, RulePresetSummary, RulePreview, UpdateCategorizationRule,
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
@@ -462,6 +462,28 @@ pub async fn rerun_categorization_rules_detailed(
         .rerun_detailed(&settings.account_ids, only_uncategorized)
         .await
         .map_err(|e| format!("Failed to re-run rules: {}", e))
+}
+
+/// What a rule not yet saved would match among the spending transactions.
+#[tauri::command]
+pub async fn preview_categorization_rule(
+    rule: NewCategorizationRule,
+    state: ProfileAccess,
+) -> Result<RulePreview, String> {
+    let context = state.context()?;
+    let settings = context
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !settings.enabled {
+        return Ok(RulePreview::default());
+    }
+    context
+        .categorization_rules_service()
+        .preview_rule(&settings.account_ids, rule)
+        .await
+        .map_err(|e| format!("Failed to preview rule: {}", e))
 }
 
 #[tauri::command]

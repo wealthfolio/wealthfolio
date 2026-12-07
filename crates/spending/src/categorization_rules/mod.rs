@@ -12,7 +12,7 @@ pub mod traits;
 pub use matcher::{compile_regex_pattern, match_rules, RuleMatch, MAX_REGEX_PATTERN_LEN};
 pub use model::{
     CategorizationRule, CategorizationRunSummary, NewCategorizationRule, RuleAmountOp,
-    RuleMatchType, UpdateCategorizationRule,
+    RuleMatchType, RulePreview, RulePreviewRow, UpdateCategorizationRule,
 };
 pub use presets::{ImportPresetResult, RemovePresetResult, RulePreset, RulePresetSummary};
 pub use service::{validate_rule_payees, CategorizationRulesService};
