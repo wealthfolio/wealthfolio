@@ -12,7 +12,8 @@ use wealthfolio_core::taxonomies::is_user_category_id;
 use wealthfolio_core::taxonomies::{
     AssetTaxonomyAssignment, Category, CategoryReferences, NewAssetTaxonomyAssignment, NewCategory,
     NewTaxonomy, Taxonomy, TaxonomyRepositoryTrait, TaxonomyWithCategories,
-    EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TRANSACTION_CATEGORY_TAXONOMY_IDS,
+    EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TOP_LEVEL_TARGET_TAXONOMY_IDS,
+    TRANSACTION_CATEGORY_TAXONOMY_IDS,
 };
 use wealthfolio_core::Result;
 
@@ -248,10 +249,27 @@ impl TaxonomyRepository {
                     .first::<(Option<String>, i32)>(conn)
                     .optional()
                     .map_err(StorageError::from)?;
-                if stored_place.is_some_and(|(parent_id, sort_order)| {
-                    parent_id != category.parent_id || sort_order != category.sort_order
-                }) {
+                if stored_place
+                    .as_ref()
+                    .is_some_and(|(parent_id, sort_order)| {
+                        *parent_id != category.parent_id || *sort_order != category.sort_order
+                    })
+                {
                     ensure_not_seeded(&taxonomy_id, &id)?;
+                }
+                // A target there weights top-level categories only, and would
+                // fail to save with a weight on one moved beneath another.
+                if category.parent_id.is_some()
+                    && stored_place.is_some_and(|(parent_id, _)| parent_id != category.parent_id)
+                    && TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id.as_str())
+                    && category_references(conn, &taxonomy_id, &id)?.allocation_targets > 0
+                {
+                    return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                        "A category an allocation target weights cannot move under another \
+                         category; remove its target weight first"
+                            .into(),
+                    )
+                    .into());
                 }
                 validate_category_tree(
                     conn,
@@ -1014,6 +1032,49 @@ mod tests {
             repo.delete_category("regions", &maghreb.id).await.unwrap(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_category_a_target_weights_cannot_move_beneath_another() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+        {
+            let mut conn = get_connection(&repo.pool).unwrap();
+            diesel::sql_query(
+                "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+                 VALUES ('t1', 'Regions', 'all', 'regions')",
+            )
+            .execute(&mut conn)
+            .unwrap();
+            diesel::sql_query(format!(
+                "INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+                 VALUES ('w1', 't1', 'regions', '{}', 10000)",
+                global.id
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        }
+
+        let result = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..global.clone()
+            })
+            .await;
+        assert!(result.is_err(), "the target would no longer save");
+
+        // Renaming it stays allowed.
+        let renamed = repo
+            .update_category(Category {
+                name: "Worldwide".to_string(),
+                ..global
+            })
+            .await
+            .unwrap();
+        assert_eq!(renamed.parent_id, None);
     }
 
     fn outbox_events(repo: &TaxonomyRepository) -> i64 {

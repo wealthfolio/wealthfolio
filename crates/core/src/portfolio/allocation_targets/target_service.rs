@@ -5,7 +5,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::errors::{Error as CoreError, Result as CoreResult, ValidationError};
-use crate::taxonomies::{Category, TaxonomyServiceTrait};
+use crate::taxonomies::{Category, TaxonomyServiceTrait, TOP_LEVEL_TARGET_TAXONOMY_IDS};
 
 use super::model::{
     AllocationTarget, AllocationTargetConstraint, AllocationTargetWeight, BandType,
@@ -204,10 +204,7 @@ impl AllocationTargetService {
     }
 
     fn requires_top_level_target_weights(taxonomy_id: &str) -> bool {
-        matches!(
-            taxonomy_id,
-            "asset_classes" | "industries_gics" | "regions" | "instrument_type"
-        )
+        TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id)
     }
 
     fn targetable_category_ids<'a>(

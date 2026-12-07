@@ -2206,21 +2206,36 @@ fn apply_custom_taxonomy_event(
             String::new()
         }
     };
+    // A category an allocation target still weights stays, with its ancestors,
+    // whose removal would cascade to it. Removing it would orphan the weight:
+    // replay defers foreign keys and does not check the weights table.
+    let removable = |column: &str| {
+        format!(
+            "{} AND {column} NOT IN (WITH RECURSIVE kept(id) AS (             SELECT category_id FROM allocation_target_weights WHERE taxonomy_id = '{tid}'              UNION SELECT c.parent_id FROM taxonomy_categories c JOIN kept ON c.id = kept.id              WHERE c.taxonomy_id = '{tid}' AND c.parent_id IS NOT NULL) SELECT id FROM kept)",
+            only_user_rows(column),
+            tid = escape_sqlite_str(taxonomy_id)
+        )
+    };
     match op {
         SyncOperation::Delete => {
+            let sweeps_categories = is_syncable_system_taxonomy_id(taxonomy_id);
             tombstone_spending_children_for_removed_categories(
                 conn,
                 taxonomy_id,
-                &only_user_rows("category_id"),
+                &if sweeps_categories {
+                    removable("category_id")
+                } else {
+                    only_user_rows("category_id")
+                },
                 event_id,
                 client_timestamp,
                 seq,
             )?;
-            let sql = if is_syncable_system_taxonomy_id(taxonomy_id) {
+            let sql = if sweeps_categories {
                 format!(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
                     escape_sqlite_str(taxonomy_id),
-                    only_user_rows("\"id\"")
+                    removable("\"id\"")
                 )
             } else {
                 format!(
@@ -2318,7 +2333,7 @@ fn apply_custom_taxonomy_event(
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
-                    &only_user_rows("category_id"),
+                    &removable("category_id"),
                     event_id,
                     client_timestamp,
                     seq,
@@ -2326,7 +2341,7 @@ fn apply_custom_taxonomy_event(
                 let sql = format!(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
                     escape_sqlite_str(taxonomy_id),
-                    only_user_rows("\"id\"")
+                    removable("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -2336,7 +2351,7 @@ fn apply_custom_taxonomy_event(
                 let category_clause = format!(
                     "AND category_id NOT IN ({}){}",
                     placeholders,
-                    only_user_rows("category_id")
+                    removable("category_id")
                 );
                 tombstone_spending_children_for_removed_categories(
                     conn,
@@ -2350,7 +2365,7 @@ fn apply_custom_taxonomy_event(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({}){}",
                     escape_sqlite_str(taxonomy_id),
                     placeholders,
-                    only_user_rows("\"id\"")
+                    removable("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -11068,6 +11083,68 @@ mod tests {
         .expect("apply empty regions bundle");
 
         assert_eq!(regions_category_rows(&mut conn), seeded);
+    }
+
+    #[tokio::test]
+    async fn a_bundle_keeps_a_weighted_category_and_its_parent() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let parent = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let weighted = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e02";
+        let other = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e03";
+
+        let mut bundle = custom_taxonomy_bundle(
+            "risk_category",
+            &[(parent, None), (weighted, Some(parent)), (other, None)],
+            "2026-03-01T00:00:00+00:00",
+        );
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "risk_category".to_string(),
+            SyncOperation::Update,
+            "evt-risk-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            bundle,
+        )
+        .await
+        .expect("apply risk bundle");
+
+        // A target on this device weights the nested category.
+        conn.batch_execute(&format!(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-risk', 'Risk', 'all', 'risk_category');
+             INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('weight-risk', 'target-risk', 'risk_category', '{weighted}', 10000)"
+        ))
+        .expect("insert target weight");
+
+        // Another device's bundle no longer holds any of them; only the
+        // category nothing weights goes.
+        let mut empty = custom_taxonomy_bundle("risk_category", &[], "2026-03-02T00:00:00+00:00");
+        empty["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "risk_category".to_string(),
+            SyncOperation::Update,
+            "evt-risk-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            empty,
+        )
+        .await
+        .expect("apply empty risk bundle");
+
+        let mut kept: Vec<String> = taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("risk_category"))
+            .filter(taxonomy_categories::id.eq_any([parent, weighted, other]))
+            .select(taxonomy_categories::id)
+            .load(&mut conn)
+            .expect("load risk categories");
+        kept.sort();
+        assert_eq!(kept, vec![parent.to_string(), weighted.to_string()]);
     }
 
     #[tokio::test]

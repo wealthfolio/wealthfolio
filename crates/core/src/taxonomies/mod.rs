@@ -23,6 +23,15 @@ pub const EXTENSIBLE_SYSTEM_TAXONOMY_IDS: [&str; 5] = [
     "risk_category",
 ];
 
+/// Hierarchical asset taxonomies whose allocation targets weight top-level
+/// categories only; their sub-categories roll up into them.
+pub const TOP_LEVEL_TARGET_TAXONOMY_IDS: [&str; 4] = [
+    "asset_classes",
+    "industries_gics",
+    "regions",
+    "instrument_type",
+];
+
 /// Whether a category id is one a user created. Categories created in the app
 /// get a hyphenated UUID; seeded ones carry readable codes such as `R1010` or
 /// `EQUITY_SECURITY`.
