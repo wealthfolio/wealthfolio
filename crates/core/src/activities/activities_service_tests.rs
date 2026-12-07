@@ -409,6 +409,14 @@ pub(crate) mod tests {
                             "Power Metals Corp.".to_string(),
                             "OAA1.SG".to_string(),
                         ))
+                    } else if source_symbol.eq_ignore_ascii_case("ENB") {
+                        Some((
+                            "ENB".to_string(),
+                            "XNYS".to_string(),
+                            "USD".to_string(),
+                            "Enbridge Inc.".to_string(),
+                            "ENB".to_string(),
+                        ))
                     } else if source_symbol.eq_ignore_ascii_case("VOD.L") {
                         Some((
                             "VOD".to_string(),
@@ -4351,19 +4359,40 @@ pub(crate) mod tests {
             Some("oaa1-xstu")
         );
         assert_eq!(asset_service.get_assets().unwrap().len(), 1);
-        assert!(
-            asset_service
-                .resolve_import_asset_input_batches
-                .lock()
-                .unwrap()
-                .is_empty(),
-            "searched for a listing"
-        );
     }
 
-    /// Sync asks no provider about option contracts or tickers it already
-    /// holds: they take the broker's currency or the stored asset's, and the
-    /// spec carries it, so creating the asset asks nothing either.
+    /// A ticker whose only stored listing is in another currency is searched,
+    /// not filed on that listing: a USD `ENB` trade belongs on the NYSE
+    /// listing, not the Toronto one the portfolio already holds.
+    #[tokio::test]
+    async fn sync_searches_a_ticker_whose_only_listing_is_in_another_currency() {
+        let account = create_test_account("acc-usd", "USD");
+        let mut toronto = create_test_asset_with_instrument(
+            "enb-xtse",
+            "ENB",
+            Some("XTSE"),
+            Some(InstrumentType::Equity),
+            "CAD",
+        );
+        toronto.instrument_key = Some("EQUITY:ENB@XTSE".to_string());
+        let (service, asset_service) = broker_sync_service(&account, vec![toronto]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "ENB", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        let linked = result.prepared[0].activity.get_symbol_id().unwrap();
+        let linked = assets.iter().find(|asset| asset.id == linked).unwrap();
+        assert_eq!(linked.instrument_key.as_deref(), Some("EQUITY:ENB@XNYS"));
+    }
+
+    /// Sync never searches for an option contract, and asks no provider the
+    /// currency of one or of a ticker it already holds: they take the broker's
+    /// currency or the stored asset's, and the spec carries it, so creating
+    /// the asset asks nothing either.
     #[tokio::test]
     async fn sync_asks_no_provider_about_options_or_stored_tickers() {
         let account = create_test_account("acc-usd", "USD");
@@ -4390,24 +4419,34 @@ pub(crate) mod tests {
         let mut option_buy = broker_buy(&account.id, "AAPL260116C00200000", "USD");
         option_buy.asset.as_mut().unwrap().instrument_type = Some("OPTION".to_string());
         option_buy.amount = Some(dec!(25000));
+        // An OCC ticker is an option even when the broker names no type.
+        let mut untyped_option_buy = broker_buy(&account.id, "MSFT260116P00300000", "USD");
+        untyped_option_buy.amount = Some(dec!(1500));
 
         let result = service
             .prepare_activities_for_sync(
-                vec![option_buy, broker_buy(&account.id, "OAA1", "USD")],
+                vec![
+                    option_buy,
+                    untyped_option_buy,
+                    broker_buy(&account.id, "OAA1", "USD"),
+                ],
                 &account,
             )
             .await
             .expect("sync preparation");
 
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert!(
-            asset_service
-                .resolve_import_asset_input_batches
-                .lock()
-                .unwrap()
-                .is_empty(),
-            "searched for a listing"
-        );
+        // `OAA1` is stored in EUR and traded from a USD account, so its listing
+        // is searched as before; no option contract is.
+        let searched: Vec<String> = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(|input| input.source_symbol.clone())
+            .collect();
+        assert_eq!(searched, vec!["OAA1".to_string()]);
         let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
         let spec_for = |symbol: &str| {
             batches[0]
@@ -4415,9 +4454,15 @@ pub(crate) mod tests {
                 .find(|spec| spec.instrument_symbol.as_deref() == Some(symbol))
                 .unwrap()
         };
-        let option = spec_for("AAPL260116C00200000");
-        assert_eq!(option.instrument_exchange_mic, None);
-        assert_eq!(option.requested_quote_ccy.as_deref(), Some("USD"));
+        for contract in ["AAPL260116C00200000", "MSFT260116P00300000"] {
+            let option = spec_for(contract);
+            assert_eq!(option.instrument_exchange_mic, None, "{contract}");
+            assert_eq!(
+                option.requested_quote_ccy.as_deref(),
+                Some("USD"),
+                "{contract}"
+            );
+        }
         let stored = spec_for("OAA1");
         assert_eq!(stored.id.as_deref(), Some("oaa1-xstu"));
         assert_eq!(stored.requested_quote_ccy.as_deref(), Some("EUR"));
