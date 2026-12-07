@@ -4489,16 +4489,36 @@ pub(crate) mod tests {
         assert_eq!(spec.requested_quote_ccy, None);
     }
 
-    /// Saving cash needs no asset, so a failed asset-list read doesn't stop
-    /// it; only sync, which searches by what it holds, refuses to go on.
+    /// A save goes on when the asset list can't be read, as it always has;
+    /// only sync, which searches by what it holds, refuses to.
     #[tokio::test]
-    async fn save_prepares_cash_when_the_asset_list_cannot_be_read() {
+    async fn save_goes_on_when_the_asset_list_cannot_be_read() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
+        let mut buy = broker_buy(&account.id, "AAPL", "USD");
+        let asset = buy.asset.as_mut().unwrap();
+        asset.exchange_mic = Some("XNAS".to_string());
+        asset.quote_ccy = Some("USD".to_string());
+
+        let result = service
+            .prepare_activities_for_save(vec![buy], &account)
+            .await
+            .expect("save preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.prepared.len(), 1);
+    }
+
+    /// Cash needs no asset, so a cash-only page doesn't read the asset list.
+    #[tokio::test]
+    async fn sync_reads_no_assets_for_a_cash_page() {
         let account = create_test_account("acc-usd", "USD");
         let (service, asset_service) = broker_sync_service(&account, Vec::new());
         *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
 
         let result = service
-            .prepare_activities_for_save(
+            .prepare_activities_for_sync(
                 vec![create_test_cash_create(
                     "cash-1",
                     &account.id,
@@ -4508,7 +4528,7 @@ pub(crate) mod tests {
                 &account,
             )
             .await
-            .expect("save preparation");
+            .expect("sync preparation");
 
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         assert_eq!(result.prepared.len(), 1);

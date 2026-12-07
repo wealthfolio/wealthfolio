@@ -9779,9 +9779,15 @@ impl ActivityService {
         let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
 
-        // A failed read must not look like an empty portfolio to sync: it
-        // would search for, and could create, assets the user already holds.
-        let stored_assets = StoredAssetIndex::new(if mode.allows_live_resolution() {
+        // Only rows with a symbol look up stored assets. A failed read must not
+        // look like an empty portfolio to sync: it would search for, and could
+        // create, assets the user already holds.
+        let needs_stored_assets = activities
+            .iter()
+            .any(|activity| activity.get_symbol_code().is_some_and(|s| !s.is_empty()));
+        let stored_assets = StoredAssetIndex::new(if !needs_stored_assets {
+            Vec::new()
+        } else if mode.allows_live_resolution() {
             self.asset_service.get_assets()?
         } else {
             self.asset_service.get_assets().unwrap_or_default()
