@@ -374,6 +374,7 @@ pub fn run() {
             commands::spending::set_unresolved_payees,
             commands::spending::list_similar_activities,
             commands::spending::resume_activity_payees,
+            commands::spending::restore_activity_payees,
             commands::spending::get_payee_suggestions,
             commands::spending::accept_payee_suggestions,
             commands::spending::undo_payee_suggestions,

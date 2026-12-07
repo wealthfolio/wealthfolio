@@ -270,6 +270,7 @@ impl AgentTool for SearchSpendingTransactions {
                 // What the app shows beside a payee is not for the assistant.
                 row: CashActivity {
                     payee_by_hand: false,
+                    payee_link: None,
                     suggested_payee_name: None,
                     ..row
                 },

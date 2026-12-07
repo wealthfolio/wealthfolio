@@ -269,6 +269,7 @@ export const COMMANDS: CommandMap = {
   accept_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions" },
   undo_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions/undo" },
   set_activity_payees: { method: "PUT", path: "/spending/activity-payees" },
+  restore_activity_payees: { method: "POST", path: "/spending/activity-payees/restore" },
   get_subscriptions: { method: "GET", path: "/spending/subscriptions" },
   decide_subscription: { method: "POST", path: "/spending/subscriptions" },
   update_subscription: { method: "PUT", path: "/spending/subscriptions" },
@@ -1646,6 +1647,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "set_activity_payees":
     case "set_unresolved_payees":
     case "resume_activity_payees":
+    case "restore_activity_payees":
     case "accept_payee_suggestions":
     case "undo_payee_suggestions":
       body = JSON.stringify(payload);

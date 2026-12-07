@@ -1418,7 +1418,9 @@
     "undoFailed": "Não foi possível desfazer. Pode unir ou eliminar beneficiários na página Beneficiários.",
     "moreTexts_one": "+{{count}} outro",
     "moreTexts_many": "+{{count}} outros",
-    "moreTexts_other": "+{{count}} outros"
+    "moreTexts_other": "+{{count}} outros",
+    "showTransactions": "Mostrar transações de {{name}}",
+    "transactionsFailed": "Não foi possível carregar as transações."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transação · {{average}} em média",

@@ -123,6 +123,36 @@ pub struct ActivityPayee {
     pub subscription_id: Option<String>,
 }
 
+/// The payee and source of a transaction's payee row, as stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeLinkState {
+    pub payee_id: Option<String>,
+    pub source: String,
+}
+
+impl PayeeLinkState {
+    pub fn validate(&self) -> Result<(), SpendingError> {
+        let known = [PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE, PAYEE_SOURCE_IMPORT];
+        if !known.contains(&self.source.as_str()) {
+            return Err(SpendingError::InvalidInput {
+                message: "Unknown payee source".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// A transaction whose payee the user cleared, and the payee row it had
+/// before, none when it had no row. Sent back to put the payee back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearedPayee {
+    pub activity_id: String,
+    #[serde(default)]
+    pub link: Option<PayeeLinkState>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PayeeMerge {

@@ -4,8 +4,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use super::{
-    ActivityPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory, PayeeHistoryLink,
-    UpdatePayee,
+    ActivityPayee, AutomaticPayeeAssignment, ClearedPayee, NewPayee, Payee, PayeeDirectory,
+    PayeeHistoryLink, UpdatePayee,
 };
 
 /// Writes check the payees they select inside their own transaction, in place
@@ -41,6 +41,11 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     ) -> Result<usize>;
     /// Makes the rows unresolved again, so the next pass can assign a payee.
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
+    /// Puts back what the rows held before the user cleared their payee: the
+    /// payee and its source as given, or no payee yet for one that had no
+    /// row. Only a row that is still cleared by hand when this writes is
+    /// changed. Returns how many were.
+    async fn restore_cleared(&self, cleared: Vec<ClearedPayee>) -> Result<usize>;
 
     /// Every link that says which payee a row's bank text was resolved to:
     /// set by hand or from an import, never by a rule, and rows the user

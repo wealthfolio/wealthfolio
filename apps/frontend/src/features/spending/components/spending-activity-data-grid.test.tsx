@@ -37,6 +37,7 @@ const harness = vi.hoisted(() => ({
   setPayee: vi.fn(),
   resumePayee: vi.fn(),
   restorePayees: vi.fn(),
+  restoreCleared: vi.fn(),
   sonnerSuccess: vi.fn(),
   saveActivities: vi.fn(),
   bulkAssign: vi.fn(),
@@ -146,6 +147,7 @@ function renderGrid(items: CashActivity[]) {
       onSetPayee={harness.setPayee}
       onResumePayee={harness.resumePayee}
       onRestorePayees={harness.restorePayees}
+      onRestoreCleared={harness.restoreCleared}
       items={items}
       accounts={[ACCOUNT]}
       categories={new Map()}
@@ -197,7 +199,11 @@ describe("SpendingActivityDataGrid", () => {
 
   it("changes the payee of saved rows only, and keeps the grid's edits", async () => {
     renderGrid([
-      activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
+      activity({
+        id: "a1",
+        payee: { id: "p-1", name: "Cafe" },
+        payeeLink: { payeeId: "p-1", source: "import" },
+      }),
       activity({ id: "a2", payeeByHand: true }),
       activity({
         id: "moved",
@@ -237,9 +243,15 @@ describe("SpendingActivityDataGrid", () => {
     ]);
     // Only the row whose payee was set by hand.
     expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
-    // Only the reset can be undone: what the user had set by hand is known.
+    // A new payee has no way back; "No payee" and the reset do.
     const undos = harness.sonnerSuccess.mock.calls.map(([, options]) => options?.action);
-    expect(undos.slice(0, 2)).toEqual([undefined, undefined]);
+    expect(undos[0]).toBeUndefined();
+    act(() => undos[1].onClick());
+    // Each row gets back the payee row it had, with its source.
+    expect(harness.restoreCleared).toHaveBeenCalledExactlyOnceWith([
+      { activityId: "a1", link: { payeeId: "p-1", source: "import" } },
+      { activityId: "a2", link: null },
+    ]);
     act(() => undos[2].onClick());
     expect(harness.restorePayees).toHaveBeenCalledExactlyOnceWith([
       { activityId: "a2", payeeId: null },

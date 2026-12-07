@@ -71,7 +71,7 @@ import {
 import { payeeUndoToast } from "../lib/payee";
 import { hasPayee, toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
-import type { HandPayee, PayeeValue } from "../types/payee";
+import type { ClearedPayee, HandPayee, PayeeValue } from "../types/payee";
 import { PayeeCommand, PayeePopover } from "./payee-picker";
 import { flattenTaxonomy } from "./quick-categorize-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
@@ -172,6 +172,8 @@ interface SpendingActivityDataGridProps extends SpendingGridRowActions {
   onResumePayee: (activityIds: string[]) => Promise<boolean>;
   /** Sets payees by hand again, as they were before they were reset. */
   onRestorePayees: (payees: HandPayee[]) => void;
+  /** Puts back the payees cleared by hand, as they were stored. */
+  onRestoreCleared: (cleared: ClearedPayee[]) => void;
   items: CashActivity[];
   /** Spending accounts, including inactive ones that rows may still use. */
   accounts: Account[];
@@ -197,6 +199,7 @@ export function SpendingActivityDataGrid({
   onSetPayee,
   onResumePayee,
   onRestorePayees,
+  onRestoreCleared,
   items,
   accounts,
   categories,
@@ -241,17 +244,32 @@ export function SpendingActivityDataGrid({
     async (
       ids: string[],
       change: (ids: string[]) => Promise<boolean>,
-      /** What the change replaced, when it can be put back. */
-      replaced?: HandPayee[],
+      /** Puts back what the change replaced, when it can be. */
+      undo?: () => void,
     ) => {
       if (ids.length > 0 && (await change(ids))) {
         sonnerToast.success(
           t("spending:payees.setCount", { count: ids.length }),
-          replaced && payeeUndoToast(t, () => onRestorePayees(replaced)),
+          undo && payeeUndoToast(t, undo),
         );
       }
     },
-    [t, onRestorePayees],
+    [t],
+  );
+  /** Clears payees by hand; the message offers to put them back as they were. */
+  const clearPayees = useCallback(
+    (ids: string[]) => {
+      const cleared = ids.map((activityId) => ({
+        activityId,
+        link: itemsById.get(activityId)?.payeeLink ?? null,
+      }));
+      return changePayees(
+        ids,
+        (changed) => onSetPayee(changed, null),
+        () => onRestoreCleared(cleared),
+      );
+    },
+    [changePayees, itemsById, onSetPayee, onRestoreCleared],
   );
   const serverRows = useMemo(
     () => items.map((item) => toSpendingGridRow(item, accountById.get(item.accountId))),
@@ -600,7 +618,11 @@ export function SpendingActivityDataGrid({
               onEditingChange={onEditingChange}
               selectedId={item.payee?.id}
               suggestedName={item.suggestedPayeeName}
-              onSet={(payee) => void changePayees([item.id], (ids) => onSetPayee(ids, payee))}
+              onSet={(payee) =>
+                void (payee
+                  ? changePayees([item.id], (ids) => onSetPayee(ids, payee))
+                  : clearPayees([item.id]))
+              }
               onResume={
                 item.payeeByHand ? () => void changePayees([item.id], onResumePayee) : undefined
               }
@@ -681,6 +703,7 @@ export function SpendingActivityDataGrid({
       originals,
       payeeNameOf,
       changePayees,
+      clearPayees,
       onSetPayee,
       onResumePayee,
       rowActions,
@@ -719,7 +742,7 @@ export function SpendingActivityDataGrid({
           return;
         }
       }
-      void changePayees(clearedPayees, (ids) => onSetPayee(ids, null));
+      void clearPayees(clearedPayees);
 
       const accountLookup = new Map(
         accounts.map((a) => [a.id, { id: a.id, name: a.name, currency: a.currency }]),
@@ -766,11 +789,10 @@ export function SpendingActivityDataGrid({
     [
       accountTypeOf,
       accounts,
-      changePayees,
+      clearPayees,
       fallbackCurrency,
       itemsById,
       markDirtyBatch,
-      onSetPayee,
       originals,
       resolveTransactionCurrency,
       rows,
@@ -1026,18 +1048,18 @@ export function SpendingActivityDataGrid({
                   : undefined
               }
               onSelect={(payee) => changePayees(payeeRowIds, (ids) => onSetPayee(ids, payee))}
-              onClear={() => changePayees(payeeRowIds, (ids) => onSetPayee(ids, null))}
+              onClear={() => clearPayees(payeeRowIds)}
               onResume={
                 handPayeeRowIds.length > 0
-                  ? () =>
-                      changePayees(
-                        handPayeeRowIds,
-                        onResumePayee,
-                        handPayeeRowIds.map((activityId) => ({
-                          activityId,
-                          payeeId: itemsById.get(activityId)?.payee?.id ?? null,
-                        })),
-                      )
+                  ? () => {
+                      const replaced = handPayeeRowIds.map((activityId) => ({
+                        activityId,
+                        payeeId: itemsById.get(activityId)?.payee?.id ?? null,
+                      }));
+                      return changePayees(handPayeeRowIds, onResumePayee, () =>
+                        onRestorePayees(replaced),
+                      );
+                    }
                   : undefined
               }
               trigger={

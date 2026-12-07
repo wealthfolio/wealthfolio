@@ -1087,6 +1087,7 @@ mod tests {
             payee: None,
             imported_payee: None,
             payee_by_hand: false,
+            payee_link: None,
             suggested_payee_name: None,
             transfer_link_status: None,
             net_amount: -10.0,

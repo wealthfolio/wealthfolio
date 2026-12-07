@@ -1326,7 +1326,9 @@
     "undone": "已撤销收款方。",
     "undoFailed": "无法撤销。你可以在收款方页面合并或删除收款方。",
     "moreTexts_one": "另外 {{count}} 条",
-    "moreTexts_other": "另外 {{count}} 条"
+    "moreTexts_other": "另外 {{count}} 条",
+    "showTransactions": "显示 {{name}} 的交易",
+    "transactionsFailed": "无法加载交易。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 笔交易 · 平均 {{average}}",

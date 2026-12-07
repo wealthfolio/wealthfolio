@@ -21,8 +21,9 @@ pub use activity_payees::{ActivityPayees, NO_PAYEE_FILTER};
 pub use directory::PayeeDirectory;
 pub use matching::{PayeeBankText, PayeeMatching};
 pub use model::{
-    validate_payee_name, ActivityPayee, NewPayee, Payee, PayeeListItem, PayeeMerge, PayeeSummary,
-    UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,
+    validate_payee_name, ActivityPayee, ClearedPayee, NewPayee, Payee, PayeeLinkState,
+    PayeeListItem, PayeeMerge, PayeeSummary, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
+    PAYEE_SOURCE_RULE,
 };
 pub use resolution::{
     accepts_automatic_payee, AutomaticPayee, AutomaticPayeeAssignment, PayeeHistory,

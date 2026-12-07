@@ -110,6 +110,7 @@ const suggestion: PayeeSuggestion = {
   key: "cafe",
   name: "Cafe",
   transactionCount: 3,
+  activityIds: ["a1", "a2", "a3"],
   total: 12,
   missingRates: false,
   texts: ["CAFE 1"],
