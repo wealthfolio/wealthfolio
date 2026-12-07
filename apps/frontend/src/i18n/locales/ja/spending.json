@@ -1326,7 +1326,9 @@
     "undone": "支払先を元に戻しました。",
     "undoFailed": "元に戻せませんでした。支払先ページで支払先を統合または削除できます。",
     "moreTexts_one": "他 {{count}} 件",
-    "moreTexts_other": "他 {{count}} 件"
+    "moreTexts_other": "他 {{count}} 件",
+    "showTransactions": "{{name}} の取引を表示",
+    "transactionsFailed": "取引を読み込めませんでした。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 件の取引 · 平均 {{average}}",

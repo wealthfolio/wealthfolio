@@ -32,7 +32,7 @@ use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, Upd
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
 use wealthfolio_spending::payees::{
     brands::{self, Brand},
-    NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
+    ClearedPayee, NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_spending::recurring::{
     NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
@@ -645,6 +645,25 @@ async fn resume_activity_payees(
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct RestorePayeesBody {
+    cleared: Vec<ClearedPayee>,
+}
+
+/// Puts back the payees of transactions the user cleared, each with the
+/// source it had. Returns how many were put back.
+async fn restore_activity_payees(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<RestorePayeesBody>,
+) -> ApiResult<Json<usize>> {
+    Ok(Json(
+        state
+            .cash_activity_service
+            .restore_cleared_payees(body.cleared)
+            .await?,
+    ))
+}
+
 /// The payees proposed for transactions without one.
 async fn get_payee_suggestions(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -1203,6 +1222,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/spending/activity-payees/unresolved",
             put(set_unresolved_payees),
+        )
+        .route(
+            "/spending/activity-payees/restore",
+            post(restore_activity_payees),
         )
         .route(
             "/spending/similar-activities/{activity_id}",

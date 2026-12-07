@@ -14,8 +14,9 @@ use wealthfolio_spending::categorization_rules::{
     UpdateCategorizationRule,
 };
 use wealthfolio_spending::payees::{
-    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, PayeeHistory,
-    PayeeRepositoryTrait, PayeeService, PayeeSummary, UpdatePayee,
+    accepts_automatic_payee, ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, ClearedPayee,
+    NewPayee, PayeeHistory, PayeeLinkState, PayeeRepositoryTrait, PayeeService, PayeeSummary,
+    UpdatePayee,
 };
 use wealthfolio_storage_sqlite::db::{self, get_connection};
 use wealthfolio_storage_sqlite::schema::{
@@ -349,6 +350,99 @@ async fn a_payee_change_keeps_the_recurring_payment() {
         (link.payee_id, link.subscription_id.as_deref()),
         (None, Some("sub-2"))
     );
+}
+
+/// A payee the user cleared is put back with the source it had: one a rule
+/// found is a rule's again, so a later run may change it and it is no
+/// correction, and a row that had none is unresolved again. Setting it by hand
+/// instead would make every one the user's own choice.
+#[tokio::test]
+async fn a_cleared_payee_is_put_back_with_its_source() {
+    let db = Db::new();
+    let (by_rule, chosen, newer) = (
+        db.create("By rule").await.id,
+        db.create("Chosen").await.id,
+        db.create("Newer").await.id,
+    );
+    let before = |link: Option<ActivityPayee>| {
+        link.map(|link| PayeeLinkState {
+            payee_id: link.payee_id,
+            source: link.source,
+        })
+    };
+    let state = async |activity: &str| before(db.link(activity).await);
+    let cleared = async |activity: &str| ClearedPayee {
+        activity_id: activity.to_string(),
+        link: state(activity).await,
+    };
+
+    // A rule's payee on the imported row, the user's own on the broker row,
+    // and no row at all on the plain one.
+    db.assign(IMPORTED, AutomaticPayee::Rule(by_rule.clone()), false)
+        .await;
+    db.repo
+        .set_manual(&[BROKER.to_string()], Some(chosen.clone()))
+        .await
+        .unwrap();
+    let was = [
+        cleared(IMPORTED).await,
+        cleared(BROKER).await,
+        cleared(PLAIN).await,
+    ];
+    assert_eq!(was[0].link.as_ref().unwrap().source, "rule");
+    assert_eq!(was[2].link, None);
+
+    let all = [IMPORTED, BROKER, PLAIN].map(str::to_string);
+    db.repo.set_manual(&all, None).await.unwrap();
+    for activity in &all {
+        let link = state(activity).await.unwrap();
+        assert_eq!((link.payee_id, link.source.as_str()), (None, "manual"));
+    }
+
+    assert_eq!(db.repo.restore_cleared(was.to_vec()).await.unwrap(), 3);
+    assert_eq!(state(IMPORTED).await, was[0].link);
+    assert_eq!(state(BROKER).await, was[1].link);
+    assert_eq!(state(PLAIN).await, None);
+    let link = db.link(IMPORTED).await.unwrap();
+    assert_eq!(link.imported_name.as_deref(), Some("CAFE*3021"));
+    // The rule's payee is automatic again: a run that overwrites may change it.
+    let directory = db.repo.directory().await.unwrap();
+    assert!(accepts_automatic_payee(Some(&link), &directory, true));
+    // None of it is a correction; only the user's own choice is in the history.
+    let history = db.repo.history().await.unwrap();
+    assert!(history.iter().all(|link| !link.by_hand));
+
+    // A row whose payee was chosen again since keeps that choice, and one
+    // that is not cleared is not touched.
+    db.repo.set_manual(&all, None).await.unwrap();
+    db.repo
+        .set_manual(&[IMPORTED.to_string()], Some(newer.clone()))
+        .await
+        .unwrap();
+    assert_eq!(db.repo.restore_cleared(was.to_vec()).await.unwrap(), 2);
+    let link = state(IMPORTED).await.unwrap();
+    assert_eq!(
+        (link.payee_id, link.source.as_str()),
+        (Some(newer), "manual")
+    );
+    assert_eq!(db.repo.restore_cleared(was.to_vec()).await.unwrap(), 0);
+
+    // One that was already cleared by hand stays as it is.
+    db.repo.set_manual(&all[..1], None).await.unwrap();
+    let again = [cleared(IMPORTED).await];
+    assert_eq!(db.repo.restore_cleared(again.to_vec()).await.unwrap(), 0);
+
+    // A payee that is gone is not put back: the row stays cleared.
+    let gone = ClearedPayee {
+        activity_id: IMPORTED.to_string(),
+        link: Some(PayeeLinkState {
+            payee_id: Some("deleted".into()),
+            source: "rule".into(),
+        }),
+    };
+    assert_eq!(db.repo.restore_cleared(vec![gone]).await.unwrap(), 0);
+    let link = state(IMPORTED).await.unwrap();
+    assert_eq!((link.payee_id, link.source.as_str()), (None, "manual"));
 }
 
 /// Undoing an accepted suggestion deletes the payee it created only when

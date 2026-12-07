@@ -42,9 +42,9 @@ use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
 use crate::payees::{
-    bank_text, normalize_payee, suggested_payee, validate_payee_name, ActivityPayees, NewPayee,
-    PayeeDirectory, PayeeRepositoryTrait, PayeeSummary, SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS,
-    PAYEE_SOURCE_MANUAL,
+    bank_text, normalize_payee, suggested_payee, validate_payee_name, ActivityPayees, ClearedPayee,
+    NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary, SuggestedPayee,
+    MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
 };
 use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
 use crate::settings::SpendingSettingsService;
@@ -145,6 +145,7 @@ impl CashActivityService {
             item.payee = payees.payee(id).map(PayeeSummary::from);
             item.imported_payee = payees.imported_name(id).map(str::to_string);
             item.payee_by_hand = payees.by_hand(id);
+            item.payee_link = payees.stored(id);
             item.suggested_payee_name = proposed_payee_name(item, &payees);
         }
         Ok(items)
@@ -249,6 +250,11 @@ impl CashActivityService {
                     total: decimal_to_f64(total.abs()),
                     missing_rates,
                     texts: group.texts(),
+                    activity_ids: group
+                        .rows
+                        .iter()
+                        .map(|row| row.activity.id.clone())
+                        .collect(),
                     name,
                     key,
                 }
@@ -367,6 +373,22 @@ impl CashActivityService {
             self.payees.delete_if_unused(payee_id).await?;
         }
         Ok(())
+    }
+
+    /// Puts back the payees of transactions the user cleared, each with the
+    /// source it had, so one a rule or an import found is automatic again and
+    /// no correction. A row whose payee was chosen again since keeps that
+    /// choice. Returns how many were put back.
+    pub async fn restore_cleared_payees(&self, cleared: Vec<ClearedPayee>) -> Result<usize> {
+        let ids: Vec<String> = cleared
+            .iter()
+            .map(|cleared| cleared.activity_id.clone())
+            .collect();
+        self.ensure_payee_batch(&ids).await?;
+        for link in cleared.iter().filter_map(|cleared| cleared.link.as_ref()) {
+            link.validate()?;
+        }
+        self.payees.restore_cleared(cleared).await
     }
 
     /// The accounts of transactions whose payees may all be changed.
@@ -692,6 +714,7 @@ impl CashActivityService {
                     payee: None,
                     imported_payee: None,
                     payee_by_hand: false,
+                    payee_link: None,
                     suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
@@ -1230,6 +1253,7 @@ impl CashActivityService {
                     payee: None,
                     imported_payee: None,
                     payee_by_hand: false,
+                    payee_link: None,
                     suggested_payee_name: None,
                     transfer_link_status,
                     net_amount: decimal_to_f64(net),
@@ -1354,6 +1378,7 @@ impl CashActivityService {
                     payee: None,
                     imported_payee: None,
                     payee_by_hand: false,
+                    payee_link: None,
                     suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
@@ -3632,8 +3657,48 @@ mod tests {
                 "STARBUCKS STORE 04287"
             ]
         );
+        // Each says which transactions it covers.
+        let mut covered = suggestions[0].activity_ids.clone();
+        covered.sort();
+        assert_eq!(covered, ["imported", "s1", "s2"]);
         assert!(payees.writes.load(std::sync::atomic::Ordering::SeqCst) == 0);
         assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
+    }
+
+    /// A cleared payee is put back with the source its row had, which must be
+    /// one the app writes, on transactions Spending covers.
+    #[tokio::test]
+    async fn a_cleared_payee_is_put_back_with_a_known_source_only() {
+        use crate::payees::{ClearedPayee, PayeeLinkState};
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Starbucks");
+        payees.set_link("s1", None, Some("STARBUCKS #77"), "manual");
+        let (service, _) = with_payees(
+            vec![described("s1", "WITHDRAWAL", 5, Some("STARBUCKS #77"))],
+            &payees,
+        );
+        let cleared = |activity: &str, source: &str| ClearedPayee {
+            activity_id: activity.into(),
+            link: Some(PayeeLinkState {
+                payee_id: Some("Starbucks".into()),
+                source: source.into(),
+            }),
+        };
+        let restore = |cleared| service.restore_cleared_payees(vec![cleared]);
+
+        assert!(restore(cleared("s1", "admin")).await.is_err());
+        assert!(restore(cleared("not-spending", "rule")).await.is_err());
+        let untouched = payees.links.lock().unwrap()["s1"].clone();
+        assert_eq!(
+            (untouched.payee_id, untouched.source.as_str()),
+            (None, "manual")
+        );
+
+        assert_eq!(restore(cleared("s1", "rule")).await.unwrap(), 1);
+        let rows = service.list(CashActivityFilter::default()).await.unwrap();
+        assert!(!rows[0].payee_by_hand);
+        assert_eq!(rows[0].payee_link, cleared("s1", "rule").link);
+        assert_eq!(restore(cleared("s1", "rule")).await.unwrap(), 0);
     }
 
     /// Two merchants whose names start alike are two suggestions, and

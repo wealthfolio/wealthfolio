@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -18,12 +18,17 @@ import {
   Icons,
   Input,
   PrivacyAmount,
+  Skeleton,
+  useDateFormatting,
 } from "@wealthfolio/ui";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 
+import { activityTexts } from "@/lib/activity-utils";
+import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
 
+import { searchCashActivities } from "../adapters/cash-activities";
 import { acceptPayeeSuggestions, undoPayeeSuggestions } from "../adapters/payees";
 import { usePayeeBrands, usePayeeIndex, usePayees, usePayeeSuggestions } from "../hooks/use-payees";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -40,6 +45,29 @@ export const PRESELECTED_SUGGESTIONS = 20;
  * limit. A payee accepting created is deleted with the last of its batches.
  */
 export const UNDO_BATCH = 1_000;
+
+/**
+ * What was accepted, as the fewest undo requests of at most
+ * {@link UNDO_BATCH} transactions each: one, unless the accept was large.
+ */
+export function undoRequests(applied: AppliedPayeeSuggestion[]): AppliedPayeeSuggestion[][] {
+  const requests: AppliedPayeeSuggestion[][] = [];
+  let room = 0;
+  for (const suggestion of applied) {
+    let rest = suggestion.activityIds;
+    while (rest.length > 0) {
+      if (room === 0) {
+        requests.push([]);
+        room = UNDO_BATCH;
+      }
+      const activityIds = rest.slice(0, room);
+      requests[requests.length - 1].push({ ...suggestion, activityIds });
+      room -= activityIds.length;
+      rest = rest.slice(activityIds.length);
+    }
+  }
+  return requests;
+}
 
 /**
  * Offers to review the payees found in the bank text of transactions without
@@ -107,6 +135,68 @@ export function PayeeSuggestionsCallout({
   );
 }
 
+/** The transactions of a suggestion listed at most, newest first. */
+export const SUGGESTION_TRANSACTIONS_SHOWN = 50;
+
+interface SuggestionTransactionsProps {
+  activityIds: string[];
+}
+
+/** The transactions a suggestion would get its payee on, loaded when opened. */
+function SuggestionTransactions({ activityIds }: SuggestionTransactionsProps) {
+  const { t } = useTranslation();
+  const { formatDate } = useDateFormatting();
+  const shown = activityIds.slice(0, SUGGESTION_TRANSACTIONS_SHOWN);
+  const { data, isError } = useQuery({
+    queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "payee-suggestion", shown],
+    queryFn: () =>
+      searchCashActivities({
+        activityIds: shown,
+        sortBy: "date",
+        sortDir: "desc",
+        limit: SUGGESTION_TRANSACTIONS_SHOWN,
+      }),
+  });
+  const more = activityIds.length - shown.length;
+  return (
+    <div className="bg-muted/40 ms-7 mt-2 rounded-md px-3 py-1 text-xs">
+      {isError ? (
+        <p className="text-muted-foreground py-1.5">
+          {t("spending:payeeSuggestions.transactionsFailed")}
+        </p>
+      ) : !data ? (
+        <Skeleton className="my-1.5 h-4" />
+      ) : (
+        <ul className="divide-border/60 divide-y">
+          {data.items.map((activity) => {
+            const { description, note } = activityTexts(activity.description, activity.notes);
+            return (
+              <li key={activity.id} className="flex items-center gap-3 py-1.5">
+                <span className="text-muted-foreground shrink-0 tabular-nums">
+                  {formatDate(activity.activityDate)}
+                </span>
+                <span dir="auto" className="min-w-0 flex-1 truncate rtl:text-right">
+                  {description ?? note ?? "—"}
+                </span>
+                <PrivacyAmount
+                  value={activity.netAmount}
+                  currency={activity.currency}
+                  className="shrink-0 tabular-nums"
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && (
+        <p className="text-muted-foreground py-1.5">
+          {t("spending:payeeSuggestions.moreTexts", { count: more })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface PayeeSuggestionsDialogProps {
   suggestions: PayeeSuggestion[];
   onClose: () => void;
@@ -136,12 +226,7 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
 
   const undo = async (applied: AppliedPayeeSuggestion[]) => {
     try {
-      for (const suggestion of applied) {
-        for (let start = 0; start < suggestion.activityIds.length; start += UNDO_BATCH) {
-          const activityIds = suggestion.activityIds.slice(start, start + UNDO_BATCH);
-          await undoPayeeSuggestions([{ ...suggestion, activityIds }]);
-        }
-      }
+      for (const request of undoRequests(applied)) await undoPayeeSuggestions(request);
       toast.success(t("spending:payeeSuggestions.undone"));
     } catch {
       toast.error(t("spending:payeeSuggestions.undoFailed"));
@@ -176,6 +261,14 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
       return next;
     });
   const allSelected = chosen.length === suggestions.length;
+  // The suggestions whose transactions are listed.
+  const [opened, setOpened] = useState(() => new Set<string>());
+  const toggleOpened = (key: string) =>
+    setOpened((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   return (
     <Dialog open onOpenChange={(open) => !open && !accept.isPending && onClose()}>
@@ -211,81 +304,97 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
                     : undefined;
               const brand = brands.find((candidate) => sameName(candidate.name, name));
               const [text, ...others] = suggestion.texts;
+              const open = opened.has(suggestion.key);
               return (
-                <li key={suggestion.key} className="flex items-center gap-3 px-4 py-2.5">
-                  <SelectionCheckbox
-                    checked={included}
-                    onCheckedChange={(on) => toggle(suggestion.key, on)}
-                    aria-label={t("spending:payeeSuggestions.include", { name: suggestion.name })}
-                  />
-                  <div
-                    className={cn(
-                      "flex min-w-0 flex-1 items-center gap-3 transition-opacity",
-                      !included && "opacity-50",
-                    )}
-                  >
-                    <PayeeAvatar
-                      payee={existing ?? { name, brandLogo: brand?.logo }}
-                      className="size-8"
+                <li key={suggestion.key} className="px-4 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <SelectionCheckbox
+                      checked={included}
+                      onCheckedChange={(on) => toggle(suggestion.key, on)}
+                      aria-label={t("spending:payeeSuggestions.include", { name: suggestion.name })}
                     />
-                    <div className="min-w-0 flex-1">
-                      {/* Reads as the name until it is pointed at or focused. */}
-                      <Input
-                        value={name}
-                        maxLength={MAX_PAYEE_NAME_LENGTH}
-                        dir="auto"
-                        aria-label={t("spending:payeeSuggestions.nameLabel", {
-                          name: suggestion.name,
-                        })}
-                        aria-invalid={included && !name.trim()}
-                        className="focus-visible:bg-input-bg -ms-2 border-transparent bg-transparent px-2 font-medium shadow-none [--input-height:1.75rem] hover:border-(color:--field-border) focus-visible:border-(color:--field-border) rtl:text-right dark:bg-transparent"
-                        onChange={(event) =>
-                          setNames((current) =>
-                            new Map(current).set(suggestion.key, event.target.value),
-                          )
-                        }
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-3 transition-opacity",
+                        !included && "opacity-50",
+                      )}
+                    >
+                      <PayeeAvatar
+                        payee={existing ?? { name, brandLogo: brand?.logo }}
+                        className="size-8"
                       />
-                      <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-                        {existing && (
-                          <Badge
-                            variant="secondary"
-                            className="text-foreground h-auto max-w-[60%] shrink-0 rounded-sm px-1 font-normal break-words whitespace-normal"
-                          >
-                            {/* A name it had before a merge says which payee it goes to. */}
-                            {sameName(existing.name, name)
-                              ? t("spending:payeeSuggestions.existing")
-                              : t("spending:payeeSuggestions.existingNamed", {
-                                  name: existing.name,
-                                })}
-                          </Badge>
-                        )}
-                        <span
-                          className="truncate rtl:text-right"
+                      <div className="min-w-0 flex-1">
+                        {/* Reads as the name until it is pointed at or focused. */}
+                        <Input
+                          value={name}
+                          maxLength={MAX_PAYEE_NAME_LENGTH}
                           dir="auto"
-                          title={suggestion.texts.join("\n")}
-                        >
-                          {text}
-                        </span>
-                        {others.length > 0 && (
-                          <span className="shrink-0">
-                            {t("spending:payeeSuggestions.moreTexts", { count: others.length })}
+                          aria-label={t("spending:payeeSuggestions.nameLabel", {
+                            name: suggestion.name,
+                          })}
+                          aria-invalid={included && !name.trim()}
+                          className="focus-visible:bg-input-bg -ms-2 border-transparent bg-transparent px-2 font-medium shadow-none [--input-height:1.75rem] hover:border-(color:--field-border) focus-visible:border-(color:--field-border) rtl:text-right dark:bg-transparent"
+                          onChange={(event) =>
+                            setNames((current) =>
+                              new Map(current).set(suggestion.key, event.target.value),
+                            )
+                          }
+                        />
+                        <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+                          {existing && (
+                            <Badge
+                              variant="secondary"
+                              className="text-foreground h-auto max-w-[60%] shrink-0 rounded-sm px-1 font-normal break-words whitespace-normal"
+                            >
+                              {/* A name it had before a merge says which payee it goes to. */}
+                              {sameName(existing.name, name)
+                                ? t("spending:payeeSuggestions.existing")
+                                : t("spending:payeeSuggestions.existingNamed", {
+                                    name: existing.name,
+                                  })}
+                            </Badge>
+                          )}
+                          <span
+                            className="truncate rtl:text-right"
+                            dir="auto"
+                            title={suggestion.texts.join("\n")}
+                          >
+                            {text}
                           </span>
-                        )}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-end">
-                      <PrivacyAmount
-                        value={suggestion.total}
-                        currency={currency}
-                        className="block text-sm tabular-nums"
-                      />
-                      <span className="text-muted-foreground text-xs">
-                        {t("spending:payees.transactionCount", {
-                          count: suggestion.transactionCount,
-                        })}
-                      </span>
+                          {others.length > 0 && (
+                            <span className="shrink-0">
+                              {t("spending:payeeSuggestions.moreTexts", { count: others.length })}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-end">
+                        <PrivacyAmount
+                          value={suggestion.total}
+                          currency={currency}
+                          className="block text-sm tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          aria-label={t("spending:payeeSuggestions.showTransactions", {
+                            name: suggestion.name,
+                          })}
+                          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring ms-auto flex items-center gap-0.5 rounded-sm text-xs underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:outline-none"
+                          onClick={() => toggleOpened(suggestion.key)}
+                        >
+                          {t("spending:payees.transactionCount", {
+                            count: suggestion.transactionCount,
+                          })}
+                          <Icons.ChevronDown
+                            aria-hidden="true"
+                            className={cn("size-3 transition-transform", open && "rotate-180")}
+                          />
+                        </button>
+                      </div>
                     </div>
                   </div>
+                  {open && <SuggestionTransactions activityIds={suggestion.activityIds} />}
                 </li>
               );
             })}

@@ -1337,7 +1337,9 @@
     "undone": "已復原收款方。",
     "undoFailed": "無法復原。你可以在收款方頁面合併或刪除收款方。",
     "moreTexts_one": "另外 {{count}} 筆",
-    "moreTexts_other": "另外 {{count}} 筆"
+    "moreTexts_other": "另外 {{count}} 筆",
+    "showTransactions": "顯示 {{name}} 的交易",
+    "transactionsFailed": "無法載入交易。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 筆交易 · 平均 {{average}}",

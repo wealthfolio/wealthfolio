@@ -1,5 +1,5 @@
 import type { Activity } from "@/lib/types";
-import type { PayeeSummary } from "./payee";
+import type { PayeeLinkState, PayeeSummary } from "./payee";
 
 export interface CashActivityFilter {
   accountIds?: string[];
@@ -103,6 +103,8 @@ export interface CashActivity extends Activity {
   importedPayee?: string | null;
   /** The user set or cleared the payee by hand. */
   payeeByHand?: boolean;
+  /** The payee row as stored: what puts the payee back after it is cleared. */
+  payeeLink?: PayeeLinkState | null;
   /**
    * The payee name proposed from the bank text while there is no payee: as a
    * payee that already has it writes it, else as the text gives it.

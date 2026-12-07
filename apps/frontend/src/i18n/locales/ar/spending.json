@@ -1661,7 +1661,9 @@
     "moreTexts_two": "+{{count}} أخريان",
     "moreTexts_few": "+{{count}} أخرى",
     "moreTexts_many": "+{{count}} أخرى",
-    "moreTexts_other": "+{{count}} أخرى"
+    "moreTexts_other": "+{{count}} أخرى",
+    "showTransactions": "عرض معاملات {{name}}",
+    "transactionsFailed": "تعذّر تحميل المعاملات."
   },
   "payeeInsight": {
     "transactionsAverage_zero": "لا معاملات · {{average}} في المتوسط",

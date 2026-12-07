@@ -1326,7 +1326,9 @@
     "undone": "수취인을 되돌렸습니다.",
     "undoFailed": "되돌리지 못했습니다. 수취인 페이지에서 수취인을 병합하거나 삭제할 수 있습니다.",
     "moreTexts_one": "외 {{count}}개",
-    "moreTexts_other": "외 {{count}}개"
+    "moreTexts_other": "외 {{count}}개",
+    "showTransactions": "{{name}} 거래 보기",
+    "transactionsFailed": "거래를 불러오지 못했습니다."
   },
   "payeeInsight": {
     "transactionsAverage_one": "거래 {{count}}건 · 평균 {{average}}",

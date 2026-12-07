@@ -26,9 +26,9 @@ use wealthfolio_core::errors::ValidationError;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::payees::{
     accepts_automatic_payee, bank_text, brands, normalize_payee_name, validate_payee_name,
-    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, NewPayee, Payee, PayeeDirectory,
-    PayeeHistoryLink, PayeeMerge, PayeeRepositoryTrait, UpdatePayee, PAYEE_SOURCE_IMPORT,
-    PAYEE_SOURCE_MANUAL,
+    ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, ClearedPayee, NewPayee, Payee,
+    PayeeDirectory, PayeeHistoryLink, PayeeLinkState, PayeeMerge, PayeeRepositoryTrait,
+    UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
 };
 
 /// Every field is in every payload, null included, so a cleared one is
@@ -267,6 +267,34 @@ fn by_hand(
         created_at,
         updated_at: now.to_string(),
     }
+}
+
+/// Makes a row unresolved, so the next pass can assign a payee. The row stays
+/// while it holds something besides the payee: the imported name, or the
+/// recurring payment.
+fn unresolve(
+    tx: &mut DbWriteTx<'_>,
+    existing: ActivityPayeeDB,
+    now: &str,
+) -> wealthfolio_core::Result<()> {
+    if existing.imported_name.is_some() || existing.subscription_id.is_some() {
+        let row = ActivityPayeeDB {
+            payee_id: None,
+            source: PAYEE_SOURCE_IMPORT.to_string(),
+            updated_at: now.to_string(),
+            ..existing
+        };
+        return save_link(tx, &row);
+    }
+    let activity_id = existing.activity_id;
+    let should_sync = should_sync_activity_local_id_outbox(tx.conn(), &activity_id)?;
+    diesel::delete(spending_activity_payees::table.find(&activity_id))
+        .execute(tx.conn())
+        .map_err(StorageError::from)?;
+    if should_sync {
+        tx.delete::<ActivityPayeeDB>(activity_id);
+    }
+    Ok(())
 }
 
 /// Writes an activity's payee row and sends it when the activity's rows sync.
@@ -607,34 +635,62 @@ impl PayeeRepositoryTrait for PayeeRepository {
             .exec_tx(move |tx| {
                 let now = chrono::Utc::now().to_rfc3339();
                 for activity_id in activity_ids {
-                    let Some(existing) = find_link(tx.conn(), &activity_id)? else {
-                        continue;
-                    };
-                    // The row stays while it holds something besides the
-                    // payee: the imported name, or the recurring payment.
-                    if existing.imported_name.is_some() || existing.subscription_id.is_some() {
-                        let row = ActivityPayeeDB {
-                            payee_id: None,
-                            source: PAYEE_SOURCE_IMPORT.to_string(),
-                            updated_at: now.clone(),
-                            ..existing
-                        };
-                        save_link(tx, &row)?;
-                        continue;
-                    }
-                    let should_sync =
-                        should_sync_activity_local_id_outbox(tx.conn(), &activity_id)?;
-                    diesel::delete(spending_activity_payees::table.find(&activity_id))
-                        .execute(tx.conn())
-                        .map_err(StorageError::from)?;
-                    if should_sync {
-                        tx.delete::<ActivityPayeeDB>(activity_id);
+                    if let Some(existing) = find_link(tx.conn(), &activity_id)? {
+                        unresolve(tx, existing, &now)?;
                     }
                 }
                 Ok(())
             })
             .await?;
         Ok(())
+    }
+
+    async fn restore_cleared(&self, cleared: Vec<ClearedPayee>) -> Result<usize> {
+        let restored = self
+            .writer
+            .exec_tx(move |tx| {
+                let now = chrono::Utc::now().to_rfc3339();
+                let by_hand = |link: &PayeeLinkState| link.source == PAYEE_SOURCE_MANUAL;
+                let payees = load_directory(tx.conn())?;
+                let mut restored = 0;
+                for ClearedPayee { activity_id, link } in cleared {
+                    let Some(existing) = find_link(tx.conn(), &activity_id)? else {
+                        continue;
+                    };
+                    // A payee chosen since, or another change, is newer.
+                    if existing.source != PAYEE_SOURCE_MANUAL || existing.payee_id.is_some() {
+                        continue;
+                    }
+                    match link {
+                        // It was cleared by hand before, as it is now.
+                        Some(link) if link.payee_id.is_none() && by_hand(&link) => continue,
+                        // A payee deleted since, or one this device never
+                        // had, is not put back: the row stays cleared.
+                        Some(link)
+                            if link
+                                .payee_id
+                                .as_deref()
+                                .is_some_and(|id| payees.get(id).is_none()) =>
+                        {
+                            continue
+                        }
+                        Some(link) => {
+                            let row = ActivityPayeeDB {
+                                payee_id: link.payee_id,
+                                source: link.source,
+                                updated_at: now.clone(),
+                                ..existing
+                            };
+                            save_link(tx, &row)?;
+                        }
+                        None => unresolve(tx, existing, &now)?,
+                    }
+                    restored += 1;
+                }
+                Ok(restored)
+            })
+            .await?;
+        Ok(restored)
     }
 
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {

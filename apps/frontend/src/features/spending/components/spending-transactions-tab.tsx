@@ -123,7 +123,11 @@ import {
   useUnassignActivityCategory,
 } from "../hooks/use-cash-activities";
 import { usePayeeFilterOptions } from "../hooks/use-payee-filter-options";
-import { useResumeActivityPayees, useSetActivityPayees } from "../hooks/use-payees";
+import {
+  useRestoreClearedPayees,
+  useResumeActivityPayees,
+  useSetActivityPayees,
+} from "../hooks/use-payees";
 import { useEventTypes, useSpendingEvents } from "../hooks/use-spending-events";
 import type { HandPayee, PayeeValue } from "../types/payee";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
@@ -485,6 +489,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const setEventMutation = useSetActivityEvent();
     const { offerCategory, offerPayee, dialogs: followUps } = useTransactionFollowUps();
     const { mutateAsync: setPayees } = useSetActivityPayees();
+    const { mutate: restoreCleared } = useRestoreClearedPayees();
     const { mutateAsync: resumePayees } = useResumeActivityPayees();
     const payeeOptions = usePayeeFilterOptions();
 
@@ -911,6 +916,10 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       rows
         .filter((row) => selectedRowIds.has(row.activity.id) && hasPayee(row.activity))
         .map((row) => row.activity.id);
+    const clearedPayees = (ids: string[]) => {
+      const links = new Map(rows.map((row) => [row.activity.id, row.activity.payeeLink]));
+      return ids.map((activityId) => ({ activityId, link: links.get(activityId) ?? null }));
+    };
     /** Only a payee the user set or cleared by hand can be reset. */
     const handPayees: HandPayee[] = rows
       .filter(
@@ -922,15 +931,15 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const handleBulkPayee = async (
       change: (ids: string[]) => Promise<boolean>,
       ids = bulkPayeeIds(),
-      /** What the change replaced, when it can be put back. */
-      replaced?: HandPayee[],
+      /** Puts back what the change replaced, when it can be. */
+      undo?: () => void,
     ) => {
       // Kept on a failure, so the selection can be tried again.
       if (ids.length > 0 && !(await change(ids))) return;
       if (ids.length > 0) {
         toast.success(
           t("spending:payees.setCount", { count: ids.length }),
-          replaced && payeeUndoToast(t, () => void handleRestorePayees(replaced)),
+          undo && payeeUndoToast(t, undo),
         );
       }
       setSelectedRowIds(new Set());
@@ -1417,14 +1426,24 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             categoryScope={bulkCategoryScope}
             onCategorize={handleBulkCategorize}
             onTagEvent={handleBulkSetEvent}
-            onSetPayee={(payee) => handleBulkPayee((ids) => handleSetPayee(ids, payee))}
+            onSetPayee={(payee) => {
+              const ids = bulkPayeeIds();
+              // "No payee" can be undone: each row gets back the payee and
+              // the source it had.
+              const cleared = payee ? undefined : clearedPayees(ids);
+              return handleBulkPayee(
+                (changed) => handleSetPayee(changed, payee),
+                ids,
+                cleared && (() => restoreCleared(cleared)),
+              );
+            }}
             onResumePayee={
               handPayees.length > 0
                 ? () =>
                     handleBulkPayee(
                       handleResumePayee,
                       handPayees.map((link) => link.activityId),
-                      handPayees,
+                      () => void handleRestorePayees(handPayees),
                     )
                 : undefined
             }
@@ -1461,6 +1480,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             onSetPayee={handleSetPayee}
             onResumePayee={handleResumePayee}
             onRestorePayees={handleRestorePayees}
+            onRestoreCleared={restoreCleared}
             items={gridPage.items}
             accounts={spendingAccounts}
             categories={allCategories}
