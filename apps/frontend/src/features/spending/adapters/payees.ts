@@ -6,6 +6,7 @@ import type {
   NewPayee,
   Payee,
   PayeeBrand,
+  PayeeMatching,
   PayeeSuggestion,
   PayeeSummary,
   PayeeUsage,
@@ -72,6 +73,16 @@ export const getPayeeUsage = async (): Promise<PayeeUsage[]> => {
     return await invoke<PayeeUsage[]>("get_payee_usage");
   } catch (e) {
     logger.error("Error fetching payee usage.");
+    throw e;
+  }
+};
+
+/** The bank texts that find a payee for new transactions. */
+export const getPayeeMatching = async (id: string): Promise<PayeeMatching> => {
+  try {
+    return await invoke<PayeeMatching>("get_payee_matching", { id });
+  } catch (e) {
+    logger.error("Error loading payee matching.");
     throw e;
   }
 };

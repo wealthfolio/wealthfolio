@@ -3,8 +3,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::{
-    brands, validate_payee_name, NewPayee, PayeeListItem, PayeeRepositoryTrait, PayeeSummary,
-    UpdatePayee,
+    brands, validate_payee_name, NewPayee, PayeeHistory, PayeeListItem, PayeeMatching,
+    PayeeRepositoryTrait, PayeeSummary, UpdatePayee,
 };
 use crate::error::SpendingError;
 
@@ -66,11 +66,64 @@ impl PayeeService {
         Ok(self.repo.directory().await?.lookalikes())
     }
 
+    /// The bank texts that find the payee a stored reference stands for, as
+    /// [`PayeeMatching`] reads them.
+    pub async fn matching(&self, id: &str) -> Result<PayeeMatching> {
+        let directory = self.repo.directory().await?;
+        let Some(payee_id) = directory.canonical_id(id) else {
+            return Err(SpendingError::NotFound {
+                entity: "Payee",
+                id: id.to_string(),
+            }
+            .into());
+        };
+        let links = self.repo.history().await?;
+        let history = PayeeHistory::new(&links, &directory);
+        Ok(PayeeMatching::new(payee_id, &links, &directory, &history))
+    }
+
     pub async fn merge(&self, source_id: &str, target_id: &str) -> Result<()> {
         self.repo.merge(source_id, target_id).await
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {
         self.repo.delete(id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::payees::testing::MemoryPayees;
+    use crate::payees::{PayeeBankText, PayeeMerge, PAYEE_SOURCE_MANUAL};
+
+    #[tokio::test]
+    async fn matching_reads_a_merged_payee_as_the_one_shown_and_refuses_an_unknown_one() {
+        let repo = Arc::new(MemoryPayees::default());
+        for id in ["shop", "old-shop"] {
+            repo.add_payee(id);
+        }
+        repo.merges.lock().unwrap().push(PayeeMerge {
+            source_id: "old-shop".into(),
+            target_id: "shop".into(),
+        });
+        for (activity, payee) in [("a1", "shop"), ("a2", "old-shop")] {
+            repo.set_link(activity, Some(payee), None, PAYEE_SOURCE_MANUAL);
+            repo.texts
+                .lock()
+                .unwrap()
+                .insert(activity.into(), "CORNER SHOP".into());
+        }
+        let service = PayeeService::new(repo);
+
+        let matching = service.matching("old-shop").await.unwrap();
+        assert_eq!(
+            matching.texts,
+            [PayeeBankText {
+                text: "CORNER SHOP".into(),
+                transaction_count: 2,
+            }]
+        );
+        assert!(service.matching("gone").await.is_err());
     }
 }

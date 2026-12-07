@@ -8,6 +8,7 @@
 mod activity_payees;
 pub mod brands;
 mod directory;
+mod matching;
 mod model;
 mod resolution;
 mod service;
@@ -18,6 +19,7 @@ mod traits;
 
 pub use activity_payees::{ActivityPayees, NO_PAYEE_FILTER};
 pub use directory::PayeeDirectory;
+pub use matching::{PayeeBankText, PayeeMatching};
 pub use model::{
     validate_payee_name, ActivityPayee, NewPayee, Payee, PayeeListItem, PayeeMerge, PayeeSummary,
     UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,

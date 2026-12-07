@@ -9,6 +9,7 @@ import {
   createPayee,
   deletePayee,
   getLookalikePayees,
+  getPayeeMatching,
   getPayeeSuggestions,
   getPayeeUsage,
   listPayeeBrands,
@@ -24,6 +25,7 @@ import type {
   NewPayee,
   Payee,
   PayeeBrand,
+  PayeeMatching,
   PayeeSuggestion,
   PayeeSummary,
   PayeeUsage,
@@ -62,6 +64,15 @@ export function useLookalikePayees() {
     // Under the payees' key, so what changes payees refreshes this too.
     queryKey: [QueryKeys.SPENDING_PAYEES, "lookalikes"],
     queryFn: getLookalikePayees,
+  });
+}
+
+/** The bank texts that find a payee for new transactions. */
+export function usePayeeMatching(payeeId: string) {
+  return useQuery<PayeeMatching, Error>({
+    // Under the payees' key, so what changes payees refreshes this too.
+    queryKey: [QueryKeys.SPENDING_PAYEES, "matching", payeeId],
+    queryFn: () => getPayeeMatching(payeeId),
   });
 }
 

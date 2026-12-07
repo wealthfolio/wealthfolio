@@ -7,7 +7,7 @@ import {
   useCategorizationRuleMutations,
   useCategorizationRules,
 } from "../hooks/use-categorization-rules";
-import { useCreatePayee, usePayeeIndex } from "../hooks/use-payees";
+import { useCreatePayee, usePayeeIndex, usePayeeMatching } from "../hooks/use-payees";
 import { useRuleFormOptions } from "../hooks/use-rule-form-options";
 import type { Payee } from "../types/payee";
 import type { CategorizationRule } from "../types/rule";
@@ -18,9 +18,14 @@ import { RuleItem } from "./rule-item";
 /** A rule that sets a payee sets no category. */
 const NO_CATEGORIES = {};
 
+/** Bank texts listed before the rest are counted. */
+const SHOWN_TEXTS = 5;
+
 /**
- * The rules that set this payee on transactions whose text matches. They
- * live here rather than with the rules that set categories.
+ * What finds this payee for a new transaction: the bank texts its history
+ * resolves to it, then the rules that set it on transactions whose text
+ * matches. The rules live here rather than with the rules that set
+ * categories.
  */
 export function PayeeMatchingRules({ payee }: { payee: Payee }) {
   const { t } = useTranslation();
@@ -44,6 +49,7 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
           {t("spending:payees.addMatchingRule")}
         </Button>
       </div>
+      <PayeeBankTexts payeeId={payee.id} />
       {isError ? (
         <p className="text-muted-foreground text-xs">{t("settings:spending.rules.load_error")}</p>
       ) : matching.length === 0 ? (
@@ -70,6 +76,43 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
         />
       )}
     </section>
+  );
+}
+
+/** The bank texts that find this payee; nothing until they load. */
+function PayeeBankTexts({ payeeId }: { payeeId: string }) {
+  const { t } = useTranslation();
+  const { data } = usePayeeMatching(payeeId);
+  if (!data) return null;
+  const shown = data.texts.slice(0, SHOWN_TEXTS);
+  const hidden = data.texts.length - shown.length;
+  return (
+    <div className="space-y-2">
+      <p className="text-muted-foreground text-xs">
+        {shown.length > 0
+          ? t("spending:payees.matchingTexts")
+          : t("spending:payees.matchingNoTexts")}
+      </p>
+      {shown.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {shown.map(({ text, transactionCount }) => (
+            <li key={text} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+              <code dir="auto" className="min-w-0 truncate font-mono">
+                {text}
+              </code>
+              <span className="text-muted-foreground shrink-0">
+                {t("spending:payees.transactionCount", { count: transactionCount })}
+              </span>
+            </li>
+          ))}
+          {hidden > 0 && (
+            <li className="text-muted-foreground px-3 py-2 text-xs">
+              {t("spending:payees.moreTexts", { count: hidden })}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
   );
 }
 
