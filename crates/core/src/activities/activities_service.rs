@@ -4331,46 +4331,40 @@ impl ActivityService {
             .collect()
     }
 
-    /// The exchange broker sync gives a stored equity ticker that arrives
-    /// without one, by upper-case ticker:
-    /// - one listing holds the ticker: that listing, so new trades stay on the
-    ///   asset already holding it;
-    /// - no listing does: none, however the asset is priced. The user cleared
-    ///   the exchange or none was ever known, and a search can file a private
-    ///   fund such as Fidelity's `OAA1` under an unrelated company's listing.
-    ///
-    /// Tickers on several listings, or not stored, are absent: sync searches.
-    fn stored_equity_listings(assets: &[Asset]) -> HashMap<String, Option<String>> {
-        let mut listings: HashMap<String, HashSet<String>> = HashMap::new();
-        for asset in assets
-            .iter()
-            .filter(|asset| asset.instrument_type == Some(InstrumentType::Equity))
-        {
-            let Some(ticker) = asset
+    /// Upper-case tickers broker sync doesn't search a listing for: an equity
+    /// has no exchange and no asset of that ticker is on a listing, however the
+    /// asset is priced. The user cleared the exchange or none was ever known,
+    /// and a search can file a private fund such as Fidelity's `OAA1` under an
+    /// unrelated company's listing.
+    fn tickers_kept_without_exchange(assets: &[Asset]) -> HashSet<String> {
+        let ticker = |asset: &Asset| {
+            asset
                 .instrument_symbol
                 .as_deref()
                 .map(|symbol| symbol.trim().to_uppercase())
                 .filter(|symbol| !symbol.is_empty())
-            else {
-                continue;
-            };
-            let exchanges = listings.entry(ticker).or_default();
-            if let Some(mic) = asset
+        };
+        let has_exchange = |asset: &Asset| {
+            asset
                 .instrument_exchange_mic
                 .as_deref()
-                .map(str::trim)
-                .filter(|mic| !mic.is_empty())
-            {
-                exchanges.insert(mic.to_uppercase());
-            }
-        }
-        listings
+                .is_some_and(|mic| !mic.trim().is_empty())
+        };
+        let equities: Vec<&Asset> = assets
+            .iter()
+            .filter(|asset| asset.instrument_type == Some(InstrumentType::Equity))
+            .collect();
+        let listed: HashSet<String> = equities
+            .iter()
+            .copied()
+            .filter(|asset| has_exchange(asset))
+            .filter_map(ticker)
+            .collect();
+        equities
             .into_iter()
-            .filter_map(|(ticker, exchanges)| match exchanges.len() {
-                0 => Some((ticker, None)),
-                1 => Some((ticker, exchanges.into_iter().next())),
-                _ => None,
-            })
+            .filter(|asset| !has_exchange(asset))
+            .filter_map(ticker)
+            .filter(|symbol| !listed.contains(symbol))
             .collect()
     }
 
@@ -9789,49 +9783,41 @@ impl ActivityService {
         // search for, and could create, assets the user already holds.
         let stored_assets = StoredAssetIndex::new(self.asset_service.get_assets()?);
 
-        // 1. Exchanges for symbols sent without one, when live resolution is
-        // enabled. A ticker already stored keeps its asset's listing; only a
-        // new one is searched. Options never are: OCC symbols carry no venue.
+        // 1. Batch resolve symbols → MICs when live resolution is enabled.
+        // Options are never searched: OCC symbols carry no venue.
         let symbol_mic_cache: HashMap<String, Option<String>> = if mode.allows_live_resolution() {
-            let stored_listings = Self::stored_equity_listings(&stored_assets.assets);
-            let mut symbol_mic_cache = HashMap::new();
-            let mut symbols_to_resolve: HashSet<SymbolResolutionKey> = HashSet::new();
-            for activity in &activities {
-                let Some(symbol) = activity.get_symbol_code() else {
-                    continue;
-                };
-                let has_mic = activity.get_exchange_mic().is_some();
-                let instrument_type_input =
-                    Self::parse_instrument_type(activity.get_instrument_type());
-                let takes_no_exchange = matches!(
-                    instrument_type_input,
-                    Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
-                );
-                let is_cash = symbol.starts_with("CASH:");
-                if has_mic || is_cash || takes_no_exchange {
-                    continue;
-                }
-                match stored_listings.get(&symbol.trim().to_uppercase()) {
-                    Some(listing) => {
-                        symbol_mic_cache.insert(symbol.to_string(), listing.clone());
+            let kept_without_exchange = Self::tickers_kept_without_exchange(&stored_assets.assets);
+            let symbols_to_resolve: HashSet<SymbolResolutionKey> = activities
+                .iter()
+                .filter_map(|a| {
+                    let symbol = a.get_symbol_code()?;
+                    let has_mic = a.get_exchange_mic().is_some();
+                    let instrument_type_input =
+                        Self::parse_instrument_type(a.get_instrument_type());
+                    let takes_no_exchange = matches!(
+                        instrument_type_input,
+                        Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
+                    ) || crate::utils::occ_symbol::looks_like_occ_symbol(
+                        &symbol.trim().to_uppercase(),
+                    );
+                    let is_cash = symbol.starts_with("CASH:");
+                    if !has_mic
+                        && !is_cash
+                        && !takes_no_exchange
+                        && !kept_without_exchange.contains(&symbol.trim().to_uppercase())
+                    {
+                        Some((symbol.to_string(), account_currency.clone(), None))
+                    } else {
+                        None
                     }
-                    None => {
-                        symbols_to_resolve.insert((
-                            symbol.to_string(),
-                            account_currency.clone(),
-                            None,
-                        ));
-                    }
-                }
-            }
+                })
+                .collect();
 
-            symbol_mic_cache.extend(
-                self.resolve_symbols_batch(symbols_to_resolve)
-                    .await
-                    .into_iter()
-                    .map(|((symbol, _, _), output)| (symbol, output.exchange_mic)),
-            );
-            symbol_mic_cache
+            self.resolve_symbols_batch(symbols_to_resolve)
+                .await
+                .into_iter()
+                .map(|((symbol, _, _), output)| (symbol, output.exchange_mic))
+                .collect()
         } else {
             HashMap::new()
         };
