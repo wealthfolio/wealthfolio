@@ -6,6 +6,7 @@ import {
   Button,
   Icons,
   Sheet,
+  SheetClose,
   SheetContent,
   SheetHeader,
   SheetTitle,
@@ -157,9 +158,13 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <SheetContent
+        showCloseButton={false}
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
         <SheetHeader className="border-b px-6 py-5">
-          <div className="flex min-w-0 items-center gap-3 pe-8">
+          {/* The close button sits in the row, so it lines up with Edit. */}
+          <div className="flex min-w-0 items-center gap-3">
             {saved ? (
               <button
                 type="button"
@@ -191,6 +196,10 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
                 {t("common:edit")}
               </Button>
             )}
+            <SheetClose className="focus-visible:outline-ring bg-muted flex shrink-0 cursor-pointer items-center justify-center rounded-full p-2 opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid max-lg:min-h-11 max-lg:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+              <Icons.X className="h-5 w-5 sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="sr-only">{t("common:close")}</span>
+            </SheetClose>
           </div>
         </SheetHeader>
 

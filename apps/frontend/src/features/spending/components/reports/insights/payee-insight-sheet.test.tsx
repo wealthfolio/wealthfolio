@@ -152,6 +152,14 @@ it("opens the period's transactions, and closes as it goes", async () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+it("closes from the header's own close button", async () => {
+  const onClose = vi.fn();
+  const sheet = renderSheet(onClose);
+  const header = sheet.getByRole("button", { name: "Edit" }).parentElement!;
+  await userEvent.click(within(header).getByRole("button", { name: "Close" }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it("edits the payee in its place, and comes back after", async () => {
   const sheet = renderSheet();
   await userEvent.click(sheet.getByRole("button", { name: "Edit" }));
