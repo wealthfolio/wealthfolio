@@ -732,14 +732,21 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                 let updated_metadata =
                     merged_details(asset.metadata.as_ref(), request.metadata.as_ref());
                 let display_code = Self::derive_display_code(&asset.kind, &updated_metadata);
+                let metadata_write = match &updated_metadata {
+                    Some(metadata) => Some(metadata.clone()),
+                    // Write `{}` only when this request removed the last key; a request
+                    // with no metadata changes leaves the stored metadata alone.
+                    None if request.metadata.as_ref().is_some_and(|m| !m.is_empty()) => {
+                        Some(json!({}))
+                    }
+                    None => None,
+                };
                 self.alternative_asset_repository
                     .update_asset_details(
                         &request.asset_id,
                         request.name.as_deref(),
                         Some(&display_code),
-                        // An empty result still has to be written, or clearing the
-                        // last detail would leave the stored one in place.
-                        Some(updated_metadata.clone().unwrap_or_else(|| json!({}))),
+                        metadata_write,
                         request.notes.as_deref(),
                     )
                     .await?;
