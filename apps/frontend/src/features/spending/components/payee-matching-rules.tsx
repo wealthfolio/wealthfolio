@@ -29,16 +29,24 @@ const SHOWN_TEXTS = 5;
  */
 export function PayeeMatchingRules({ payee }: { payee: Payee }) {
   const { t } = useTranslation();
-  const { data: rules = [], isError } = useCategorizationRules();
+  const { data: rules = [], isError, isSuccess } = useCategorizationRules();
   const payees = usePayeeIndex();
+  const { data: found } = usePayeeMatching(payee.id);
   const { accountMeta } = useRuleFormOptions();
   const { remove } = useCategorizationRuleMutations();
   // A rule to edit, null for a new one, undefined when the form is closed.
   const [editing, setEditing] = useState<CategorizationRule | null>();
+  // The pattern a new rule starts with, when it comes from the offer.
+  const [pattern, setPattern] = useState<string>();
+  const [offerDismissed, setOfferDismissed] = useState(false);
   // A rule may name a payee merged into this one.
   const matching = rules.filter(
     (rule) => rule.payeeId && payees?.get(rule.payeeId)?.id === payee.id,
   );
+  // Offered only while no rule sets the payee: one that does already
+  // matches what its history misses, or was chosen over the offer.
+  const offered =
+    isSuccess && matching.length === 0 && !offerDismissed ? found?.suggestedPattern : null;
 
   return (
     <section className="space-y-2 border-t pt-5">
@@ -50,6 +58,29 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
         </Button>
       </div>
       <PayeeBankTexts payeeId={payee.id} />
+      {found && offered && (
+        <div className="bg-muted/50 space-y-2 rounded-md border p-3">
+          <p className="text-xs">
+            {t("spending:payees.ruleOffer", { count: found.unmatchedCount, pattern: offered })}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPattern(offered);
+                setEditing(null);
+              }}
+            >
+              {t("spending:payees.addMatchingRule")}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setOfferDismissed(true)}>
+              {t("spending:payees.ruleOfferDismiss")}
+            </Button>
+          </div>
+        </div>
+      )}
       {isError ? (
         <p className="text-muted-foreground text-xs">{t("settings:spending.rules.load_error")}</p>
       ) : matching.length === 0 ? (
@@ -72,7 +103,11 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
         <MatchingRuleForm
           payee={payee}
           rule={editing ?? undefined}
-          onClose={() => setEditing(undefined)}
+          pattern={pattern}
+          onClose={() => {
+            setEditing(undefined);
+            setPattern(undefined);
+          }}
         />
       )}
     </section>
@@ -120,10 +155,13 @@ function PayeeBankTexts({ payeeId }: { payeeId: string }) {
 function MatchingRuleForm({
   payee,
   rule,
+  pattern,
   onClose,
 }: {
   payee: Payee;
   rule?: CategorizationRule;
+  /** A new rule's "contains" pattern. */
+  pattern?: string;
   onClose: () => void;
 }) {
   const { categoryOptions, accountOptions } = useRuleFormOptions();
@@ -138,7 +176,15 @@ function MatchingRuleForm({
         onClose={onClose}
         rule={rule}
         // They would replace a saved rule's own values.
-        initialValues={rule ? undefined : { name: payee.name, payee: { id: payee.id } }}
+        initialValues={
+          rule
+            ? undefined
+            : {
+                name: payee.name,
+                payee: { id: payee.id },
+                ...(pattern && { pattern, matchType: "contains" as const }),
+              }
+        }
         categoryOptions={categoryOptions}
         accountOptions={accountOptions}
         onSave={async (values) => {
