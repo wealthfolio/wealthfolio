@@ -65,4 +65,17 @@ describe("AddonExternalUrlConfirmDialog", () => {
     await expect(confirmed).resolves.toBe(false);
     expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
+
+  it("refuses requests made while it is unmounted", async () => {
+    const { unmount } = render(<AddonExternalUrlConfirmDialog />);
+    unmount();
+
+    await expect(requestAddonExternalUrlConfirmation(REQUEST)).rejects.toThrow(
+      "cannot be confirmed right now",
+    );
+
+    render(<AddonExternalUrlConfirmDialog />);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
 });

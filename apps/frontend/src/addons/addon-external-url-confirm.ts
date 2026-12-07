@@ -1,6 +1,8 @@
 // Asks the user before an addon opens an external page, so an addon cannot
 // open the browser on its own, at launch or in a loop. Only one request can
 // wait at a time: further calls are refused instead of stacking dialogs.
+// Requests are also refused while the dialog is unmounted, as behind the
+// profile screens, so none can wait unseen and appear once the user returns.
 
 export interface AddonExternalUrlConfirmRequest {
   addonId: string;
@@ -12,6 +14,7 @@ interface PendingConfirmation extends AddonExternalUrlConfirmRequest {
   resolve: (confirmed: boolean) => void;
 }
 
+let dialogMounted = false;
 let pending: PendingConfirmation | null = null;
 let snapshot: AddonExternalUrlConfirmRequest | null = null;
 const listeners = new Set<() => void>();
@@ -28,6 +31,9 @@ function setPending(next: PendingConfirmation | null) {
 export function requestAddonExternalUrlConfirmation(
   request: AddonExternalUrlConfirmRequest,
 ): Promise<boolean> {
+  if (!dialogMounted) {
+    return Promise.reject(new Error("External URLs cannot be confirmed right now"));
+  }
   if (pending) {
     return Promise.reject(new Error("Another external URL is already waiting for confirmation"));
   }
@@ -50,6 +56,18 @@ export function cancelAddonExternalUrlConfirmation(addonId: string) {
   if (pending?.addonId === addonId) {
     settleAddonExternalUrlConfirmation(false);
   }
+}
+
+/**
+ * Lets requests through while the dialog is mounted. The returned cleanup
+ * refuses new requests again and declines the one left waiting.
+ */
+export function mountAddonExternalUrlConfirmationDialog(): () => void {
+  dialogMounted = true;
+  return () => {
+    dialogMounted = false;
+    settleAddonExternalUrlConfirmation(false);
+  };
 }
 
 export function subscribeAddonExternalUrlConfirmation(listener: () => void) {
