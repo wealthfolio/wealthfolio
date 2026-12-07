@@ -27,7 +27,7 @@ use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, Upd
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
 use wealthfolio_spending::payees::{
     brands::{self, Brand},
-    NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
+    NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_spending::recurring::{
     NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
@@ -590,6 +590,17 @@ pub async fn get_payee_usage(state: ProfileAccess) -> Result<Vec<PayeeUsage>, St
         .payee_usage(&context.get_base_currency(), &context.get_timezone())
         .await
         .map_err(|e| format!("Failed to load payee usage: {}", e))
+}
+
+/// The bank texts that find a payee for new transactions.
+#[tauri::command]
+pub async fn get_payee_matching(id: String, state: ProfileAccess) -> Result<PayeeMatching, String> {
+    state
+        .context()?
+        .payee_service()
+        .matching(&id)
+        .await
+        .map_err(|e| format!("Failed to load payee matching: {}", e))
 }
 
 /// Groups of payees that look like one.

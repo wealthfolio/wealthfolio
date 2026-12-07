@@ -31,7 +31,7 @@ use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, Upd
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
 use wealthfolio_spending::payees::{
     brands::{self, Brand},
-    NewPayee, PayeeListItem, PayeeSummary, UpdatePayee,
+    NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_spending::recurring::{
     NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
@@ -528,6 +528,14 @@ async fn get_payee_usage(
             .payee_usage(&base_currency, &timezone)
             .await?,
     ))
+}
+
+/// The bank texts that find a payee for new transactions.
+async fn get_payee_matching(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<PayeeMatching>> {
+    Ok(Json(state.payee_service.matching(&id).await?))
 }
 
 /// Groups of payees that look like one.
@@ -1151,6 +1159,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             put(update_payee).delete(delete_payee),
         )
         .route("/spending/payees/{id}/merge", post(merge_payee))
+        .route("/spending/payees/{id}/matching", get(get_payee_matching))
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))
         .route("/spending/lookalike-payees", get(get_lookalike_payees))

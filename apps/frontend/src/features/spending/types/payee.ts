@@ -29,6 +29,20 @@ export interface PayeeUsage {
   missingRates: boolean;
 }
 
+/** A bank text that finds a payee, with how many of its transactions carry it. */
+export interface PayeeBankText {
+  text: string;
+  transactionCount: number;
+}
+
+/** How a payee's history finds it for a new transaction. */
+export interface PayeeMatching {
+  /** Most transactions first. */
+  texts: PayeeBankText[];
+  /** The payee's transactions whose text would not find it again. */
+  unmatchedCount: number;
+}
+
 /** A payee proposed for transactions without one, grouped by their bank text. */
 export interface PayeeSuggestion {
   /** Groups the transactions; sent back to accept. */
