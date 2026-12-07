@@ -50,11 +50,12 @@ pub fn normalize_payee_name(name: &str) -> String {
         .join(" ")
 }
 
-/// Punctuation and spaces outside ASCII, by code point, as both sides read
-/// them without Unicode tables. The frontend's `SEPARATORS` lists the same.
-// Letters and numbers inside these blocks stay: ª µ º, ² ³ ¹ ¼ ½ ¾, the
-// zero-width joiners Persian and Indic words need, and 々 〆 〇 〻 〼.
-const SEPARATORS: [(char, char); 25] = [
+/// Punctuation and spaces outside ASCII, by code point, as the standard
+/// library has no Unicode categories.
+// Letters, numbers and marks inside these blocks stay: ª µ º, ² ³ ¹ ¼ ½ ¾,
+// the zero-width joiners Persian and Indic words need, ⸯ, 々 〆 〇, the
+// Hangzhou numerals 〡-〩 〸-〺 and their tone marks, and 〱-〵 〻 〼.
+const SEPARATORS: [(char, char); 29] = [
     ('\u{85}', '\u{85}'),
     ('\u{a0}', '\u{a9}'),
     ('\u{ab}', '\u{b1}'),
@@ -70,10 +71,14 @@ const SEPARATORS: [(char, char); 25] = [
     ('\u{1680}', '\u{1680}'),
     ('\u{2000}', '\u{200b}'),
     ('\u{200e}', '\u{206f}'),
-    ('\u{2e00}', '\u{2e7f}'),
+    ('\u{2e00}', '\u{2e2e}'),
+    ('\u{2e30}', '\u{2e7f}'),
     ('\u{3000}', '\u{3004}'),
-    ('\u{3008}', '\u{303a}'),
+    ('\u{3008}', '\u{3020}'),
+    ('\u{3030}', '\u{3030}'),
+    ('\u{3036}', '\u{3037}'),
     ('\u{303d}', '\u{303f}'),
+    ('\u{30fb}', '\u{30fb}'),
     ('\u{fe10}', '\u{fe1f}'),
     ('\u{fe30}', '\u{fe4f}'),
     ('\u{ff01}', '\u{ff0f}'),
@@ -157,6 +162,19 @@ mod tests {
             ("Joe\u{2019}s\u{ff08}Diner\u{ff09}", "joes diner"),
             // Letters and numbers in punctuation blocks stay.
             ("\u{4f50}\u{3005}\u{6728}", "\u{4f50}\u{3005}\u{6728}"),
+            // Hangzhou numerals and a kana repeat mark are no punctuation:
+            // 店〸, 店〹 and 店 are three names.
+            ("\u{5e97}\u{3038}", "\u{5e97}\u{3038}"),
+            ("\u{5e97}\u{3039}", "\u{5e97}\u{3039}"),
+            ("\u{5e97}\u{3021}", "\u{5e97}\u{3021}"),
+            ("\u{304b}\u{3031}", "\u{304b}\u{3031}"),
+            // CJK brackets still are.
+            ("\u{5e97}\u{3008}\u{672c}\u{3009}", "\u{5e97} \u{672c}"),
+            // The katakana middle dot is punctuation: 東京・電力 is 東京 電力.
+            (
+                "\u{6771}\u{4eac}\u{30fb}\u{96fb}\u{529b}",
+                "\u{6771}\u{4eac} \u{96fb}\u{529b}",
+            ),
             ("Caf\u{e9} \u{b5}", "caf\u{e9} \u{b5}"),
             ("Studio\u{b2}", "studio\u{b2}"),
             (
