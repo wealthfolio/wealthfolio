@@ -12,6 +12,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import {
   PayeeSuggestionsCallout,
   PayeeSuggestionsDialog,
+  undoRequests,
 } from "@/features/spending/components/payee-suggestions";
 import SpendingPayeesPage from "./spending-payees-page";
 
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   lookalikes: [] as unknown[],
   acceptSuggestions: vi.fn(),
   undoSuggestions: vi.fn(),
+  searchActivities: vi.fn(),
   usage: vi.fn(),
   matching: vi.fn(),
   createPayee: vi.fn(),
@@ -74,6 +76,10 @@ vi.mock("@/features/spending/adapters/payees", () => ({
   updatePayee: mocks.updatePayee,
   mergePayee: mocks.mergePayee,
   deletePayee: mocks.deletePayee,
+}));
+vi.mock("@/features/spending/adapters/cash-activities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/spending/adapters/cash-activities")>()),
+  searchCashActivities: mocks.searchActivities,
 }));
 vi.mock("@/features/spending/adapters/rules", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/spending/adapters/rules")>()),
@@ -614,6 +620,7 @@ const suggestion = (index: number): PayeeSuggestion => ({
   total: 100 - index,
   missingRates: false,
   texts: [`SHOP ${index} #1`, `SHOP ${index} #2`],
+  activityIds: [`s${index}-1`, `s${index}-2`],
 });
 
 it("offers the payees found in bank texts, and adds the ticked ones with a way back", async () => {
@@ -679,6 +686,60 @@ it("undoes a large accept in batches the web server takes", async () => {
   const batches = mocks.undoSuggestions.mock.calls.map(([[batch]]) => batch.activityIds);
   expect(batches.map((ids: string[]) => ids.length)).toEqual([1_000, 1_000, 500]);
   expect(batches.flat()).toEqual(activityIds);
+});
+
+it("undoes many suggestions in one request, and splits only past the limit", () => {
+  const applied = (payeeId: string, count: number) => ({
+    payeeId,
+    created: true,
+    activityIds: Array.from({ length: count }, (_, index) => `${payeeId}-${index}`),
+  });
+  const many = Array.from({ length: 40 }, (_, index) => applied(`p${index}`, 3));
+  expect(undoRequests(many)).toEqual([many]);
+
+  // 600 + 600 does not fit one request: the second is cut where it fills.
+  const [first, second] = undoRequests([applied("a", 600), applied("b", 600), applied("c", 10)]);
+  expect(first.map(({ payeeId, activityIds }) => [payeeId, activityIds.length])).toEqual([
+    ["a", 600],
+    ["b", 400],
+  ]);
+  expect(second.map(({ payeeId, activityIds }) => [payeeId, activityIds.length])).toEqual([
+    ["b", 200],
+    ["c", 10],
+  ]);
+  expect(second[0].activityIds[0]).toBe("b-400");
+});
+
+it("lists the transactions a suggestion covers when asked", async () => {
+  mocks.payees = [];
+  mocks.suggestions = [suggestion(0)];
+  mocks.searchActivities.mockResolvedValue({
+    items: [
+      {
+        id: "s0-1",
+        activityDate: "2026-11-03T12:00:00.000Z",
+        description: "SHOP 0 #1 LONDON",
+        netAmount: -12.5,
+        currency: "USD",
+      },
+    ],
+    totalCount: 1,
+  });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(mocks.searchActivities).not.toHaveBeenCalled();
+  const toggle = dialog.getByRole("button", { name: "Show transactions for Shop 0" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(await dialog.findByText("SHOP 0 #1 LONDON")).toBeInTheDocument();
+  expect(mocks.searchActivities.mock.calls[0][0]).toMatchObject({
+    activityIds: ["s0-1", "s0-2"],
+    limit: 50,
+  });
+  await user.click(toggle);
+  expect(dialog.queryByText("SHOP 0 #1 LONDON")).not.toBeInTheDocument();
 });
 
 it("keeps a rename and counts only what is listed when the review refreshes", async () => {

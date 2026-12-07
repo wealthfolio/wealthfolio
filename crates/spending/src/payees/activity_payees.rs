@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 
 use super::{
-    accepts_automatic_payee, ActivityPayee, Payee, PayeeDirectory, PayeeRepositoryTrait,
-    PAYEE_SOURCE_MANUAL,
+    accepts_automatic_payee, ActivityPayee, Payee, PayeeDirectory, PayeeLinkState,
+    PayeeRepositoryTrait, PAYEE_SOURCE_MANUAL,
 };
 
 /// In a payee filter, the transactions without a payee: not resolved, cleared
@@ -42,6 +42,15 @@ impl ActivityPayees {
         self.links
             .get(activity_id)
             .is_some_and(|link| link.source == PAYEE_SOURCE_MANUAL)
+    }
+
+    /// The payee and source of the transaction's row, as stored.
+    pub fn stored(&self, activity_id: &str) -> Option<PayeeLinkState> {
+        let link = self.links.get(activity_id)?;
+        Some(PayeeLinkState {
+            payee_id: link.payee_id.clone(),
+            source: link.source.clone(),
+        })
     }
 
     /// The recurring payment the transaction is kept with, as stored.

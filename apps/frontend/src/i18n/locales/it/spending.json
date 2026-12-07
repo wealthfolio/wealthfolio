@@ -1418,7 +1418,9 @@
     "undoFailed": "Impossibile annullare. Puoi unire o eliminare i beneficiari nella pagina Beneficiari.",
     "moreTexts_one": "+{{count}} altro",
     "moreTexts_many": "+{{count}} altri",
-    "moreTexts_other": "+{{count}} altri"
+    "moreTexts_other": "+{{count}} altri",
+    "showTransactions": "Mostra le transazioni di {{name}}",
+    "transactionsFailed": "Impossibile caricare le transazioni."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transazione · {{average}} in media",

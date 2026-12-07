@@ -3,6 +3,7 @@ import type { CashActivity } from "../types/cash-activity";
 import type {
   AcceptedPayeeSuggestion,
   AppliedPayeeSuggestion,
+  ClearedPayee,
   NewPayee,
   Payee,
   PayeeBrand,
@@ -144,6 +145,19 @@ export const resumeActivityPayees = async (activityIds: string[]): Promise<void>
     await invoke<void>("resume_activity_payees", { activityIds });
   } catch (e) {
     logger.error("Error resuming automatic payees.");
+    throw e;
+  }
+};
+
+/**
+ * Puts back the payees the user cleared, each with the source it had, on the
+ * transactions still cleared. Returns how many it put back.
+ */
+export const restoreActivityPayees = async (cleared: ClearedPayee[]): Promise<number> => {
+  try {
+    return await invoke<number>("restore_activity_payees", { cleared });
+  } catch (e) {
+    logger.error("Error restoring cleared payees.");
     throw e;
   }
 };

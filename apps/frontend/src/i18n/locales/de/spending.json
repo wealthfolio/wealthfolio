@@ -1337,7 +1337,9 @@
     "undone": "Empfänger rückgängig gemacht.",
     "undoFailed": "Rückgängig machen fehlgeschlagen. Sie können Empfänger auf der Seite „Empfänger“ zusammenführen oder löschen.",
     "moreTexts_one": "+{{count}} weitere",
-    "moreTexts_other": "+{{count}} weitere"
+    "moreTexts_other": "+{{count}} weitere",
+    "showTransactions": "Transaktionen für {{name}} anzeigen",
+    "transactionsFailed": "Die Transaktionen konnten nicht geladen werden."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} Transaktion · durchschnittlich {{average}}",

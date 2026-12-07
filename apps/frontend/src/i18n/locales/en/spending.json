@@ -1337,7 +1337,9 @@
     "undone": "Payees undone.",
     "undoFailed": "Couldn't undo. You can merge or delete payees on the Payees page.",
     "moreTexts_one": "+{{count}} more",
-    "moreTexts_other": "+{{count}} more"
+    "moreTexts_other": "+{{count}} more",
+    "showTransactions": "Show transactions for {{name}}",
+    "transactionsFailed": "Couldn't load the transactions."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} on average",

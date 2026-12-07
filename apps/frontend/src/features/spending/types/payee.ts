@@ -61,6 +61,8 @@ export interface PayeeSuggestion {
   missingRates: boolean;
   /** The bank texts, most frequent first. */
   texts: string[];
+  /** The transactions it covers. */
+  activityIds: string[];
 }
 
 export interface AcceptedPayeeSuggestion {
@@ -97,6 +99,21 @@ export interface PayeeBrand {
 
 /** A payee a form holds: one that exists, or a name to create on save. */
 export type PayeeValue = { id: string } | { name: string };
+
+/** The payee and source of a transaction's payee row, as stored. */
+export interface PayeeLinkState {
+  payeeId: string | null;
+  source: string;
+}
+
+/**
+ * A transaction whose payee the user cleared, and the payee row it had
+ * before; sent back to put the payee back.
+ */
+export interface ClearedPayee {
+  activityId: string;
+  link: PayeeLinkState | null;
+}
 
 /** A transaction's payee as the user set it by hand; null when they cleared it. */
 export interface HandPayee {

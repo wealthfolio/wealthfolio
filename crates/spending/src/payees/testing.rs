@@ -188,6 +188,37 @@ impl PayeeRepositoryTrait for MemoryPayees {
         Ok(())
     }
 
+    async fn restore_cleared(&self, cleared: Vec<ClearedPayee>) -> Result<usize> {
+        self.check(&self.fail_writes)?;
+        let mut links = self.links.lock().unwrap();
+        let mut restored = 0;
+        for ClearedPayee { activity_id, link } in cleared {
+            let Some(existing) = links.get_mut(&activity_id) else {
+                continue;
+            };
+            if existing.source != PAYEE_SOURCE_MANUAL || existing.payee_id.is_some() {
+                continue;
+            }
+            match link {
+                Some(link) if link.payee_id.is_none() && link.source == PAYEE_SOURCE_MANUAL => {
+                    continue
+                }
+                Some(link) => {
+                    existing.payee_id = link.payee_id;
+                    existing.source = link.source;
+                }
+                None if existing.imported_name.is_some() || existing.subscription_id.is_some() => {
+                    existing.source = PAYEE_SOURCE_IMPORT.into();
+                }
+                None => {
+                    links.remove(&activity_id);
+                }
+            }
+            restored += 1;
+        }
+        Ok(restored)
+    }
+
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {
         self.check(&self.fail_reads)?;
         let links = self.links.lock().unwrap();

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity_assignments::ActivityTaxonomyAssignment;
 use crate::activity_splits::ActivitySplit;
-use crate::payees::PayeeSummary;
+use crate::payees::{PayeeLinkState, PayeeSummary};
 use wealthfolio_core::activities::Activity;
 
 /// Filter for listing cash activities. All fields optional.
@@ -182,6 +182,11 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub payee_by_hand: bool,
+    /// The payee row as stored, none without one: what to send back to put
+    /// the payee back after the user cleared it.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee_link: Option<PayeeLinkState>,
     /// The payee name proposed from the bank text, while no payee was found:
     /// as a payee that already has it writes it, else as the text gives it.
     /// Nothing creates it until the user picks it.
@@ -265,6 +270,8 @@ pub struct PayeeSuggestion {
     pub missing_rates: bool,
     /// The bank texts, most frequent first, at most three.
     pub texts: Vec<String>,
+    /// The transactions it covers, newest first.
+    pub activity_ids: Vec<String>,
 }
 
 /// A suggestion the user accepted, maybe with another name.

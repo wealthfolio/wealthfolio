@@ -1418,7 +1418,9 @@
     "undoFailed": "No se pudo deshacer. Puedes combinar o eliminar beneficiarios en la página Beneficiarios.",
     "moreTexts_one": "+{{count}} más",
     "moreTexts_many": "+{{count}} más",
-    "moreTexts_other": "+{{count}} más"
+    "moreTexts_other": "+{{count}} más",
+    "showTransactions": "Mostrar transacciones de {{name}}",
+    "transactionsFailed": "No se pudieron cargar las transacciones."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transacción · {{average}} de media",

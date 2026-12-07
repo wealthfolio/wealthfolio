@@ -27,7 +27,7 @@ use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, Upd
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
 use wealthfolio_spending::payees::{
     brands::{self, Brand},
-    NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
+    ClearedPayee, NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
 };
 use wealthfolio_spending::recurring::{
     NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
@@ -711,6 +711,21 @@ pub async fn resume_activity_payees(
         .resume_payees(&activity_ids)
         .await
         .map_err(|e| format!("Failed to resume automatic payees: {}", e))
+}
+
+/// Puts back the payees of transactions the user cleared, each with the
+/// source it had. Returns how many were put back.
+#[tauri::command]
+pub async fn restore_activity_payees(
+    cleared: Vec<ClearedPayee>,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .restore_cleared_payees(cleared)
+        .await
+        .map_err(|e| format!("Failed to restore payees: {}", e))
 }
 
 /// The payees proposed for transactions without one.

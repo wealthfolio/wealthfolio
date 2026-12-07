@@ -15,6 +15,7 @@ import {
   listPayeeBrands,
   listPayees,
   mergePayee,
+  restoreActivityPayees,
   resumeActivityPayees,
   setActivityPayees,
   updatePayee,
@@ -22,6 +23,7 @@ import {
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import { indexPayees, resolvePayeeId } from "../lib/payee";
 import type {
+  ClearedPayee,
   NewPayee,
   Payee,
   PayeeBrand,
@@ -156,6 +158,22 @@ export function useSetActivityPayees() {
     },
     onError: () => toast.error(i18n.t("spending:payees.setFailed")),
     // Also after a failure: the payee may have been created.
+    onSettled: () => invalidateSpendingCaches(queryClient),
+  });
+}
+
+/**
+ * Puts back the payees the user cleared, each with the source it had. A row
+ * given a payee since keeps it.
+ */
+export function useRestoreClearedPayees() {
+  const queryClient = useQueryClient();
+  return useMutation<number, Error, ClearedPayee[]>({
+    mutationFn: restoreActivityPayees,
+    onSuccess: (restored) => {
+      if (restored > 0) toast.success(i18n.t("spending:payees.setCount", { count: restored }));
+    },
+    onError: () => toast.error(i18n.t("spending:payees.setFailed")),
     onSettled: () => invalidateSpendingCaches(queryClient),
   });
 }

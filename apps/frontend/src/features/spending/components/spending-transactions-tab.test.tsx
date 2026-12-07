@@ -89,6 +89,7 @@ const mocks = vi.hoisted(() => {
     offerCategory: vi.fn(),
     offerPayee: vi.fn(),
     resumePayees: vi.fn(),
+    restoreCleared: vi.fn(),
     bulkProps: undefined as
       | undefined
       | {
@@ -249,6 +250,7 @@ vi.mock("../hooks/use-payees", () => ({
   usePayees: () => ({ data: [{ id: "p-1", name: "Cafe", mergedIds: [] }] }),
   useSetActivityPayees: () => ({ mutateAsync: mocks.setPayees }),
   useResumeActivityPayees: () => ({ mutateAsync: mocks.resumePayees }),
+  useRestoreClearedPayees: () => ({ mutate: mocks.restoreCleared }),
 }));
 vi.mock("../hooks/use-spending-events", () => ({
   useSpendingEvents: () => ({ data: [] }),
@@ -1148,8 +1150,31 @@ describe("SpendingTransactionsTab payees", () => {
   it("offers no undo for a payee change that reset nothing", async () => {
     render(<SpendingTransactionsTab />);
     fireEvent.click(await screen.findByTestId("select-w-1"));
-    await act(async () => mocks.bulkProps?.onSetPayee(null));
+    await act(async () => mocks.bulkProps?.onSetPayee({ id: "p-1" }));
     expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith(expect.any(String), undefined);
+  });
+
+  it('offers to undo "No payee", which puts each payee back with its source', async () => {
+    mocks.restoreCleared.mockReset();
+    mocks.moreItems[0] = {
+      ...mocks.moreItems[0],
+      payeeLink: { payeeId: "p-1", source: "rule" },
+    } as (typeof mocks.moreItems)[number];
+    render(<SpendingTransactionsTab />);
+    for (const id of ["w-1", "w-2"]) fireEvent.click(await screen.findByTestId(`select-${id}`));
+    await act(async () => mocks.bulkProps?.onSetPayee(null));
+    expect(mocks.setPayees).toHaveBeenCalledExactlyOnceWith({
+      activityIds: ["w-1", "w-2"],
+      payee: null,
+    });
+    const { action } = mocks.toastSuccess.mock.lastCall![1] as { action: { onClick: () => void } };
+    expect(mocks.restoreCleared).not.toHaveBeenCalled();
+    act(() => action.onClick());
+    // The row a rule found is the rule's again, and the one without a payee row has none.
+    expect(mocks.restoreCleared).toHaveBeenCalledExactlyOnceWith([
+      { activityId: "w-1", link: { payeeId: "p-1", source: "rule" } },
+      { activityId: "w-2", link: null },
+    ]);
   });
 
   it("offers similar rows after one row gets a payee, once it is saved", async () => {
