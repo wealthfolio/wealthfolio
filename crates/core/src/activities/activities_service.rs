@@ -6139,9 +6139,9 @@ impl ActivityService {
                 Some(currency.as_str()),
             )
             .unwrap_or_else(|| (currency.clone(), QuoteCcyResolutionSource::TerminalFallback));
-            // Sync settles the currency here, so `ensure_assets` has nothing
-            // to ask a provider about.
-            if mode.is_sync()
+            // Sync settles an option's currency here, so `ensure_assets` has
+            // nothing to ask a provider about. Other fallbacks stay open for it.
+            if (mode.is_sync() && is_option)
                 || matches!(
                     resolution_source,
                     QuoteCcyResolutionSource::ExplicitInput
@@ -9779,9 +9779,13 @@ impl ActivityService {
         let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
 
-        // A failed read must not look like an empty portfolio: sync would
-        // search for, and could create, assets the user already holds.
-        let stored_assets = StoredAssetIndex::new(self.asset_service.get_assets()?);
+        // A failed read must not look like an empty portfolio to sync: it
+        // would search for, and could create, assets the user already holds.
+        let stored_assets = StoredAssetIndex::new(if mode.allows_live_resolution() {
+            self.asset_service.get_assets()?
+        } else {
+            self.asset_service.get_assets().unwrap_or_default()
+        });
 
         // 1. Batch resolve symbols → MICs when live resolution is enabled.
         // Options are never searched: OCC symbols carry no venue.
