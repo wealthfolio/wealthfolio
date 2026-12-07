@@ -136,7 +136,7 @@ beforeEach(() => {
     payee("p-2", "Corner Cafe", { icon: "Coffee", color: "#ef4444" }),
   ];
   mocks.usage.mockResolvedValue([usageOf("p-1", 12)]);
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 0 });
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 0, suggestedPattern: null });
   mocks.suggestions = [];
   mocks.lookalikes = [];
   mocks.rules = [];
@@ -232,6 +232,7 @@ it("shows the bank texts that find a payee in its sheet, the first five of them"
   mocks.matching.mockResolvedValue({
     texts: texts.map((text, index) => ({ text, transactionCount: 6 - index })),
     unmatchedCount: 0,
+    suggestedPattern: null,
   });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Netflix/ }));
@@ -248,13 +249,64 @@ it("shows the bank texts that find a payee in its sheet, the first five of them"
 });
 
 it("says when no bank text finds a payee", async () => {
-  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 3 });
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 3, suggestedPattern: null });
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
   const sheet = within(await screen.findByRole("dialog"));
   expect(
     await sheet.findByText("No bank text finds this payee yet. A rule can match new transactions."),
   ).toBeInTheDocument();
+});
+
+it("offers a rule for the texts history misses, and fills it in", async () => {
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  const offer = await sheet.findByText(
+    "The bank texts of 4 transactions don't repeat, so new ones like them won't get this payee. Match texts containing “CORNER”?",
+  );
+  await user.click(within(offer.parentElement!).getByRole("button", { name: "Add rule" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add rule" }));
+  expect(form.getByLabelText("Pattern")).toHaveValue("CORNER");
+  await user.click(form.getByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.createRule).toHaveBeenCalled());
+  expect(mocks.createRule.mock.calls[0][0]).toMatchObject({
+    name: "Corner Cafe",
+    pattern: "CORNER",
+    matchType: "contains",
+    payeeId: "p-2",
+  });
+});
+
+it("hides the rule offer when asked", async () => {
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  await sheet.findByText(/Match texts containing “CORNER”/);
+  await user.click(sheet.getByRole("button", { name: "Not now" }));
+  expect(sheet.queryByText(/Match texts containing/)).not.toBeInTheDocument();
+});
+
+it("offers no rule while one already sets the payee", async () => {
+  mocks.matching.mockResolvedValue({ texts: [], unmatchedCount: 4, suggestedPattern: "CORNER" });
+  mocks.rules = [
+    {
+      id: "r-1",
+      name: "r-1",
+      pattern: "CAFE",
+      matchType: "contains",
+      priority: 0,
+      isGlobal: true,
+      payeeId: "p-2",
+    } as CategorizationRule,
+  ];
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(await sheet.findByText("r-1")).toBeInTheDocument();
+  expect(sheet.queryByText(/Match texts containing/)).not.toBeInTheDocument();
 });
 
 it("lists payees by name with their totals, and shows one with its details", async () => {
