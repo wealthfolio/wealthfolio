@@ -4146,6 +4146,14 @@ impl ActivityService {
         // activity imported before its source sent IDs.
         duplicates
             .extend(self.find_duplicates_imported_without_source_ids(rows.iter().map(as_tuple))?);
+        // The check and the import take a row's exact match first, so a row
+        // that has one takes no other stored row from the rows after it.
+        let matched_exactly: HashSet<usize> = rows
+            .iter()
+            .filter(|row| existing.contains_key(row.key))
+            .map(|row| row.position)
+            .collect();
+        duplicates.retain(|position, _| !matched_exactly.contains(position));
 
         let unmatched = |duplicates: &HashMap<usize, String>| {
             rows.iter()
@@ -4181,18 +4189,16 @@ impl ActivityService {
     /// it, an activity stored before its source sent payees, by row position.
     /// Such an activity keyed its description or notes alone, as the row's
     /// exact key would without its payee, so any source counts, as it does
-    /// for exact keys. Stored rows in `claimed` are skipped, and each stored
-    /// row absorbs at most one row, the first in file order.
+    /// for exact keys, and the key is read in every form an exact key takes.
+    /// Stored rows in `claimed` are skipped, and each stored row absorbs at
+    /// most one row, the first in file order.
     fn find_duplicates_stored_before_payees<'a>(
         &self,
         rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
         claimed: &HashSet<String>,
     ) -> Result<HashMap<usize, String>> {
-        let mut lookups = Vec::new();
-        for (position, activity, _) in rows {
-            let Some(account_id) = activity.account_id.as_deref() else {
-                continue;
-            };
+        let mut without_payees = Vec::new();
+        for (position, activity, asset_id) in rows {
             let sent_payee = matches!(
                 idempotency_text(
                     activity.payee.as_deref(),
@@ -4209,23 +4215,17 @@ impl ActivityService {
             let mut without_payee = activity.clone();
             without_payee.payee = None;
             without_payee.source_record_id = None;
-            if let Some(key) = Self::build_import_idempotency_key(&without_payee, account_id) {
-                lookups.push((position, key));
-            }
+            without_payees.push((position, without_payee, asset_id));
         }
-        if lookups.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let keys = lookups.iter().map(|(_, key)| key.clone()).collect();
-        let stored = self.check_existing_duplicates(keys)?;
-        lookups.sort_by_key(|(position, _)| *position);
+        let found = self.find_duplicates_by_values(&without_payees)?;
+        let mut positions: Vec<usize> = found.keys().copied().collect();
+        positions.sort_unstable();
         let mut taken = claimed.clone();
         let mut duplicates = HashMap::new();
-        for (position, key) in lookups {
-            if let Some(stored_id) = stored.get(&key) {
-                if taken.insert(stored_id.clone()) {
-                    duplicates.insert(position, stored_id.clone());
-                }
+        for position in positions {
+            let stored_id = &found[&position];
+            if taken.insert(stored_id.clone()) {
+                duplicates.insert(position, stored_id.clone());
             }
         }
         Ok(duplicates)
@@ -4426,6 +4426,17 @@ impl ActivityService {
                 (position, row, asset_id)
             })
             .collect();
+        self.find_duplicates_by_values(&rows)
+    }
+
+    /// The stored activities that rows match by their keys in every form an
+    /// exact key takes, by row position: as built, in the other asset form,
+    /// and, for trades, keyed before their cash was derived. The variants
+    /// check the stored row before they count.
+    fn find_duplicates_by_values(
+        &self,
+        rows: &[(usize, ActivityImport, Option<&str>)],
+    ) -> Result<HashMap<usize, String>> {
         let keys: Vec<(usize, String)> = rows
             .iter()
             .filter_map(|(position, row, _)| {
@@ -5713,9 +5724,9 @@ impl ActivityService {
             .filter(|value| !value.is_empty())
             .map(str::to_string);
 
-        // An activity sent with a payee also matches, by the key it would have
-        // without it, one stored before its source sent payees.
-        let mut key_without_payee = None;
+        // An activity sent with a payee also matches, by the keys it would
+        // have without it, one stored before its source sent payees.
+        let mut keys_without_payee = Vec::new();
         if let Some(key) = explicit_idempotency_key {
             activity.idempotency_key = Some(key);
         } else if let Ok(date) = DateTime::parse_from_rfc3339(&activity.activity_date)
@@ -5725,7 +5736,7 @@ impl ActivityService {
                     .map(|d| Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap_or_default()))
             })
         {
-            let key_for = |text| {
+            let key_for = |source_record_id: Option<&str>, text| {
                 compute_idempotency_key(
                     &activity.account_id,
                     &idempotency_activity_type(
@@ -5740,7 +5751,7 @@ impl ActivityService {
                     activity.amount,
                     activity.fee,
                     &activity.currency,
-                    activity.source_record_id.as_deref(),
+                    source_record_id,
                     text,
                 )
             };
@@ -5750,19 +5761,30 @@ impl ActivityService {
                 activity.notes.as_deref(),
             );
             if matches!(text, IdempotencyText::Payee { .. }) {
-                key_without_payee = Some(key_for(idempotency_text(
-                    None,
-                    activity.description.as_deref(),
-                    activity.notes.as_deref(),
-                )));
+                let without_payee = || {
+                    idempotency_text(
+                        None,
+                        activity.description.as_deref(),
+                        activity.notes.as_deref(),
+                    )
+                };
+                // Such an activity was keyed with its record ID, or, from
+                // before the source sent record IDs, by its values alone.
+                if activity.source_record_id.is_some() {
+                    keys_without_payee.push(key_for(
+                        activity.source_record_id.as_deref(),
+                        without_payee(),
+                    ));
+                }
+                keys_without_payee.push(key_for(None, without_payee()));
             }
-            let key = key_for(text);
+            let key = key_for(activity.source_record_id.as_deref(), text);
             activity.idempotency_key = Some(key);
         }
 
         if let Some(key) = activity.idempotency_key.as_ref() {
             let keys: Vec<String> = std::iter::once(key.clone())
-                .chain(key_without_payee)
+                .chain(keys_without_payee)
                 .collect();
             let existing = self.activity_repository.check_existing_duplicates(&keys)?;
             if let Some(existing_activity_id) = keys.iter().find_map(|key| existing.get(key)) {
@@ -9298,7 +9320,8 @@ impl ActivityServiceTrait for ActivityService {
 
         let mut duplicate_count = 0u32;
         let mut insertable_positions: Vec<usize> = Vec::with_capacity(new_activities.len());
-        let mut insertable_source_keys = HashSet::new();
+        // The keys the rows to insert keep, so no two keep the same one.
+        let mut insertable_keys = HashSet::new();
 
         for (position, activity) in new_activities.iter_mut().enumerate() {
             if policy_failed_positions.contains(&position) {
@@ -9322,12 +9345,11 @@ impl ActivityServiceTrait for ActivityService {
                 if is_force_import {
                     // User explicitly chose to import despite DB duplicate.
                     // Clear key so the unique constraint is not violated. A
-                    // source record key that only matched by values is free
-                    // and stays, so the row is found by its ID next time.
-                    if activity.source_record_id.is_none()
-                        || existing_duplicates.contains_key(&key)
-                        || !insertable_source_keys.insert(key)
-                    {
+                    // key that only matched another form of the row, such as
+                    // its values without the record ID or the payee, is free
+                    // and stays, so the row is found by it next time instead
+                    // of taking that stored row from the row it belongs to.
+                    if existing_duplicates.contains_key(&key) || !insertable_keys.insert(key) {
                         activity.idempotency_key = None;
                     }
                     insertable_positions.push(position);
@@ -9349,7 +9371,8 @@ impl ActivityServiceTrait for ActivityService {
             if let Some(first_idx) = batch_dup_sources.get(&position).copied() {
                 if is_force_import {
                     // User explicitly chose to import despite batch duplicate.
-                    if activity.source_record_id.is_none() || !insertable_source_keys.insert(key) {
+                    // The key stays when no stored row or earlier row keeps it.
+                    if existing_duplicates.contains_key(&key) || !insertable_keys.insert(key) {
                         activity.idempotency_key = None;
                     }
                     insertable_positions.push(position);
@@ -9376,9 +9399,7 @@ impl ActivityServiceTrait for ActivityService {
             }
 
             // Not a duplicate — force_import is a no-op, key is preserved.
-            if activity.source_record_id.is_some() {
-                insertable_source_keys.insert(key);
-            }
+            insertable_keys.insert(key);
             insertable_positions.push(position);
         }
 
