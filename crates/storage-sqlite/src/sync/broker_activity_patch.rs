@@ -14,9 +14,13 @@ use wealthfolio_core::errors::{DatabaseError, Error};
 use wealthfolio_core::sync::{should_apply_lww, SyncEntity, SyncOperation};
 use wealthfolio_core::Result;
 
-use crate::activities::{parse_db_datetime, ActivityDB};
+use crate::activities::{
+    activity_update_invalidates_spending_splits, parse_db_datetime, ActivityDB,
+};
 use crate::errors::StorageError;
-use crate::schema::{activities, sync_applied_events, sync_entity_metadata};
+use crate::schema::{
+    activities, spending_activity_splits, sync_applied_events, sync_entity_metadata,
+};
 use crate::sync::app_sync::{SyncAppliedEventDB, SyncEntityMetadataDB};
 use crate::sync::OutboxWriteRequest;
 
@@ -406,6 +410,10 @@ fn apply_broker_activity_user_patch_payload_tx(
     let Some(activity_id) = activity_id else {
         return Ok(BrokerActivityUserPatchApplyOutcome::MissingTarget);
     };
+    let before = activities::table
+        .find(&activity_id)
+        .first::<ActivityDB>(conn)
+        .map_err(StorageError::from)?;
 
     diesel::update(activities::table.find(&activity_id))
         .set((
@@ -419,7 +427,7 @@ fn apply_broker_activity_user_patch_payload_tx(
         .execute(conn)
         .map_err(StorageError::from)?;
     if let Some(economics) = payload.overlay.economics {
-        diesel::update(activities::table.find(activity_id))
+        diesel::update(activities::table.find(&activity_id))
             .set((
                 activities::activity_date.eq(economics.activity_date),
                 activities::quantity.eq(economics.quantity),
@@ -432,6 +440,21 @@ fn apply_broker_activity_user_patch_payload_tx(
             ))
             .execute(conn)
             .map_err(StorageError::from)?;
+    }
+
+    // As a local edit does, a new amount, type or subtype drops the activity's
+    // spending splits. They are this device's own: broker activity splits don't sync.
+    let after = activities::table
+        .find(&activity_id)
+        .first::<ActivityDB>(conn)
+        .map_err(StorageError::from)?;
+    if activity_update_invalidates_spending_splits(&before, &after) {
+        diesel::delete(
+            spending_activity_splits::table
+                .filter(spending_activity_splits::activity_id.eq(&activity_id)),
+        )
+        .execute(conn)
+        .map_err(StorageError::from)?;
     }
 
     Ok(BrokerActivityUserPatchApplyOutcome::Applied)
