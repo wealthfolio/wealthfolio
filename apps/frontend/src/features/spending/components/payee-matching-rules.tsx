@@ -10,17 +10,13 @@ import {
 import { useCreatePayee, usePayeeIndex } from "../hooks/use-payees";
 import { useRuleFormOptions } from "../hooks/use-rule-form-options";
 import type { Payee } from "../types/payee";
-import type { RuleMatchType } from "../types/rule";
+import type { CategorizationRule } from "../types/rule";
 import { RuleEditModal } from "./rule-edit-modal";
 import { ruleFromForm } from "./rule-form";
+import { RuleItem } from "./rule-item";
 
-const MATCH_LABEL_KEYS: Record<RuleMatchType, string> = {
-  contains: "spending:rules.matchContains",
-  starts_with: "spending:rules.matchStartsWith",
-  exact: "spending:rules.matchExact",
-  regex: "spending:rules.matchRegex",
-  payee: "spending:rules.matchPayee",
-};
+/** A rule that sets a payee sets no category. */
+const NO_CATEGORIES = {};
 
 /**
  * The rules that set this payee on transactions whose text matches. They
@@ -30,8 +26,10 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
   const { t } = useTranslation();
   const { data: rules = [], isError } = useCategorizationRules();
   const payees = usePayeeIndex();
+  const { accountMeta } = useRuleFormOptions();
   const { remove } = useCategorizationRuleMutations();
-  const [adding, setAdding] = useState(false);
+  // A rule to edit, null for a new one, undefined when the form is closed.
+  const [editing, setEditing] = useState<CategorizationRule | null>();
   // A rule may name a payee merged into this one.
   const matching = rules.filter(
     (rule) => rule.payeeId && payees?.get(rule.payeeId)?.id === payee.id,
@@ -41,7 +39,7 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
     <section className="space-y-2 border-t pt-5">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t("spending:payees.matching")}</h3>
-        <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}>
+        <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
           <Icons.Plus className="me-1.5 h-3.5 w-3.5" aria-hidden="true" />
           {t("spending:payees.addMatchingRule")}
         </Button>
@@ -51,39 +49,42 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
       ) : matching.length === 0 ? (
         <p className="text-muted-foreground text-xs">{t("spending:payees.matchingEmpty")}</p>
       ) : (
-        <ul className="divide-y rounded-md border">
+        <div className="divide-y rounded-md border">
           {matching.map((rule) => (
-            <li key={rule.id} className="flex items-center gap-2 py-1 ps-3 pe-1 text-sm">
-              <span className="text-muted-foreground shrink-0 text-xs">
-                {t(MATCH_LABEL_KEYS[rule.matchType])}
-              </span>
-              <span dir="auto" className="min-w-0 flex-1 truncate font-mono text-xs">
-                {rule.pattern}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-7 shrink-0"
-                aria-label={t("spending:payees.removeMatchingRule", { pattern: rule.pattern })}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(rule.id)}
-              >
-                <Icons.Trash className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </li>
+            <RuleItem
+              key={rule.id}
+              rule={rule}
+              categoryMeta={NO_CATEGORIES}
+              accountMeta={accountMeta}
+              onEdit={setEditing}
+              onDelete={(rule) => remove.mutate(rule.id)}
+            />
           ))}
-        </ul>
+        </div>
       )}
-      {adding && <NewMatchingRule payee={payee} onClose={() => setAdding(false)} />}
+      {editing !== undefined && (
+        <MatchingRuleForm
+          payee={payee}
+          rule={editing ?? undefined}
+          onClose={() => setEditing(undefined)}
+        />
+      )}
     </section>
   );
 }
 
-/** The rule form for a new rule that sets this payee and no category. */
-function NewMatchingRule({ payee, onClose }: { payee: Payee; onClose: () => void }) {
+/** The rule form for a rule that sets this payee, new or saved. */
+function MatchingRuleForm({
+  payee,
+  rule,
+  onClose,
+}: {
+  payee: Payee;
+  rule?: CategorizationRule;
+  onClose: () => void;
+}) {
   const { categoryOptions, accountOptions } = useRuleFormOptions();
-  const { create } = useCategorizationRuleMutations();
+  const { create, update } = useCategorizationRuleMutations();
   const createPayee = useCreatePayee();
   // The payee sheet around it is a form too, and React sends the rule form's
   // submit up to it through the dialog's portal.
@@ -92,18 +93,22 @@ function NewMatchingRule({ payee, onClose }: { payee: Payee; onClose: () => void
       <RuleEditModal
         open
         onClose={onClose}
-        initialValues={{ name: payee.name, payee: { id: payee.id } }}
+        rule={rule}
+        // They would replace a saved rule's own values.
+        initialValues={rule ? undefined : { name: payee.name, payee: { id: payee.id } }}
         categoryOptions={categoryOptions}
         accountOptions={accountOptions}
         onSave={async (values) => {
           try {
-            await create.mutateAsync(await ruleFromForm(values, createPayee.mutateAsync));
+            const saved = await ruleFromForm(values, createPayee.mutateAsync);
+            if (rule) await update.mutateAsync({ id: rule.id, patch: saved });
+            else await create.mutateAsync(saved);
             onClose();
           } catch {
             // The mutation reports the error; the rule stays open to try again.
           }
         }}
-        isLoading={create.isPending || createPayee.isPending}
+        isLoading={create.isPending || update.isPending || createPayee.isPending}
       />
     </div>
   );

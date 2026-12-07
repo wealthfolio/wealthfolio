@@ -1451,7 +1451,6 @@
     "matchingEmpty": "لا توجد قاعدة تعيّن هذا المستفيد بعد.",
     "matchingDescription": "المعاملات التي يطابق نصها تحصل على هذا المستفيد. لا يُستبدل أبدًا المستفيد الذي اخترته بنفسك.",
     "addMatchingRule": "إضافة قاعدة",
-    "removeMatchingRule": "إزالة القاعدة \"{{pattern}}\"",
     "unused": "لا توجد معاملات بعد.",
     "transactionCount_zero": "لا معاملات",
     "transactionCount_one": "معاملة واحدة",

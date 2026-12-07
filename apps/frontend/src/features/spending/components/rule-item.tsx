@@ -42,7 +42,10 @@ interface RuleItemProps {
   presetMeta?: Record<string, RulePresetMeta>;
   /** account_id → display name. Missing entries fall back to a generic label. */
   accountMeta?: Record<string, string>;
-  /** Payees by the IDs a rule may name; undefined until they load. */
+  /**
+   * Payees by the IDs a rule may name; undefined until they load, or where
+   * the payee goes without saying.
+   */
   payees?: ReadonlyMap<string, PayeeSummary>;
   onEdit: (rule: CategorizationRule) => void;
   onDelete: (rule: CategorizationRule) => void;
@@ -203,6 +206,7 @@ export function RuleItem({
               title={rule.pattern}
             >
               <code
+                dir="auto"
                 className={
                   patternExpanded
                     ? "text-2xs block font-mono break-all whitespace-pre-wrap"
@@ -225,7 +229,7 @@ export function RuleItem({
 
         {/* Right: target chip + actions */}
         <div className="flex shrink-0 items-center gap-2 pt-0.5">
-          {rule.payeeId && (
+          {rule.payeeId && payees && (
             <span className="bg-muted/60 max-w-50 rounded-full px-2 py-0.5">
               <RulePayee id={rule.payeeId} payees={payees} />
             </span>
@@ -258,7 +262,7 @@ export function RuleItem({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                  className="h-8 w-8 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100"
                   aria-label={t("spending:rules.ruleActions")}
                 />
               }

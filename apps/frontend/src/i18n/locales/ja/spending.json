@@ -1196,7 +1196,6 @@
     "matchingEmpty": "この支払先を設定するルールはまだありません。",
     "matchingDescription": "テキストが一致する取引にこの支払先が設定されます。自分で選んだ支払先が置き換えられることはありません。",
     "addMatchingRule": "ルールを追加",
-    "removeMatchingRule": "ルール「{{pattern}}」を削除",
     "unused": "取引はまだありません。",
     "transactionCount_one": "{{count}} 件の取引",
     "transactionCount_other": "{{count}} 件の取引",
