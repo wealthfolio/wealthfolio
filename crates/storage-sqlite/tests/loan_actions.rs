@@ -1036,3 +1036,34 @@ async fn clearing_the_only_detail_of_an_asset_removes_it() {
         "description should be gone, got {metadata:?}"
     );
 }
+
+#[tokio::test]
+async fn renaming_an_asset_without_details_leaves_its_metadata_alone() {
+    let fx = fixture().await;
+    fx.assets
+        .create(NewAsset {
+            id: Some("plain".into()),
+            kind: AssetKind::Other,
+            name: Some("Plain".into()),
+            is_active: true,
+            quote_mode: QuoteMode::Manual,
+            quote_ccy: "CAD".into(),
+            metadata: None,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    fx.service
+        .update_asset_details(UpdateAssetDetailsRequest {
+            asset_id: "plain".into(),
+            name: Some("Renamed".into()),
+            notes: None,
+            metadata: None,
+            loan: None,
+        })
+        .await
+        .unwrap();
+    let asset = fx.assets.get_by_id("plain").unwrap();
+    assert_eq!(asset.name.as_deref(), Some("Renamed"));
+    assert_eq!(asset.metadata, None);
+}
