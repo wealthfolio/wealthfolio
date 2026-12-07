@@ -2119,8 +2119,16 @@ fn proposed_payee<'a>(
     Some((text, suggested_payee(text)?))
 }
 
+/// The payee name proposed for a transaction without one: the name of the
+/// payee that already has it, as written there, else the bank text's.
 fn proposed_payee_name(row: &CashActivity, payees: &ActivityPayees) -> Option<String> {
-    proposed_payee(row, payees).map(|(_, payee)| payee.name)
+    let (_, proposed) = proposed_payee(row, payees)?;
+    Some(
+        payees
+            .directory
+            .find_by_name(&proposed.name)
+            .map_or(proposed.name, |payee| payee.name.clone()),
+    )
 }
 
 /// The text a transaction's payee is proposed from.
@@ -3944,17 +3952,19 @@ mod tests {
         );
     }
 
-    /// A row without a payee carries the name proposed from its text, and a
-    /// row the user set or cleared says so.
+    /// A row without a payee carries the name proposed from its text, as the
+    /// payee that has it writes it, and a row the user set or cleared says so.
     #[tokio::test]
     async fn rows_say_their_proposed_payee_and_whether_it_was_set_by_hand() {
         let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
         payees.set_link("cleared", None, None, "manual");
+        payees.add_payee("maple-bakery");
         let (service, _) = with_payees(
             vec![
                 described("open", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
                 described("cleared", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
                 described("aggregator", "WITHDRAWAL", 5, Some("PAYPAL *")),
+                described("named", "WITHDRAWAL", 5, Some("MAPLE BAKERY 7")),
             ],
             &payees,
         );
@@ -3971,6 +3981,7 @@ mod tests {
             [
                 ("aggregator".to_string(), None, false),
                 ("cleared".to_string(), None, true),
+                ("named".to_string(), Some("maple-bakery".to_string()), false),
                 ("open".to_string(), Some("Cobs Bread".to_string()), false),
             ]
         );

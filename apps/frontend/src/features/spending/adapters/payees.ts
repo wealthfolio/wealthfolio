@@ -76,6 +76,16 @@ export const getPayeeUsage = async (): Promise<PayeeUsage[]> => {
   }
 };
 
+/** Groups of payees that look like one: a brand or a name they share. */
+export const getLookalikePayees = async (): Promise<string[][]> => {
+  try {
+    return await invoke<string[][]>("get_lookalike_payees");
+  } catch (e) {
+    logger.error("Error finding look-alike payees.");
+    throw e;
+  }
+};
+
 /** Sets the payee of transactions by hand; null clears it by hand. */
 export const setActivityPayees = async (
   activityIds: string[],
