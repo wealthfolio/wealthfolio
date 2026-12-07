@@ -271,7 +271,10 @@ fn queue_activity_update_outbox(
     Ok(())
 }
 
-fn activity_update_invalidates_spending_splits(before: &ActivityDB, after: &ActivityDB) -> bool {
+pub(crate) fn activity_update_invalidates_spending_splits(
+    before: &ActivityDB,
+    after: &ActivityDB,
+) -> bool {
     before.account_id != after.account_id
         || before.activity_type != after.activity_type
         || type_override(before.activity_type_override.as_deref())

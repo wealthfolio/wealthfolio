@@ -5416,6 +5416,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn broker_activity_user_patch_drops_spending_splits_when_the_amount_changes() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::sql_query(
+            "INSERT INTO spending_activity_splits \
+             (id, activity_id, taxonomy_id, category_id, amount, note, sort_order, created_at, updated_at) \
+             VALUES ('receiver-split', 'broker-activity', 'spending_categories', 'cat_food', '50', NULL, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&mut conn)
+        .expect("insert spending split");
+        let split_count = |conn: &mut SqliteConnection| -> i64 {
+            crate::schema::spending_activity_splits::table
+                .count()
+                .get_result(conn)
+                .expect("split count")
+        };
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+        let unchanged = serde_json::json!({
+            "activityDate": "2026-01-01T00:00:00Z",
+            "quantity": "10",
+            "unitPrice": "5",
+            "amount": "50",
+            "fee": "1",
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        });
+
+        // A note edit carries the same numbers, so the splits still add up.
+        let mut note_only = broker_patch_with_economics(unchanged);
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-splits-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            note_only,
+        )
+        .expect("apply note edit"));
+        assert_eq!(split_count(&mut conn), 1);
+
+        // A new amount leaves the old splits wrong, as a local edit would.
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id,
+            SyncOperation::Update,
+            "broker-patch-splits-2".to_string(),
+            "2026-02-02T00:00:00Z".to_string(),
+            2,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply amount edit"));
+        assert_eq!(split_count(&mut conn), 0);
+    }
+
+    #[tokio::test]
     async fn broker_activity_user_patch_amounts_wait_for_the_broker_import() {
         let (pool, writer, _dir) = setup_db();
         let mut conn = get_connection(&pool).expect("conn");
