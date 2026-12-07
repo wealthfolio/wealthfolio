@@ -5553,6 +5553,66 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn broker_activity_note_patch_keeps_a_waiting_amount_edit() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+
+        // An amount edit, then a note edit, both before this device imports the activity.
+        let mut note_only = broker_patch_with_economics(serde_json::Value::Null);
+        note_only["overlay"]
+            .as_object_mut()
+            .expect("overlay")
+            .remove("economics");
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        for (seq, payload) in [
+            (1, broker_patch_with_economics(edited_economics())),
+            (2, note_only),
+        ] {
+            assert!(!apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-waiting-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                payload,
+            )
+            .expect("defer broker activity user patch"));
+        }
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported").3,
+            Some("54".to_string())
+        );
+        let notes: Option<String> = activities::table
+            .find("broker-activity-imported")
+            .select(activities::notes)
+            .first(&mut conn)
+            .expect("imported activity");
+        assert_eq!(notes.as_deref(), Some("Lunch"));
+    }
+
     fn insert_goal_for_test(conn: &mut SqliteConnection, goal_id: &str) -> Result<()> {
         let sql = format!(
             "INSERT INTO goals (id, title, description, target_amount, goal_type, status_lifecycle, status_health, priority, cover_image_key, currency, start_date, target_date, summary_current_value, summary_progress, projected_completion_date, projected_value_at_target_date, created_at, updated_at, summary_target_amount) VALUES ('{}', 'Sync Goal', NULL, 1000, 'custom', 'active', 'on_track', 1, NULL, 'USD', NULL, NULL, 0, 0, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1000)",
