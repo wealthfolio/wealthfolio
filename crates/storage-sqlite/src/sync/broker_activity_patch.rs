@@ -284,7 +284,13 @@ pub(crate) fn broker_activity_user_overlay_changed(
 pub(crate) fn parse_broker_activity_user_patch_payload(
     payload: &serde_json::Value,
 ) -> Result<BrokerActivityUserPatchPayload> {
-    let mut parsed = serde_json::from_value::<BrokerActivityUserPatchPayload>(payload.clone())?;
+    // serde's message quotes the offending value, which may be an amount.
+    let mut parsed = serde_json::from_value::<BrokerActivityUserPatchPayload>(payload.clone())
+        .map_err(|_| {
+            Error::Database(DatabaseError::Internal(
+                "Invalid broker activity user patch payload".to_string(),
+            ))
+        })?;
     let Some(identity) = broker_activity_identity(
         Some(&parsed.source_system),
         Some(&parsed.provider_account_id),
@@ -613,4 +619,31 @@ fn hex_prefix(bytes: &[u8], chars: usize) -> String {
     }
     out.truncate(chars);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_patch_error_leaves_the_amount_out() {
+        let payload = serde_json::json!({
+            "sourceSystem": "SNAPTRADE",
+            "providerAccountId": "provider-account-1",
+            "sourceRecordId": "record-1",
+            "overlay": {
+                "notes": null,
+                "economics": {
+                    "activityDate": "2026-01-01T00:00:00Z",
+                    "amount": 54.25,
+                    "currency": "USD"
+                }
+            }
+        });
+
+        let error = parse_broker_activity_user_patch_payload(&payload)
+            .expect_err("a number where a string belongs is refused");
+
+        assert!(!error.to_string().contains("54.25"));
+    }
 }
