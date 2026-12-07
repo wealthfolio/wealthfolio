@@ -1732,6 +1732,26 @@ impl ActivityService {
             .and_then(|asset| normalize_quote_ccy_code(Some(asset.quote_ccy.as_str())))
     }
 
+    /// A stored asset's quote currency: by the row's asset id, else by market
+    /// identity among the assets read for this preparation.
+    fn stored_quote_ccy(
+        &self,
+        stored: &StoredAssetIndex,
+        asset_id: Option<&str>,
+        symbol: &str,
+        exchange_mic: Option<&str>,
+        instrument_type: Option<&InstrumentType>,
+    ) -> Option<String> {
+        self.existing_asset_quote_ccy_by_id(asset_id).or_else(|| {
+            crate::assets::existing_quote_ccy_among(
+                stored.with_symbol(symbol),
+                symbol,
+                exchange_mic,
+                instrument_type,
+            )
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn resolve_quote_ccy(
         &self,
@@ -6084,13 +6104,21 @@ impl ActivityService {
         let quote_lookup_symbol = normalized_symbol.clone();
 
         if !allow_live_resolution {
-            self.asset_service.validate_persisted_symbol_metadata(
-                normalized_symbol.as_str(),
-                submitted_asset_id.as_deref(),
-                exchange_mic.as_deref(),
+            // `validate_persisted_symbol_metadata`'s rule, with the stored
+            // currency found in this preparation's asset index rather than a
+            // read of the whole asset table for each row.
+            crate::assets::require_persisted_quote_ccy(
                 instrument_type.as_ref(),
                 quote_mode,
                 quote_ccy_input.as_deref(),
+                self.stored_quote_ccy(
+                    stored,
+                    submitted_asset_id.as_deref(),
+                    &normalized_symbol,
+                    exchange_mic.as_deref(),
+                    instrument_type.as_ref(),
+                )
+                .as_deref(),
             )?;
         }
 
@@ -6099,16 +6127,13 @@ impl ActivityService {
         let asset_currency = if is_crypto {
             quote_ccy_input.clone().unwrap_or_else(|| currency.clone())
         } else {
-            let existing_asset_quote_ccy = self
-                .existing_asset_quote_ccy_by_id(submitted_asset_id.as_deref())
-                .or_else(|| {
-                    crate::assets::existing_quote_ccy_among(
-                        stored.with_symbol(&normalized_symbol),
-                        normalized_symbol.as_str(),
-                        exchange_mic.as_deref(),
-                        instrument_type.as_ref(),
-                    )
-                });
+            let existing_asset_quote_ccy = self.stored_quote_ccy(
+                stored,
+                submitted_asset_id.as_deref(),
+                &normalized_symbol,
+                exchange_mic.as_deref(),
+                instrument_type.as_ref(),
+            );
             // Options take the broker's currency: a provider quote for each
             // contract is slow, and fails once the contract has expired.
             let allow_provider_lookup = allow_live_resolution

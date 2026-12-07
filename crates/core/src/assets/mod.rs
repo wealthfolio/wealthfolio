@@ -53,7 +53,9 @@ pub use assets_model::{
     ALTERNATIVE_ASSET_NOT_IN_ACCOUNT, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
 pub use assets_service::AssetService;
-pub use assets_traits::{existing_quote_ccy_among, AssetRepositoryTrait, AssetServiceTrait};
+pub use assets_traits::{
+    existing_quote_ccy_among, require_persisted_quote_ccy, AssetRepositoryTrait, AssetServiceTrait,
+};
 pub use auto_classification::{
     AutoClassificationService, ClassificationInput, ClassificationResult,
 };

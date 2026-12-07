@@ -139,6 +139,7 @@ pub(crate) mod tests {
         assets: Arc<Mutex<Vec<Asset>>>,
         get_asset_by_id_error: Arc<Mutex<Option<String>>>,
         get_assets_error: Arc<Mutex<Option<String>>>,
+        get_assets_calls: Arc<Mutex<usize>>,
         resolve_import_asset_input_batches: Arc<Mutex<Vec<Vec<ImportAssetResolutionInput>>>>,
         ensure_asset_input_batches: Arc<Mutex<Vec<Vec<crate::assets::AssetSpec>>>>,
     }
@@ -149,6 +150,7 @@ pub(crate) mod tests {
                 assets: Arc::new(Mutex::new(Vec::new())),
                 get_asset_by_id_error: Arc::new(Mutex::new(None)),
                 get_assets_error: Arc::new(Mutex::new(None)),
+                get_assets_calls: Arc::new(Mutex::new(0)),
                 resolve_import_asset_input_batches: Arc::new(Mutex::new(Vec::new())),
                 ensure_asset_input_batches: Arc::new(Mutex::new(Vec::new())),
             }
@@ -173,6 +175,7 @@ pub(crate) mod tests {
     #[async_trait]
     impl AssetServiceTrait for MockAssetService {
         fn get_assets(&self) -> Result<Vec<Asset>> {
+            *self.get_assets_calls.lock().unwrap() += 1;
             if let Some(message) = self.get_assets_error.lock().unwrap().clone() {
                 return Err(Error::Unexpected(message));
             }
@@ -4508,6 +4511,56 @@ pub(crate) mod tests {
 
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         assert_eq!(result.prepared.len(), 1);
+    }
+
+    /// Import validation finds a stored asset's currency in the page's asset
+    /// index: one read of the asset list for the page, not one per row. The
+    /// rule is unchanged: a stored ticker needs no currency on the row, an
+    /// unknown ticker still does.
+    #[tokio::test]
+    async fn import_validation_reads_the_asset_list_once_per_page() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(
+            &account,
+            vec![create_test_asset_with_instrument(
+                "aapl",
+                "AAPL",
+                Some("XNAS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            )],
+        );
+        let row = |symbol: &str, quote_ccy: Option<&str>| {
+            let mut buy = broker_buy(&account.id, symbol, "USD");
+            let asset = buy.asset.as_mut().unwrap();
+            asset.exchange_mic = Some("XNAS".to_string());
+            asset.instrument_type = Some("EQUITY".to_string());
+            asset.quote_ccy = quote_ccy.map(str::to_string);
+            buy
+        };
+        let rows = vec![
+            row("AAPL", None),
+            row("AAPL", None),
+            row("AAPL", None),
+            row("NEWCO", Some("USD")),
+            row("NEWCO", Some("USD")),
+            row("UNKNOWN", None),
+        ];
+
+        let result = service
+            .prepare_activities_for_import(rows, &account)
+            .await
+            .expect("import preparation");
+
+        assert_eq!(*asset_service.get_assets_calls.lock().unwrap(), 1);
+        assert_eq!(result.prepared.len(), 5);
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert_eq!(result.errors[0].0, 5);
+        assert!(
+            result.errors[0].1.contains("Quote currency is required"),
+            "{:?}",
+            result.errors
+        );
     }
 
     /// Cash needs no asset, so a cash-only page doesn't read the asset list.

@@ -49,6 +49,33 @@ pub fn existing_quote_ccy_among<'a>(
     })
 }
 
+/// The rule behind [`AssetServiceTrait::validate_persisted_symbol_metadata`], for
+/// a caller that has already found the stored asset's quote currency: a
+/// market-priced security needs a quote currency, from the row or a stored asset.
+pub fn require_persisted_quote_ccy(
+    instrument_type: Option<&InstrumentType>,
+    quote_mode: Option<QuoteMode>,
+    requested_quote_ccy: Option<&str>,
+    existing_quote_ccy: Option<&str>,
+) -> Result<()> {
+    let is_non_security = matches!(
+        instrument_type,
+        Some(InstrumentType::Crypto | InstrumentType::Fx)
+    );
+    let is_manual = matches!(quote_mode, Some(QuoteMode::Manual));
+    if !is_non_security
+        && !is_manual
+        && normalize_quote_ccy_code(requested_quote_ccy).is_none()
+        && normalize_quote_ccy_code(existing_quote_ccy).is_none()
+    {
+        return Err(crate::activities::ActivityError::InvalidData(
+            crate::errors::QUOTE_CURRENCY_REQUIRED_MESSAGE.to_string(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Trait defining the contract for Asset service operations.
 #[async_trait::async_trait]
 pub trait AssetServiceTrait: Send + Sync {
@@ -206,31 +233,17 @@ pub trait AssetServiceTrait: Send + Sync {
         requested_quote_ccy: Option<&str>,
     ) -> Result<()> {
         let symbol_id = symbol_id.map(str::trim).filter(|s| !s.is_empty());
-        let is_non_security = matches!(
-            instrument_type,
-            Some(InstrumentType::Crypto | InstrumentType::Fx)
-        );
-        let is_manual = matches!(quote_mode, Some(QuoteMode::Manual));
-        let has_explicit_requested_quote_ccy =
-            normalize_quote_ccy_code(requested_quote_ccy).is_some();
-
         let existing_quote_ccy = symbol_id
             .and_then(|id| self.get_asset_by_id(id).ok())
             .and_then(|asset| normalize_quote_ccy_code(Some(asset.quote_ccy.as_str())))
             .or_else(|| self.existing_quote_ccy_by_symbol(symbol, exchange_mic, instrument_type));
 
-        if !is_non_security
-            && !is_manual
-            && !has_explicit_requested_quote_ccy
-            && existing_quote_ccy.is_none()
-        {
-            return Err(crate::activities::ActivityError::InvalidData(
-                crate::errors::QUOTE_CURRENCY_REQUIRED_MESSAGE.to_string(),
-            )
-            .into());
-        }
-
-        Ok(())
+        require_persisted_quote_ccy(
+            instrument_type,
+            quote_mode,
+            requested_quote_ccy,
+            existing_quote_ccy.as_deref(),
+        )
     }
 }
 
