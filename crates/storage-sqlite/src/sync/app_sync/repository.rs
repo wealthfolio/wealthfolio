@@ -5402,21 +5402,24 @@ mod tests {
         );
         assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
 
-        // A date or amount this device couldn't read back is refused.
-        let mut unreadable = edited_economics();
-        unreadable["amount"] = serde_json::json!("fifty");
-        assert!(apply_remote_event_lww_tx(
-            &mut conn,
-            &writer.sync_state().broker_activity_patches,
-            SyncEntity::BrokerActivityUserPatch,
-            entity_id,
-            SyncOperation::Update,
-            "broker-patch-economics-2".to_string(),
-            "2026-02-02T00:00:00Z".to_string(),
-            2,
-            broker_patch_with_economics(unreadable),
-        )
-        .is_err());
+        // A date or amount this device couldn't read back is refused, including
+        // a padded number, which is stored as sent and would read back as zero.
+        for (seq, amount) in [(2, "fifty"), (3, " 54 ")] {
+            let mut unreadable = edited_economics();
+            unreadable["amount"] = serde_json::json!(amount);
+            assert!(apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-economics-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                broker_patch_with_economics(unreadable),
+            )
+            .is_err());
+        }
         drop(conn);
 
         // This device's next broker sync keeps the user's numbers.
@@ -5466,8 +5469,11 @@ mod tests {
             "fxRate": null
         });
 
-        // A note edit carries the same numbers, so the splits still add up.
-        let mut note_only = broker_patch_with_economics(unchanged);
+        // A note edit carries the same numbers, so the splits still add up,
+        // even when the amount is written with more decimals.
+        let mut rescaled = unchanged.clone();
+        rescaled["amount"] = serde_json::json!("50.00");
+        let mut note_only = broker_patch_with_economics(rescaled);
         note_only["overlay"]["notes"] = serde_json::json!("Lunch");
         assert!(apply_remote_event_lww_tx(
             &mut conn,

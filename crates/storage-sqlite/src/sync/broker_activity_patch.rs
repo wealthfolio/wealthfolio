@@ -114,7 +114,7 @@ impl BrokerActivityUserEconomics {
             ("fx rate", &self.fx_rate),
         ] {
             if let Some(value) = value {
-                if Decimal::from_str(value.trim()).is_err() {
+                if Decimal::from_str(value).is_err() {
                     return Err(invalid(field));
                 }
             }
