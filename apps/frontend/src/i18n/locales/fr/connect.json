@@ -223,7 +223,8 @@
     "newAccountsDescription_other": "{{count}} comptes nécessitent une configuration rapide avant de pouvoir commencer la synchronisation.",
     "newAccountsDescription_many": "{{count}} comptes nécessitent une configuration rapide avant de pouvoir commencer la synchronisation.",
     "reviewAccounts": "Vérifier les comptes",
-    "setUp": "Configurer"
+    "setUp": "Configurer",
+    "reviewTitle": "Nouveaux comptes à vérifier"
   },
   "devices": {
     "thisDevice": "Cet appareil",
@@ -312,22 +313,38 @@
   "newAccounts": {
     "title": "Nouveaux comptes trouvés",
     "description": "Choisissez comment suivre chaque compte. Vous pourrez modifier ce choix plus tard.",
-    "trackingInfo": "Le mode <strong>Transactions</strong> suit chaque opération pour des analyses de performance complètes. Le mode <strong>Positions</strong> importe uniquement des instantanés avec des indicateurs limités. <docsLink>En savoir plus</docsLink>",
     "accountName": "Nom du compte",
     "group": "Groupe (facultatif)",
     "groupPlaceholder": "ex. : Retraite",
     "trackingMode": "Mode de suivi",
     "transactions": "Transactions",
-    "transactionsDescription": "Analyses de performance complètes",
     "holdings": "Positions",
-    "holdingsDescription": "Instantanés uniquement",
-    "holdingsWarning": "Les indicateurs de performance seront limités sans l'historique des transactions.",
+    "holdingsHelp": "Utilise les positions et soldes communiqués par votre courtier à chaque synchronisation. Aucun entretien, mais les rendements et les gains sont limités.",
+    "transactionsHelp": "Reconstruit le compte à partir de chaque opération, dividende et virement. Vous obtenez les rendements complets, le prix de revient et les revenus, mais vous devrez vérifier les transactions importées et ajouter ce que le courtier a omis.",
+    "trackingModeChangeLater": "Vous pourrez modifier ce choix plus tard dans les paramètres du compte.",
     "notNow": "Pas maintenant",
     "saving": "Enregistrement...",
     "saveAndSync": "Enregistrer et synchroniser",
     "configured": "Comptes configurés",
     "configuredDescription": "Démarrage de la synchronisation avec vos paramètres sélectionnés...",
-    "saveFailed": "Échec de l'enregistrement des comptes"
+    "saveFailed": "Échec de l'enregistrement des comptes",
+    "reviewTitle_one": "Vérifier {{count}} nouveau compte",
+    "reviewTitle_many": "Vérifier {{count}} nouveaux comptes",
+    "reviewTitle_other": "Vérifier {{count}} nouveaux comptes",
+    "reviewDescription": "Vérifiez chaque compte et modifiez ce qui ne convient pas.",
+    "holdingsImpact": "Soldes et positions uniquement",
+    "transactionsImpact": "Chaque transaction, performance complète",
+    "cardImpact": "Débits et paiements",
+    "trackInSpending": "Suivre dans Dépenses",
+    "editDetails": "Modifier le nom et le groupe de {{name}}",
+    "keepDefaults": "Conserver les réglages par défaut",
+    "save": "Enregistrer",
+    "reviewed": "Comptes vérifiés",
+    "nothingToReview": "Aucun compte à vérifier.",
+    "loadFailed": "Échec du chargement des comptes",
+    "limitationsFor": "Pour {{broker}} :",
+    "ledgerTitle": "Le mode Transactions exige un historique exact",
+    "ledgerBody": "La valeur et la performance de ce compte seront recalculées à partir de ses activités. Après la prochaine synchronisation, vérifiez les activités : une activité manquante ou erronée fausse les soldes et les rendements."
   },
   "errors": {
     "unknown": "Erreur inconnue"

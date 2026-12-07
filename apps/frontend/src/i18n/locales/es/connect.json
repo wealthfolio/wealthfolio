@@ -223,7 +223,8 @@
     "newAccountsDescription_other": "{{count}} cuentas necesitan una configuración rápida antes de que podamos empezar a sincronizar.",
     "newAccountsDescription_many": "{{count}} cuentas necesitan una configuración rápida antes de que podamos empezar a sincronizar.",
     "reviewAccounts": "Revisar cuentas",
-    "setUp": "Configurar"
+    "setUp": "Configurar",
+    "reviewTitle": "Cuentas nuevas por revisar"
   },
   "devices": {
     "thisDevice": "Este dispositivo",
@@ -312,22 +313,38 @@
   "newAccounts": {
     "title": "Se encontraron nuevas cuentas",
     "description": "Elige cómo seguir cada cuenta. Puedes cambiarlo más adelante.",
-    "trackingInfo": "El modo <strong>Transacciones</strong> registra cada operación para obtener análisis de rendimiento completos. El modo <strong>Posiciones</strong> solo importa instantáneas con métricas limitadas. <docsLink>Más información</docsLink>",
     "accountName": "Nombre de la cuenta",
     "group": "Grupo (opcional)",
     "groupPlaceholder": "p. ej., Jubilación",
     "trackingMode": "Modo de seguimiento",
     "transactions": "Transacciones",
-    "transactionsDescription": "Análisis de rendimiento completo",
     "holdings": "Posiciones",
-    "holdingsDescription": "Solo instantáneas",
-    "holdingsWarning": "Las métricas de rendimiento serán limitadas sin el historial de transacciones.",
+    "holdingsHelp": "Usa las posiciones y saldos que tu bróker informa en cada sincronización. No requiere mantenimiento, pero la rentabilidad y las ganancias son limitadas.",
+    "transactionsHelp": "Reconstruye la cuenta a partir de cada operación, dividendo y transferencia. Obtienes rentabilidad completa, coste base e ingresos, pero tendrás que revisar las transacciones importadas y añadir lo que falte del bróker.",
+    "trackingModeChangeLater": "Puedes cambiarlo más adelante en los ajustes de la cuenta.",
     "notNow": "Ahora no",
     "saving": "Guardando...",
     "saveAndSync": "Guardar y sincronizar",
     "configured": "Cuentas configuradas",
     "configuredDescription": "Iniciando la sincronización con los ajustes seleccionados...",
-    "saveFailed": "Error al guardar las cuentas"
+    "saveFailed": "Error al guardar las cuentas",
+    "reviewTitle_one": "Revisar {{count}} cuenta nueva",
+    "reviewTitle_many": "Revisar {{count}} cuentas nuevas",
+    "reviewTitle_other": "Revisar {{count}} cuentas nuevas",
+    "reviewDescription": "Revisa cada cuenta y cambia lo que no esté bien.",
+    "holdingsImpact": "Solo saldos y posiciones",
+    "transactionsImpact": "Cada operación, rendimiento completo",
+    "cardImpact": "Cargos y pagos",
+    "trackInSpending": "Incluir en Gastos",
+    "editDetails": "Editar nombre y grupo de {{name}}",
+    "keepDefaults": "Mantener valores predeterminados",
+    "save": "Guardar",
+    "reviewed": "Cuentas revisadas",
+    "nothingToReview": "No hay cuentas por revisar.",
+    "loadFailed": "Error al cargar las cuentas",
+    "limitationsFor": "Para {{broker}}:",
+    "ledgerTitle": "El modo Transacciones necesita un registro exacto",
+    "ledgerBody": "El valor y el rendimiento de esta cuenta se reconstruirán a partir de sus actividades. Tras la próxima sincronización, revisa las actividades: si falta una o es incorrecta, los saldos y rendimientos serán erróneos."
   },
   "errors": {
     "unknown": "Error desconocido"

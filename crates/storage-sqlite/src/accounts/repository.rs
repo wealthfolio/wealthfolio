@@ -12,8 +12,9 @@ use crate::schema::accounts::dsl::*;
 use super::model::AccountDB;
 use wealthfolio_core::accounts::{
     normalize_account_number, Account, AccountRepositoryTrait, AccountUpdate, NewAccount,
+    PENDING_REVIEW_META_KEY,
 };
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{DatabaseError, Error, Result};
 
 /// Repository for managing account data in the database
 pub struct AccountRepository {
@@ -42,6 +43,20 @@ impl AccountRepositoryTrait for AccountRepository {
             .exec_tx(move |tx| {
                 let mut account_db: AccountDB = new_account.into();
                 account_db.id = uuid::Uuid::new_v4().to_string();
+                // Another device's edit can add this broker account after broker
+                // sync checked for it; refuse a second copy.
+                if let Some(broker_id) = account_db.provider_account_id.as_deref() {
+                    let copies: i64 = accounts
+                        .filter(provider_account_id.eq(broker_id))
+                        .count()
+                        .get_result(tx.conn())
+                        .map_err(StorageError::from)?;
+                    if copies > 0 {
+                        return Err(Error::Database(DatabaseError::UniqueViolation(
+                            "a copy of this broker account already exists".to_string(),
+                        )));
+                    }
+                }
                 // A broker-synced account keeps the number its broker sends.
                 if account_db.provider_account_id.is_none() {
                     account_db.account_number = match account_db.account_number.take() {
@@ -72,6 +87,7 @@ impl AccountRepositoryTrait for AccountRepository {
         let is_archived_provided = account_update.is_archived.is_some();
         let tracking_mode_provided = account_update.tracking_mode.is_some();
         let group_provided = account_update.group.is_some();
+        let clear_pending_review = account_update.clear_pending_review;
 
         self.writer
             .exec_tx(move |tx| {
@@ -110,6 +126,9 @@ impl AccountRepositoryTrait for AccountRepository {
                 };
                 if account_db.meta.is_none() {
                     account_db.meta = existing.meta;
+                }
+                if clear_pending_review {
+                    account_db.meta = without_pending_review(account_db.meta);
                 }
 
                 // Preserve is_archived and tracking_mode if not explicitly provided
@@ -200,6 +219,21 @@ impl AccountRepositoryTrait for AccountRepository {
     }
 }
 
+/// The metadata without broker sync's review mark; other keys stay as stored.
+/// Metadata that isn't a JSON object, or has no mark, is returned unchanged.
+fn without_pending_review(stored_meta: Option<String>) -> Option<String> {
+    let Some(text) = stored_meta.as_deref() else {
+        return stored_meta;
+    };
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(text) else {
+        return stored_meta;
+    };
+    if fields.remove(PENDING_REVIEW_META_KEY).is_none() {
+        return stored_meta;
+    }
+    Some(serde_json::Value::Object(fields).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +292,7 @@ mod tests {
             provider_account_id: account.provider_account_id.clone(),
             is_archived: None,
             tracking_mode: None,
+            clear_pending_review: false,
         }
     }
 
@@ -347,6 +382,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_refuses_a_second_copy_of_a_broker_account() {
+        let (repo, pool, _dir) = setup().await;
+        // Another device's edit to this broker account replays after broker
+        // sync read the accounts and before it creates its own copy.
+        let mut conn = get_connection(&pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived, provider, provider_account_id) \
+             VALUES ('other-device-id', 'Card', 'CREDIT_CARD', 'USD', 0, 1, datetime('now'), \
+             datetime('now'), 'TRANSACTIONS', 0, 'SNAPTRADE', 'broker-1')",
+        )
+        .execute(&mut conn)
+        .unwrap();
+
+        let mut input = new_account("Card");
+        input.provider = Some("SNAPTRADE".to_string());
+        input.provider_account_id = Some("broker-1".to_string());
+        let result = repo.create(input).await;
+
+        assert!(matches!(
+            result,
+            Err(wealthfolio_core::Error::Database(
+                wealthfolio_core::errors::DatabaseError::UniqueViolation(_)
+            ))
+        ));
+        let copies: i64 = accounts_dsl::accounts
+            .filter(accounts_dsl::provider_account_id.eq("broker-1"))
+            .count()
+            .get_result(&mut conn)
+            .unwrap();
+        assert_eq!(copies, 1);
+    }
+
+    #[tokio::test]
     async fn manual_account_number_is_trimmed_on_create() {
         let (repo, pool, _dir) = setup().await;
         let mut input = new_account("Checking");
@@ -382,6 +451,48 @@ mod tests {
             stored_account_number(&pool, &account.id).as_deref(),
             Some("NL91ABNA0417164300")
         );
+    }
+
+    #[tokio::test]
+    async fn clearing_the_review_mark_keeps_metadata_changed_since_the_page_loaded() {
+        let (repo, pool, _dir) = setup().await;
+        let mut input = new_account("Brokerage");
+        input.meta = Some(r#"{"pending_review":true,"raw_type":"TFSA"}"#.to_string());
+        let loaded = repo.create(input).await.unwrap();
+
+        // Another tab or device changes the metadata after the review page loaded.
+        let mut newer = update_with_number(&loaded, None);
+        newer.meta = Some(r#"{"pending_review":true,"raw_type":"TFSA","cost":"FIFO"}"#.into());
+        repo.update(newer).await.unwrap();
+
+        // The review saves what it loaded, without metadata, asking for the mark's removal.
+        let mut review = update_with_number(&loaded, None);
+        review.meta = None;
+        review.clear_pending_review = true;
+        let reviewed = repo.update(review).await.unwrap();
+
+        let stored: serde_json::Value =
+            serde_json::from_str(reviewed.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({ "raw_type": "TFSA", "cost": "FIFO" })
+        );
+        let mut conn = get_connection(&pool).unwrap();
+        let row_meta: Option<String> = accounts_dsl::accounts
+            .find(&loaded.id)
+            .select(accounts_dsl::meta)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(row_meta, reviewed.meta);
+    }
+
+    #[test]
+    fn metadata_without_a_mark_is_left_as_stored() {
+        let plain = Some(r#"{ "raw_type": "TFSA" }"#.to_string());
+        assert_eq!(without_pending_review(plain.clone()), plain);
+        let not_an_object = Some("[1,2]".to_string());
+        assert_eq!(without_pending_review(not_an_object.clone()), not_an_object);
+        assert_eq!(without_pending_review(None), None);
     }
 
     #[tokio::test]

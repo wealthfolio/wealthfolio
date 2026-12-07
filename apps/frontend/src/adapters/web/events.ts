@@ -3,11 +3,7 @@
 import { logger, EVENTS_ENDPOINT } from "./core";
 import { resolveApiUrl } from "./remote-base-url";
 import type { EventCallback, UnlistenFn } from "../types";
-import {
-  matchesProfileScope,
-  profileFetch,
-  profileScope,
-} from "@/features/profiles/session";
+import { matchesProfileScope, profileFetch, profileScope } from "@/features/profiles/session";
 
 // ============================================================================
 // Server-Sent Events Bridge

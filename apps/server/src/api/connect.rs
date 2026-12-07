@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 use wealthfolio_core::errors::PublicError;
+use wealthfolio_core::secrets::SecretStore;
 use wealthfolio_core::settings::SettingsServiceTrait;
 
 use axum::{
@@ -32,11 +33,11 @@ use wealthfolio_connect::{
         BrokerApiClient, PlansResponse, SyncAccountsResponse, SyncActivitiesResponse,
         SyncConnectionsResponse, UserInfo,
     },
-    ensure_profile_access_token, fetch_subscription_plans_public, BrokerSyncRunGuard,
-    ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
+    ensure_profile_access_token, fetch_subscription_plans_public, AccessTokenSource,
+    BrokerSyncRunGuard, ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
     PostLoginBootstrapSyncResult, PostLoginBrokerBootstrapDecision, SyncConfig, SyncOrchestrator,
     SyncProgressPayload, SyncProgressReporter, SyncResult, TokenLifecycleConfig,
-    TokenLifecycleError, CLOUD_REFRESH_TOKEN_KEY,
+    TokenLifecycleError, TokenLifecycleState, CLOUD_REFRESH_TOKEN_KEY,
 };
 #[cfg(feature = "device-sync")]
 use wealthfolio_device_sync::{EnableSyncResult, SyncState, SyncStateResult};
@@ -172,12 +173,9 @@ fn connect_error(error: wealthfolio_core::Error) -> ApiError {
     }
 }
 
-/// Create a ConnectApiClient with a fresh access token
+/// Create a ConnectApiClient that reads a current access token for each request
 async fn create_connect_client(state: &AppState) -> ApiResult<ConnectApiClient> {
-    ensure_cloud_sync_enabled()?;
-    let token = mint_access_token(state).await?;
-    let base_url = cloud_api_base_url()?;
-    ConnectApiClient::new(&base_url, &token).map_err(|e| ApiError::Internal(e.to_string()))
+    ConnectTokenSource::from_state(state).connect_client().await
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -300,7 +298,7 @@ impl SyncProgressReporter for EventBusProgressReporter {
         } else {
             self.event_bus.publish(ServerEvent::with_payload(
                 BROKER_SYNC_ERROR,
-                serde_json::json!({ "error": result.message }),
+                result.error_event_payload(),
             ));
         }
     }
@@ -558,32 +556,93 @@ async fn restore_sync_session(
 // ─────────────────────────────────────────────────────────────────────────────
 
 pub(crate) async fn mint_access_token(state: &AppState) -> ApiResult<String> {
-    ensure_cloud_sync_enabled()?;
-    if state
-        .settings_service
-        .requires_cloud_reconnect()
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-    {
-        return Err(ApiError::Forbidden(
-            "Reconnect Wealthfolio Connect after restoring this backup.".into(),
-        ));
+    ConnectTokenSource::from_state(state).mint().await
+}
+
+type ProfileBinding =
+    Arc<std::sync::OnceLock<(Arc<wealthfolio_core::profiles::ProfileRegistry>, uuid::Uuid)>>;
+
+/// The bound profile's Connect access token. API handlers, the scheduler and
+/// the event queue worker all read it here, over the same token lifecycle.
+#[derive(Clone)]
+pub(crate) struct ConnectTokenSource {
+    settings: Arc<dyn SettingsServiceTrait>,
+    secret_store: Arc<dyn SecretStore>,
+    token_lifecycle: Arc<TokenLifecycleState>,
+    profile_binding: ProfileBinding,
+}
+
+impl ConnectTokenSource {
+    pub(crate) fn new(
+        settings: Arc<dyn SettingsServiceTrait>,
+        secret_store: Arc<dyn SecretStore>,
+        token_lifecycle: Arc<TokenLifecycleState>,
+        profile_binding: ProfileBinding,
+    ) -> Self {
+        Self {
+            settings,
+            secret_store,
+            token_lifecycle,
+            profile_binding,
+        }
     }
-    let config = token_lifecycle_config();
-    let (registry, id) = state
-        .profile_binding
-        .get()
-        .ok_or_else(|| ApiError::Forbidden("Profile binding unavailable".into()))?;
-    let token = ensure_profile_access_token(
-        state.secret_store.as_ref(),
-        state.token_lifecycle.as_ref(),
-        config.as_ref(),
-        &cloud_api_base_url()?,
-        registry.as_ref(),
-        *id,
-    )
-    .await
-    .map_err(map_token_lifecycle_error)?;
-    Ok(token)
+
+    fn from_state(state: &AppState) -> Self {
+        Self::new(
+            state.settings_service.clone(),
+            state.secret_store.clone(),
+            state.token_lifecycle.clone(),
+            state.profile_binding.clone(),
+        )
+    }
+
+    /// Returns the cached access token; the lifecycle refreshes it only near expiry.
+    pub(crate) async fn mint(&self) -> ApiResult<String> {
+        ensure_cloud_sync_enabled()?;
+        if self
+            .settings
+            .requires_cloud_reconnect()
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+        {
+            return Err(ApiError::Forbidden(
+                "Reconnect Wealthfolio Connect after restoring this backup.".into(),
+            ));
+        }
+        let config = token_lifecycle_config();
+        let (registry, id) = self
+            .profile_binding
+            .get()
+            .ok_or_else(|| ApiError::Forbidden("Profile binding unavailable".into()))?;
+        let token = ensure_profile_access_token(
+            self.secret_store.as_ref(),
+            self.token_lifecycle.as_ref(),
+            config.as_ref(),
+            &cloud_api_base_url()?,
+            registry.as_ref(),
+            *id,
+        )
+        .await
+        .map_err(map_token_lifecycle_error)?;
+        Ok(token)
+    }
+
+    /// A client that reads the token before each request. Reading one here
+    /// first reports a missing or ended session before any request is made.
+    pub(crate) async fn connect_client(self) -> ApiResult<ConnectApiClient> {
+        self.mint().await?;
+        let base_url = cloud_api_base_url()?;
+        ConnectApiClient::with_token_source(&base_url, Arc::new(self))
+            .map_err(|e| ApiError::Internal(e.to_string()))
+    }
+}
+
+#[async_trait::async_trait]
+impl AccessTokenSource for ConnectTokenSource {
+    async fn access_token(&self) -> wealthfolio_core::Result<String> {
+        self.mint()
+            .await
+            .map_err(|e| wealthfolio_core::Error::Unexpected(e.to_string()))
+    }
 }
 
 fn map_token_lifecycle_error(err: TokenLifecycleError) -> ApiError {
@@ -1331,6 +1390,7 @@ mod tests {
             disabled_date: None,
             updated_at: None,
             name: None,
+            known_limitations: Vec::new(),
         }
     }
 

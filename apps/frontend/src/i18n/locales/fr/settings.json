@@ -568,7 +568,7 @@
     "form_archive_label": "Archiver ce compte",
     "form_archive_hint": "— retiré du portefeuille, restaurable plus tard",
     "mode_switch_title": "Passer en mode Transactions",
-    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants seront supprimés.",
+    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants sont conservés, mais ne sont pas utilisés tant que le compte suit les transactions ; revenir en mode Positions les réutilise.",
     "mode_switch_checklist_title": "Assurez-vous que vos transactions sont complètes",
     "mode_switch_checklist_recorded": "Tous les achats, ventes, dépôts et retraits sont enregistrés",
     "mode_switch_checklist_accurate": "Les dates, quantités et prix sont exacts",
@@ -821,6 +821,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "Ciblez l'élément contenant le prix. Les nombres sont analysés automatiquement.",
     "headers_auth": "En-têtes et authentification (optionnel)",
+    "credential_header": "Valeur de {{header}}",
+    "credential_header_help": "Enregistrez la clé API ou la valeur complète de l’en-tête (par exemple, Bearer suivi de la clé). Testez la source ici, puis activez le fournisseur dans Données de marché.",
     "headers_secret_help": "Préfixez les valeurs secrètes avec __SECRET__ pour les chiffrer.",
     "map_response_fields": "Mapper les champs de réponse",
     "map_hint_auto": "AUTO",
@@ -1499,6 +1501,10 @@
       "classification_write": {
         "label": "Classification des actifs — appliquer/écrire",
         "description": "Appliquer des brouillons de classification révisés. Nécessite la portée suggestion."
+      },
+      "market_data_configure": {
+        "label": "Configurer les sources de cours personnalisées",
+        "description": "Créez, modifiez et testez des sources publiques de données de marché. Configurez les clés API dans Wealthfolio."
       },
       "market_data_write": {
         "label": "Données de marché — écrire",

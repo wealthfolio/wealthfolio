@@ -112,19 +112,19 @@ impl CustomScraperProvider {
     async fn fetch_body(
         &self,
         request: &PreparedCustomProviderRequest,
+        client: &reqwest::Client,
     ) -> Result<String, MarketDataError> {
-        let url = &request.url;
-        let do_fetch = || request.request_builder(&self.client).send();
+        let do_fetch = || request.request_builder(client).send();
 
         let response = match do_fetch().await {
             Ok(resp) if resp.status().is_server_error() => {
-                debug!("CustomScraper: 5xx from {}, retrying once", url);
+                debug!("CustomScraper: 5xx, retrying once");
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 do_fetch().await.map_err(MarketDataError::Network)?
             }
             Ok(resp) => resp,
             Err(_e) => {
-                debug!("CustomScraper: network error from {}, retrying once", url);
+                debug!("CustomScraper: network error, retrying once");
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 do_fetch().await.map_err(MarketDataError::Network)?
             }
@@ -148,7 +148,9 @@ impl CustomScraperProvider {
                 });
             }
         }
-        let body_bytes = response.bytes().await.map_err(MarketDataError::Network)?;
+        let body_bytes = crate::custom_provider::model::read_response_body(response)
+            .await
+            .map_err(MarketDataError::Network)?;
         if body_bytes.len() > MAX_RESPONSE_BYTES {
             return Err(MarketDataError::ProviderError {
                 provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
@@ -159,7 +161,7 @@ impl CustomScraperProvider {
                 ),
             });
         }
-        String::from_utf8(body_bytes.to_vec()).map_err(|e| MarketDataError::ProviderError {
+        String::from_utf8(body_bytes).map_err(|e| MarketDataError::ProviderError {
             provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
             message: format!("Response body is not valid UTF-8: {}", e),
         })
@@ -307,12 +309,18 @@ impl CustomScraperProvider {
             message: e.to_string(),
         })?;
 
-        debug!(
-            "CustomScraper: fetching {} for symbol '{}'",
-            request.url, symbol
-        );
-
-        let body = match self.fetch_body(&request).await {
+        let public_client;
+        let client = if source.public_only {
+            public_client = crate::custom_provider::public_source::client(&request.url)
+                .await
+                .map_err(|error| MarketDataError::ValidationFailed {
+                    message: error.to_string(),
+                })?;
+            &public_client
+        } else {
+            &self.client
+        };
+        let body = match self.fetch_body(&request, client).await {
             Ok(b) => b,
             Err(e) => {
                 // Fall back to default_price on fetch failure
@@ -321,6 +329,12 @@ impl CustomScraperProvider {
                     let currency = currency_hint.unwrap_or("USD").to_string();
                     let src = format!("{}:{}", DATA_SOURCE_CUSTOM_SCRAPER, source.provider_id);
                     return Ok(vec![MarketQuote::new(Utc::now(), close, currency, src)]);
+                }
+                if source.public_only && matches!(e, MarketDataError::Network(_)) {
+                    return Err(MarketDataError::ProviderError {
+                        provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
+                        message: "Public feed request failed".into(),
+                    });
                 }
                 return Err(e);
             }
@@ -422,7 +436,8 @@ impl CustomScraperProvider {
 
     /// Resolve __SECRET__ placeholders in header values.
     fn resolve_secret(&self, val: &str) -> Result<String, MarketDataError> {
-        if let Some(key) = val.strip_prefix("__SECRET__") {
+        if let Some(key) = val.strip_prefix(crate::custom_provider::model::SECRET_REFERENCE_PREFIX)
+        {
             self.secret_store
                 .get_secret(key)
                 .ok()
@@ -830,7 +845,8 @@ const COMMON_DATETIME_FORMATS: &[&str] = &[
     "%Y-%m-%d %H:%M:%S",
 ];
 
-fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
+/// Parse the calendar date reported by a custom provider.
+pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -1251,6 +1267,7 @@ mod tests {
             volume_path: None,
             default_price: None,
             date_timezone: None,
+            public_only: false,
         }
     }
 
@@ -1637,6 +1654,7 @@ mod tests {
             volume_path: None,
             default_price: None,
             date_timezone: None,
+            public_only: false,
         };
 
         assert_eq!(

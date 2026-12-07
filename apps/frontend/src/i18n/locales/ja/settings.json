@@ -563,7 +563,7 @@
     "form_archive_label": "この口座をアーカイブする",
     "form_archive_hint": "— ポートフォリオから除外(後から復元可能)",
     "mode_switch_title": "取引ベースに切り替え",
-    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは削除されます。",
+    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは保持されますが、取引ベースの間は使用されません。残高ベースに戻すと再び使用されます。",
     "mode_switch_checklist_title": "取引データがすべて揃っているか確認してください",
     "mode_switch_checklist_recorded": "買付、売却、入金、出金がすべて記録されている",
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",
@@ -804,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "価格を含む要素を指定します。数値は自動的に解析されます。",
     "headers_auth": "ヘッダーと認証(任意)",
+    "credential_header": "{{header}} の値",
+    "credential_header_help": "API キーまたはヘッダー値全体（例：Bearer に続けてキー）を保存します。ここでフィードをテストしてから、市場データでプロバイダーを有効にしてください。",
     "headers_secret_help": "値の先頭に__SECRET__を付けると暗号化されます。",
     "map_response_fields": "レスポンス項目の対応付け",
     "map_hint_auto": "自動",
@@ -1442,6 +1444,10 @@
       "classification_write": {
         "label": "資産分類 — 適用・書き込み",
         "description": "確認済みの分類の下書きを適用します。提案のスコープが必要です。"
+      },
+      "market_data_configure": {
+        "label": "カスタム価格フィードを設定",
+        "description": "公開の市場データフィードを作成、編集、テストします。API キーは Wealthfolio で設定してください。"
       },
       "market_data_write": {
         "label": "市場データ — 書き込み",

@@ -117,6 +117,7 @@
     "hide": "隐藏"
   },
   "datePicker": {
+    "invalidDate": "请输入有效的日期。",
     "dateLabel": "日期",
     "pick": "选择日期",
     "time": "时间",
@@ -125,10 +126,19 @@
     "nextMonth": "下个月",
     "chooseMonth": "选择月份",
     "chooseYear": "选择年份",
+    "chooseDecade": "选择十年",
     "previousYear": "上一年",
-    "nextYear": "下一年"
+    "nextYear": "下一年",
+    "previousDecade": "上一个十年",
+    "nextDecade": "下一个十年",
+    "previousCentury": "上一个世纪",
+    "nextCentury": "下一个世纪",
+    "dayPlaceholder": "日",
+    "monthPlaceholder": "月",
+    "yearPlaceholder": "年"
   },
   "dateRange": {
+    "reversed": "开始日期晚于结束日期。",
     "pick": "选择日期范围",
     "notSet": "未设置",
     "chooseCustom": "选择自定义日期范围",

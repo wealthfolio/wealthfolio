@@ -200,7 +200,8 @@
     "newAccountsDescription_one": "{{count}} 个账户在开始同步前需要快速设置。",
     "newAccountsDescription_other": "{{count}} 个账户在开始同步前需要快速设置。",
     "reviewAccounts": "审核账户",
-    "setUp": "设置"
+    "setUp": "设置",
+    "reviewTitle": "待检查的新账户"
   },
   "devices": {
     "thisDevice": "此设备",
@@ -288,22 +289,37 @@
   "newAccounts": {
     "title": "发现新账户",
     "description": "选择如何跟踪每个账户。您可以稍后更改。",
-    "trackingInfo": "<strong>交易</strong>模式跟踪每一笔交易,提供完整的表现分析。<strong>持仓</strong>模式仅导入快照,指标有限。<docsLink>了解更多</docsLink>",
     "accountName": "账户名称",
     "group": "分组(可选)",
     "groupPlaceholder": "例如:退休",
     "trackingMode": "跟踪模式",
     "transactions": "交易",
-    "transactionsDescription": "完整表现分析",
     "holdings": "持仓",
-    "holdingsDescription": "仅快照",
-    "holdingsWarning": "没有交易历史,表现指标将受到限制。",
+    "holdingsHelp": "使用经纪商每次同步时报告的持仓和余额。无需维护，但收益和盈亏信息有限。",
+    "transactionsHelp": "根据每笔交易、股息和转账重建账户。您可以获得完整的收益、成本基础和收入，但需要检查导入的交易，并补充经纪商遗漏的内容。",
+    "trackingModeChangeLater": "您可以稍后在账户设置中更改。",
     "notNow": "暂不",
     "saving": "正在保存...",
     "saveAndSync": "保存并同步",
     "configured": "账户已配置",
     "configuredDescription": "正在使用您选择的设置开始同步...",
-    "saveFailed": "保存账户失败"
+    "saveFailed": "保存账户失败",
+    "reviewTitle_one": "检查 {{count}} 个新账户",
+    "reviewTitle_other": "检查 {{count}} 个新账户",
+    "reviewDescription": "请检查每个账户，如有不对之处，请修改。",
+    "holdingsImpact": "仅余额和持仓",
+    "transactionsImpact": "每笔交易，完整表现",
+    "cardImpact": "消费和还款",
+    "trackInSpending": "计入支出",
+    "editDetails": "编辑 {{name}} 的名称和分组",
+    "keepDefaults": "保留默认设置",
+    "save": "保存",
+    "reviewed": "账户已检查",
+    "nothingToReview": "没有待检查的账户。",
+    "loadFailed": "加载账户失败",
+    "limitationsFor": "关于 {{broker}}：",
+    "ledgerTitle": "交易模式需要准确的交易记录",
+    "ledgerBody": "此账户的价值和业绩将根据其活动重新计算。下次同步后，请检查这些活动：缺少或错误的活动会导致余额和收益不正确。"
   },
   "errors": {
     "unknown": "未知错误"

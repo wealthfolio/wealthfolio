@@ -1397,6 +1397,15 @@ export interface PerformanceAttribution {
   residual: number;
 }
 
+/** Why a risk ratio is missing. */
+export type RiskRatioNote =
+  | 'UNDER_A_YEAR'
+  | 'INCOMPLETE_HISTORY'
+  | 'NO_DRAWDOWN'
+  | 'NO_VOLATILITY'
+  | 'NO_LOSSES'
+  | 'TOTAL_LOSS';
+
 export interface PerformanceRisk {
   volatility?: number | null;
   maxDrawdown?: number | null;
@@ -1404,6 +1413,18 @@ export interface PerformanceRisk {
   troughDate?: string | null;
   recoveryDate?: string | null;
   drawdownDurationDays?: number | null;
+  /** Yearly time-weighted return over the max drawdown; from one year of history. */
+  calmarRatio?: number | null;
+  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  sharpeRatio?: number | null;
+  /** Yearly time-weighted return over the volatility of the losses only. */
+  sortinoRatio?: number | null;
+  /** Why each ratio is missing, when the risk figures were computed. */
+  calmarUnavailableReason?: RiskRatioNote | null;
+  sharpeUnavailableReason?: RiskRatioNote | null;
+  sortinoUnavailableReason?: RiskRatioNote | null;
+  /** Number of returns the risk figures are computed from. */
+  periodCount?: number | null;
 }
 
 export interface PerformanceDataQuality {

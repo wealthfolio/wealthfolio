@@ -31,6 +31,22 @@
   "periodic_returns": "Rendements périodiques",
   "daily_returns": "Rendements quotidiens",
   "monthly_returns": "Rendements mensuels",
+  "monthly": {
+    "full_history": "Historique complet",
+    "show_all_years": "Afficher les {{total}} années",
+    "show_fewer_years": "Afficher moins d'années",
+    "year": "Année",
+    "total": "Total",
+    "partial": "Période partielle",
+    "partial_note": "Mois ou année incomplets",
+    "capped_note": "Une barre coupée est plus longue qu'affiché.",
+    "unpriced_note": "Certaines positions n'avaient pas de prix certains jours et n'ont pas été comptées ; ces rendements peuvent donc être inexacts.",
+    "estimated_flows_note": "Certains dépôts ou retraits sont estimés ; ces rendements peuvent donc être inexacts.",
+    "select_account": "Sélectionnez un compte ou un portefeuille pour voir ses rendements mensuels.",
+    "choose_transactions": "Choisissez un compte suivi par transactions pour voir ses rendements mensuels.",
+    "unavailable": "Les rendements mensuels ne sont pas disponibles pour cette sélection.",
+    "error": "Impossible de charger les rendements mensuels."
+  },
   "yearly_returns": "Rendements annuels",
   "benchmark": "Indice de référence",
   "compare_to_benchmark": "Comparer à l'indice",
@@ -174,6 +190,36 @@
     "distributions": "Distributions",
     "distributions_desc": "Liquidités retirées du compte"
   },
+  "risk": {
+    "title": "Risque",
+    "close": "Fermer les détails du risque",
+    "peak": "Sommet",
+    "low": "Creux",
+    "recovered": "Récupération",
+    "days_one": "{{count}} jour",
+    "days_many": "{{count}} jours",
+    "days_other": "{{count}} jours",
+    "not_recovered": "Pas encore",
+    "ratios_title": "Rendement par unité de risque",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rendement annuel pour chaque 1 % de volatilité",
+    "sortino": "Sortino",
+    "sortino_desc": "Ne compte que les baisses",
+    "calmar": "Calmar",
+    "calmar_desc": "Rendement annuel pour chaque 1 % de la plus forte baisse",
+    "more_return": "Plus de rendement",
+    "more_volatility": "Plus de volatilité",
+    "map_hint": "Plus la ligne pointillée monte, plus le rendement est élevé pour le risque pris.",
+    "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé.",
+    "unavailable": {
+      "under_a_year": "Nécessite un an d'historique",
+      "incomplete_history": "Des valeurs de la période manquent",
+      "no_drawdown": "Aucune baisse à mesurer",
+      "no_volatility": "La valeur n'a pas bougé",
+      "no_losses": "Aucune perte à mesurer",
+      "total_loss": "Non défini après une perte de 100 %"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "Le rendement pondéré dans le temps (TWR) montre la performance de vos placements, comme si vous n'aviez jamais ajouté ni retiré d'argent. Utilisez-le pour comparer avec un indice. À partir d'un an, il est aussi affiché en taux annuel.",
     "money_weighted_return": "Le rendement pondéré par l'argent (MWR) montre ce que votre argent a réellement rapporté, compte tenu du moment où vous l'avez ajouté ou retiré : le taux de croissance unique qui transforme ce que vous avez versé, moins ce que vous avez retiré, en ce que vous avez aujourd'hui. À partir d'un an, il est aussi affiché en taux annuel.",
@@ -185,7 +231,10 @@
     "max_drawdown": "La perte maximale représente la plus forte diminution en pourcentage entre un sommet et un creux ultérieur de la valeur du portefeuille sur la période indiquée. Elle exprime le risque de baisse.",
     "annualized_return": "Le rendement annualisé est le taux composé annuel moyen de la période sélectionnée. Il ne correspond pas au gain ou à la perte totale cumulée.",
     "holdings_volatility": "Volatilité des variations de valeur du compte. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits. Elle reflète l’ampleur des fluctuations de la valeur de marché.",
-    "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits."
+    "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits.",
+    "sharpe": "Ratio de Sharpe : le rendement annuel pondéré dans le temps divisé par la volatilité annuelle, avec un taux sans risque de 0 %. Un ratio plus élevé signifie plus de rendement pour les hausses et les baisses subies.",
+    "sortino": "Ratio de Sortino : comme Sharpe, mais il divise seulement par la volatilité des jours en perte, donc les hausses ne comptent pas comme un risque. Un ratio plus élevé signifie plus de rendement pour les baisses subies.",
+    "calmar": "Ratio de Calmar : le rendement annuel pondéré dans le temps divisé par la profondeur de la pire baisse de la période. Un ratio plus élevé signifie plus de rendement pour la baisse la plus profonde."
   },
   "compare_over_time": "Comparer l’évolution des performances des comptes",
   "series_table": {
@@ -195,5 +244,23 @@
     "show_less": "Afficher moins",
     "hide_on_chart": "Masquer {{name}} sur le graphique",
     "show_on_chart": "Afficher {{name}} sur le graphique"
+  },
+  "charts": {
+    "add": "Ajouter un graphique",
+    "add_to_chart": "Ajouter au graphique",
+    "search": "Rechercher des comptes et des indices de référence...",
+    "on_this_page": "Sur cette page",
+    "picker_description": "Cochez les comptes et les indices de référence à comparer.",
+    "actions": "Actions du graphique",
+    "duplicate": "Dupliquer",
+    "move_up": "Monter",
+    "move_down": "Descendre",
+    "remove": "Retirer le graphique",
+    "no_results": "Aucun compte ni indice de référence trouvé.",
+    "kind_comparison": "Graphique comparatif",
+    "search_accounts": "Rechercher des comptes...",
+    "choose_account": "Choisissez un compte ou un portefeuille",
+    "change_account": "Changer de compte, actuellement {{name}}",
+    "search_market": "Rechercher « {{query}} » dans les données de marché"
   }
 }

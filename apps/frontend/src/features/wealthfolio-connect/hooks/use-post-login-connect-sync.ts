@@ -1,12 +1,9 @@
-import { useTranslation } from "react-i18next";
 import { logger } from "@/adapters";
-import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useEffect, useRef } from "react";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { isSubscriptionStatusActive } from "../lib/plan-capabilities";
 import { postLoginBootstrap } from "../services/auth-service";
 
-const BROKER_SYNC_START_TOAST_ID = "broker-sync-start";
 const MAX_COMPLETED_REQUEST_IDS = 20;
 
 interface UsePostLoginConnectSyncOptions {
@@ -14,7 +11,6 @@ interface UsePostLoginConnectSyncOptions {
 }
 
 export function usePostLoginConnectSync({ enabled }: UsePostLoginConnectSyncOptions) {
-  const { t } = useTranslation();
   const {
     isConnected,
     isInitializing,
@@ -72,7 +68,6 @@ export function usePostLoginConnectSync({ enabled }: UsePostLoginConnectSyncOpti
         if (cancelled) return;
 
         if (result.brokerSync.status === "started") {
-          toast.loading(t("connect:sync.syncingBrokerData"), { id: BROKER_SYNC_START_TOAST_ID });
           logger.info(`Post-login broker sync started after ${request.source}`);
         }
 
@@ -118,7 +113,6 @@ export function usePostLoginConnectSync({ enabled }: UsePostLoginConnectSyncOpti
       clearTimeout(retryTimer);
     };
   }, [
-    t,
     enabled,
     isConnected,
     isInitializing,

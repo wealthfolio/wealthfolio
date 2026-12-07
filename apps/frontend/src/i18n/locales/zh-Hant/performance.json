@@ -31,6 +31,22 @@
   "periodic_returns": "各期報酬率",
   "daily_returns": "每日報酬率",
   "monthly_returns": "每月報酬率",
+  "monthly": {
+    "full_history": "完整歷史",
+    "show_all_years": "顯示全部 {{total}} 年",
+    "show_fewer_years": "顯示較少年份",
+    "year": "年份",
+    "total": "合計",
+    "partial": "不完整",
+    "partial_note": "不完整的月份或年份",
+    "capped_note": "斷開的長條實際更長。",
+    "unpriced_note": "部分持倉在某些日期沒有價格，未計入計算，因此這些報酬率可能不準確。",
+    "estimated_flows_note": "部分存入或提領的金額為估算值，因此這些報酬率可能不準確。",
+    "select_account": "選擇帳戶或投資組合以查看每月報酬率。",
+    "choose_transactions": "選擇以交易追蹤的帳戶以查看其每月報酬率。",
+    "unavailable": "所選項目沒有可用的每月報酬率。",
+    "error": "無法載入每月報酬率。"
+  },
   "yearly_returns": "每年報酬率",
   "benchmark": "基準指標",
   "compare_to_benchmark": "與基準指標比較",
@@ -173,6 +189,35 @@
     "distributions": "出金",
     "distributions_desc": "從帳戶提領的現金"
   },
+  "risk": {
+    "title": "風險",
+    "close": "關閉風險詳情",
+    "peak": "高點",
+    "low": "低點",
+    "recovered": "回復",
+    "days_one": "{{count}} 天",
+    "days_other": "{{count}} 天",
+    "not_recovered": "尚未回復",
+    "ratios_title": "單位風險報酬",
+    "sharpe": "夏普",
+    "sharpe_desc": "每 1% 波動率對應的年化報酬",
+    "sortino": "索提諾",
+    "sortino_desc": "僅計算下跌",
+    "calmar": "卡瑪",
+    "calmar_desc": "每 1% 最大跌幅對應的年化報酬",
+    "more_return": "報酬更高",
+    "more_volatility": "波動更大",
+    "map_hint": "虛線上升得越高，承擔單位風險獲得的報酬越高。",
+    "note": "無風險利率為 0%。有一年歷史資料且可計算時顯示。",
+    "unavailable": {
+      "under_a_year": "需要一年的歷史資料",
+      "incomplete_history": "此期間缺少部分數值",
+      "no_drawdown": "沒有可衡量的下跌",
+      "no_volatility": "數值沒有變動",
+      "no_losses": "沒有可衡量的虧損",
+      "total_loss": "虧損 100% 後無定義"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "時間加權報酬率（TWR）顯示假設你從未存入或提領資金時的投資表現。用於與指數比較。期間達一年以上時，也會顯示年化報酬率。",
     "money_weighted_return": "金額加權報酬率（MWR）顯示考量存入與提領資金的時間後，你的資金實際賺到的報酬：讓你存入的資金扣除提領後成長為目前價值的唯一成長率。期間達一年以上時，也會顯示年化報酬率。",
@@ -184,7 +229,10 @@
     "max_drawdown": "最大跌幅表示投資組合價值在指定期間內從峰值到後續谷值的最大百分比跌幅，反映下行風險。",
     "annualized_return": "年化報酬率是所選期間的平均每年複合報酬率，而非累計總收益或虧損。",
     "holdings_volatility": "帳戶價值變化的波動率。根據每日估值計算，不調整入金或出金的影響，反映市場價值的波動程度。",
-    "holdings_max_drawdown": "帳戶價值從峰值到谷值的最大跌幅。根據每日估值計算，不調整入金或出金的影響。"
+    "holdings_max_drawdown": "帳戶價值從峰值到谷值的最大跌幅。根據每日估值計算，不調整入金或出金的影響。",
+    "sharpe": "夏普比率：年化時間加權報酬率除以年化波動率，無風險利率以 0% 計。比率越高，表示承受的漲跌換來的報酬越多。",
+    "sortino": "索提諾比率：與夏普比率類似，但只除以下跌日的波動率，上漲不計為風險。比率越高，表示承受的下跌換來的報酬越多。",
+    "calmar": "卡瑪比率：年化時間加權報酬率除以期間內最大跌幅的深度。比率越高，表示最深的下跌換來的報酬越多。"
   },
   "compare_over_time": "比較帳戶隨時間變化的績效",
   "series_table": {
@@ -194,5 +242,23 @@
     "show_less": "收合",
     "hide_on_chart": "在圖表中隱藏 {{name}}",
     "show_on_chart": "在圖表中顯示 {{name}}"
+  },
+  "charts": {
+    "add": "新增圖表",
+    "add_to_chart": "加入圖表",
+    "search": "搜尋帳戶與基準指標…",
+    "on_this_page": "本頁已使用",
+    "picker_description": "勾選要比較的帳戶與基準指標。",
+    "actions": "圖表操作",
+    "duplicate": "複製",
+    "move_up": "上移",
+    "move_down": "下移",
+    "remove": "移除圖表",
+    "no_results": "找不到帳戶或基準指標。",
+    "kind_comparison": "比較圖表",
+    "search_accounts": "搜尋帳戶...",
+    "choose_account": "選擇帳戶或投資組合",
+    "change_account": "變更帳戶，目前為 {{name}}",
+    "search_market": "在市場資料中搜尋「{{query}}」"
   }
 }

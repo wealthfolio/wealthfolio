@@ -31,6 +31,22 @@
   "periodic_returns": "Periodische Renditen",
   "daily_returns": "Tägliche Renditen",
   "monthly_returns": "Monatliche Renditen",
+  "monthly": {
+    "full_history": "Gesamter Verlauf",
+    "show_all_years": "Alle {{total}} Jahre anzeigen",
+    "show_fewer_years": "Weniger Jahre anzeigen",
+    "year": "Jahr",
+    "total": "Gesamt",
+    "partial": "Unvollständig",
+    "partial_note": "Unvollständiger Monat oder unvollständiges Jahr",
+    "capped_note": "Ein unterbrochener Balken ist länger als dargestellt.",
+    "unpriced_note": "Für einige Positionen fehlte an manchen Tagen ein Kurs, sodass sie nicht mitgezählt wurden. Diese Renditen können daher ungenau sein.",
+    "estimated_flows_note": "Einige Ein- oder Auszahlungen sind geschätzt. Diese Renditen können daher ungenau sein.",
+    "select_account": "Wählen Sie ein Konto oder Portfolio aus, um die monatlichen Renditen zu sehen.",
+    "choose_transactions": "Wählen Sie ein Transaktionskonto aus, um dessen monatliche Renditen zu sehen.",
+    "unavailable": "Für diese Auswahl sind keine monatlichen Renditen verfügbar.",
+    "error": "Die monatlichen Renditen konnten nicht geladen werden."
+  },
   "yearly_returns": "Jährliche Renditen",
   "benchmark": "Benchmark",
   "compare_to_benchmark": "Mit Benchmark vergleichen",
@@ -173,6 +189,35 @@
     "distributions": "Ausschüttungen",
     "distributions_desc": "Vom Konto abgehobene Barmittel"
   },
+  "risk": {
+    "title": "Risiko",
+    "close": "Risikodetails schließen",
+    "peak": "Hoch",
+    "low": "Tief",
+    "recovered": "Erholt",
+    "days_one": "{{count}} Tag",
+    "days_other": "{{count}} Tage",
+    "not_recovered": "Noch nicht",
+    "ratios_title": "Rendite pro Risikoeinheit",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Jahresrendite je 1 % Volatilität",
+    "sortino": "Sortino",
+    "sortino_desc": "Zählt nur die Rückgänge",
+    "calmar": "Calmar",
+    "calmar_desc": "Jahresrendite je 1 % des größten Rückgangs",
+    "more_return": "Mehr Rendite",
+    "more_volatility": "Mehr Volatilität",
+    "map_hint": "Je höher die gestrichelte Linie steigt, desto mehr Rendite für das eingegangene Risiko.",
+    "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar.",
+    "unavailable": {
+      "under_a_year": "Braucht ein Jahr Historie",
+      "incomplete_history": "Einige Werte im Zeitraum fehlen",
+      "no_drawdown": "Kein Rückgang zum Messen",
+      "no_volatility": "Der Wert hat sich nicht bewegt",
+      "no_losses": "Keine Verluste zum Messen",
+      "total_loss": "Nach einem Verlust von 100 % nicht definiert"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "Die zeitgewichtete Rendite (TWR) zeigt, wie sich Ihre Anlagen entwickelt haben, als hätten Sie nie Geld ein- oder ausgezahlt. Sie eignet sich für den Vergleich mit einem Index. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",
     "money_weighted_return": "Die geldgewichtete Rendite (MWR) zeigt, was Ihr Geld tatsächlich verdient hat, unter Berücksichtigung, wann Sie ein- oder ausgezahlt haben: die eine Wachstumsrate, mit der aus Ihren Einzahlungen abzüglich Ihrer Auszahlungen Ihr heutiger Wert wird. Ab einem Jahr wird sie auch als jährliche Rate angezeigt.",
@@ -184,7 +229,10 @@
     "max_drawdown": "Der maximale Rückgang bezeichnet den größten prozentualen Verlust vom Höchststand bis zu einem nachfolgenden Tiefststand des Portfoliowerts im angegebenen Zeitraum. Er zeigt das Abwärtsrisiko an.",
     "annualized_return": "Die annualisierte Rendite ist die durchschnittliche jährliche Zinseszinsrate für den gewählten Zeitraum. Sie ist nicht der kumulierte Gesamtgewinn oder -verlust.",
     "holdings_volatility": "Volatilität der Kontowertänderungen. Sie basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen und zeigt, wie stark der Marktwert schwankt.",
-    "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen."
+    "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen.",
+    "sharpe": "Sharpe-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die jährliche Volatilität, mit einem risikofreien Zins von 0 %. Ein höherer Wert bedeutet mehr Rendite für die eingegangenen Schwankungen.",
+    "sortino": "Sortino-Ratio: wie Sharpe, teilt aber nur durch die Volatilität der Verlusttage, sodass Anstiege nicht als Risiko zählen. Ein höherer Wert bedeutet mehr Rendite für die erlittenen Rückgänge.",
+    "calmar": "Calmar-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die Tiefe des größten Rückgangs im Zeitraum. Ein höherer Wert bedeutet mehr Rendite für den tiefsten Rückgang."
   },
   "compare_over_time": "Kontoentwicklung im Zeitverlauf vergleichen",
   "series_table": {
@@ -194,5 +242,23 @@
     "show_less": "Weniger anzeigen",
     "hide_on_chart": "{{name}} im Diagramm ausblenden",
     "show_on_chart": "{{name}} im Diagramm anzeigen"
+  },
+  "charts": {
+    "add": "Diagramm hinzufügen",
+    "add_to_chart": "Zum Diagramm hinzufügen",
+    "search": "Konten und Benchmarks durchsuchen…",
+    "on_this_page": "Auf dieser Seite",
+    "picker_description": "Wähle die Konten und Benchmarks zum Vergleichen aus.",
+    "actions": "Diagrammaktionen",
+    "duplicate": "Duplizieren",
+    "move_up": "Nach oben",
+    "move_down": "Nach unten",
+    "remove": "Diagramm entfernen",
+    "no_results": "Keine Konten oder Benchmarks gefunden.",
+    "kind_comparison": "Vergleichsdiagramm",
+    "search_accounts": "Konten suchen...",
+    "choose_account": "Konto oder Portfolio wählen",
+    "change_account": "Konto ändern, aktuell {{name}}",
+    "search_market": "Marktdaten nach „{{query}}“ durchsuchen"
   }
 }

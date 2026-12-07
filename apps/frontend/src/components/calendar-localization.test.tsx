@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Calendar, DatePickerInput, FormattingProvider, MonthYearPicker } from "@wealthfolio/ui";
+import { CalendarDate } from "@internationalized/date";
+import { Calendar as PeriodCalendar } from "@wealthfolio/ui/components/ui/calendar-rac";
 import { describe, expect, it, vi } from "vitest";
 import { MonthSwitcher } from "../features/spending/components/month-switcher";
 
@@ -101,5 +103,26 @@ describe("calendar localization policy", () => {
 
     expect(await screen.findByRole("button", { name: "Previous month" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next month" })).toBeInTheDocument();
+  });
+});
+
+describe("period calendar in a non-Gregorian locale", () => {
+  it("reports a picked year in the Gregorian calendar", async () => {
+    const user = userEvent.setup();
+    const onPickPeriod = vi.fn();
+    render(
+      <FormattingProvider locale="th-TH-u-ca-buddhist" uiLocale="en">
+        <PeriodCalendar
+          aria-label="Year"
+          pickLevel="year"
+          defaultFocusedValue={new CalendarDate(2025, 1, 1)}
+          onPickPeriod={onPickPeriod}
+        />
+      </FormattingProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /2025/ }));
+    const picked = onPickPeriod.mock.lastCall?.[0];
+    expect(picked.calendar.identifier).toBe("gregory");
+    expect(picked.year).toBe(2025);
   });
 });

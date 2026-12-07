@@ -21,6 +21,7 @@
     "min": "最小",
     "max": "最大",
     "until": "截至 {{date}}",
+    "from": "自 {{date}} 起",
     "saving": "正在保存……",
     "saveChanges": "保存更改",
     "creating": "正在创建……",
@@ -250,12 +251,12 @@
     "filteredNet": "筛选净额"
   },
   "period": {
+    "last7Days": "最近 7 天",
+    "custom": "自定义",
     "month": "月",
     "year": "年",
     "previousPeriod": "上一个期间",
     "nextPeriod": "下一个期间",
-    "previousYears": "更早年份",
-    "nextYears": "更晚年份",
     "thisMonth": "本月",
     "mtdShort": "MTD",
     "lastMonth": "上月",
@@ -264,11 +265,11 @@
     "pickMonth": "选择特定月份",
     "selectMonth": "选择月份",
     "clearMonth": "清除月份选择",
+    "monthOrYear": "月份或年份",
     "chooseMonth": "选择月份",
     "selectDates": "选择日期",
     "startDate": "开始日期",
     "chooseCustomDates": "选择自定义日期",
-    "invalidRange": "结束日期必须等于或晚于开始日期",
     "endDate": "结束日期"
   },
   "presets": {

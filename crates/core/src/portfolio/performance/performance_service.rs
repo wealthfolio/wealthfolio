@@ -643,6 +643,17 @@ fn notes(notes: Vec<engine::model::QualityNote>) -> Vec<String> {
     notes.iter().map(ToString::to_string).collect()
 }
 
+fn ratio_note(note: engine::model::RatioNote) -> RiskRatioNote {
+    match note {
+        engine::model::RatioNote::UnderAYear => RiskRatioNote::UnderAYear,
+        engine::model::RatioNote::IncompleteHistory => RiskRatioNote::IncompleteHistory,
+        engine::model::RatioNote::NoDrawdown => RiskRatioNote::NoDrawdown,
+        engine::model::RatioNote::NoVolatility => RiskRatioNote::NoVolatility,
+        engine::model::RatioNote::NoLosses => RiskRatioNote::NoLosses,
+        engine::model::RatioNote::TotalLoss => RiskRatioNote::TotalLoss,
+    }
+}
+
 fn basis(status: engine::model::BasisStatus) -> BasisStatus {
     match status {
         engine::model::BasisStatus::Complete => BasisStatus::Complete,
@@ -731,6 +742,13 @@ pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResul
             trough_date: result.risk.trough_date,
             recovery_date: result.risk.recovery_date,
             drawdown_duration_days: result.risk.drawdown_duration_days,
+            calmar_ratio: result.risk.calmar_ratio,
+            sharpe_ratio: result.risk.sharpe_ratio,
+            sortino_ratio: result.risk.sortino_ratio,
+            calmar_unavailable_reason: result.risk.calmar_unavailable_reason.map(ratio_note),
+            sharpe_unavailable_reason: result.risk.sharpe_unavailable_reason.map(ratio_note),
+            sortino_unavailable_reason: result.risk.sortino_unavailable_reason.map(ratio_note),
+            period_count: result.risk.period_count,
         },
         data_quality: PerformanceDataQuality {
             status: quality(result.data_quality.status),

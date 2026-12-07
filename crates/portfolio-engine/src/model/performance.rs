@@ -217,6 +217,55 @@ pub struct Risk {
     pub trough_date: Option<NaiveDate>,
     pub recovery_date: Option<NaiveDate>,
     pub drawdown_duration_days: Option<i64>,
+    /// Annualised return divided by the depth of the maximum drawdown as
+    /// reported.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub calmar_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised volatility, with a zero
+    /// risk-free rate. The return is the compounded one reported beside it,
+    /// not the mean of the period returns, and the volatility is of log
+    /// returns, so it can be negative while the mean period return is
+    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// volatility without one of the returns.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sharpe_ratio: Option<Decimal>,
+    /// Annualised return divided by annualised downside deviation: losses
+    /// below zero only, the target a zero risk-free rate implies.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub sortino_ratio: Option<Decimal>,
+    /// Why each ratio above is absent. Set whenever the risk figures were
+    /// computed and the ratio was not.
+    #[serde(default)]
+    pub calmar_unavailable_reason: Option<RatioNote>,
+    #[serde(default)]
+    pub sharpe_unavailable_reason: Option<RatioNote>,
+    #[serde(default)]
+    pub sortino_unavailable_reason: Option<RatioNote>,
+    /// Number of return observations in the series the figures above were
+    /// computed from. Volatility, and so Sharpe and Sortino, use the same
+    /// observations less any loss of 100% or more, which has no log return.
+    #[serde(default)]
+    pub period_count: Option<usize>,
+}
+
+/// Why a risk ratio is absent: a stable code a host can localise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RatioNote {
+    /// The window is too short to annualise its return.
+    UnderAYear,
+    /// The window is long enough, but its return, or the samples the
+    /// deviations come from, are incomplete.
+    IncompleteHistory,
+    /// Calmar: the window has no drawdown to divide by.
+    NoDrawdown,
+    /// Sharpe: the returns do not vary.
+    NoVolatility,
+    /// Sortino: no return was a loss.
+    NoLosses,
+    /// Sharpe and Sortino: a loss of 100% or more has no log return, so the
+    /// deviations cannot include it.
+    TotalLoss,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

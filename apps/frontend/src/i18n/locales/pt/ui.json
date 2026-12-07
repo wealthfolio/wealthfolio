@@ -119,6 +119,7 @@
     "hide": "Ocultar"
   },
   "datePicker": {
+    "invalidDate": "Insira uma data válida.",
     "dateLabel": "Data",
     "pick": "Escolha uma data",
     "time": "Hora",
@@ -127,10 +128,19 @@
     "nextMonth": "Próximo mês",
     "chooseMonth": "Escolher mês",
     "chooseYear": "Escolher ano",
+    "chooseDecade": "Escolher década",
     "previousYear": "Ano anterior",
-    "nextYear": "Próximo ano"
+    "nextYear": "Próximo ano",
+    "previousDecade": "Década anterior",
+    "nextDecade": "Próxima década",
+    "previousCentury": "Século anterior",
+    "nextCentury": "Próximo século",
+    "dayPlaceholder": "dd",
+    "monthPlaceholder": "mm",
+    "yearPlaceholder": "aaaa"
   },
   "dateRange": {
+    "reversed": "A data inicial é posterior à data final.",
     "pick": "Escolha um intervalo de datas",
     "notSet": "Não definido",
     "chooseCustom": "Escolha um intervalo de datas personalizado",

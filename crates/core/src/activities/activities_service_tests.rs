@@ -1681,7 +1681,9 @@ pub(crate) mod tests {
                 .unwrap_or(existing.needs_review);
             existing.currency = activity_update.currency;
             existing.fx_rate = activity_update.fx_rate.unwrap_or(existing.fx_rate);
-            existing.notes = activity_update.notes;
+            if let Some(notes) = activity_update.notes {
+                existing.notes = notes;
+            }
             // Mirror the storage repository: a patch without metadata keeps
             // the stored blob; a supplied blob replaces it.
             existing.metadata = match activity_update.metadata {
@@ -4038,6 +4040,70 @@ pub(crate) mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn broker_activity_sync_passes_explicit_subtypes_to_new_asset_creation() {
+        use crate::activities::{BROKER_SYMBOL_METADATA_KEY, BROKER_SYMBOL_TYPE_CODE_KEY};
+        use crate::assets::BrokerInstrumentSubtype;
+
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        let cases = [
+            ("TSTETF", Some("et"), Some(BrokerInstrumentSubtype::Etf)),
+            (
+                "TSTCS",
+                Some("cs"),
+                Some(BrokerInstrumentSubtype::CommonStock),
+            ),
+            (
+                "TSTADR",
+                Some("ad"),
+                Some(BrokerInstrumentSubtype::DepositaryReceipt),
+            ),
+            (
+                "TSTCEF",
+                Some("cef"),
+                Some(BrokerInstrumentSubtype::ClosedEndFund),
+            ),
+            (
+                "TSTPF",
+                Some("ps"),
+                Some(BrokerInstrumentSubtype::PreferredStock),
+            ),
+            ("TSTUNKNOWN", Some("other"), None),
+            ("TSTUNTYPED", None, None),
+        ];
+        let mut activities = vec![broker_buy(&account.id, "TSTETF", "USD")];
+        activities.extend(cases.iter().map(|(ticker, code, _)| {
+            let mut activity = broker_buy(&account.id, ticker, "USD");
+            activity.metadata = code.map(|code| {
+                json!({ (BROKER_SYMBOL_METADATA_KEY): { (BROKER_SYMBOL_TYPE_CODE_KEY): code } })
+                    .to_string()
+            });
+            activity
+        }));
+
+        let result = service
+            .prepare_activities_for_sync(activities, &account)
+            .await
+            .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let specs = &batches[0];
+        assert_eq!(specs.len(), cases.len());
+        for (ticker, _, expected) in cases {
+            let spec = specs
+                .iter()
+                .find(|spec| spec.instrument_symbol.as_deref() == Some(ticker))
+                .unwrap();
+            assert_eq!(
+                spec.instrument_type,
+                Some(InstrumentType::Equity),
+                "{ticker}"
+            );
+            assert_eq!(spec.broker_instrument_subtype, expected, "{ticker}");
+        }
+    }
+
     /// Once a ticker is held without an exchange, sync doesn't search for one,
     /// whatever currency the asset or the activity is in. Clearing `OAA1` and
     /// leaving it priced in EUR must not bring back the Stuttgart listing.
@@ -4769,7 +4835,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(25))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected note".to_string()),
+                notes: Some(Some("corrected note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -6662,7 +6728,7 @@ pub(crate) mod tests {
         update.quantity = None;
         update.unit_price = None;
         update.amount = None;
-        update.notes = Some("Updated note".to_string());
+        update.notes = Some(Some("Updated note".to_string()));
 
         let result = activity_service.update_activity(update).await;
 
@@ -17364,7 +17430,7 @@ pub(crate) mod tests {
         outgoing.unit_price = None;
         outgoing.fee = None;
         outgoing.amount = None;
-        outgoing.notes = Some("notes only".into());
+        outgoing.notes = Some(Some("notes only".into()));
         service.update_activity(outgoing.clone()).await.unwrap();
         let incoming = repository.get_activity(&created.transfer_in.id).unwrap();
         assert_eq!(incoming.amount, Some(dec!(920)));
@@ -19566,7 +19632,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(750))),
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("moved funds".to_string()),
+            notes: Some(Some("moved funds".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -19655,7 +19721,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(150))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected".to_string()),
+                notes: Some(Some("corrected".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -19724,7 +19790,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(600))),
                 status: Some(ActivityStatus::Posted),
                 needs_review: None,
-                notes: Some("just a note".to_string()),
+                notes: Some(Some("just a note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -20984,16 +21050,212 @@ pub(crate) mod tests {
         }
     }
 
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored, so sync keeps a bare date as received.
+    /// Day-precision broker feeds (bare YYYY-MM-DD or exact UTC midnight such
+    /// as Schwab's `T00:00:00Z`) land on the broker's calendar day in the
+    /// configured timezone, while real intraday timestamps and non-UTC offsets
+    /// keep their exact instant.
     #[tokio::test]
-    async fn sync_keeps_a_bare_broker_date() {
-        let result = dated_service("America/Toronto")
-            .prepare_activities_for_sync(vec![dated_deposit("2026-04-01")], &bank_account())
+    async fn sync_places_date_only_broker_dates_on_their_day_and_keeps_intraday_timestamps() {
+        for (timezone, received, expected) in [
+            // Bare calendar dates west of UTC move to local midnight.
+            ("America/Toronto", "2026-04-01", "2026-04-01T00:00:00-04:00"),
+            // Schwab-style UTC midnight timestamps west of UTC (DST and standard time).
+            (
+                "America/New_York",
+                "2026-07-15T00:00:00Z",
+                "2026-07-15T00:00:00-04:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00+00:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/Los_Angeles",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-08:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.000Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            // DST spring-forward skipping midnight, extreme west/east offsets,
+            // and minimum supported date boundary.
+            (
+                "America/Santiago",
+                "2024-09-08T00:00:00Z",
+                "2024-09-08T01:00:00-03:00",
+            ),
+            (
+                "Pacific/Honolulu",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-10:00",
+            ),
+            (
+                "Pacific/Kiritimati",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "1970-01-01T00:00:00Z",
+                "1970-01-01T00:00:00-05:00",
+            ),
+            (
+                "UTC",
+                "1969-12-31T23:30:00-01:00",
+                "1970-01-01T00:30:00+00:00",
+            ),
+            // At or east of UTC, UTC midnight already falls on the same calendar day.
+            ("UTC", "2026-11-25T00:00:00Z", "2026-11-25T00:00:00Z"),
+            (
+                "Europe/Paris",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            ("UTC", "2026-04-01", "2026-04-01"),
+            // Real intraday timestamps, broker-local midnights, subsecond timestamps,
+            // and explicit non-UTC offsets keep their exact instant.
+            (
+                "America/New_York",
+                "2026-11-25T05:00:00Z",
+                "2026-11-25T05:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T14:32:10Z",
+                "2026-11-25T14:32:10Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.123Z",
+                "2026-11-25T00:00:00.123Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00-05:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+        ] {
+            let result = dated_service(timezone)
+                .prepare_activities_for_sync(vec![dated_deposit(received)], &bank_account())
+                .await
+                .unwrap_or_else(|error| panic!("{timezone} {received:?}: {error}"));
+            assert!(
+                result.errors.is_empty(),
+                "{timezone} {received:?}: {:?}",
+                result.errors
+            );
+            assert_eq!(
+                result.prepared[0].activity.activity_date, expected,
+                "{timezone} {received:?}"
+            );
+            assert_ne!(
+                result.prepared[0].activity.needs_review,
+                Some(true),
+                "{timezone} {received:?} must not be held for review"
+            );
+        }
+    }
+
+    /// Manual entries with an explicit UTC midnight timestamp (e.g. a user in
+    /// Eastern Time selecting 7:00 PM EST / 8:00 PM EDT) keep their instant.
+    #[tokio::test]
+    async fn manual_create_keeps_explicit_utc_midnight_timestamp() {
+        let created = dated_service("America/New_York")
+            .create_activity(dated_deposit("2026-11-25T00:00:00Z"))
             .await
-            .expect("sync preparation");
-        assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert_eq!(result.prepared[0].activity.activity_date, "2026-04-01");
+            .expect("manual create");
+        assert_eq!(created.activity_date, instant("2026-11-25T00:00:00Z"));
+    }
+
+    /// 24/7 crypto accounts can execute legitimately at 00:00:00Z (e.g.
+    /// scheduled recurring buys), so sync keeps explicit UTC midnight instants
+    /// on crypto accounts while still normalizing bare YYYY-MM-DD dates.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_on_crypto_accounts_but_normalizes_bare_dates() {
+        let mut crypto_account = bank_account();
+        crypto_account.account_type = crate::accounts::account_types::CRYPTOCURRENCY.to_string();
+
+        let service = dated_service("America/New_York");
+        let utc_midnight = service
+            .prepare_activities_for_sync(
+                vec![dated_deposit("2026-11-25T00:00:00Z")],
+                &crypto_account,
+            )
+            .await
+            .expect("crypto sync");
+        assert!(utc_midnight.errors.is_empty());
+        assert_eq!(
+            utc_midnight.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
+
+        let bare_date = service
+            .prepare_activities_for_sync(vec![dated_deposit("2026-11-25")], &crypto_account)
+            .await
+            .expect("crypto bare date sync");
+        assert!(bare_date.errors.is_empty());
+        assert_eq!(
+            bare_date.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00-05:00"
+        );
+    }
+
+    /// An ID-only synced row referencing an existing crypto asset inside a
+    /// non-crypto (SECURITIES) account omits `instrument_type` on the input,
+    /// so crypto detection must consult the resolved asset after `ensure_assets`.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_for_id_only_crypto_asset_in_securities_account() {
+        let mut securities_account = bank_account();
+        securities_account.id = "sec-1".to_string();
+        securities_account.account_type = crate::accounts::account_types::SECURITIES.to_string();
+
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(securities_account.clone());
+
+        let asset_service = Arc::new(MockAssetService::new());
+        let mut btc = create_test_asset("btc-asset-id", "USD");
+        btc.instrument_type = Some(InstrumentType::Crypto);
+        btc.instrument_symbol = Some("BTC".to_string());
+        asset_service.assets.lock().unwrap().push(btc);
+
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+        .with_timezone(Arc::new(std::sync::RwLock::new(
+            "America/New_York".to_string(),
+        )));
+
+        let mut activity = create_test_cash_create("btc-buy", "sec-1", "BUY", "USD");
+        activity.activity_date = "2026-11-25T00:00:00Z".to_string();
+        activity.asset = Some(AssetResolutionInput {
+            id: Some("btc-asset-id".to_string()),
+            ..Default::default()
+        });
+        activity.quantity = Some(dec!(0.5));
+        activity.unit_price = Some(dec!(90000));
+        activity.amount = Some(dec!(45000));
+
+        let prepared = service
+            .prepare_activities_for_sync(vec![activity], &securities_account)
+            .await
+            .expect("id-only crypto sync");
+        assert!(prepared.errors.is_empty(), "{:?}", prepared.errors);
+        assert_eq!(
+            prepared.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
     }
 
     #[tokio::test]
@@ -21171,6 +21433,46 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn sourced_transfer_counterpart_patch_preserves_a_newer_note() {
+        for primary_id in ["pair-out", "pair-in"] {
+            let repository = Arc::new(MockActivityRepository::new());
+            seed_sourced_cash_transfer_pair(&repository);
+            let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
+            let primary = repository.get_activity(primary_id).unwrap();
+            let mut update = create_test_activity_update(
+                primary_id,
+                &primary.account_id,
+                None,
+                &primary.currency,
+            );
+            update.activity_type = primary.activity_type.clone();
+            update.activity_date = primary.activity_date.to_rfc3339();
+            update.quantity = None;
+            update.unit_price = None;
+            update.notes = Some(Some("Edited note".into()));
+            update.amount = Some(Some(dec!(125)));
+            let preview = service.preview_activity_update(update.clone()).unwrap();
+            assert_eq!(preview.activity.update.notes, update.notes);
+            let counterpart_patch = preview.linked.unwrap().update;
+            assert!(
+                serde_json::to_value(&counterpart_patch)
+                    .unwrap()
+                    .get("notes")
+                    .is_none(),
+                "the untouched imported leg must omit notes"
+            );
+
+            // Another edit lands after the service has built the counterpart patch.
+            let mut newer_edit = counterpart_patch.clone();
+            newer_edit.notes = Some(Some("Newer note".into()));
+            repository.update_activity(newer_edit).await.unwrap();
+            let saved = repository.update_activity(counterpart_patch).await.unwrap();
+            assert_eq!(saved.notes.as_deref(), Some("Newer note"));
+            assert_eq!(saved.amount, Some(dec!(125)));
+        }
+    }
+
+    #[tokio::test]
     async fn sourced_transfer_leg_edits_preserve_counterpart_details_in_preview_and_commit() {
         for bulk in [false, true] {
             for primary_id in ["pair-out", "pair-in"] {
@@ -21204,20 +21506,20 @@ pub(crate) mod tests {
                     amount: Some(Some(dec!(125))),
                     status: None,
                     needs_review: Some(false),
-                    notes: primary.notes.clone(),
+                    notes: None,
                     fx_rate: None,
                     metadata: None,
                 };
                 // Explicit date/note corrections also belong to one record.
                 if bulk {
                     update.activity_date = "2026-01-19T00:00:00Z".into();
-                    update.notes = None;
+                    update.notes = Some(None);
                 }
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 let linked = preview.linked.unwrap();
                 assert_eq!(linked.activity_date, counterpart.activity_date);
-                assert_eq!(linked.update.notes, counterpart.notes);
+                assert_eq!(linked.update.notes, None);
                 assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                 assert_eq!(linked.update.needs_review, Some(false));
                 assert_eq!(
@@ -21241,7 +21543,13 @@ pub(crate) mod tests {
                 }
                 let edited = repository.get_activity(primary_id).unwrap();
                 assert_eq!(edited.activity_date, utc(&update.activity_date));
-                assert_eq!(edited.notes, update.notes);
+                assert_eq!(
+                    edited.notes,
+                    update
+                        .notes
+                        .clone()
+                        .unwrap_or_else(|| primary.notes.clone())
+                );
                 let stored = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(stored.activity_date, counterpart.activity_date);
                 assert_eq!(stored.notes, counterpart.notes);
@@ -21324,20 +21632,20 @@ pub(crate) mod tests {
                         amount: Some(Some(dec!(125))),
                         status: None,
                         needs_review: Some(false),
-                        notes: edited_notes.clone(),
+                        notes: Some(edited_notes.clone()),
                         fx_rate: None,
                         metadata: None,
                     }).unwrap();
                     let linked = preview.linked.unwrap();
                     proptest::prop_assert_eq!(preview.activity.activity_date, utc("2026-01-22T00:00:00Z"));
-                    proptest::prop_assert_eq!(&preview.activity.update.notes, &edited_notes);
+                    proptest::prop_assert_eq!(&preview.activity.update.notes, &Some(edited_notes.clone()));
                     let (expected_date, expected_notes) = if sourced {
-                        (counterpart.activity_date, &counterpart.notes)
+                        (counterpart.activity_date, None)
                     } else {
-                        (utc("2026-01-22T00:00:00Z"), &edited_notes)
+                        (utc("2026-01-22T00:00:00Z"), Some(edited_notes.clone()))
                     };
                     proptest::prop_assert_eq!(linked.activity_date, expected_date);
-                    proptest::prop_assert_eq!(&linked.update.notes, expected_notes);
+                    proptest::prop_assert_eq!(&linked.update.notes, &expected_notes);
                     proptest::prop_assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                     proptest::prop_assert_eq!(linked.update.needs_review, Some(false));
                     proptest::prop_assert_eq!(stored_snapshot(&repository), before);
@@ -21690,14 +21998,14 @@ pub(crate) mod tests {
                 update.amount = None;
                 update.activity_type = primary.activity_type.clone();
                 update.activity_date = "2026-01-19T00:00:00Z".into();
-                update.notes = Some("Corrected description".into());
+                update.notes = Some(Some("Corrected description".into()));
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 assert_eq!(
                     preview.linked.as_ref().unwrap().activity_date,
                     utc(&update.activity_date)
                 );
-                assert_eq!(preview.linked.unwrap().update.notes, counterpart.notes);
+                assert_eq!(preview.linked.unwrap().update.notes, None);
                 assert_eq!(stored_snapshot(&repository), before);
                 if bulk {
                     let saved = service
@@ -21714,7 +22022,7 @@ pub(crate) mod tests {
                 }
                 assert_eq!(
                     repository.get_activity(selected).unwrap().notes,
-                    update.notes
+                    update.notes.flatten()
                 );
                 let saved = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(saved.activity_date, utc(&update.activity_date));
@@ -21748,7 +22056,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(150))),
             status: None,
             needs_review: None,
-            notes: Some("rent".to_string()),
+            notes: Some(Some("rent".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -21761,7 +22069,14 @@ pub(crate) mod tests {
         assert_eq!(linked.update.account_id, "acc-b");
         assert_eq!(linked.activity_date, utc("2024-02-01T00:00:00Z"));
         assert_eq!(linked.update.amount, Some(Some(dec!(150))));
-        assert_eq!(linked.update.notes.as_deref(), Some("rent"));
+        assert_eq!(
+            linked
+                .update
+                .notes
+                .as_ref()
+                .and_then(|notes| notes.as_deref()),
+            Some("rent")
+        );
         assert_eq!(stored_snapshot(&activity_repository), before);
     }
 
@@ -22450,7 +22765,7 @@ pub(crate) mod tests {
         let mut edit = conversion_update("out", "acc-2");
         edit.activity_date = "2026-02-05".into();
         edit.quantity = Some(Some(dec!(20)));
-        edit.notes = Some("switch".into());
+        edit.notes = Some(Some("switch".into()));
         service.update_activity(edit).await.unwrap();
         let leaving = repository.get_activity("out").unwrap();
         let arriving = repository.get_activity("in").unwrap();
@@ -23281,7 +23596,7 @@ pub(crate) mod tests {
         // A sale at 11:00 would read the conversion as folded at 10:00.
         let mut notes = conversion_update("in", "acc-1");
         notes.activity_date = "2026-02-03T12:00:00Z".into();
-        notes.notes = Some("switch".into());
+        notes.notes = Some(Some("switch".into()));
         service.update_activity(notes).await.unwrap();
         assert_eq!(at("out"), "2026-02-03T10:00:00+00:00");
         assert_eq!(at("in"), "2026-02-03T12:00:00+00:00");

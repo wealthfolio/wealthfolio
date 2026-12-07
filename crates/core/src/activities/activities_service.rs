@@ -52,7 +52,8 @@ use crate::activities::activities_constants::{
     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY,
     ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST,
     ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TAX, ACTIVITY_TYPE_TRANSFER_IN,
-    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL, PRICE_BEARING_ACTIVITY_TYPES,
+    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL, BROKER_SYMBOL_METADATA_KEY,
+    BROKER_SYMBOL_TYPE_CODE_KEY, PRICE_BEARING_ACTIVITY_TYPES,
 };
 use crate::activities::activities_errors::ActivityError;
 use crate::activities::activities_model::*;
@@ -1924,23 +1925,62 @@ impl ActivityService {
         let activity_date = activity_date.trim();
         let timezone = self.configured_timezone();
         if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
-            validate_activity_date_in_timezone(activity_date, timezone)?;
-            let instant = calendar_day_instant(day, timezone);
-            // At or east of UTC that is UTC midnight: keep the date as given.
-            return Ok(if instant.time() == chrono::NaiveTime::MIN {
-                activity_date.to_string()
-            } else {
-                instant.with_timezone(&timezone).to_rfc3339()
-            });
+            return Self::normalize_calendar_day(day, activity_date, timezone);
         }
         Self::validate_activity_timestamp(activity_date, timezone)
     }
 
-    /// Validates a synced activity date and keeps a bare date as received.
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored that way.
-    fn validate_synced_activity_date(&self, activity_date: &str) -> Result<String> {
-        Self::validate_activity_timestamp(activity_date, self.configured_timezone())
+    /// Validates a synced broker activity date and places date-only broker dates
+    /// (`YYYY-MM-DD`, or exact UTC midnight such as `2026-11-25T00:00:00Z` when
+    /// `treat_utc_midnight_as_date_only` is true) on their calendar day in the
+    /// configured timezone via [`calendar_day_instant`].
+    ///
+    /// Day-precision broker feeds (e.g. Schwab read-only, Edward Jones, Chase,
+    /// Citi) emit calendar dates padded to UTC midnight (`T00:00:00Z`), which
+    /// falls on the previous evening west of UTC (e.g. 7pm EST / 8pm EDT).
+    /// `calendar_day_instant` keeps the same UTC calendar date (`%Y-%m-%d`), so
+    /// idempotency keys and broker quote dates remain unchanged, while landing on
+    /// the broker's trade date in the configured timezone. Real intraday
+    /// timestamps, non-UTC offsets, and 24/7 crypto UTC-midnight timestamps keep
+    /// their exact instant.
+    fn validate_synced_activity_date(
+        &self,
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Result<String> {
+        let activity_date = activity_date.trim();
+        let timezone = self.configured_timezone();
+        if let Some(day) = Self::date_only_utc_day(activity_date, treat_utc_midnight_as_date_only) {
+            return Self::normalize_calendar_day(day, activity_date, timezone);
+        }
+        Self::validate_activity_timestamp(activity_date, timezone)
+    }
+
+    fn date_only_utc_day(
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Option<NaiveDate> {
+        if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
+            return Some(day);
+        }
+        if !treat_utc_midnight_as_date_only {
+            return None;
+        }
+        let dt = DateTime::parse_from_rfc3339(activity_date).ok()?;
+        (dt.offset().local_minus_utc() == 0 && dt.time() == chrono::NaiveTime::MIN)
+            .then(|| dt.date_naive())
+    }
+
+    fn normalize_calendar_day(day: NaiveDate, original: &str, timezone: Tz) -> Result<String> {
+        let day_str = day.format("%Y-%m-%d").to_string();
+        validate_activity_date_in_timezone(&day_str, timezone)?;
+        let instant = calendar_day_instant(day, timezone);
+        // At or east of UTC that is UTC midnight: keep the date as given.
+        Ok(if instant.time() == chrono::NaiveTime::MIN {
+            original.to_string()
+        } else {
+            instant.with_timezone(&timezone).to_rfc3339()
+        })
     }
 
     fn validate_activity_timestamp(activity_date: &str, timezone: Tz) -> Result<String> {
@@ -2286,7 +2326,7 @@ impl ActivityService {
             amount: None,
             status: None,
             needs_review: None,
-            notes: activity.notes.clone(),
+            notes: Some(activity.notes.clone()),
             fx_rate: None,
             metadata: Self::internal_transfer_metadata(),
         }
@@ -3479,7 +3519,7 @@ impl ActivityService {
                 amount: Some(Some(values.source_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_out,
                     &request.from_account_id,
@@ -3504,7 +3544,7 @@ impl ActivityService {
                 amount: Some(Some(values.destination_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_in,
                     &request.to_account_id,
@@ -3526,7 +3566,7 @@ impl ActivityService {
                     if request.from_account_id != request.to_account_id {
                         update.activity_date = leg.activity_date.to_rfc3339();
                     }
-                    update.notes = leg.notes.clone();
+                    update.notes = None;
                 }
             }
         }
@@ -3667,7 +3707,8 @@ impl ActivityService {
             if !Self::transfer_pair_shares_date(pair) {
                 counterpart_update.activity_date = counterpart.activity_date.to_rfc3339();
             }
-            counterpart_update.notes = counterpart.notes.clone();
+            // Omit notes so a newer edit to the untouched record survives.
+            counterpart_update.notes = None;
         }
 
         let Some(Some(amount)) = update.amount else {
@@ -5842,6 +5883,7 @@ impl ActivityService {
                             instrument_symbol: None,
                             instrument_exchange_mic: None,
                             instrument_type: None,
+                            broker_instrument_subtype: None,
                             quote_ccy: currency,
                             requested_quote_ccy: quote_ccy_input.clone(),
                             kind: AssetKind::Investment,
@@ -6082,12 +6124,32 @@ impl ActivityService {
             None
         };
 
+        let broker_instrument_subtype = if mode.is_sync()
+            && existing_id.is_none()
+            && instrument_type == Some(InstrumentType::Equity)
+        {
+            activity
+                .metadata
+                .as_deref()
+                .and_then(|metadata| serde_json::from_str::<serde_json::Value>(metadata).ok())
+                .and_then(|metadata| {
+                    crate::assets::BrokerInstrumentSubtype::from_snaptrade_code(
+                        metadata
+                            .get(BROKER_SYMBOL_METADATA_KEY)?
+                            .get(BROKER_SYMBOL_TYPE_CODE_KEY)?
+                            .as_str()?,
+                    )
+                })
+        } else {
+            None
+        };
         let spec = AssetSpec {
             id: existing_id,
             display_code: Some(asset_symbol.clone()),
             instrument_symbol: Some(asset_symbol),
             instrument_exchange_mic: asset_exchange_mic,
             instrument_type,
+            broker_instrument_subtype,
             quote_ccy: asset_currency,
             requested_quote_ccy: quote_ccy_for_asset,
             kind,
@@ -9622,12 +9684,19 @@ impl ActivityService {
             return Ok(PrepareActivitiesResult::default());
         }
 
-        let activities: Vec<NewActivity> = activities
+        let is_crypto_account = account
+            .account_type
+            .eq_ignore_ascii_case(account_types::CRYPTOCURRENCY);
+        let mut activities: Vec<NewActivity> = activities
             .into_iter()
             .map(|activity| {
                 let mut activity = Self::normalize_activity_for_preparation(activity);
                 let date = if mode.is_sync() {
-                    self.validate_synced_activity_date(&activity.activity_date)
+                    // Normalize bare dates and non-UTC offsets before
+                    // `activity.validate()`, while deferring crypto-dependent
+                    // UTC-midnight date-only rewriting until after
+                    // `ensure_assets` resolves ID-only rows.
+                    self.validate_synced_activity_date(&activity.activity_date, false)
                 } else {
                     self.validate_and_normalize_activity_date(&activity.activity_date)
                 };
@@ -9776,7 +9845,13 @@ impl ActivityService {
                     .id
                     .clone()
                     .unwrap_or_else(|| spec.instrument_key().unwrap_or_default());
-                map.entry(key).or_insert(spec);
+                map.entry(key)
+                    .and_modify(|existing: &mut AssetSpec| {
+                        existing.broker_instrument_subtype = existing
+                            .broker_instrument_subtype
+                            .or(spec.broker_instrument_subtype);
+                    })
+                    .or_insert(spec);
                 map
             })
             .into_values()
@@ -9801,6 +9876,27 @@ impl ActivityService {
                         map_key
                     );
                     *entry = None;
+                }
+            }
+        }
+
+        // Now that assets are resolved (including ID-only rows), normalize
+        // date-only UTC-midnight broker timestamps while keeping exact instants
+        // for 24/7 crypto accounts and resolved crypto instruments.
+        if mode.is_sync() {
+            for (idx, activity) in activities.iter_mut().enumerate() {
+                let is_crypto = is_crypto_account
+                    || Self::parse_instrument_type(activity.get_instrument_type())
+                        == Some(InstrumentType::Crypto)
+                    || activity_asset_map
+                        .get(idx)
+                        .and_then(|id| id.as_ref())
+                        .and_then(|asset_id| ensure_result.assets.get(asset_id))
+                        .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto));
+                if let Ok(date) =
+                    self.validate_synced_activity_date(&activity.activity_date, !is_crypto)
+                {
+                    activity.activity_date = date;
                 }
             }
         }

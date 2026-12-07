@@ -31,6 +31,22 @@
   "periodic_returns": "기간별 수익률",
   "daily_returns": "일별 수익률",
   "monthly_returns": "월별 수익률",
+  "monthly": {
+    "full_history": "전체 기간",
+    "show_all_years": "{{total}}년 모두 보기",
+    "show_fewer_years": "일부 연도만 보기",
+    "year": "연도",
+    "total": "합계",
+    "partial": "일부 기간",
+    "partial_note": "일부 기간만 포함된 월 또는 연도",
+    "capped_note": "끊어진 막대는 실제로 더 깁니다.",
+    "unpriced_note": "일부 보유 종목은 가격이 없는 날 계산에서 제외되어 수익률이 정확하지 않을 수 있습니다.",
+    "estimated_flows_note": "일부 입금 또는 출금은 추정치이므로 수익률이 정확하지 않을 수 있습니다.",
+    "select_account": "계좌나 포트폴리오를 선택하면 월별 수익률이 표시됩니다.",
+    "choose_transactions": "거래 계좌를 선택하면 월별 수익률이 표시됩니다.",
+    "unavailable": "이 항목은 월별 수익률을 표시할 수 없습니다.",
+    "error": "월별 수익률을 불러오지 못했습니다."
+  },
   "yearly_returns": "연도별 수익률",
   "benchmark": "벤치마크",
   "compare_to_benchmark": "벤치마크와 비교",
@@ -173,6 +189,35 @@
     "distributions": "인출액",
     "distributions_desc": "계좌에서 출금한 현금"
   },
+  "risk": {
+    "title": "위험",
+    "close": "위험 상세 닫기",
+    "peak": "고점",
+    "low": "저점",
+    "recovered": "회복",
+    "days_one": "{{count}}일",
+    "days_other": "{{count}}일",
+    "not_recovered": "아직 회복 안 됨",
+    "ratios_title": "위험 단위당 수익",
+    "sharpe": "샤프",
+    "sharpe_desc": "변동성 1%당 연간 수익률",
+    "sortino": "소르티노",
+    "sortino_desc": "하락만 계산",
+    "calmar": "칼마",
+    "calmar_desc": "최대 낙폭 1%당 연간 수익률",
+    "more_return": "수익 높음",
+    "more_volatility": "변동성 높음",
+    "map_hint": "점선이 높이 올라갈수록 감수한 위험 대비 수익이 큽니다.",
+    "note": "무위험 수익률 0%. 1년 이상의 기록이 있고 계산할 수 있을 때 표시됩니다.",
+    "unavailable": {
+      "under_a_year": "1년의 기록이 필요합니다",
+      "incomplete_history": "기간 중 일부 값이 없습니다",
+      "no_drawdown": "측정할 하락이 없습니다",
+      "no_volatility": "값이 움직이지 않았습니다",
+      "no_losses": "측정할 손실이 없습니다",
+      "total_loss": "100% 손실 후에는 정의되지 않습니다"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "시간가중수익률(TWR)은 입금이나 출금이 없었다고 가정했을 때의 투자 성과를 보여줍니다. 지수와 비교할 때 사용하세요. 1년 이상의 기간에서는 연 수익률로도 표시됩니다.",
     "money_weighted_return": "금액가중수익률(MWR)은 입금과 출금 시점을 반영해 내 돈이 실제로 벌어들인 수익을 보여줍니다. 입금액에서 출금액을 뺀 금액이 현재 평가액이 되게 하는 단 하나의 성장률입니다. 1년 이상의 기간에서는 연 수익률로도 표시됩니다.",
@@ -184,7 +229,10 @@
     "max_drawdown": "최대 낙폭은 지정 기간에 포트폴리오 가치가 고점에서 이후 저점까지 하락한 최대 비율입니다. 하방 위험을 나타냅니다.",
     "annualized_return": "연환산 수익률은 선택 기간의 연평균 복리 수익률입니다. 누적 총이익 또는 총손실이 아닙니다.",
     "holdings_volatility": "계좌 가치 변화의 변동성입니다. 입출금을 조정하지 않은 일별 평가액을 기준으로 하며, 시장 가치가 얼마나 변동하는지 나타냅니다.",
-    "holdings_max_drawdown": "계좌 가치가 고점에서 저점까지 하락한 최대 폭입니다. 입출금을 조정하지 않은 일별 평가액을 기준으로 합니다."
+    "holdings_max_drawdown": "계좌 가치가 고점에서 저점까지 하락한 최대 폭입니다. 입출금을 조정하지 않은 일별 평가액을 기준으로 합니다.",
+    "sharpe": "샤프 비율: 연간 시간가중수익률을 연간 변동성으로 나눈 값입니다(무위험 이자율 0%). 높을수록 감수한 등락에 비해 수익이 많았다는 뜻입니다.",
+    "sortino": "소르티노 비율: 샤프 비율과 같지만 손실이 난 날의 변동성으로만 나누므로 상승은 위험으로 보지 않습니다. 높을수록 감수한 하락에 비해 수익이 많았다는 뜻입니다.",
+    "calmar": "칼마 비율: 연간 시간가중수익률을 기간 중 가장 큰 하락의 깊이로 나눈 값입니다. 높을수록 가장 깊은 하락에 비해 수익이 많았다는 뜻입니다."
   },
   "compare_over_time": "시간에 따른 계좌 성과 비교",
   "series_table": {
@@ -194,5 +242,23 @@
     "show_less": "간단히 보기",
     "hide_on_chart": "차트에서 {{name}} 숨기기",
     "show_on_chart": "차트에 {{name}} 표시"
+  },
+  "charts": {
+    "add": "차트 추가",
+    "add_to_chart": "차트에 추가",
+    "search": "계좌 및 벤치마크 검색...",
+    "on_this_page": "이 페이지에서 사용 중",
+    "picker_description": "비교할 계좌와 벤치마크를 선택하세요.",
+    "actions": "차트 작업",
+    "duplicate": "복제",
+    "move_up": "위로 이동",
+    "move_down": "아래로 이동",
+    "remove": "차트 삭제",
+    "no_results": "계좌나 벤치마크를 찾을 수 없습니다.",
+    "kind_comparison": "비교 차트",
+    "search_accounts": "계좌 검색...",
+    "choose_account": "계좌 또는 포트폴리오 선택",
+    "change_account": "계좌 변경, 현재 {{name}}",
+    "search_market": "시장 데이터에서 \"{{query}}\" 검색"
   }
 }

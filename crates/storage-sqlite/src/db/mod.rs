@@ -24,6 +24,7 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 const BACKUP_FILENAME_PREFIX: &str = "wealthfolio_backup_";
 const BACKUP_FILENAME_SUFFIX: &str = ".db";
 const BACKUP_FILENAME_TIMESTAMP_FORMAT: &str = "%Y%m%d_%H%M%S";
+const SYNCED_UTC_MIDNIGHT_BACKFILL_KEY: &str = "migration.synced_utc_midnight_backfill_v1";
 
 /// SQLCipher's documented key test. Reading `sqlite_master` forces the first
 /// page to be decrypted: it errors when the key is wrong and returns a count
@@ -208,6 +209,11 @@ impl DbAccess {
             .pending_migrations(MIGRATIONS)
             .map_err(|error| DatabaseError::MigrationFailed(error.to_string()))?;
         if pending.is_empty() {
+            drop(conn);
+            if existing {
+                let mut diesel_conn = self.connect()?;
+                run_pending_post_migration_backfills(&mut diesel_conn)?;
+            }
             info!("No pending migrations to apply.");
             return Ok(());
         }
@@ -320,18 +326,16 @@ impl DbAccess {
             }
         }
 
-        // Refresh query planner statistics only when migrations were actually
-        // applied. `run_pending_migrations` returns the list of applied versions;
-        // an empty list means the schema was already current, so running ANALYZE
-        // (which rewrites sqlite_stat1) on every startup would be wasted work.
-        if migration_result
-            .as_ref()
-            .map(|applied| !applied.is_empty())
-            .unwrap_or(false)
-        {
-            connection
-                .batch_execute("ANALYZE;")
-                .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+        // Run one-time post-migration backfills (retryable until their
+        // completion marker commits) and refresh query planner statistics when
+        // schema migrations were applied.
+        if let Ok(applied) = migration_result.as_ref() {
+            run_pending_post_migration_backfills(&mut connection)?;
+            if !applied.is_empty() {
+                connection
+                    .batch_execute("ANALYZE;")
+                    .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+            }
         }
 
         // Flush WAL to main DB file before pool creation
@@ -353,6 +357,160 @@ impl DbAccess {
 
         Ok(())
     }
+}
+
+fn run_pending_post_migration_backfills(connection: &mut SqliteConnection) -> Result<()> {
+    match backfill_synced_utc_midnight_dates(connection) {
+        Ok(0) => Ok(()),
+        Ok(updated) => {
+            info!(
+                "Normalized {} historical date-only broker activity timestamp(s) to configured timezone.",
+                updated
+            );
+            Ok(())
+        }
+        Err(e) => {
+            warn!(
+                "Historical broker activity date backfill failed (will retry on next startup): {}",
+                e
+            );
+            Ok(())
+        }
+    }
+}
+
+/// One-time post-migration backfill for `2026-12-02-000001_reproject_same_instant_activities`:
+/// normalizes historical unmodified non-crypto broker-synced activities that
+/// hold date-only UTC-midnight timestamps (`T00:00:00+00:00`, `T00:00:00Z`, or
+/// bare `YYYY-MM-DD`) onto their broker calendar day in the user's configured
+/// timezone via [`wealthfolio_core::utils::time_utils::calendar_day_instant`].
+///
+/// Completion is recorded in `app_settings` inside the same transaction so any
+/// failure rolls back cleanly and remains eligible for retry on the next
+/// startup even when no schema migrations are pending.
+///
+/// Updating `activities.activity_date` fires `projection_activity_update`,
+/// marking affected accounts (and paired transfer accounts) dirty while
+/// keeping UTC `%Y-%m-%d` idempotency keys unchanged.
+pub(crate) fn backfill_synced_utc_midnight_dates(
+    connection: &mut SqliteConnection,
+) -> Result<usize> {
+    use chrono::{DateTime, NaiveDate, NaiveTime};
+    use diesel::sql_types::{Nullable, Text};
+    use diesel::{QueryableByName, RunQueryDsl};
+    use wealthfolio_core::utils::time_utils::{
+        calendar_day_instant, parse_user_timezone_or_default, DEFAULT_VALUATION_TZ,
+    };
+
+    #[derive(QueryableByName)]
+    struct SettingValueRow {
+        #[diesel(sql_type = Nullable<Text>)]
+        setting_value: Option<String>,
+    }
+
+    #[derive(QueryableByName)]
+    struct CandidateRow {
+        #[diesel(sql_type = Text)]
+        id: String,
+        #[diesel(sql_type = Text)]
+        activity_date: String,
+    }
+
+    let already_done =
+        diesel::sql_query("SELECT setting_value FROM app_settings WHERE setting_key = ?1 LIMIT 1")
+            .bind::<Text, _>(SYNCED_UTC_MIDNIGHT_BACKFILL_KEY)
+            .load::<SettingValueRow>(connection)
+            .map_err(StorageError::from)?
+            .into_iter()
+            .next()
+            .and_then(|row| row.setting_value)
+            .is_some_and(|value| value == "done");
+    if already_done {
+        return Ok(0);
+    }
+
+    let tz_raw = diesel::sql_query(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'timezone' LIMIT 1",
+    )
+    .load::<SettingValueRow>(connection)
+    .map_err(StorageError::from)?
+    .into_iter()
+    .next()
+    .and_then(|row| row.setting_value)
+    .unwrap_or_default();
+    let timezone = parse_user_timezone_or_default(&tz_raw);
+
+    // In pure UTC, `calendar_day_instant` is always UTC midnight for every
+    // historical date; any other IANA timezone may have current or historical
+    // negative UTC offsets (e.g. Pacific/Apia pre-2011) so scan candidates once.
+    let mut updates: Vec<(String, String)> = Vec::new();
+    if timezone != DEFAULT_VALUATION_TZ {
+        let candidates = diesel::sql_query(
+            "SELECT a.id, a.activity_date
+             FROM activities a
+             INNER JOIN accounts acc ON acc.id = a.account_id
+             LEFT JOIN assets ast ON ast.id = a.asset_id
+             WHERE a.source_system IS NOT NULL
+               AND UPPER(TRIM(a.source_system)) NOT IN ('', 'MANUAL', 'CSV')
+               AND COALESCE(a.is_user_modified, 0) = 0
+               AND UPPER(TRIM(COALESCE(acc.account_type, ''))) <> 'CRYPTOCURRENCY'
+               AND UPPER(TRIM(COALESCE(ast.instrument_type, ''))) NOT IN ('CRYPTO', 'CRYPTOCURRENCY')
+               AND (
+                   a.activity_date LIKE '%T00:00:00+00:00'
+                   OR a.activity_date LIKE '%T00:00:00Z'
+                   OR a.activity_date LIKE '%T00:00:00.000+00:00'
+                   OR a.activity_date LIKE '%T00:00:00.000Z'
+                   OR LENGTH(TRIM(a.activity_date)) = 10
+               )",
+        )
+        .load::<CandidateRow>(connection)
+        .map_err(StorageError::from)?;
+
+        for row in candidates {
+            let raw = row.activity_date.trim();
+            let day = if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+                Some(day)
+            } else {
+                DateTime::parse_from_rfc3339(raw).ok().and_then(|dt| {
+                    (dt.offset().local_minus_utc() == 0 && dt.time() == NaiveTime::MIN)
+                        .then(|| dt.date_naive())
+                })
+            };
+            let Some(day) = day else {
+                continue;
+            };
+            let instant = calendar_day_instant(day, timezone);
+            if instant.time() == NaiveTime::MIN {
+                continue;
+            }
+            // Persist in canonical UTC RFC3339 (+00:00), matching `ActivityDB::from`.
+            let normalized = instant.to_rfc3339();
+            if normalized != row.activity_date {
+                updates.push((row.id, normalized));
+            }
+        }
+    }
+
+    let updated = updates.len();
+    connection
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            for (id, activity_date) in &updates {
+                diesel::sql_query("UPDATE activities SET activity_date = ?1 WHERE id = ?2")
+                    .bind::<Text, _>(activity_date)
+                    .bind::<Text, _>(id)
+                    .execute(conn)?;
+            }
+            diesel::sql_query(
+                "INSERT INTO app_settings (setting_key, setting_value) VALUES (?1, 'done') \
+                 ON CONFLICT (setting_key) DO UPDATE SET setting_value = 'done'",
+            )
+            .bind::<Text, _>(SYNCED_UTC_MIDNIGHT_BACKFILL_KEY)
+            .execute(conn)?;
+            Ok(())
+        })
+        .map_err(StorageError::from)?;
+
+    Ok(updated)
 }
 
 /// Opens (or creates) the database at `db_path` and resolves its encryption
@@ -930,6 +1088,101 @@ mod encryption_tests {
 #[cfg(test)]
 mod test_helpers {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+
+    /// Returns a path to a pre-migrated, WAL-checkpointed plaintext SQLite
+    /// template database keyed to the current test executable's fingerprint.
+    ///
+    /// Sharing the template file in `std::env::temp_dir()` avoids re-running
+    /// all embedded Diesel migrations with `PRAGMA synchronous = FULL` in every
+    /// repository unit test — across both in-process `cargo test` threads and
+    /// separate `cargo-nextest` processes.
+    fn migrated_template_path() -> Result<&'static PathBuf> {
+        static TEMPLATE_PATH: OnceLock<PathBuf> = OnceLock::new();
+        if let Some(path) = TEMPLATE_PATH.get() {
+            if path.exists() {
+                return Ok(path);
+            }
+        }
+
+        let mut hasher = Sha256::new();
+        if let Ok(exe) = std::env::current_exe() {
+            hasher.update(exe.to_string_lossy().as_bytes());
+            if let Ok(meta) = fs::metadata(&exe) {
+                hasher.update(meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        hasher.update(dur.as_nanos().to_le_bytes());
+                    }
+                }
+            }
+        }
+        let fingerprint = hex::encode(&hasher.finalize()[..8]);
+        let template_path =
+            std::env::temp_dir().join(format!("wf-storage-test-template-{fingerprint}.db"));
+
+        if !template_path.exists() {
+            let staging_path = std::env::temp_dir().join(format!(
+                "wf-storage-test-template-{fingerprint}-{}-{}.tmp",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let staging_str = staging_path.to_string_lossy().to_string();
+            let init_result = (|| -> Result<()> {
+                let access = DbAccess::plaintext(&staging_str);
+                access.prepare()?;
+                access.run_migrations()?;
+                // Verify WAL checkpoint completed with zero remaining frames
+                // before deleting sidecars and publishing the single-file template.
+                let conn = rusqlite::Connection::open(&staging_path).map_err(|e| {
+                    Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Failed to open staging test template for checkpoint: {e}"
+                    )))
+                })?;
+                let (busy, log, checkpointed): (i64, i64, i64) = conn
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .map_err(|e| {
+                        Error::Database(DatabaseError::MigrationFailed(format!(
+                            "Staging test template WAL checkpoint failed: {e}"
+                        )))
+                    })?;
+                drop(conn);
+                if busy != 0 || log != checkpointed {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Staging test template WAL checkpoint incomplete \
+                         (busy={busy}, log={log}, checkpointed={checkpointed})"
+                    ))));
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = init_result {
+                let _ = fs::remove_file(&staging_path);
+                let _ = fs::remove_file(format!("{staging_str}-wal"));
+                let _ = fs::remove_file(format!("{staging_str}-shm"));
+                return Err(err);
+            }
+
+            let _ = fs::remove_file(format!("{staging_str}-wal"));
+            let _ = fs::remove_file(format!("{staging_str}-shm"));
+
+            // Atomically publish the template; if another nextest process won
+            // the race, discard our staging copy and reuse theirs.
+            if fs::rename(&staging_path, &template_path).is_err() {
+                let _ = fs::remove_file(&staging_path);
+                if !template_path.exists() {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(
+                        "Failed to publish pre-migrated SQLite test template".to_string(),
+                    )));
+                }
+            }
+        }
+
+        Ok(TEMPLATE_PATH.get_or_init(|| template_path))
+    }
 
     pub(crate) fn init(app_data_dir: &str) -> Result<String> {
         let access = DbAccess::plaintext(get_db_path(app_data_dir));
@@ -938,11 +1191,38 @@ mod test_helpers {
     }
 
     pub(crate) fn run_migrations(db_path: &str) -> Result<()> {
-        DbAccess::plaintext(db_path).run_migrations()
+        let target = Path::new(db_path);
+        // Preserve exact real migration behavior whenever a test passes an
+        // already-populated database file.
+        if fs::metadata(target).map(|m| m.len() > 0).unwrap_or(false) {
+            return DbAccess::plaintext(db_path).run_migrations();
+        }
+        create_parent_dir(target)?;
+        let template = migrated_template_path()?;
+        fs::copy(template, target).map_err(|e| {
+            Error::Database(DatabaseError::MigrationFailed(format!(
+                "Failed to copy test SQLite template: {e}"
+            )))
+        })?;
+        Ok(())
     }
 
     pub(crate) fn create_pool(db_path: &str) -> Result<Arc<DbPool>> {
         DbAccess::plaintext(db_path).create_pool()
+    }
+
+    #[test]
+    fn test_helpers_run_migrations_preserves_wal_mode() {
+        let dir = TestDir::new();
+        let db_path = dir.path().join("wal_check.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        run_migrations(&db_path_str).expect("template migration should succeed");
+
+        let conn = rusqlite::Connection::open(&db_path).expect("open copied db");
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
+            .expect("query journal_mode");
+        assert_eq!(journal_mode.to_lowercase(), "wal");
     }
 
     /// Temporary directory for a database opened through a pool.

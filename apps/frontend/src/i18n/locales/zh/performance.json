@@ -31,6 +31,22 @@
   "periodic_returns": "分期回报",
   "daily_returns": "每日回报",
   "monthly_returns": "每月回报",
+  "monthly": {
+    "full_history": "全部历史",
+    "show_all_years": "显示全部 {{total}} 年",
+    "show_fewer_years": "显示较少年份",
+    "year": "年份",
+    "total": "合计",
+    "partial": "不完整",
+    "partial_note": "不完整的月份或年份",
+    "capped_note": "断开的柱形实际更长。",
+    "unpriced_note": "部分持仓在某些日期没有价格，未计入计算，因此这些回报可能不准确。",
+    "estimated_flows_note": "部分存入或取出的金额为估算值，因此这些回报可能不准确。",
+    "select_account": "选择账户或投资组合以查看月度回报。",
+    "choose_transactions": "选择按交易跟踪的账户以查看其月度回报。",
+    "unavailable": "所选项目没有可用的月度回报。",
+    "error": "无法加载月度回报。"
+  },
   "yearly_returns": "每年回报",
   "benchmark": "基准",
   "compare_to_benchmark": "与基准比较",
@@ -173,6 +189,35 @@
     "distributions": "分配",
     "distributions_desc": "从账户取出的现金"
   },
+  "risk": {
+    "title": "风险",
+    "close": "关闭风险详情",
+    "peak": "峰值",
+    "low": "谷底",
+    "recovered": "恢复",
+    "days_one": "{{count}} 天",
+    "days_other": "{{count}} 天",
+    "not_recovered": "尚未恢复",
+    "ratios_title": "单位风险回报",
+    "sharpe": "夏普",
+    "sharpe_desc": "每 1% 波动率对应的年化回报",
+    "sortino": "索提诺",
+    "sortino_desc": "仅计算下跌",
+    "calmar": "卡玛",
+    "calmar_desc": "每 1% 最大回撤对应的年化回报",
+    "more_return": "回报更高",
+    "more_volatility": "波动更大",
+    "map_hint": "虚线上升得越高，承担单位风险获得的回报越高。",
+    "note": "无风险利率为 0%。有一年历史数据且可计算时显示。",
+    "unavailable": {
+      "under_a_year": "需要一年的历史数据",
+      "incomplete_history": "此期间缺少部分数值",
+      "no_drawdown": "没有可衡量的下跌",
+      "no_volatility": "数值没有变动",
+      "no_losses": "没有可衡量的亏损",
+      "total_loss": "亏损 100% 后无定义"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "时间加权回报（TWR）显示假设您从未存入或取出资金时的投资表现。用于与指数比较。期间达到一年或以上时，也会显示年化回报率。",
     "money_weighted_return": "资金加权回报（MWR）显示考虑存入和取出资金的时间后，您的资金实际赚到的回报：使您存入的资金减去取出的资金后增长为当前价值的唯一增长率。期间达到一年或以上时，也会显示年化回报率。",
@@ -184,7 +229,10 @@
     "max_drawdown": "最大回撤表示投资组合价值在指定期间内从峰值到后续谷值的最大百分比跌幅，反映下行风险。",
     "annualized_return": "年化收益率是所选期间的平均每年复合收益率，而非累计总收益或亏损。",
     "holdings_volatility": "账户价值变化的波动率。根据每日估值计算，不调整入金或出金的影响，反映市场价值的波动程度。",
-    "holdings_max_drawdown": "账户价值从峰值到谷值的最大跌幅。根据每日估值计算，不调整入金或出金的影响。"
+    "holdings_max_drawdown": "账户价值从峰值到谷值的最大跌幅。根据每日估值计算，不调整入金或出金的影响。",
+    "sharpe": "夏普比率：年化时间加权收益率除以年化波动率，无风险利率按 0% 计。比率越高，表示承受的涨跌换来的收益越多。",
+    "sortino": "索提诺比率：与夏普比率类似，但只除以下跌日的波动率，上涨不计为风险。比率越高，表示承受的下跌换来的收益越多。",
+    "calmar": "卡玛比率：年化时间加权收益率除以期间内最大跌幅的深度。比率越高，表示最深的下跌换来的收益越多。"
   },
   "compare_over_time": "比较账户随时间变化的表现",
   "series_table": {
@@ -194,5 +242,23 @@
     "show_less": "收起",
     "hide_on_chart": "在图表中隐藏 {{name}}",
     "show_on_chart": "在图表中显示 {{name}}"
+  },
+  "charts": {
+    "add": "添加图表",
+    "add_to_chart": "添加到图表",
+    "search": "搜索账户和基准...",
+    "on_this_page": "本页已使用",
+    "picker_description": "勾选要对比的账户和基准。",
+    "actions": "图表操作",
+    "duplicate": "复制",
+    "move_up": "上移",
+    "move_down": "下移",
+    "remove": "移除图表",
+    "no_results": "未找到账户或基准。",
+    "kind_comparison": "对比图表",
+    "search_accounts": "搜索账户...",
+    "choose_account": "选择账户或投资组合",
+    "change_account": "更改账户，当前为 {{name}}",
+    "search_market": "在市场数据中搜索“{{query}}”"
   }
 }

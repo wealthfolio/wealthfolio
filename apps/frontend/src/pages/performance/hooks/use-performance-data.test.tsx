@@ -251,7 +251,7 @@ describe("useCalculatePerformanceHistory", () => {
   });
 });
 
-describe("useCalculatePerformanceHistory all-time benchmarks", () => {
+describe("useCalculatePerformanceHistory benchmark start", () => {
   const TODAY = "2026-10-08";
   // The backend gives a symbol requested without a start date its last year.
   const YEAR_AGO = "2025-10-08";
@@ -296,6 +296,12 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
       performanceResult(quotes.filter((date) => date >= (startDate ?? YEAR_AGO)));
   }
 
+  /** An account opened on `inception`, its series clipped to the requested start. */
+  function accountFrom(inception: string) {
+    return (startDate?: string) =>
+      performanceResult([startDate && startDate > inception ? startDate : inception, TODAY]);
+  }
+
   function deferred() {
     let resolve!: (result: PerformanceResult) => void;
     let reject!: (error: Error) => void;
@@ -309,11 +315,16 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
   interface HookProps {
     selectedItems: TrackedItem[];
     dateRange: DateRange | undefined;
+    benchmarkStartItemId?: string | null;
   }
 
   /** Renders the hook for ALL unless another range is given. */
-  function renderHistory(selectedItems: TrackedItem[], dateRange?: DateRange) {
-    const initialProps: HookProps = { selectedItems, dateRange };
+  function renderHistory(
+    selectedItems: TrackedItem[],
+    dateRange?: DateRange,
+    benchmarkStartItemId?: string | null,
+  ) {
+    const initialProps: HookProps = { selectedItems, dateRange, benchmarkStartItemId };
     return renderHook((props: HookProps) => useCalculatePerformanceHistory(props), {
       initialProps,
       wrapper: createWrapper(),
@@ -336,7 +347,7 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
     expect(symbolStarts()).toEqual(["2023-03-28"]);
   });
 
-  it("requests the benchmark from the earliest of several accounts", async () => {
+  it("requests the benchmark from the first account's start, not the oldest one's", async () => {
     backend({
       "acc-1": performanceResult(["2022-01-03", "2022-01-04"]),
       "acc-2": performanceResult(["2015-06-01", "2015-06-02"]),
@@ -346,17 +357,89 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
     const { result } = renderHistory([ACCOUNT, ACCOUNT_2, BENCHMARK]);
 
     await waitFor(() => expect(symbolStarts()).toHaveLength(1));
-    expect(symbolStarts()).toEqual(["2015-06-01"]);
+    expect(symbolStarts()).toEqual(["2022-01-03"]);
     expect(result.current.allTimeFrom).toEqual(new Date(2015, 5, 1));
   });
 
-  it("keeps the backend default when only benchmarks are selected", async () => {
-    backend({ "^GSPC": benchmarkFrom("2020-01-01") });
+  it("requests the benchmark again from the start of the account highlighted next", async () => {
+    backend({
+      "acc-1": accountFrom("2015-06-01"),
+      "acc-2": accountFrom("2022-01-03"),
+      "^GSPC": benchmarkFrom("2010-01-01"),
+    });
+    const items = [ACCOUNT, ACCOUNT_2, BENCHMARK];
+    const { result, rerender } = renderHistory(items, undefined, ACCOUNT_2.id);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual(["2022-01-03"]);
 
-    renderHistory([BENCHMARK]);
+    rerender({ selectedItems: items, dateRange: undefined, benchmarkStartItemId: ACCOUNT.id });
+    await waitFor(() => expect(symbolStarts()).toEqual(["2022-01-03", "2015-06-01"]));
+    await waitFor(() =>
+      expect(
+        result.current.data.find((item) => item?.id === "^GSPC")?.returns.twr.series?.[0]?.date,
+      ).toBe("2015-06-01"),
+    );
+  });
 
-    await waitFor(() => expect(symbolStarts()).toHaveLength(1));
-    expect(symbolStarts()).toEqual([undefined]);
+  it("follows the first account when the benchmark itself is highlighted", async () => {
+    backend({
+      "acc-1": accountFrom("2022-01-03"),
+      "acc-2": accountFrom("2015-06-01"),
+      "^GSPC": benchmarkFrom("2010-01-01"),
+    });
+
+    const { result } = renderHistory([BENCHMARK, ACCOUNT, ACCOUNT_2], undefined, BENCHMARK.id);
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual(["2022-01-03"]);
+  });
+
+  it("starts a bounded benchmark where a younger highlighted account starts", async () => {
+    const fiveYears: DateRange = { from: new Date(2021, 9, 8), to: new Date(2026, 9, 8) };
+    backend({ "acc-1": accountFrom("2023-03-28"), "^GSPC": benchmarkFrom("2010-01-01") });
+
+    const { result } = renderHistory([ACCOUNT, BENCHMARK], fiveYears, ACCOUNT.id);
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual(["2023-03-28"]);
+  });
+
+  it("does not report a benchmark as loading while the range is incomplete", async () => {
+    backend({ "acc-1": accountFrom("2023-03-28"), "^GSPC": benchmarkFrom("2010-01-01") });
+
+    const { result } = renderHistory([ACCOUNT, BENCHMARK], {
+      from: new Date(2026, 2, 4),
+      to: undefined,
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(mocks.calculatePerformanceHistory).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no account is compared", [BENCHMARK], {}],
+    ["the account fails", [ACCOUNT, BENCHMARK], { "acc-1": new Error("account failed") }],
+  ])("starts a bounded benchmark with the range when %s", async (_case, items, responses) => {
+    backend({ "^GSPC": benchmarkFrom("2010-01-01"), ...responses });
+
+    const { result } = renderHistory(items, ONE_YEAR);
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual([YEAR_AGO]);
+  });
+
+  it("loads each benchmark's whole history when only benchmarks are selected", async () => {
+    backend({ "^GSPC": benchmarkFrom("2020-01-01"), "^NDX": benchmarkFrom("2021-01-01") });
+
+    const { result } = renderHistory([BENCHMARK, BENCHMARK_2]);
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(symbolStarts()).toEqual(["1970-01-01", "1970-01-01"]);
+    expect(result.current.data.map((item) => item?.returns.twr.series?.[0]?.date)).toEqual([
+      "2020-01-01",
+      "2021-01-01",
+    ]);
+    expect(result.current.allTimeFrom).toEqual(new Date(2020, 0, 1));
   });
 
   it("reports loading while the benchmark waits for the accounts and while it loads", async () => {
@@ -545,7 +628,7 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
 
   it("reuses the cached all-time results when switching back to ALL", async () => {
     backend({
-      "acc-1": performanceResult(["2023-03-28", "2023-03-29"]),
+      "acc-1": accountFrom("2023-03-28"),
       "^GSPC": benchmarkFrom("2020-01-01"),
     });
     const { result, rerender } = renderHistory([ACCOUNT, BENCHMARK]);
@@ -566,8 +649,8 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
     ["on a weekend", "2023-04-01", "2020-01-01", "2023-04-03"],
     ["before the benchmark's first quote", "2023-03-28", "2024-01-02", "2024-01-02"],
   ])(
-    "charts the account history against the benchmark when the account starts %s",
-    async (_case, accountStart, benchmarkInception, chartStart) => {
+    "charts the whole account history against the benchmark when the account starts %s",
+    async (_case, accountStart, benchmarkInception, benchmarkStart) => {
       backend({
         "acc-1": performanceResult(days(accountStart, TODAY)),
         "^GSPC": benchmarkFrom(benchmarkInception),
@@ -578,7 +661,8 @@ describe("useCalculatePerformanceHistory all-time benchmarks", () => {
 
       const chart = comparablePerformanceChartData(result.current.data, "twr", ACCOUNT.id);
       expect(chart.map((series) => series.id)).toEqual(["acc-1", "^GSPC"]);
-      expect(chart[0].returns[0].date).toBe(chartStart);
+      expect(chart[0].returns[0].date).toBe(accountStart);
+      expect(chart[1].returns[0].date).toBe(benchmarkStart);
       expect(symbolStarts()).toEqual([accountStart]);
     },
   );

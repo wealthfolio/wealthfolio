@@ -605,6 +605,30 @@ describe("activity-utils", () => {
     const dirtyCurrencyLookup = new Map<string, string>();
     const assetCurrencyLookup = new Map<string, string>();
 
+    it.each(["", "   "])("sends notes: null when a saved note is cleared to %j", (comment) => {
+      const transaction = createMockTransaction({ comment: "Stored note", isNew: false });
+      const edited = applyTransactionUpdate({
+        transaction,
+        field: "comment",
+        value: comment,
+        accountLookup: new Map(),
+        assetCurrencyLookup,
+        fallbackCurrency: "USD",
+        resolveTransactionCurrency: mockResolveTransactionCurrency,
+      });
+      const payload = buildSavePayload(
+        [edited],
+        new Set([edited.id]),
+        new Set(),
+        mockResolveTransactionCurrency,
+        dirtyCurrencyLookup,
+        assetCurrencyLookup,
+        "USD",
+      );
+
+      expect(JSON.parse(JSON.stringify(payload.updates[0]))).toHaveProperty("notes", null);
+    });
+
     it("should separate new and existing transactions", () => {
       const transactions: LocalTransaction[] = [
         createMockTransaction({ id: "existing-1", isNew: false }),
@@ -945,6 +969,43 @@ describe("activity-utils", () => {
 
       expect(result.creates).toHaveLength(1);
       expect(result.creates[0].idempotencyKey).toBe("manual-duplicate-123");
+    });
+
+    it("should keep a new duplicate's fee and tax lines while they add up (#2747)", () => {
+      const charges = [
+        { category: "fee", label: "Brokerage", amount: "5" },
+        { category: "tax", label: "Stamp duty", amount: "1.25" },
+      ];
+      const duplicate = createMockTransaction({
+        id: "temp-new-1",
+        isNew: true,
+        fee: "5",
+        tax: "1.25",
+        metadata: { charges, mapping_reasons: ["x"] },
+      });
+      const payload = (transaction: LocalTransaction) =>
+        buildSavePayload(
+          [transaction],
+          new Set([transaction.id]),
+          new Set(),
+          mockResolveTransactionCurrency,
+          dirtyCurrencyLookup,
+          assetCurrencyLookup,
+          "USD",
+        ).creates[0];
+
+      expect(JSON.parse(payload(duplicate).metadata ?? "{}")).toEqual({ charges });
+      // A fee edited in the draft no longer matches its lines, so they are not saved.
+      expect(payload({ ...duplicate, fee: "6" }).metadata).toBeUndefined();
+
+      const editedFxLeg = payload({
+        ...duplicate,
+        activityType: ActivityType.TRANSFER_OUT,
+        isExternal: false,
+        fee: "6",
+      });
+      expect(editedFxLeg.fee).toBe("6");
+      expect(JSON.parse(editedFxLeg.metadata ?? "{}")).toEqual({ flow: { is_external: false } });
     });
 
     it.each([true, false])(

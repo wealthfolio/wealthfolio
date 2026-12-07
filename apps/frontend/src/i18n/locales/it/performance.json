@@ -31,6 +31,22 @@
   "periodic_returns": "Rendimenti periodici",
   "daily_returns": "Rendimenti giornalieri",
   "monthly_returns": "Rendimenti mensili",
+  "monthly": {
+    "full_history": "Storico completo",
+    "show_all_years": "Mostra tutti i {{total}} anni",
+    "show_fewer_years": "Mostra meno anni",
+    "year": "Anno",
+    "total": "Totale",
+    "partial": "Parziale",
+    "partial_note": "Mese o anno incompleto",
+    "capped_note": "Una barra interrotta è più lunga di quanto mostrato.",
+    "unpriced_note": "Alcune posizioni non avevano un prezzo in alcuni giorni e non sono state conteggiate, quindi questi rendimenti potrebbero essere imprecisi.",
+    "estimated_flows_note": "Alcuni versamenti o prelievi sono stimati, quindi questi rendimenti potrebbero essere imprecisi.",
+    "select_account": "Seleziona un conto o un portafoglio per vedere i rendimenti mensili.",
+    "choose_transactions": "Scegli un conto per transazioni per vedere i suoi rendimenti mensili.",
+    "unavailable": "I rendimenti mensili non sono disponibili per questa selezione.",
+    "error": "Impossibile caricare i rendimenti mensili."
+  },
   "yearly_returns": "Rendimenti annuali",
   "benchmark": "Benchmark",
   "compare_to_benchmark": "Confronta con il benchmark",
@@ -174,6 +190,36 @@
     "distributions": "Distribuzioni",
     "distributions_desc": "Liquidità prelevata dal conto"
   },
+  "risk": {
+    "title": "Rischio",
+    "close": "Chiudi dettagli del rischio",
+    "peak": "Massimo",
+    "low": "Minimo",
+    "recovered": "Recupero",
+    "days_one": "{{count}} giorno",
+    "days_many": "{{count}} giorni",
+    "days_other": "{{count}} giorni",
+    "not_recovered": "Non ancora",
+    "ratios_title": "Rendimento per unità di rischio",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rendimento annuo per ogni 1% di volatilità",
+    "sortino": "Sortino",
+    "sortino_desc": "Conta solo i ribassi",
+    "calmar": "Calmar",
+    "calmar_desc": "Rendimento annuo per ogni 1% del ribasso massimo",
+    "more_return": "Più rendimento",
+    "more_volatility": "Più volatilità",
+    "map_hint": "Più la linea tratteggiata sale, maggiore è il rendimento per il rischio assunto.",
+    "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile.",
+    "unavailable": {
+      "under_a_year": "Serve un anno di storico",
+      "incomplete_history": "Mancano alcuni valori del periodo",
+      "no_drawdown": "Nessun calo da misurare",
+      "no_volatility": "Il valore non si è mosso",
+      "no_losses": "Nessuna perdita da misurare",
+      "total_loss": "Non definito dopo una perdita del 100%"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "Il rendimento ponderato nel tempo (TWR) mostra come sono andati i tuoi investimenti, come se non avessi mai aggiunto o prelevato denaro. Usalo per il confronto con un indice. Da un anno in su viene mostrato anche come tasso annuo.",
     "money_weighted_return": "Il rendimento ponderato per il capitale (MWR) mostra quanto ha guadagnato davvero il tuo denaro, considerando quando l'hai aggiunto o prelevato: l'unico tasso di crescita che trasforma quanto hai versato, meno quanto hai prelevato, in quello che hai oggi. Da un anno in su viene mostrato anche come tasso annuo.",
@@ -185,7 +231,10 @@
     "max_drawdown": "Il drawdown massimo rappresenta il maggiore calo percentuale dal picco a un minimo successivo del valore del portafoglio nel periodo indicato. Indica il rischio di ribasso.",
     "annualized_return": "Il rendimento annualizzato è il tasso composto annuo medio del periodo selezionato. Non è il guadagno o la perdita totale cumulata.",
     "holdings_volatility": "Volatilità delle variazioni del valore del conto. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi. Riflette l’entità delle oscillazioni del valore di mercato.",
-    "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi."
+    "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi.",
+    "sharpe": "Indice di Sharpe: il rendimento annuo ponderato nel tempo diviso per la volatilità annua, con un tasso privo di rischio dello 0%. Un valore più alto significa più rendimento per i rialzi e i ribassi subiti.",
+    "sortino": "Indice di Sortino: come Sharpe, ma divide solo per la volatilità dei giorni in perdita, quindi i rialzi non contano come rischio. Un valore più alto significa più rendimento per i ribassi subiti.",
+    "calmar": "Indice di Calmar: il rendimento annuo ponderato nel tempo diviso per la profondità del calo peggiore del periodo. Un valore più alto significa più rendimento per il calo più profondo."
   },
   "compare_over_time": "Confronta l’andamento della performance dei conti",
   "series_table": {
@@ -195,5 +244,23 @@
     "show_less": "Mostra meno",
     "hide_on_chart": "Nascondi {{name}} nel grafico",
     "show_on_chart": "Mostra {{name}} nel grafico"
+  },
+  "charts": {
+    "add": "Aggiungi grafico",
+    "add_to_chart": "Aggiungi al grafico",
+    "search": "Cerca conti e benchmark...",
+    "on_this_page": "In questa pagina",
+    "picker_description": "Seleziona i conti e i benchmark da confrontare.",
+    "actions": "Azioni del grafico",
+    "duplicate": "Duplica",
+    "move_up": "Sposta su",
+    "move_down": "Sposta giù",
+    "remove": "Rimuovi grafico",
+    "no_results": "Nessun conto o benchmark trovato.",
+    "kind_comparison": "Grafico di confronto",
+    "search_accounts": "Cerca conti...",
+    "choose_account": "Scegli un conto o un portafoglio",
+    "change_account": "Cambia conto, ora {{name}}",
+    "search_market": "Cerca «{{query}}» nei dati di mercato"
   }
 }

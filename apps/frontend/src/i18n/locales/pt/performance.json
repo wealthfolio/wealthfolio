@@ -31,6 +31,22 @@
   "periodic_returns": "Rentabilidades periódicas",
   "daily_returns": "Rentabilidades diárias",
   "monthly_returns": "Rentabilidades mensais",
+  "monthly": {
+    "full_history": "Histórico completo",
+    "show_all_years": "Mostrar todos os {{total}} anos",
+    "show_fewer_years": "Mostrar menos anos",
+    "year": "Ano",
+    "total": "Total",
+    "partial": "Parcial",
+    "partial_note": "Mês ou ano incompleto",
+    "capped_note": "Uma barra cortada é mais longa do que o mostrado.",
+    "unpriced_note": "Algumas posições não tinham preço em alguns dias e não foram contadas, por isso estas rentabilidades podem ser imprecisas.",
+    "estimated_flows_note": "Alguns depósitos ou retiradas são estimados, por isso estas rentabilidades podem ser imprecisas.",
+    "select_account": "Selecione uma conta ou carteira para ver as suas rentabilidades mensais.",
+    "choose_transactions": "Escolha uma conta por transações para ver as suas rentabilidades mensais.",
+    "unavailable": "As rentabilidades mensais não estão disponíveis para esta seleção.",
+    "error": "Não foi possível carregar as rentabilidades mensais."
+  },
   "yearly_returns": "Rentabilidades anuais",
   "benchmark": "Índice de referência",
   "compare_to_benchmark": "Comparar com o índice de referência",
@@ -174,6 +190,36 @@
     "distributions": "Distribuições",
     "distributions_desc": "Dinheiro retirado da conta"
   },
+  "risk": {
+    "title": "Risco",
+    "close": "Fechar detalhes do risco",
+    "peak": "Pico",
+    "low": "Mínimo",
+    "recovered": "Recuperação",
+    "days_one": "{{count}} dia",
+    "days_many": "{{count}} dias",
+    "days_other": "{{count}} dias",
+    "not_recovered": "Ainda não",
+    "ratios_title": "Rentabilidade por unidade de risco",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Rentabilidade anual por cada 1% de volatilidade",
+    "sortino": "Sortino",
+    "sortino_desc": "Conta apenas as quedas",
+    "calmar": "Calmar",
+    "calmar_desc": "Rentabilidade anual por cada 1% da maior queda",
+    "more_return": "Mais rentabilidade",
+    "more_volatility": "Mais volatilidade",
+    "map_hint": "Quanto mais a linha tracejada sobe, maior a rentabilidade pelo risco assumido.",
+    "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado.",
+    "unavailable": {
+      "under_a_year": "Precisa de um ano de histórico",
+      "incomplete_history": "Faltam alguns valores do período",
+      "no_drawdown": "Nenhuma queda para medir",
+      "no_volatility": "O valor não se moveu",
+      "no_losses": "Nenhuma perda para medir",
+      "total_loss": "Não definido após uma perda de 100%"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "A rentabilidade ponderada por tempo (TWR) mostra como seus investimentos se saíram, como se você nunca tivesse adicionado ou retirado dinheiro. Use-a para comparar com um índice. A partir de um ano, também é mostrada como taxa anual.",
     "money_weighted_return": "A rentabilidade ponderada por dinheiro (MWR) mostra quanto seu dinheiro realmente rendeu, considerando quando você o adicionou ou retirou: a única taxa de crescimento que transforma o que você aportou, menos o que retirou, no que você tem hoje. A partir de um ano, também é mostrada como taxa anual.",
@@ -185,7 +231,10 @@
     "max_drawdown": "A queda máxima representa a maior descida percentual entre um pico e um mínimo posterior do valor da carteira no período indicado. Indica o risco de queda.",
     "annualized_return": "A rentabilidade anualizada é a taxa composta anual média do período selecionado. Não é o ganho ou a perda total acumulada.",
     "holdings_volatility": "Volatilidade das variações do valor da conta. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos. Reflete a dimensão das oscilações do valor de mercado.",
-    "holdings_max_drawdown": "Maior queda do valor da conta entre um pico e um mínimo. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos."
+    "holdings_max_drawdown": "Maior queda do valor da conta entre um pico e um mínimo. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos.",
+    "sharpe": "Índice de Sharpe: o retorno anual ponderado no tempo dividido pela volatilidade anual, com taxa livre de risco de 0%. Um valor mais alto significa mais retorno pelas altas e baixas assumidas.",
+    "sortino": "Índice de Sortino: como o Sharpe, mas divide apenas pela volatilidade dos dias de perda, então as altas não contam como risco. Um valor mais alto significa mais retorno pelas quedas assumidas.",
+    "calmar": "Índice de Calmar: o retorno anual ponderado no tempo dividido pela profundidade da pior queda do período. Um valor mais alto significa mais retorno pela queda mais profunda."
   },
   "compare_over_time": "Comparar o desempenho das contas ao longo do tempo",
   "series_table": {
@@ -195,5 +244,23 @@
     "show_less": "Mostrar menos",
     "hide_on_chart": "Ocultar {{name}} no gráfico",
     "show_on_chart": "Mostrar {{name}} no gráfico"
+  },
+  "charts": {
+    "add": "Adicionar gráfico",
+    "add_to_chart": "Adicionar ao gráfico",
+    "search": "Buscar contas e índices de referência...",
+    "on_this_page": "Nesta página",
+    "picker_description": "Marque as contas e os índices de referência que quer comparar.",
+    "actions": "Ações do gráfico",
+    "duplicate": "Duplicar",
+    "move_up": "Mover para cima",
+    "move_down": "Mover para baixo",
+    "remove": "Remover gráfico",
+    "no_results": "Nenhuma conta ou índice de referência encontrado.",
+    "kind_comparison": "Gráfico comparativo",
+    "search_accounts": "Pesquisar contas...",
+    "choose_account": "Escolha uma conta ou carteira",
+    "change_account": "Mudar de conta, atual {{name}}",
+    "search_market": "Pesquisar “{{query}}” nos dados de mercado"
   }
 }

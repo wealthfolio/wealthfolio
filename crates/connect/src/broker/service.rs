@@ -7,8 +7,8 @@ use std::sync::{Arc, RwLock};
 use super::mapping;
 use super::models::{
     AccountUniversalActivity, BrokerAccount, BrokerConnection, HoldingsBalance, HoldingsDiff,
-    HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition, NewAccountInfo,
-    SyncAccountsResponse, SyncConnectionsResponse,
+    HoldingsInnerSymbol, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
+    NewAccountInfo, SyncAccountsResponse, SyncConnectionsResponse,
 };
 use super::traits::{BrokerSyncServiceTrait, PlatformRepositoryTrait};
 use crate::broker_ingest::{
@@ -27,10 +27,10 @@ use wealthfolio_core::activities::{
     ActivityServiceTrait, ActivityUpsert, NewActivity, ACTIVITY_TYPE_BUY, ACTIVITY_TYPE_SELL,
 };
 use wealthfolio_core::assets::{
-    build_option_metadata, Asset, AssetServiceTrait, AssetSpec, InstrumentType, OptionSpec,
-    CONTRACT_MULTIPLIER_METADATA_KEY,
+    build_option_metadata, Asset, AssetServiceTrait, AssetSpec, BrokerInstrumentSubtype,
+    InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{DatabaseError, Error, Result};
 use wealthfolio_core::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use wealthfolio_core::fx::currency::{normalize_amount, normalize_currency_code};
 use wealthfolio_core::portfolio::snapshot::{
@@ -40,6 +40,7 @@ use wealthfolio_core::quotes::constants::DATA_SOURCE_BROKER;
 use wealthfolio_core::quotes::model::Quote;
 use wealthfolio_core::quotes::store::QuoteStore;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
+use wealthfolio_spending::settings::SpendingSettingsService;
 
 const DEFAULT_BROKERAGE_PROVIDER: &str = "snaptrade";
 /// Precision used for holdings normalization/diff comparisons.
@@ -316,6 +317,7 @@ pub struct BrokerSyncService {
     quote_store: Option<Arc<dyn QuoteStore>>,
     event_sink: Arc<dyn DomainEventSink>,
     timezone: Arc<RwLock<String>>,
+    spending_settings: Option<Arc<SpendingSettingsService>>,
 }
 
 impl BrokerSyncService {
@@ -343,6 +345,7 @@ impl BrokerSyncService {
             quote_store: None,
             event_sink: Arc::new(NoOpDomainEventSink),
             timezone: Arc::new(RwLock::new(String::new())),
+            spending_settings: None,
         }
     }
 
@@ -369,6 +372,15 @@ impl BrokerSyncService {
 
     pub fn with_timezone(mut self, timezone: Arc<RwLock<String>>) -> Self {
         self.timezone = timezone;
+        self
+    }
+
+    /// Sets the Spending settings, so a credit card sync creates joins Spending.
+    pub fn with_spending_settings(
+        mut self,
+        spending_settings: Arc<SpendingSettingsService>,
+    ) -> Self {
+        self.spending_settings = Some(spending_settings);
         self
     }
 
@@ -518,7 +530,27 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             };
 
             // Create the account via AccountService (handles FX rate registration)
-            let account = self.account_service.create_account(new_account).await?;
+            // Another device's edit can add this account after the check above.
+            let account = match self.account_service.create_account(new_account).await {
+                Err(Error::Database(DatabaseError::UniqueViolation(_))) => {
+                    debug!(
+                        "Account arrived from another device, skipping: {}",
+                        provider_account_id
+                    );
+                    skipped += 1;
+                    continue;
+                }
+                result => result?,
+            };
+
+            // A new card is a spending account; Spending adds it only while it is turned on.
+            if joins_spending_when_synced(&account.account_type) {
+                if let Some(spending_settings) = &self.spending_settings {
+                    if let Err(err) = spending_settings.auto_include_account(&account.id).await {
+                        warn!("Could not add a synced credit card to Spending: {}", err);
+                    }
+                }
+            }
 
             // Collect info for NewAccountInfo
             new_accounts_info.push(NewAccountInfo {
@@ -659,6 +691,13 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             // Parse activity date for idempotency key computation
             let activity_datetime: DateTime<Utc> = DateTime::parse_from_rfc3339(&act.activity_date)
                 .map(|dt| dt.with_timezone(&Utc))
+                .or_else(|_| {
+                    NaiveDate::parse_from_str(&act.activity_date, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                        .map(|dt| dt.and_utc())
+                        .ok_or(())
+                })
                 .unwrap_or_else(|_| Utc::now());
 
             // Collect quote data from BUY/SELL activities with a resolved asset and non-zero price
@@ -938,8 +977,8 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             let symbol_info = pos.symbol.as_ref().and_then(|s| s.symbol.as_ref());
             let symbol_type_code = symbol_info
                 .and_then(|s| s.symbol_type.as_ref())
-                .and_then(|t| t.code.clone());
-            let is_crypto_asset = mapping::is_broker_crypto(symbol_type_code.as_deref());
+                .and_then(|t| t.code.as_deref());
+            let is_crypto_asset = mapping::is_broker_crypto(symbol_type_code);
 
             let raw_symbol = symbol_info
                 .and_then(|s| s.raw_symbol.clone())
@@ -986,24 +1025,16 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 .unwrap_or_else(|| account_currency.clone());
             let position_currency = normalize_currency_code(&raw_quote_currency).to_string();
 
-            let instrument_type =
-                map_broker_symbol_type(symbol_type_code.as_deref(), is_crypto_asset);
             let exact_multiplier = exact_positive_contract_multiplier(pos.contract_multiplier);
             let contract_multiplier = exact_multiplier.unwrap_or(Decimal::ONE);
 
-            let asset_name = symbol_info.and_then(|s| s.name.clone().or(s.description.clone()));
-
-            let spec = AssetSpec {
-                name: asset_name,
-                metadata: regular_contract_multiplier_metadata(exact_multiplier),
-                ..AssetSpec::market_instrument(
-                    symbol.clone(),
-                    symbol.clone(),
-                    exchange_mic,
-                    instrument_type,
-                    raw_quote_currency.clone(),
-                )
-            };
+            let spec = regular_holding_asset_spec(
+                &symbol,
+                exchange_mic,
+                &raw_quote_currency,
+                symbol_info,
+                exact_multiplier,
+            );
 
             let spec_key = spec.instrument_key().unwrap_or_else(|| {
                 format!(
@@ -1014,20 +1045,25 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 )
             });
 
-            if record_authoritative_multiplier(
+            let has_authoritative_multiplier = record_authoritative_multiplier(
                 &mut authoritative_multipliers,
                 &spec_key,
                 exact_multiplier,
-            ) {
-                if let Some(existing_idx) = spec_key_to_idx.get(&spec_key) {
-                    asset_specs[*existing_idx].metadata = spec.metadata.clone();
+            );
+            match spec_key_to_idx.entry(spec_key.clone()) {
+                Entry::Occupied(entry) => {
+                    let existing = &mut asset_specs[*entry.get()];
+                    if has_authoritative_multiplier {
+                        existing.metadata = spec.metadata;
+                    }
+                    existing.broker_instrument_subtype = existing
+                        .broker_instrument_subtype
+                        .or(spec.broker_instrument_subtype);
                 }
-            }
-
-            if !spec_key_to_idx.contains_key(&spec_key) {
-                let idx = asset_specs.len();
-                asset_specs.push(spec);
-                spec_key_to_idx.insert(spec_key.clone(), idx);
+                Entry::Vacant(entry) => {
+                    entry.insert(asset_specs.len());
+                    asset_specs.push(spec);
+                }
             }
 
             let quantity = mapping::decimal_from_f64(units)
@@ -1743,6 +1779,30 @@ impl BrokerSyncService {
     }
 }
 
+fn regular_holding_asset_spec(
+    symbol: &str,
+    exchange_mic: Option<String>,
+    quote_currency: &str,
+    symbol_info: Option<&HoldingsInnerSymbol>,
+    exact_multiplier: Option<Decimal>,
+) -> AssetSpec {
+    let code = symbol_info
+        .and_then(|info| info.symbol_type.as_ref())
+        .and_then(|symbol_type| symbol_type.code.as_deref());
+    AssetSpec {
+        name: symbol_info.and_then(|info| info.name.clone().or_else(|| info.description.clone())),
+        broker_instrument_subtype: code.and_then(BrokerInstrumentSubtype::from_snaptrade_code),
+        metadata: regular_contract_multiplier_metadata(exact_multiplier),
+        ..AssetSpec::market_instrument(
+            symbol.to_string(),
+            symbol.to_string(),
+            exchange_mic,
+            map_broker_symbol_type(code, mapping::is_broker_crypto(code)),
+            quote_currency.to_string(),
+        )
+    }
+}
+
 /// Maps a SnapTrade symbol type code to our InstrumentType.
 ///
 /// SnapTrade codes: ad (ADR), bnd (Bond), cs (Common Stock), cef (Closed End Fund),
@@ -1759,6 +1819,12 @@ fn map_broker_symbol_type(code: Option<&str>, is_crypto_fallback: bool) -> Instr
         None if is_crypto_fallback => InstrumentType::Crypto,
         None => InstrumentType::Equity,
     }
+}
+
+/// Whether an account broker sync creates is added to Spending. Only credit cards:
+/// a broker's "cash" account is often a brokerage account without margin.
+fn joins_spending_when_synced(account_type: &str) -> bool {
+    account_type == account_types::CREDIT_CARD
 }
 
 fn default_tracking_mode_for_broker_account_type(account_type: &str) -> TrackingMode {
@@ -1781,8 +1847,9 @@ mod tests {
     use super::{
         broker_cash_balances, contract_multiplier_metadata_update,
         default_tracking_mode_for_broker_account_type, holdings_option_metadata,
-        normalize_holdings_money, normalize_regular_average_cost, option_contract_multiplier,
-        positive_contract_multiplier, regular_contract_multiplier_metadata, BrokerSyncService,
+        joins_spending_when_synced, normalize_holdings_money, normalize_regular_average_cost,
+        option_contract_multiplier, positive_contract_multiplier,
+        regular_contract_multiplier_metadata, BrokerSyncService,
     };
     use crate::broker::models::{
         HoldingsBalance, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
@@ -1790,7 +1857,7 @@ mod tests {
     };
     use wealthfolio_core::accounts::{account_types, TrackingMode};
     use wealthfolio_core::assets::{
-        Asset, AssetSpec, InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
+        Asset, InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
     };
 
     fn decimal(value: &str) -> Decimal {
@@ -1907,18 +1974,46 @@ mod tests {
 
     #[test]
     fn holdings_asset_spec_preserves_raw_quote_currency_metadata() {
-        let spec = AssetSpec::market_instrument(
-            "VUSA".to_string(),
-            "VUSA".to_string(),
-            Some("XLON".to_string()),
-            InstrumentType::Equity,
-            "GBp".to_string(),
-        );
+        let spec =
+            super::regular_holding_asset_spec("VUSA", Some("XLON".to_string()), "GBp", None, None);
         let (broker_price, broker_currency) = normalize_holdings_money(decimal("85"), "GBp");
 
         assert_eq!(spec.quote_ccy, "GBp");
         assert_eq!(broker_price, decimal("0.85"));
         assert_eq!(broker_currency, "GBP");
+    }
+
+    #[test]
+    fn broker_holdings_pass_explicit_subtypes_without_changing_routing() {
+        use crate::broker::models::{HoldingsInnerSymbol, HoldingsSymbolType};
+        use wealthfolio_core::assets::BrokerInstrumentSubtype;
+
+        for (code, expected) in [
+            (Some("et"), Some(BrokerInstrumentSubtype::Etf)),
+            (Some("cs"), Some(BrokerInstrumentSubtype::CommonStock)),
+            (Some("ad"), Some(BrokerInstrumentSubtype::DepositaryReceipt)),
+            (Some("cef"), Some(BrokerInstrumentSubtype::ClosedEndFund)),
+            (Some("ps"), Some(BrokerInstrumentSubtype::PreferredStock)),
+            (Some("other"), None),
+            (None, None),
+        ] {
+            let info = HoldingsInnerSymbol {
+                symbol_type: code.map(|code| HoldingsSymbolType {
+                    code: Some(code.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let spec = super::regular_holding_asset_spec(
+                "TST",
+                Some("XNAS".to_string()),
+                "USD",
+                Some(&info),
+                None,
+            );
+            assert_eq!(spec.instrument_key().as_deref(), Some("EQUITY:TST@XNAS"));
+            assert_eq!(spec.broker_instrument_subtype, expected, "{code:?}");
+        }
     }
 
     #[test]
@@ -2277,6 +2372,14 @@ mod tests {
             default_tracking_mode_for_broker_account_type(account_types::SECURITIES),
             TrackingMode::Holdings
         );
+    }
+
+    #[test]
+    fn only_synced_credit_cards_join_spending() {
+        assert!(joins_spending_when_synced(account_types::CREDIT_CARD));
+        // A broker's "cash" account is often a brokerage account without margin.
+        assert!(!joins_spending_when_synced(account_types::CASH));
+        assert!(!joins_spending_when_synced(account_types::SECURITIES));
     }
 
     #[test]

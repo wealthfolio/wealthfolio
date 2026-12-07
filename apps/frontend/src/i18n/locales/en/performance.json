@@ -30,7 +30,23 @@
   "cumulative_returns": "Cumulative Returns",
   "periodic_returns": "Periodic Returns",
   "daily_returns": "Daily Returns",
-  "monthly_returns": "Monthly Returns",
+  "monthly_returns": "Monthly returns",
+  "monthly": {
+    "full_history": "Full history",
+    "show_all_years": "Show all {{total}} years",
+    "show_fewer_years": "Show fewer years",
+    "year": "Year",
+    "total": "Total",
+    "partial": "Partial",
+    "partial_note": "Partial month or year",
+    "capped_note": "A split bar is longer than it looks.",
+    "unpriced_note": "Some holdings had no price on some days and weren't counted, so these returns may be off.",
+    "estimated_flows_note": "Some deposits or withdrawals were estimated, so these returns may be off.",
+    "select_account": "Select an account or portfolio to see its monthly returns.",
+    "choose_transactions": "Choose an account tracked by transactions to see its monthly returns.",
+    "unavailable": "Monthly returns aren't available for this selection.",
+    "error": "Couldn't load monthly returns."
+  },
   "yearly_returns": "Yearly Returns",
   "benchmark": "Benchmark",
   "compare_to_benchmark": "Compare to Benchmark",
@@ -173,6 +189,35 @@
     "distributions": "Distributions",
     "distributions_desc": "Cash withdrawn from the account"
   },
+  "risk": {
+    "title": "Risk",
+    "close": "Close risk details",
+    "peak": "Peak",
+    "low": "Low",
+    "recovered": "Recovered",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "not_recovered": "Not yet",
+    "ratios_title": "Return per unit of risk",
+    "sharpe": "Sharpe",
+    "sharpe_desc": "Yearly return for each 1% of volatility",
+    "sortino": "Sortino",
+    "sortino_desc": "Counts only the falls",
+    "calmar": "Calmar",
+    "calmar_desc": "Yearly return for each 1% of the worst drop",
+    "more_return": "More return",
+    "more_volatility": "More volatility",
+    "map_hint": "The higher the dashed line climbs, the more return for the risk taken.",
+    "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed.",
+    "unavailable": {
+      "under_a_year": "Needs a year of history",
+      "incomplete_history": "Some values in this period are missing",
+      "no_drawdown": "No drop to measure",
+      "no_volatility": "The value did not move",
+      "no_losses": "No losses to measure",
+      "total_loss": "Not defined after a 100% loss"
+    }
+  },
   "metric_info": {
     "time_weighted_return": "Time-weighted return (TWR) shows how your investments did, as if you never added or withdrew money. Use it to compare with an index. From one year on, it is also shown as a yearly rate.",
     "money_weighted_return": "Money-weighted return (MWR) shows what your money actually earned, counting when you added or withdrew it: the one rate of growth that turns what you put in, less what you took out, into what you have now. From one year on, it is also shown as a yearly rate.",
@@ -184,7 +229,10 @@
     "max_drawdown": "Maximum Drawdown represents the largest percentage decline from a peak to a subsequent trough in portfolio value during the specified period. It indicates downside risk.",
     "annualized_return": "Annualized return is the average yearly compounded rate for the selected period. It is not the cumulative total gain or loss.",
     "holdings_volatility": "Volatility of account value changes. Based on daily valuations without adjusting for deposits or withdrawals. Reflects how much the market value fluctuates.",
-    "holdings_max_drawdown": "Largest peak-to-trough decline in account value. Based on daily valuations without adjusting for deposits or withdrawals."
+    "holdings_max_drawdown": "Largest peak-to-trough decline in account value. Based on daily valuations without adjusting for deposits or withdrawals.",
+    "sharpe": "Sharpe ratio: the yearly time-weighted return divided by the yearly volatility, with a 0% risk-free rate. A higher ratio means more return for the ups and downs taken.",
+    "sortino": "Sortino ratio: like Sharpe, but it divides by the volatility of losing days only, so rises do not count as risk. A higher ratio means more return for the falls taken.",
+    "calmar": "Calmar ratio: the yearly time-weighted return divided by the depth of the worst drop in the period. A higher ratio means more return for the deepest fall."
   },
   "compare_over_time": "Compare account performance over time",
   "series_table": {
@@ -194,5 +242,23 @@
     "show_less": "Show less",
     "hide_on_chart": "Hide {{name}} on chart",
     "show_on_chart": "Show {{name}} on chart"
+  },
+  "charts": {
+    "add": "Add chart",
+    "add_to_chart": "Add to chart",
+    "search": "Search accounts and benchmarks...",
+    "on_this_page": "On this page",
+    "picker_description": "Tick the accounts and benchmarks to compare.",
+    "actions": "Chart actions",
+    "duplicate": "Duplicate",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "remove": "Remove chart",
+    "no_results": "No accounts or benchmarks found.",
+    "kind_comparison": "Comparison chart",
+    "search_accounts": "Search accounts...",
+    "choose_account": "Choose an account or portfolio",
+    "change_account": "Change account, now {{name}}",
+    "search_market": "Search market data for “{{query}}”"
   }
 }

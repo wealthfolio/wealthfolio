@@ -117,6 +117,7 @@
     "hide": "숨기기"
   },
   "datePicker": {
+    "invalidDate": "유효한 날짜를 입력하세요.",
     "dateLabel": "날짜",
     "pick": "날짜 선택",
     "time": "시간",
@@ -125,10 +126,19 @@
     "nextMonth": "다음 달",
     "chooseMonth": "월 선택",
     "chooseYear": "연도 선택",
+    "chooseDecade": "10년 단위 선택",
     "previousYear": "이전 연도",
-    "nextYear": "다음 연도"
+    "nextYear": "다음 연도",
+    "previousDecade": "이전 10년",
+    "nextDecade": "다음 10년",
+    "previousCentury": "이전 세기",
+    "nextCentury": "다음 세기",
+    "dayPlaceholder": "일",
+    "monthPlaceholder": "월",
+    "yearPlaceholder": "연도"
   },
   "dateRange": {
+    "reversed": "시작일이 종료일보다 늦습니다.",
     "pick": "날짜 범위 선택",
     "notSet": "설정되지 않음",
     "chooseCustom": "커스텀 날짜 범위 선택",

@@ -9,10 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use wealthfolio_connect::{
-    acquire_broker_sync_guard, ensure_profile_access_token, BrokerSyncServiceTrait,
-    TokenLifecycleConfig, TokenLifecycleState,
-};
+use wealthfolio_connect::{acquire_broker_sync_guard, BrokerSyncServiceTrait, TokenLifecycleState};
 use wealthfolio_core::{
     assets::AssetServiceTrait, events::DomainEvent, goals::GoalServiceTrait, secrets::SecretStore,
 };
@@ -21,6 +18,7 @@ use super::planner::{
     plan_asset_classification_change, plan_asset_enrichment, plan_broker_sync,
     plan_categorization_job, plan_portfolio_job,
 };
+use crate::api::connect::ConnectTokenSource;
 use crate::events::EventBus;
 
 /// Debounce window for collecting events before processing.
@@ -248,10 +246,12 @@ async fn process_event_batch(events: &[DomainEvent], deps: Arc<QueueWorkerDeps>)
         // Spawn broker sync as a background task
         let connect_sync_service = deps.connect_sync_service.clone();
         let event_bus = deps.event_bus.clone();
-        let secret_store = deps.secret_store.clone();
-        let token_lifecycle = deps.token_lifecycle.clone();
-        let profile_binding = deps.profile_binding.get().cloned();
-        let settings_service = deps.settings_service.clone();
+        let token_source = ConnectTokenSource::new(
+            deps.settings_service.clone(),
+            deps.secret_store.clone(),
+            deps.token_lifecycle.clone(),
+            deps.profile_binding.clone(),
+        );
         let broker_sync_running = deps.broker_sync_running.clone();
 
         tokio::spawn(async move {
@@ -262,16 +262,7 @@ async fn process_event_batch(events: &[DomainEvent], deps: Arc<QueueWorkerDeps>)
                 return;
             };
 
-            match perform_broker_sync(
-                settings_service,
-                connect_sync_service,
-                event_bus,
-                secret_store,
-                token_lifecycle,
-                profile_binding,
-            )
-            .await
-            {
+            match perform_broker_sync(connect_sync_service, event_bus, token_source).await {
                 Ok(result) => {
                     tracing::info!(
                         "Broker sync completed after tracking mode change: success={}, message={}",
@@ -363,30 +354,6 @@ async fn spawn_auto_categorize_for_batch(events: &[DomainEvent], deps: Arc<Queue
 // Broker Sync
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn cloud_api_base_url() -> String {
-    crate::features::cloud_api_base_url().unwrap_or_default()
-}
-
-fn connect_auth_url() -> Option<String> {
-    std::env::var("CONNECT_AUTH_URL")
-        .ok()
-        .map(|v| v.trim().trim_end_matches('/').to_string())
-        .filter(|v| !v.is_empty())
-        .or_else(|| option_env!("CONNECT_AUTH_URL").map(|v| v.trim_end_matches('/').to_string()))
-}
-
-fn connect_auth_api_key() -> Option<String> {
-    std::env::var("CONNECT_AUTH_PUBLISHABLE_KEY")
-        .ok()
-        .or_else(|| option_env!("CONNECT_AUTH_PUBLISHABLE_KEY").map(String::from))
-}
-
-fn token_lifecycle_config() -> Option<TokenLifecycleConfig> {
-    let auth_url = connect_auth_url()?;
-    let api_key = connect_auth_api_key()?;
-    Some(TokenLifecycleConfig::new(auth_url, api_key))
-}
-
 /// Progress reporter that publishes events to the EventBus for SSE delivery.
 struct EventBusProgressReporter {
     event_bus: EventBus,
@@ -422,66 +389,29 @@ impl wealthfolio_connect::SyncProgressReporter for EventBusProgressReporter {
         } else {
             self.event_bus.publish(ServerEvent::with_payload(
                 BROKER_SYNC_ERROR,
-                serde_json::json!({ "error": result.message }),
+                result.error_event_payload(),
             ));
         }
     }
-}
-
-/// Mint a fresh access token using the stored refresh token.
-async fn mint_access_token(
-    settings: &dyn wealthfolio_core::settings::SettingsServiceTrait,
-    secret_store: &Arc<dyn SecretStore>,
-    token_lifecycle: &TokenLifecycleState,
-    profile_binding: Option<&(Arc<wealthfolio_core::profiles::ProfileRegistry>, uuid::Uuid)>,
-) -> Result<String, String> {
-    if settings
-        .requires_cloud_reconnect()
-        .map_err(|e| e.to_string())?
-    {
-        return Err("Reconnect Wealthfolio Connect after restoring this backup.".into());
-    }
-    let config = token_lifecycle_config().ok_or("Connect auth unavailable")?;
-    let (registry, id) = profile_binding.ok_or("Profile binding unavailable")?;
-    let token = ensure_profile_access_token(
-        secret_store.as_ref(),
-        token_lifecycle,
-        Some(&config),
-        &cloud_api_base_url(),
-        registry.as_ref(),
-        *id,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(token)
 }
 
 /// Core broker sync logic - syncs connections, accounts, and activities from cloud to local DB.
 /// Uses the centralized SyncOrchestrator for full pagination support.
 /// Asset enrichment is handled automatically via domain events (AssetsCreated).
 async fn perform_broker_sync(
-    settings: Arc<dyn wealthfolio_core::settings::SettingsServiceTrait>,
     connect_sync_service: Arc<dyn BrokerSyncServiceTrait + Send + Sync>,
     event_bus: EventBus,
-    secret_store: Arc<dyn SecretStore>,
-    token_lifecycle: Arc<TokenLifecycleState>,
-    profile_binding: Option<(Arc<wealthfolio_core::profiles::ProfileRegistry>, uuid::Uuid)>,
+    token_source: ConnectTokenSource,
 ) -> Result<wealthfolio_connect::SyncResult, String> {
-    use wealthfolio_connect::ConnectApiClient;
-
     if !crate::features::connect_sync_enabled() {
         return Err("Connect sync feature is disabled in this build.".to_string());
     }
 
-    // Create API client with fresh access token
-    let token = mint_access_token(
-        settings.as_ref(),
-        &secret_store,
-        token_lifecycle.as_ref(),
-        profile_binding.as_ref(),
-    )
-    .await?;
-    let client = ConnectApiClient::new(&cloud_api_base_url(), &token).map_err(|e| e.to_string())?;
+    // The client reads a current access token for each request.
+    let client = token_source
+        .connect_client()
+        .await
+        .map_err(|e| e.to_string())?;
 
     perform_broker_sync_with_client(connect_sync_service, event_bus, &client).await
 }

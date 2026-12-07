@@ -209,8 +209,7 @@ it("does not dispatch buffered frames to a replacement listener after teardown",
     const { listenPortfolioUpdateStart } = await import("./events");
     const first = vi.fn();
     const replacement = vi.fn();
-    let unlistenFirst!: () => Promise<void>;
-    unlistenFirst = await listenPortfolioUpdateStart(() => {
+    const unlistenFirst: () => Promise<void> = await listenPortfolioUpdateStart(() => {
       first();
       void unlistenFirst();
       void listenPortfolioUpdateStart(replacement).then((unlisten) => {

@@ -493,6 +493,10 @@ pub struct AccountUpdate {
     pub provider_account_id: Option<String>,
     pub is_archived: Option<bool>,
     pub tracking_mode: Option<TrackingMode>,
+    /// Removes broker sync's review mark from the stored metadata, keeping the
+    /// rest of it as stored.
+    #[serde(default)]
+    pub clear_pending_review: bool,
 }
 
 pub fn deserialize_account_group<'de, D: serde::Deserializer<'de>>(

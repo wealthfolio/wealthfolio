@@ -174,14 +174,38 @@ class CacheWarmSyncTests(unittest.TestCase):
         self.assertIn("shared-key: pr-rust-check", warm_job)
 
         for job_header, next_header in [
-            ("  rust-lint:\n", "\n  rust-tests:\n"),
-            ("  rust-tests:\n", "\n  rust-server-check:\n"),
-            ("  rust-server-check:\n", "\n  android-check:\n"),
+            ("  rust-lint:\n", "\n  rust-tests-storage-server:\n"),
+            ("  rust-tests-storage-server:\n", "\n  rust-tests-workspace:\n"),
+            ("  rust-tests-workspace:\n", "\n  android-check:\n"),
         ]:
             job_block = pr_check.split(job_header)[1].split(next_header)[0]
             self.assertIn(expected_rustflags, job_block, job_header.strip())
             self.assertIn("shared-key: pr-rust-check", job_block, job_header.strip())
             self.assertIn("save-if: false", job_block, job_header.strip())
+
+    def test_split_rust_test_jobs_cover_every_excluded_crate(self):
+        pr_check = (Path(__file__).parents[1] / "workflows/pr-check.yml").read_text()
+        rust_lint = " ".join(
+            pr_check.split("  rust-lint:\n")[1]
+            .split("\n  rust-tests-storage-server:\n")[0]
+            .split()
+        )
+        storage_server = " ".join(
+            pr_check.split("  rust-tests-storage-server:\n")[1]
+            .split("\n  rust-tests-workspace:\n")[0]
+            .split()
+        )
+        workspace = " ".join(
+            pr_check.split("  rust-tests-workspace:\n")[1]
+            .split("\n  android-check:\n")[0]
+            .split()
+        )
+        for crate in ["wealthfolio-storage-sqlite", "wealthfolio-server"]:
+            self.assertIn(f"--exclude {crate}", workspace)
+            self.assertIn(f"-p {crate}", storage_server)
+        self.assertIn("cargo test --locked --workspace --doc", workspace)
+        self.assertIn("cargo check --locked -p wealthfolio-server --release", storage_server)
+        self.assertIn("-p wealthfolio-ai --features test-utils", rust_lint)
 
 
 class BuildStatusTests(unittest.TestCase):
@@ -200,8 +224,8 @@ class BuildStatusTests(unittest.TestCase):
             "ADDON_SANDBOX_RESULT",
             "FRONTEND_TESTS_RESULT",
             "RUST_LINT_RESULT",
-            "RUST_TESTS_RESULT",
-            "RUST_SERVER_RESULT",
+            "RUST_TESTS_STORAGE_SERVER_RESULT",
+            "RUST_TESTS_WORKSPACE_RESULT",
         ]:
             env[result_key] = "skipped"
         env.update(overrides)
@@ -238,8 +262,8 @@ class BuildStatusTests(unittest.TestCase):
     def test_required_rust_jobs_must_succeed(self):
         passing = {
             "RUST_LINT_RESULT": "success",
-            "RUST_TESTS_RESULT": "success",
-            "RUST_SERVER_RESULT": "success",
+            "RUST_TESTS_STORAGE_SERVER_RESULT": "success",
+            "RUST_TESTS_WORKSPACE_RESULT": "success",
         }
         for job in passing:
             for result in ["failure", "cancelled", "skipped"]:

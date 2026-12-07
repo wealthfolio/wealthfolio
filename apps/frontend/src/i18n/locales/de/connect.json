@@ -202,7 +202,8 @@
     "newAccountsDescription_one": "{{count}} Konto benötigt eine schnelle Einrichtung, bevor wir mit der Synchronisierung beginnen können.",
     "newAccountsDescription_other": "{{count}} Konten benötigen eine schnelle Einrichtung, bevor wir mit der Synchronisierung beginnen können.",
     "reviewAccounts": "Konten prüfen",
-    "setUp": "Einrichten"
+    "setUp": "Einrichten",
+    "reviewTitle": "Neue Konten zur Prüfung"
   },
   "devices": {
     "thisDevice": "Dieses Gerät",
@@ -290,22 +291,37 @@
   "newAccounts": {
     "title": "Neue Konten gefunden",
     "description": "Wählen Sie, wie jedes Konto verfolgt werden soll. Sie können dies später ändern.",
-    "trackingInfo": "Der Modus <strong>Transaktionen</strong> verfolgt jeden Handel für vollständige Performance-Analysen. Der Modus <strong>Bestände</strong> importiert nur Momentaufnahmen mit eingeschränkten Kennzahlen. <docsLink>Mehr erfahren</docsLink>",
     "accountName": "Kontoname",
     "group": "Gruppe (optional)",
     "groupPlaceholder": "z. B. Altersvorsorge",
     "trackingMode": "Verfolgungsmodus",
     "transactions": "Transaktionen",
-    "transactionsDescription": "Vollständige Performance-Analysen",
     "holdings": "Bestände",
-    "holdingsDescription": "Nur Momentaufnahmen",
-    "holdingsWarning": "Ohne Transaktionsverlauf sind die Performance-Kennzahlen eingeschränkt.",
+    "holdingsHelp": "Verwendet die Positionen und Salden, die Ihr Broker bei jeder Synchronisierung meldet. Kein Pflegeaufwand, aber Renditen und Gewinne sind eingeschränkt.",
+    "transactionsHelp": "Baut das Konto aus jedem Trade, jeder Dividende und jeder Überweisung auf. Sie erhalten vollständige Renditen, Einstandskosten und Erträge, müssen aber die importierten Transaktionen prüfen und ergänzen, was der Broker nicht geliefert hat.",
+    "trackingModeChangeLater": "Sie können dies später in den Kontoeinstellungen ändern.",
     "notNow": "Nicht jetzt",
     "saving": "Wird gespeichert...",
     "saveAndSync": "Speichern und synchronisieren",
     "configured": "Konten konfiguriert",
     "configuredDescription": "Synchronisierung mit Ihren gewählten Einstellungen wird gestartet...",
-    "saveFailed": "Konten konnten nicht gespeichert werden"
+    "saveFailed": "Konten konnten nicht gespeichert werden",
+    "reviewTitle_one": "{{count}} neues Konto prüfen",
+    "reviewTitle_other": "{{count}} neue Konten prüfen",
+    "reviewDescription": "Prüfen Sie jedes Konto und ändern Sie, was nicht stimmt.",
+    "holdingsImpact": "Nur Salden und Positionen",
+    "transactionsImpact": "Jeder Trade, vollständige Performance",
+    "cardImpact": "Belastungen und Zahlungen",
+    "trackInSpending": "In Ausgaben erfassen",
+    "editDetails": "Name und Gruppe von {{name}} bearbeiten",
+    "keepDefaults": "Standard beibehalten",
+    "save": "Speichern",
+    "reviewed": "Konten geprüft",
+    "nothingToReview": "Keine Konten zu prüfen.",
+    "loadFailed": "Konten konnten nicht geladen werden",
+    "limitationsFor": "Bei {{broker}}:",
+    "ledgerTitle": "Der Modus „Transaktionen“ braucht vollständige und korrekte Buchungen",
+    "ledgerBody": "Wert und Performance dieses Kontos werden aus seinen Aktivitäten neu berechnet. Prüfen Sie die Aktivitäten nach der nächsten Synchronisierung: Eine fehlende oder falsche Aktivität führt zu falschen Salden und Renditen."
   },
   "errors": {
     "unknown": "Unbekannter Fehler"

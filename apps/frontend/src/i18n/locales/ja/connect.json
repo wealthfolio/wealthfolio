@@ -200,7 +200,8 @@
     "newAccountsDescription_one": "同期を開始する前に、{{count}}件の口座で簡単な設定が必要です。",
     "newAccountsDescription_other": "同期を開始する前に、{{count}}件の口座で簡単な設定が必要です。",
     "reviewAccounts": "口座を確認",
-    "setUp": "設定"
+    "setUp": "設定",
+    "reviewTitle": "確認が必要な新しい口座"
   },
   "devices": {
     "thisDevice": "このデバイス",
@@ -288,22 +289,37 @@
   "newAccounts": {
     "title": "新しい口座が見つかりました",
     "description": "各口座のトラッキングモードを選択してください。後から変更できます。",
-    "trackingInfo": "<strong>取引ベース</strong>はすべての取引を記録し、詳細なパフォーマンス分析ができます。<strong>残高ベース</strong>はスナップショットのみを取り込むため、指標が限定されます。<docsLink>詳しく見る</docsLink>",
     "accountName": "口座名",
     "group": "グループ(任意)",
     "groupPlaceholder": "例: 老後資金",
     "trackingMode": "トラッキングモード",
     "transactions": "取引ベース",
-    "transactionsDescription": "詳細なパフォーマンス分析",
     "holdings": "残高ベース",
-    "holdingsDescription": "スナップショットのみ",
-    "holdingsWarning": "取引履歴がないため、パフォーマンス指標は限定されます。",
+    "holdingsHelp": "同期のたびにブローカーが報告するポジションと残高を使用します。手間はかかりませんが、リターンと損益は限定的です。",
+    "transactionsHelp": "すべての取引、配当、振替から口座を再構築します。完全なリターン、取得原価、収益を確認できますが、取り込んだ取引を確認し、ブローカーから届かなかったものを追加する必要があります。",
+    "trackingModeChangeLater": "後から口座の設定で変更できます。",
     "notNow": "後で",
     "saving": "保存しています...",
     "saveAndSync": "保存して同期",
     "configured": "口座を設定しました",
     "configuredDescription": "選択した設定で同期を開始します...",
-    "saveFailed": "口座の保存に失敗しました"
+    "saveFailed": "口座の保存に失敗しました",
+    "reviewTitle_one": "新しい口座{{count}}件を確認",
+    "reviewTitle_other": "新しい口座{{count}}件を確認",
+    "reviewDescription": "各口座を確認し、気になる点があれば変更してください。",
+    "holdingsImpact": "残高とポジションのみ",
+    "transactionsImpact": "すべての取引、完全なパフォーマンス",
+    "cardImpact": "利用と支払い",
+    "trackInSpending": "支出で追跡",
+    "editDetails": "{{name}}の名前とグループを編集",
+    "keepDefaults": "既定のままにする",
+    "save": "保存",
+    "reviewed": "口座を確認しました",
+    "nothingToReview": "確認が必要な口座はありません。",
+    "loadFailed": "口座の読み込みに失敗しました",
+    "limitationsFor": "{{broker}}について:",
+    "ledgerTitle": "取引ベースには正確な取引記録が必要です",
+    "ledgerBody": "この口座の評価額とパフォーマンスは取引履歴から再計算されます。次回の同期後に取引履歴を確認してください。漏れや誤りがあると、残高やリターンが正しく表示されません。"
   },
   "errors": {
     "unknown": "不明なエラー"

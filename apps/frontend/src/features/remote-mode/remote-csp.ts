@@ -47,9 +47,7 @@ const META_ATTRIBUTE = "data-remote-mode-csp";
  */
 export function installRemoteModeCsp(baseUrl: string): void {
   if (typeof document === "undefined") return;
-  document.head
-    .querySelector(`meta[${META_ATTRIBUTE}]`)
-    ?.remove();
+  document.head.querySelector(`meta[${META_ATTRIBUTE}]`)?.remove();
   const meta = document.createElement("meta");
   meta.setAttribute(META_ATTRIBUTE, "");
   meta.httpEquiv = "Content-Security-Policy";

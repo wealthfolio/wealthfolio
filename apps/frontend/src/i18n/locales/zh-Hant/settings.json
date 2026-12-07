@@ -563,7 +563,7 @@
     "form_archive_label": "封存此帳戶",
     "form_archive_hint": "從投資組合中移除，之後仍可還原",
     "mode_switch_title": "切換到交易模式",
-    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會被刪除。",
+    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會保留，但在帳戶按交易追蹤期間不會使用；切換回持有部位模式後會再次使用。",
     "mode_switch_checklist_title": "請確認交易紀錄完整",
     "mode_switch_checklist_recorded": "所有買入、賣出、存入與提領都已記錄",
     "mode_switch_checklist_accurate": "日期、數量與價格都正確無誤",
@@ -804,6 +804,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "定位包含價格的元素。數字會被自動解析。",
     "headers_auth": "請求標頭與驗證（選填）",
+    "credential_header": "{{header}} 的值",
+    "credential_header_help": "儲存 API 金鑰或完整標頭值（例如 Bearer 後接金鑰）。在此測試資料來源，然後到市場資料啟用供應商。",
     "headers_secret_help": "在機密值前加上 __SECRET__ 前綴以進行加密。",
     "map_response_fields": "對應回應欄位",
     "map_hint_auto": "自動",
@@ -1459,6 +1461,10 @@
       "classification_write": {
         "label": "資產分類 — 套用/寫入",
         "description": "套用已審核的分類草稿。需要建議範圍。"
+      },
+      "market_data_configure": {
+        "label": "設定自訂價格來源",
+        "description": "建立、編輯和測試公開的市場資料來源。請在 Wealthfolio 中設定 API 金鑰。"
       },
       "market_data_write": {
         "label": "市場資料 — 寫入",

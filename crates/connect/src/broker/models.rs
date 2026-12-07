@@ -2,6 +2,7 @@
 //! These models mirror Wealthfolio Connect API response structures.
 
 use serde::{Deserialize, Serialize};
+use wealthfolio_core::accounts::PENDING_REVIEW_META_KEY;
 
 /// Broker account balance total (amount + currency)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -176,6 +177,10 @@ pub struct BrokerConnection {
 
     /// Connection name (user-assigned)
     pub name: Option<String>,
+
+    /// What the cloud knows this brokerage cannot provide, as short phrases to show the user
+    #[serde(default)]
+    pub known_limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -656,6 +661,18 @@ pub struct SyncResult {
     pub new_accounts: Option<Vec<NewAccountInfo>>,
 }
 
+impl SyncResult {
+    /// Payload of the sync error event for a run that ended with failures: its message,
+    /// and the accounts it had already created, so the app can still ask for their review.
+    pub fn error_event_payload(&self) -> serde_json::Value {
+        let created: &[NewAccountInfo] = self
+            .accounts_synced
+            .as_ref()
+            .map_or(&[], |accounts| accounts.new_accounts_info.as_slice());
+        serde_json::json!({ "error": self.message, "newAccounts": created })
+    }
+}
+
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
 
@@ -694,15 +711,29 @@ impl BrokerAccount {
         map_broker_account_type(self.raw_type.as_deref().unwrap_or(""))
     }
 
-    /// Get account name, falling back to institution + account number
+    /// Get account name, falling back to institution + the account number's
+    /// last four characters, as the app shows a number beside a name.
     pub fn display_name(&self) -> String {
         self.name
             .clone()
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| {
                 let inst = self.institution_name.as_deref().unwrap_or("Unknown");
-                let acct = self.account_number.as_deref().unwrap_or("Account");
-                format!("{} - {}", inst, acct)
+                let compact: String = self
+                    .account_number
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
+                if compact.is_empty() {
+                    return format!("{} - Account", inst);
+                }
+                let last_four: String = compact
+                    .chars()
+                    .skip(compact.chars().count().saturating_sub(4))
+                    .collect();
+                format!("{} - ··{}", inst, last_four)
             })
     }
 
@@ -716,6 +747,7 @@ impl BrokerAccount {
             "broker_account_type": self.account_type,
             "broker_raw_type": self.raw_type,
             RAW_TYPE_META_KEY: self.raw_type,
+            PENDING_REVIEW_META_KEY: true,
             "is_paper": self.is_paper,
             "sync_enabled": self.sync_enabled,
             "shared_with_household": self.shared_with_household,
@@ -788,7 +820,9 @@ fn map_broker_account_type(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{map_broker_account_type, BrokerAccount};
+    use super::{
+        map_broker_account_type, BrokerAccount, NewAccountInfo, SyncAccountsResponse, SyncResult,
+    };
 
     #[test]
     fn maps_direct_account_type_to_supported_constant() {
@@ -810,6 +844,65 @@ mod tests {
         };
 
         assert_eq!(account.get_account_type(), "CRYPTOCURRENCY");
+    }
+
+    #[test]
+    fn unnamed_account_is_named_with_the_end_of_its_number() {
+        let account = |number: Option<&str>| BrokerAccount {
+            institution_name: Some("Citi".to_string()),
+            account_number: number.map(str::to_string),
+            ..BrokerAccount::default()
+        };
+
+        assert_eq!(
+            account(Some("4111 1111 1111 1234")).display_name(),
+            "Citi - ··1234"
+        );
+        assert_eq!(account(Some("987")).display_name(), "Citi - ··987");
+        assert_eq!(account(None).display_name(), "Citi - Account");
+        let named = BrokerAccount {
+            name: Some("Rewards Visa".to_string()),
+            ..account(Some("4111111111111234"))
+        };
+        assert_eq!(named.display_name(), "Rewards Visa");
+    }
+
+    #[test]
+    fn error_event_payload_carries_the_accounts_the_failed_run_created() {
+        let failed = SyncResult {
+            success: false,
+            message: "Sync completed. 1 accounts created (1 failed).".to_string(),
+            accounts_synced: Some(SyncAccountsResponse {
+                synced: 1,
+                created: 1,
+                updated: 0,
+                skipped: 0,
+                created_accounts: vec![("local-card".to_string(), "USD".to_string())],
+                new_accounts_info: vec![NewAccountInfo {
+                    local_account_id: "local-card".to_string(),
+                    provider_account_id: "broker-card".to_string(),
+                    default_name: "Credit card".to_string(),
+                    currency: "USD".to_string(),
+                    institution_name: Some("Citi".to_string()),
+                }],
+            }),
+            ..Default::default()
+        };
+
+        let payload = failed.error_event_payload();
+        assert_eq!(payload["error"], failed.message);
+        assert_eq!(payload["newAccounts"][0]["localAccountId"], "local-card");
+        assert_eq!(payload["newAccounts"][0]["institutionName"], "Citi");
+
+        // A run that failed before the accounts step has none to report.
+        let early = SyncResult {
+            message: "boom".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            early.error_event_payload(),
+            serde_json::json!({ "error": "boom", "newAccounts": [] })
+        );
     }
 
     #[test]
@@ -842,6 +935,18 @@ mod tests {
         assert_eq!(meta["broker_account_type"], "TFSA");
         assert_eq!(meta["broker_raw_type"], "registered_account");
         assert_eq!(meta["raw_type"], "registered_account");
+    }
+
+    #[test]
+    fn marks_new_broker_account_as_pending_review() {
+        let meta: serde_json::Value = serde_json::from_str(
+            &BrokerAccount::default()
+                .to_meta_json()
+                .expect("broker account metadata"),
+        )
+        .expect("valid json metadata");
+
+        assert_eq!(meta["pending_review"], true);
     }
 }
 

@@ -21,6 +21,7 @@
     "min": "最小",
     "max": "最大",
     "until": "截至 {{date}}",
+    "from": "自 {{date}} 起",
     "saving": "正在儲存……",
     "saveChanges": "儲存變更",
     "creating": "正在建立……",
@@ -252,12 +253,12 @@
     "selectedNet": "所選交易淨額"
   },
   "period": {
+    "last7Days": "最近 7 天",
+    "custom": "自訂",
     "month": "月",
     "year": "年",
     "previousPeriod": "上一個期間",
     "nextPeriod": "下一個期間",
-    "previousYears": "更早年份",
-    "nextYears": "更晚年份",
     "thisMonth": "本月",
     "mtdShort": "MTD",
     "lastMonth": "上月",
@@ -268,10 +269,10 @@
     "clearMonth": "清除月份選取",
     "selectDates": "選擇日期",
     "chooseCustomDates": "選擇自訂日期",
+    "monthOrYear": "月份或年份",
     "chooseMonth": "選擇月份",
     "startDate": "開始日期",
-    "endDate": "結束日期",
-    "invalidRange": "結束日期必須與開始日期相同或晚於開始日期"
+    "endDate": "結束日期"
   },
   "presets": {
     "loading": "正在載入預設……",

@@ -289,14 +289,16 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             .await?;
 
         // Build the accounts_needing_setup list - sync-enabled accounts with trackingMode=NOT_SET
-        // This ensures the "review" toast appears on every sync until user configures all accounts
-        let accounts_needing_setup: Vec<NewAccountInfo> = self
+        // This ensures the "review" toast appears on every sync until user configures all accounts.
+        // Archived accounts are left out: the review page does not list them.
+        let mut accounts_needing_setup: Vec<NewAccountInfo> = self
             .sync_service
             .get_synced_accounts()
             .map_err(|e| format!("Failed to get synced accounts: {}", e))?
             .into_iter()
             .filter(|acc| {
                 acc.tracking_mode == TrackingMode::NotSet
+                    && !acc.is_archived
                     && acc
                         .provider_account_id
                         .as_ref()
@@ -310,6 +312,17 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                 institution_name: acc.platform_id.clone(),
             })
             .collect();
+
+        // Accounts this run created are announced once; they already have a tracking mode
+        // and stay listed on the Connect page until the user reviews them.
+        for created in &accounts_result.new_accounts_info {
+            if !accounts_needing_setup
+                .iter()
+                .any(|acc| acc.local_account_id == created.local_account_id)
+            {
+                accounts_needing_setup.push(created.clone());
+            }
+        }
 
         let new_accounts: Option<Vec<NewAccountInfo>> = if accounts_needing_setup.is_empty() {
             None
@@ -491,6 +504,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     #[test]
@@ -578,6 +592,7 @@ mod tests {
         activity_state: Option<BrokerSyncState>,
         upsert_result: (usize, usize, Vec<String>, usize),
         holdings_result: (HoldingsDiff, usize, Vec<String>),
+        created_accounts: Vec<NewAccountInfo>,
         calls: Mutex<MockSyncServiceCalls>,
     }
 
@@ -613,7 +628,7 @@ mod tests {
                 updated: 0,
                 skipped: 0,
                 created_accounts: Vec::new(),
-                new_accounts_info: Vec::new(),
+                new_accounts_info: self.created_accounts.clone(),
             })
         }
 
@@ -813,6 +828,69 @@ mod tests {
         assert_eq!(*api.connection_calls.lock().unwrap(), 0);
         orchestrator(service).sync_all(&api).await.unwrap();
         assert_eq!(*api.connection_calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_reports_accounts_created_by_this_run_for_review() {
+        let service = Arc::new(MockSyncService {
+            created_accounts: vec![NewAccountInfo {
+                local_account_id: "local-card".into(),
+                provider_account_id: "broker-card".into(),
+                default_name: "Credit card".into(),
+                currency: "USD".into(),
+                institution_name: Some("Citi".into()),
+            }],
+            ..Default::default()
+        });
+        let api = MockBrokerApiClient::default();
+
+        let first = orchestrator(service).sync_all(&api).await.unwrap();
+        let reported = first.new_accounts.expect("created account is reported");
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].local_account_id, "local-card");
+
+        // A later run creates nothing, so an account that already has a tracking
+        // mode is not announced again.
+        let later = orchestrator(Arc::new(MockSyncService::default()))
+            .sync_all(&api)
+            .await
+            .unwrap();
+        assert!(later.new_accounts.is_none());
+    }
+
+    #[tokio::test]
+    async fn sync_announces_accounts_without_a_tracking_mode_unless_archived() {
+        let service = Arc::new(MockSyncService {
+            accounts: vec![
+                synced_account("local-open", "broker-open", TrackingMode::NotSet),
+                Account {
+                    is_archived: true,
+                    ..synced_account("local-archived", "broker-archived", TrackingMode::NotSet)
+                },
+            ],
+            ..Default::default()
+        });
+        let api = MockBrokerApiClient {
+            broker_accounts: ["broker-open", "broker-archived"]
+                .into_iter()
+                .map(|id| BrokerAccount {
+                    id: Some(id.to_string()),
+                    sync_enabled: true,
+                    ..BrokerAccount::default()
+                })
+                .collect(),
+            ..MockBrokerApiClient::default()
+        };
+
+        let result = orchestrator(service).sync_all(&api).await.unwrap();
+
+        let announced: Vec<_> = result
+            .new_accounts
+            .expect("the account without a tracking mode is announced")
+            .into_iter()
+            .map(|account| account.local_account_id)
+            .collect();
+        assert_eq!(announced, ["local-open"]);
     }
 
     #[tokio::test]
@@ -1101,5 +1179,167 @@ mod tests {
             vec![BrokerTrackingMode::Transactions]
         );
         assert_eq!(service.calls.lock().unwrap().save_holdings_calls, 0);
+    }
+
+    /// Returns token-1 until the cloud has expired it, then token-2, as the
+    /// token lifecycle refreshes a cached token near its expiry.
+    struct ExpiringTokenSource {
+        token_1_expired: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl crate::AccessTokenSource for ExpiringTokenSource {
+        async fn access_token(&self) -> Result<String> {
+            let expired = self.token_1_expired.load(Ordering::SeqCst);
+            Ok(if expired { "token-2" } else { "token-1" }.to_string())
+        }
+    }
+
+    /// Fake Connect cloud with two activity pages. Token-1 is accepted for one
+    /// page and expires right after it; token-2 is always accepted. Records the
+    /// bearer token of every request.
+    async fn serve_pages_with_expiring_token(
+        token_1_expired: Arc<AtomicBool>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let tokens = Arc::new(Mutex::new(Vec::new()));
+        let seen = tokens.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+                }
+                let request = String::from_utf8(request).unwrap();
+                let token = request
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                    .map(|(_, value)| value.trim().trim_start_matches("Bearer ").to_string())
+                    .unwrap_or_default();
+                seen.lock().unwrap().push(token.clone());
+                let accepted = match token.as_str() {
+                    "token-1" => !token_1_expired.swap(true, Ordering::SeqCst),
+                    "token-2" => true,
+                    _ => false,
+                };
+                let (status, body) = if !accepted {
+                    (
+                        401,
+                        r#"{"code":"AUTH_UNAUTHORIZED","message":"Authentication required"}"#,
+                    )
+                } else if request.contains("/activities?offset=0&") {
+                    (
+                        200,
+                        r#"{"data":[{"id":"activity-1"}],"pagination":{"has_more":true,"total":2}}"#,
+                    )
+                } else {
+                    (
+                        200,
+                        r#"{"data":[{"id":"activity-2"}],"pagination":{"has_more":false,"total":2}}"#,
+                    )
+                };
+                stream.write_all(format!(
+                    "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        (url, tokens, server)
+    }
+
+    #[tokio::test]
+    async fn activity_sync_continues_after_its_first_access_token_expires() {
+        let token_1_expired = Arc::new(AtomicBool::new(false));
+        let (url, tokens, server) = serve_pages_with_expiring_token(token_1_expired.clone()).await;
+        let client = crate::ConnectApiClient::with_token_source(
+            &url,
+            Arc::new(ExpiringTokenSource { token_1_expired }),
+        )
+        .unwrap();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "account-1",
+                "broker-1",
+                TrackingMode::Transactions,
+            )],
+            upsert_result: (1, 0, Vec::new(), 0),
+            ..MockSyncService::default()
+        });
+
+        let (activities, _) = orchestrator(service.clone())
+            .sync_account_data(
+                &client,
+                &HashSet::from(["broker-1".into()]),
+                &HashMap::from([("broker-1".into(), ready_status("2026-05-22", None))]),
+                &HashMap::new(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+
+        let calls = service.calls.lock().unwrap();
+        assert!(
+            calls.activity_failures.is_empty(),
+            "{:?}",
+            calls.activity_failures
+        );
+        assert_eq!(activities.accounts_synced, 1);
+        assert_eq!(activities.activities_upserted, 2);
+        assert_eq!(calls.activity_successes.len(), 1);
+        assert_eq!(*tokens.lock().unwrap(), vec!["token-1", "token-2"]);
+    }
+
+    /// Always returns a token the fake cloud rejects, and counts lookups.
+    struct RejectedTokenSource {
+        lookups: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl crate::AccessTokenSource for RejectedTokenSource {
+        async fn access_token(&self) -> Result<String> {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            Ok("rejected-token".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_access_token_fails_the_sync_without_a_retry() {
+        let (url, tokens, server) =
+            serve_pages_with_expiring_token(Arc::new(AtomicBool::new(false))).await;
+        let source = Arc::new(RejectedTokenSource {
+            lookups: AtomicUsize::new(0),
+        });
+        let client = crate::ConnectApiClient::with_token_source(&url, source.clone()).unwrap();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "account-1",
+                "broker-1",
+                TrackingMode::Transactions,
+            )],
+            ..MockSyncService::default()
+        });
+
+        let (activities, _) = orchestrator(service.clone())
+            .sync_account_data(
+                &client,
+                &HashSet::from(["broker-1".into()]),
+                &HashMap::from([("broker-1".into(), ready_status("2026-05-22", None))]),
+                &HashMap::new(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+
+        let calls = service.calls.lock().unwrap();
+        assert_eq!(activities.accounts_synced, 0);
+        assert_eq!(calls.activity_failures.len(), 1);
+        assert!(calls.activity_failures[0]
+            .1
+            .contains("API error 401: AUTH_UNAUTHORIZED"));
+        assert_eq!(*tokens.lock().unwrap(), vec!["rejected-token"]);
+        assert_eq!(source.lookups.load(Ordering::SeqCst), 1);
     }
 }
