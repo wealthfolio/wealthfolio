@@ -2537,10 +2537,23 @@ fn apply_remote_event_lww_tx(
 
     // Another device's edit to its copy of a broker account applies to this
     // device's copy, and competes with this device's edits under its id.
+    // An account this device deleted stays deleted, so a late edit to it doesn't
+    // reach the copy broker sync made since. A payload naming another account is
+    // left for the id check below to refuse.
     if entity == SyncEntity::Account && op != SyncOperation::Delete {
-        if let Some(local_id) =
+        let deleted_here = load_entity_metadata_tx(conn, &enum_to_db(&entity)?, &entity_id_value)?
+            .map(|meta| enum_from_db::<SyncOperation>(&meta.last_op))
+            .transpose()?
+            == Some(SyncOperation::Delete);
+        let names_event_account = payload_json
+            .get("id")
+            .is_none_or(|id| payload_value_matches_entity_id(id, &entity_id_value));
+        let local_id = if deleted_here || !names_event_account {
+            None
+        } else {
             local_id_of_synced_broker_account(conn, &payload_json, &entity_id_value)?
-        {
+        };
+        if let Some(local_id) = local_id {
             if let Some(payload_id) = payload_json.get_mut("id") {
                 *payload_id = serde_json::Value::String(local_id.clone());
             }
@@ -12427,6 +12440,63 @@ mod tests {
         .await;
         assert_eq!(count_account_rows(&pool, "acc-b"), 1);
         assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_keeps_a_deleted_or_mismatched_account_edit_off_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+        let original_name = stored_account_name(&pool, "acc-b");
+
+        // An event that names one account but carries another's id is refused,
+        // even though its broker account matches this device's copy.
+        let (entity, entity_id, op, event_id, timestamp, seq, mut payload) =
+            renamed_broker_account_event(
+                "acc-a",
+                "Mismatched",
+                SyncOperation::Update,
+                "2026-03-01T00:00:05Z",
+                1,
+            );
+        payload["id"] = serde_json::json!("acc-c");
+        assert!(repo
+            .apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .is_err());
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+
+        // Once this device has recorded acc-a as deleted, an edit made to it
+        // before the delete and delivered after it stays off this device's copy.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                2,
+            ),
+        )
+        .await;
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Edited before the delete",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    3,
+                ),
+            )
+            .await
+        );
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
     }
 
     #[tokio::test]
