@@ -147,3 +147,155 @@ for (const direction of ["ltr", "rtl"]) {
     ).toBeVisible();
   });
 }
+
+interface Suggestion {
+  name: string;
+  activityIds: string[];
+}
+
+test("payee suggestions list their transactions, are added, and undone", async ({ page }) => {
+  const run = Date.now().toString(36);
+  const accountId = await spendingAccount(page, `Suggestions ${run}`);
+  // The same text twice: one seen only once is left out.
+  const text = `HERON${run} BAKERY`;
+  const activityIds = [
+    await pay(page, accountId, new Date(), text),
+    // Another day: the same payment twice on one day is refused as a duplicate.
+    await pay(page, accountId, new Date(Date.now() - 86_400_000), text),
+  ].sort();
+  const suggestions = await api<Suggestion[]>(page, "GET", "/spending/payee-suggestions");
+  const mine = suggestions.find((suggestion) => suggestion.activityIds.includes(activityIds[0]));
+  expect([...(mine?.activityIds ?? [])].sort()).toEqual(activityIds);
+  const { name } = mine!;
+  const payees = async () => {
+    const { items } = await api<{ items: Row[] }>(
+      page,
+      "POST",
+      "/spending/cash-activities/search",
+      {
+        accountIds: [accountId],
+        limit: 10,
+      },
+    );
+    return items.map((row) => row.payee?.name ?? null);
+  };
+
+  await page.goto(`${BASE_URL}/settings/spending/payees`);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  // Only this run's suggestion: the database has those of earlier specs.
+  const all = dialog.getByRole("checkbox").first();
+  await all.click();
+  if (await dialog.getByRole("checkbox", { name: `Include ${name}` }).isChecked())
+    await all.click();
+  await dialog.getByRole("checkbox", { name: `Include ${name}` }).click();
+  await expect(dialog.getByText("1 selected")).toBeVisible();
+
+  const covered = dialog.getByRole("button", { name: `Show transactions for ${name}` });
+  await covered.click();
+  await expect(covered).toHaveAttribute("aria-expanded", "true");
+  // Listed under the suggestion, inside its row.
+  await expect(dialog.locator("li li", { hasText: text })).toHaveCount(2);
+
+  await dialog.getByRole("button", { name: "Add to 2 transactions" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(payees).toEqual([name, name]);
+
+  const added = page.locator("[data-sonner-toast]", {
+    hasText: "Payee updated on 2 transactions",
+  });
+  await added.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(payees).toEqual([null, null]);
+  // The payee the accept created went with it.
+  const left = await api<{ name: string }[]>(page, "GET", "/spending/payees");
+  expect(left.map((payee) => payee.name)).not.toContain(name);
+});
+
+test("a transaction is made recurring with an amount that varies", async ({ page }) => {
+  const run = Date.now().toString(36);
+  const accountId = await spendingAccount(page, `Recurring ${run}`);
+  const name = `Water Board ${run}`;
+  const payee = await api<{ id: string }>(page, "POST", "/spending/payees", { name });
+  const activityId = await pay(page, accountId, new Date(), `WATER${run}`);
+  await api(page, "PUT", "/spending/activity-payees", {
+    activityIds: [activityId],
+    payeeId: payee.id,
+  });
+
+  await page.goto(`${BASE_URL}/activities?tab=spending&accounts=${accountId}`);
+  const row = page.locator("tr", { hasText: `WATER${run}` });
+  await row.hover();
+  await row.getByRole("button", { name: "Row actions" }).click();
+  await page.getByRole("menuitem", { name: "Make recurring…" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText(name)).toBeVisible();
+  await sheet.getByRole("switch", { name: "Amount varies" }).click();
+  await sheet.getByRole("radio", { name: "Every month" }).click();
+  await sheet.getByRole("button", { name: "Track as recurring" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(
+    page.locator("[data-sonner-toast]", { hasText: `${name} is now recurring` }),
+  ).toBeVisible();
+
+  const { subscriptions } = await api<{
+    subscriptions: { payee: { id: string }; varies: boolean; cadence: string; status: string }[];
+  }>(page, "GET", "/spending/subscriptions");
+  expect(subscriptions.find((subscription) => subscription.payee.id === payee.id)).toMatchObject({
+    varies: true,
+    cadence: "monthly",
+    status: "active",
+  });
+
+  // The row now leads to what was saved.
+  await row.hover();
+  await row.getByRole("button", { name: "Row actions" }).click();
+  await page.getByRole("menuitem", { name: "View recurring" }).click();
+  await expect(
+    page.getByRole("dialog").getByRole("switch", { name: "Amount varies" }),
+  ).toBeChecked();
+});
+
+test("the edit grid's payee cell sets a payee, clears it, and puts it back", async ({ page }) => {
+  const run = Date.now().toString(36);
+  const accountId = await spendingAccount(page, `Grid ${run}`);
+  const name = `Grid Grocer ${run}`;
+  await api(page, "POST", "/spending/payees", { name });
+  await pay(page, accountId, new Date(), `GROCER${run}`);
+  const payees = async () => {
+    const { items } = await api<{ items: Row[] }>(
+      page,
+      "POST",
+      "/spending/cash-activities/search",
+      {
+        accountIds: [accountId],
+        limit: 10,
+      },
+    );
+    return items.map((row) => row.payee?.name ?? null);
+  };
+
+  await page.goto(`${BASE_URL}/activities?tab=spending&accounts=${accountId}`);
+  await page.getByTestId("spending-edit-mode-toggle").getByText("Edit mode").click();
+  const cell = page.locator('[data-slot="grid-row"]').locator('[data-column-id="payee"]');
+  await expect(cell).toHaveCount(1);
+  await cell.dblclick();
+  await page.getByPlaceholder("Search or add a payee").fill(name);
+  await page.getByRole("option", { name }).click();
+  await expect(cell).toHaveText(name);
+  await expect.poll(payees).toEqual([name]);
+  // Saved at once, apart from the grid's edits.
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+
+  // The cell kept the focus, so Enter opens its list again.
+  await expect(cell.locator("[data-focused]")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await page.getByRole("option", { name: "No payee" }).click();
+  await expect.poll(payees).toEqual([null]);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Payee updated on 1 transaction" })
+    .last()
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect.poll(payees).toEqual([name]);
+  await expect(cell).toHaveText(name);
+});
