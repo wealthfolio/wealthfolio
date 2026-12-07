@@ -1207,7 +1207,6 @@
     "matchingEmpty": "尚無規則設定此收款方。",
     "matchingDescription": "文字相符的交易會設定為此收款方。您自行選擇的收款方絕不會被取代。",
     "addMatchingRule": "新增規則",
-    "removeMatchingRule": "移除規則「{{pattern}}」",
     "unused": "尚無交易。",
     "transactionCount_one": "{{count}} 筆交易",
     "transactionCount_other": "{{count}} 筆交易",

@@ -1207,7 +1207,6 @@
     "matchingEmpty": "Noch keine Regel setzt diesen Empfänger.",
     "matchingDescription": "Transaktionen, deren Text passt, erhalten diesen Empfänger. Ein selbst gewählter Empfänger wird nie ersetzt.",
     "addMatchingRule": "Regel hinzufügen",
-    "removeMatchingRule": "Regel „{{pattern}}“ entfernen",
     "unused": "Noch keine Transaktionen.",
     "transactionCount_one": "{{count}} Transaktion",
     "transactionCount_other": "{{count}} Transaktionen",

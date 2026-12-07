@@ -1196,7 +1196,6 @@
     "matchingEmpty": "아직 이 수취인을 설정하는 규칙이 없습니다.",
     "matchingDescription": "텍스트가 일치하는 거래에 이 수취인이 설정됩니다. 직접 선택한 수취인은 바뀌지 않습니다.",
     "addMatchingRule": "규칙 추가",
-    "removeMatchingRule": "규칙 \"{{pattern}}\" 삭제",
     "unused": "아직 거래가 없습니다.",
     "transactionCount_one": "거래 {{count}}건",
     "transactionCount_other": "거래 {{count}}건",

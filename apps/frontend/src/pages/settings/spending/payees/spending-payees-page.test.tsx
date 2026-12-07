@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   deleteEntityImage: vi.fn(),
   rules: [] as unknown[],
   createRule: vi.fn(),
+  updateRule: vi.fn(),
   deleteRule: vi.fn(),
 }));
 vi.mock("@/features/spending/hooks/use-rule-form-options", () => ({
@@ -75,6 +76,7 @@ vi.mock("@/features/spending/adapters/rules", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/spending/adapters/rules")>()),
   listCategorizationRules: () => Promise.resolve(mocks.rules),
   createCategorizationRule: mocks.createRule,
+  updateCategorizationRule: mocks.updateRule,
   deleteCategorizationRule: mocks.deleteRule,
 }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
@@ -141,13 +143,14 @@ beforeEach(() => {
     mocks.mergePayee,
     mocks.deletePayee,
     mocks.createRule,
+    mocks.updateRule,
     mocks.deleteRule,
   ]) {
     fn.mockResolvedValue(undefined);
   }
 });
 
-it("lists the rules that set a payee in its sheet, and adds and removes them there", async () => {
+it("lists the rules that set a payee in its sheet, and adds, edits and removes them there", async () => {
   const rule = (id: string, pattern: string, more: Partial<CategorizationRule>) =>
     ({
       id,
@@ -160,18 +163,44 @@ it("lists the rules that set a payee in its sheet, and adds and removes them the
     }) as CategorizationRule;
   mocks.rules = [
     rule("r-merged", "NFLX", { payeeId: "p-old" }),
+    // The same pattern in one account: its name and account tell it apart.
+    rule("r-account", "NFLX", { payeeId: "p-1", isGlobal: false, accountId: "acc-1" }),
     rule("r-other", "CORNER", { matchType: "starts_with", payeeId: "p-2" }),
     rule("r-category", "STREAMING", { taxonomyId: "spending_categories", categoryId: "c" }),
   ];
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Netflix/ }));
   const sheet = within(await screen.findByRole("dialog"));
-  expect(await sheet.findByText("NFLX")).toBeInTheDocument();
-  expect(sheet.getByText("contains")).toBeInTheDocument();
+  expect(await sheet.findByText("r-merged")).toBeInTheDocument();
+  expect(sheet.getByText("r-account")).toBeInTheDocument();
+  expect(sheet.getByLabelText("Only applies to Unknown account")).toBeInTheDocument();
+  expect(sheet.getAllByText("NFLX")).toHaveLength(2);
   expect(sheet.queryByText("CORNER")).not.toBeInTheDocument();
   expect(sheet.queryByText("STREAMING")).not.toBeInTheDocument();
 
-  await user.click(sheet.getByRole("button", { name: 'Remove rule "NFLX"' }));
+  const [merged] = sheet.getAllByRole("button", { name: "Rule actions" });
+  await user.click(merged);
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const edit = within(await screen.findByRole("dialog", { name: "Edit rule" }));
+  await user.clear(edit.getByLabelText("Pattern"));
+  await user.type(edit.getByLabelText("Pattern"), "NFLX.COM");
+  await user.click(edit.getByRole("button", { name: "Update rule" }));
+  await waitFor(() => expect(mocks.updateRule).toHaveBeenCalled());
+  expect(mocks.updateRule.mock.calls[0][0]).toBe("r-merged");
+  expect(mocks.updateRule.mock.calls[0][1]).toMatchObject({
+    name: "r-merged",
+    pattern: "NFLX.COM",
+    payeeId: "p-old",
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Edit rule" })).not.toBeInTheDocument(),
+  );
+
+  await user.click(sheet.getAllByRole("button", { name: "Rule actions" })[0]);
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const confirm = within(await screen.findByRole("alertdialog"));
+  expect(confirm.getByText(/r-merged/)).toBeInTheDocument();
+  await user.click(confirm.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(mocks.deleteRule).toHaveBeenCalledWith("r-merged"));
 
   // An unsaved edit of the payee is not saved by the rule's form.
