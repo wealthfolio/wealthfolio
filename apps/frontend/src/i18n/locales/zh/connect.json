@@ -306,7 +306,7 @@
     "saveFailed": "保存账户失败",
     "reviewTitle_one": "检查 {{count}} 个新账户",
     "reviewTitle_other": "检查 {{count}} 个新账户",
-    "reviewDescription": "它们已在同步。如有不对之处，请修改。",
+    "reviewDescription": "请检查每个账户，如有不对之处，请修改。",
     "holdingsImpact": "仅余额和持仓",
     "transactionsImpact": "每笔交易，完整表现",
     "cardImpact": "消费和还款",
@@ -316,6 +316,7 @@
     "save": "保存",
     "reviewed": "账户已检查",
     "nothingToReview": "没有待检查的账户。",
+    "loadFailed": "加载账户失败",
     "limitationsFor": "关于 {{broker}}：",
     "ledgerTitle": "交易模式需要准确的交易记录",
     "ledgerBody": "此账户的价值和业绩将根据其活动重新计算。下次同步后，请检查这些活动：缺少或错误的活动会导致余额和收益不正确。"

@@ -331,7 +331,7 @@
     "reviewTitle_one": "Controlla {{count}} nuovo conto",
     "reviewTitle_many": "Controlla {{count}} nuovi conti",
     "reviewTitle_other": "Controlla {{count}} nuovi conti",
-    "reviewDescription": "Sono già in sincronizzazione. Modifica ciò che non va.",
+    "reviewDescription": "Controlla ogni conto e modifica ciò che non va.",
     "holdingsImpact": "Solo saldi e posizioni",
     "transactionsImpact": "Ogni operazione, performance complete",
     "cardImpact": "Addebiti e pagamenti",
@@ -341,6 +341,7 @@
     "save": "Salva",
     "reviewed": "Conti controllati",
     "nothingToReview": "Nessun conto da controllare.",
+    "loadFailed": "Impossibile caricare i conti",
     "limitationsFor": "Per {{broker}}:",
     "ledgerTitle": "La modalità Transazioni richiede un registro accurato",
     "ledgerBody": "Il valore e il rendimento di questo conto saranno ricostruiti dalle sue attività. Dopo la prossima sincronizzazione, controlla le attività: una mancante o errata produce saldi e rendimenti sbagliati."

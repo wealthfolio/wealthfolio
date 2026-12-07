@@ -306,7 +306,7 @@
     "saveFailed": "계좌 저장에 실패했습니다",
     "reviewTitle_one": "새 계좌 {{count}}개 검토",
     "reviewTitle_other": "새 계좌 {{count}}개 검토",
-    "reviewDescription": "이미 동기화 중입니다. 맞지 않는 부분만 변경하세요.",
+    "reviewDescription": "각 계좌를 확인하고 맞지 않는 부분을 변경하세요.",
     "holdingsImpact": "잔액과 포지션만",
     "transactionsImpact": "모든 거래, 전체 성과",
     "cardImpact": "사용 내역 및 결제",
@@ -316,6 +316,7 @@
     "save": "저장",
     "reviewed": "계좌를 검토했습니다",
     "nothingToReview": "검토할 계좌가 없습니다.",
+    "loadFailed": "계좌를 불러오지 못했습니다",
     "limitationsFor": "{{broker}} 참고:",
     "ledgerTitle": "거래 내역 모드에는 정확한 거래 기록이 필요합니다",
     "ledgerBody": "이 계좌의 가치와 수익률은 활동 내역으로 다시 계산됩니다. 다음 동기화 후 활동 내역을 검토하세요. 누락되거나 잘못된 내역이 있으면 잔액과 수익률이 틀리게 표시됩니다."

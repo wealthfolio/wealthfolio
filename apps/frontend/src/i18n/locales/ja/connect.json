@@ -306,7 +306,7 @@
     "saveFailed": "口座の保存に失敗しました",
     "reviewTitle_one": "新しい口座{{count}}件を確認",
     "reviewTitle_other": "新しい口座{{count}}件を確認",
-    "reviewDescription": "すでに同期中です。気になる点があれば変更してください。",
+    "reviewDescription": "各口座を確認し、気になる点があれば変更してください。",
     "holdingsImpact": "残高とポジションのみ",
     "transactionsImpact": "すべての取引、完全なパフォーマンス",
     "cardImpact": "利用と支払い",
@@ -316,6 +316,7 @@
     "save": "保存",
     "reviewed": "口座を確認しました",
     "nothingToReview": "確認が必要な口座はありません。",
+    "loadFailed": "口座の読み込みに失敗しました",
     "limitationsFor": "{{broker}}について:",
     "ledgerTitle": "取引ベースには正確な取引記録が必要です",
     "ledgerBody": "この口座の評価額とパフォーマンスは取引履歴から再計算されます。次回の同期後に取引履歴を確認してください。漏れや誤りがあると、残高やリターンが正しく表示されません。"
