@@ -275,7 +275,7 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
                       }
                       className={
                         value > 0
-                          ? "bg-foreground/60 block flex-1 rounded-sm"
+                          ? "bg-chart-1 block flex-1 rounded-sm"
                           : "bg-muted block h-0.5 flex-1 rounded-sm"
                       }
                     />
