@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -18,7 +18,7 @@ import {
 import { cn, formatDateISO, parseLocalDate } from "@/lib/utils";
 
 import { usePayeeUsage } from "../hooks/use-payees";
-import { useSubscriptionMutations } from "../hooks/use-subscriptions";
+import { useSubscriptionMutations, useSubscriptions } from "../hooks/use-subscriptions";
 import { useSubscriptionText } from "../hooks/use-subscription-text";
 import {
   MAX_EXPECTED_AMOUNT,
@@ -33,6 +33,20 @@ import { PayeeAvatar } from "./payee-avatar";
 const HISTORY_MONTHS = 12;
 /** Price changes listed, the latest last. */
 const PRICE_CHANGES = 3;
+/** Matched payments listed before the rest are asked for. */
+const PAYMENTS_SHOWN = 6;
+
+/** Moves keyboard focus into a form when it opens. */
+function useFocusOnOpen(open: boolean) {
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // Its chosen option, else its first field.
+    const find = (selector: string) => ref.current?.querySelector<HTMLElement>(selector);
+    (find('[role="radio"][aria-checked="true"]') ?? find("input:not([disabled])"))?.focus();
+  }, [open]);
+  return ref;
+}
 
 interface SubscriptionSheetProps {
   subscription: SubscriptionView;
@@ -43,6 +57,17 @@ interface SubscriptionSheetProps {
  * What a saved subscription costs a year, what it paid lately and what it
  * expects next, and what can be changed about it.
  */
+/**
+ * The sheet for a recurring payment that the caller read once, as on a
+ * transaction: it follows the saved list, so a change that leaves the sheet
+ * open shows in it.
+ */
+export function SavedSubscriptionSheet({ subscription, onClose }: SubscriptionSheetProps) {
+  const { data } = useSubscriptions();
+  const saved = data?.subscriptions.find(({ id }) => id === subscription.id) ?? subscription;
+  return <SubscriptionSheet subscription={saved} onClose={onClose} />;
+}
+
 export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetProps) {
   const { t } = useTranslation();
   const text = useSubscriptionText();
@@ -54,9 +79,22 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
   const history = useHistory(subscription.payments);
   const transactions = usage?.get(payee.id)?.transactionCount;
 
-  const save = async (patch: UpdateSubscription) => {
+  const named = { name: payee.name };
+  /** Saves, closes, and says so with a way to undo it. */
+  const save = async (
+    patch: UpdateSubscription,
+    message = t("spending:subscriptions.savedToast", named),
+  ) => {
+    // What the changed fields are now, which Undo saves again.
+    const before: UpdateSubscription = Object.fromEntries(
+      Object.keys(patch).map((key) => [key, subscription[key as keyof UpdateSubscription]]),
+    );
     try {
-      await update.mutateAsync({ id: subscription.id, patch });
+      await update.mutateAsync({
+        id: subscription.id,
+        patch,
+        undo: { message, patch: before },
+      });
       onClose();
     } catch {
       // The mutation reports the error; the sheet stays open to try again.
@@ -147,6 +185,8 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
 
           <History subscription={subscription} history={history} />
 
+          <Payments subscription={subscription} />
+
           {newAmount !== null && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className={note}>{text.newAmount(subscription)}</p>
@@ -186,7 +226,8 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
             <div className="py-3">
               <VariesSwitch
                 checked={subscription.varies}
-                onChange={(varies) => void save({ varies })}
+                // The sheet stays open: the switch shows what was saved and undoes it.
+                onChange={(varies) => update.mutate({ id: subscription.id, patch: { varies } })}
                 disabled={pending}
               />
             </div>
@@ -212,7 +253,9 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
                   variant="outline"
                   size="sm"
                   disabled={pending}
-                  onClick={() => save({ status: "paused" })}
+                  onClick={() =>
+                    save({ status: "paused" }, t("spending:subscriptions.pausedToast", named))
+                  }
                 >
                   {t("spending:subscriptions.markPaused")}
                 </Button>
@@ -222,7 +265,9 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
                   variant="outline"
                   size="sm"
                   disabled={pending}
-                  onClick={() => save({ status: "active" })}
+                  onClick={() =>
+                    save({ status: "active" }, t("spending:subscriptions.activeToast", named))
+                  }
                 >
                   {t("spending:subscriptions.markActive")}
                 </Button>
@@ -233,7 +278,9 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
                   variant="outline"
                   size="sm"
                   disabled={pending}
-                  onClick={() => save({ status: "cancelled" })}
+                  onClick={() =>
+                    save({ status: "cancelled" }, t("spending:subscriptions.cancelledToast", named))
+                  }
                 >
                   {t("spending:subscriptions.markCancelled")}
                 </Button>
@@ -244,11 +291,19 @@ export function SubscriptionSheet({ subscription, onClose }: SubscriptionSheetPr
                 variant="ghost"
                 size="sm"
                 disabled={pending}
-                onClick={() => save({ status: "dismissed" })}
+                onClick={() =>
+                  save(
+                    { status: "dismissed" },
+                    t("spending:subscriptions.notRecurringToast", named),
+                  )
+                }
               >
                 {t("spending:subscriptions.markNotRecurring")}
               </Button>
             </div>
+            <p className="text-muted-foreground text-xs">
+              {t("spending:subscriptions.statusHint")}
+            </p>
           </section>
         </div>
       </SheetContent>
@@ -293,6 +348,7 @@ function ScheduleRow({ subscription, pending, onSave }: ScheduleRowProps) {
   };
   const canSave = !pending && !!dayKey && Object.keys(patch).length > 0;
   const label = t("spending:subscriptions.schedule");
+  const form = useFocusOnOpen(editing);
 
   if (!editing) {
     return (
@@ -320,6 +376,7 @@ function ScheduleRow({ subscription, pending, onSave }: ScheduleRowProps) {
   }
   return (
     <form
+      ref={form}
       className="space-y-4 py-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -382,6 +439,7 @@ function AmountRow({ subscription, pending, onSave }: AmountRowProps) {
     amount <= MAX_EXPECTED_AMOUNT &&
     amount !== expectedAmount;
   const label = t("spending:subscriptions.expectedAmount", { currency });
+  const form = useFocusOnOpen(editing);
 
   if (!editing) {
     return (
@@ -405,6 +463,7 @@ function AmountRow({ subscription, pending, onSave }: AmountRowProps) {
   }
   return (
     <form
+      ref={form}
       className="space-y-2 py-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -438,6 +497,38 @@ function AmountRow({ subscription, pending, onSave }: AmountRowProps) {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The payments found for it, the newest first. */
+function Payments({ subscription }: { subscription: SubscriptionView }) {
+  const { t } = useTranslation();
+  const text = useSubscriptionText();
+  const [all, setAll] = useState(false);
+  const { payments, currency } = subscription;
+  const titleId = useId();
+  if (payments.length === 0) return null;
+  const newestFirst = [...payments].reverse();
+  const shown = all ? newestFirst : newestFirst.slice(0, PAYMENTS_SHOWN);
+  return (
+    <section aria-labelledby={titleId} className="space-y-1">
+      <h3 id={titleId} className="text-sm font-medium">
+        {t("spending:subscriptions.matchedPayments")}
+      </h3>
+      <ul className="divide-border/60 divide-y text-sm">
+        {shown.map((payment) => (
+          <li key={payment.activityId} className="flex items-center justify-between gap-3 py-1.5">
+            <span className="text-muted-foreground">{text.date(payment.date)}</span>
+            <span className="tabular-nums">{text.money(payment.amount, currency)}</span>
+          </li>
+        ))}
+      </ul>
+      {!all && payments.length > PAYMENTS_SHOWN && (
+        <Button variant="ghost" size="sm" className="-ms-3" onClick={() => setAll(true)}>
+          {t("spending:payees.showMore")}
+        </Button>
+      )}
+    </section>
   );
 }
 

@@ -28,7 +28,7 @@ import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
-import { SubscriptionSheet } from "./subscription-sheet";
+import { SavedSubscriptionSheet } from "./subscription-sheet";
 import {
   NEEDS_REVIEW_CARD_CLASS,
   NeedsReviewMark,
@@ -425,7 +425,7 @@ function TransactionCardImpl({
       {recurring === "new" && direction ? (
         <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
       ) : recurring && recurring !== "new" ? (
-        <SubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+        <SavedSubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
       ) : null}
     </Card>
   );
