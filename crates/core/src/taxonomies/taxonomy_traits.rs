@@ -47,12 +47,14 @@ pub trait TaxonomyRepositoryTrait: Send + Sync {
     async fn delete_category_reviewed(&self, expected: Category) -> Result<usize>;
     async fn delete_category(&self, taxonomy_id: &str, category_id: &str) -> Result<usize>;
     async fn bulk_create_categories(&self, categories: Vec<NewCategory>) -> Result<usize>;
-    /// Applies an import merge in one transaction: `updates` change only a
-    /// category's name, colour and description; `creates` are added parent first.
+    /// Applies an import merge in one transaction. `matches` pairs every matched
+    /// category as the merge was planned from with the same category as the file
+    /// leaves it; each must still be as planned and hold its key alone, and only
+    /// its name, colour and description change. `creates` are added parent first.
     async fn merge_categories(
         &self,
         taxonomy_id: &str,
-        updates: Vec<Category>,
+        matches: Vec<(Category, Category)>,
         creates: Vec<NewCategory>,
     ) -> Result<usize>;
 

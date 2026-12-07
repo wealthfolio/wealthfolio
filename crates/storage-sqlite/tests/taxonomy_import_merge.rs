@@ -347,15 +347,18 @@ async fn a_matched_category_rekeyed_after_planning_refuses_the_merge() {
         .find(|c| c.id == "country_DZ")
         .unwrap();
     // The plan matched the row under a key it no longer has.
-    let stale = Category {
+    let planned = Category {
         key: "algeria_old".to_string(),
-        name: "Algérie".to_string(),
         ..algeria
+    };
+    let renamed = Category {
+        name: "Algérie".to_string(),
+        ..planned.clone()
     };
 
     let error = fixture
         .repo
-        .merge_categories("regions", vec![stale], Vec::new())
+        .merge_categories("regions", vec![(planned, renamed)], Vec::new())
         .await
         .unwrap_err();
 
@@ -369,4 +372,118 @@ async fn a_matched_category_rekeyed_after_planning_refuses_the_merge() {
         .find(|c| c.id == "country_DZ")
         .unwrap();
     assert_eq!(algeria.name, "Algeria");
+}
+
+fn new_group(id: &str, key: &str, parent_id: Option<&str>) -> NewCategory {
+    NewCategory {
+        id: Some(id.to_string()),
+        taxonomy_id: "custom_groups".into(),
+        parent_id: parent_id.map(str::to_string),
+        name: key.into(),
+        key: key.into(),
+        color: "#808080".into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn an_unchanged_parent_rekeyed_after_planning_refuses_the_merge() {
+    let fixture = Fixture::new();
+    let metals_id = uuid::Uuid::new_v4().to_string();
+    let metals = fixture
+        .repo
+        .create_category(new_group(&metals_id, "metals", None))
+        .await
+        .unwrap();
+    // The plan matched `metals` unchanged and put a new `gold` beneath it; then
+    // another edit re-keyed it before the merge applied.
+    fixture
+        .repo
+        .update_category(Category {
+            key: "miners".to_string(),
+            ..metals.clone()
+        })
+        .await
+        .unwrap();
+    let gold = new_group(&uuid::Uuid::new_v4().to_string(), "gold", Some(&metals_id));
+
+    let error = fixture
+        .repo
+        .merge_categories("custom_groups", vec![(metals.clone(), metals)], vec![gold])
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("changed"), "{error}");
+    assert_eq!(fixture.categories("custom_groups").len(), 1);
+}
+
+#[tokio::test]
+async fn a_matched_key_another_category_took_after_planning_refuses_the_merge() {
+    let fixture = Fixture::new();
+    let metals = fixture
+        .repo
+        .create_category(new_group(&uuid::Uuid::new_v4().to_string(), "metals", None))
+        .await
+        .unwrap();
+    // Custom Groups does not refuse a repeated key, so a second `metals` can
+    // arrive between planning the merge and applying it.
+    fixture
+        .repo
+        .create_category(new_group(&uuid::Uuid::new_v4().to_string(), "metals", None))
+        .await
+        .unwrap();
+
+    let error = fixture
+        .repo
+        .merge_categories(
+            "custom_groups",
+            vec![(
+                metals.clone(),
+                Category {
+                    name: "Precious metals".to_string(),
+                    ..metals
+                },
+            )],
+            Vec::new(),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("changed"), "{error}");
+    assert!(fixture
+        .categories("custom_groups")
+        .iter()
+        .all(|c| c.name == "metals"));
+}
+
+#[tokio::test]
+async fn a_rename_made_after_planning_is_kept_and_refuses_the_merge() {
+    let fixture = Fixture::new();
+    let metals = fixture
+        .repo
+        .create_category(new_group(&uuid::Uuid::new_v4().to_string(), "metals", None))
+        .await
+        .unwrap();
+    // The file leaves `metals` as it was; another tab renames it before the
+    // merge applies.
+    fixture
+        .repo
+        .update_category(Category {
+            name: "Precious metals".to_string(),
+            ..metals.clone()
+        })
+        .await
+        .unwrap();
+
+    let error = fixture
+        .repo
+        .merge_categories("custom_groups", vec![(metals.clone(), metals)], Vec::new())
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("changed"), "{error}");
+    assert_eq!(
+        fixture.categories("custom_groups")[0].name,
+        "Precious metals"
+    );
 }

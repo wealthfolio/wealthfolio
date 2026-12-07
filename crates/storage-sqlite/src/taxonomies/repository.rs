@@ -664,7 +664,7 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
     async fn merge_categories(
         &self,
         taxonomy_id: &str,
-        updates: Vec<Category>,
+        matches: Vec<(Category, Category)>,
         creates: Vec<NewCategory>,
     ) -> Result<usize> {
         let taxonomy_id = taxonomy_id.to_string();
@@ -672,20 +672,44 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
             .exec_projected(move |conn, projection| -> Result<usize> {
                 let mut count = 0;
                 // A seeded row only changes locally, and its rename sends no bundle.
-                let user_rows_change =
-                    !creates.is_empty() || updates.iter().any(|c| !is_seeded(&taxonomy_id, &c.id));
+                let mut user_rows_change = !creates.is_empty();
                 let now = chrono::Utc::now().to_rfc3339();
                 // The merge was planned outside this transaction, from the rows
-                // then present. A matched row that is gone or has another key now
-                // was changed since, and so was a key planned as new that exists
-                // now: refuse rather than apply a stale plan.
+                // then present. A matched row that is gone or no longer as planned,
+                // or whose key another row now shares, was changed since, and so
+                // was a key planned as new that exists now: refuse rather than
+                // apply a stale plan or overwrite the newer edit. A new category
+                // may sit under any match, so every one is checked, not only those
+                // the file changes.
                 let changed = || {
                     wealthfolio_core::errors::DatabaseError::UniqueViolation(
                         "The classification changed during the import; import the file again"
                             .into(),
                     )
                 };
-                for category in updates {
+                for (planned, category) in matches {
+                    let holders = taxonomy_categories::table
+                        .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                        .filter(taxonomy_categories::key.eq(&planned.key))
+                        .load::<CategoryDB>(conn)
+                        .map_err(StorageError::from)?;
+                    let [stored] = holders.as_slice() else {
+                        return Err(changed().into());
+                    };
+                    if stored.id != planned.id
+                        || stored.name != planned.name
+                        || stored.color != planned.color
+                        || stored.description != planned.description
+                    {
+                        return Err(changed().into());
+                    }
+                    if category.name == planned.name
+                        && category.color == planned.color
+                        && category.description == planned.description
+                    {
+                        continue;
+                    }
+                    user_rows_change |= !is_seeded(&taxonomy_id, &category.id);
                     let updated = diesel::update(
                         taxonomy_categories::table
                             .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))

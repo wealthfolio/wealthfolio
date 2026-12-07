@@ -50,23 +50,21 @@ fn plan_merge(
     parent_id: Option<&str>,
     existing_by_key: &HashMap<&str, &Category>,
     next_sort: &mut i32,
-    updates: &mut Vec<Category>,
+    matches: &mut Vec<(Category, Category)>,
     creates: &mut Vec<NewCategory>,
 ) {
     for category in categories {
         let id = match existing_by_key.get(category.key.as_str()) {
             Some(existing) => {
-                if existing.name != category.name
-                    || existing.color != category.color
-                    || existing.description != category.description
-                {
-                    updates.push(Category {
+                matches.push((
+                    (*existing).clone(),
+                    Category {
                         name: category.name.clone(),
                         color: category.color.clone(),
                         description: category.description.clone(),
                         ..(*existing).clone()
-                    });
-                }
+                    },
+                ));
                 existing.id.clone()
             }
             None => {
@@ -92,7 +90,7 @@ fn plan_merge(
             Some(&id),
             existing_by_key,
             next_sort,
-            updates,
+            matches,
             creates,
         );
     }
@@ -508,7 +506,7 @@ impl TaxonomyServiceTrait for TaxonomyService {
             .map(|c| c.sort_order)
             .max()
             .map_or(0, |max| max.saturating_add(1));
-        let mut updates = Vec::new();
+        let mut matches = Vec::new();
         let mut creates = Vec::new();
         plan_merge(
             taxonomy_id,
@@ -516,11 +514,11 @@ impl TaxonomyServiceTrait for TaxonomyService {
             None,
             &existing_by_key,
             &mut next_sort,
-            &mut updates,
+            &mut matches,
             &mut creates,
         );
         self.repository
-            .merge_categories(taxonomy_id, updates, creates)
+            .merge_categories(taxonomy_id, matches, creates)
             .await?;
         Ok(existing.taxonomy)
     }
@@ -609,5 +607,60 @@ impl TaxonomyServiceTrait for TaxonomyService {
             self.emit_asset_classifications_changed(Vec::new(), Vec::new());
         }
         Ok(deleted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDateTime;
+
+    /// The merge transaction checks every matched row it is given, and a new
+    /// category may sit under one the file leaves unchanged, so that one is
+    /// planned too rather than dropped as a no-op.
+    #[test]
+    fn a_merge_plans_an_unchanged_match_that_parents_a_new_category() {
+        let metals = Category {
+            id: "metals-id".to_string(),
+            taxonomy_id: "custom_groups".to_string(),
+            parent_id: None,
+            name: "metals".to_string(),
+            key: "metals".to_string(),
+            color: "#808080".to_string(),
+            description: None,
+            sort_order: 0,
+            created_at: NaiveDateTime::default(),
+            updated_at: NaiveDateTime::default(),
+            icon: None,
+        };
+        let file = [CategoryJson {
+            name: "metals".to_string(),
+            key: "metals".to_string(),
+            color: "#808080".to_string(),
+            description: None,
+            children: vec![CategoryJson {
+                name: "gold".to_string(),
+                key: "gold".to_string(),
+                color: "#808080".to_string(),
+                description: None,
+                children: Vec::new(),
+            }],
+        }];
+        let existing = HashMap::from([("metals", &metals)]);
+        let (mut matches, mut creates) = (Vec::new(), Vec::new());
+
+        plan_merge(
+            "custom_groups",
+            &file,
+            None,
+            &existing,
+            &mut 1,
+            &mut matches,
+            &mut creates,
+        );
+
+        assert_eq!(matches, vec![(metals.clone(), metals)]);
+        assert_eq!(creates.len(), 1);
+        assert_eq!(creates[0].parent_id.as_deref(), Some("metals-id"));
     }
 }
