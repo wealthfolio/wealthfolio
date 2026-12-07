@@ -91,12 +91,14 @@ const view = (
   payeeId: `p-${id}`,
   payee: { id: `p-${id}`, name },
   status: "active",
+  varies: false,
   nextDate: "2026-12-05",
   late: null,
   newAmount: null,
   lastPayment: { activityId: "a", date: "2026-11-05", amount: 10.5 },
   duplicateIds: [],
   payments: [],
+  priceChanges: [],
   yearlyAmount: 120,
   categoryId: null,
   dueDates: [],
@@ -271,19 +273,52 @@ describe("what it shows", () => {
     expect(proposals.getByText("3 payments, last on Nov 7")).toBeInTheDocument();
   });
 
+  it("counts as due this month only what has a day in it", async () => {
+    renderCard(
+      overview({
+        subscriptions: [
+          // Due in October, still late, and next in January.
+          view("quarter", "Quarter", {
+            cadence: "quarterly",
+            nextDate: "2026-10-30",
+            late: { expectedDate: "2026-10-30", imported: true },
+            dueDates: ["2027-01-30"],
+          }),
+          view("done", "Done", {
+            nextDate: "2027-01-01",
+            payments: [{ activityId: "p", date: "2026-12-01", amount: 10 }],
+            dueDates: ["2026-12-01", "2027-01-01"],
+          }),
+        ],
+        totals: [total({ thisMonth: { paid: 10, left: 0 } })],
+      }),
+    );
+    // Still listed as coming up, and not in the month's count.
+    expect(await screen.findByText("Quarter")).toBeInTheDocument();
+    expect(screen.getByText("1 of 1 paid")).toBeInTheDocument();
+  });
+
   it("groups them by this month, and orders them by date or size", async () => {
     const { user } = renderCard(
       overview({
         subscriptions: [
-          view("small", "Small", { nextDate: "2026-12-20", yearlyAmount: 120 }),
-          view("large", "Large", { nextDate: "2026-12-03", yearlyAmount: 600 }),
+          view("small", "Small", {
+            nextDate: "2026-12-20",
+            yearlyAmount: 120,
+            dueDates: ["2026-12-20"],
+          }),
+          view("large", "Large", {
+            nextDate: "2026-12-03",
+            yearlyAmount: 600,
+            dueDates: ["2026-12-03"],
+          }),
           view("done", "Done", {
             nextDate: "2027-01-01",
             payments: [{ activityId: "p", date: "2026-12-01", amount: 10 }],
           }),
           view("yearly", "Yearly", { nextDate: "2027-03-01", cadence: "yearly" }),
           // Due last month, and still in its grace days.
-          view("past", "Past", { nextDate: "2026-11-28" }),
+          view("past", "Past", { nextDate: "2026-11-28", dueDates: ["2026-12-28"] }),
           // Received, which is not one of the payments made.
           view("salary", "Salary", {
             direction: "inflow",
@@ -754,13 +789,20 @@ describe("decisions", () => {
     const payments = [
       { activityId: "old", date: monthsAgo(14), amount: 9 },
       { activityId: "p1", date: monthsAgo(2), amount: 10 },
-      { activityId: "p2", date: monthsAgo(1), amount: 10 },
+      // Another amount, which the server reads as the same price.
+      { activityId: "p2", date: monthsAgo(1), amount: 10.2 },
       { activityId: "p3", date: monthsAgo(0), amount: 13 },
+    ];
+    const priceChanges = [
+      { date: monthsAgo(2), from: 9, to: 10 },
+      { date: monthsAgo(0), from: 10.2, to: 13 },
     ];
     const late = { expectedDate: monthsAgo(4), imported: true };
     const { user } = renderCard(
       overview({
-        subscriptions: [view("netflix", "Netflix", { payments, yearlyAmount: 120, late })],
+        subscriptions: [
+          view("netflix", "Netflix", { payments, priceChanges, yearlyAmount: 120, late }),
+        ],
       }),
     );
     const sheet = await openSheet(user, "Netflix");
@@ -768,7 +810,7 @@ describe("decisions", () => {
     // was not found.
     expect(sheet.getByText("Yearly cost").nextElementSibling).toHaveTextContent("$120.00");
     expect(sheet.getByText("Paid, last 12 months").parentElement).toHaveTextContent(
-      "$33.003 payments",
+      "$33.203 payments",
     );
     expect(sheet.getByText("Next payment").parentElement).toHaveTextContent("$10.00Dec 5, 2026");
     expect(sheet.getByText(/was not found\.$/)).toBeInTheDocument();
@@ -785,8 +827,44 @@ describe("decisions", () => {
     // The amounts differ, so the heights follow them.
     expect(cell(monthsAgo(1))).not.toHaveStyle({ height: "100%" });
     const changes = sheet.getAllByText(/^Changed from/).map((line) => line.textContent);
+    // Only what the server calls a price change, not every other amount.
     expect(changes).toHaveLength(2);
-    expect(changes[1]).toMatch(/^Changed from \$10\.00 to \$13\.00 on /);
+    expect(changes[1]).toMatch(/^Changed from \$10\.20 to \$13\.00 on /);
+  });
+
+  it("shows the new price everywhere while it is offered", async () => {
+    const { user } = renderCard(
+      overview({
+        subscriptions: [
+          view("netflix", "Netflix", {
+            newAmount: 13,
+            yearlyAmount: 156,
+            dueDates: ["2026-12-05"],
+          }),
+        ],
+      }),
+    );
+    const row = (await screen.findAllByRole("button", { name: /Netflix/ }))[0];
+    expect(row).toHaveTextContent("$13.00");
+    expect(row).not.toHaveTextContent("$10.00");
+    const sheet = await openSheet(user, "Netflix");
+    expect(sheet.getByText("Yearly cost").parentElement).toHaveTextContent(
+      "$156.00$13.00 · Every month",
+    );
+    expect(sheet.getByText("Next payment").parentElement).toHaveTextContent("$13.00");
+    // The saved amount is still the one to edit.
+    expect(sheet.getByText("Expected amount (USD)").parentElement).toHaveTextContent("$10.00");
+  });
+
+  it("saves that the amount varies", async () => {
+    mocks.update.mockResolvedValue({});
+    const { user } = renderCard(overview({ subscriptions: [view("power", "Power Co")] }));
+    const sheet = await openSheet(user, "Power Co");
+    const varies = sheet.getByRole("switch", { name: "Amount varies" });
+    expect(varies).not.toBeChecked();
+    expect(varies).toHaveAccessibleDescription(/Any amount on a due date counts/);
+    await user.click(varies);
+    await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith("power", { varies: true }));
   });
 
   it("follows an amount changed elsewhere until it is edited", async () => {

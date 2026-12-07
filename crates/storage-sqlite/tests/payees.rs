@@ -381,7 +381,7 @@ async fn only_a_payee_nothing_names_is_deleted_if_unused() {
     ));
     db.execute(&format!(
         "INSERT INTO spending_subscriptions VALUES ('sub-1', '{}', 'outflow', 'USD', \
-         'monthly', '2026-01-01', '10', 'active', 't', 't')",
+         'monthly', '2026-01-01', '10', 'active', 't', 't', 0)",
         recurring.id
     ));
     db.repo.merge(&merged.id, &target.id).await.unwrap();

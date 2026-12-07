@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrivacyProvider } from "@/context/privacy-context";
 import type { Account } from "@/lib/types";
-import { render, screen, waitFor, within } from "@/test/render";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render";
 
 import type { TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
@@ -173,8 +173,39 @@ describe("Make recurring", () => {
       anchorDate: "2026-11-09",
       status: "active",
       activityIds: ["tx-1"],
+      varies: false,
     });
     expect(mocks.setActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("saves a bill whose amount varies as one", async () => {
+    const user = renderMenu(activity());
+    await openMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: "Make recurring…" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("switch", { name: "Amount varies" }));
+    await user.click(sheet.getByRole("button", { name: "Track as recurring" }));
+    await waitFor(() => expect(mocks.decide).toHaveBeenCalledOnce());
+    expect(mocks.decide.mock.lastCall?.[0]).toMatchObject({ varies: true });
+  });
+
+  it("writes nothing for an amount the backend would refuse", async () => {
+    const user = renderMenu(activity({ payee: null, suggestedPayeeName: "City Gym" }));
+    await openMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: "Make recurring…" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Payee" }));
+    await user.click(await screen.findByRole("option", { name: 'Add "City Gym"' }));
+    const save = sheet.getByRole("button", { name: "Track as recurring" });
+    expect(save).toBeEnabled();
+    const amount = sheet.getByLabelText("Expected amount (USD)");
+    await user.clear(amount);
+    await user.type(amount, "1000000000001");
+    expect(save).toBeDisabled();
+    fireEvent.submit(save.closest("form")!);
+    expect(mocks.createPayee).not.toHaveBeenCalled();
+    expect(mocks.setActivityPayees).not.toHaveBeenCalled();
+    expect(mocks.decide).not.toHaveBeenCalled();
   });
 
   it("gives a transaction without a payee the one chosen first", async () => {
@@ -231,12 +262,14 @@ describe("Make recurring", () => {
       payeeId: "p-netflix",
       payee: netflix,
       status: "active",
+      varies: false,
       nextDate: "2026-12-09",
       late: null,
       newAmount: null,
       lastPayment: null,
       duplicateIds: [],
       payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
+      priceChanges: [],
       yearlyAmount: 191.88,
       categoryId: null,
       dueDates: [],
@@ -348,12 +381,14 @@ describe("Recurring actions on a phone's transaction card", () => {
       payeeId: "p-netflix",
       payee: netflix,
       status: "active",
+      varies: false,
       nextDate: "2026-12-09",
       late: null,
       newAmount: null,
       lastPayment: null,
       duplicateIds: [],
       payments: [{ activityId: "tx-1", date: "2026-11-09", amount: 15.99 }],
+      priceChanges: [],
       yearlyAmount: 191.88,
       categoryId: null,
       dueDates: [],

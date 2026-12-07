@@ -35,6 +35,8 @@ pub struct SavedSchedule {
     pub expected_amount: Decimal,
     /// The user's day it was last changed.
     pub changed_on: NaiveDate,
+    /// Any amount near a slot pays it, and no other amount is a new price.
+    pub varies: bool,
 }
 
 /// The payments of a saved subscription by slot, at most one in each, as
@@ -223,9 +225,9 @@ fn allocate_members(
     let mut near = Vec::new();
     for (position, subscription) in saved.iter().enumerate() {
         for (index, payment) in payments.iter().enumerate() {
-            if !agrees(payment.amount, subscription.expected_amount, unit)
-                || kept_elsewhere(linked, index, position)
-            {
+            let expected =
+                subscription.varies || agrees(payment.amount, subscription.expected_amount, unit);
+            if !expected || kept_elsewhere(linked, index, position) {
                 continue;
             }
             if let Some((slot, days)) = subscription.schedule.slot_of(payment.date) {
@@ -234,14 +236,25 @@ fn allocate_members(
             }
         }
     }
+    // One whose amount varies takes what the others leave: a payment of
+    // another's amount is that one's, also a day off its date.
     near.sort_by(|a, b| {
-        (a.0, a.1, &saved[a.2].id, a.3, &payments[a.4].activity_id).cmp(&(
-            b.0,
-            b.1,
-            &saved[b.2].id,
-            b.3,
-            &payments[b.4].activity_id,
-        ))
+        (
+            saved[a.2].varies,
+            a.0,
+            a.1,
+            &saved[a.2].id,
+            a.3,
+            &payments[a.4].activity_id,
+        )
+            .cmp(&(
+                saved[b.2].varies,
+                b.0,
+                b.1,
+                &saved[b.2].id,
+                b.3,
+                &payments[b.4].activity_id,
+            ))
     });
     let mut memberships = vec![Membership::default(); saved.len()];
     let mut claimed = HashSet::new();
@@ -269,9 +282,11 @@ fn allocate_other_prices(
     for (group_position, group) in groups.iter().enumerate() {
         let dates = dates_of(payments, group);
         for (position, subscription) in saved.iter().enumerate() {
-            if group
-                .iter()
-                .any(|index| kept_elsewhere(linked, *index, position))
+            // One whose amount varies has no other price.
+            if subscription.varies
+                || group
+                    .iter()
+                    .any(|index| kept_elsewhere(linked, *index, position))
             {
                 continue;
             }
@@ -557,6 +572,7 @@ mod tests {
             },
             expected_amount: amount,
             changed_on: date("2026-12-31"),
+            varies: false,
         }
     }
 
@@ -966,6 +982,62 @@ mod tests {
         let found = super::tests::found(&payments, &one, "2026-02-10");
         assert_eq!(found.members["a"].0, ["2026-01-05", "2026-02-06"]);
         assert_eq!(found.candidates, vec![]);
+    }
+
+    /// One whose amount varies takes any amount near a slot, the nearest in
+    /// days when two are, and has no other price. A fixed one beside it
+    /// keeps the payments of its amount.
+    #[test]
+    fn a_varying_amount_pays_its_slot_at_any_amount() {
+        let mut payments = paid(dec!(80), &["2026-01-05"]);
+        payments.extend(paid(dec!(131.4), &["2026-02-06"]));
+        payments.extend(paid(dec!(64), &["2026-03-05"]));
+        payments.extend(paid(dec!(64.5), &["2026-04-05"]));
+        let fixed = saved("bill", Cadence::Monthly, "2026-01-05", dec!(80));
+        let result = found(&payments, std::slice::from_ref(&fixed), "2026-04-10");
+        assert_eq!(result.members["bill"].0, ["2026-01-05"]);
+        assert_eq!(new_amount(&payments, &fixed), Some(dec!(64.5)));
+
+        let varying = SavedSchedule {
+            varies: true,
+            ..fixed
+        };
+        let result = found(&payments, std::slice::from_ref(&varying), "2026-04-10");
+        assert_eq!(result.members["bill"].0.len(), 4);
+        assert_eq!(result.members["bill"].1.len(), 0);
+        assert_eq!(result.candidates, vec![]);
+        assert_eq!(new_amount(&payments, &varying), None);
+
+        // A purchase two days after the bill is not the payment.
+        payments.extend(paid(dec!(5), &["2026-04-07"]));
+        let result = found(&payments, std::slice::from_ref(&varying), "2026-04-10");
+        assert_eq!(result.members["bill"].0[3], "2026-04-05");
+
+        // Another plan of the payee keeps the payments of its own amount.
+        payments.extend(paid(dec!(12), &["2026-02-05", "2026-03-05", "2026-04-05"]));
+        let plan = saved("plan", Cadence::Monthly, "2026-02-05", dec!(12));
+        let result = found(&payments, &[varying, plan], "2026-04-10");
+        assert_eq!(result.members["plan"].0.len(), 3);
+        assert_eq!(
+            result.members["bill"].0,
+            ["2026-01-05", "2026-02-06", "2026-03-05", "2026-04-05"]
+        );
+    }
+
+    /// A plan's payment, posted a day early on the day a varying bill is due,
+    /// stays the plan's: the bill takes its own payment two days late.
+    #[test]
+    fn a_varying_amount_leaves_another_plan_its_payment() {
+        let mut payments = paid(dec!(12), &["2026-02-05", "2026-03-06"]);
+        payments.extend(paid(dec!(70), &["2026-02-07", "2026-03-05"]));
+        let plan = saved("plan", Cadence::Monthly, "2026-02-06", dec!(12));
+        let bill = SavedSchedule {
+            varies: true,
+            ..saved("bill", Cadence::Monthly, "2026-02-05", dec!(80))
+        };
+        let result = found(&payments, &[bill, plan], "2026-03-10");
+        assert_eq!(result.members["plan"].0, ["2026-02-05", "2026-03-06"]);
+        assert_eq!(result.members["bill"].0, ["2026-02-07", "2026-03-05"]);
     }
 
     fn new_amount(payments: &[Payment], saved: &SavedSchedule) -> Option<Decimal> {

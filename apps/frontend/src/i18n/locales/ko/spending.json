@@ -1279,6 +1279,8 @@
     "yearlyCostLabel": "연간 비용",
     "yearlyIncomeLabel": "연간 수입",
     "editAmount": "예상 금액 편집",
+    "varies": "금액이 달라짐",
+    "variesHint": "공과금처럼 매번 금액이 달라지는 청구에 사용합니다. 결제 예정일의 금액은 얼마든 인정되며, 새 금액을 제안하지 않습니다.",
     "schedule": "일정",
     "editSchedule": "일정 편집",
     "dueOn": "결제일",

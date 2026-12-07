@@ -1290,6 +1290,8 @@
     "yearlyCostLabel": "Kosten pro Jahr",
     "yearlyIncomeLabel": "Einnahmen pro Jahr",
     "editAmount": "Erwarteten Betrag bearbeiten",
+    "varies": "Betrag schwankt",
+    "variesHint": "Für Rechnungen, die jedes Mal anders ausfallen, etwa Strom oder Wasser. Jeder Betrag an einem Fälligkeitstag zählt, und es wird kein neuer Preis vorgeschlagen.",
     "schedule": "Zeitplan",
     "editSchedule": "Zeitplan bearbeiten",
     "dueOn": "Fällig am",

@@ -1366,6 +1366,8 @@
     "yearlyCostLabel": "Custo anual",
     "yearlyIncomeLabel": "Receita anual",
     "editAmount": "Editar valor esperado",
+    "varies": "O valor varia",
+    "variesHint": "Para contas que mudam a cada vez, como água e luz. Qualquer valor numa data de vencimento conta, e não é sugerido um novo preço.",
     "schedule": "Agenda",
     "editSchedule": "Editar agenda",
     "dueOn": "Vence em",

@@ -11,9 +11,9 @@ mod traits;
 pub use detector::Payment;
 pub use model::{
     resolve_subscriptions, CurrencyRunRate, LatePayment, MonthProgress, NewSubscription,
-    PayeePayment, PaymentDirection, RecurringPayments, ResolvedSubscription, SeriesPayment,
-    Subscription, SubscriptionProposal, SubscriptionStatus, SubscriptionTotals, SubscriptionView,
-    SubscriptionsOverview, UpdateSubscription,
+    PayeePayment, PaymentDirection, PriceChange, RecurringPayments, ResolvedSubscription,
+    SeriesPayment, Subscription, SubscriptionProposal, SubscriptionStatus, SubscriptionTotals,
+    SubscriptionView, SubscriptionsOverview, UpdateSubscription,
 };
 pub use schedule::{Cadence, Schedule};
 pub use service::SubscriptionService;

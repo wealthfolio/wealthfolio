@@ -40,6 +40,7 @@ pub struct SubscriptionDB {
     pub status: String,
     pub created_at: String,
     pub updated_at: String,
+    pub varies: bool,
 }
 
 impl crate::sync::SyncOutboxModel for SubscriptionDB {
@@ -68,6 +69,7 @@ impl SubscriptionDB {
             id: self.id,
             payee_id: self.payee_id,
             currency: self.currency,
+            varies: self.varies,
         })
     }
 }
@@ -85,6 +87,7 @@ impl From<&Subscription> for SubscriptionDB {
             status: subscription.status.as_str().to_string(),
             created_at: subscription.created_at.to_rfc3339(),
             updated_at: subscription.updated_at.to_rfc3339(),
+            varies: subscription.varies,
         }
     }
 }
@@ -204,6 +207,7 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     status: decision.status,
                     created_at: now,
                     updated_at: now,
+                    varies: decision.varies,
                 };
                 let stored = load(tx.conn())?;
                 let existing = resolve_subscriptions(stored.clone(), &payees)
@@ -214,6 +218,8 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                     // As stored, so a payee that was merged is not rewritten.
                     let mut existing = require(stored, &existing.id)?;
                     existing.status = new.status;
+                    // Asked for with this decision, it is not dropped.
+                    existing.varies |= new.varies;
                     existing.updated_at = now;
                     save_changed(tx, &existing)?;
                     keep_payments(tx, &existing.id, payments)?;
@@ -278,6 +284,9 @@ impl SubscriptionRepositoryTrait for SubscriptionRepository {
                 }
                 if let Some(anchor_date) = patch.anchor_date {
                     subscription.anchor_date = anchor_date;
+                }
+                if let Some(varies) = patch.varies {
+                    subscription.varies = varies;
                 }
                 subscription.updated_at = Utc::now();
                 save_changed(tx, &subscription)?;

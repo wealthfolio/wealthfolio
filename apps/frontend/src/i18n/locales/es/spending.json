@@ -1366,6 +1366,8 @@
     "yearlyCostLabel": "Coste anual",
     "yearlyIncomeLabel": "Ingreso anual",
     "editAmount": "Editar importe esperado",
+    "varies": "El importe varía",
+    "variesHint": "Para facturas que cambian cada vez, como los suministros. Cualquier importe en una fecha de vencimiento cuenta, y no se sugiere un precio nuevo.",
     "schedule": "Calendario",
     "editSchedule": "Editar calendario",
     "dueOn": "Vence el",

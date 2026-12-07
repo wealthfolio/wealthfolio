@@ -1279,6 +1279,8 @@
     "yearlyCostLabel": "年間コスト",
     "yearlyIncomeLabel": "年間収入",
     "editAmount": "想定額を編集",
+    "varies": "金額が変動する",
+    "variesHint": "光熱費のように毎回金額が変わる請求向けです。支払予定日のどの金額も支払いとして数え、新しい金額は提案しません。",
     "schedule": "スケジュール",
     "editSchedule": "スケジュールを編集",
     "dueOn": "支払日",
