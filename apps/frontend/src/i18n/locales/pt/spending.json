@@ -1268,7 +1268,6 @@
     "matchingEmpty": "Nenhuma regra define este beneficiário ainda.",
     "matchingDescription": "As transações cujo texto corresponde recebem este beneficiário. Um beneficiário escolhido por você nunca é substituído.",
     "addMatchingRule": "Adicionar regra",
-    "removeMatchingRule": "Remover a regra \"{{pattern}}\"",
     "unused": "Ainda não há transações.",
     "transactionCount_one": "{{count}} transação",
     "transactionCount_many": "{{count}} transações",

@@ -1196,7 +1196,6 @@
     "matchingEmpty": "还没有规则设置此收款方。",
     "matchingDescription": "文本匹配的交易会设置为此收款方。您自己选择的收款方绝不会被替换。",
     "addMatchingRule": "添加规则",
-    "removeMatchingRule": "删除规则“{{pattern}}”",
     "unused": "暂无交易。",
     "transactionCount_one": "{{count}} 笔交易",
     "transactionCount_other": "{{count}} 笔交易",

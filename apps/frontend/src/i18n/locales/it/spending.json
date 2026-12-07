@@ -1268,7 +1268,6 @@
     "matchingEmpty": "Nessuna regola imposta ancora questo beneficiario.",
     "matchingDescription": "Le transazioni il cui testo corrisponde ricevono questo beneficiario. Un beneficiario scelto da te non viene mai sostituito.",
     "addMatchingRule": "Aggiungi regola",
-    "removeMatchingRule": "Rimuovi la regola «{{pattern}}»",
     "unused": "Ancora nessuna transazione.",
     "transactionCount_one": "{{count}} transazione",
     "transactionCount_many": "{{count}} transazioni",

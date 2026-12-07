@@ -1207,7 +1207,6 @@
     "matchingEmpty": "No rule sets this payee yet.",
     "matchingDescription": "Transactions whose text matches get this payee. A payee you chose yourself is never replaced.",
     "addMatchingRule": "Add rule",
-    "removeMatchingRule": "Remove rule \"{{pattern}}\"",
     "unused": "No transactions yet.",
     "transactionCount_one": "{{count}} transaction",
     "transactionCount_other": "{{count}} transactions",
