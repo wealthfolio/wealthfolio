@@ -88,9 +88,14 @@ export function PayeeSheet({
 
   const save = async () => {
     try {
+      // A name that a merged payee had gives the payee it was merged into.
+      const added = payee ? undefined : await create.mutateAsync({ name: trimmed, icon, color });
       if (payee) await update.mutateAsync({ id: payee.id, patch });
-      else await create.mutateAsync({ name: trimmed, icon, color });
-      toast.success(t("spending:payees.saved", { name: trimmed }));
+      toast.success(
+        added && added.name !== trimmed
+          ? t("spending:payees.belongsTo", { name: trimmed, target: added.name })
+          : t("spending:payees.saved", { name: trimmed }),
+      );
       onClose();
     } catch {
       // The mutation reports the error; the sheet stays open to try again.

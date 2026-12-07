@@ -14,9 +14,18 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetScreen,
+  SheetScreenTrigger,
+  SheetTitle,
+  SheetTrigger,
+  useInSheetNavigation,
 } from "@wealthfolio/ui";
 
 import { useNameComparator } from "@/hooks/use-name-comparator";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { cn } from "@/lib/utils";
 
 import { usePayeeIndex, usePayees } from "../hooks/use-payees";
@@ -42,9 +51,11 @@ interface PayeeCommandProps {
   onClear?: () => void;
   /** Offers to find the payee again from rules and the imported name. */
   onResume?: () => void;
+  /** Fills a phone's sheet instead of sizing itself for a popover. */
+  fillsSheet?: boolean;
 }
 
-/** The searchable list of payees, for any popover. */
+/** The searchable list of payees, for any popover or sheet. */
 export function PayeeCommand({
   selectedId,
   excludedId,
@@ -53,6 +64,7 @@ export function PayeeCommand({
   suggestedName,
   onClear,
   onResume,
+  fillsSheet = false,
 }: PayeeCommandProps) {
   const { t } = useTranslation();
   const compareNames = useNameComparator();
@@ -84,7 +96,13 @@ export function PayeeCommand({
   const showResume = onResume && needle === "";
 
   return (
-    <Command shouldFilter={false}>
+    <Command
+      shouldFilter={false}
+      className={cn(
+        fillsSheet &&
+          "h-auto min-h-0 flex-auto rounded-none bg-transparent [&_[data-slot=command-input-wrapper]]:shrink-0",
+      )}
+    >
       <CommandInput
         placeholder={t(
           canCreate
@@ -95,7 +113,12 @@ export function PayeeCommand({
         onValueChange={setSearch}
         maxLength={MAX_PAYEE_NAME_LENGTH}
       />
-      <CommandList>
+      {found.length > MAX_LISTED && (
+        <p className="text-muted-foreground shrink-0 border-b px-3 py-2 text-center text-xs">
+          {t("spending:payees.typeToNarrow")}
+        </p>
+      )}
+      <CommandList className={cn(fillsSheet && "max-h-none min-h-0 flex-auto")}>
         {showSuggested && (
           <CommandGroup>
             <CommandItem
@@ -185,14 +208,25 @@ export function PayeeCommand({
   );
 }
 
-/** The list in a popover that closes on a choice. */
+/**
+ * The list in a popover that closes on a choice. On phones it is a sheet, as
+ * the category list is: a screen of the form's sheet, or a bottom sheet.
+ */
 export function PayeePopover({
   trigger,
+  title,
   onSelect,
   onClear,
   onResume,
   ...command
-}: PayeeCommandProps & { trigger: ReactElement }) {
+}: PayeeCommandProps & {
+  trigger: ReactElement;
+  /** The sheet's title on phones; a field's own label, so the two match. */
+  title?: string;
+}) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
+  const inSheetNavigation = useInSheetNavigation();
   const [open, setOpen] = useState(false);
   const closing = <Args extends unknown[]>(action: (...args: Args) => void) => {
     return (...args: Args) => {
@@ -200,16 +234,50 @@ export function PayeePopover({
       action(...args);
     };
   };
+  const list = (
+    <PayeeCommand
+      {...command}
+      fillsSheet={isMobile || inSheetNavigation}
+      onSelect={closing(onSelect)}
+      onClear={onClear && closing(onClear)}
+      onResume={onResume && closing(onResume)}
+    />
+  );
+  const sheetTitle = title ?? t("spending:payees.select");
+
+  if (inSheetNavigation) {
+    return (
+      <>
+        <SheetScreenTrigger render={trigger} open={open} onOpenChange={setOpen} />
+        <SheetScreen open={open} onOpenChange={setOpen} title={sheetTitle}>
+          {list}
+        </SheetScreen>
+      </>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetTrigger render={trigger} />
+        <SheetContent
+          side="bottom"
+          className="mx-1 flex flex-col gap-0 overflow-hidden rounded-t-4xl p-0 [--overlay-max-height:85dvh]"
+        >
+          <SheetHeader className="shrink-0 border-b px-4 py-4 pe-16 text-start">
+            <SheetTitle>{sheetTitle}</SheetTitle>
+          </SheetHeader>
+          {list}
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={trigger} />
       <PopoverContent className="w-70 p-0" align="start">
-        <PayeeCommand
-          {...command}
-          onSelect={closing(onSelect)}
-          onClear={onClear && closing(onClear)}
-          onResume={onResume && closing(onResume)}
-        />
+        {list}
       </PopoverContent>
     </Popover>
   );
@@ -327,6 +395,7 @@ export function PayeeField({
       onSelect={onChange}
       onClear={canClear ? () => onChange(null) : undefined}
       onResume={onResume}
+      title={rowLabel}
       trigger={
         <Button
           type="button"

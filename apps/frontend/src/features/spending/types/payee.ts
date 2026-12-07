@@ -97,3 +97,9 @@ export interface PayeeBrand {
 
 /** A payee a form holds: one that exists, or a name to create on save. */
 export type PayeeValue = { id: string } | { name: string };
+
+/** A transaction's payee as the user set it by hand; null when they cleared it. */
+export interface HandPayee {
+  activityId: string;
+  payeeId: string | null;
+}

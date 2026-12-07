@@ -1057,6 +1057,101 @@ describe("SpendingTransactionsTab payees", () => {
     expect(mocks.offerPayee).not.toHaveBeenCalled();
   });
 
+  it("offers to undo a reset, which sets each payee by hand as it was", async () => {
+    mocks.moreItems = [
+      { ...mocks.moreItems[0], id: "w-1", payeeByHand: true, payee: { id: "p-1", name: "Cafe" } },
+      { ...mocks.moreItems[0], id: "w-2", payeeByHand: true, payee: null },
+      { ...mocks.moreItems[0], id: "w-3", payeeByHand: true, payee: { id: "p-1", name: "Cafe" } },
+      { ...mocks.moreItems[0], id: "w-4", payeeByHand: false, payee: { id: "p-1", name: "Cafe" } },
+    ];
+    render(<SpendingTransactionsTab />);
+    for (const id of ["w-1", "w-2", "w-3", "w-4"]) {
+      fireEvent.click(await screen.findByTestId(`select-${id}`));
+    }
+    await act(async () => mocks.bulkProps?.onResumePayee?.());
+    expect(mocks.resumePayees).toHaveBeenCalledExactlyOnceWith(["w-1", "w-2", "w-3"]);
+    expect(mocks.setPayees).not.toHaveBeenCalled();
+    const [, options] = mocks.toastSuccess.mock.lastCall as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ];
+    expect(options.action.label).toBe("spending:payeeSuggestions.undo");
+
+    await act(async () => options.action.onClick());
+    // One call per payee, and one for the rows the user had cleared. The reset
+    // changed no category, so neither does putting the payees back.
+    expect(mocks.setPayees.mock.calls).toEqual([
+      [{ activityIds: ["w-1", "w-3"], payee: { id: "p-1" }, categorize: false }],
+      [{ activityIds: ["w-2"], payee: null, categorize: false }],
+    ]);
+    // Putting a payee back is not a new choice to follow up on.
+    expect(mocks.offerPayee).not.toHaveBeenCalled();
+  });
+
+  it("keeps a payee chosen by hand after the reset when the reset is undone", async () => {
+    const row = (id: string, payeeByHand: boolean, payee: string) => ({
+      ...mocks.moreItems[0],
+      id,
+      payeeByHand,
+      payee: { id: payee, name: payee },
+    });
+    mocks.moreItems = [row("w-1", true, "p-1"), row("w-2", true, "p-1")];
+    const { rerender } = render(<SpendingTransactionsTab />);
+    for (const id of ["w-1", "w-2"]) {
+      fireEvent.click(await screen.findByTestId(`select-${id}`));
+    }
+    await act(async () => mocks.bulkProps?.onResumePayee?.());
+    const [, options] = mocks.toastSuccess.mock.lastCall as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    // The reset found a payee for one row, and the user then chose another for the other.
+    mocks.moreItems = [row("w-1", false, "p-9"), row("w-2", true, "p-2")];
+    rerender(<SpendingTransactionsTab />);
+
+    await act(async () => options.action.onClick());
+    expect(mocks.setPayees.mock.calls).toEqual([
+      [{ activityIds: ["w-1"], payee: { id: "p-1" }, categorize: false }],
+    ]);
+  });
+
+  it("puts the other payees back when one of them fails on undo", async () => {
+    const byHand = (id: string, payee: string) => ({
+      ...mocks.moreItems[0],
+      id,
+      payeeByHand: true,
+      payee: { id: payee, name: payee },
+    });
+    mocks.moreItems = [byHand("w-1", "p-1"), byHand("w-2", "p-2"), byHand("w-3", "p-3")];
+    render(<SpendingTransactionsTab />);
+    for (const id of ["w-1", "w-2", "w-3"]) {
+      fireEvent.click(await screen.findByTestId(`select-${id}`));
+    }
+    await act(async () => mocks.bulkProps?.onResumePayee?.());
+    const [, options] = mocks.toastSuccess.mock.lastCall as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    mocks.toastSuccess.mockClear();
+    mocks.setPayees
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("gone"))
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => options.action.onClick());
+    expect(mocks.setPayees.mock.lastCall).toEqual([
+      { activityIds: ["w-3"], payee: { id: "p-3" }, categorize: false },
+    ]);
+    expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("setCount"));
+  });
+
+  it("offers no undo for a payee change that reset nothing", async () => {
+    render(<SpendingTransactionsTab />);
+    fireEvent.click(await screen.findByTestId("select-w-1"));
+    await act(async () => mocks.bulkProps?.onSetPayee(null));
+    expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith(expect.any(String), undefined);
+  });
+
   it("offers similar rows after one row gets a payee, once it is saved", async () => {
     render(<SpendingTransactionsTab />);
     const click = async (id: string) =>

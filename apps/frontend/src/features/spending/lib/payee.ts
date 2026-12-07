@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+
 import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
 
 /** In a payee filter, the transactions without a payee. */
@@ -67,4 +69,15 @@ export async function resolvePayeeId(
 export function payeeNamed(payees: readonly Payee[], name: string, exceptId?: string) {
   const needle = nameKey(name);
   return payees.find((payee) => payee.id !== exceptId && nameKey(payee.name) === needle);
+}
+
+/** How long a toast that can undo a payee change stays. */
+const UNDO_DURATION = 12_000;
+
+/** The options of a toast that offers to undo a payee change. */
+export function payeeUndoToast(t: TFunction, undo: () => void) {
+  return {
+    duration: UNDO_DURATION,
+    action: { label: t("spending:payeeSuggestions.undo"), onClick: undo },
+  };
 }

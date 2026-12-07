@@ -71,12 +71,13 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
   const spending = flow === "spending";
   const payeeIds = useMemo(() => [payee.id], [payee.id]);
 
-  const { data: period } = useSpendingInsight({
+  const periodQuery = useSpendingInsight({
     startDate: range.start.toISOString(),
     endDate: range.end.toISOString(),
     compare: "prior",
     payeeIds,
   });
+  const { data: period } = periodQuery;
   const year = useMemo(() => {
     const end = getZonedDateParts(range.end, timezone);
     const start = addCalendarMonths({ ...end, day: 1 }, -11);
@@ -86,12 +87,23 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
       payeeIds,
     };
   }, [range.end, timezone, payeeIds]);
-  const { data: lastYear } = useSpendingInsight(year);
-  const { data: usage } = usePayeeUsage();
+  const yearQuery = useSpendingInsight(year);
+  const { data: lastYear } = yearQuery;
+  const usageQuery = usePayeeUsage();
+  const { data: usage } = usageQuery;
+  // A figure that failed with nothing to show would stay a placeholder.
+  const failedQueries = [periodQuery, yearQuery, usageQuery].filter(
+    (query) => query.isError && query.data === undefined,
+  );
+  const yearFailed = yearQuery.isError && lastYear === undefined;
+  const usageFailed = usageQuery.isError && usage === undefined;
   const allTime = usage?.get(payee.id);
 
   const currency = period?.currency ?? lastYear?.currency;
   const money = (value: number) => (currency ? text.money(value, currency) : "—");
+  // Usage is in the base currency, so it does not wait for the insights.
+  const usageCurrency = settings?.baseCurrency ?? currency;
+  const usageMoney = (value: number) => (usageCurrency ? text.money(value, usageCurrency) : "—");
   const delta = spending ? period?.headline.deltaVsPriorPct : null;
   const months = lastYear?.period.months ?? [];
   const byMonth = new Map(
@@ -204,6 +216,22 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          {failedQueries.length > 0 && (
+            <div
+              role="alert"
+              className="bg-muted/50 flex items-center justify-between gap-3 rounded-md p-4 text-sm"
+            >
+              {t("spending:payeeInsight.loadError")}
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={() => failedQueries.forEach((query) => void query.refetch())}
+              >
+                {t("common:retry")}
+              </Button>
+            </div>
+          )}
           <section>
             <p className="text-muted-foreground text-xs">
               {formatCalendarDate(startKey, {
@@ -219,7 +247,13 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
               })}
             </p>
             <p className="text-3xl font-semibold tracking-tight tabular-nums">
-              {currency ? text.money(amount, currency) : <Skeleton className="h-9 w-32" />}
+              {currency ? (
+                text.money(amount, currency)
+              ) : failedQueries.length > 0 ? (
+                "—"
+              ) : (
+                <Skeleton className="h-9 w-32" />
+              )}
             </p>
             <p className="text-muted-foreground text-sm">
               {t("spending:payeeInsight.transactionsAverage", {
@@ -242,7 +276,7 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
           <section className="grid grid-cols-2 gap-2">
             <Figure
               label={t("spending:payeeInsight.lastYear")}
-              value={lastYear ? money(yearTotal) : undefined}
+              value={yearFailed ? "—" : lastYear ? money(yearTotal) : undefined}
               detail={
                 lastYear
                   ? t("spending:payeeInsight.perMonth", { amount: money(yearTotal / 12) })
@@ -251,7 +285,13 @@ export function PayeeInsightSheet({ row, flow, range, timezone, onClose }: Payee
             />
             <Figure
               label={t("spending:payeeInsight.allTime")}
-              value={allTime ? money(spending ? allTime.spent : allTime.income) : undefined}
+              value={
+                usageFailed
+                  ? "—"
+                  : allTime
+                    ? usageMoney(spending ? allTime.spent : allTime.income)
+                    : undefined
+              }
               detail={
                 allTime
                   ? t("spending:payees.transactionCount", { count: allTime.transactionCount })

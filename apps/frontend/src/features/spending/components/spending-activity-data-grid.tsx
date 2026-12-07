@@ -68,9 +68,10 @@ import {
   validateSpendingRows,
   type SpendingGridRow,
 } from "../lib/spending-grid";
+import { payeeUndoToast } from "../lib/payee";
 import { hasPayee, toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
-import type { PayeeValue } from "../types/payee";
+import type { HandPayee, PayeeValue } from "../types/payee";
 import { PayeeCommand, PayeePopover } from "./payee-picker";
 import { flattenTaxonomy } from "./quick-categorize-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
@@ -169,6 +170,8 @@ interface SpendingActivityDataGridProps extends SpendingGridRowActions {
   /** Both save at once, apart from the grid's edits, and say if they did. */
   onSetPayee: (activityIds: string[], payee: PayeeValue | null) => Promise<boolean>;
   onResumePayee: (activityIds: string[]) => Promise<boolean>;
+  /** Sets payees by hand again, as they were before they were reset. */
+  onRestorePayees: (payees: HandPayee[]) => void;
   items: CashActivity[];
   /** Spending accounts, including inactive ones that rows may still use. */
   accounts: Account[];
@@ -193,6 +196,7 @@ interface SpendingActivityDataGridProps extends SpendingGridRowActions {
 export function SpendingActivityDataGrid({
   onSetPayee,
   onResumePayee,
+  onRestorePayees,
   items,
   accounts,
   categories,
@@ -234,12 +238,20 @@ export function SpendingActivityDataGrid({
   );
   /** Payees are saved at once, apart from the grid's edits. */
   const changePayees = useCallback(
-    async (ids: string[], change: (ids: string[]) => Promise<boolean>) => {
+    async (
+      ids: string[],
+      change: (ids: string[]) => Promise<boolean>,
+      /** What the change replaced, when it can be put back. */
+      replaced?: HandPayee[],
+    ) => {
       if (ids.length > 0 && (await change(ids))) {
-        sonnerToast.success(t("spending:payees.setCount", { count: ids.length }));
+        sonnerToast.success(
+          t("spending:payees.setCount", { count: ids.length }),
+          replaced && payeeUndoToast(t, () => onRestorePayees(replaced)),
+        );
       }
     },
-    [t],
+    [t, onRestorePayees],
   );
   const serverRows = useMemo(
     () => items.map((item) => toSpendingGridRow(item, accountById.get(item.accountId))),
@@ -1017,7 +1029,15 @@ export function SpendingActivityDataGrid({
               onClear={() => changePayees(payeeRowIds, (ids) => onSetPayee(ids, null))}
               onResume={
                 handPayeeRowIds.length > 0
-                  ? () => changePayees(handPayeeRowIds, onResumePayee)
+                  ? () =>
+                      changePayees(
+                        handPayeeRowIds,
+                        onResumePayee,
+                        handPayeeRowIds.map((activityId) => ({
+                          activityId,
+                          payeeId: itemsById.get(activityId)?.payee?.id ?? null,
+                        })),
+                      )
                   : undefined
               }
               trigger={

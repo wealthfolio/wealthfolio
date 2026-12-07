@@ -10,6 +10,9 @@ import { PayeeInsightSheet } from "./payee-insight-sheet";
 const mocks = vi.hoisted(() => ({
   requests: [] as SpendingInsightRequest[],
   editor: vi.fn(),
+  failed: [] as ("period" | "year")[],
+  usageFailed: false,
+  refetch: vi.fn(),
 }));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
@@ -27,29 +30,34 @@ vi.mock("../../payee-sheet", () => ({
 vi.mock("../../../hooks/use-spending-insight", () => ({
   useSpendingInsight: (request: SpendingInsightRequest) => {
     mocks.requests.push(request);
+    if (mocks.failed.includes(request.compare ? "period" : "year")) {
+      return { data: undefined, isError: true, refetch: mocks.refetch };
+    }
     return { data: request.compare ? periodInsight : yearInsight };
   },
 }));
 vi.mock("../../../hooks/use-payees", () => ({
   usePayeeIndex: () =>
     new Map([["p-1", { id: "p-1", name: "Corner Cafe", brandLogo: null, mergedIds: [] }]]),
-  usePayeeUsage: () => ({
-    data: new Map([
-      [
-        "p-1",
-        {
-          payeeId: "p-1",
-          transactionCount: 40,
-          spent: 900,
-          income: 0,
-          lastDate: "2026-11-20T12:00:00Z",
-          importedNames: [],
-          missingRates: false,
-        },
-      ],
-    ]),
-  }),
+  usePayeeUsage: () =>
+    mocks.usageFailed ? { data: undefined, isError: true, refetch: mocks.refetch } : usage,
 }));
+const usage = {
+  data: new Map([
+    [
+      "p-1",
+      {
+        payeeId: "p-1",
+        transactionCount: 40,
+        spent: 900,
+        income: 0,
+        lastDate: "2026-11-20T12:00:00Z",
+        importedNames: [],
+        missingRates: false,
+      },
+    ],
+  ]),
+};
 
 const months = Array.from(
   { length: 12 },
@@ -106,6 +114,9 @@ function renderSheet(onClose = vi.fn(), range = december) {
 
 beforeEach(() => {
   mocks.requests = [];
+  mocks.failed = [];
+  mocks.usageFailed = false;
+  mocks.refetch.mockReset();
   localStorage.clear();
 });
 
@@ -181,4 +192,52 @@ it("gives the start its year when the period spans years", () => {
     months: 37,
   });
   expect(sheet.getByText("Dec 2, 2023 – Dec 2, 2026")).toBeInTheDocument();
+});
+
+it("says a figure could not load, keeps the ones that did, and reads it again", async () => {
+  mocks.failed = ["year"];
+  const sheet = renderSheet();
+  expect(sheet.getByRole("alert")).toHaveTextContent("This payee's figures could not load.");
+  // No figure waits for ever in its place, and what loaded stays.
+  expect(sheet.getByText("Last 12 months").nextElementSibling).toHaveTextContent("—");
+  expect(sheet.queryByRole("img")).not.toBeInTheDocument();
+  expect(sheet.getByText("$80.00")).toBeInTheDocument();
+  expect(sheet.getByText("Coffee")).toBeInTheDocument();
+  expect(sheet.getByText("$900.00")).toBeInTheDocument();
+  expect(sheet.getByRole("link", { name: "4 transactions" })).toBeInTheDocument();
+
+  await userEvent.setup().click(sheet.getByRole("button", { name: "Retry" }));
+  expect(mocks.refetch).toHaveBeenCalledOnce();
+});
+
+it("keeps the year's figures when only the period failed", () => {
+  mocks.failed = ["period"];
+  const sheet = renderSheet();
+  expect(sheet.getByRole("alert")).toBeInTheDocument();
+  expect(sheet.getByText("$80.00")).toBeInTheDocument();
+  expect(sheet.getByRole("img")).toBeInTheDocument();
+  expect(sheet.queryByText("Coffee")).not.toBeInTheDocument();
+});
+
+it("shows a dash for the period when neither insight loaded", () => {
+  mocks.failed = ["period", "year"];
+  const sheet = renderSheet();
+  expect(sheet.getByRole("alert")).toBeInTheDocument();
+  expect(sheet.getByText("Last 12 months").nextElementSibling).toHaveTextContent("—");
+  expect(sheet.queryByText("$80.00")).not.toBeInTheDocument();
+  // Usage is in the base currency, so it needs neither insight.
+  expect(sheet.getByText("All time").nextElementSibling).toHaveTextContent("$900.00");
+  expect(sheet.getByRole("link", { name: "4 transactions" })).toBeInTheDocument();
+});
+
+it("keeps the figures that loaded when only the all-time one failed", async () => {
+  mocks.usageFailed = true;
+  const sheet = renderSheet();
+  expect(sheet.getByRole("alert")).toHaveTextContent("This payee's figures could not load.");
+  expect(sheet.getByText("$80.00")).toBeInTheDocument();
+  expect(sheet.getAllByText("Last 12 months").length).toBeGreaterThan(0);
+  expect(sheet.getByText("All time").nextElementSibling).toHaveTextContent("—");
+
+  await userEvent.setup().click(sheet.getByRole("button", { name: "Retry" }));
+  expect(mocks.refetch).toHaveBeenCalledOnce();
 });

@@ -207,7 +207,7 @@ describe("what it shows", () => {
     mocks.get.mockRejectedValueOnce(new Error("offline"));
     const { container, user } = renderCard(overview());
     // Queued before the overview, so the first read fails.
-    expect(await screen.findByText("Subscriptions could not load.")).toBeInTheDocument();
+    expect(await screen.findByText("Recurring payments could not load.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No recurring payments yet")).toBeInTheDocument();
     expect(container).not.toHaveTextContent("$");
