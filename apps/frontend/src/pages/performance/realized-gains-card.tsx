@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
   Icons,
+  QuantityDisplay,
   Skeleton,
   useAmountFormatting,
   useDateFormatting,
@@ -165,7 +166,8 @@ function kindLabel(sale: RealizedSale, t: ReturnType<typeof useTranslation>["t"]
 function GroupRows({ group, currency }: { group: RealizedGroup; currency: string }) {
   const { t } = useTranslation();
   const { formatCalendarDate } = useDateFormatting();
-  const { formatDecimal, formatQuantity } = useNumberFormatting();
+  const { formatDecimal } = useNumberFormatting();
+  const { isBalanceHidden } = useBalancePrivacy();
   const [isOpen, setIsOpen] = useState(false);
   return (
     <>
@@ -209,9 +211,9 @@ function GroupRows({ group, currency }: { group: RealizedGroup; currency: string
               className="bg-muted/40 text-muted-foreground border-b text-xs"
             >
               <td className="py-1.5 ps-5 pe-2">
-                {[formatCalendarDate(sale.date), formatQuantity(sale.quantity), kind]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {`${formatCalendarDate(sale.date)} · `}
+                <QuantityDisplay value={sale.quantity} isHidden={isBalanceHidden} />
+                {kind && ` · ${kind}`}
               </td>
               <td className="hidden sm:table-cell" />
               <td className="hidden px-2 text-end sm:table-cell">

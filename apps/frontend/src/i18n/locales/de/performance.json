@@ -53,7 +53,7 @@
     "method_mixed": "Den Positionen zugeordnet nach der Kostenbasis-Methode jedes Kontos.",
     "export": "Exporte öffnen",
     "unknown_note": "Einige Verkäufe haben keinen Betrag in {{currency}} und sind in den Summen nicht enthalten.",
-    "holdings_note": "Über Bestände geführte Konten erfassen keine Verkäufe und sind daher nicht enthalten.",
+    "holdings_note": "Über Bestände geführte Konten erfassen ihre Verkäufe nicht, daher können hier einige fehlen.",
     "incomplete_note": "Einige Konten werden noch berechnet oder konnten nicht berechnet werden, daher können diese Verkäufe unvollständig sein.",
     "empty": "Keine Verkäufe in diesem Zeitraum.",
     "error": "Realisierte Gewinne konnten nicht geladen werden."

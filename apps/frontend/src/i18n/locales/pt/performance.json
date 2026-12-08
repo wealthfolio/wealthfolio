@@ -53,7 +53,7 @@
     "method_mixed": "Associadas a lotes pelo método de custo de cada conta.",
     "export": "Abrir exportações",
     "unknown_note": "Algumas vendas não têm valor em {{currency}} e não entram nos totais.",
-    "holdings_note": "As contas acompanhadas por posições não registam vendas, por isso não são incluídas.",
+    "holdings_note": "As contas acompanhadas por posições não registam as suas vendas, por isso algumas podem faltar aqui.",
     "incomplete_note": "Algumas contas ainda estão a ser calculadas ou não puderam ser calculadas, por isso estas vendas podem estar incompletas.",
     "empty": "Sem vendas neste período.",
     "error": "Não foi possível carregar os ganhos realizados."

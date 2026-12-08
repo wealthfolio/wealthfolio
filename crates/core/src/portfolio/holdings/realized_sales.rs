@@ -123,6 +123,13 @@ pub fn realized_sales(
     base: &str,
 ) -> RealizedSales {
     let accounts: HashSet<&str> = account_ids.iter().map(String::as_str).collect();
+    // As on Holdings, an unavailable account shows nothing: its stored sales
+    // may be left from before a calculation failed.
+    let available: HashSet<&str> = accounts
+        .iter()
+        .copied()
+        .filter(|id| read.unavailable_reason(id).is_none())
+        .collect();
     let timezone = parse_user_timezone_or_default(&read.timezone);
     let rejected: HashSet<&str> = read
         .issues
@@ -134,7 +141,7 @@ pub fn realized_sales(
         .activities
         .iter()
         .filter(|activity| {
-            accounts.contains(activity.account_id.as_str())
+            available.contains(activity.account_id.as_str())
                 && realizes(activity)
                 && !rejected.contains(activity.id.as_str())
                 && activity_date_in_tz(activity.activity_date, timezone) <= read.day
@@ -520,5 +527,19 @@ mod tests {
 
         valued.failed_accounts.insert("broker".to_string());
         assert_eq!(reasons(&valued), vec![("unavailable", "PROJECTION_FAILED")]);
+    }
+
+    #[test]
+    fn an_unavailable_account_shows_no_sales_as_on_holdings() {
+        let mut read = read(
+            vec![activity("sell-1", "broker", "SELL", "2026-03-14")],
+            vec![slice("sell-1", "lot-a", "2026-03-14", dec!(100), dec!(150))],
+        );
+        read.failed_accounts.insert("broker".to_string());
+
+        let result = realized_sales(&read, &accounts(), None, day("2026-12-31"), "USD");
+
+        assert!(result.sales.is_empty());
+        assert_eq!(result.incomplete_accounts.len(), 1);
     }
 }

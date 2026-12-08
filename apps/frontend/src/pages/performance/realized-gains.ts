@@ -137,6 +137,8 @@ export function realizedBars(
     const bar = bars[key - firstKey];
     if (bar) bar.gain += sale.realizedGain;
   }
+  // Gains that cancel out leave a float residue that would draw a full bar.
+  for (const bar of bars) bar.gain = Math.round(bar.gain * 1e6) / 1e6;
   return bars;
 }
 
