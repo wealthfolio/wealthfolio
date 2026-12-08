@@ -49,8 +49,10 @@ pub trait TaxonomyRepositoryTrait: Send + Sync {
     async fn bulk_create_categories(&self, categories: Vec<NewCategory>) -> Result<usize>;
     /// Applies an import merge in one transaction. `matches` pairs every matched
     /// category as the merge was planned from with the same category as the file
-    /// leaves it; each must still be as planned and hold its key alone, and only
-    /// its name, colour and description change. `creates` are added parent first.
+    /// leaves it; each must still have the planned id, name, colour and
+    /// description and hold its key alone, and only its name, colour and
+    /// description change. Its place is not compared: the merge leaves it where it
+    /// is, and a new category goes under it there. `creates` are added parent first.
     async fn merge_categories(
         &self,
         taxonomy_id: &str,

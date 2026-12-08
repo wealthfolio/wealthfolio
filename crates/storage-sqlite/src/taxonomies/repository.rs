@@ -675,12 +675,16 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                 let mut user_rows_change = !creates.is_empty();
                 let now = chrono::Utc::now().to_rfc3339();
                 // The merge was planned outside this transaction, from the rows
-                // then present. A matched row that is gone or no longer as planned,
-                // or whose key another row now shares, was changed since, and so
-                // was a key planned as new that exists now: refuse rather than
-                // apply a stale plan or overwrite the newer edit. A new category
-                // may sit under any match, so every one is checked, not only those
-                // the file changes.
+                // then present. A matched row that is gone, whose id, name, colour
+                // or description differs from the plan, or whose key another row
+                // now shares, was changed since, and so was a key planned as new
+                // that exists now: refuse rather than apply a stale plan or
+                // overwrite the newer edit. A new category may sit under any
+                // match, so every one is checked, not only those the file changes.
+                // A match's place is not compared: the merge never moves it, so a
+                // move made after planning stands, and a new category goes under
+                // the match wherever it is. Only a new category's order among its
+                // siblings was fixed when the merge was planned.
                 let changed = || {
                     wealthfolio_core::errors::DatabaseError::UniqueViolation(
                         "The classification changed during the import; import the file again"
