@@ -1340,14 +1340,6 @@ fn apply_replay_attempt_tx(
         }
     }
 
-    if events
-        .iter()
-        .zip(&wrote)
-        .any(|((entity, ..), wrote)| *wrote && replay_can_nest_a_weight(*entity))
-    {
-        lift_shared_categories_to_top_level(conn).map_err(ReplayAttemptError::Failed)?;
-    }
-
     let violations = collect_foreign_key_violations_tx(conn, fk_check_tables.iter().copied())
         .map_err(ReplayAttemptError::Failed)?;
     if violations.is_empty() {
@@ -2196,11 +2188,12 @@ fn model_to_sql_fields<T: serde::Serialize>(
 /// Where a target weights top-level categories only, a local move beneath
 /// another is refused for a category a target gives a share above 0%. Two
 /// devices can still cross, one moving a category while the other gives it a
-/// share, and the bundle and the weight may replay in either order. So at the
-/// end of a replay transaction that applied either, such a category goes back to
-/// the top level, where the refused move would have left it. Every device that
-/// holds both does the same, so none needs telling; a 0% weight on a nested
-/// category is left for the next target save to drop.
+/// share, and the bundle and the weight may replay in either order. So after
+/// either is applied, such a category goes back to the top level, where the
+/// refused move would have left it. Every device replaying the same events does
+/// the same after each one, however they are split into pages, so none needs
+/// telling; a 0% weight on a nested category is left for the next target save
+/// to drop.
 fn lift_shared_categories_to_top_level(conn: &mut SqliteConnection) -> Result<()> {
     use crate::schema::{allocation_target_weights as weights, taxonomy_categories};
     let shared: Vec<(String, String)> = taxonomy_categories::table
@@ -2245,6 +2238,31 @@ fn replay_can_nest_a_weight(entity: SyncEntity) -> bool {
     )
 }
 
+/// A bundle that removes a category a target weights wins over the weight, on
+/// every device and in either order: a device that had already removed it
+/// dead-letters the weight when it arrives. The weights go first, on the removed
+/// categories and the descendants their removal cascades to, as the weight's
+/// `RESTRICT` key would refuse the removal, and batch replay, which defers keys,
+/// would leave the weight orphaned. `removed` follows `taxonomy_id = ...` in a
+/// `WHERE` on `taxonomy_categories`.
+fn delete_weights_of_removed_categories(
+    conn: &mut SqliteConnection,
+    taxonomy_id: &str,
+    removed: &str,
+) -> Result<()> {
+    let sql = format!(
+        "DELETE FROM allocation_target_weights WHERE taxonomy_id = '{tid}' AND category_id IN          (WITH RECURSIVE removed(id) AS (         SELECT \"id\" FROM taxonomy_categories WHERE taxonomy_id = '{tid}'{removed}          UNION SELECT c.id FROM taxonomy_categories c JOIN removed ON c.parent_id = removed.id          WHERE c.taxonomy_id = '{tid}') SELECT id FROM removed)",
+        tid = escape_sqlite_str(taxonomy_id)
+    );
+    let deleted = diesel::sql_query(sql)
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    if deleted > 0 {
+        mark_table_incremental_applied_tx(conn, "allocation_target_weights")?;
+    }
+    Ok(())
+}
+
 /// Apply a custom taxonomy bundle event (create/update/delete).
 /// For create/update: upserts taxonomy row, upserts each category, deletes stale categories.
 /// For delete: deletes custom taxonomy rows, or only categories for seeded system taxonomies.
@@ -2268,36 +2286,23 @@ fn apply_custom_taxonomy_event(
             String::new()
         }
     };
-    // A category an allocation target still weights stays, with its ancestors,
-    // whose removal would cascade to it. Removing it would orphan the weight:
-    // replay defers foreign keys and does not check the weights table.
-    let removable = |column: &str| {
-        format!(
-            "{} AND {column} NOT IN (WITH RECURSIVE kept(id) AS (             SELECT category_id FROM allocation_target_weights WHERE taxonomy_id = '{tid}'              UNION SELECT c.parent_id FROM taxonomy_categories c JOIN kept ON c.id = kept.id              WHERE c.taxonomy_id = '{tid}' AND c.parent_id IS NOT NULL) SELECT id FROM kept)",
-            only_user_rows(column),
-            tid = escape_sqlite_str(taxonomy_id)
-        )
-    };
     match op {
         SyncOperation::Delete => {
             let sweeps_categories = is_syncable_system_taxonomy_id(taxonomy_id);
             tombstone_spending_children_for_removed_categories(
                 conn,
                 taxonomy_id,
-                &if sweeps_categories {
-                    removable("category_id")
-                } else {
-                    only_user_rows("category_id")
-                },
+                &only_user_rows("category_id"),
                 event_id,
                 client_timestamp,
                 seq,
             )?;
             let sql = if sweeps_categories {
+                delete_weights_of_removed_categories(conn, taxonomy_id, &only_user_rows("\"id\""))?;
                 format!(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
                     escape_sqlite_str(taxonomy_id),
-                    removable("\"id\"")
+                    only_user_rows("\"id\"")
                 )
             } else {
                 format!(
@@ -2395,15 +2400,16 @@ fn apply_custom_taxonomy_event(
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
-                    &removable("category_id"),
+                    &only_user_rows("category_id"),
                     event_id,
                     client_timestamp,
                     seq,
                 )?;
+                delete_weights_of_removed_categories(conn, taxonomy_id, &only_user_rows("\"id\""))?;
                 let sql = format!(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
                     escape_sqlite_str(taxonomy_id),
-                    removable("\"id\"")
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -2413,7 +2419,7 @@ fn apply_custom_taxonomy_event(
                 let category_clause = format!(
                     "AND category_id NOT IN ({}){}",
                     placeholders,
-                    removable("category_id")
+                    only_user_rows("category_id")
                 );
                 tombstone_spending_children_for_removed_categories(
                     conn,
@@ -2423,11 +2429,20 @@ fn apply_custom_taxonomy_event(
                     client_timestamp,
                     seq,
                 )?;
+                delete_weights_of_removed_categories(
+                    conn,
+                    taxonomy_id,
+                    &format!(
+                        " AND \"id\" NOT IN ({}){}",
+                        placeholders,
+                        only_user_rows("\"id\"")
+                    ),
+                )?;
                 let sql = format!(
                     "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({}){}",
                     escape_sqlite_str(taxonomy_id),
                     placeholders,
-                    removable("\"id\"")
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -2864,6 +2879,9 @@ fn apply_remote_event_lww_tx(
         }
 
         if applied_entity_change {
+            if replay_can_nest_a_weight(entity) {
+                lift_shared_categories_to_top_level(conn)?;
+            }
             upsert_entity_metadata_tx(
                 conn,
                 entity,
@@ -3482,7 +3500,7 @@ impl AppSyncRepository {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
-                let applied = apply_remote_event_lww_tx(
+                apply_remote_event_lww_tx(
                     conn,
                     &sync_state.broker_activity_patches,
                     entity,
@@ -3502,11 +3520,7 @@ impl AppSyncRepository {
                         seq_value,
                         err,
                     )
-                })?;
-                if applied && replay_can_nest_a_weight(entity) {
-                    lift_shared_categories_to_top_level(conn)?;
-                }
-                Ok(applied)
+                })
             })
             .await
     }
@@ -11152,7 +11166,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bundle_keeps_a_weighted_category_and_its_parent() {
+    async fn a_bundle_that_removes_a_weighted_category_removes_its_weight() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
@@ -11187,8 +11201,8 @@ mod tests {
         ))
         .expect("insert target weight");
 
-        // Another device's bundle no longer holds any of them; only the
-        // category nothing weights goes.
+        // Another device's bundle no longer holds any of them. The removal wins
+        // over the weight, which goes first so its key does not refuse it.
         let mut empty = custom_taxonomy_bundle("risk_category", &[], "2026-03-02T00:00:00+00:00");
         empty["taxonomy"]["isSystem"] = serde_json::json!(1);
         repo.apply_remote_event_lww(
@@ -11203,14 +11217,18 @@ mod tests {
         .await
         .expect("apply empty risk bundle");
 
-        let mut kept: Vec<String> = taxonomy_categories::table
+        let kept: Vec<String> = taxonomy_categories::table
             .filter(taxonomy_categories::taxonomy_id.eq("risk_category"))
             .filter(taxonomy_categories::id.eq_any([parent, weighted, other]))
             .select(taxonomy_categories::id)
             .load(&mut conn)
             .expect("load risk categories");
-        kept.sort();
-        assert_eq!(kept, vec![parent.to_string(), weighted.to_string()]);
+        assert!(kept.is_empty());
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count weights");
+        assert_eq!(weights, 0);
     }
 
     fn regions_bundle(category: &str, parent: Option<&str>, at: &str) -> serde_json::Value {
@@ -11405,6 +11423,121 @@ mod tests {
 
         assert_eq!(applied, 2);
         assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    type ReplayEvent = (
+        SyncEntity,
+        String,
+        SyncOperation,
+        String,
+        String,
+        i64,
+        serde_json::Value,
+    );
+
+    fn region_bundle_event(seq: i64, category: Option<(&str, Option<&str>)>) -> ReplayEvent {
+        let at = format!("2026-03-0{seq}T00:00:00+00:00");
+        let mut bundle =
+            custom_taxonomy_bundle("regions", &category.into_iter().collect::<Vec<_>>(), &at);
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        (
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            format!("evt-regions-{seq}"),
+            at,
+            seq,
+            bundle,
+        )
+    }
+
+    fn region_weight_event(seq: i64, category: &str, target_bps: i32) -> ReplayEvent {
+        (
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            if seq == 1 {
+                SyncOperation::Create
+            } else {
+                SyncOperation::Update
+            },
+            format!("evt-weight-{seq}"),
+            format!("2026-03-0{seq}T00:00:00+00:00"),
+            seq,
+            region_weight(category, target_bps),
+        )
+    }
+
+    /// A fresh database with a regions target and these replay pages applied.
+    async fn replay_regions_pages(
+        pages: Vec<Vec<ReplayEvent>>,
+    ) -> (
+        Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        TestDir,
+    ) {
+        let (pool, writer, dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        get_connection(&pool)
+            .expect("conn")
+            .batch_execute(
+                "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+                 VALUES ('target-regions', 'Regions', 'all', 'regions')",
+            )
+            .expect("insert target");
+        for page in pages {
+            repo.apply_remote_events_lww_batch(page)
+                .await
+                .expect("apply page");
+        }
+        (pool, dir)
+    }
+
+    #[tokio::test]
+    async fn a_share_set_then_cleared_ends_the_same_in_one_page_or_two() {
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let events = || {
+            vec![
+                region_bundle_event(1, Some((region, Some("R40")))),
+                region_weight_event(2, region, 2500),
+                region_weight_event(3, region, 0),
+            ]
+        };
+        let mut split = events();
+        let last = split.split_off(2);
+
+        let (joined_pool, _joined) = replay_regions_pages(vec![events()]).await;
+        let (split_pool, _split) = replay_regions_pages(vec![split, last]).await;
+
+        let joined = regions_parent(&mut get_connection(&joined_pool).unwrap(), region);
+        let split = regions_parent(&mut get_connection(&split_pool).unwrap(), region);
+        assert_eq!(joined, None);
+        assert_eq!(joined, split);
+    }
+
+    #[tokio::test]
+    async fn a_removal_and_a_late_weight_end_the_same_in_either_order() {
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let added = || region_bundle_event(1, Some((region, None)));
+        let removed = || region_bundle_event(3, None);
+        let weighted = || region_weight_event(2, region, 2500);
+
+        for pages in [
+            vec![vec![added()], vec![removed()], vec![weighted()]],
+            vec![vec![added()], vec![weighted()], vec![removed()]],
+            vec![vec![added(), weighted(), removed()]],
+        ] {
+            let (pool, _dir) = replay_regions_pages(pages).await;
+            let mut conn = get_connection(&pool).unwrap();
+            let categories: i64 = taxonomy_categories::table
+                .filter(taxonomy_categories::id.eq(region))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            let weights: i64 = crate::schema::allocation_target_weights::table
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!((categories, weights), (0, 0));
+        }
     }
 
     #[tokio::test]
