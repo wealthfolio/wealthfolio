@@ -899,6 +899,37 @@ async fn a_missing_payment_says_whether_the_account_was_imported() {
     assert_eq!(late("2026-04-17").await, (None, "2026-05-05".into()));
 }
 
+/// Undoing a payee suggestion takes the payee off its payments. Those kept with
+/// a subscription still pay it, so it is late when the next one is missing.
+#[tokio::test]
+async fn a_payment_kept_with_a_subscription_pays_it_without_its_payee() {
+    let fixture = Fixture::new().await;
+    fixture.pay_monthly("netflix", &["2026-01", "2026-02", "2026-03"]);
+    let id = fixture
+        .service
+        .decide(decision(
+            &fixture.proposal().await,
+            SubscriptionStatus::Active,
+        ))
+        .await
+        .unwrap()
+        .id;
+    fixture.execute(&format!(
+        "UPDATE spending_activity_payees SET payee_id = NULL, source = 'import', \
+         subscription_id = '{id}'"
+    ));
+
+    let overview = fixture.overview_on("2026-04-17").await;
+    assert!(overview.proposals.is_empty(), "{:?}", overview.proposals);
+    let view = &overview.subscriptions[0];
+    assert_eq!(view.payments.len(), 3);
+    let late = view
+        .late
+        .as_ref()
+        .map(|late| late.expected_date.to_string());
+    assert_eq!(late.as_deref(), Some("2026-04-05"));
+}
+
 /// Two payments of another amount offer it, and it is saved only on request.
 #[tokio::test]
 async fn a_new_price_is_offered_and_kept_with_its_subscription() {

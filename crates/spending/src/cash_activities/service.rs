@@ -531,10 +531,11 @@ impl CashActivityService {
                 CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
                 _ => continue,
             };
-            let Some(payee) = payees.payee(&row.activity.id).map(PayeeSummary::from) else {
-                continue;
-            };
+            let payee = payees.payee(&row.activity.id).map(PayeeSummary::from);
             let subscription_id = payees.subscription_id(&row.activity.id);
+            if payee.is_none() && subscription_id.is_none() {
+                continue;
+            }
             let category_id = row
                 .effective_allocations()
                 .into_iter()
