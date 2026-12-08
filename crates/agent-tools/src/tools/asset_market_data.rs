@@ -636,11 +636,12 @@ impl AgentTool for GetQuoteHistory {
          max 2000) are returned, with `truncated` set when more matched. Use it to find missing \
          days or rows in the wrong currency; days without a row have no stored price. Provider \
          closes can be adjusted for splits and bonus shares (closes before the event are divided \
-         by its ratio), while recorded quantities change only with a SPLIT activity. Do not \
-         compute a holding's return from closes that span such an event. get_holdings gives a \
-         holding's gain/loss against its cost basis and get_performance gives account returns; \
-         neither is a holding's return over chosen dates, so say so rather than presenting either \
-         as one. Reads stored data only."
+         by its ratio), but recorded quantities do not follow: they change only through \
+         activities, such as a SPLIT or a zero-price BUY for bonus shares. Do not compute a \
+         holding's return from closes that span such an event. get_holdings gives a holding's \
+         gain/loss against its cost basis and get_performance gives account returns; neither is \
+         a holding's return over chosen dates, so say so rather than presenting either as one. \
+         Reads stored data only."
     }
 
     fn input_schema(&self) -> serde_json::Value {
