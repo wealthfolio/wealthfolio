@@ -38,7 +38,9 @@ use super::model::{
 use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_setting_key};
 use crate::taxonomies::sync::user_category_id_sql;
 use wealthfolio_core::settings::{GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY};
-use wealthfolio_core::taxonomies::{is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS};
+use wealthfolio_core::taxonomies::{
+    is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TOP_LEVEL_TARGET_TAXONOMY_IDS,
+};
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -1338,6 +1340,14 @@ fn apply_replay_attempt_tx(
         }
     }
 
+    if events
+        .iter()
+        .zip(&wrote)
+        .any(|((entity, ..), wrote)| *wrote && replay_can_nest_a_weight(*entity))
+    {
+        lift_shared_categories_to_top_level(conn).map_err(ReplayAttemptError::Failed)?;
+    }
+
     let violations = collect_foreign_key_violations_tx(conn, fk_check_tables.iter().copied())
         .map_err(ReplayAttemptError::Failed)?;
     if violations.is_empty() {
@@ -2181,6 +2191,58 @@ fn model_to_sql_fields<T: serde::Serialize>(
         fields.insert(col, val.clone());
     }
     Ok(fields)
+}
+
+/// Where a target weights top-level categories only, a local move beneath
+/// another is refused for a category a target gives a share above 0%. Two
+/// devices can still cross, one moving a category while the other gives it a
+/// share, and the bundle and the weight may replay in either order. So at the
+/// end of a replay transaction that applied either, such a category goes back to
+/// the top level, where the refused move would have left it. Every device that
+/// holds both does the same, so none needs telling; a 0% weight on a nested
+/// category is left for the next target save to drop.
+fn lift_shared_categories_to_top_level(conn: &mut SqliteConnection) -> Result<()> {
+    use crate::schema::{allocation_target_weights as weights, taxonomy_categories};
+    let shared: Vec<(String, String)> = taxonomy_categories::table
+        .filter(taxonomy_categories::taxonomy_id.eq_any(TOP_LEVEL_TARGET_TAXONOMY_IDS.to_vec()))
+        .filter(taxonomy_categories::parent_id.is_not_null())
+        .filter(diesel::dsl::exists(
+            weights::table
+                .filter(weights::taxonomy_id.eq(taxonomy_categories::taxonomy_id))
+                .filter(weights::category_id.eq(taxonomy_categories::id))
+                .filter(weights::target_bps.gt(0)),
+        ))
+        .select((taxonomy_categories::taxonomy_id, taxonomy_categories::id))
+        .load(conn)
+        .map_err(StorageError::from)?;
+
+    let mut lifted = false;
+    for (taxonomy_id, category_id) in shared {
+        if !is_user_category_id(&category_id) {
+            continue;
+        }
+        diesel::update(
+            taxonomy_categories::table
+                .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                .filter(taxonomy_categories::id.eq(&category_id)),
+        )
+        .set(taxonomy_categories::parent_id.eq(None::<String>))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+        lifted = true;
+    }
+    if lifted {
+        mark_table_incremental_applied_tx(conn, "taxonomy_categories")?;
+    }
+    Ok(())
+}
+
+/// Whether a replayed event can leave a weight on a nested category.
+fn replay_can_nest_a_weight(entity: SyncEntity) -> bool {
+    matches!(
+        entity,
+        SyncEntity::CustomTaxonomy | SyncEntity::AllocationTargetWeight
+    )
 }
 
 /// Apply a custom taxonomy bundle event (create/update/delete).
@@ -3420,7 +3482,7 @@ impl AppSyncRepository {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
-                apply_remote_event_lww_tx(
+                let applied = apply_remote_event_lww_tx(
                     conn,
                     &sync_state.broker_activity_patches,
                     entity,
@@ -3440,7 +3502,11 @@ impl AppSyncRepository {
                         seq_value,
                         err,
                     )
-                })
+                })?;
+                if applied && replay_can_nest_a_weight(entity) {
+                    lift_shared_categories_to_top_level(conn)?;
+                }
+                Ok(applied)
             })
             .await
     }
@@ -11145,6 +11211,200 @@ mod tests {
             .expect("load risk categories");
         kept.sort();
         assert_eq!(kept, vec![parent.to_string(), weighted.to_string()]);
+    }
+
+    fn regions_bundle(category: &str, parent: Option<&str>, at: &str) -> serde_json::Value {
+        let mut bundle = custom_taxonomy_bundle("regions", &[(category, parent)], at);
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        bundle
+    }
+
+    fn regions_parent(conn: &mut SqliteConnection, category: &str) -> Option<String> {
+        taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("regions"))
+            .filter(taxonomy_categories::id.eq(category))
+            .select(taxonomy_categories::parent_id)
+            .first(conn)
+            .expect("load region parent")
+    }
+
+    fn region_weight(category: &str, target_bps: i32) -> serde_json::Value {
+        serde_json::json!({
+            "id": "weight-region",
+            "targetId": "target-regions",
+            "taxonomyId": "regions",
+            "categoryId": category,
+            "targetBps": target_bps
+        })
+    }
+
+    #[tokio::test]
+    async fn a_bundle_cannot_nest_a_category_a_target_weights() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, None, "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        conn.batch_execute(&format!(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions');
+             INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('weight-region', 'target-regions', 'regions', '{region}', 10000)"
+        ))
+        .expect("insert target weight");
+
+        // Another device, not yet holding the weight, moved the category.
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            regions_bundle(region, Some("R40"), "2026-03-02T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply moving bundle");
+
+        assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    #[tokio::test]
+    async fn a_weight_on_a_nested_category_lifts_it_to_the_top_level() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        // This device moved the category before another device's weight arrived.
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        assert_eq!(regions_parent(&mut conn, region), Some("R40".to_string()));
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        repo.apply_remote_event_lww(
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            SyncOperation::Create,
+            "evt-weight-1".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            region_weight(region, 10000),
+        )
+        .await
+        .expect("apply weight");
+
+        assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    #[tokio::test]
+    async fn a_zero_weight_leaves_a_nested_category_where_it_is() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        // A 0% share does not hold the category at the top level, and the weight
+        // stays for the next target save to drop.
+        repo.apply_remote_event_lww(
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            SyncOperation::Create,
+            "evt-weight-1".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            region_weight(region, 0),
+        )
+        .await
+        .expect("apply weight");
+
+        assert_eq!(regions_parent(&mut conn, region), Some("R40".to_string()));
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count weights");
+        assert_eq!(weights, 1);
+    }
+
+    #[tokio::test]
+    async fn a_replay_page_that_crosses_a_move_and_a_weight_lifts_the_category() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![
+                (
+                    SyncEntity::CustomTaxonomy,
+                    "regions".to_string(),
+                    SyncOperation::Update,
+                    "evt-regions-1".to_string(),
+                    "2026-03-01T00:00:00Z".to_string(),
+                    1,
+                    regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+                ),
+                (
+                    SyncEntity::AllocationTargetWeight,
+                    "weight-region".to_string(),
+                    SyncOperation::Create,
+                    "evt-weight-1".to_string(),
+                    "2026-03-02T00:00:00Z".to_string(),
+                    2,
+                    region_weight(region, 2500),
+                ),
+            ])
+            .await
+            .expect("apply page");
+
+        assert_eq!(applied, 2);
+        assert_eq!(regions_parent(&mut conn, region), None);
     }
 
     #[tokio::test]
