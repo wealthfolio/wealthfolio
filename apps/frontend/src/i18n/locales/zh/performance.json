@@ -51,7 +51,6 @@
     "kind_return_of_capital": "资本返还",
     "method_one": "按账户的成本计算方法匹配到批次：{{method}}。",
     "method_mixed": "按各账户的成本计算方法匹配到批次。",
-    "export": "打开导出",
     "unknown_note": "部分卖出没有 {{currency}} 金额，未计入合计。",
     "holdings_note": "按持仓跟踪的账户不记录其卖出，因此这里可能缺少部分卖出。",
     "empty": "此期间没有卖出。",

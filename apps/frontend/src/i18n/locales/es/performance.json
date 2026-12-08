@@ -51,7 +51,6 @@
     "kind_return_of_capital": "Devolución de capital",
     "method_one": "Asignadas a lotes con el método de coste de la cuenta: {{method}}.",
     "method_mixed": "Asignadas a lotes con el método de coste de cada cuenta.",
-    "export": "Abrir exportaciones",
     "unknown_note": "Algunas ventas no tienen importe en {{currency}} y no se cuentan en los totales.",
     "holdings_note": "Las cuentas registradas por posiciones no registran sus ventas, así que aquí pueden faltar algunas.",
     "empty": "No hay ventas en este periodo.",

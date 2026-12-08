@@ -51,7 +51,6 @@
     "kind_return_of_capital": "Rimborso di capitale",
     "method_one": "Abbinate ai lotti con il metodo di costo del conto: {{method}}.",
     "method_mixed": "Abbinate ai lotti con il metodo di costo di ciascun conto.",
-    "export": "Apri esportazioni",
     "unknown_note": "Alcune vendite non hanno un importo in {{currency}} e non sono incluse nei totali.",
     "holdings_note": "I conti gestiti per posizioni non registrano le loro vendite, quindi qui potrebbero mancarne alcune.",
     "empty": "Nessuna vendita in questo periodo.",
