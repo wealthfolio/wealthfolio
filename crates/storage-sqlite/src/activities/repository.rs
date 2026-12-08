@@ -39,7 +39,7 @@ use crate::schema::{
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_splits::ActivitySplitDB;
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
-use crate::spending::payees::{imported_names, save_imported_name_tx};
+use crate::spending::payees::{clear_transfer_payee_tx, imported_names, save_imported_name_tx};
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
@@ -298,6 +298,17 @@ pub(crate) fn same_decimal(before: Option<&str>, after: Option<&str>) -> bool {
         }
         (before, after) => before == after,
     }
+}
+
+/// Whether an update makes a transaction a transfer.
+fn activity_update_makes_transfer(before: &ActivityDB, after: &ActivityDB) -> bool {
+    let is_transfer = |activity| {
+        matches!(
+            effective_activity_type(activity),
+            ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+        )
+    };
+    !is_transfer(before) && is_transfer(after)
 }
 
 fn project_activity_update(
@@ -1326,6 +1337,9 @@ fn bulk_mutate_activities_tx(
         if activity_update_invalidates_spending_splits(&existing_before_update, &updated_activity) {
             clear_spending_splits_for_activity_tx(tx, &updated_activity.id)?;
         }
+        if activity_update_makes_transfer(&existing_before_update, &updated_activity) {
+            clear_transfer_payee_tx(tx, &updated_activity.id)?;
+        }
         if !unlink_ids.contains(&updated_activity.id) {
             queue_activity_update_outbox(
                 tx,
@@ -1644,6 +1658,9 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     &updated_activity,
                 ) {
                     clear_spending_splits_for_activity_tx(tx, &updated_activity.id)?;
+                }
+                if activity_update_makes_transfer(&existing_before_update, &updated_activity) {
+                    clear_transfer_payee_tx(tx, &updated_activity.id)?;
                 }
                 queue_activity_update_outbox(
                     tx,
@@ -7056,6 +7073,140 @@ mod tests {
             .load(&mut conn)
             .expect("assignments");
         assert_eq!(remaining, vec!["savings".to_string()]);
+    }
+
+    fn insert_payee_link(
+        conn: &mut SqliteConnection,
+        activity_id: &str,
+        imported_name: Option<&str>,
+    ) {
+        diesel::insert_into(spending_activity_payees::table)
+            .values((
+                spending_activity_payees::activity_id.eq(activity_id),
+                spending_activity_payees::payee_id.eq("payee-cafe"),
+                spending_activity_payees::imported_name.eq(imported_name),
+                spending_activity_payees::source.eq("manual"),
+                spending_activity_payees::subscription_id.eq("sub-cafe"),
+                spending_activity_payees::created_at.eq("2026-01-01T00:00:00Z"),
+                spending_activity_payees::updated_at.eq("2026-01-01T00:00:00Z"),
+            ))
+            .execute(conn)
+            .expect("insert payee link");
+    }
+
+    /// (payee_id, subscription_id, imported_name)
+    type PayeeLink = (Option<String>, Option<String>, Option<String>);
+
+    /// The payee and recurring payment of each activity, with the name its
+    /// source gave.
+    fn payee_links(conn: &mut SqliteConnection) -> HashMap<String, PayeeLink> {
+        spending_activity_payees::table
+            .select((
+                spending_activity_payees::activity_id,
+                spending_activity_payees::payee_id,
+                spending_activity_payees::subscription_id,
+                spending_activity_payees::imported_name,
+            ))
+            .load::<(String, Option<String>, Option<String>, Option<String>)>(conn)
+            .expect("payee links")
+            .into_iter()
+            .map(|(id, payee, subscription, name)| (id, (payee, subscription, name)))
+            .collect()
+    }
+
+    fn type_update(id: &str, account_id: &str, activity_type: &str) -> ActivityUpdate {
+        ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: account_id.to_string(),
+            asset: None,
+            activity_type: activity_type.to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(100, 0))),
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        }
+    }
+
+    /// A transaction made a transfer, by an edit, a bulk edit or by matching
+    /// it with its other leg, loses its payee and recurring payment in the
+    /// same write. The name its source gave stays; a link that held nothing
+    /// else goes. Another edit keeps them.
+    #[tokio::test]
+    async fn an_activity_made_a_transfer_drops_its_payee_and_recurring_payment() {
+        for path in ["single", "bulk", "match"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            insert_transfer_activity(&mut conn, "out", "acc-a", "WITHDRAWAL", None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", "DEPOSIT", None, None);
+            insert_transfer_activity(&mut conn, "kept", "acc-a", "WITHDRAWAL", None, None);
+            insert_payee_link(&mut conn, "out", Some("CAFE 3021"));
+            insert_payee_link(&mut conn, "in", None);
+            insert_payee_link(&mut conn, "kept", None);
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            let mut edit = type_update("kept", "acc-a", "WITHDRAWAL");
+            edit.notes = Some(Some("Lunch".to_string()));
+            match path {
+                "single" => {
+                    for update in updates.into_iter().chain([edit]) {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    let mut all = updates;
+                    all.push(edit);
+                    repo.bulk_mutate_activities(Vec::new(), all, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                _ => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                    repo.update_activity(edit).await.expect("update");
+                }
+            }
+
+            let links = payee_links(&mut conn);
+            assert_eq!(
+                links.get("out"),
+                Some(&(None, None, Some("CAFE 3021".to_string()))),
+                "{path}"
+            );
+            assert_eq!(links.get("in"), None, "{path}");
+            assert_eq!(
+                links.get("kept"),
+                Some(&(
+                    Some("payee-cafe".to_string()),
+                    Some("sub-cafe".to_string()),
+                    None
+                )),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
