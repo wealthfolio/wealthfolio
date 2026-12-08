@@ -9,7 +9,6 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
-import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RealizedGains } from "./realized-gains-card";
 
@@ -95,9 +94,7 @@ async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <FormattingProvider locale="en-US">
-          <MemoryRouter>
-            <RealizedGains item={item} dateRange={range ?? undefined} today={TODAY} />
-          </MemoryRouter>
+          <RealizedGains item={item} dateRange={range ?? undefined} today={TODAY} />
         </FormattingProvider>
       </QueryClientProvider>
     </I18nextProvider>
@@ -163,10 +160,6 @@ describe("RealizedGains", () => {
         "Matched to lots by the account's cost basis method: First in, first out (FIFO).",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open exports" })).toHaveAttribute(
-      "href",
-      "/settings/exports",
-    );
   });
 
   it("opens a symbol to its sales, newest first", async () => {

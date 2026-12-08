@@ -51,7 +51,6 @@
     "kind_return_of_capital": "資本返還",
     "method_one": "依帳戶的成本計算方法對應到批次：{{method}}。",
     "method_mixed": "依各帳戶的成本計算方法對應到批次。",
-    "export": "開啟匯出",
     "unknown_note": "部分賣出沒有 {{currency}} 金額，未計入合計。",
     "holdings_note": "依持倉追蹤的帳戶不記錄其賣出，因此這裡可能缺少部分賣出。",
     "empty": "此期間沒有賣出。",

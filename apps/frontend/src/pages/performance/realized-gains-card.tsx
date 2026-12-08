@@ -24,7 +24,6 @@ import {
 import { format } from "date-fns";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { AccountPicker } from "./comparison-picker";
 import { useRealizedSales } from "./hooks/use-realized-sales";
 import {
@@ -377,14 +376,9 @@ function RealizedGainsContent({
       </dl>
       <RealizedBars bars={bars} currency={currency} />
       <RealizedTable groups={groups} currency={currency} />
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-        <p>
-          <MethodNote sales={data.sales} />
-        </p>
-        <Link to="/settings/exports" className="text-foreground underline-offset-4 hover:underline">
-          {t("performance:realized.export")}
-        </Link>
-      </div>
+      <p className="text-muted-foreground text-xs">
+        <MethodNote sales={data.sales} />
+      </p>
       {totals.unknownCount > 0 && (
         <p className="text-muted-foreground text-xs">
           {t("performance:realized.unknown_note", { currency })}
