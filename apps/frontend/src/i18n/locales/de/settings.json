@@ -1855,7 +1855,8 @@
       "events_onSyncStart": "Beginn der Marktdatensynchronisierung überwachen",
       "events_onSyncComplete": "Abschluss der Marktdatensynchronisierung überwachen",
       "network_request": "Vermittelte Netzwerkanfragen senden",
-      "external-links_openExternal": "Seiten in Ihrem Browser öffnen"
+      "external-links_openExternal": "Seiten in Ihrem Browser öffnen",
+      "external-links_startRedirectFlow": "Eine Anmeldeseite öffnen und ihr Ergebnis empfangen"
     },
     "categories": {
       "accounts": {
@@ -1940,7 +1941,7 @@
       },
       "external-links": {
         "name": "Externe Links",
-        "description": "Seiten in Ihrem Browser öffnen, nur auf genehmigten Netzwerk-Hosts"
+        "description": "Seiten in Ihrem Browser öffnen und das Ergebnis einer dort begonnenen Anmeldung empfangen, nur auf genehmigten Netzwerk-Hosts"
       }
     }
   },

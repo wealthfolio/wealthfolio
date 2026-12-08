@@ -33,6 +33,7 @@ describe("AddonExternalUrlConfirmDialog", () => {
     expect(dialog).toHaveTextContent(
       "Bank Sync wants to open auth.provider.example in your browser.",
     );
+    expect(dialog).not.toHaveTextContent("comes back to this add-on");
     // Each value sits in its own <bdi>, so the name cannot reorder the host in RTL.
     expect([...dialog.querySelectorAll("bdi")].map((element) => element.textContent)).toEqual([
       "Bank Sync",
@@ -43,6 +44,19 @@ describe("AddonExternalUrlConfirmDialog", () => {
 
     await expect(confirmed).resolves.toBe(true);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("says that the result comes back to the addon for a sign-in", async () => {
+    render(<AddonExternalUrlConfirmDialog />);
+
+    act(() => {
+      void requestAddonExternalUrlConfirmation({ ...REQUEST, returnsResult: true });
+    });
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Bank Sync wants to open auth.provider.example in your browser. When you finish signing in, the result comes back to this add-on only.",
+    );
   });
 
   it("renders markup in the addon name as text", async () => {

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", () => ({
+  isTauri: true,
   loadAddonAsset: vi.fn(),
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), trace: vi.fn(), warn: vi.fn() },
 }));
@@ -31,6 +32,7 @@ import {
   requestAddonExternalUrlConfirmation,
   settleAddonExternalUrlConfirmation,
 } from "../addon-external-url-confirm";
+import { mountAddonRedirectListener, startAddonRedirectFlow } from "../addon-redirect-flow";
 import { loadAddonAsset } from "@/adapters";
 import { createAddonHostAPI } from "@/addons/addons-runtime-context";
 import { backendError, BackendError } from "@/lib/backend-error";
@@ -366,6 +368,96 @@ describe("AddonIframeManager", () => {
     await expect(ownRequest).resolves.toBe(false);
     expect(getAddonExternalUrlConfirmation()).toBeNull();
     unmountDialog();
+  });
+
+  it("lets an addon start a redirect flow only while it is loaded and not stopping", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const startRedirectFlow = vi.fn().mockResolvedValue({ state: "s" });
+    const runtime: {
+      addonId: string;
+      api: unknown;
+      iframe: unknown;
+      isLoaded: boolean;
+      nonce: string;
+      stopPromise?: Promise<void>;
+    } = {
+      addonId: input.addonId,
+      api: { navigation: { startRedirectFlow } },
+      iframe: { contentWindow: { postMessage } },
+      isLoaded: false,
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    const message = {
+      type: "api",
+      method: "navigation.startRedirectFlow",
+      args: [{ url: "https://auth.provider.example/", state: "state-0123456789abcdef" }],
+      requestId: "flow",
+    };
+    const refused = expect.objectContaining({
+      ok: false,
+      error: expect.stringContaining("only while they are running") as unknown,
+    });
+
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+
+    runtime.isLoaded = true;
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+
+    runtime.stopPromise = new Promise<void>(() => undefined);
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+  });
+
+  it("cancels a waiting redirect flow only for the addon that stops", async () => {
+    const unmountListener = mountAddonRedirectListener();
+    const outcomes: Record<string, string> = {};
+    const track = (name: string, flow: Promise<unknown>) =>
+      flow.then(
+        () => (outcomes[name] = "resolved"),
+        (error: Error) => (outcomes[name] = error.message),
+      );
+    void track("other", startAddonRedirectFlow("other-addon", "state-0123456789abcdef", "scope"));
+    void track("own", startAddonRedirectFlow(input.addonId, "state-0123456789abcdef", "scope"));
+
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    await manager.stopAllAddons();
+    await cancelled;
+
+    await vi.waitFor(() => expect(outcomes.own).toBe("The sign-in was cancelled"));
+    expect(outcomes.other).toBeUndefined();
+    unmountListener();
+    await vi.waitFor(() => expect(outcomes.other).toBe("The sign-in was cancelled"));
+  });
+
+  it("cancels a waiting redirect flow when its addon reloads", async () => {
+    const unmountListener = mountAddonRedirectListener();
+    const flow = startAddonRedirectFlow(input.addonId, "state-0123456789abcdef", "scope");
+    const manager = new AddonIframeManager();
+    const internals = manager as unknown as {
+      resetRuntimeForReload: (runtime: unknown) => Promise<void>;
+    };
+
+    await internals.resetRuntimeForReload({
+      addonId: input.addonId,
+      isLoaded: true,
+      iframe: { style: {} },
+      subscriptions: new Map(),
+    });
+
+    await expect(flow).rejects.toThrow("The sign-in was cancelled");
+    unmountListener();
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {

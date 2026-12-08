@@ -53,6 +53,8 @@ export function AddonExternalUrlConfirmDialog() {
                 destination: <bdi>{request?.host ?? ""}</bdi>,
               }}
             />
+            {/* One description, so the dialog keeps a single accessible description. */}
+            {request?.returnsResult && <> {t("common:addon_redirect_flow_note")}</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -429,8 +429,8 @@ pub fn detect_addon_permissions(addon_files: &[AddonFile]) -> Vec<AddonPermissio
         (
             "external-links",
             "navigation",
-            vec!["openExternal"],
-            "Open pages in the browser on approved network hosts",
+            vec!["openExternal", "startRedirectFlow"],
+            "Open pages in the browser on approved network hosts, and receive the result of a sign-in started there",
         ),
         (
             "ui",

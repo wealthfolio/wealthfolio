@@ -10,6 +10,11 @@ import {
   getAddonExternalUrlConfirmation,
   requestAddonExternalUrlConfirmation,
 } from "@/addons/addon-external-url-confirm";
+import { AddonRedirectListener } from "@/addons/addon-redirect-listener";
+import {
+  assertAddonRedirectFlowsAvailable,
+  startAddonRedirectFlow,
+} from "@/addons/addon-redirect-flow";
 const mocks = vi.hoisted(() => ({
   isWeb: true,
   changed: () => {},
@@ -26,6 +31,10 @@ vi.mock("@/adapters", () => ({
     return mocks.isWeb;
   },
   listenPortfolioUpdateStart: mocks.listen,
+  isTauri: true,
+  getPlatform: async () => ({ is_desktop: true }),
+  listenAddonRedirect: async () => async () => {},
+  logger: { error: vi.fn() },
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (_event: string, callback: () => void) => {
@@ -45,6 +54,7 @@ vi.mock("./session", () => ({
   installProfileSession: mocks.admitted,
   hasProfileSession: () => false,
   profileScope: () => "scope",
+  matchesProfileScope: (scopeId: string) => scopeId === "scope",
   revokeProfileSession: () => window.dispatchEvent(new Event("wealthfolio:profile-locked")),
 }));
 const profile = { id: "a", name: "Personal", avatarId: "clay-pebble-animated", lockEnabled: false };
@@ -568,6 +578,32 @@ it("does not show an addon link request made while profile settings are open", a
   expect(await screen.findByText("Private portfolio")).toBeInTheDocument();
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(getAddonExternalUrlConfirmation()).toBeNull();
+});
+
+it("cancels a waiting addon sign-in when profile settings open", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ProfileShell>
+        <ProfileMenu collapsed />
+        <AddonRedirectListener />
+        <div>Private portfolio</div>
+      </ProfileShell>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Private portfolio")).toBeInTheDocument();
+  await waitFor(() => expect(() => assertAddonRedirectFlowsAvailable()).not.toThrow());
+  const flow = startAddonRedirectFlow("bank-addon", "state-0123456789abcdef", "scope");
+  const cancelled = expect(flow).rejects.toThrow("The sign-in was cancelled");
+
+  await menuAction("Profile settings");
+  expect(screen.queryByText("Private portfolio")).not.toBeInTheDocument();
+  await cancelled;
+  expect(() => assertAddonRedirectFlowsAvailable()).toThrow(
+    "Sign-in results cannot be received right now",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("Private portfolio")).toBeInTheDocument();
 });
 
 it("requires proof and removes an existing password only when disabling is saved", async () => {

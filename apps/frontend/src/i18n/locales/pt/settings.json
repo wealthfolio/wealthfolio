@@ -1907,7 +1907,8 @@
       "events_onSyncStart": "Monitorar o início da sincronização de mercado",
       "events_onSyncComplete": "Monitorar a conclusão da sincronização de mercado",
       "network_request": "Enviar solicitações de rede intermediadas",
-      "external-links_openExternal": "Abrir páginas no seu navegador"
+      "external-links_openExternal": "Abrir páginas no seu navegador",
+      "external-links_startRedirectFlow": "Abrir uma página de login e receber o resultado"
     },
     "categories": {
       "accounts": {
@@ -1992,7 +1993,7 @@
       },
       "external-links": {
         "name": "Links externos",
-        "description": "Abrir páginas no seu navegador, apenas em hosts de rede aprovados"
+        "description": "Abrir páginas no seu navegador e receber o resultado de um login iniciado nele, apenas em hosts de rede aprovados"
       }
     }
   },

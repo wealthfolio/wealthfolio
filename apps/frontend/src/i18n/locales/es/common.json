@@ -33,6 +33,7 @@
   "addon_open_external_title": "¿Abrir página externa?",
   "addon_open_external_desc": "El complemento <addon/> quiere abrir <destination/> en tu navegador.",
   "addon_open_external_confirm": "Abrir",
+  "addon_redirect_flow_note": "Cuando termines de iniciar sesión, el resultado volverá solo a este complemento.",
   "refresh": "Actualizar",
   "export": "Exportar",
   "import": "Importar",

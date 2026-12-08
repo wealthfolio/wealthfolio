@@ -33,6 +33,7 @@
   "addon_open_external_title": "要開啟外部頁面嗎？",
   "addon_open_external_desc": "擴充功能「<addon/>」想在瀏覽器中開啟 <destination/>。",
   "addon_open_external_confirm": "開啟",
+  "addon_redirect_flow_note": "完成登入後，結果只會傳回此擴充功能。",
   "refresh": "重新整理",
   "export": "匯出",
   "import": "匯入",

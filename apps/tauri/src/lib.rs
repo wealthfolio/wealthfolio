@@ -5,6 +5,7 @@ mod commands;
 mod context;
 mod data_dir;
 mod database;
+mod deep_links;
 mod domain_events;
 mod events;
 mod listeners;
@@ -251,15 +252,29 @@ pub fn run() {
                 let urls = event.urls();
                 log::debug!("Deep link received (count: {})", urls.len());
                 for url in urls {
-                    if url.as_str().starts_with("wealthfolio://auth/") {
-                        if let Some(profiles) =
-                            deep_link_handle.try_state::<profiles::NativeProfiles>()
-                        {
-                            let _ = profiles
-                                .registry
-                                .auth_flows
-                                .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                    match deep_links::route_deep_link(&url) {
+                        deep_links::DeepLinkRoute::Auth => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = profiles
+                                    .registry
+                                    .auth_flows
+                                    .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                            }
                         }
+                        // Addon callbacks carry an authorization code: only the
+                        // main window receives them, never the broadcast below.
+                        deep_links::DeepLinkRoute::Addon => {
+                            let _ = deep_link_handle.emit_to(
+                                profiles::NATIVE_OWNER,
+                                deep_links::ADDON_REDIRECT_EVENT,
+                                url.to_string(),
+                            );
+                            continue;
+                        }
+                        deep_links::DeepLinkRoute::DroppedAddon => continue,
+                        deep_links::DeepLinkRoute::Other => {}
                     }
                     let _ = deep_link_handle.emit("deep-link-received", url.to_string());
                 }

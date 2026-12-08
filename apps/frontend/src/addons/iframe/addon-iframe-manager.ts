@@ -21,6 +21,7 @@ import {
 } from "./addon-sandbox-localization";
 import { createPermissionGuard, type PermissionGuard } from "../type-bridge";
 import { cancelAddonExternalUrlConfirmation } from "../addon-external-url-confirm";
+import { cancelAddonRedirectFlow } from "../addon-redirect-flow";
 import {
   ADDON_SANDBOX_RUNTIME_PROTOCOL_VERSION,
   loadAddonSandboxRuntimeAssets,
@@ -408,6 +409,8 @@ export const ALLOWED_API_METHODS = new Set([
   "snapshots.delete",
   "navigation.navigate",
   "navigation.openExternal",
+  "navigation.getRedirectUri",
+  "navigation.startRedirectFlow",
   "query.invalidateQueries",
   "query.refetchQueries",
   "network.request",
@@ -729,6 +732,7 @@ export class AddonIframeManager {
   private async stopRuntime(runtime: Runtime) {
     this.clearLoadTimeout(runtime);
     cancelAddonExternalUrlConfirmation(runtime.addonId);
+    cancelAddonRedirectFlow(runtime.addonId);
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
     const cancellation = createAddonLoadCancelledError(runtime.addonId);
@@ -790,6 +794,7 @@ export class AddonIframeManager {
   private async resetRuntimeForReload(runtime: Runtime) {
     runtime.isLoaded = false;
     cancelAddonExternalUrlConfirmation(runtime.addonId);
+    cancelAddonRedirectFlow(runtime.addonId);
     runtime.lastRenderedRouteKey = undefined;
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
@@ -1108,7 +1113,8 @@ export class AddonIframeManager {
     // stopping begins, a new request could outlive the runtime, as stopRuntime
     // has already declined the pending one.
     if (
-      message.method === "navigation.openExternal" &&
+      (message.method === "navigation.openExternal" ||
+        message.method === "navigation.startRedirectFlow") &&
       (!runtime.isLoaded || runtime.stopPromise !== undefined)
     ) {
       throw new Error("Addons can open external URLs only while they are running");

@@ -1828,7 +1828,8 @@
       "events_onSyncStart": "시장 동기화 시작 모니터링",
       "events_onSyncComplete": "시장 동기화 완료 모니터링",
       "network_request": "중개 네트워크 요청 보내기",
-      "external-links_openExternal": "브라우저에서 페이지 열기"
+      "external-links_openExternal": "브라우저에서 페이지 열기",
+      "external-links_startRedirectFlow": "로그인 페이지를 열고 결과 받기"
     },
     "categories": {
       "accounts": {
@@ -1913,7 +1914,7 @@
       },
       "external-links": {
         "name": "외부 링크",
-        "description": "승인된 네트워크 호스트에 한해 브라우저에서 페이지 열기"
+        "description": "승인된 네트워크 호스트에 한해 브라우저에서 페이지를 열고, 그곳에서 시작한 로그인의 결과 받기"
       }
     }
   },

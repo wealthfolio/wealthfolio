@@ -158,6 +158,12 @@ export const listenDeepLink = async <T>(handler: EventCallback<T>): Promise<Unli
   return adaptUnlisten(unlisten);
 };
 
+// Addon sign-in callbacks, sent by the deep link handler to this window only.
+export const listenAddonRedirect = async (handler: EventCallback<string>): Promise<UnlistenFn> => {
+  const unlisten = await listen<string>("addon-redirect-received", adaptCallback(handler));
+  return adaptUnlisten(unlisten);
+};
+
 export const listenGoalSummariesUpdated = async <T>(
   handler: EventCallback<T>,
 ): Promise<UnlistenFn> => {

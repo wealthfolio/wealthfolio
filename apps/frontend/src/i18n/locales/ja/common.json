@@ -33,6 +33,7 @@
   "addon_open_external_title": "外部ページを開きますか？",
   "addon_open_external_desc": "アドオン「<addon/>」がブラウザで <destination/> を開こうとしています。",
   "addon_open_external_confirm": "開く",
+  "addon_redirect_flow_note": "サインインが完了すると、結果はこのアドオンにのみ返されます。",
   "refresh": "更新",
   "export": "エクスポート",
   "import": "インポート",

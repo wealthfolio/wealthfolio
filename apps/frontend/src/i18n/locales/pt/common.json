@@ -33,6 +33,7 @@
   "addon_open_external_title": "Abrir página externa?",
   "addon_open_external_desc": "A extensão <addon/> quer abrir <destination/> no seu navegador.",
   "addon_open_external_confirm": "Abrir",
+  "addon_redirect_flow_note": "Ao concluir o login, o resultado volta apenas para esta extensão.",
   "refresh": "Atualizar",
   "export": "Exportar",
   "import": "Importar",

@@ -155,6 +155,7 @@ export const FUNCTION_DISPLAY_NAMES: Record<string, string> = {
 
   // External links
   "external-links.openExternal": "Open pages in your browser",
+  "external-links.startRedirectFlow": "Open a sign-in page and receive its result",
 };
 
 /**
