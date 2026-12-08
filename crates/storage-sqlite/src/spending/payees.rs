@@ -28,7 +28,7 @@ use wealthfolio_spending::payees::{
     accepts_automatic_payee, bank_text, brands, normalize_payee_name, validate_payee_name,
     ActivityPayee, AutomaticPayee, AutomaticPayeeAssignment, ClearedPayee, NewPayee, Payee,
     PayeeDirectory, PayeeHistoryLink, PayeeLinkState, PayeeMerge, PayeeRepositoryTrait,
-    UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,
+    UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL, PAYEE_SOURCE_RULE,
 };
 
 /// Every field is in every payload, null included, so a cleared one is
@@ -712,6 +712,29 @@ impl PayeeRepositoryTrait for PayeeRepository {
             })
             .await?;
         Ok(restored)
+    }
+
+    async fn clear_rule_payees(&self, activity_ids: &[String]) -> Result<usize> {
+        let activity_ids = activity_ids.to_vec();
+        let cleared = self
+            .writer
+            .exec_tx(move |tx| {
+                let now = chrono::Utc::now().to_rfc3339();
+                let mut cleared = 0;
+                for activity_id in activity_ids {
+                    let Some(existing) = find_link(tx.conn(), &activity_id)? else {
+                        continue;
+                    };
+                    if existing.source != PAYEE_SOURCE_RULE || existing.payee_id.is_none() {
+                        continue;
+                    }
+                    unresolve(tx, existing, &now)?;
+                    cleared += 1;
+                }
+                Ok(cleared)
+            })
+            .await?;
+        Ok(cleared)
     }
 
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {

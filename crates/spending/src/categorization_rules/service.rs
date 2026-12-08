@@ -27,6 +27,7 @@ use crate::error::SpendingError;
 use crate::payees::{
     accepts_automatic_payee, bank_text, ActivityPayee, ActivityPayees, AutomaticPayee,
     AutomaticPayeeAssignment, PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
+    PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_RULE,
 };
 
 pub struct CategorizationRulesService {
@@ -37,6 +38,24 @@ pub struct CategorizationRulesService {
     /// Serializes reruns against each other. Current manual/split protection
     /// is enforced independently inside the shared assignment writer.
     rerun_lock: Arc<Mutex<()>>,
+}
+
+/// What a payee pass writes.
+#[derive(Default)]
+struct PayeePlan {
+    /// The payees found for the rows that accept one in the run's mode.
+    assignments: Vec<AutomaticPayeeAssignment>,
+    /// The payees found for rows whose payee a rule set and no rule sets any
+    /// more, in its place, in either mode.
+    replacements: Vec<AutomaticPayeeAssignment>,
+    /// The other such rows: they are left without a payee.
+    cleared: Vec<String>,
+}
+
+impl PayeePlan {
+    fn is_empty(&self) -> bool {
+        self.assignments.is_empty() && self.replacements.is_empty() && self.cleared.is_empty()
+    }
 }
 
 /// What a run reads: the rows in scope, the rules, and the rows' payees. No
@@ -69,15 +88,24 @@ impl RuleRun {
         )
     }
 
-    /// The payees as the assignments would leave them, and how many rows that
+    /// The payees as the plan would leave them, and how many rows that
     /// changes. One that would be created is none here: no rule can name it
     /// yet.
-    fn project_payees(&mut self, assignments: Vec<AutomaticPayeeAssignment>) -> usize {
+    fn project_payees(&mut self, plan: PayeePlan) -> usize {
         let Some(payees) = &mut self.payees else {
             return 0;
         };
         let mut changed = 0;
-        for AutomaticPayeeAssignment { activity_id, payee } in assignments {
+        for activity_id in plan.cleared {
+            if let Some(link) = payees.links.get_mut(&activity_id) {
+                link.payee_id = None;
+                link.source = PAYEE_SOURCE_IMPORT.to_string();
+                changed += 1;
+            }
+        }
+        for AutomaticPayeeAssignment { activity_id, payee } in
+            plan.assignments.into_iter().chain(plan.replacements)
+        {
             let source = payee.source().to_string();
             let payee_id = match payee {
                 AutomaticPayee::Rule(id) | AutomaticPayee::History(id) => Some(id),
@@ -360,7 +388,7 @@ impl CategorizationRulesService {
         let mut learn = true;
         let mut payees_changed = 0;
         match self.plan_payees(&run, !only_uncategorized).await {
-            Ok(assignments) => payees_changed = run.project_payees(assignments),
+            Ok(plan) => payees_changed = run.project_payees(plan),
             Err(err) => {
                 log::error!("Could not find payees, previewing the stored ones: {err}");
                 learn = false;
@@ -512,45 +540,64 @@ impl CategorizationRulesService {
     /// Finds the payees of the rows that accept one. Rows that are neither
     /// spending, income nor saving, such as a linked transfer between the
     /// user's accounts, have none.
-    async fn plan_payees(
-        &self,
-        run: &RuleRun,
-        overwrite: bool,
-    ) -> Result<Vec<AutomaticPayeeAssignment>> {
+    ///
+    /// A payee a rule set goes in either mode once no rule sets one on its
+    /// row, as the rule was deleted or no longer matches. The row then gets
+    /// the payee any row without one would, else none.
+    async fn plan_payees(&self, run: &RuleRun, overwrite: bool) -> Result<PayeePlan> {
         let Some(payees) = &run.payees else {
-            return Ok(Vec::new());
+            return Ok(PayeePlan::default());
         };
-        let open: Vec<&CashActivity> = run
-            .activities
-            .iter()
-            .filter(|row| row.cash_flow_bucket != CashFlowBucket::Neutral)
-            .filter(|row| {
-                let link = payees.links.get(&row.activity.id);
-                accepts_automatic_payee(link, &payees.directory, overwrite)
-            })
-            .collect();
+        let compiled = run.compiled_rules();
+        let mut plan = PayeePlan::default();
+        // Each row to resolve, and whether a rule set its payee before.
+        let mut open: Vec<(&CashActivity, bool)> = Vec::new();
+        for row in &run.activities {
+            let link = payees.links.get(&row.activity.id);
+            let neutral = row.cash_flow_bucket == CashFlowBucket::Neutral;
+            let by_rule = link.is_some_and(|link| {
+                link.source == PAYEE_SOURCE_RULE && payees.directory.payee_of(link).is_some()
+            });
+            if by_rule && match_payee(&compiled, &run.subject(row)).is_none() {
+                if neutral {
+                    plan.cleared.push(row.activity.id.clone());
+                } else {
+                    open.push((row, true));
+                }
+            } else if !neutral && accepts_automatic_payee(link, &payees.directory, overwrite) {
+                open.push((row, false));
+            }
+        }
         if open.is_empty() {
-            return Ok(Vec::new());
+            return Ok(plan);
         }
         let history = PayeeHistory::new(&self.payees.history().await?, &payees.directory);
-        let compiled = run.compiled_rules();
-        Ok(open
-            .into_iter()
-            .filter_map(|row| {
-                let id = &row.activity.id;
-                let payee = AutomaticPayee::find(
-                    match_payee(&compiled, &run.subject(row)),
-                    payees.imported_name(id),
-                    row.activity.description.as_deref(),
-                    row.activity.notes.as_deref(),
-                    &history,
-                )?;
-                Some(AutomaticPayeeAssignment {
-                    activity_id: id.clone(),
-                    payee,
-                })
-            })
-            .collect())
+        for (row, by_rule) in open {
+            let id = &row.activity.id;
+            let payee = AutomaticPayee::find(
+                match_payee(&compiled, &run.subject(row)),
+                payees.imported_name(id),
+                row.activity.description.as_deref(),
+                row.activity.notes.as_deref(),
+                &history,
+            );
+            match (payee, by_rule) {
+                (Some(payee), by_rule) => {
+                    let assignment = AutomaticPayeeAssignment {
+                        activity_id: id.clone(),
+                        payee,
+                    };
+                    if by_rule {
+                        plan.replacements.push(assignment);
+                    } else {
+                        plan.assignments.push(assignment);
+                    }
+                }
+                (None, true) => plan.cleared.push(id.clone()),
+                (None, false) => {}
+            }
+        }
+        Ok(plan)
     }
 
     /// Drops what the user chose for these transactions, or that they have no
@@ -602,11 +649,27 @@ impl CategorizationRulesService {
 
     /// How many rows changed. None when nothing was sent to be written.
     async fn assign_payees(&self, run: &RuleRun, overwrite: bool) -> Result<Option<usize>> {
-        let assignments = self.plan_payees(run, overwrite).await?;
-        if assignments.is_empty() {
+        let plan = self.plan_payees(run, overwrite).await?;
+        if plan.is_empty() {
             return Ok(None);
         }
-        let changed = self.payees.assign_automatic(assignments, overwrite).await?;
+        let mut changed = 0;
+        if !plan.cleared.is_empty() {
+            changed += self.payees.clear_rule_payees(&plan.cleared).await?;
+        }
+        if !plan.replacements.is_empty() {
+            // A payee a rule set is replaced in either mode.
+            changed += self
+                .payees
+                .assign_automatic(plan.replacements, true)
+                .await?;
+        }
+        if !plan.assignments.is_empty() {
+            changed += self
+                .payees
+                .assign_automatic(plan.assignments, overwrite)
+                .await?;
+        }
         Ok(Some(changed))
     }
 
@@ -2798,11 +2861,12 @@ mod tests {
             .is_err());
     }
 
-    /// Both modes resolve rows without a payee. Only an overwriting run
-    /// changes one an import or a rule set, and it keeps it when nothing else
-    /// is found. What the user chose or cleared, a payee that was deleted, a
-    /// transfer between the user's accounts and a row without an imported name
-    /// are left alone, and notes never make a payee.
+    /// Both modes resolve rows without a payee, and drop one a rule set that
+    /// no rule sets any more. Only an overwriting run changes one an import
+    /// set, and it keeps it when nothing else is found. What the user chose or
+    /// cleared, a payee that was deleted, a transfer between the user's
+    /// accounts and a row without an imported name are left alone, and notes
+    /// never make a payee.
     #[tokio::test]
     async fn a_run_sets_payees_in_its_mode() {
         let ids = [
@@ -2860,7 +2924,7 @@ mod tests {
                 .await
                 .unwrap();
             let writes = payees.writes.load(std::sync::atomic::Ordering::SeqCst);
-            assert_eq!(writes, if overwrite { 3 } else { 2 });
+            assert_eq!(writes, if overwrite { 4 } else { 3 });
             assert_eq!(
                 (preview.payees_changed, summary.payees_changed),
                 (writes, writes)
@@ -2870,7 +2934,7 @@ mod tests {
             assert_eq!(payees.link("known"), linked("Known", "import"));
             let corrected = if overwrite { "Known" } else { "Wrong" };
             assert_eq!(payees.link("wrong"), linked(corrected, "import"));
-            assert_eq!(payees.link("by_rule"), linked("Ruled", "rule"));
+            assert_eq!(payees.link("by_rule"), None);
             assert_eq!(payees.link("manual"), linked("Chosen", "manual"));
             assert_eq!(payees.link("cleared"), Some((None, "manual".into())));
             assert_eq!(payees.link("deleted"), linked("gone", "import"));
@@ -3341,6 +3405,64 @@ mod tests {
         }
     }
 
+    /// A payee a rule set goes, in both modes, once no rule sets a payee on
+    /// its row: the rule was deleted or no longer matches. A row the rule
+    /// still matches keeps it, and so do payees set by hand or by an import.
+    /// The row is then resolved as any row without a payee: its imported
+    /// name finds one.
+    #[tokio::test]
+    async fn a_payee_no_rule_sets_any_more_goes() {
+        let activities: Vec<Activity> = [
+            ("matched", "SQ COFFEE"),
+            ("unmatched", "TESCO STORES"),
+            ("named", "TESCO STORES"),
+            ("by_hand", "TESCO STORES"),
+            ("imported", "TESCO STORES"),
+        ]
+        .iter()
+        .map(|(id, text)| mk_activity(id, "acct1", text))
+        .collect();
+        let mut sets_cafe = mk_rule("sets", "COFFEE", "spending_categories", "none", 50);
+        sets_cafe.taxonomy_id = None;
+        sets_cafe.category_id = None;
+        sets_cafe.payee_id = Some("Cafe".into());
+
+        for (rules, overwrite) in [
+            (vec![sets_cafe.clone()], false),
+            (vec![sets_cafe.clone()], true),
+            (vec![], false),
+            (vec![], true),
+        ] {
+            let case = format!("{} rules, overwrite {overwrite}", rules.len());
+            let rule_deleted = rules.is_empty();
+            let payees = Arc::new(MemoryPayees::default());
+            payees.add_payee("Cafe");
+            payees.set_link("matched", Some("Cafe"), None, "rule");
+            payees.set_link("unmatched", Some("Cafe"), None, "rule");
+            payees.set_link("named", Some("Cafe"), Some("Tesco"), "rule");
+            payees.set_link("by_hand", Some("Cafe"), None, "manual");
+            payees.set_link("imported", Some("Cafe"), Some("Cafe"), "import");
+            let (service, _) = payee_service(rules, activities.clone(), &payees);
+            let accounts = ["acct1".to_string()];
+            let preview = service.preview_rerun(&accounts, !overwrite).await.unwrap();
+            let summary = service.rerun_detailed(&accounts, !overwrite).await.unwrap();
+            let changed = if rule_deleted { 3 } else { 2 };
+            assert_eq!(preview.payees_changed, changed, "{case}");
+            assert_eq!(summary.payees_changed, changed, "{case}");
+
+            let matched = if rule_deleted {
+                None
+            } else {
+                linked("Cafe", "rule")
+            };
+            assert_eq!(payees.link("matched"), matched, "{case}");
+            assert_eq!(payees.link("unmatched"), None, "{case}");
+            assert_eq!(payees.link("named"), linked("Tesco", "import"), "{case}");
+            assert_eq!(payees.link("by_hand"), linked("Cafe", "manual"), "{case}");
+            assert_eq!(payees.link("imported"), linked("Cafe", "import"), "{case}");
+        }
+    }
+
     /// Without reading the payees, no rule that matches one applies, and a
     /// rule never creates or sets one.
     #[tokio::test]
@@ -3367,11 +3489,11 @@ mod tests {
         );
     }
 
-    /// An imported name a rule used to override resolves again once an
-    /// overwriting run finds no rule, such as after its text was edited. A row
-    /// with no imported name keeps its payee.
+    /// An imported name a rule used to override resolves again once a run
+    /// finds no rule, such as after its text was edited, in either mode. A row
+    /// with no imported name is left without a payee.
     #[tokio::test]
-    async fn an_overwriting_run_without_a_rule_uses_the_imported_name() {
+    async fn a_run_without_a_rule_uses_the_imported_name() {
         let payees = Arc::new(MemoryPayees::default());
         payees.add_payee("Cafe");
         payees.set_link("named", Some("Cafe"), Some("BAKERY"), "rule");
@@ -3389,10 +3511,11 @@ mod tests {
         let (service, _) = payee_service(vec![sets_cafe], activities, &payees);
         let accounts = ["acct1".to_string()];
         service.rerun_all(&accounts, true).await.unwrap();
-        assert_eq!(payees.link("named"), linked("Cafe", "rule"));
+        assert_eq!(payees.link("named"), linked("BAKERY", "import"));
+        assert_eq!(payees.link("unnamed"), None);
         service.rerun_all(&accounts, false).await.unwrap();
         assert_eq!(payees.link("named"), linked("BAKERY", "import"));
-        assert_eq!(payees.link("unnamed"), linked("Cafe", "rule"));
+        assert_eq!(payees.link("unnamed"), None);
     }
 
     /// A rule names the payee it matches exactly when it matches one, and then
