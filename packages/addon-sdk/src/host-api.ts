@@ -955,6 +955,64 @@ export interface NavigationAPI {
    * such as showing the link with a copy button, even after the call resolves.
    */
   openExternal(url: string): Promise<void>;
+
+  /**
+   * The address a sign-in provider, or the relay page you host, must send the
+   * user back to: `wealthfolio://addon/<addon-id>/callback`.
+   * @returns Promise with the exact callback address for this addon
+   */
+  getRedirectUri(): Promise<string>;
+
+  /**
+   * Open a provider sign-in page and wait for its redirect back to this addon.
+   * Desktop app only: on web and mobile the call is refused.
+   *
+   * Requires the `external-links` permission. The URL goes through the same
+   * checks and the same user confirmation as `openExternal`; the dialog also
+   * says that the result comes back to this addon. Before the page opens, the
+   * host remembers this addon, the profile session and the expected `state`.
+   * The provider, or the relay page you host, must then open
+   * `getRedirectUri()` with the `state` and either `code` or `error` in the
+   * query string. Only a callback with the exact route and the same `state`
+   * is delivered, once, to this addon alone.
+   *
+   * One flow waits per addon: a new call replaces the previous one, which then
+   * rejects and no longer accepts its callback.
+   * @param options.url The absolute HTTPS URL of the provider sign-in page
+   * @param options.state The OAuth `state` sent to the provider: 16 to 512
+   * characters among `A-Z a-z 0-9 . _ ~ -`. Generate it randomly for each call.
+   * @returns Promise with the callback's `state`, `code`, `error` and
+   * `errorDescription` (`error_description`). It rejects when the addon is
+   * loading or stopping, the dialog cannot be shown, the user declines, the
+   * flow is replaced, the addon stops or reloads, the profile locks, or no
+   * callback arrives within 10 minutes. Keep a fallback such as pasting the
+   * callback address by hand.
+   */
+  startRedirectFlow(options: RedirectFlowOptions): Promise<RedirectFlowResult>;
+}
+
+/**
+ * Options for `navigation.startRedirectFlow`
+ */
+export interface RedirectFlowOptions {
+  /** Absolute HTTPS URL of the provider sign-in page */
+  url: string;
+  /** OAuth `state` the provider sends back unchanged */
+  state: string;
+}
+
+/**
+ * Parsed callback delivered by `navigation.startRedirectFlow`
+ */
+export interface RedirectFlowResult {
+  /** Authorization code, when the sign-in succeeded */
+  code?: string;
+  /** The `state` of the flow, as sent to the provider */
+  state: string;
+  /** Error code, when the provider reports a failure */
+  error?: string;
+  /** Error description from the provider (`error_description`) */
+  errorDescription?: string;
 }
 
 /**

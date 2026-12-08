@@ -449,6 +449,7 @@ export {
   listenBrokerSyncStart,
   listenDatabaseRestored,
   listenDeepLink,
+  listenAddonRedirect,
   listenDeviceSyncRestore,
   getCurrentDeepLinks,
   listenFileDrop,

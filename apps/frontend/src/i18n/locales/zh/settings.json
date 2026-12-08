@@ -1828,7 +1828,8 @@
       "events_onSyncStart": "监测行情同步开始",
       "events_onSyncComplete": "监测行情同步完成",
       "network_request": "发送代理网络请求",
-      "external-links_openExternal": "在浏览器中打开页面"
+      "external-links_openExternal": "在浏览器中打开页面",
+      "external-links_startRedirectFlow": "打开登录页面并接收结果"
     },
     "categories": {
       "accounts": {
@@ -1913,7 +1914,7 @@
       },
       "external-links": {
         "name": "外部链接",
-        "description": "在浏览器中打开页面，仅限已批准的网络主机"
+        "description": "在浏览器中打开页面并接收在其中开始的登录结果，仅限已批准的网络主机"
       }
     }
   },

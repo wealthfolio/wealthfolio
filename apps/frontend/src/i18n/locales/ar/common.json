@@ -16,6 +16,7 @@
   "addon_open_external_title": "فتح صفحة خارجية؟",
   "addon_open_external_desc": "تريد الإضافة <addon/> فتح <destination/> في متصفحك.",
   "addon_open_external_confirm": "فتح",
+  "addon_redirect_flow_note": "عند انتهائك من تسجيل الدخول، تعود النتيجة إلى هذه الإضافة فقط.",
   "addons": "الإضافات",
   "allocation_other_in_category": "{{category}} أخرى",
   "amount": "المبلغ",

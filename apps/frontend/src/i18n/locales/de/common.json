@@ -41,6 +41,7 @@
   "addon_open_external_title": "Externe Seite öffnen?",
   "addon_open_external_desc": "Das Add-on <addon/> möchte <destination/> in Ihrem Browser öffnen.",
   "addon_open_external_confirm": "Öffnen",
+  "addon_redirect_flow_note": "Nach der Anmeldung geht das Ergebnis nur an dieses Add-on zurück.",
   "refresh": "Aktualisieren",
   "export": "Exportieren",
   "import": "Importieren",

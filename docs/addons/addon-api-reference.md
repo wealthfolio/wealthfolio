@@ -4,7 +4,8 @@ Complete reference for Wealthfolio addon APIs. Data APIs require an appropriate
 permission entry in `manifest.json`. The baseline capabilities — `query`,
 `storage`, `toast`, `logger`, `navigation.navigate`, UI integration, and
 packaged assets — are available to every addon and need no declaration.
-`navigation.openExternal` requires the `external-links` permission.
+`navigation.openExternal` and `navigation.startRedirectFlow` require the
+`external-links` permission.
 
 ## Context Overview
 
@@ -121,8 +122,9 @@ imports are intentionally unavailable inside the addon sandbox.
 
 ## Navigation API
 
-Navigate programmatically within the Wealthfolio application, or open an
-external page in the user's browser.
+Navigate programmatically within the Wealthfolio application, open an external
+page in the user's browser, or sign the user in at a provider and receive the
+result.
 
 ### Methods
 
@@ -220,6 +222,105 @@ means the browser was asked to open a new tab: a popup blocker or browser
 setting can still stop it, and the host cannot tell. Keep a fallback such as
 showing the link with a copy button, and leave it available after the call
 resolves.
+
+#### `getRedirectUri(): Promise<string>`
+
+Returns the address a sign-in provider must send the user back to for
+`startRedirectFlow`: `wealthfolio://addon/<addon-id>/callback`, with your
+manifest `id`. It needs no permission.
+
+#### `startRedirectFlow(options: { url: string; state: string }): Promise<RedirectFlowResult>`
+
+Open a provider sign-in page and wait for the provider's redirect back to your
+addon, so the user no longer copies the return address by hand. This is
+available in the desktop app only: on web and mobile the call is refused with
+"Sign-in redirects are available only in the desktop app".
+
+It requires `startRedirectFlow` in the `external-links` permission. Declaring
+`openExternal` alone does not allow it.
+
+- `url` goes through the same checks as `openExternal`: absolute `https:` URL,
+  exact approved `network` host, no credentials, no local host or IP address.
+- `state` is the OAuth `state` you send to the provider: 16 to 512 characters
+  among `A-Z a-z 0-9 . _ ~ -`. Generate a new random value for each call, for
+  example with `crypto.randomUUID()`.
+
+The user confirms in the same dialog as `openExternal`, which also says that the
+result comes back to your addon. Before the page opens, Wealthfolio remembers
+your addon, the profile session that started the flow and the expected `state`.
+The provider, or a relay page you host, must then open `getRedirectUri()` with
+the `state` and either `code` or `error` in the query string:
+
+```text
+wealthfolio://addon/<addon-id>/callback?code=…&state=…
+wealthfolio://addon/<addon-id>/callback?error=access_denied&error_description=…&state=…
+```
+
+Many providers accept only HTTPS redirect addresses. Register a page you host as
+the provider's redirect, and have it forward its query string unchanged to the
+address above.
+
+Wealthfolio delivers the callback to your addon only if the route is exactly
+`wealthfolio://addon/<your-addon-id>/callback`, with a query string and no
+fragment, the address is at most 4096 characters long, and its `state` matches.
+Each flow is delivered once. A callback that does not match is dropped silently,
+and the flow keeps waiting. Callback addresses and codes are never logged, never
+shown in errors, and never broadcast to other addons.
+
+The promise resolves with the parsed callback:
+
+```typescript
+interface RedirectFlowResult {
+  code?: string; // authorization code, when the sign-in succeeded
+  state: string; // the state of the flow
+  error?: string; // error code, when the provider reports a failure
+  errorDescription?: string; // `error_description`
+}
+```
+
+Check `error` before using `code`. Other query parameters are not delivered.
+
+Only one flow waits per addon. A new call replaces the previous one once the
+user confirms it: the previous promise rejects, and its callback is no longer
+accepted. A flow also ends, and its promise rejects, when no callback arrives
+within 10 minutes, when your addon stops or reloads, and when the profile locks,
+signs out or the user opens the profile screens. As for `openExternal`, calls
+made while your addon is loading or stopping are refused.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["startRedirectFlow"],
+      "purpose": "Sign in at your bank"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+const state = crypto.randomUUID();
+const redirectUri = await ctx.api.navigation.getRedirectUri();
+// Ask the provider for its sign-in page with your relay page as redirect,
+// passing `state`, then open it:
+const result = await ctx.api.navigation.startRedirectFlow({
+  url: signInUrl,
+  state,
+});
+if (result.error) {
+  throw new Error(result.errorDescription ?? result.error);
+}
+await exchangeCode(result.code);
+```
+
+Keep a fallback such as pasting the return address by hand: the promise rejects
+when the permission is missing, the URL or state is refused, the user declines,
+the dialog cannot be shown, or the flow ends as described above. Older hosts
+without this method reject the call as an unknown method.
 
 ---
 

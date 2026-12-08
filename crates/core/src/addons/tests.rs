@@ -614,6 +614,7 @@ fn test_detect_addon_permissions_external_links() {
             export default async function enable(ctx) {
                 await ctx.api.navigation.navigate("/settings");
                 await ctx.api.navigation.openExternal("https://example.com/help");
+                await ctx.api.navigation.startRedirectFlow({ url: "https://example.com/auth", state });
             }
         "#
         .to_string(),
@@ -631,7 +632,10 @@ fn test_detect_addon_permissions_external_links() {
         .map(|function| function.name.as_str())
         .collect();
 
-    assert_eq!(detected_functions, vec!["openExternal"]);
+    assert_eq!(
+        detected_functions,
+        vec!["openExternal", "startRedirectFlow"]
+    );
     assert!(external_links.functions.iter().all(|f| !f.is_declared));
 }
 

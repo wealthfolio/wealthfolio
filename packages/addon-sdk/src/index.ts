@@ -35,6 +35,8 @@ export type {
   NetworkAPI,
   NetworkRequest,
   NetworkResponse,
+  RedirectFlowOptions,
+  RedirectFlowResult,
   SnapshotsAPI,
   StorageAPI,
   ToastAPI,

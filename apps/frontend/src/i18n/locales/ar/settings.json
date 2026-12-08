@@ -2063,7 +2063,8 @@
       "events_onSyncStart": "مراقبة بدء مزامنة السوق",
       "events_onSyncComplete": "مراقبة اكتمال مزامنة السوق",
       "network_request": "إرسال طلبات الشبكة عبر وسيط التطبيق",
-      "external-links_openExternal": "فتح الصفحات في متصفحك"
+      "external-links_openExternal": "فتح الصفحات في متصفحك",
+      "external-links_startRedirectFlow": "فتح صفحة تسجيل دخول وتلقي نتيجتها"
     },
     "categories": {
       "accounts": {
@@ -2148,7 +2149,7 @@
       },
       "external-links": {
         "name": "الروابط الخارجية",
-        "description": "فتح الصفحات في متصفحك، على مضيفي الشبكة المعتمدين فقط"
+        "description": "فتح الصفحات في متصفحك وتلقي نتيجة تسجيل دخول بدأ فيه، على مضيفي الشبكة المعتمدين فقط"
       }
     }
   },

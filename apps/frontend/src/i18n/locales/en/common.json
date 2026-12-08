@@ -33,6 +33,7 @@
   "addon_open_external_title": "Open external page?",
   "addon_open_external_desc": "<addon/> wants to open <destination/> in your browser.",
   "addon_open_external_confirm": "Open",
+  "addon_redirect_flow_note": "When you finish signing in, the result comes back to this add-on only.",
   "refresh": "Refresh",
   "export": "Export",
   "import": "Import",

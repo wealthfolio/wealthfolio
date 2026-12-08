@@ -8,6 +8,8 @@ export interface AddonExternalUrlConfirmRequest {
   addonId: string;
   addonName: string;
   host: string;
+  /** Set for `startRedirectFlow`: the dialog says the result comes back to the addon. */
+  returnsResult?: boolean;
 }
 
 interface PendingConfirmation extends AddonExternalUrlConfirmRequest {
@@ -21,7 +23,14 @@ const listeners = new Set<() => void>();
 
 function setPending(next: PendingConfirmation | null) {
   pending = next;
-  snapshot = next ? { addonId: next.addonId, addonName: next.addonName, host: next.host } : null;
+  snapshot = next
+    ? {
+        addonId: next.addonId,
+        addonName: next.addonName,
+        host: next.host,
+        ...(next.returnsResult && { returnsResult: true }),
+      }
+    : null;
   for (const listener of listeners) {
     listener();
   }

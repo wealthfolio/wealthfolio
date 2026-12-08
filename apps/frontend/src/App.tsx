@@ -3,6 +3,7 @@ import { ProfileShell } from "@/features/profiles/profile-shell";
 import { NativeDatabaseGate } from "@/features/database-recovery/native-database-gate";
 import { isWeb } from "@/adapters";
 import { AddonExternalUrlConfirmDialog } from "@/addons/addon-external-url-confirm-dialog";
+import { AddonRedirectListener } from "@/addons/addon-redirect-listener";
 import { AddonRuntimeLoader } from "@/addons/addon-runtime-loader";
 import { setAddonQueryClient } from "@/addons/addons-runtime-context";
 import { AssetLogoRegistrySync } from "@/components/asset-logo-registry-sync";
@@ -51,6 +52,7 @@ function App() {
             <Toaster mobileOffset={{ top: "68px" }} closeButton expand={false} />
             <AddonRuntimeLoader />
             <AddonExternalUrlConfirmDialog />
+            <AddonRedirectListener />
             <ActivitySplitReviewProvider>
               <EventDialogProvider>
                 <AssetLogoRegistrySync />

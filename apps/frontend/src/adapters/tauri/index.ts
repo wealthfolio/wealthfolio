@@ -251,6 +251,7 @@ export {
   listenBrokerSyncError,
   listenNavigateToRoute,
   listenDeepLink,
+  listenAddonRedirect,
   getCurrentDeepLinks,
 } from "./events";
 

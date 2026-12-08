@@ -1855,7 +1855,8 @@
       "events_onSyncStart": "Monitor market sync start",
       "events_onSyncComplete": "Monitor market sync completion",
       "network_request": "Send brokered network requests",
-      "external-links_openExternal": "Open pages in your browser"
+      "external-links_openExternal": "Open pages in your browser",
+      "external-links_startRedirectFlow": "Open a sign-in page and receive its result"
     },
     "categories": {
       "accounts": {
@@ -1940,7 +1941,7 @@
       },
       "external-links": {
         "name": "External Links",
-        "description": "Open pages in your browser, only on approved network hosts"
+        "description": "Open pages in your browser and receive the result of a sign-in started there, only on approved network hosts"
       }
     }
   },

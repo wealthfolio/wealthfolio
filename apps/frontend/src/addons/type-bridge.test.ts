@@ -347,10 +347,61 @@ describe("Addon Type Bridge", () => {
       expect(mockOpenExternalUrl).toHaveBeenCalledWith("https://auth.example.com/");
     });
 
+    it("requires the startRedirectFlow permission, but not for the callback address", async () => {
+      const mockStartRedirectFlow = vi.fn().mockResolvedValue({ state: "s" });
+      const mockGetRedirectUri = vi
+        .fn()
+        .mockResolvedValue("wealthfolio://addon/test-addon/callback");
+      const internalAPI = {
+        startAddonRedirectFlow: mockStartRedirectFlow,
+        getAddonRedirectUri: mockGetRedirectUri,
+        logError: vi.fn(),
+        logInfo: vi.fn(),
+        logWarn: vi.fn(),
+        logTrace: vi.fn(),
+        logDebug: vi.fn(),
+      } as unknown as InternalHostAPI;
+      const flow = { url: "https://auth.example.com/", state: "state-0123456789abcdef" };
+
+      // Declaring openExternal alone does not allow redirect flows.
+      const linksOnlyAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Open pages",
+            functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await expect(linksOnlyAPI.navigation.startRedirectFlow(flow)).rejects.toMatchObject({
+        name: "AddonPermissionDenied",
+      });
+      expect(mockStartRedirectFlow).not.toHaveBeenCalled();
+      await expect(linksOnlyAPI.navigation.getRedirectUri()).resolves.toBe(
+        "wealthfolio://addon/test-addon/callback",
+      );
+
+      const allowedAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Sign in at the provider",
+            functions: [{ name: "startRedirectFlow", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await allowedAPI.navigation.startRedirectFlow(flow);
+      expect(mockStartRedirectFlow).toHaveBeenCalledWith(flow);
+    });
+
     it("exposes external-links as a high-risk consent category", () => {
       expect(isBaselineCategory("external-links")).toBe(false);
       expect(getPermissionCategory("external-links")).toMatchObject({
-        functions: ["openExternal"],
+        functions: ["openExternal", "startRedirectFlow"],
         riskLevel: "high",
       });
     });

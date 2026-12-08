@@ -1855,7 +1855,8 @@
       "events_onSyncStart": "監測行情同步開始",
       "events_onSyncComplete": "監測行情同步完成",
       "network_request": "傳送代理網路請求",
-      "external-links_openExternal": "在瀏覽器中開啟頁面"
+      "external-links_openExternal": "在瀏覽器中開啟頁面",
+      "external-links_startRedirectFlow": "開啟登入頁面並接收結果"
     },
     "categories": {
       "accounts": {
@@ -1940,7 +1941,7 @@
       },
       "external-links": {
         "name": "外部連結",
-        "description": "在瀏覽器中開啟頁面，僅限已核准的網路主機"
+        "description": "在瀏覽器中開啟頁面並接收在其中開始的登入結果，僅限已核准的網路主機"
       }
     }
   },

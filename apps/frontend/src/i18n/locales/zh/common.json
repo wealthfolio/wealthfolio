@@ -33,6 +33,7 @@
   "addon_open_external_title": "打开外部页面？",
   "addon_open_external_desc": "附加组件“<addon/>”想在浏览器中打开 <destination/>。",
   "addon_open_external_confirm": "打开",
+  "addon_redirect_flow_note": "完成登录后，结果只会返回给此附加组件。",
   "refresh": "刷新",
   "export": "导出",
   "import": "导入",
