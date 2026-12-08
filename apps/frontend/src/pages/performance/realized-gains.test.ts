@@ -108,6 +108,14 @@ describe("realizedBars", () => {
     expect(bars).toEqual([{ year: 2026, month: 3, gain: 0 }]);
   });
 
+  it("keeps a stored amount's eight decimals, so a bar shows what the table does", () => {
+    const bars = realizedBars([sale("s1", "2026-03-01", 0.00499999)], {
+      start: "2026-02-28",
+      end: "2026-03-31",
+    });
+    expect(bars).toEqual([{ year: 2026, month: 3, gain: 0.00499999 }]);
+  });
+
   it("starts at the first sale without a start, and has no bars without sales", () => {
     expect(realizedBars([sale("s1", "2026-11-03", 5)], { end: "2026-12-08" })).toEqual([
       { year: 2026, month: 11, gain: 5 },
