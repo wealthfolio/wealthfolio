@@ -1643,6 +1643,8 @@ export interface RealizedSales {
   sales: RealizedSale[];
   /** Accounts in the scope whose lots come from holdings snapshots, not activities. */
   holdingsAccountCount: number;
+  /** Accounts whose sales may be missing or out of date, as Holdings reports them. */
+  incompleteAccounts: IncompleteHoldingsAccount[];
 }
 
 export interface NewAsset {

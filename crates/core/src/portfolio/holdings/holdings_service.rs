@@ -347,19 +347,7 @@ impl HoldingsService {
                 // A due or running calculation does not hide the account: its
                 // last calculated holdings are returned and it is reported as
                 // pending until the job's completion refreshes the read.
-                let pending =
-                    read.position_pending(id, read.day)
-                        .then(|| IncompleteHoldingsAccount {
-                            account_id: id.clone(),
-                            status: "pending",
-                            reason_code: if read.accounting_unready(id, read.day) {
-                                CALCULATION_REQUIRED
-                            } else if read.day_advance_pending(id, read.day) {
-                                "DAY_ADVANCE_PENDING"
-                            } else {
-                                "PROJECTION_PENDING"
-                            },
-                        });
+                let pending = read.pending_account(id, read.day);
                 match Self::prepare_read(
                     &read,
                     &converter,

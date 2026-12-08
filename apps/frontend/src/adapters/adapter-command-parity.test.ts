@@ -347,6 +347,25 @@ describe("adapter command parity", () => {
     });
   });
 
+  it("routes realized sales with the scope and both period bounds", async () => {
+    const fetchMock = stubFetch({ currency: "USD", sales: [] });
+
+    await invoke("get_realized_sales", {
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
+    });
+
+    const { url, method, body } = lastCall(fetchMock);
+    expect(url).toBe("/api/v1/performance/realized-sales");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
+    });
+  });
+
   it("routes historical exchange-rate batches with the request payload", async () => {
     const response = new Response(JSON.stringify([]), {
       status: 200,

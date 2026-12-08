@@ -51,9 +51,10 @@
     "kind_return_of_capital": "Rimborso di capitale",
     "method_one": "Abbinate ai lotti con il metodo di costo del conto: {{method}}.",
     "method_mixed": "Abbinate ai lotti con il metodo di costo di ciascun conto.",
-    "export": "Esporta vendite",
+    "export": "Apri esportazioni",
     "unknown_note": "Alcune vendite non hanno un importo in {{currency}} e non sono incluse nei totali.",
     "holdings_note": "I conti gestiti per posizioni non registrano vendite, quindi non sono inclusi.",
+    "incomplete_note": "Alcuni conti sono ancora in calcolo o non è stato possibile calcolarli, quindi queste vendite potrebbero essere incomplete.",
     "empty": "Nessuna vendita in questo periodo.",
     "error": "Impossibile caricare le plusvalenze realizzate."
   },

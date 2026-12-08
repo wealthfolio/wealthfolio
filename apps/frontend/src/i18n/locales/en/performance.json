@@ -51,9 +51,10 @@
     "kind_return_of_capital": "Return of capital",
     "method_one": "Matched to lots by the account's cost basis method: {{method}}.",
     "method_mixed": "Matched to lots by each account's cost basis method.",
-    "export": "Export sales",
+    "export": "Open exports",
     "unknown_note": "Some sales have no amount in {{currency}} and aren't counted in the totals.",
     "holdings_note": "Accounts tracked by holdings don't record sales, so they aren't included.",
+    "incomplete_note": "Some accounts are still being calculated or couldn't be calculated, so these sales may be incomplete.",
     "empty": "No sales in this period.",
     "error": "Couldn't load realized gains."
   },

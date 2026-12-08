@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::holdings_accounting::{realizes, recorded};
-use super::HoldingsRead;
+use super::{HoldingsRead, IncompleteHoldingsAccount};
 use crate::accounts::TrackingMode;
 use crate::activities::{
     Activity, NewActivity, ACTIVITY_SUBTYPE_OPTION_EXPIRY, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
@@ -52,7 +52,7 @@ pub struct RealizedSale {
     pub cost_basis_method: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RealizedSales {
     pub currency: String,
@@ -60,6 +60,8 @@ pub struct RealizedSales {
     pub sales: Vec<RealizedSale>,
     /// Accounts tracked by holdings: they record no sales.
     pub holdings_account_count: usize,
+    /// Accounts whose sales may be missing or out of date, as Holdings reports them.
+    pub incomplete_accounts: Vec<IncompleteHoldingsAccount>,
 }
 
 fn decimal(text: &str) -> Option<Decimal> {
@@ -156,7 +158,19 @@ pub fn realized_sales(
             continue;
         }
         let (cost_basis, proceeds, realized_gain) = slice_amounts(disposal, base);
-        let quantity = decimal(&disposal.quantity).unwrap_or_default().abs();
+        let signed_quantity = decimal(&disposal.quantity).unwrap_or_default();
+        // A short lot stores what its sale brought in as a negative cost, and
+        // what covering it cost as negative proceeds: shown the other way
+        // round, as received and paid, with the same gain.
+        let (cost_basis, proceeds) = if signed_quantity.is_sign_negative() {
+            (
+                proceeds.map(|amount| -amount),
+                cost_basis.map(|amount| -amount),
+            )
+        } else {
+            (cost_basis, proceeds)
+        };
+        let quantity = signed_quantity.abs();
         if let Some(&position) = index.get(disposal.disposal_activity_id.as_str()) {
             let sale = &mut sales[position];
             sale.quantity += quantity;
@@ -201,10 +215,24 @@ pub fn realized_sales(
                 && account.tracking_mode == TrackingMode::Holdings
         })
         .count();
+    // As on the Holdings page: an account whose calculation is due, running
+    // or failed may be missing sales, or show ones it no longer has.
+    let incomplete_accounts = account_ids
+        .iter()
+        .filter_map(|id| match read.unavailable_reason(id) {
+            Some(reason_code) => Some(IncompleteHoldingsAccount {
+                account_id: id.clone(),
+                status: "unavailable",
+                reason_code,
+            }),
+            None => read.pending_account(id, read.day),
+        })
+        .collect();
     RealizedSales {
         currency: base.to_string(),
         sales,
         holdings_account_count,
+        incomplete_accounts,
     }
 }
 
@@ -214,6 +242,7 @@ mod tests {
     use crate::accounts::Account;
     use crate::activities::ActivityStatus;
     use crate::assets::Asset;
+    use crate::portfolio::holdings::CALCULATION_REQUIRED;
     use crate::portfolio::projection::ActivityIssue;
     use rust_decimal_macros::dec;
 
@@ -441,5 +470,55 @@ mod tests {
 
         assert!(result.sales.is_empty());
         assert_eq!(result.holdings_account_count, 1);
+    }
+
+    #[test]
+    fn a_short_cover_shows_what_the_short_sale_received_and_the_cover_paid() {
+        // A short of 10 sold for 120 and covered for 100: the lot stores its
+        // sale as a cost of -120, and the cover as proceeds of -100.
+        let mut cover = slice("cover-1", "lot-a", "2026-03-14", dec!(-120), dec!(-100));
+        cover.quantity = "-10".to_string();
+        let read = read(
+            vec![activity("cover-1", "broker", "BUY", "2026-03-14")],
+            vec![cover],
+        );
+
+        let result = realized_sales(&read, &accounts(), None, day("2026-12-31"), "USD");
+
+        let sale = &result.sales[0];
+        assert_eq!(sale.kind, RealizedSaleKind::Buy);
+        assert_eq!(sale.quantity, dec!(10));
+        assert_eq!(sale.cost_basis, Some(dec!(100)));
+        assert_eq!(sale.proceeds, Some(dec!(120)));
+        assert_eq!(sale.realized_gain, Some(dec!(20)));
+    }
+
+    #[test]
+    fn reports_accounts_whose_calculation_is_due_or_failed_as_holdings_does() {
+        let sold = || {
+            read(
+                vec![activity("sell-1", "broker", "SELL", "2026-03-14")],
+                vec![slice("sell-1", "lot-a", "2026-03-14", dec!(100), dec!(150))],
+            )
+        };
+        let reasons = |read: &HoldingsRead| {
+            realized_sales(read, &accounts(), None, day("2026-12-31"), "USD")
+                .incomplete_accounts
+                .into_iter()
+                .map(|account| (account.status, account.reason_code))
+                .collect::<Vec<_>>()
+        };
+
+        // Never valued: its first calculation is still due.
+        assert_eq!(reasons(&sold()), vec![("pending", CALCULATION_REQUIRED)]);
+
+        let mut valued = sold();
+        valued
+            .last_valued
+            .insert("broker".to_string(), day("2026-12-31"));
+        assert!(reasons(&valued).is_empty());
+
+        valued.failed_accounts.insert("broker".to_string());
+        assert_eq!(reasons(&valued), vec![("unavailable", "PROJECTION_FAILED")]);
     }
 }

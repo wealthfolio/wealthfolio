@@ -338,10 +338,15 @@ function RealizedGainsContent({
   const holdingsNote = data.holdingsAccountCount > 0 && (
     <p className="text-muted-foreground text-xs">{t("performance:realized.holdings_note")}</p>
   );
+  // As on Holdings: an account being calculated, or that failed, may be missing sales.
+  const incompleteNote = data.incompleteAccounts.length > 0 && (
+    <p className="text-muted-foreground text-xs">{t("performance:realized.incomplete_note")}</p>
+  );
   if (data.sales.length === 0) {
     return (
       <Message>
         <p>{t("performance:realized.empty")}</p>
+        {incompleteNote && <div className="mt-1">{incompleteNote}</div>}
         {holdingsNote && <div className="mt-1">{holdingsNote}</div>}
       </Message>
     );
@@ -379,6 +384,7 @@ function RealizedGainsContent({
           {t("performance:realized.unknown_note", { currency })}
         </p>
       )}
+      {incompleteNote}
       {holdingsNote}
     </div>
   );
