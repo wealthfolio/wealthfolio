@@ -7,7 +7,9 @@
 //! addon host checks them against the flow the addon started and delivers them
 //! to that addon alone. They are never logged.
 
+use serde::Serialize;
 use tauri::Url;
+use wealthfolio_core::profiles::ProfileSessions;
 
 /// Event that carries an addon sign-in callback to the main window.
 pub const ADDON_REDIRECT_EVENT: &str = "addon-redirect-received";
@@ -15,6 +17,35 @@ pub const ADDON_REDIRECT_EVENT: &str = "addon-redirect-received";
 /// Longest addon callback forwarded to the main window. The addon host applies
 /// the same limit.
 const MAX_ADDON_CALLBACK_LENGTH: usize = 4096;
+
+/// Payload of [`ADDON_REDIRECT_EVENT`].
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonRedirectPayload {
+    pub url: String,
+    /// Scope of the native profile session when the callback arrived, or none
+    /// once that session expired or locked. A protected profile expires after
+    /// inactivity even while the window stays open, which the frontend cannot
+    /// see until its next request.
+    pub scope_id: Option<String>,
+}
+
+/// Checks the native profile session the same way commands do, so a callback
+/// that arrives after the session expired is never delivered.
+pub fn addon_redirect_payload(
+    url: &Url,
+    sessions: &ProfileSessions,
+    owner: &str,
+) -> AddonRedirectPayload {
+    AddonRedirectPayload {
+        url: url.to_string(),
+        scope_id: sessions
+            .current(owner)
+            .ok()
+            .flatten()
+            .map(|session| session.scope_id.to_string()),
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeepLinkRoute {
@@ -86,6 +117,34 @@ mod tests {
             "a".repeat(MAX_ADDON_CALLBACK_LENGTH)
         );
         assert_eq!(route(&long), DeepLinkRoute::DroppedAddon);
+    }
+
+    #[test]
+    fn addon_callbacks_carry_the_live_native_session_only() {
+        let url = Url::parse("wealthfolio://addon/bank-sync/callback?code=abc&state=xyz")
+            .expect("test URL parses");
+        let sessions = ProfileSessions::default();
+        assert_eq!(
+            addon_redirect_payload(&url, &sessions, "main").scope_id,
+            None
+        );
+
+        let session = sessions
+            .issue("main", uuid::Uuid::new_v4(), true, None)
+            .expect("session issued");
+        let payload = addon_redirect_payload(&url, &sessions, "main");
+        assert_eq!(payload.scope_id, Some(session.scope_id.to_string()));
+        assert_eq!(payload.url, url.as_str());
+        assert_eq!(
+            addon_redirect_payload(&url, &sessions, "other").scope_id,
+            None
+        );
+
+        sessions.revoke("main").expect("session revoked");
+        assert_eq!(
+            addon_redirect_payload(&url, &sessions, "main").scope_id,
+            None
+        );
     }
 
     #[test]

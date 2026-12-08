@@ -984,9 +984,9 @@ export interface NavigationAPI {
    * @returns Promise with the callback's `state`, `code`, `error` and
    * `errorDescription` (`error_description`). It rejects when the addon is
    * loading or stopping, the dialog cannot be shown, the user declines, the
-   * flow is replaced, the addon stops or reloads, the profile locks, or no
-   * callback arrives within 10 minutes. Keep a fallback such as pasting the
-   * callback address by hand.
+   * flow is replaced, the addon stops or reloads, the profile locks or has
+   * expired when the callback arrives, or no callback arrives within 10
+   * minutes. Keep a fallback such as pasting the callback address by hand.
    */
   startRedirectFlow(options: RedirectFlowOptions): Promise<RedirectFlowResult>;
 }

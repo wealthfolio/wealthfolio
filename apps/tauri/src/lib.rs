@@ -266,11 +266,19 @@ pub fn run() {
                         // Addon callbacks carry an authorization code: only the
                         // main window receives them, never the broadcast below.
                         deep_links::DeepLinkRoute::Addon => {
-                            let _ = deep_link_handle.emit_to(
-                                profiles::NATIVE_OWNER,
-                                deep_links::ADDON_REDIRECT_EVENT,
-                                url.to_string(),
-                            );
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = deep_link_handle.emit_to(
+                                    profiles::NATIVE_OWNER,
+                                    deep_links::ADDON_REDIRECT_EVENT,
+                                    deep_links::addon_redirect_payload(
+                                        &url,
+                                        &profiles.registry.sessions,
+                                        profiles::NATIVE_OWNER,
+                                    ),
+                                );
+                            }
                             continue;
                         }
                         deep_links::DeepLinkRoute::DroppedAddon => continue,

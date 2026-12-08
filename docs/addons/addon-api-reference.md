@@ -284,8 +284,10 @@ Only one flow waits per addon. A new call replaces the previous one once the
 user confirms it: the previous promise rejects, and its callback is no longer
 accepted. A flow also ends, and its promise rejects, when no callback arrives
 within 10 minutes, when your addon stops or reloads, and when the profile locks,
-signs out or the user opens the profile screens. As for `openExternal`, calls
-made while your addon is loading or stopping are refused.
+signs out or the user opens the profile screens. A callback that arrives after a
+protected profile expired from inactivity also ends the flow instead of reaching
+your addon, even if the window stayed open. As for `openExternal`, calls made
+while your addon is loading or stopping are refused.
 
 ```json
 {
