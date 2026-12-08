@@ -88,6 +88,16 @@ export const getPayeeMatching = async (id: string): Promise<PayeeMatching> => {
   }
 };
 
+/** {@link getPayeeMatching} for several payees, by the ID asked for; one that is gone is left out. */
+export const getPayeesMatching = async (ids: string[]): Promise<Record<string, PayeeMatching>> => {
+  try {
+    return await invoke<Record<string, PayeeMatching>>("get_payees_matching", { ids });
+  } catch (e) {
+    logger.error("Error loading payee matching.");
+    throw e;
+  }
+};
+
 /** Groups of payees that look like one: a brand or a name they share. */
 export const getLookalikePayees = async (): Promise<string[][]> => {
   try {

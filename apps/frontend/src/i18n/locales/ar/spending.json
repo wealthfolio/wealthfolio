@@ -1663,7 +1663,26 @@
     "moreTexts_many": "+{{count}} أخرى",
     "moreTexts_other": "+{{count}} أخرى",
     "showTransactions": "عرض معاملات {{name}}",
-    "transactionsFailed": "تعذّر تحميل المعاملات."
+    "transactionsFailed": "تعذّر تحميل المعاملات.",
+    "createRules": "إنشاء قواعد…"
+  },
+  "payeeRuleOffers": {
+    "title": "إنشاء قواعد",
+    "description": "تتغير النصوص المصرفية لهؤلاء المستفيدين باستمرار. تعيّن القاعدة المستفيد للمعاملات الجديدة التي يحتوي نصها على كلماتها.",
+    "rule": "النص يحتوي على “{{pattern}}”: يعيّن المستفيد",
+    "include": "إنشاء قاعدة لـ {{name}}",
+    "create_zero": "إنشاء {{count}} قاعدة",
+    "create_one": "إنشاء قاعدة واحدة",
+    "create_two": "إنشاء قاعدتين",
+    "create_few": "إنشاء {{count}} قواعد",
+    "create_many": "إنشاء {{count}} قاعدة",
+    "create_other": "إنشاء {{count}} قاعدة",
+    "created_zero": "لم يتم إنشاء أي قاعدة.",
+    "created_one": "تم إنشاء قاعدة واحدة.",
+    "created_two": "تم إنشاء قاعدتين.",
+    "created_few": "تم إنشاء {{count}} قواعد.",
+    "created_many": "تم إنشاء {{count}} قاعدة.",
+    "created_other": "تم إنشاء {{count}} قاعدة."
   },
   "payeeInsight": {
     "transactionsAverage_zero": "لا معاملات · {{average}} في المتوسط",

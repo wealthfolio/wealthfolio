@@ -1339,7 +1339,18 @@
     "moreTexts_one": "另外 {{count}} 筆",
     "moreTexts_other": "另外 {{count}} 筆",
     "showTransactions": "顯示 {{name}} 的交易",
-    "transactionsFailed": "無法載入交易。"
+    "transactionsFailed": "無法載入交易。",
+    "createRules": "建立規則…"
+  },
+  "payeeRuleOffers": {
+    "title": "建立規則",
+    "description": "這些收款方的銀行文字經常變動。規則會為文字包含其詞語的新交易設定收款方。",
+    "rule": "文字包含「{{pattern}}」：設定收款方",
+    "include": "為 {{name}} 建立規則",
+    "create_one": "建立 {{count}} 條規則",
+    "create_other": "建立 {{count}} 條規則",
+    "created_one": "已建立 {{count}} 條規則。",
+    "created_other": "已建立 {{count}} 條規則。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 筆交易 · 平均 {{average}}",

@@ -1328,7 +1328,18 @@
     "moreTexts_one": "他 {{count}} 件",
     "moreTexts_other": "他 {{count}} 件",
     "showTransactions": "{{name}} の取引を表示",
-    "transactionsFailed": "取引を読み込めませんでした。"
+    "transactionsFailed": "取引を読み込めませんでした。",
+    "createRules": "ルールを作成…"
+  },
+  "payeeRuleOffers": {
+    "title": "ルールを作成",
+    "description": "これらの支払先の銀行テキストは毎回変わります。ルールは、テキストにその語句を含む新しい取引に支払先を設定します。",
+    "rule": "テキストに「{{pattern}}」を含む：支払先を設定",
+    "include": "{{name}} のルールを作成",
+    "create_one": "{{count}} 件のルールを作成",
+    "create_other": "{{count}} 件のルールを作成",
+    "created_one": "{{count}} 件のルールを作成しました。",
+    "created_other": "{{count}} 件のルールを作成しました。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 件の取引 · 平均 {{average}}",

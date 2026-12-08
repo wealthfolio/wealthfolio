@@ -625,6 +625,20 @@ pub async fn get_payee_matching(id: String, state: ProfileAccess) -> Result<Paye
         .map_err(|e| format!("Failed to load payee matching: {}", e))
 }
 
+/// The bank texts that find each of several payees, by the ID asked for.
+#[tauri::command]
+pub async fn get_payees_matching(
+    ids: Vec<String>,
+    state: ProfileAccess,
+) -> Result<std::collections::HashMap<String, PayeeMatching>, String> {
+    state
+        .context()?
+        .payee_service()
+        .matching_many(&ids)
+        .await
+        .map_err(|e| format!("Failed to load payee matching: {}", e))
+}
+
 /// Groups of payees that look like one.
 #[tauri::command]
 pub async fn get_lookalike_payees(state: ProfileAccess) -> Result<Vec<Vec<String>>, String> {

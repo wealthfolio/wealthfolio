@@ -1339,7 +1339,18 @@
     "moreTexts_one": "+{{count}} weitere",
     "moreTexts_other": "+{{count}} weitere",
     "showTransactions": "Transaktionen für {{name}} anzeigen",
-    "transactionsFailed": "Die Transaktionen konnten nicht geladen werden."
+    "transactionsFailed": "Die Transaktionen konnten nicht geladen werden.",
+    "createRules": "Regeln erstellen…"
+  },
+  "payeeRuleOffers": {
+    "title": "Regeln erstellen",
+    "description": "Die Banktexte dieser Empfänger ändern sich laufend. Eine Regel setzt den Empfänger bei neuen Transaktionen, deren Text ihre Wörter enthält.",
+    "rule": "Text enthält „{{pattern}}“: setzt den Empfänger",
+    "include": "Regel für {{name}} erstellen",
+    "create_one": "{{count}} Regel erstellen",
+    "create_other": "{{count}} Regeln erstellen",
+    "created_one": "{{count}} Regel erstellt.",
+    "created_other": "{{count}} Regeln erstellt."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} Transaktion · durchschnittlich {{average}}",

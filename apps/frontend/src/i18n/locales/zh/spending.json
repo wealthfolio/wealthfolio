@@ -1328,7 +1328,18 @@
     "moreTexts_one": "另外 {{count}} 条",
     "moreTexts_other": "另外 {{count}} 条",
     "showTransactions": "显示 {{name}} 的交易",
-    "transactionsFailed": "无法加载交易。"
+    "transactionsFailed": "无法加载交易。",
+    "createRules": "创建规则…"
+  },
+  "payeeRuleOffers": {
+    "title": "创建规则",
+    "description": "这些收款方的银行文本经常变化。规则会为文本包含其词语的新交易设置收款方。",
+    "rule": "文本包含“{{pattern}}”：设置收款方",
+    "include": "为 {{name}} 创建规则",
+    "create_one": "创建 {{count}} 条规则",
+    "create_other": "创建 {{count}} 条规则",
+    "created_one": "已创建 {{count}} 条规则。",
+    "created_other": "已创建 {{count}} 条规则。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 笔交易 · 平均 {{average}}",
