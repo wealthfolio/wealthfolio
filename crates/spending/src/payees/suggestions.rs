@@ -131,6 +131,10 @@ impl SuggestedPayee {
 
 /// The payee [`suggested_payee_name`] proposes, with its grouping key.
 pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
+    // A note's tail after ` · ` and anything from a bracket on are the
+    // user's or the app's words, not the merchant's.
+    let text = text.split(" · ").next().unwrap_or_default();
+    let text = text.split(['(', '[']).next().unwrap_or_default();
     let text = text.to_lowercase();
     let raw: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '*' || c == '#')
@@ -353,6 +357,25 @@ mod tests {
                 Some(name),
                 "{text:?}"
             );
+        }
+    }
+
+    /// A note's tail after ` · ` and anything from a bracket on are not the
+    /// merchant's name.
+    #[test]
+    fn a_note_tail_or_a_bracket_is_left_out() {
+        for (text, name) in [
+            ("BEAN CAFE · TRN-3f2a", Some("Bean Cafe")),
+            ("Lunch with Sam · TRN-3f2a", Some("Lunch With Sam")),
+            (
+                "BEAN CAFE (moved between my own accounts)",
+                Some("Bean Cafe"),
+            ),
+            ("(moved between my own accounts)", None),
+            ("BEAN CAFE [card 4021]", Some("Bean Cafe")),
+            ("BEAN CAFE [card 4021] (refunded)", Some("Bean Cafe")),
+        ] {
+            assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
         }
     }
 
