@@ -68,6 +68,7 @@ export const COMMANDS: CommandMap = {
   calculate_performance_history: { method: "POST", path: "/performance/history" },
   calculate_performance_summary: { method: "POST", path: "/performance/summary" },
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },
+  get_realized_sales: { method: "POST", path: "/performance/realized-sales" },
   get_income_summary: { method: "POST", path: "/income/summary/query" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
@@ -770,6 +771,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         profile?: string;
       };
       body = JSON.stringify({ scopes, startDate, endDate, profile });
+      break;
+    }
+    case "get_realized_sales": {
+      const { filter, startDate, endDate } = payload as {
+        filter: unknown;
+        startDate?: string | null;
+        endDate?: string | null;
+      };
+      body = JSON.stringify({ filter, startDate, endDate });
       break;
     }
     case "check_update": {

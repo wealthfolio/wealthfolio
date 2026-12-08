@@ -12,6 +12,7 @@ import type {
   PerformanceSummaryScope,
   PerformanceResult,
   PortfolioAllocations,
+  RealizedSales,
   SimplePerformanceResult,
   HoldingsSnapshotInput,
   ImportHoldingsCsvResult,
@@ -178,6 +179,15 @@ export const calculatePerformanceSummaries = async (
     args.profile = profile;
   }
   return invoke<PerformanceSummaryMap>("get_performance_summaries", args);
+};
+
+/** The sales in a scope after `startDate` up to and including `endDate`. */
+export const getRealizedSales = async (
+  filter: AccountScope,
+  startDate?: string | null,
+  endDate?: string | null,
+): Promise<RealizedSales> => {
+  return invoke<RealizedSales>("get_realized_sales", { filter, startDate, endDate });
 };
 
 export const calculateAccountsSimplePerformance = async (
