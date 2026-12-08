@@ -556,6 +556,19 @@ async fn get_payee_matching(
     Ok(Json(state.payee_service.matching(&id).await?))
 }
 
+#[derive(Deserialize)]
+struct PayeeIdsBody {
+    ids: Vec<String>,
+}
+
+/// The bank texts that find each of several payees, by the ID asked for.
+async fn get_payees_matching(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<PayeeIdsBody>,
+) -> ApiResult<Json<std::collections::HashMap<String, PayeeMatching>>> {
+    Ok(Json(state.payee_service.matching_many(&body.ids).await?))
+}
+
 /// Groups of payees that look like one.
 async fn get_lookalike_payees(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -1197,6 +1210,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             put(update_payee).delete(delete_payee),
         )
         .route("/spending/payees/{id}/merge", post(merge_payee))
+        .route("/spending/payees/matching", post(get_payees_matching))
         .route("/spending/payees/{id}/matching", get(get_payee_matching))
         .route("/spending/payee-brands", get(list_payee_brands))
         .route("/spending/payee-usage", get(get_payee_usage))

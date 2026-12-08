@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -82,6 +83,22 @@ impl PayeeService {
         Ok(PayeeMatching::new(payee_id, &links, &directory, &history))
     }
 
+    /// [`Self::matching`] for several payees, read from one history, by the
+    /// ID asked for. A payee this device does not have is left out.
+    pub async fn matching_many(&self, ids: &[String]) -> Result<HashMap<String, PayeeMatching>> {
+        let directory = self.repo.directory().await?;
+        let links = self.repo.history().await?;
+        let history = PayeeHistory::new(&links, &directory);
+        Ok(ids
+            .iter()
+            .filter_map(|id| {
+                let payee_id = directory.canonical_id(id)?;
+                let matching = PayeeMatching::new(payee_id, &links, &directory, &history);
+                Some((id.clone(), matching))
+            })
+            .collect())
+    }
+
     pub async fn merge(&self, source_id: &str, target_id: &str) -> Result<()> {
         self.repo.merge(source_id, target_id).await
     }
@@ -125,5 +142,15 @@ mod tests {
             }]
         );
         assert!(service.matching("gone").await.is_err());
+
+        let ids = [
+            "old-shop".to_string(),
+            "shop".to_string(),
+            "gone".to_string(),
+        ];
+        let many = service.matching_many(&ids).await.unwrap();
+        assert_eq!(many.len(), 2);
+        assert_eq!(many["old-shop"], matching);
+        assert_eq!(many["shop"], matching);
     }
 }

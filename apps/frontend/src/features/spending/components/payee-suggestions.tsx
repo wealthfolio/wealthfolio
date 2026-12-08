@@ -36,6 +36,7 @@ import { payeeNamed, payeeUndoToast, sameName } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
+import { findPayeeRuleOffers, useOpenPayeeRuleOffers } from "./payee-rule-offers";
 import { SelectionCheckbox } from "./selection-checkbox";
 
 /** The suggestions ticked when the review opens: those with the most money. */
@@ -214,6 +215,7 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   const { data: payees = [] } = usePayees();
   const payeeIndex = usePayeeIndex();
   const { data: brands = [] } = usePayeeBrands();
+  const openRuleOffers = useOpenPayeeRuleOffers();
   // Only the user's renames: the list can refresh while the review is open.
   const [names, setNames] = useState(() => new Map<string, string>());
   const nameOf = ({ key, name }: PayeeSuggestion) => names.get(key) ?? name;
@@ -236,16 +238,28 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   };
 
   const accept = useMutation({
-    mutationFn: () =>
-      acceptPayeeSuggestions(
+    mutationFn: async () => {
+      const applied = await acceptPayeeSuggestions(
         chosen.map((suggestion) => ({ key: suggestion.key, name: nameOf(suggestion).trim() })),
-      ),
-    onSuccess: (applied) => {
-      const set = applied.reduce((sum, { activityIds }) => sum + activityIds.length, 0);
-      toast.success(
-        t("spending:payees.setCount", { count: set }),
-        payeeUndoToast(t, () => void undo(applied)),
       );
+      // The rules offered after: the payees stay set if they cannot be read.
+      const offers = openRuleOffers
+        ? await findPayeeRuleOffers(applied.map(({ payeeId }) => payeeId)).catch(() => [])
+        : [];
+      return { applied, offers };
+    },
+    onSuccess: ({ applied, offers }) => {
+      const set = applied.reduce((sum, { activityIds }) => sum + activityIds.length, 0);
+      toast.success(t("spending:payees.setCount", { count: set }), {
+        ...payeeUndoToast(t, () => void undo(applied)),
+        ...(openRuleOffers &&
+          offers.length > 0 && {
+            cancel: {
+              label: t("spending:payeeSuggestions.createRules"),
+              onClick: () => openRuleOffers(offers),
+            },
+          }),
+      });
       onClose();
     },
     onError: () => toast.error(t("spending:payees.setFailed")),
