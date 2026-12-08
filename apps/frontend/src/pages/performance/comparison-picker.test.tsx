@@ -154,6 +154,17 @@ describe("AddChartPicker", () => {
 
     expect(onAdd).toHaveBeenCalledWith([expect.objectContaining({ id: "a" })], "monthly");
   });
+
+  it("adds a realized gains card with the one account picked, from accounts only", async () => {
+    const onAdd = vi.fn();
+    wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
+
+    await chooseKind("Realized gains");
+    expect(screen.queryByRole("option", { name: /^S&P 500/ })).toBeNull();
+    await userEvent.click(screen.getByRole("option", { name: /Brokerage/ }));
+
+    expect(onAdd).toHaveBeenCalledWith([expect.objectContaining({ id: "a" })], "realized");
+  });
 });
 
 describe("AccountPicker", () => {

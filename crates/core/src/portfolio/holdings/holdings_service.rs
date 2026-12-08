@@ -39,8 +39,8 @@ use std::sync::{Arc, RwLock};
 
 use super::holdings_accounting::{apply_history, snapshot_cost, translate};
 use super::{
-    HoldingsRead, HoldingsScope, HoldingsValuationServiceTrait, IncompleteHoldingsAccount,
-    CALCULATION_REQUIRED,
+    realized_sales, HoldingsRead, HoldingsScope, HoldingsValuationServiceTrait,
+    IncompleteHoldingsAccount, RealizedSales, CALCULATION_REQUIRED,
 };
 
 #[async_trait]
@@ -159,6 +159,20 @@ pub trait HoldingsServiceTrait: Send + Sync {
         snapshot: &snapshot::AccountStateSnapshot,
         base_currency: &str,
     ) -> Result<Vec<Holding>>;
+
+    /// The sales of these accounts after `start_date` (when given) up to and
+    /// including `end_date` (today when absent), in the base currency.
+    async fn get_realized_sales(
+        &self,
+        _account_ids: &[String],
+        _base_currency: &str,
+        _start_date: Option<NaiveDate>,
+        _end_date: Option<NaiveDate>,
+    ) -> Result<RealizedSales> {
+        Err(CoreError::Unexpected(
+            "realized sales need the holdings read store".to_string(),
+        ))
+    }
 }
 
 #[derive(Clone)]
@@ -1290,6 +1304,33 @@ impl HoldingsServiceTrait for HoldingsService {
     async fn get_holdings(&self, account_id: &str, base_currency: &str) -> Result<Vec<Holding>> {
         self.get_holdings_with_options(account_id, base_currency, false)
             .await
+    }
+
+    async fn get_realized_sales(
+        &self,
+        account_ids: &[String],
+        base_currency: &str,
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+    ) -> Result<RealizedSales> {
+        let store = self
+            .projection_store
+            .clone()
+            .ok_or_else(|| CoreError::Repository("holdings read store is not configured".into()))?;
+        let day = self.today_in_user_timezone();
+        let ids = account_ids.to_vec();
+        let base = base_currency.to_string();
+        blocking(move || {
+            let read = store.holdings_read(&ids, day, None)?;
+            Ok(realized_sales(
+                &read,
+                &ids,
+                start_date,
+                end_date.unwrap_or(day).min(day),
+                &base,
+            ))
+        })
+        .await
     }
 
     async fn get_holdings_with_options(

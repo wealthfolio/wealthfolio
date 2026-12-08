@@ -1,0 +1,232 @@
+import enCommon from "@/i18n/locales/en/common.json";
+import enPerformance from "@/i18n/locales/en/performance.json";
+import enSettings from "@/i18n/locales/en/settings.json";
+import type { RealizedSale, RealizedSales, TrackedItem } from "@/lib/types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { FormattingProvider } from "@wealthfolio/ui";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createInstance } from "i18next";
+import { I18nextProvider, initReactI18next } from "react-i18next";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RealizedGains } from "./realized-gains-card";
+
+const mocks = vi.hoisted(() => ({ getRealizedSales: vi.fn(), hidden: false }));
+vi.mock("@/adapters", () => ({ getRealizedSales: mocks.getRealizedSales }));
+vi.mock("@/hooks/use-balance-privacy", () => ({
+  useBalancePrivacy: () => ({ isBalanceHidden: mocks.hidden }),
+}));
+
+let intersect: (() => void)[] = [];
+class FakeIntersectionObserver {
+  constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe = () => {
+    intersect.push(() => this.callback([{ isIntersecting: true }]));
+  };
+  disconnect = () => undefined;
+}
+vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+const TODAY = "2026-12-08";
+const brokerage: TrackedItem = { id: "a", type: "account", name: "Brokerage" };
+const allPortfolio: TrackedItem = {
+  id: "portfolio:all",
+  type: "account",
+  name: "All Portfolio",
+  accountScope: { type: "all" },
+};
+const benchmark: TrackedItem = { id: "^GSPC", type: "symbol", name: "S&P 500" };
+const year = { from: new Date(2025, 11, 8), to: new Date(2026, 11, 8) };
+
+function sale(activityId: string, overrides: Partial<RealizedSale>): RealizedSale {
+  return {
+    activityId,
+    accountId: "a",
+    assetId: "NVDA",
+    symbol: "NVDA",
+    assetName: "NVIDIA",
+    kind: "SELL",
+    date: "2026-03-14",
+    quantity: 20,
+    costBasis: 2550,
+    proceeds: 4380,
+    realizedGain: 1830,
+    costBasisMethod: "FIFO",
+    ...overrides,
+  };
+}
+
+const sales: RealizedSales = {
+  currency: "USD",
+  sales: [
+    sale("s3", { date: "2026-09-02", proceeds: 4660, realizedGain: 2110 }),
+    sale("s2", {
+      assetId: "PYPL",
+      symbol: "PYPL",
+      date: "2026-04-10",
+      costBasis: 9080,
+      proceeds: 7850,
+      realizedGain: -1230,
+    }),
+    sale("s1", {}),
+  ],
+  holdingsAccountCount: 0,
+};
+
+async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
+  const i18n = createInstance();
+  await i18n.use(initReactI18next).init({
+    lng: "en",
+    resources: { en: { common: enCommon, performance: enPerformance, settings: enSettings } },
+    interpolation: { escapeValue: false },
+  });
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={new QueryClient()}>
+        <FormattingProvider locale="en-US">
+          <MemoryRouter>
+            <RealizedGains item={item} dateRange={dateRange ?? undefined} today={TODAY} />
+          </MemoryRouter>
+        </FormattingProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+function comeNear() {
+  act(() => intersect.forEach((enter) => enter()));
+}
+
+describe("RealizedGains", () => {
+  beforeEach(() => {
+    intersect = [];
+    mocks.hidden = false;
+    mocks.getRealizedSales.mockReset().mockResolvedValue(sales);
+  });
+
+  it("asks for the period's sales of the account only when it comes near the screen", async () => {
+    await setup(brokerage);
+    expect(mocks.getRealizedSales).not.toHaveBeenCalled();
+
+    comeNear();
+    await screen.findByRole("table");
+    expect(mocks.getRealizedSales).toHaveBeenCalledWith(
+      { type: "account", accountId: "a" },
+      "2025-12-08",
+      "2026-12-08",
+    );
+  });
+
+  it("asks for every sale of a portfolio over all time", async () => {
+    await setup(allPortfolio, null);
+    comeNear();
+    await screen.findByRole("table");
+    expect(mocks.getRealizedSales).toHaveBeenCalledWith({ type: "all" }, undefined, undefined);
+  });
+
+  it("shows the totals, a bar a month and the sales by symbol", async () => {
+    await setup(brokerage);
+    comeNear();
+    const table = await screen.findByRole("table");
+
+    const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!;
+    expect(tile("Realized gain")).toHaveTextContent("$2,710.00");
+    expect(tile("Sold at a gain")).toHaveTextContent("$3,940.00Sales: 2");
+    expect(tile("Sold at a loss")).toHaveTextContent("-$1,230.00Sales: 1");
+    // Thirteen months: the period starts after Dec 8, 2025 and ends on Dec 8, 2026.
+    expect(screen.getAllByRole("listitem")).toHaveLength(13);
+    expect(screen.getByText("Mar 2026: $1,830.00")).toBeInTheDocument();
+    expect(screen.getByText("Apr 2026: -$1,230.00")).toBeInTheDocument();
+
+    const rows = within(table).getAllByRole("row");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "SymbolSalesCostProceedsGain",
+      "NVDA2$5,100.00$9,040.00$3,940.00",
+      "PYPL1$9,080.00$7,850.00-$1,230.00",
+    ]);
+    expect(
+      screen.getByText(
+        "Matched to lots by the account's cost basis method: First in, first out (FIFO).",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Export sales" })).toHaveAttribute(
+      "href",
+      "/settings/exports",
+    );
+  });
+
+  it("opens a symbol to its sales, newest first", async () => {
+    await setup(brokerage);
+    comeNear();
+    const table = await screen.findByRole("table");
+
+    const nvda = within(table).getByRole("button", { name: "NVDA" });
+    expect(nvda).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(nvda);
+    expect(nvda).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .map((row) => row.textContent?.split("$")[0]),
+    ).toEqual([
+      "SymbolSalesCostProceedsGain",
+      "NVDA2",
+      "Sep 2, 2026 · 20",
+      "Mar 14, 2026 · 20",
+      "PYPL1",
+    ]);
+  });
+
+  it("leaves a sale without a base amount out of the totals, and says so", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      ...sales,
+      sales: [...sales.sales, sale("s0", { costBasis: null, proceeds: null, realizedGain: null })],
+    });
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(screen.getByText("Realized gain", { selector: "dt" }).parentElement).toHaveTextContent(
+      "$2,710.00",
+    );
+    expect(
+      screen.getByText("Some sales have no amount in USD and aren't counted in the totals."),
+    ).toBeInTheDocument();
+  });
+
+  it("says when there are no sales, and why for accounts tracked by holdings", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      currency: "USD",
+      sales: [],
+      holdingsAccountCount: 1,
+    });
+    await setup(brokerage);
+    comeNear();
+
+    expect(await screen.findByText("No sales in this period.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Accounts tracked by holdings don't record sales, so they aren't included."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("hides amounts while balances are hidden", async () => {
+    mocks.hidden = true;
+    await setup(brokerage);
+    comeNear();
+    const table = await screen.findByRole("table");
+
+    expect(table).not.toHaveTextContent("$");
+    expect(screen.getByText("Mar 2026: ••••")).toBeInTheDocument();
+  });
+
+  it("asks nothing for a benchmark", async () => {
+    await setup(benchmark);
+    comeNear();
+    expect(
+      screen.getByText("Select an account or portfolio to see its realized gains."),
+    ).toBeInTheDocument();
+    expect(mocks.getRealizedSales).not.toHaveBeenCalled();
+  });
+});

@@ -70,6 +70,7 @@ export const QueryKeys = {
 
   PERFORMANCE_SUMMARY: "performanceSummary",
   PERFORMANCE_HISTORY: "performanceHistory",
+  REALIZED_SALES: "realizedSales",
 
   HISTORY_VALUATION: "historyValuation",
   // Helper function to create account-specific keys

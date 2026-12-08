@@ -201,6 +201,7 @@ export {
   getCurrentValuation,
   getLatestValuations,
   getPortfolioAllocations,
+  getRealizedSales,
   getSnapshotByDate,
   getSnapshots,
   importHoldingsCsv,

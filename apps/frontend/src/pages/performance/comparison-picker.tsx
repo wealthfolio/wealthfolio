@@ -45,7 +45,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { PerformanceCardKind } from "./performance-charts";
+import { isSingleItemKind, type PerformanceCardKind } from "./performance-charts";
 import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
 import { performanceItemLabel } from "./performance-view-model";
 
@@ -386,9 +386,10 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
     setKind(null);
     setDraft([]);
   };
+  const single = isSingleItemKind(kind ?? undefined);
   const toggle = (item: TrackedItem) => {
-    if (kind === "monthly") {
-      onAdd([item], "monthly");
+    if (kind && single) {
+      onAdd([item], kind);
       close();
       return;
     }
@@ -433,6 +434,10 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
             <Icons.Grid3x3 className="me-2 h-4 w-4" />
             {t("performance:monthly_returns")}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setKind("realized")}>
+            <Icons.Receipt className="me-2 h-4 w-4" />
+            {t("performance:realized.title")}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <PickerShell
@@ -442,12 +447,20 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
         }}
         anchor={buttonRef}
         isMobile={isMobile}
-        title={kind === "monthly" ? t("performance:monthly_returns") : label}
+        title={
+          kind === "monthly"
+            ? t("performance:monthly_returns")
+            : kind === "realized"
+              ? t("performance:realized.title")
+              : label
+        }
         align="end"
         description={
           kind === "monthly"
             ? t("performance:monthly.select_account")
-            : t("performance:charts.picker_description")
+            : kind === "realized"
+              ? t("performance:realized.select_account")
+              : t("performance:charts.picker_description")
         }
         footer={
           kind !== "comparison" ? undefined : draft.length > 0 ? (
@@ -471,7 +484,7 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
           selectedIds={draftIds}
           onToggle={toggle}
           suggestions={suggestions}
-          accountsOnly={kind === "monthly"}
+          accountsOnly={single}
         />
       </PickerShell>
     </>

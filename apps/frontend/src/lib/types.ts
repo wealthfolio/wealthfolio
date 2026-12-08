@@ -1613,6 +1613,38 @@ export interface PerformanceSummaryScope {
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
 
+export type RealizedSaleKind =
+  | "SELL"
+  | "BUY"
+  | "TRANSFER_IN"
+  | "OPTION_EXPIRY"
+  | "RETURN_OF_CAPITAL";
+
+/** One activity that closed lots, with the slices it closed added up. */
+export interface RealizedSale {
+  activityId: string;
+  accountId: string;
+  assetId: string;
+  symbol?: string | null;
+  assetName?: string | null;
+  kind: RealizedSaleKind;
+  date: string;
+  quantity: number;
+  /** In the scope's base currency; null when a slice has no known base amount. */
+  costBasis?: number | null;
+  proceeds?: number | null;
+  realizedGain?: number | null;
+  costBasisMethod: string;
+}
+
+export interface RealizedSales {
+  currency: string;
+  /** Newest first. */
+  sales: RealizedSale[];
+  /** Accounts in the scope whose lots come from holdings snapshots, not activities. */
+  holdingsAccountCount: number;
+}
+
 export interface NewAsset {
   id?: string;
   kind: string;
