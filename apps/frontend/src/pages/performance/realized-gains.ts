@@ -12,7 +12,8 @@ export interface RealizedTotals {
   lossAmount: number;
   /** Sum of the known proceeds; null when none is. */
   proceeds: number | null;
-  /** Sales without a gain or proceeds in the base currency, left out of the sums. */
+  /** Sales missing a gain or proceeds in the base currency. Only the missing
+   *  amount is left out of its sum; a known gain or proceeds still counts. */
   unknownCount: number;
 }
 

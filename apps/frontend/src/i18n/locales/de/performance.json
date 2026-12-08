@@ -55,7 +55,7 @@
     "kind_return_of_capital": "Kapitalrückzahlung",
     "method_one": "Den Positionen zugeordnet nach der Kostenbasis-Methode des Kontos: {{method}}.",
     "method_mixed": "Den Positionen zugeordnet nach der Kostenbasis-Methode jedes Kontos.",
-    "unknown_note": "Einige Verkäufe haben keinen Betrag in {{currency}} und sind in den Summen nicht enthalten.",
+    "unknown_note": "Einige Beträge sind in {{currency}} nicht verfügbar und in den Summen nicht enthalten.",
     "holdings_note": "Über Bestände geführte Konten erfassen ihre Verkäufe nicht, daher können hier einige fehlen.",
     "empty": "Keine Verkäufe in diesem Zeitraum.",
     "error": "Realisierte Gewinne konnten nicht geladen werden."

@@ -123,12 +123,15 @@ pub fn realized_sales(
     base: &str,
 ) -> RealizedSales {
     let accounts: HashSet<&str> = account_ids.iter().map(String::as_str).collect();
-    // As on Holdings, an unavailable account shows nothing: its stored sales
-    // may be left from before a calculation failed.
+    // As on Holdings, an unavailable account, or one whose first calculation
+    // is due, shows nothing: its stored sales may be left from before a
+    // calculation failed, or predate base-currency provenance.
     let available: HashSet<&str> = accounts
         .iter()
         .copied()
-        .filter(|id| read.unavailable_reason(id).is_none())
+        .filter(|id| {
+            read.unavailable_reason(id).is_none() && !read.accounting_unready(id, read.day)
+        })
         .collect();
     let timezone = parse_user_timezone_or_default(&read.timezone);
     let rejected: HashSet<&str> = read
@@ -343,6 +346,8 @@ mod tests {
             )]),
             activities,
             disposals,
+            // A calculated account, as one with stored sales is.
+            last_valued: HashMap::from([("broker".to_string(), day("2026-12-31"))]),
             ..Default::default()
         }
     }
@@ -517,16 +522,36 @@ mod tests {
         };
 
         // Never valued: its first calculation is still due.
-        assert_eq!(reasons(&sold()), vec![("pending", CALCULATION_REQUIRED)]);
+        let mut unvalued = sold();
+        unvalued.last_valued.clear();
+        assert_eq!(reasons(&unvalued), vec![("pending", CALCULATION_REQUIRED)]);
 
         let mut valued = sold();
-        valued
-            .last_valued
-            .insert("broker".to_string(), day("2026-12-31"));
         assert!(reasons(&valued).is_empty());
 
         valued.failed_accounts.insert("broker".to_string());
         assert_eq!(reasons(&valued), vec![("unavailable", "PROJECTION_FAILED")]);
+    }
+
+    #[test]
+    fn an_account_awaiting_its_first_calculation_shows_no_sales_as_on_holdings() {
+        let mut read = read(
+            vec![activity("sell-1", "broker", "SELL", "2026-03-14")],
+            vec![slice("sell-1", "lot-a", "2026-03-14", dec!(100), dec!(150))],
+        );
+        read.last_valued.clear();
+
+        let result = realized_sales(&read, &accounts(), None, day("2026-12-31"), "USD");
+
+        assert!(result.sales.is_empty());
+        assert_eq!(
+            result
+                .incomplete_accounts
+                .iter()
+                .map(|account| (account.status, account.reason_code))
+                .collect::<Vec<_>>(),
+            vec![("pending", CALCULATION_REQUIRED)]
+        );
     }
 
     #[test]

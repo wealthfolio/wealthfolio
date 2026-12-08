@@ -279,7 +279,7 @@ describe("RealizedGains", () => {
 
     expect(tile("Realized gain")).toHaveTextContent("$2,710.00");
     expect(
-      screen.getByText("Some sales have no amount in USD and aren't counted in the totals."),
+      screen.getByText("Some amounts aren't available in USD and aren't counted in the totals."),
     ).toBeInTheDocument();
   });
 

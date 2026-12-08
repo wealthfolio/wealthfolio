@@ -55,7 +55,7 @@
     "kind_return_of_capital": "Devolución de capital",
     "method_one": "Asignadas a lotes con el método de coste de la cuenta: {{method}}.",
     "method_mixed": "Asignadas a lotes con el método de coste de cada cuenta.",
-    "unknown_note": "Algunas ventas no tienen importe en {{currency}} y no se cuentan en los totales.",
+    "unknown_note": "Algunos importes no están disponibles en {{currency}} y no se cuentan en los totales.",
     "holdings_note": "Las cuentas registradas por posiciones no registran sus ventas, así que aquí pueden faltar algunas.",
     "empty": "No hay ventas en este periodo.",
     "error": "No se pudieron cargar las ganancias realizadas."

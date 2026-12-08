@@ -55,7 +55,7 @@
     "kind_return_of_capital": "Remboursement de capital",
     "method_one": "Rapprochées des lots selon la méthode de coût du compte : {{method}}.",
     "method_mixed": "Rapprochées des lots selon la méthode de coût de chaque compte.",
-    "unknown_note": "Certaines ventes n'ont pas de montant en {{currency}} et ne sont pas comptées dans les totaux.",
+    "unknown_note": "Certains montants ne sont pas disponibles en {{currency}} et ne sont pas comptés dans les totaux.",
     "holdings_note": "Les comptes suivis par positions n'enregistrent pas leurs ventes : certaines peuvent manquer ici.",
     "empty": "Aucune vente sur cette période.",
     "error": "Impossible de charger les plus-values réalisées."
