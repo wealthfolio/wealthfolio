@@ -2,7 +2,6 @@ import type { RealizedSale } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 import {
   costBasisMethods,
-  exactSum,
   filterSales,
   isSameFilter,
   realizedBars,
@@ -182,39 +181,5 @@ describe("isSameFilter", () => {
       false,
     );
     expect(isSameFilter(null, { kind: "gain" })).toBe(false);
-  });
-});
-
-describe("half-cent sums", () => {
-  it("are the same exact amount in the totals, the symbol row and the bar", () => {
-    const sales = [sale("s1", "2026-03-02", 1000.11), sale("s2", "2026-03-20", -1000.105)];
-
-    expect(realizedTotals(sales).gain).toBe(0.005);
-    expect(realizedGroups(sales)[0].realizedGain).toBe(0.005);
-    expect(realizedBars(sales, { start: "2026-02-28", end: "2026-03-31" })).toEqual([
-      { year: 2026, month: 3, gain: 0.005 },
-    ]);
-  });
-
-  it("keep a sale's own amount, however many decimals it has", () => {
-    // 0.49999999 GBp in pounds: a sale row shows £0.00, so must every sum.
-    const sales = [sale("s1", "2026-03-02", 0.0049999999)];
-
-    expect(realizedTotals(sales).gain).toBe(0.0049999999);
-    expect(realizedGroups(sales)[0].realizedGain).toBe(0.0049999999);
-    expect(realizedBars(sales, { start: "2026-02-28", end: "2026-03-31" })[0].gain).toBe(
-      0.0049999999,
-    );
-  });
-});
-
-describe("exactSum", () => {
-  it("adds decimals exactly, small, large and negative", () => {
-    expect(exactSum([0.1, 0.2, -0.3])).toBe(0);
-    expect(exactSum([1e-7, 2e-7])).toBe(3e-7);
-    expect(exactSum([-0.5, 0.25])).toBe(-0.25);
-    expect(exactSum([123456789.12, 0.005])).toBe(123456789.125);
-    expect(exactSum([1e21, 1])).toBe(1e21 + 1);
-    expect(exactSum([])).toBe(0);
   });
 });

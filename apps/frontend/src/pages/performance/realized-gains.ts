@@ -3,49 +3,6 @@ import type { RealizedSale } from "@/lib/types";
 /** Past this many months, the bars show years. */
 const MAX_MONTH_BARS = 24;
 
-/** A decimal as its digits and its number of decimals: 12.5 is [125n, 1]. */
-function scaled(amount: number): [bigint, number] {
-  const [coefficient, exponent = "0"] = String(amount).split("e");
-  const [whole, fraction = ""] = coefficient.split(".");
-  let digits = BigInt(whole + fraction);
-  let decimals = fraction.length - Number(exponent);
-  if (decimals < 0) {
-    digits *= 10n ** BigInt(-decimals);
-    decimals = 0;
-  }
-  return [digits, decimals];
-}
-
-/**
- * The sum of amounts as the decimals they show, not as floats: a float sum
- * leaves residue (0.0049999… for 0.005) that can round to another cent than
- * the sales it adds up.
- */
-export function exactSum(amounts: number[]): number {
-  let total = 0n;
-  let decimals = 0;
-  for (const amount of amounts) {
-    const [digits, places] = scaled(amount);
-    if (places > decimals) {
-      total *= 10n ** BigInt(places - decimals);
-      decimals = places;
-    }
-    total += digits * 10n ** BigInt(decimals - places);
-  }
-  const sign = total < 0n ? "-" : "";
-  const text = (total < 0n ? -total : total).toString().padStart(decimals + 1, "0");
-  return Number(
-    decimals === 0
-      ? `${sign}${text}`
-      : `${sign}${text.slice(0, -decimals)}.${text.slice(-decimals)}`,
-  );
-}
-
-/** The exact sum, or null when an amount is unknown. */
-function sumOrNull(amounts: (number | null | undefined)[]): number | null {
-  return amounts.every((amount) => amount != null) ? exactSum(amounts as number[]) : null;
-}
-
 export interface RealizedTotals {
   /** Sum of the sales whose gain is known; null when none is. */
   gain: number | null;
@@ -60,19 +17,32 @@ export interface RealizedTotals {
 }
 
 export function realizedTotals(sales: RealizedSale[]): RealizedTotals {
-  const gains = sales.flatMap((sale) => (sale.realizedGain == null ? [] : [sale.realizedGain]));
-  const proceeds = sales.flatMap((sale) => (sale.proceeds == null ? [] : [sale.proceeds]));
-  const above = gains.filter((gain) => gain > 0);
-  const below = gains.filter((gain) => gain < 0);
-  return {
-    gain: gains.length > 0 ? exactSum(gains) : null,
-    gainCount: above.length,
-    gainAmount: exactSum(above),
-    lossCount: below.length,
-    lossAmount: exactSum(below),
-    proceeds: proceeds.length > 0 ? exactSum(proceeds) : null,
-    unknownCount: sales.filter((sale) => sale.realizedGain == null || sale.proceeds == null).length,
+  const totals: RealizedTotals = {
+    gain: null,
+    gainCount: 0,
+    gainAmount: 0,
+    lossCount: 0,
+    lossAmount: 0,
+    proceeds: null,
+    unknownCount: 0,
   };
+  for (const sale of sales) {
+    const gain = sale.realizedGain;
+    if (gain == null || sale.proceeds == null) {
+      totals.unknownCount += 1;
+    }
+    if (sale.proceeds != null) totals.proceeds = (totals.proceeds ?? 0) + sale.proceeds;
+    if (gain == null) continue;
+    totals.gain = (totals.gain ?? 0) + gain;
+    if (gain > 0) {
+      totals.gainCount += 1;
+      totals.gainAmount += gain;
+    } else if (gain < 0) {
+      totals.lossCount += 1;
+      totals.lossAmount += gain;
+    }
+  }
+  return totals;
 }
 
 export interface RealizedGroup {
@@ -85,6 +55,10 @@ export interface RealizedGroup {
   costBasis: number | null;
   proceeds: number | null;
   realizedGain: number | null;
+}
+
+function add(total: number | null, amount: number | null | undefined): number | null {
+  return total == null || amount == null ? null : total + amount;
 }
 
 /** The sales by asset, the largest gain first; a group without a known gain goes last. */
@@ -101,12 +75,10 @@ export function realizedGroups(sales: RealizedSale[]): RealizedGroup[] {
       realizedGain: 0,
     };
     group.sales.push(sale);
+    group.costBasis = add(group.costBasis, sale.costBasis);
+    group.proceeds = add(group.proceeds, sale.proceeds);
+    group.realizedGain = add(group.realizedGain, sale.realizedGain);
     groups.set(sale.assetId, group);
-  }
-  for (const group of groups.values()) {
-    group.costBasis = sumOrNull(group.sales.map((sale) => sale.costBasis));
-    group.proceeds = sumOrNull(group.sales.map((sale) => sale.proceeds));
-    group.realizedGain = sumOrNull(group.sales.map((sale) => sale.realizedGain));
   }
   return [...groups.values()].sort((a, b) => {
     if (a.realizedGain == null || b.realizedGain == null) {
@@ -158,15 +130,16 @@ export function realizedBars(
         : { year: Math.floor(key / 12), month: (key % 12) + 1, gain: 0 },
     );
   }
-  const gains: number[][] = bars.map(() => []);
   for (const sale of sales) {
     if (sale.realizedGain == null) continue;
     const index = monthIndex(sale.date);
     const key = byYear ? Math.floor(index / 12) : index;
-    gains[key - firstKey]?.push(sale.realizedGain);
+    const bar = bars[key - firstKey];
+    if (bar) bar.gain += sale.realizedGain;
   }
-  // Gains that cancel out sum to exactly zero, so they draw no bar.
-  bars.forEach((bar, index) => (bar.gain = exactSum(gains[index])));
+  // Gains that cancel out leave a float residue that would draw a full bar;
+  // rounding to the stored amounts' 8 decimals removes it and nothing else.
+  for (const bar of bars) bar.gain = Math.round(bar.gain * 1e8) / 1e8;
   return bars;
 }
 
