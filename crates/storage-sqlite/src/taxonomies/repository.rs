@@ -258,18 +258,26 @@ impl TaxonomyRepository {
                     ensure_not_seeded(&taxonomy_id, &id)?;
                 }
                 // A target there weights top-level categories only, and would
-                // fail to save with a weight on one moved beneath another.
+                // fail to save with a share on one moved beneath another. The
+                // editor saves a 0% weight for every top-level category; such a
+                // weight does not hold the category, and the next save drops it.
                 if category.parent_id.is_some()
                     && stored_place.is_some_and(|(parent_id, _)| parent_id != category.parent_id)
                     && TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id.as_str())
-                    && category_references(conn, &taxonomy_id, &id)?.allocation_targets > 0
                 {
-                    return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
-                        "A category an allocation target weights cannot move under another \
-                         category; remove its target weight first"
-                            .into(),
-                    )
-                    .into());
+                    use crate::schema::allocation_target_weights as weights;
+                    let shared: i64 = weights::table
+                        .filter(weights::taxonomy_id.eq(&taxonomy_id))
+                        .filter(weights::category_id.eq(&id))
+                        .filter(weights::target_bps.gt(0))
+                        .count()
+                        .get_result(conn)
+                        .map_err(StorageError::from)?;
+                    if shared > 0 {
+                        return Err(
+                            wealthfolio_core::errors::ValidationError::WeightedCategoryMove.into(),
+                        );
+                    }
                 }
                 validate_category_tree(
                     conn,
@@ -1064,7 +1072,14 @@ mod tests {
                 ..global.clone()
             })
             .await;
-        assert!(result.is_err(), "the target would no longer save");
+        // Refused with the code the category form explains, as the target would
+        // no longer save.
+        assert!(matches!(
+            result,
+            Err(wealthfolio_core::errors::Error::Validation(
+                wealthfolio_core::errors::ValidationError::WeightedCategoryMove
+            ))
+        ));
 
         // Renaming it stays allowed.
         let renamed = repo
@@ -1075,6 +1090,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(renamed.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_category_a_target_gives_0_percent_can_move() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('t1', 'Regions', 'all', 'regions')",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        diesel::sql_query(format!(
+            "INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('w1', 't1', 'regions', '{}', 0)",
+            global.id
+        ))
+        .execute(&mut conn)
+        .unwrap();
+
+        let moved = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..global
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(moved.parent_id.as_deref(), Some("R40"));
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .unwrap();
+        // The weight stays, for the next target save to drop.
+        assert_eq!(weights, 1);
     }
 
     fn outbox_events(repo: &TaxonomyRepository) -> i64 {

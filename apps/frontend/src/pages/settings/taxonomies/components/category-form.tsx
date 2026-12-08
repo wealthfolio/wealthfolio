@@ -32,6 +32,7 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 import type { TaxonomyCategory } from "@/lib/types";
+import { backendError, backendErrorText } from "@/lib/backend-error";
 import { useCreateCategory, useUpdateCategory, useDeleteCategory } from "@/hooks/use-taxonomies";
 import { toast } from "sonner";
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
@@ -182,11 +183,13 @@ export function CategoryForm({
         });
         toast.success(t("settings:tax_category_updated"));
       }
-    } catch {
+    } catch (error) {
       toast.error(
-        isCreateMode
-          ? t("settings:tax_category_create_error")
-          : t("settings:tax_category_update_error"),
+        backendError(error)?.errorCode === "WEIGHTED_CATEGORY_MOVE"
+          ? backendErrorText(error, t)
+          : isCreateMode
+            ? t("settings:tax_category_create_error")
+            : t("settings:tax_category_update_error"),
       );
     }
   };

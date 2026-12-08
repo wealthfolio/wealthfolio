@@ -32,6 +32,10 @@ pub const TOP_LEVEL_TARGET_TAXONOMY_IDS: [&str; 4] = [
     "instrument_type",
 ];
 
+/// Why a category a target gives a share in one of those taxonomies may not move
+/// beneath another.
+pub const WEIGHTED_CATEGORY_MOVE: &str = "An allocation target gives this category a share above 0%, so it must stay at the top level. Set its share to 0% first.";
+
 /// Whether a category id is one a user created. Categories created in the app
 /// get a hyphenated UUID; seeded ones carry readable codes such as `R1010` or
 /// `EQUITY_SECURITY`.

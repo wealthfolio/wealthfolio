@@ -2,11 +2,15 @@ import { render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { BackendError } from "@/lib/backend-error";
 import type { TaxonomyCategory } from "@/lib/types";
 import { CategoryForm } from "./category-form";
 
 const createCategory = vi.fn();
 const updateCategory = vi.fn();
+const toastError = vi.hoisted(() => vi.fn());
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
 
 vi.mock("@/hooks/use-taxonomies", () => ({
   useCreateCategory: () => ({ mutateAsync: createCategory, isPending: false }),
@@ -36,6 +40,7 @@ const categories = [commodities, metals, gold, tech];
 beforeEach(() => {
   createCategory.mockReset();
   updateCategory.mockReset();
+  toastError.mockReset();
 });
 
 it("creates a category beneath the parent chosen for it", async () => {
@@ -82,6 +87,27 @@ it("moves a category, offering no parent from its own subtree", async () => {
 
   expect(updateCategory).toHaveBeenCalledWith(
     expect.objectContaining({ id: "metals", parentId: "tech" }),
+  );
+});
+
+it("says why a move a target's weight refuses was not saved", async () => {
+  const user = userEvent.setup();
+  updateCategory.mockRejectedValue(new BackendError("WEIGHTED_CATEGORY_MOVE"));
+  render(
+    <CategoryForm
+      category={tech}
+      taxonomyId="custom_groups"
+      categories={categories}
+      onClose={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByRole("combobox", { name: "Parent category" }));
+  await user.click(await screen.findByRole("option", { name: "Commodities" }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+  expect(toastError).toHaveBeenCalledWith(
+    "An allocation target gives this category a share above 0%, so it must stay at the top level. Set its share to 0% first.",
   );
 });
 

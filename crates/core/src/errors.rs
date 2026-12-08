@@ -184,6 +184,10 @@ impl Error {
                 "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT",
                 crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT,
             ),
+            Self::Validation(ValidationError::WeightedCategoryMove) => PublicError::new(
+                "WEIGHTED_CATEGORY_MOVE",
+                crate::taxonomies::WEIGHTED_CATEGORY_MOVE,
+            ),
             Self::Validation(_) => PublicError::invalid_input(),
             // The activity form names this refusal; only the static text is compared.
             Self::Activity(ActivityError::InvalidData(message))
@@ -444,6 +448,11 @@ pub enum ValidationError {
     /// A save would put an alternative asset in an account.
     #[error("{}", crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT)]
     AlternativeAssetNotInAccount,
+
+    /// A move would put a category a target weights beneath another, where
+    /// targets weight top-level categories only.
+    #[error("{}", crate::taxonomies::WEIGHTED_CATEGORY_MOVE)]
+    WeightedCategoryMove,
 
     /// A loan action refused by the loan rules; the message is a stable code.
     #[error("{0}")]
@@ -717,6 +726,18 @@ mod public_error_tests {
                 ValidationError::AlternativeAssetNotInAccount
             )),
             "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT"
+        );
+    }
+
+    #[test]
+    fn public_errors_explain_a_refused_weighted_category_move() {
+        let error = Error::Validation(ValidationError::WeightedCategoryMove).public_error();
+        assert_eq!(error.error_code, "WEIGHTED_CATEGORY_MOVE");
+        assert_eq!(error.message, crate::taxonomies::WEIGHTED_CATEGORY_MOVE);
+        // The desktop command passes the code, which the form recognises.
+        assert_eq!(
+            String::from(Error::Validation(ValidationError::WeightedCategoryMove)),
+            "WEIGHTED_CATEGORY_MOVE"
         );
     }
 
