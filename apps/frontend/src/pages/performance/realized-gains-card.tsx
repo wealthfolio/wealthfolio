@@ -256,7 +256,7 @@ function GroupRows({ group, currency }: { group: RealizedGroup; currency: string
                 isOpen && "rotate-90 rtl:rotate-90",
               )}
             />
-            <span className="truncate" title={group.name ?? undefined}>
+            <span dir="auto" className="truncate rtl:text-right" title={group.name ?? undefined}>
               {group.label}
             </span>
           </button>
