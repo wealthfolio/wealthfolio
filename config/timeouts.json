@@ -73,6 +73,7 @@
         "calculate_performance_history",
         "calculate_performance_summary",
         "get_performance_summaries",
+        "get_realized_sales",
         "get_income_summary",
         "get_goals",
         "get_goal",
