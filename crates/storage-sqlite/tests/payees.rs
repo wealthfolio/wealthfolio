@@ -445,6 +445,43 @@ async fn a_cleared_payee_is_put_back_with_its_source() {
     assert_eq!((link.payee_id, link.source.as_str()), (None, "manual"));
 }
 
+/// Clearing the payees rules set checks each row when it writes: a payee set
+/// by hand or by an import since stays. A cleared row keeps its imported name
+/// as an unresolved import; one that held nothing else goes.
+#[tokio::test]
+async fn only_a_payee_a_rule_set_is_cleared_as_stale() {
+    let db = Db::new();
+    let cafe = db.create("Cafe").await;
+    let rows = [IMPORTED.to_string(), PLAIN.to_string(), BROKER.to_string()];
+    db.execute(&format!(
+        "UPDATE spending_activity_payees SET payee_id = '{0}', source = 'rule' \
+         WHERE activity_id = '{IMPORTED}'; \
+         INSERT INTO spending_activity_payees VALUES ('{PLAIN}', '{0}', NULL, 'rule', NULL, \
+         '2026-03-10', '2026-03-10'); \
+         INSERT INTO spending_activity_payees VALUES ('{BROKER}', '{0}', NULL, 'manual', NULL, \
+         '2026-03-10', '2026-03-10');",
+        cafe.id
+    ));
+
+    assert_eq!(db.repo.clear_rule_payees(&rows).await.unwrap(), 2);
+    let imported = db.link(IMPORTED).await.unwrap();
+    assert_eq!(
+        (imported.payee_id, imported.imported_name.as_deref()),
+        (None, Some("CAFE*3021"))
+    );
+    assert_eq!(imported.source, "import");
+    assert!(db.link(PLAIN).await.is_none());
+    assert_eq!(
+        db.link(BROKER).await.unwrap().payee_id,
+        Some(cafe.id.clone())
+    );
+
+    db.assign(IMPORTED, AutomaticPayee::History(cafe.id.clone()), false)
+        .await;
+    assert_eq!(db.repo.clear_rule_payees(&rows).await.unwrap(), 0);
+    assert_eq!(db.link(IMPORTED).await.unwrap().payee_id, Some(cafe.id));
+}
+
 /// Undoing an accepted suggestion deletes the payee it created only when
 /// nothing names it by then.
 #[tokio::test]

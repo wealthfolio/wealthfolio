@@ -46,6 +46,9 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// row. Only a row that is still cleared by hand when this writes is
     /// changed. Returns how many were.
     async fn restore_cleared(&self, cleared: Vec<ClearedPayee>) -> Result<usize>;
+    /// [`Self::resume_automatic`] for the rows whose payee a rule still set
+    /// when it writes. Returns how many it made unresolved.
+    async fn clear_rule_payees(&self, activity_ids: &[String]) -> Result<usize>;
 
     /// Every link that says which payee a row's bank text was resolved to:
     /// set by hand or from an import, never by a rule, and rows the user
