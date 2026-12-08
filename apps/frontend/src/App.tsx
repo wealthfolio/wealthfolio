@@ -10,6 +10,7 @@ import { EntityImageRegistrySync } from "@/components/entity-image-registry-sync
 import { Toaster } from "@/components/sonner";
 import { AuthGate, AuthProvider } from "@/context/auth-context";
 import { EventDialogProvider } from "@/features/spending/components/event-dialog-provider";
+import { PayeeRuleOffersProvider } from "@/features/spending/components/payee-rule-offers";
 import { WealthfolioConnectProvider } from "@/features/wealthfolio-connect";
 import { useAndroidSystemBars } from "@/hooks/use-android-system-bars";
 import { AppDirectionProvider } from "@/i18n/direction";
@@ -55,8 +56,10 @@ function App() {
             <AddonRedirectListener />
             <ActivitySplitReviewProvider>
               <EventDialogProvider>
-                <EntityImageRegistrySync />
-                <AppRoutes />
+                <PayeeRuleOffersProvider>
+                  <EntityImageRegistrySync />
+                  <AppRoutes />
+                </PayeeRuleOffersProvider>
               </EventDialogProvider>
             </ActivitySplitReviewProvider>
           </TooltipProvider>

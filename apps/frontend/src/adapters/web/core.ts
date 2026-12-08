@@ -266,6 +266,7 @@ export const COMMANDS: CommandMap = {
   get_payee_usage: { method: "GET", path: "/spending/payee-usage" },
   get_lookalike_payees: { method: "GET", path: "/spending/lookalike-payees" },
   get_payee_matching: { method: "GET", path: "/spending/payees" },
+  get_payees_matching: { method: "POST", path: "/spending/payees/matching" },
   get_payee_suggestions: { method: "GET", path: "/spending/payee-suggestions" },
   accept_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions" },
   undo_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions/undo" },
@@ -1676,6 +1677,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "get_payee_matching": {
       const { id } = payload as { id: string };
       url += `/${encodeURIComponent(id)}/matching`;
+      break;
+    }
+    case "get_payees_matching": {
+      const { ids } = payload as { ids: string[] };
+      body = JSON.stringify({ ids });
       break;
     }
     case "merge_payee": {

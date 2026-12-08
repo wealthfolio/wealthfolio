@@ -1339,7 +1339,18 @@
     "moreTexts_one": "+{{count}} more",
     "moreTexts_other": "+{{count}} more",
     "showTransactions": "Show transactions for {{name}}",
-    "transactionsFailed": "Couldn't load the transactions."
+    "transactionsFailed": "Couldn't load the transactions.",
+    "createRules": "Create rules…"
+  },
+  "payeeRuleOffers": {
+    "title": "Create rules",
+    "description": "These payees' bank texts keep changing. A rule sets the payee on new transactions whose text contains its words.",
+    "rule": "Text contains “{{pattern}}”: sets the payee",
+    "include": "Create a rule for {{name}}",
+    "create_one": "Create {{count}} rule",
+    "create_other": "Create {{count}} rules",
+    "created_one": "{{count}} rule created.",
+    "created_other": "{{count}} rules created."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} on average",

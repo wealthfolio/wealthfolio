@@ -1420,7 +1420,20 @@
     "moreTexts_many": "+{{count}} outros",
     "moreTexts_other": "+{{count}} outros",
     "showTransactions": "Mostrar transações de {{name}}",
-    "transactionsFailed": "Não foi possível carregar as transações."
+    "transactionsFailed": "Não foi possível carregar as transações.",
+    "createRules": "Criar regras…"
+  },
+  "payeeRuleOffers": {
+    "title": "Criar regras",
+    "description": "Os textos bancários destes beneficiários mudam sempre. Uma regra atribui o beneficiário às novas transações cujo texto contém as suas palavras.",
+    "rule": "O texto contém “{{pattern}}”: atribui o beneficiário",
+    "include": "Criar uma regra para {{name}}",
+    "create_one": "Criar {{count}} regra",
+    "create_many": "Criar {{count}} regras",
+    "create_other": "Criar {{count}} regras",
+    "created_one": "{{count}} regra criada.",
+    "created_many": "{{count}} regras criadas.",
+    "created_other": "{{count}} regras criadas."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transação · {{average}} em média",

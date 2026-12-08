@@ -1420,7 +1420,20 @@
     "moreTexts_many": "+{{count}} autres",
     "moreTexts_other": "+{{count}} autres",
     "showTransactions": "Afficher les transactions de {{name}}",
-    "transactionsFailed": "Impossible de charger les transactions."
+    "transactionsFailed": "Impossible de charger les transactions.",
+    "createRules": "Créer des règles…"
+  },
+  "payeeRuleOffers": {
+    "title": "Créer des règles",
+    "description": "Les libellés bancaires de ces bénéficiaires changent sans cesse. Une règle attribue le bénéficiaire aux nouvelles transactions dont le libellé contient ses mots.",
+    "rule": "Le libellé contient « {{pattern}} » : attribue le bénéficiaire",
+    "include": "Créer une règle pour {{name}}",
+    "create_one": "Créer {{count}} règle",
+    "create_many": "Créer {{count}} règles",
+    "create_other": "Créer {{count}} règles",
+    "created_one": "{{count}} règle créée.",
+    "created_many": "{{count}} règles créées.",
+    "created_other": "{{count}} règles créées."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} en moyenne",

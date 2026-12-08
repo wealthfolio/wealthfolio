@@ -1328,7 +1328,18 @@
     "moreTexts_one": "외 {{count}}개",
     "moreTexts_other": "외 {{count}}개",
     "showTransactions": "{{name}} 거래 보기",
-    "transactionsFailed": "거래를 불러오지 못했습니다."
+    "transactionsFailed": "거래를 불러오지 못했습니다.",
+    "createRules": "규칙 만들기…"
+  },
+  "payeeRuleOffers": {
+    "title": "규칙 만들기",
+    "description": "이 수취인들의 은행 텍스트는 계속 바뀝니다. 규칙은 텍스트에 해당 단어가 포함된 새 거래에 수취인을 지정합니다.",
+    "rule": "텍스트에 “{{pattern}}” 포함: 수취인 지정",
+    "include": "{{name}} 규칙 만들기",
+    "create_one": "규칙 {{count}}개 만들기",
+    "create_other": "규칙 {{count}}개 만들기",
+    "created_one": "규칙 {{count}}개를 만들었습니다.",
+    "created_other": "규칙 {{count}}개를 만들었습니다."
   },
   "payeeInsight": {
     "transactionsAverage_one": "거래 {{count}}건 · 평균 {{average}}",
