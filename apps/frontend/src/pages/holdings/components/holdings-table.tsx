@@ -1039,9 +1039,7 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues
-        ? (holding.realizedGain?.base ?? 0)
-        : (holding.realizedGain?.local ?? 0);
+      const value = showConvertedValues ? holding.realizedGain?.base : holding.realizedGain?.local;
       const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
       const percentage = showConvertedValues
         ? getBaseHoldingPerformancePercent(holding, "realizedGain")
@@ -1076,9 +1074,7 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues
-        ? (holding.income?.base ?? 0)
-        : (holding.income?.local ?? 0);
+      const value = showConvertedValues ? holding.income?.base : holding.income?.local;
       const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
 
       return (
