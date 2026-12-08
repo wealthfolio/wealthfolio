@@ -314,6 +314,9 @@ const result = await ctx.api.navigation.startRedirectFlow({
 if (result.error) {
   throw new Error(result.errorDescription ?? result.error);
 }
+if (!result.code) {
+  throw new Error("The provider returned no authorization code");
+}
 await exchangeCode(result.code);
 ```
 
