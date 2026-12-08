@@ -219,6 +219,24 @@ impl PayeeRepositoryTrait for MemoryPayees {
         Ok(restored)
     }
 
+    async fn clear_rule_payees(&self, activity_ids: &[String]) -> Result<usize> {
+        let by_rule: Vec<String> = {
+            let links = self.links.lock().unwrap();
+            activity_ids
+                .iter()
+                .filter(|id| {
+                    links.get(*id).is_some_and(|link| {
+                        link.source == PAYEE_SOURCE_RULE && link.payee_id.is_some()
+                    })
+                })
+                .cloned()
+                .collect()
+        };
+        self.resume_automatic(&by_rule).await?;
+        self.writes.fetch_add(by_rule.len(), Ordering::SeqCst);
+        Ok(by_rule.len())
+    }
+
     async fn history(&self) -> Result<Vec<PayeeHistoryLink>> {
         self.check(&self.fail_reads)?;
         let links = self.links.lock().unwrap();
