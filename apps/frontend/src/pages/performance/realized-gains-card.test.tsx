@@ -276,6 +276,14 @@ describe("RealizedGains", () => {
         .getAllByRole("row")
         .map((row) => row.textContent),
     ).toEqual(["SymbolSalesCostProceedsGain", "NVDA2$5,100.00$9,040.00$3,940.00"]);
+
+    // A later refresh with a loss again doesn't bring the old pick back.
+    mocks.getRealizedSales.mockResolvedValue(sales);
+    await act(() => client.invalidateQueries());
+    const losses = await screen.findByRole("button", { name: "Sold at a loss" });
+    expect(losses).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
   });
 
   it("leaves a tile without sales unpressable", async () => {
