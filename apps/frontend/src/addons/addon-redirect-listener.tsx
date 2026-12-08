@@ -29,8 +29,13 @@ export function AddonRedirectListener() {
       }
       // Flows can start only once the listener is in place, so none waits for
       // a callback that could not arrive.
-      const unlisten = await listenAddonRedirect((event) => {
-        deliverAddonRedirectCallback(event.payload, matchesProfileScope);
+      const unlisten = await listenAddonRedirect(({ payload }) => {
+        // A protected profile can expire while the window stays open: the
+        // native session must still be the one that started the flow.
+        deliverAddonRedirectCallback(
+          payload?.url,
+          (scopeId) => payload?.scopeId === scopeId && matchesProfileScope(scopeId),
+        );
       });
       if (cancelled) {
         void unlisten();

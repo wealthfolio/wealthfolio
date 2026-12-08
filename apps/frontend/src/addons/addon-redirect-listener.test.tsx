@@ -48,9 +48,31 @@ describe("AddonRedirectListener", () => {
     await vi.waitFor(() => expect(() => assertAddonRedirectFlowsAvailable()).not.toThrow());
 
     const flow = startAddonRedirectFlow("bank-addon", STATE, "scope-1");
-    mocks.handler?.({ payload: CALLBACK });
+    mocks.handler?.({ payload: { url: CALLBACK, scopeId: "scope-1" } });
 
     await expect(flow).resolves.toEqual({ code: "very-secret-code", state: STATE });
+  });
+
+  it("ends the flow instead of delivering once the native profile session expired", async () => {
+    render(<AddonRedirectListener />);
+    await vi.waitFor(() => expect(() => assertAddonRedirectFlowsAvailable()).not.toThrow());
+
+    // The window still holds scope-1, but the protected profile timed out in
+    // the native app while the user was signing in at the bank.
+    const flow = startAddonRedirectFlow("bank-addon", STATE, "scope-1");
+    mocks.handler?.({ payload: { url: CALLBACK, scopeId: null } });
+
+    await expect(flow).rejects.toThrow("The sign-in was cancelled");
+  });
+
+  it("does not deliver a callback checked against another native session", async () => {
+    render(<AddonRedirectListener />);
+    await vi.waitFor(() => expect(() => assertAddonRedirectFlowsAvailable()).not.toThrow());
+
+    const flow = startAddonRedirectFlow("bank-addon", STATE, "scope-1");
+    mocks.handler?.({ payload: { url: CALLBACK, scopeId: "scope-2" } });
+
+    await expect(flow).rejects.toThrow("The sign-in was cancelled");
   });
 
   it("cancels waiting flows when the profile locks", async () => {
