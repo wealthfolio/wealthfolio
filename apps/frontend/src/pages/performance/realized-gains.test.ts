@@ -96,6 +96,18 @@ describe("realizedBars", () => {
     ]);
   });
 
+  it("gives gains that cancel out a bar of exactly zero", () => {
+    const bars = realizedBars(
+      [
+        sale("s1", "2026-03-01", 0.1),
+        sale("s2", "2026-03-02", 0.2),
+        sale("s3", "2026-03-03", -0.3),
+      ],
+      { start: "2026-02-28", end: "2026-03-31" },
+    );
+    expect(bars).toEqual([{ year: 2026, month: 3, gain: 0 }]);
+  });
+
   it("starts at the first sale without a start, and has no bars without sales", () => {
     expect(realizedBars([sale("s1", "2026-11-03", 5)], { end: "2026-12-08" })).toEqual([
       { year: 2026, month: 11, gain: 5 },

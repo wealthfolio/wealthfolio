@@ -260,12 +260,14 @@ describe("RealizedGains", () => {
 
     expect(await screen.findByText("No sales in this period.")).toBeInTheDocument();
     expect(
-      screen.getByText("Accounts tracked by holdings don't record sales, so they aren't included."),
+      screen.getByText(
+        "Accounts tracked by holdings don't record their sales, so some may be missing here.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("hides amounts while balances are hidden", async () => {
+  it("hides amounts and quantities while balances are hidden", async () => {
     mocks.hidden = true;
     await setup(brokerage);
     comeNear();
@@ -273,6 +275,10 @@ describe("RealizedGains", () => {
 
     expect(table).not.toHaveTextContent("$");
     expect(screen.getByText("Mar 2026: ••••")).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole("button", { name: "NVDA" }));
+    const rows = within(table).getAllByRole("row");
+    // Date, quantity, cost, proceeds and gain, with nothing but the date shown.
+    expect(rows[2].textContent).toBe("Sep 2, 2026 · ••••••••••••••••");
   });
 
   it("asks nothing for a benchmark", async () => {

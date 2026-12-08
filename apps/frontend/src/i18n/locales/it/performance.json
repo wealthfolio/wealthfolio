@@ -53,7 +53,7 @@
     "method_mixed": "Abbinate ai lotti con il metodo di costo di ciascun conto.",
     "export": "Apri esportazioni",
     "unknown_note": "Alcune vendite non hanno un importo in {{currency}} e non sono incluse nei totali.",
-    "holdings_note": "I conti gestiti per posizioni non registrano vendite, quindi non sono inclusi.",
+    "holdings_note": "I conti gestiti per posizioni non registrano le loro vendite, quindi qui potrebbero mancarne alcune.",
     "incomplete_note": "Alcuni conti sono ancora in calcolo o non è stato possibile calcolarli, quindi queste vendite potrebbero essere incomplete.",
     "empty": "Nessuna vendita in questo periodo.",
     "error": "Impossibile caricare le plusvalenze realizzate."
