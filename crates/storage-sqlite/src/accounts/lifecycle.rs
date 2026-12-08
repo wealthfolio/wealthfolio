@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wealthfolio_core::accounts::{DeletedBrokerAccount, NewAccount, TrackingMode};
 use wealthfolio_core::errors::{Error, Result, ValidationError};
-use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_core::sync::{SyncApplyContext, SyncEntity, SyncOperation};
 
 use crate::db::write_actor::DbWriteTx;
 use crate::errors::StorageError;
@@ -308,7 +308,7 @@ pub(crate) fn restore(tx: &mut DbWriteTx<'_>, deleted_id: &str) -> Result<Accoun
         restored.epoch,
     );
     restored.is_deleted = false;
-    apply_lifetime(tx.conn(), &restored)?;
+    apply_lifetime(tx.conn(), &restored, SyncApplyContext::LocalMutation)?;
     publish(tx, &restored, SyncOperation::Create)?;
     account_by_id(tx.conn(), &restored.account_id)?.ok_or_else(invalid_lifetime)
 }
@@ -332,41 +332,62 @@ fn retire(conn: &mut SqliteConnection, mut prior: BrokerAccountLifetime) -> Resu
     save(conn, &prior)
 }
 
-fn apply_lifetime(conn: &mut SqliteConnection, incoming: &BrokerAccountLifetime) -> Result<bool> {
-    let current = latest_lifetime(conn, &incoming.provider, &incoming.provider_account_id)?;
-    if let Some(current) = current {
-        if current.epoch > incoming.epoch
-            || (current.epoch == incoming.epoch && (current.is_deleted || !incoming.is_deleted))
+fn apply_lifetime(
+    conn: &mut SqliteConnection,
+    incoming: &BrokerAccountLifetime,
+    context: SyncApplyContext,
+) -> Result<bool> {
+    let prior = match latest_lifetime(conn, &incoming.provider, &incoming.provider_account_id)? {
+        Some(current)
+            if current.epoch > incoming.epoch
+                || (current.epoch == incoming.epoch
+                    && (current.is_deleted || !incoming.is_deleted)) =>
         {
             return Ok(false);
         }
-        if current.epoch < incoming.epoch {
-            retire(conn, current)?;
+        Some(current) if current.epoch < incoming.epoch => Some(current),
+        None if incoming.epoch > 1 => {
+            // A peer may have missed every prior lifecycle event, with or without a row.
+            let mut original = incoming.clone();
+            original.epoch = 1;
+            original.account_id =
+                broker_account_row_id(&incoming.provider, &incoming.provider_account_id, 1);
+            Some(original)
         }
-    } else if incoming.epoch > 1 {
-        // A peer may have missed every prior lifecycle event, with or without a row.
-        let mut original = incoming.clone();
-        original.epoch = 1;
-        original.account_id =
-            broker_account_row_id(&incoming.provider, &incoming.provider_account_id, 1);
-        retire(conn, original)?;
-    }
-    if incoming.is_deleted {
-        retire(conn, incoming.clone())?;
-    } else {
-        let conflicting_copy = diesel::select(diesel::dsl::exists(
-            accounts::table
-                .filter(accounts::provider_account_id.eq(&incoming.provider_account_id))
-                .filter(accounts::id.ne(&incoming.account_id)),
-        ))
-        .get_result::<bool>(conn)
-        .map_err(StorageError::from)?;
+        _ => None,
+    };
+
+    if !incoming.is_deleted {
+        // Check before retiring the previous lifetime so a skipped Restore
+        // leaves the local account and its references intact.
+        let mut conflicting_copies = accounts::table
+            .filter(accounts::provider_account_id.eq(&incoming.provider_account_id))
+            .filter(accounts::id.ne(&incoming.account_id))
+            .into_boxed();
+        if let Some(prior) = &prior {
+            conflicting_copies = conflicting_copies.filter(accounts::id.ne(&prior.account_id));
+        }
+        let conflicting_copy = diesel::select(diesel::dsl::exists(conflicting_copies))
+            .get_result::<bool>(conn)
+            .map_err(StorageError::from)?;
         if conflicting_copy {
+            if context == SyncApplyContext::RemoteReplay {
+                log::warn!("Skipping broker account restore because a legacy copy requires explicit relink");
+                return Ok(false);
+            }
             return Err(ValidationError::InvalidInput(
                 "A legacy copy of this broker account requires explicit relink".into(),
             )
             .into());
         }
+    }
+
+    if let Some(prior) = prior {
+        retire(conn, prior)?;
+    }
+    if incoming.is_deleted {
+        retire(conn, incoming.clone())?;
+    } else {
         // Do not insert over a detached account or replace locally edited data.
         if let Some(existing) = account_by_id(conn, &incoming.account_id)? {
             if broker_identity(&existing)
@@ -415,7 +436,7 @@ pub(crate) fn replay(
     // A peer can receive Delete before it has ever imported the account. Its
     // restore form still needs valid account data from that event.
     incoming.restored_account()?;
-    apply_lifetime(conn, &incoming)
+    apply_lifetime(conn, &incoming, SyncApplyContext::RemoteReplay)
 }
 
 /// Replay checks the durable state before legacy broker identity remapping.

@@ -3241,14 +3241,18 @@ impl AppSyncRepository {
     /// Detach broker integration state while retaining accounts and financial rows.
     /// Only used after an explicitly confirmed Connect identity change.
     pub async fn clear_connect_binding_state(&self) -> Result<()> {
-        self.reset_sync_session(true).await
+        self.reset_sync_session(true, None).await
     }
 
     pub async fn reset_local_sync_session(&self) -> Result<()> {
-        self.reset_sync_session(false).await
+        self.reset_sync_session(false, None).await
     }
 
-    async fn reset_sync_session(&self, detach_connect: bool) -> Result<()> {
+    async fn reset_sync_session(
+        &self,
+        detach_connect: bool,
+        bootstrap_device: Option<(String, Option<i32>)>,
+    ) -> Result<()> {
         self.writer
             .exec(move |conn| {
                 if detach_connect {
@@ -3259,9 +3263,17 @@ impl AppSyncRepository {
                 }
                 let now = Utc::now().to_rfc3339();
 
-                diesel::delete(sync_outbox::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
+                let mut clear_outbox = diesel::delete(sync_outbox::table).into_boxed();
+                if !detach_connect {
+                    // The durable record survives a session reset, so keep its
+                    // unsent transition for the same Connect identity as well.
+                    clear_outbox = clear_outbox.filter(
+                        sync_outbox::entity.ne(enum_to_db(&SyncEntity::BrokerAccountLifecycle)?)
+                            .or(sync_outbox::status.ne(enum_to_db(&SyncOutboxStatus::Pending)?))
+                            .or(sync_outbox::sent.ne(0)),
+                    );
+                }
+                clear_outbox.execute(conn).map_err(StorageError::from)?;
                 diesel::delete(sync_entity_metadata::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
@@ -3317,6 +3329,29 @@ impl AppSyncRepository {
                     .execute(conn)
                     .map_err(StorageError::from)?;
 
+                if let Some((device_id, key_version)) = bootstrap_device {
+                    diesel::insert_into(sync_device_config::table)
+                        .values(SyncDeviceConfigDB {
+                            device_id: device_id.clone(),
+                            key_version,
+                            trust_state: "trusted".to_string(),
+                            last_bootstrap_at: Some(now),
+                            min_snapshot_created_at: None,
+                        })
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+
+                    // Only pending broker lifecycle rows remain. Preserve their
+                    // IDs and order, and let push encrypt with the new key.
+                    diesel::update(sync_outbox::table)
+                        .set((
+                            sync_outbox::device_id.eq(device_id),
+                            sync_outbox::payload_key_version.eq(key_version.unwrap_or(1).max(1)),
+                        ))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                }
+
                 Ok(())
             })
             .await
@@ -3327,33 +3362,7 @@ impl AppSyncRepository {
         device_id_value: String,
         key_version_value: Option<i32>,
     ) -> Result<()> {
-        self.reset_local_sync_session().await?;
-
-        self.writer
-            .exec(move |conn| {
-                let now = Utc::now().to_rfc3339();
-
-                diesel::insert_into(sync_device_config::table)
-                    .values(SyncDeviceConfigDB {
-                        device_id: device_id_value.clone(),
-                        key_version: key_version_value,
-                        trust_state: "trusted".to_string(),
-                        last_bootstrap_at: Some(now.clone()),
-                        min_snapshot_created_at: None,
-                    })
-                    .on_conflict(sync_device_config::device_id)
-                    .do_update()
-                    .set((
-                        sync_device_config::key_version.eq(key_version_value),
-                        sync_device_config::trust_state.eq("trusted"),
-                        sync_device_config::last_bootstrap_at.eq(Some(now.clone())),
-                        sync_device_config::min_snapshot_created_at.eq(None::<String>),
-                    ))
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-
-                Ok(())
-            })
+        self.reset_sync_session(false, Some((device_id_value, key_version_value)))
             .await
     }
 
@@ -7875,6 +7884,20 @@ mod tests {
             insert_account_for_test(&mut conn, "keep").unwrap();
             diesel::sql_query("UPDATE accounts SET provider='SNAPTRADE', provider_account_id='old-cloud-account' WHERE id='keep'").execute(&mut conn).unwrap();
         }
+        repo.writer
+            .exec(|conn| {
+                insert_outbox_event(
+                    conn,
+                    OutboxWriteRequest::new(
+                        SyncEntity::BrokerAccountLifecycle,
+                        "old-cloud-account",
+                        SyncOperation::Delete,
+                        serde_json::json!({ "account_id": "old-cloud-account" }),
+                    ),
+                )
+            })
+            .await
+            .unwrap();
         {
             let mut conn = get_connection(&pool).unwrap();
             diesel::sql_query("CREATE TRIGGER fail_rebind BEFORE INSERT ON sync_cursor BEGIN SELECT RAISE(ABORT, 'test cleanup failure'); END").execute(&mut conn).unwrap();

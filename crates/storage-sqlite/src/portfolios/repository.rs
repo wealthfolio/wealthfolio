@@ -506,6 +506,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsent_broker_delete_and_restore_survive_same_identity_bootstrap() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let sender_sync = AppSyncRepository::new(sender.pool.clone(), sender.writer.clone());
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        sender_sync
+            .upsert_device_config("old-device".into(), Some(2), "trusted".into())
+            .await
+            .unwrap();
+        let original = create_broker_account(&sender).await;
+        assert_eq!(original, create_broker_account(&receiver).await);
+        sender_accounts.delete(&original).await.unwrap();
+        let restored = sender_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+
+        let lifecycle_ids: Vec<_> = sender_sync
+            .list_pending_outbox(10)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.entity == SyncEntity::BrokerAccountLifecycle)
+            .map(|event| {
+                assert_eq!(event.payload_key_version, 2);
+                event.event_id
+            })
+            .collect();
+        assert_eq!(lifecycle_ids.len(), 2);
+
+        sender_sync.reset_local_sync_session().await.unwrap();
+        sender_sync
+            .reset_and_mark_bootstrap_complete("repaired-device".into(), Some(7))
+            .await
+            .unwrap();
+
+        let pending = sender_sync.list_pending_outbox(10).unwrap();
+        assert_eq!(
+            pending
+                .iter()
+                .map(|event| &event.event_id)
+                .collect::<Vec<_>>(),
+            lifecycle_ids.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(pending[0].op, SyncOperation::Delete);
+        assert_eq!(pending[1].op, SyncOperation::Create);
+        assert!(pending.iter().all(|event| event.payload_key_version == 7));
+        let mut conn = get_connection(&sender.pool).unwrap();
+        let device_ids = sync_outbox::table
+            .select(sync_outbox::device_id)
+            .load::<Option<String>>(&mut conn)
+            .unwrap();
+        assert!(device_ids
+            .iter()
+            .all(|id| id.as_deref() == Some("repaired-device")));
+        drop(conn);
+
+        let portfolio = create_portfolio(&sender, "After pairing", &restored.id).await;
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+        assert!(receiver_accounts.get_by_id(&original).is_err());
+        assert!(receiver_accounts.get_by_id(&restored.id).is_ok());
+        assert_eq!(
+            receiver.get_by_id(&portfolio.id).unwrap().account_ids,
+            vec![restored.id]
+        );
+    }
+
+    #[tokio::test]
     async fn broker_restore_recovers_a_missing_delete_and_new_portfolio_membership() {
         let (sender, _sender_dir) = setup();
         let (receiver, _receiver_dir) = setup();
@@ -639,6 +711,9 @@ mod tests {
         let sender_accounts = account_repository(&sender);
         let receiver_accounts = account_repository(&receiver);
         let original = create_broker_account(&sender).await;
+        assert_eq!(original, create_broker_account(&receiver).await);
+        let existing_portfolio =
+            create_portfolio(&receiver, "Original membership", &original).await;
         let legacy = "legacy-local-id";
         insert_account(&receiver, legacy, "Existing broker account", true, false);
         let mut conn = get_connection(&receiver.pool).unwrap();
@@ -657,19 +732,40 @@ mod tests {
             .restore_broker_account(&original)
             .await
             .unwrap();
-        let events = outbox_events(&sender);
-        let restore = events
-            .into_iter()
-            .find(|event| {
-                event.0 == SyncEntity::BrokerAccountLifecycle && event.2 == SyncOperation::Create
+        let unrelated = sender
+            .create(NewPortfolio {
+                name: "Unrelated portfolio".into(),
+                description: None,
+                sort_order: 0,
+                account_ids: vec![],
             })
-            .unwrap();
-        let replay = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
-        assert!(replay
-            .apply_remote_events_lww_batch(vec![restore])
             .await
-            .is_err());
+            .unwrap();
+        let events = outbox_events(&sender)
+            .into_iter()
+            .filter(|event| event.2 != SyncOperation::Delete)
+            .collect::<Vec<_>>();
+        let restore_event_id = events
+            .iter()
+            .find(|event| event.0 == SyncEntity::BrokerAccountLifecycle)
+            .unwrap()
+            .3
+            .clone();
+        let replay = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        assert_eq!(
+            replay.apply_remote_events_lww_batch(events).await.unwrap(),
+            1
+        );
+        assert!(replay.has_applied_event(&restore_event_id).unwrap());
+        assert!(receiver.get_by_id(&unrelated.id).is_ok());
         assert!(receiver_accounts.get_by_id(legacy).is_ok());
+        assert_eq!(
+            receiver
+                .get_by_id(&existing_portfolio.id)
+                .unwrap()
+                .account_ids,
+            vec![original]
+        );
         assert!(receiver_accounts.get_by_id(&restored.id).is_err());
     }
 }
