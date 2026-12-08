@@ -385,7 +385,9 @@ function RealizedGainsContent({
   const sales = data?.sales;
   const start = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const end = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : today;
-  const [filter, setFilter] = useState<RealizedFilter | null>(null);
+  const [picked, setFilter] = useState<RealizedFilter | null>(null);
+  // A refresh can take away a pick's last sale; then the table shows them all.
+  const filter = picked && sales && filterSales(sales, picked).length > 0 ? picked : null;
   const toggle = (next: RealizedFilter) => setFilter(isSameFilter(filter, next) ? null : next);
   const totals = useMemo(() => (sales ? realizedTotals(sales) : null), [sales]);
   const groups = useMemo(
@@ -471,6 +473,17 @@ function RealizedGainsContent({
                     period: barLabel({ ...filter, gain: 0 }, "long"),
                   })}
           </span>
+          {filter.kind === "bar" && (
+            // A tap shows no tooltip, so the picked bar's amount is told here.
+            <span className="font-medium tabular-nums">
+              <Gain
+                value={
+                  bars.find((bar) => bar.year === filter.year && bar.month === filter.month)?.gain
+                }
+                currency={currency}
+              />
+            </span>
+          )}
           <Button size="xs" variant="ghost" onClick={() => setFilter(null)}>
             <Icons.Close className="size-3" aria-hidden="true" />
             {t("performance:realized.show_all_sales")}
