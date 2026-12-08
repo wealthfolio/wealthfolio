@@ -634,8 +634,11 @@ impl AgentTool for GetQuoteHistory {
          `endDate` (YYYY-MM-DD) for another range and `source` to keep one source. Rows are \
          newest first; a day can have one row per source. At most `limit` rows (default 500, \
          max 2000) are returned, with `truncated` set when more matched. Use it to find missing \
-         days or rows in the wrong currency; days without a row have no stored price. Reads \
-         stored data only."
+         days or rows in the wrong currency; days without a row have no stored price. Provider \
+         closes can be adjusted for splits and bonus shares (closes before the event are divided \
+         by its ratio), while recorded quantities change only with a SPLIT activity. Do not \
+         compute a holding's return from closes that span such an event; use the gain/loss from \
+         get_holdings, or get_performance for an account. Reads stored data only."
     }
 
     fn input_schema(&self) -> serde_json::Value {
