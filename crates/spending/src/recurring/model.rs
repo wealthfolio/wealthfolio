@@ -233,7 +233,9 @@ fn invalid(message: &str) -> SpendingError {
 /// A payment that can be part of a series.
 #[derive(Debug, Clone)]
 pub struct PayeePayment {
-    pub payee: PayeeSummary,
+    /// None once the payee was taken off a payment that is kept with a
+    /// subscription: it is still that subscription's payment.
+    pub payee: Option<PayeeSummary>,
     pub direction: PaymentDirection,
     pub currency: String,
     pub payment: Payment,
