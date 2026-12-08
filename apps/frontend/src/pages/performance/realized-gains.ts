@@ -143,6 +143,39 @@ export function realizedBars(
   return bars;
 }
 
+/** Sales picked on the card: those at a gain, at a loss, or in one bar's month or year. */
+export type RealizedFilter =
+  | { kind: "gain" }
+  | { kind: "loss" }
+  | { kind: "bar"; year: number; month?: number };
+
+export function isInBar(sale: RealizedSale, bar: Pick<RealizedBar, "year" | "month">): boolean {
+  const index = monthIndex(sale.date);
+  return (
+    Math.floor(index / 12) === bar.year && (bar.month == null || (index % 12) + 1 === bar.month)
+  );
+}
+
+export function filterSales(sales: RealizedSale[], filter: RealizedFilter | null): RealizedSale[] {
+  if (!filter) return sales;
+  return sales.filter((sale) => {
+    switch (filter.kind) {
+      case "gain":
+        return sale.realizedGain != null && sale.realizedGain > 0;
+      case "loss":
+        return sale.realizedGain != null && sale.realizedGain < 0;
+      case "bar":
+        return isInBar(sale, filter);
+    }
+  });
+}
+
+export function isSameFilter(a: RealizedFilter | null, b: RealizedFilter | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind === "bar" && b.kind === "bar") return a.year === b.year && a.month === b.month;
+  return a.kind === b.kind;
+}
+
 /** The cost basis methods that matched the sales, in order of first use. */
 export function costBasisMethods(sales: RealizedSale[]): string[] {
   return [...new Set(sales.map((sale) => sale.costBasisMethod))];

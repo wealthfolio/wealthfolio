@@ -22,16 +22,20 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { format } from "date-fns";
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountPicker } from "./comparison-picker";
 import { useRealizedSales } from "./hooks/use-realized-sales";
 import {
   costBasisMethods,
+  filterSales,
+  isInBar,
+  isSameFilter,
   realizedBars,
   realizedGroups,
   realizedTotals,
   type RealizedBar,
+  type RealizedFilter,
   type RealizedGroup,
 } from "./realized-gains";
 
@@ -44,10 +48,39 @@ function Message({ children }: { children: ReactNode }) {
   return <div className="text-muted-foreground py-6 text-center text-sm">{children}</div>;
 }
 
-function Tile({ label, children }: { label: string; children: ReactNode }) {
+function Tile({
+  label,
+  children,
+  isPressed,
+  onToggle,
+}: {
+  label: string;
+  children: ReactNode;
+  isPressed?: boolean;
+  /** Makes the tile a button that shows only its sales in the table. */
+  onToggle?: () => void;
+}) {
+  const labelId = useId();
   return (
-    <div className="bg-muted/50 flex flex-col gap-0.5 rounded-md px-3 py-2">
-      <dt className="text-muted-foreground text-xs">{label}</dt>
+    <div
+      className={cn(
+        "bg-muted/50 relative flex flex-col gap-0.5 rounded-md px-3 py-2",
+        onToggle && "hover:bg-muted transition-colors",
+        isPressed && "bg-muted ring-foreground/25 ring-1",
+      )}
+    >
+      {onToggle && (
+        <button
+          type="button"
+          aria-labelledby={labelId}
+          aria-pressed={isPressed}
+          onClick={onToggle}
+          className="focus-visible:ring-ring/50 absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2"
+        />
+      )}
+      <dt id={labelId} className="text-muted-foreground text-xs">
+        {label}
+      </dt>
       <dd className="text-base font-medium tabular-nums sm:text-lg">{children}</dd>
     </div>
   );
@@ -93,14 +126,31 @@ function useBarLabel() {
         );
 }
 
-/** Gains above the line and losses below it, one bar a month or a year. */
-function RealizedBars({ bars, currency }: { bars: RealizedBar[]; currency: string }) {
+/**
+ * Gains above the line and losses below it, one bar a month or a year. A bar
+ * with sales is a button that shows only them in the table.
+ */
+function RealizedBars({
+  bars,
+  sales,
+  currency,
+  selected,
+  onSelect,
+}: {
+  bars: RealizedBar[];
+  sales: RealizedSale[];
+  currency: string;
+  selected: Pick<RealizedBar, "year" | "month"> | null;
+  onSelect: (bar: RealizedBar) => void;
+}) {
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
   const { formatAmount } = useAmountFormatting();
   const label = useBarLabel();
   const scale = Math.max(...bars.map((bar) => Math.abs(bar.gain)));
   const isCrowded = bars.length > 12;
+  const isSelected = (bar: RealizedBar) =>
+    selected != null && bar.year === selected.year && bar.month === selected.month;
   return (
     <figure className="flex flex-col gap-1">
       <figcaption className="text-muted-foreground text-xs">
@@ -112,19 +162,38 @@ function RealizedBars({ bars, currency }: { bars: RealizedBar[]; currency: strin
         {bars.map((bar, index) => {
           const size = scale > 0 ? Math.abs(bar.gain) / scale : 0;
           const text = `${label(bar, "long")}: ${isBalanceHidden ? "••••" : formatAmount(bar.gain, currency)}`;
+          const hasSales = sales.some((sale) => isInBar(sale, bar));
           return (
             <li key={index} className="relative flex-1" title={text}>
-              <span className="sr-only">{text}</span>
-              <div className="bg-border absolute inset-x-0 top-1/2 h-px" aria-hidden="true" />
+              {hasSales ? (
+                <button
+                  type="button"
+                  aria-pressed={isSelected(bar)}
+                  onClick={() => onSelect(bar)}
+                  className={cn(
+                    "focus-visible:ring-ring/50 hover:bg-muted absolute inset-0 cursor-pointer rounded-xs outline-none focus-visible:ring-2",
+                    isSelected(bar) && "bg-muted",
+                  )}
+                >
+                  <span className="sr-only">{text}</span>
+                </button>
+              ) : (
+                <span className="sr-only">{text}</span>
+              )}
+              <div
+                className="bg-border pointer-events-none absolute inset-x-0 top-1/2 h-px"
+                aria-hidden="true"
+              />
               {size > 0 && (
                 <div
                   aria-hidden="true"
                   data-testid="realized-bar"
                   className={cn(
-                    "absolute inset-x-[18%] min-h-px",
+                    "pointer-events-none absolute inset-x-[18%] min-h-px transition-opacity",
                     bar.gain > 0
                       ? "bg-gain bottom-1/2 rounded-t-xs"
                       : "bg-loss top-1/2 rounded-b-xs",
+                    selected && !isSelected(bar) && "opacity-35",
                   )}
                   style={{ height: `${(size * MAX_BAR) / 2}%` }}
                 />
@@ -311,19 +380,25 @@ function RealizedGainsContent({
   today: string;
 }) {
   const { t } = useTranslation();
+  const barLabel = useBarLabel();
   const { data, isError, refetch } = useRealizedSales({ item, dateRange, enabled: true });
   const sales = data?.sales;
+  const start = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
+  const end = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : today;
+  // A pick belongs to the period it was made in; another period starts unfiltered.
+  const period = `${start ?? ""}/${end}`;
+  const [pick, setPick] = useState<{ filter: RealizedFilter; period: string } | null>(null);
+  const filter = pick?.period === period ? pick.filter : null;
+  const toggle = (next: RealizedFilter) =>
+    setPick(isSameFilter(filter, next) ? null : { filter: next, period });
   const totals = useMemo(() => (sales ? realizedTotals(sales) : null), [sales]);
-  const groups = useMemo(() => (sales ? realizedGroups(sales) : []), [sales]);
+  const groups = useMemo(
+    () => (sales ? realizedGroups(filterSales(sales, filter)) : []),
+    [sales, filter],
+  );
   const bars = useMemo(
-    () =>
-      sales
-        ? realizedBars(sales, {
-            start: dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined,
-            end: dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : today,
-          })
-        : [],
-    [sales, dateRange, today],
+    () => (sales ? realizedBars(sales, { start, end }) : []),
+    [sales, start, end],
   );
 
   if (isError) {
@@ -362,11 +437,19 @@ function RealizedGainsContent({
         <Tile label={t("performance:realized.realized_gain")}>
           <Gain value={totals.gain} currency={currency} />
         </Tile>
-        <Tile label={t("performance:realized.sold_at_gain")}>
+        <Tile
+          label={t("performance:realized.sold_at_gain")}
+          isPressed={filter?.kind === "gain"}
+          onToggle={totals.gainCount > 0 ? () => toggle({ kind: "gain" }) : undefined}
+        >
           <Gain value={totals.gainAmount} currency={currency} />
           <SalesCount count={totals.gainCount} />
         </Tile>
-        <Tile label={t("performance:realized.sold_at_loss")}>
+        <Tile
+          label={t("performance:realized.sold_at_loss")}
+          isPressed={filter?.kind === "loss"}
+          onToggle={totals.lossCount > 0 ? () => toggle({ kind: "loss" }) : undefined}
+        >
           <Gain value={totals.lossAmount} currency={currency} />
           <SalesCount count={totals.lossCount} />
         </Tile>
@@ -374,7 +457,30 @@ function RealizedGainsContent({
           <Amount value={totals.proceeds} currency={currency} />
         </Tile>
       </dl>
-      <RealizedBars bars={bars} currency={currency} />
+      <RealizedBars
+        bars={bars}
+        sales={data.sales}
+        currency={currency}
+        selected={filter?.kind === "bar" ? filter : null}
+        onSelect={(bar) => toggle({ kind: "bar", year: bar.year, month: bar.month })}
+      />
+      {filter && (
+        <div className="flex flex-wrap items-center gap-x-2 text-xs" role="status">
+          <span className="text-muted-foreground">
+            {filter.kind === "gain"
+              ? t("performance:realized.showing_gains")
+              : filter.kind === "loss"
+                ? t("performance:realized.showing_losses")
+                : t("performance:realized.showing_period", {
+                    period: barLabel({ ...filter, gain: 0 }, "long"),
+                  })}
+          </span>
+          <Button size="xs" variant="ghost" onClick={() => setPick(null)}>
+            <Icons.Close className="size-3" aria-hidden="true" />
+            {t("performance:realized.show_all_sales")}
+          </Button>
+        </div>
+      )}
       <RealizedTable groups={groups} currency={currency} />
       <p className="text-muted-foreground text-xs">
         <MethodNote sales={data.sales} />

@@ -184,6 +184,81 @@ describe("RealizedGains", () => {
     ]);
   });
 
+  it("shows only the losses, or only the gains, when their tile is pressed", async () => {
+    await setup(brokerage);
+    comeNear();
+    const table = await screen.findByRole("table");
+    const symbols = () =>
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.textContent);
+
+    const losses = screen.getByRole("button", { name: "Sold at a loss" });
+    await userEvent.click(losses);
+    expect(losses).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Sales at a loss");
+    expect(symbols()).toEqual(["PYPL1$9,080.00$7,850.00-$1,230.00"]);
+    // The totals stay those of the whole period.
+    expect(tile("Realized gain")).toHaveTextContent("$2,710.00");
+
+    await userEvent.click(screen.getByRole("button", { name: "Sold at a gain" }));
+    expect(losses).toHaveAttribute("aria-pressed", "false");
+    expect(symbols()).toEqual(["NVDA2$5,100.00$9,040.00$3,940.00"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Sold at a gain" }));
+    expect(symbols()).toHaveLength(2);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows only a month's sales when its bar is pressed, until Show all sales", async () => {
+    await setup(brokerage);
+    comeNear();
+    const table = await screen.findByRole("table");
+
+    // A month without sales is no button.
+    expect(screen.queryByRole("button", { name: /^Jan 2026/ })).toBeNull();
+    const march = screen.getByRole("button", { name: "Mar 2026: $1,830.00" });
+    await userEvent.click(march);
+    expect(march).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Sales in Mar 2026");
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.textContent),
+    ).toEqual(["NVDA1$2,550.00$4,380.00$1,830.00"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all sales" }));
+    expect(march).toHaveAttribute("aria-pressed", "false");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("starts a new period without the last period's pick", async () => {
+    const { showPeriod } = await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+    await userEvent.click(screen.getByRole("button", { name: "Sold at a loss" }));
+
+    showPeriod({ from: new Date(2025, 11, 1), to: new Date(2026, 11, 8) });
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Sold at a loss" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("leaves a tile without sales unpressable", async () => {
+    mocks.getRealizedSales.mockResolvedValue({ ...sales, sales: [sales.sales[0]] });
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(screen.getByRole("button", { name: "Sold at a gain" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sold at a loss" })).toBeNull();
+  });
+
   it("leaves a sale without a base amount out of the totals, and says so", async () => {
     mocks.getRealizedSales.mockResolvedValue({
       ...sales,

@@ -1,6 +1,13 @@
 import type { RealizedSale } from "@/lib/types";
 import { describe, expect, it } from "vitest";
-import { costBasisMethods, realizedBars, realizedGroups, realizedTotals } from "./realized-gains";
+import {
+  costBasisMethods,
+  filterSales,
+  isSameFilter,
+  realizedBars,
+  realizedGroups,
+  realizedTotals,
+} from "./realized-gains";
 
 function sale(
   activityId: string,
@@ -134,5 +141,45 @@ describe("costBasisMethods", () => {
         sale("s3", "2026-03-16", 1),
       ]),
     ).toEqual(["FIFO", "HIFO"]);
+  });
+});
+
+describe("filterSales", () => {
+  const sales = [
+    sale("gain", "2026-03-14", 30),
+    sale("loss", "2026-03-30", -20),
+    sale("even", "2025-12-01", 0),
+    sale("unknown", "2026-04-02", null),
+  ];
+  const ids = (filter: Parameters<typeof filterSales>[1]) =>
+    filterSales(sales, filter).map((item) => item.activityId);
+
+  it("keeps every sale without a filter", () => {
+    expect(ids(null)).toEqual(["gain", "loss", "even", "unknown"]);
+  });
+
+  it("keeps only gains or only losses, leaving out even and unknown sales", () => {
+    expect(ids({ kind: "gain" })).toEqual(["gain"]);
+    expect(ids({ kind: "loss" })).toEqual(["loss"]);
+  });
+
+  it("keeps a month's or a year's sales, unknown amounts included", () => {
+    expect(ids({ kind: "bar", year: 2026, month: 3 })).toEqual(["gain", "loss"]);
+    expect(ids({ kind: "bar", year: 2026 })).toEqual(["gain", "loss", "unknown"]);
+    expect(ids({ kind: "bar", year: 2025, month: 3 })).toEqual([]);
+  });
+});
+
+describe("isSameFilter", () => {
+  it("matches the same tile or bar only", () => {
+    expect(isSameFilter({ kind: "gain" }, { kind: "gain" })).toBe(true);
+    expect(isSameFilter({ kind: "gain" }, { kind: "loss" })).toBe(false);
+    expect(
+      isSameFilter({ kind: "bar", year: 2026, month: 3 }, { kind: "bar", year: 2026, month: 3 }),
+    ).toBe(true);
+    expect(isSameFilter({ kind: "bar", year: 2026, month: 3 }, { kind: "bar", year: 2026 })).toBe(
+      false,
+    );
+    expect(isSameFilter(null, { kind: "gain" })).toBe(false);
   });
 });
