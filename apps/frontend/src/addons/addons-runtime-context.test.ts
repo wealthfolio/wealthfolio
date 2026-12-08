@@ -581,4 +581,34 @@ describe("addon redirect flows", () => {
     // The flow ended with the failure: a callback no longer resolves anything.
     expect(() => deliverAddonRedirectCallback(CALLBACK, currentScope)).not.toThrow();
   });
+
+  it("keeps the newer flow waiting when an earlier call's page fails to open", async () => {
+    let failFirstLaunch!: () => void;
+    vi.mocked(openUrlInBrowser).mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (failFirstLaunch = () => reject(new Error()))),
+    );
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const NEWER_STATE = "state-fedcba9876543210";
+
+    const first = api.navigation
+      .startRedirectFlow({ url: "https://auth.provider.example/start", state: STATE })
+      .catch((reason: unknown) => reason);
+    await answerConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(1));
+    const second = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: NEWER_STATE,
+    });
+    await answerConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(2));
+
+    failFirstLaunch();
+    expect(((await first) as Error).message).toBe("Could not open the external URL");
+    deliverAddonRedirectCallback(
+      `wealthfolio://addon/bank-addon/callback?code=${CODE}&state=${NEWER_STATE}`,
+      currentScope,
+    );
+
+    await expect(second).resolves.toEqual({ code: CODE, state: NEWER_STATE });
+  });
 });
