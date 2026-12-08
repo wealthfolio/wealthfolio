@@ -280,6 +280,12 @@ interface RedirectFlowResult {
 
 Check `error` before using `code`. Other query parameters are not delivered.
 
+An addon cannot keep a client secret: anyone can read its code. If your provider
+treats it as an OAuth public client, use PKCE with the `S256` method: send a
+`code_challenge` with the sign-in request and the matching `code_verifier` when
+you exchange the code. This happens between your addon and the provider, and
+Wealthfolio takes no part in it.
+
 Only one flow waits per addon. A new call replaces the previous one once the
 user confirms it: the previous promise rejects, and its callback is no longer
 accepted. A flow also ends, and its promise rejects, when no callback arrives
@@ -308,7 +314,7 @@ while your addon is loading or stopping are refused.
 const state = crypto.randomUUID();
 const redirectUri = await ctx.api.navigation.getRedirectUri();
 // Ask the provider for its sign-in page with your relay page as redirect,
-// passing `state`, then open it:
+// passing `state` and, for a public client, a PKCE S256 challenge. Then open it:
 const result = await ctx.api.navigation.startRedirectFlow({
   url: signInUrl,
   state,

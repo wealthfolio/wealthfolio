@@ -987,6 +987,7 @@ export interface NavigationAPI {
    * flow is replaced, the addon stops or reloads, the profile locks or has
    * expired when the callback arrives, or no callback arrives within 10
    * minutes. Keep a fallback such as pasting the callback address by hand.
+   * Public OAuth clients should use PKCE with `S256` with their provider.
    */
   startRedirectFlow(options: RedirectFlowOptions): Promise<RedirectFlowResult>;
 }
