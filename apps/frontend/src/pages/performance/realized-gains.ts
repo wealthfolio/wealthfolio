@@ -4,25 +4,26 @@ import type { RealizedSale } from "@/lib/types";
 const MAX_MONTH_BARS = 24;
 
 export interface RealizedTotals {
-  /** Sum of the sales whose gain is known. */
-  gain: number;
+  /** Sum of the sales whose gain is known; null when none is. */
+  gain: number | null;
   gainCount: number;
   gainAmount: number;
   lossCount: number;
   lossAmount: number;
-  proceeds: number;
+  /** Sum of the known proceeds; null when none is. */
+  proceeds: number | null;
   /** Sales without a gain or proceeds in the base currency, left out of the sums. */
   unknownCount: number;
 }
 
 export function realizedTotals(sales: RealizedSale[]): RealizedTotals {
   const totals: RealizedTotals = {
-    gain: 0,
+    gain: null,
     gainCount: 0,
     gainAmount: 0,
     lossCount: 0,
     lossAmount: 0,
-    proceeds: 0,
+    proceeds: null,
     unknownCount: 0,
   };
   for (const sale of sales) {
@@ -30,9 +31,9 @@ export function realizedTotals(sales: RealizedSale[]): RealizedTotals {
     if (gain == null || sale.proceeds == null) {
       totals.unknownCount += 1;
     }
-    if (sale.proceeds != null) totals.proceeds += sale.proceeds;
+    if (sale.proceeds != null) totals.proceeds = (totals.proceeds ?? 0) + sale.proceeds;
     if (gain == null) continue;
-    totals.gain += gain;
+    totals.gain = (totals.gain ?? 0) + gain;
     if (gain > 0) {
       totals.gainCount += 1;
       totals.gainAmount += gain;

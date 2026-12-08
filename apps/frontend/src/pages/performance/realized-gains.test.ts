@@ -43,6 +43,14 @@ describe("realizedTotals", () => {
       unknownCount: 1,
     });
   });
+
+  it("has no gain or proceeds when no sale has one, rather than zero", () => {
+    expect(realizedTotals([sale("s1", "2026-03-14", null)])).toMatchObject({
+      gain: null,
+      proceeds: null,
+      unknownCount: 1,
+    });
+  });
 });
 
 describe("realizedGroups", () => {

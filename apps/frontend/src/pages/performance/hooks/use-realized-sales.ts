@@ -1,7 +1,7 @@
 import { getRealizedSales } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
 import type { DateRange, TrackedItem } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 
 /**
@@ -27,6 +27,6 @@ export function useRealizedSales({
     enabled: enabled && item.type === "account" && isComplete,
     staleTime: 30 * 1000,
     retry: false,
-    placeholderData: keepPreviousData,
+    // No placeholder: another period's sales would show under this period's dates.
   });
 }

@@ -72,6 +72,7 @@ const sales: RealizedSales = {
     sale("s1", {}),
   ],
   holdingsAccountCount: 0,
+  incompleteAccounts: [],
 };
 
 async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
@@ -81,18 +82,23 @@ async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
     resources: { en: { common: enCommon, performance: enPerformance, settings: enSettings } },
     interpolation: { escapeValue: false },
   });
-  render(
+  const client = new QueryClient();
+  const ui = (range: typeof year | null) => (
     <I18nextProvider i18n={i18n}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <FormattingProvider locale="en-US">
           <MemoryRouter>
-            <RealizedGains item={item} dateRange={dateRange ?? undefined} today={TODAY} />
+            <RealizedGains item={item} dateRange={range ?? undefined} today={TODAY} />
           </MemoryRouter>
         </FormattingProvider>
       </QueryClientProvider>
-    </I18nextProvider>,
+    </I18nextProvider>
   );
+  const view = render(ui(dateRange));
+  return { showPeriod: (range: typeof year) => view.rerender(ui(range)) };
 }
+
+const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!;
 
 function comeNear() {
   act(() => intersect.forEach((enter) => enter()));
@@ -130,7 +136,6 @@ describe("RealizedGains", () => {
     comeNear();
     const table = await screen.findByRole("table");
 
-    const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!;
     expect(tile("Realized gain")).toHaveTextContent("$2,710.00");
     expect(tile("Sold at a gain")).toHaveTextContent("$3,940.00Sales: 2");
     expect(tile("Sold at a loss")).toHaveTextContent("-$1,230.00Sales: 1");
@@ -150,7 +155,7 @@ describe("RealizedGains", () => {
         "Matched to lots by the account's cost basis method: First in, first out (FIFO).",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Export sales" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open exports" })).toHaveAttribute(
       "href",
       "/settings/exports",
     );
@@ -187,11 +192,59 @@ describe("RealizedGains", () => {
     comeNear();
     await screen.findByRole("table");
 
-    expect(screen.getByText("Realized gain", { selector: "dt" }).parentElement).toHaveTextContent(
-      "$2,710.00",
-    );
+    expect(tile("Realized gain")).toHaveTextContent("$2,710.00");
     expect(
       screen.getByText("Some sales have no amount in USD and aren't counted in the totals."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no total, rather than zero, when no sale has a base amount", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      ...sales,
+      sales: [sale("s0", { costBasis: null, proceeds: null, realizedGain: null })],
+    });
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(tile("Realized gain")).toHaveTextContent("—");
+    expect(tile("Proceeds")).toHaveTextContent("—");
+    expect(tile("Realized gain")).not.toHaveTextContent("$0.00");
+  });
+
+  it("doesn't show the last period's sales under a new period's dates", async () => {
+    const { showPeriod } = await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+    let answer: (value: RealizedSales) => void = () => undefined;
+    mocks.getRealizedSales.mockImplementation(
+      () => new Promise<RealizedSales>((resolve) => (answer = resolve)),
+    );
+
+    showPeriod({ from: new Date(2026, 5, 30), to: new Date(2026, 11, 8) });
+
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText("$2,710.00")).toBeNull();
+    act(() => answer({ ...sales, sales: [sales.sales[0]] }));
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(tile("Realized gain")).toHaveTextContent("$2,110.00");
+  });
+
+  it("says when some accounts are still being calculated", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      ...sales,
+      incompleteAccounts: [
+        { accountId: "a", status: "pending", reasonCode: "CALCULATION_REQUIRED" },
+      ],
+    });
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(
+      screen.getByText(
+        "Some accounts are still being calculated or couldn't be calculated, so these sales may be incomplete.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -200,6 +253,7 @@ describe("RealizedGains", () => {
       currency: "USD",
       sales: [],
       holdingsAccountCount: 1,
+      incompleteAccounts: [],
     });
     await setup(brokerage);
     comeNear();
