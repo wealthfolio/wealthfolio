@@ -24,9 +24,13 @@ export interface PerformanceChartConfig {
   kind?: PerformanceCardKind;
 }
 
-/** The cards after the first on a page that has none saved: All Portfolio's monthly returns. */
+/**
+ * The cards after the first on a page that has none saved: All Portfolio's
+ * monthly returns and realized gains.
+ */
 export const DEFAULT_EXTRA_CHARTS: PerformanceChartConfig[] = [
   { id: "monthly-returns", kind: "monthly", items: [ALL_PORTFOLIO_ITEM], selectedItemId: null },
+  { id: "realized-gains", kind: "realized", items: [ALL_PORTFOLIO_ITEM], selectedItemId: null },
 ];
 
 export function newPerformanceChartId(): string {
