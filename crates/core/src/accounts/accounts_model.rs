@@ -471,6 +471,15 @@ impl NewAccount {
     }
 }
 
+/// Display information for an explicitly restorable broker account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedBrokerAccount {
+    pub id: String,
+    pub name: String,
+    pub currency: String,
+}
+
 /// Input model for updating an existing account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -13,7 +13,6 @@ use crate::errors::StorageError;
 use crate::schema::accounts;
 use crate::schema::app_settings::dsl::*;
 use crate::settings::model::AppSettingDB;
-use crate::sync::should_sync_outbox_for_account_create;
 use wealthfolio_core::errors::Result as CoreResult;
 use wealthfolio_spending::settings::{SpendingSettingsRepositoryTrait, SETTING_KEY_ACCOUNT_IDS};
 
@@ -100,15 +99,17 @@ fn spending_account_ids_for_sync(conn: &mut SqliteConnection, value: &str) -> Co
         .map_err(StorageError::from)?
         .into_iter()
         .collect();
-    let synced =
-        ids.into_iter().map(
-            |account_id| match broker_ids.get(&account_id).cloned().flatten() {
-                Some(broker_id) if !should_sync_outbox_for_account_create(Some(&broker_id)) => {
-                    format!("{BROKER_ACCOUNT_PREFIX}{broker_id}")
-                }
-                _ => account_id,
-            },
-        );
+    let mut synced = Vec::with_capacity(ids.len());
+    for account_id in ids {
+        let broker_id = broker_ids.get(&account_id).and_then(Option::as_deref);
+        if let Some(broker_id) = broker_id.filter(|id| !id.trim().is_empty()) {
+            if !crate::accounts::lifecycle::is_restored_account(conn, &account_id)? {
+                synced.push(format!("{BROKER_ACCOUNT_PREFIX}{broker_id}"));
+                continue;
+            }
+        }
+        synced.push(account_id);
+    }
     Ok(serde_json::to_string(&unique(synced))?)
 }
 
@@ -124,7 +125,9 @@ pub(crate) fn spending_account_ids_from_sync(
     let mut local = Vec::with_capacity(ids.len());
     for entry in ids {
         let Some(broker_id) = entry.strip_prefix(BROKER_ACCOUNT_PREFIX) else {
-            local.push(entry);
+            if !crate::accounts::lifecycle::retired_account(conn, &entry)? {
+                local.push(entry);
+            }
             continue;
         };
         let copies: Vec<String> = accounts::table
@@ -134,7 +137,10 @@ pub(crate) fn spending_account_ids_from_sync(
             .load(conn)
             .map_err(StorageError::from)?;
         if let [account_id] = copies.as_slice() {
-            local.push(account_id.clone());
+            // Broker-keyed legacy settings belong to the initial lifetime.
+            if !crate::accounts::lifecycle::is_restored_account(conn, account_id)? {
+                local.push(account_id.clone());
+            }
         }
     }
     Ok(serde_json::to_string(&unique(local))?)

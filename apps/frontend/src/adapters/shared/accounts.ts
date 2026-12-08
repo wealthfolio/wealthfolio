@@ -1,5 +1,5 @@
 // Account Commands
-import type { Account } from "@/lib/types";
+import type { Account, DeletedBrokerAccount } from "@/lib/types";
 import type { newAccountSchema } from "@/lib/schemas";
 import type z from "zod";
 
@@ -51,3 +51,9 @@ export const deleteAccount = async (accountId: string): Promise<void> => {
     throw error;
   }
 };
+
+export const listDeletedBrokerAccounts = () =>
+  invoke<DeletedBrokerAccount[]>("list_deleted_broker_accounts");
+
+export const restoreBrokerAccount = (accountId: string) =>
+  invoke<Account>("restore_broker_account", { accountId });

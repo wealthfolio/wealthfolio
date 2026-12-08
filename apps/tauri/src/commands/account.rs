@@ -2,7 +2,7 @@ use crate::profiles::ProfileAccess;
 
 use log::{debug, error};
 
-use wealthfolio_core::accounts::{Account, AccountUpdate, NewAccount};
+use wealthfolio_core::accounts::{Account, AccountUpdate, DeletedBrokerAccount, NewAccount};
 
 #[tauri::command]
 pub async fn get_accounts(
@@ -73,4 +73,29 @@ pub async fn delete_account(account_id: String, state: ProfileAccess) -> Result<
             error!("Failed to delete account {}: {}", account_id, e);
             e.to_string()
         })
+}
+
+#[tauri::command]
+pub async fn list_deleted_broker_accounts(
+    state: ProfileAccess,
+) -> Result<Vec<DeletedBrokerAccount>, String> {
+    state
+        .context()?
+        .account_service()
+        .list_deleted_broker_accounts()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_broker_account(
+    account_id: String,
+    state: ProfileAccess,
+) -> Result<Account, String> {
+    let _connect = state.connect_guard()?;
+    state
+        .context()?
+        .account_service()
+        .restore_broker_account(&account_id)
+        .await
+        .map_err(|error| error.to_string())
 }

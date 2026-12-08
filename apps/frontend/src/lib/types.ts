@@ -107,6 +107,12 @@ export type AccountScope =
   | { type: "portfolio"; portfolioId: string }
   | { type: "accounts"; accountIds: string[] };
 
+export interface DeletedBrokerAccount {
+  id: string;
+  name: string;
+  currency: string;
+}
+
 export interface Account {
   id: string;
   name: string;

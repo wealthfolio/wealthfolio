@@ -521,6 +521,7 @@ pub struct SyncEvent {
 pub fn sync_entity_from_remote(entity: &str) -> Option<SyncEntity> {
     match entity {
         "account" => Some(SyncEntity::Account),
+        "broker_account_lifecycle" => Some(SyncEntity::BrokerAccountLifecycle),
         "asset" => Some(SyncEntity::Asset),
         "quote" => Some(SyncEntity::Quote),
         "asset_taxonomy_assignment" => Some(SyncEntity::AssetTaxonomyAssignment),

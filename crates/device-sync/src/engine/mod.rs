@@ -66,6 +66,7 @@ fn remote_entity_id_is_valid(_entity: &SyncEntity, entity_id: &str) -> bool {
 fn sync_entity_name(entity: &SyncEntity) -> &'static str {
     match entity {
         SyncEntity::Account => "account",
+        SyncEntity::BrokerAccountLifecycle => "broker_account_lifecycle",
         SyncEntity::Asset => "asset",
         SyncEntity::Quote => "quote",
         SyncEntity::AssetTaxonomyAssignment => "asset_taxonomy_assignment",

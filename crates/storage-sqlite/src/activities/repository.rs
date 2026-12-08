@@ -261,7 +261,7 @@ fn queue_activity_update_outbox(
     {
         if broker_activity_user_overlay_changed(before, after) {
             if let Some(request) =
-                broker_activity_user_patch_request(before, after, provider_account_id)?
+                broker_activity_user_patch_request(tx.conn(), before, after, provider_account_id)?
             {
                 tx.queue_outbox(request);
             }

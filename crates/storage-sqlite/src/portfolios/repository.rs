@@ -351,27 +351,50 @@ mod tests {
             .collect()
     }
 
-    async fn create_broker_account(repo: &PortfolioRepository) -> String {
+    fn broker_account_input() -> NewAccount {
+        NewAccount {
+            id: None,
+            name: "Brokerage".to_string(),
+            account_type: "SECURITIES".to_string(),
+            group: None,
+            currency: "USD".to_string(),
+            is_default: false,
+            is_active: true,
+            platform_id: None,
+            account_number: None,
+            meta: None,
+            provider: Some("SNAPTRADE".to_string()),
+            provider_account_id: Some("broker-1".to_string()),
+            is_archived: false,
+            tracking_mode: TrackingMode::Holdings,
+        }
+    }
+
+    fn account_repository(repo: &PortfolioRepository) -> AccountRepository {
         AccountRepository::new(repo.pool.clone(), repo.writer.clone())
-            .create(NewAccount {
-                id: None,
-                name: "Brokerage".to_string(),
-                account_type: "SECURITIES".to_string(),
-                group: None,
-                currency: "USD".to_string(),
-                is_default: false,
-                is_active: true,
-                platform_id: None,
-                account_number: None,
-                meta: None,
-                provider: Some("SNAPTRADE".to_string()),
-                provider_account_id: Some("broker-1".to_string()),
-                is_archived: false,
-                tracking_mode: TrackingMode::Holdings,
-            })
+    }
+
+    async fn create_broker_account(repo: &PortfolioRepository) -> String {
+        account_repository(repo)
+            .create(broker_account_input())
             .await
             .unwrap()
             .id
+    }
+
+    async fn create_portfolio(
+        repo: &PortfolioRepository,
+        name: &str,
+        account_id: &str,
+    ) -> PortfolioWithAccounts {
+        repo.create(NewPortfolio {
+            name: name.to_string(),
+            description: None,
+            sort_order: 0,
+            account_ids: vec![account_id.to_string()],
+        })
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
@@ -406,5 +429,247 @@ mod tests {
                 .unwrap(),
             portfolio.account_ids
         );
+    }
+    #[tokio::test]
+    async fn broker_delete_before_first_import_survives_both_bootstrap_paths() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let (snapshot_peer, _snapshot_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let original = create_broker_account(&sender).await;
+        sender_accounts.delete(&original).await.unwrap();
+
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+        receiver_sync
+            .reset_and_mark_bootstrap_complete("receiver".into(), Some(1))
+            .await
+            .unwrap();
+        assert!(receiver_accounts
+            .create(broker_account_input())
+            .await
+            .is_err());
+        assert_eq!(
+            receiver_accounts.list_deleted_broker_accounts().unwrap()[0].id,
+            original
+        );
+
+        receiver_sync
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Account,
+                original.clone(),
+                SyncOperation::Update,
+                "older-lifetime-offline-edit".into(),
+                "2099-02-01T00:00:00Z".into(),
+                3,
+                serde_json::json!({
+                    "id": original,
+                    "name": "Offline edit of deleted account",
+                    "currency": "USD",
+                    "provider": "SNAPTRADE",
+                    "providerAccountId": "broker-1"
+                }),
+            )])
+            .await
+            .unwrap();
+        assert!(receiver_accounts.get_by_id(&original).is_err());
+
+        let sender_sync = AppSyncRepository::new(sender.pool.clone(), sender.writer.clone());
+        let tables = vec![
+            "accounts".to_string(),
+            "broker_account_lifecycles".to_string(),
+        ];
+        let image = sender_sync
+            .export_snapshot_sqlite_image(tables.clone())
+            .await
+            .unwrap();
+        let snapshot = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(snapshot.path(), image).unwrap();
+        AppSyncRepository::new(snapshot_peer.pool.clone(), snapshot_peer.writer.clone())
+            .restore_snapshot_tables_from_file(
+                snapshot.path().to_str().unwrap().into(),
+                tables,
+                2,
+                "snapshot-peer".into(),
+                Some(1),
+            )
+            .await
+            .unwrap();
+        assert!(account_repository(&snapshot_peer)
+            .create(broker_account_input())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn broker_restore_recovers_a_missing_delete_and_new_portfolio_membership() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        let original = create_broker_account(&sender).await;
+        assert_eq!(original, create_broker_account(&receiver).await);
+        let peer_portfolio = create_portfolio(&receiver, "Old local membership", &original).await;
+        let old_portfolio = create_portfolio(&sender, "Old synced membership", &original).await;
+        let old_events = outbox_events(&sender);
+
+        sender_accounts.delete(&original).await.unwrap();
+        let restored = sender_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+        let new_portfolio = create_portfolio(&sender, "New synced membership", &restored.id).await;
+        let sender_sync = AppSyncRepository::new(sender.pool.clone(), sender.writer.clone());
+        let mut conn = get_connection(&sender.pool).unwrap();
+        diesel::update(
+            sync_outbox::table
+                .filter(sync_outbox::entity.eq("broker_account_lifecycle"))
+                .filter(sync_outbox::op.eq("create")),
+        )
+        .set(sync_outbox::next_retry_at.eq(Some("2099-01-01T00:00:00Z")))
+        .execute(&mut conn)
+        .unwrap();
+        assert!(sender_sync
+            .list_pending_outbox(20)
+            .unwrap()
+            .iter()
+            .all(|event| event.entity_id != new_portfolio.id));
+        diesel::update(
+            sync_outbox::table
+                .filter(sync_outbox::entity.eq("broker_account_lifecycle"))
+                .filter(sync_outbox::op.eq("create")),
+        )
+        .set(sync_outbox::next_retry_at.eq(None::<String>))
+        .execute(&mut conn)
+        .unwrap();
+        assert!(sender_sync
+            .list_pending_outbox(20)
+            .unwrap()
+            .iter()
+            .any(|event| event.entity_id == new_portfolio.id));
+        drop(conn);
+
+        let new_events = outbox_events(&sender)
+            .into_iter()
+            .filter(|event| event.2 != SyncOperation::Delete && event.5 > old_events.len() as i64)
+            .collect::<Vec<_>>();
+        receiver_sync
+            .apply_remote_events_lww_batch(new_events.clone())
+            .await
+            .unwrap();
+
+        assert!(receiver_accounts.get_by_id(&original).is_err());
+        assert!(receiver_accounts.get_by_id(&restored.id).is_ok());
+        assert!(receiver
+            .get_by_id(&peer_portfolio.id)
+            .unwrap()
+            .account_ids
+            .is_empty());
+        assert_eq!(
+            receiver.get_by_id(&new_portfolio.id).unwrap().account_ids,
+            vec![restored.id.clone()]
+        );
+
+        let mut replayed_restore = new_events
+            .into_iter()
+            .find(|event| event.0 == SyncEntity::BrokerAccountLifecycle)
+            .unwrap();
+        replayed_restore.3.push_str("-duplicate");
+        receiver_sync
+            .apply_remote_events_lww_batch(vec![replayed_restore])
+            .await
+            .unwrap();
+        receiver_sync
+            .apply_remote_events_lww_batch(old_events)
+            .await
+            .unwrap();
+        assert!(receiver
+            .get_by_id(&old_portfolio.id)
+            .unwrap()
+            .account_ids
+            .is_empty());
+        assert_eq!(
+            receiver.get_by_id(&new_portfolio.id).unwrap().account_ids,
+            vec![restored.id]
+        );
+    }
+    #[tokio::test]
+    async fn concurrent_explicit_broker_restores_use_the_same_row_id() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let original = create_broker_account(&sender).await;
+        sender_accounts.delete(&original).await.unwrap();
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        let first = sender_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+        let second = receiver_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+        assert_eq!(first.id, second.id);
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        assert_eq!(receiver_accounts.list(None, None, None).unwrap().len(), 1);
+        assert_eq!(
+            receiver_accounts.get_by_id(&first.id).unwrap().name,
+            first.name
+        );
+    }
+    #[tokio::test]
+    async fn broker_restore_preserves_an_unreconciled_legacy_copy() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let original = create_broker_account(&sender).await;
+        let legacy = "legacy-local-id";
+        insert_account(&receiver, legacy, "Existing broker account", true, false);
+        let mut conn = get_connection(&receiver.pool).unwrap();
+        use crate::schema::accounts;
+        diesel::update(accounts::table.find(legacy))
+            .set((
+                accounts::provider.eq(Some("SNAPTRADE")),
+                accounts::provider_account_id.eq(Some("broker-1")),
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        drop(conn);
+
+        sender_accounts.delete(&original).await.unwrap();
+        let restored = sender_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+        let events = outbox_events(&sender);
+        let restore = events
+            .into_iter()
+            .find(|event| {
+                event.0 == SyncEntity::BrokerAccountLifecycle && event.2 == SyncOperation::Create
+            })
+            .unwrap();
+        let replay = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        assert!(replay
+            .apply_remote_events_lww_batch(vec![restore])
+            .await
+            .is_err());
+        assert!(receiver_accounts.get_by_id(legacy).is_ok());
+        assert!(receiver_accounts.get_by_id(&restored.id).is_err());
     }
 }

@@ -42,6 +42,12 @@ pub(crate) struct BrokerActivityUserPatchPayload {
     pub provider_account_id: String,
     #[serde(alias = "source_record_id")]
     pub source_record_id: String,
+    #[serde(
+        default,
+        alias = "account_lifetime_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub account_lifetime_id: Option<String>,
     pub overlay: BrokerActivityUserOverlay,
 }
 
@@ -153,6 +159,7 @@ impl BrokerActivityUserEconomics {
 pub(crate) enum BrokerActivityUserPatchApplyOutcome {
     Applied,
     MissingTarget,
+    RetiredLifetime,
 }
 
 #[derive(Debug, Clone)]
@@ -225,16 +232,25 @@ pub(crate) fn broker_activity_identity(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn broker_activity_user_patch_entity_id(identity: &BrokerActivityIdentity) -> String {
+    scoped_patch_id(identity, None)
+}
+
+fn scoped_patch_id(identity: &BrokerActivityIdentity, account_id: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     hash_component(&mut hasher, &identity.source_system);
     hash_component(&mut hasher, &identity.provider_account_id);
     hash_component(&mut hasher, &identity.source_record_id);
+    if let Some(account_id) = account_id {
+        hash_component(&mut hasher, account_id);
+    }
     let digest = hasher.finalize();
     format!("{ENTITY_ID_PREFIX}{}", hex_prefix(&digest, 32))
 }
 
 pub(crate) fn broker_activity_user_patch_request(
+    conn: &mut SqliteConnection,
     before: &ActivityDB,
     activity: &ActivityDB,
     provider_account_id: Option<&str>,
@@ -247,10 +263,18 @@ pub(crate) fn broker_activity_user_patch_request(
         return Ok(None);
     };
 
+    let lifetime = crate::accounts::lifecycle::latest_lifetime(
+        conn,
+        &identity.source_system,
+        &identity.provider_account_id,
+    )?;
     let payload = BrokerActivityUserPatchPayload {
         source_system: identity.source_system.clone(),
         provider_account_id: identity.provider_account_id.clone(),
         source_record_id: identity.source_record_id.clone(),
+        account_lifetime_id: lifetime
+            .filter(|lifetime| lifetime.epoch > 1)
+            .map(|lifetime| lifetime.account_id),
         overlay: BrokerActivityUserOverlay {
             notes: activity.notes.clone(),
             activity_type_override: normalize_optional(activity.activity_type_override.as_deref()),
@@ -262,7 +286,7 @@ pub(crate) fn broker_activity_user_patch_request(
 
     Ok(Some(OutboxWriteRequest::new(
         SyncEntity::BrokerActivityUserPatch,
-        broker_activity_user_patch_entity_id(&identity),
+        scoped_patch_id(&identity, payload.account_lifetime_id.as_deref()),
         SyncOperation::Update,
         serde_json::to_value(payload)?,
     )))
@@ -364,7 +388,7 @@ pub(crate) fn apply_pending_broker_activity_user_patches_tx(
             &patch.entity_id,
             patch.payload.clone(),
             &patch.client_timestamp,
-        )? == BrokerActivityUserPatchApplyOutcome::Applied
+        )? != BrokerActivityUserPatchApplyOutcome::MissingTarget
         {
             record_applied_broker_activity_patch_tx(conn, &patch)?;
             applied_entity_ids.push(patch.entity_id);
@@ -400,12 +424,35 @@ fn apply_broker_activity_user_patch_payload_tx(
             "Invalid broker activity user patch identity".to_string(),
         ))
     })?;
-    let expected_entity_id = broker_activity_user_patch_entity_id(&identity);
+    let expected_entity_id = scoped_patch_id(&identity, payload.account_lifetime_id.as_deref());
     if expected_entity_id != entity_id {
         return Err(Error::Database(DatabaseError::Internal(format!(
             "Broker activity user patch entity_id '{}' does not match payload identity '{}'",
             entity_id, expected_entity_id
         ))));
+    }
+
+    let latest = crate::accounts::lifecycle::latest_lifetime(
+        conn,
+        &identity.source_system,
+        &identity.provider_account_id,
+    )?;
+    match (latest, payload.account_lifetime_id.as_deref()) {
+        (Some(current), Some(scoped)) if current.account_id == scoped && !current.is_deleted => {}
+        (Some(current), None) if current.is_deleted || current.epoch > 1 => {
+            return Ok(BrokerActivityUserPatchApplyOutcome::RetiredLifetime);
+        }
+        (None, Some(_)) => return Ok(BrokerActivityUserPatchApplyOutcome::MissingTarget),
+        (Some(current), Some(scoped)) => {
+            return if crate::accounts::lifecycle::retired_account(conn, scoped)?
+                || current.account_id == scoped
+            {
+                Ok(BrokerActivityUserPatchApplyOutcome::RetiredLifetime)
+            } else {
+                Ok(BrokerActivityUserPatchApplyOutcome::MissingTarget)
+            };
+        }
+        (_, None) => {}
     }
 
     let activity_id = activities::table
@@ -645,5 +692,78 @@ mod tests {
             .expect_err("a number where a string belongs is refused");
 
         assert!(!error.to_string().contains("54.25"));
+    }
+    #[test]
+    fn a_legacy_patch_cannot_wait_for_a_restored_broker_lifetime() {
+        use crate::db::{create_pool, get_connection, run_migrations, TestDir};
+        use crate::schema::broker_account_lifecycles as lifetimes;
+
+        let dir = TestDir::new();
+        let db_path = dir.path().join("patch.sqlite");
+        let db_path = db_path.to_str().unwrap();
+        run_migrations(db_path).unwrap();
+        let pool = create_pool(db_path).unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        diesel::insert_into(lifetimes::table)
+            .values((
+                lifetimes::account_id.eq("restored-account"),
+                lifetimes::provider.eq("SNAPTRADE"),
+                lifetimes::provider_account_id.eq("provider-account-1"),
+                lifetimes::epoch.eq(2),
+                lifetimes::is_deleted.eq(false),
+                lifetimes::name.eq("Brokerage"),
+                lifetimes::account_type.eq("SECURITIES"),
+                lifetimes::currency.eq("USD"),
+                lifetimes::tracking_mode.eq("TRANSACTIONS"),
+            ))
+            .execute(&mut conn)
+            .unwrap();
+
+        let mut payload = serde_json::json!({
+            "sourceSystem": "SNAPTRADE",
+            "providerAccountId": "provider-account-1",
+            "sourceRecordId": "record-1",
+            "overlay": { "notes": "Delayed broker edit" }
+        });
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("record-1"),
+        )
+        .unwrap();
+        let queue = BrokerActivityPatchQueue::default();
+        let apply = |conn: &mut SqliteConnection, id: &str, payload: &serde_json::Value| {
+            apply_broker_activity_user_patch_tx(
+                conn,
+                &queue,
+                id,
+                "event",
+                payload,
+                "2099-01-01T00:00:00Z",
+                1,
+                SyncOperation::Update,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            apply(
+                &mut conn,
+                &broker_activity_user_patch_entity_id(&identity),
+                &payload
+            ),
+            BrokerActivityUserPatchApplyOutcome::RetiredLifetime,
+        );
+        assert!(queue.0.lock().unwrap().is_empty());
+
+        payload["accountLifetimeId"] = serde_json::json!("restored-account");
+        assert_eq!(
+            apply(
+                &mut conn,
+                &scoped_patch_id(&identity, Some("restored-account")),
+                &payload
+            ),
+            BrokerActivityUserPatchApplyOutcome::MissingTarget,
+        );
+        assert_eq!(queue.0.lock().unwrap().len(), 1);
     }
 }

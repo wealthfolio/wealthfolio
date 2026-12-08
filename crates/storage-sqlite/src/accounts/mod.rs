@@ -1,6 +1,7 @@
 //! SQLite storage implementation for accounts.
 
 mod cleanup;
+pub(crate) mod lifecycle;
 mod model;
 mod repository;
 

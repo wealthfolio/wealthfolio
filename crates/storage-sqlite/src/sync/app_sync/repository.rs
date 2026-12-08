@@ -1182,6 +1182,7 @@ fn rebuild_snapshot_positions_from_snapshot_row_tx(
 fn entity_storage_mapping(entity: &SyncEntity) -> Option<(&'static str, &'static str)> {
     match entity {
         SyncEntity::Account => Some(("accounts", "id")),
+        SyncEntity::BrokerAccountLifecycle => None,
         SyncEntity::Asset => Some(("assets", "id")),
         SyncEntity::Quote => Some(("quotes", "id")),
         SyncEntity::AssetTaxonomyAssignment => Some(("asset_taxonomy_assignments", "id")),
@@ -2511,6 +2512,47 @@ fn mark_table_incremental_applied_tx(conn: &mut SqliteConnection, table_name: &s
     Ok(())
 }
 
+fn normalize_broker_lifetime_references(
+    conn: &mut SqliteConnection,
+    entity: SyncEntity,
+    fields: &mut [(String, serde_json::Value)],
+) -> Result<bool> {
+    use crate::accounts::lifecycle::retired_account;
+
+    if entity == SyncEntity::ContributionLimit {
+        if let Some((_, serde_json::Value::String(csv))) =
+            fields.iter_mut().find(|(key, _)| key == "account_ids")
+        {
+            let mut current = Vec::new();
+            for id in csv.split(',') {
+                if !retired_account(conn, id.trim())? {
+                    current.push(id);
+                }
+            }
+            *csv = current.join(",");
+        }
+        return Ok(true);
+    }
+    let field = |key| {
+        fields
+            .iter()
+            .find(|(name, _)| name == key)
+            .and_then(|(_, value)| value.as_str())
+    };
+    let account_id = match entity {
+        SyncEntity::Snapshot => field("account_id"),
+        SyncEntity::AllocationTarget if field("scope_type") == Some("account") => field("scope_id"),
+        SyncEntity::AllocationTargetConstraint if field("subject_type") == Some("account") => {
+            field("subject_id")
+        }
+        _ => None,
+    };
+    match account_id {
+        Some(account_id) => Ok(!retired_account(conn, account_id)?),
+        None => Ok(true),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_remote_event_lww_tx(
     conn: &mut SqliteConnection,
@@ -2535,12 +2577,20 @@ fn apply_remote_event_lww_tx(
         return Ok(false);
     }
 
+    let retired_account_write = entity == SyncEntity::Account
+        && crate::accounts::lifecycle::blocks_account_write(
+            conn,
+            &entity_id_value,
+            &payload_json,
+            op,
+        )?;
+
     // Another device's edit to its copy of a broker account applies to this
     // device's copy, and competes with this device's edits under its id.
     // An account this device deleted stays deleted, so a late edit to it doesn't
     // reach the copy broker sync made since. A payload naming another account is
     // left for the id check below to refuse.
-    if entity == SyncEntity::Account && op != SyncOperation::Delete {
+    if entity == SyncEntity::Account && op != SyncOperation::Delete && !retired_account_write {
         let deleted_here = load_entity_metadata_tx(conn, &enum_to_db(&entity)?, &entity_id_value)?
             .map(|meta| enum_from_db::<SyncOperation>(&meta.last_op))
             .transpose()?
@@ -2643,6 +2693,7 @@ fn apply_remote_event_lww_tx(
     };
 
     let mut should_apply = !semantic_merge
+        && !retired_account_write
         && budget_context_applies
         && match metadata_row.as_ref() {
             Some(meta) => should_apply_against_metadata(
@@ -2654,11 +2705,22 @@ fn apply_remote_event_lww_tx(
             )?,
             None => true,
         };
+    if entity == SyncEntity::BrokerAccountLifecycle {
+        // Durable lifecycle state, rather than the replay clock, orders these transitions.
+        should_apply = true;
+    }
 
     let mut record_applied_event = true;
     if should_apply {
         let mut applied_entity_change = true;
-        if entity == SyncEntity::CustomTaxonomy {
+        if entity == SyncEntity::BrokerAccountLifecycle {
+            applied_entity_change =
+                crate::accounts::lifecycle::replay(conn, &entity_id_value, op, payload_json)?;
+            if applied_entity_change {
+                mark_table_incremental_applied_tx(conn, "accounts")?;
+                mark_table_incremental_applied_tx(conn, "broker_account_lifecycles")?;
+            }
+        } else if entity == SyncEntity::CustomTaxonomy {
             apply_custom_taxonomy_event(
                 conn,
                 &entity_id_value,
@@ -2683,6 +2745,9 @@ fn apply_remote_event_lww_tx(
                     )? {
                         BrokerActivityUserPatchApplyOutcome::Applied => {
                             mark_table_incremental_applied_tx(conn, "activities")?;
+                        }
+                        BrokerActivityUserPatchApplyOutcome::RetiredLifetime => {
+                            applied_entity_change = false;
                         }
                         BrokerActivityUserPatchApplyOutcome::MissingTarget => {
                             applied_entity_change = false;
@@ -2732,6 +2797,10 @@ fn apply_remote_event_lww_tx(
             match op {
                 SyncOperation::Delete => {
                     if entity == SyncEntity::Account {
+                        if crate::accounts::lifecycle::record_legacy_delete(conn, &entity_id_value)?
+                        {
+                            mark_table_incremental_applied_tx(conn, "broker_account_lifecycles")?;
+                        }
                         crate::accounts::delete_account_references(conn, &entity_id_value)?;
                     }
                     if entity == SyncEntity::SpendingCategorizationRule {
@@ -2808,6 +2877,8 @@ fn apply_remote_event_lww_tx(
                         ));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
+                    applied_entity_change &=
+                        normalize_broker_lifetime_references(conn, entity, &mut fields)?;
                     if entity == SyncEntity::SpendingSetting
                         && entity_id_value
                             == wealthfolio_spending::settings::SETTING_KEY_ACCOUNT_IDS
@@ -2935,6 +3006,39 @@ fn apply_remote_event_lww_tx(
     }
 
     Ok(should_apply || merge_changed)
+}
+
+/// A snapshot must retain known retired IDs and may only advance a lifetime.
+fn verify_broker_lifecycle_snapshot(
+    conn: &mut SqliteConnection,
+    snapshot_alias: &str,
+) -> Result<()> {
+    use diesel::sql_types::Bool;
+
+    #[derive(QueryableByName)]
+    struct SnapshotCheck {
+        #[diesel(sql_type = Bool)]
+        would_regress: bool,
+    }
+    let check = diesel::sql_query(format!(
+        "SELECT EXISTS (
+            SELECT 1 FROM main.broker_account_lifecycles AS local
+            WHERE NOT EXISTS (
+                SELECT 1 FROM {snapshot_alias}.broker_account_lifecycles AS snapshot
+                WHERE snapshot.account_id = local.account_id
+                  AND (NOT local.is_deleted OR snapshot.is_deleted)
+            )
+        ) AS would_regress"
+    ))
+    .get_result::<SnapshotCheck>(conn)
+    .map_err(StorageError::from)?;
+    if check.would_regress {
+        return Err(DatabaseError::RestoreFailed(
+            "Snapshot predates local broker account lifecycle changes".into(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub struct AppSyncRepository {
@@ -3148,6 +3252,7 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 if detach_connect {
+                    crate::accounts::lifecycle::detach_for_connect_rebind(conn)?;
                     diesel::sql_query("DELETE FROM brokers_sync_state").execute(conn).map_err(StorageError::from)?;
                     diesel::sql_query("UPDATE accounts SET provider=NULL, provider_account_id=NULL WHERE provider IS NOT NULL OR provider_account_id IS NOT NULL").execute(conn).map_err(StorageError::from)?;
                     diesel::sql_query("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_enabled','false') ON CONFLICT(setting_key) DO UPDATE SET setting_value='false'").execute(conn).map_err(StorageError::from)?;
@@ -3332,18 +3437,33 @@ impl AppSyncRepository {
             limit_value
         );
 
-        let rows = sync_outbox::table
-            .filter(
-                sync_outbox::status
-                    .eq(pending_status)
-                    .and(sync_outbox::sent.eq(0)),
-            )
+        // A deferred Restore must be retried before later writes can refer to
+        // its new account ID on peers. Keep the existing retry clock and outbox.
+        let deferred_restore = sync_outbox::table
+            .filter(sync_outbox::status.eq(&pending_status))
+            .filter(sync_outbox::sent.eq(0))
+            .filter(sync_outbox::entity.eq(enum_to_db(&SyncEntity::BrokerAccountLifecycle)?))
+            .filter(sync_outbox::op.eq(enum_to_db(&SyncOperation::Create)?))
+            .filter(sync_outbox::next_retry_at.gt(&now))
+            .order(sync_outbox::created_at.asc())
+            .select(sync_outbox::created_at)
+            .first::<String>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        let mut query = sync_outbox::table
+            .filter(sync_outbox::status.eq(&pending_status))
+            .filter(sync_outbox::sent.eq(0))
             .filter(
                 sync_outbox::next_retry_at
                     .is_null()
-                    .or(sync_outbox::next_retry_at.le(now)),
+                    .or(sync_outbox::next_retry_at.le(&now)),
             )
-            .order(sync_outbox::created_at.asc())
+            .into_boxed();
+        if let Some(cutoff) = deferred_restore {
+            query = query.filter(sync_outbox::created_at.lt(cutoff));
+        }
+        let rows = query
+            .order((sync_outbox::created_at.asc(), sync_outbox::event_id.asc()))
             .limit(limit_value)
             .load::<SyncOutboxEventDB>(&mut conn)
             .map_err(StorageError::from)?;
@@ -4109,6 +4229,19 @@ impl AppSyncRepository {
                             // an older client before this table was introduced). Skip it — the
                             // local table retains whatever data it has, which is safer than
                             // clearing it to empty.
+                            if table == "broker_account_lifecycles" {
+                                use crate::schema::broker_account_lifecycles;
+                                let has_local_lifecycle = diesel::select(diesel::dsl::exists(
+                                    broker_account_lifecycles::table.select(broker_account_lifecycles::account_id),
+                                ))
+                                .get_result::<bool>(conn)
+                                .map_err(StorageError::from)?;
+                                if has_local_lifecycle {
+                                    return Err(DatabaseError::RestoreFailed(
+                                        "Snapshot does not contain broker account lifecycle state".into(),
+                                    ).into());
+                                }
+                            }
                             log::warn!(
                                 "Snapshot does not contain table '{}' — skipping restore for this table",
                                 table
@@ -4143,6 +4276,9 @@ impl AppSyncRepository {
                                 "INSERT INTO {table_ident} ({columns_sql}) SELECT {columns_sql} FROM {alias_ident}.{table_ident}"
                             ),
                         };
+                        if table == "broker_account_lifecycles" {
+                            verify_broker_lifecycle_snapshot(conn, &alias_ident)?;
+                        }
                         // For filtered tables, only delete rows matching the filter so
                         // unfiltered rows (e.g. system taxonomies) are preserved.
                         let clear_sql = match snapshot_clear_filter_for_table(table) {

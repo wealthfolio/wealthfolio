@@ -1,7 +1,13 @@
 import i18n from "i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { createAccount, updateAccount, deleteAccount, logger } from "@/adapters";
+import {
+  createAccount,
+  updateAccount,
+  deleteAccount,
+  restoreBrokerAccount,
+  logger,
+} from "@/adapters";
 import { shouldInvalidateAfterPortfolioUpdate } from "@/lib/query-invalidation";
 
 interface UseAccountMutationsProps {
@@ -71,9 +77,25 @@ export function useAccountMutations({ onSuccess = () => undefined }: UseAccountM
     },
   });
 
+  const restoreBrokerAccountMutation = useMutation({
+    mutationFn: restoreBrokerAccount,
+    onSuccess: () => {
+      handleSuccess();
+      invalidateAccountDependentQueries();
+    },
+    onError: () => {
+      logger.error("Error restoring broker account.");
+      toast({
+        title: i18n.t("settings:accounts_broker_restore_failed"),
+        variant: "destructive",
+      });
+    },
+  });
+
   return {
     createAccountMutation,
     updateAccountMutation,
     deleteAccountMutation,
+    restoreBrokerAccountMutation,
   };
 }

@@ -22,6 +22,8 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "contribution_limits",
     // Depends on: platforms
     "accounts",
+    "broker_account_lifecycles",
+    "broker_account_detachments",
     // Depends on: accounts
     "import_runs",
     // Depends on: accounts, assets, import_runs
@@ -88,7 +90,8 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 7;
+/// Version 8 includes durable broker account deletions and restores.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
 
 /// A remote snapshot is reusable only when it covers the required event cursor
 /// and contains at least the schema required by the local client.
@@ -106,6 +109,7 @@ pub fn snapshot_covers_cursor_and_schema(
 #[serde(rename_all = "snake_case")]
 pub enum SyncEntity {
     Account,
+    BrokerAccountLifecycle,
     Asset,
     Quote,
     AssetTaxonomyAssignment,
@@ -160,9 +164,10 @@ impl SyncEntity {
     /// Permanent merge receipts must remain replayable after a peer resolves a
     /// configuration conflict. Never dead-letter them or advance their cursor.
     pub fn requires_atomic_replay(self, payload: &serde_json::Value) -> bool {
-        self == Self::CustomTaxonomy
-            && (payload.get("category_merges").is_some()
-                || payload.get("merge_operation").and_then(|v| v.as_bool()) == Some(true))
+        self == Self::BrokerAccountLifecycle
+            || (self == Self::CustomTaxonomy
+                && (payload.get("category_merges").is_some()
+                    || payload.get("merge_operation").and_then(|v| v.as_bool()) == Some(true)))
     }
 
     /// Wire versions share the ordinary row fields and deletion tombstone.
@@ -202,6 +207,7 @@ impl SyncEntity {
             | SyncEntity::AddonStorage
             | SyncEntity::AssetLogo => true,
             SyncEntity::Account
+            | SyncEntity::BrokerAccountLifecycle
             | SyncEntity::Asset
             | SyncEntity::AssetTaxonomyAssignment
             | SyncEntity::Activity

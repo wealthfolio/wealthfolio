@@ -28,6 +28,8 @@ export const COMMANDS: CommandMap = {
   create_account: { method: "POST", path: "/accounts" },
   update_account: { method: "PUT", path: "/accounts" },
   delete_account: { method: "DELETE", path: "/accounts" },
+  list_deleted_broker_accounts: { method: "GET", path: "/accounts/deleted-broker" },
+  restore_broker_account: { method: "POST", path: "/accounts" },
   get_portfolios: { method: "GET", path: "/portfolios" },
   create_portfolio: { method: "POST", path: "/portfolios" },
   update_portfolio_entry: { method: "PUT", path: "/portfolios" },
@@ -504,6 +506,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "delete_account": {
       const data = payload as { accountId: string };
       url += `/${data.accountId}`;
+      break;
+    }
+    case "restore_broker_account": {
+      const { accountId } = payload as { accountId: string };
+      url += `/${encodeURIComponent(accountId)}/restore-broker`;
       break;
     }
     case "create_account": {

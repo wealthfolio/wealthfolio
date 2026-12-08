@@ -1,3 +1,4 @@
+import { listDeletedBrokerAccounts } from "@/adapters";
 import { getPlatforms } from "@/features/wealthfolio-connect";
 import { connectPagePath } from "@/features/wealthfolio-connect/lib/connect-url";
 import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/use-show-connect-account-link";
@@ -60,7 +61,12 @@ const SettingsAccountsPage = () => {
     setVisibleModal(true);
   };
 
-  const { deleteAccountMutation, updateAccountMutation } = useAccountMutations({});
+  const { deleteAccountMutation, updateAccountMutation, restoreBrokerAccountMutation } =
+    useAccountMutations({});
+  const { data: deletedBrokerAccounts = [] } = useQuery({
+    queryKey: [QueryKeys.ACCOUNTS, "deleted-broker"],
+    queryFn: listDeletedBrokerAccounts,
+  });
 
   const handleEditAccount = (account: Account) => {
     setSelectedAccount(account);
@@ -321,6 +327,35 @@ const SettingsAccountsPage = () => {
             </Card>
           )}
         </div>
+        {deletedBrokerAccounts.length > 0 && (
+          <section className="space-y-3" aria-labelledby="deleted-broker-accounts">
+            <h3 id="deleted-broker-accounts" className="text-muted-foreground text-sm font-medium">
+              {t("settings:accounts_deleted_broker")}
+            </h3>
+            <Card>
+              <CardContent className="pt-6">
+                <SettingsList label={t("settings:accounts_deleted_broker")}>
+                  {deletedBrokerAccounts.map((account) => (
+                    <li key={account.id} className="flex items-center justify-between gap-3 py-2">
+                      <span className="min-w-0 truncate">
+                        {account.name} · {account.currency}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={restoreBrokerAccountMutation.isPending}
+                        onClick={() => restoreBrokerAccountMutation.mutate(account.id)}
+                      >
+                        {t("settings:accounts.operations_restore")}
+                      </Button>
+                    </li>
+                  ))}
+                </SettingsList>
+              </CardContent>
+            </Card>
+          </section>
+        )}
       </div>
       <AccountEditModal
         account={selectedAccount || undefined}

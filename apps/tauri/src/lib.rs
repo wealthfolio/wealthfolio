@@ -294,6 +294,8 @@ pub fn run() {
             commands::account::create_account,
             commands::account::update_account,
             commands::account::delete_account,
+            commands::account::list_deleted_broker_accounts,
+            commands::account::restore_broker_account,
             // Activity commands
             commands::activity::search_activities,
             commands::activity::create_activity,

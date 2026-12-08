@@ -8,11 +8,11 @@ use crate::{
 use axum::{
     extract::{Path, Query},
     http::StatusCode,
-    routing::{get, put},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
-use wealthfolio_core::accounts::AccountServiceTrait;
+use wealthfolio_core::accounts::{AccountServiceTrait, DeletedBrokerAccount};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,8 +72,32 @@ async fn delete_account(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn list_deleted_broker_accounts(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<DeletedBrokerAccount>>> {
+    Ok(Json(state.account_service.list_deleted_broker_accounts()?))
+}
+
+async fn restore_broker_account(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Account>> {
+    let _connect =
+        crate::profiles::connect_guard(&state).map_err(crate::error::ApiError::Forbidden)?;
+    let account = state.account_service.restore_broker_account(&id).await?;
+    Ok(Json(Account::from(account)))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/accounts", get(list_accounts).post(create_account))
         .route("/accounts/{id}", put(update_account).delete(delete_account))
+        .route(
+            "/accounts/deleted-broker",
+            get(list_deleted_broker_accounts),
+        )
+        .route(
+            "/accounts/{id}/restore-broker",
+            post(restore_broker_account),
+        )
 }

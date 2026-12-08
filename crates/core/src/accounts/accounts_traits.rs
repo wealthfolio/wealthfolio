@@ -5,8 +5,8 @@
 
 use async_trait::async_trait;
 
-use super::accounts_model::{Account, AccountUpdate, NewAccount};
-use crate::errors::Result;
+use super::accounts_model::{Account, AccountUpdate, DeletedBrokerAccount, NewAccount};
+use crate::errors::{DatabaseError, Result};
 
 /// Trait defining the contract for Account repository operations.
 ///
@@ -27,6 +27,16 @@ pub trait AccountRepositoryTrait: Send + Sync {
     ///
     /// Returns the number of deleted records.
     async fn delete(&self, account_id: &str) -> Result<usize>;
+
+    /// Lists the latest deleted lifetime of each broker account.
+    fn list_deleted_broker_accounts(&self) -> Result<Vec<DeletedBrokerAccount>> {
+        Ok(Vec::new())
+    }
+
+    /// Explicitly restores a deleted broker account with a new row ID.
+    async fn restore_broker_account(&self, _deleted_id: &str) -> Result<Account> {
+        Err(DatabaseError::NotFound("Deleted broker account".into()).into())
+    }
 
     /// Retrieves an account by its ID.
     fn get_by_id(&self, account_id: &str) -> Result<Account>;
@@ -59,6 +69,16 @@ pub trait AccountServiceTrait: Send + Sync {
 
     /// Deletes an account and handles related cleanup.
     async fn delete_account(&self, account_id: &str) -> Result<()>;
+
+    /// Lists the latest deleted lifetime of each broker account.
+    fn list_deleted_broker_accounts(&self) -> Result<Vec<DeletedBrokerAccount>> {
+        Ok(Vec::new())
+    }
+
+    /// Explicitly restores a deleted broker account with a new row ID.
+    async fn restore_broker_account(&self, _deleted_id: &str) -> Result<Account> {
+        Err(DatabaseError::NotFound("Deleted broker account".into()).into())
+    }
 
     /// Retrieves an account by ID.
     fn get_account(&self, account_id: &str) -> Result<Account>;

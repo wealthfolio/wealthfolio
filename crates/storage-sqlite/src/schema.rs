@@ -22,6 +22,27 @@ diesel::table! {
 }
 
 diesel::table! {
+    broker_account_detachments (account_id) {
+        account_id -> Text,
+        canonical_id -> Text,
+    }
+}
+
+diesel::table! {
+    broker_account_lifecycles (account_id) {
+        account_id -> Text,
+        provider -> Text,
+        provider_account_id -> Text,
+        epoch -> BigInt,
+        is_deleted -> Bool,
+        name -> Text,
+        account_type -> Text,
+        currency -> Text,
+        tracking_mode -> Text,
+    }
+}
+
+diesel::table! {
     activities (id) {
         id -> Text,
         account_id -> Text,

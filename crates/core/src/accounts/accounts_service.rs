@@ -4,7 +4,9 @@ use log::{debug, info, warn};
 use std::sync::{Arc, RwLock};
 
 use super::accounts_constants::account_types;
-use super::accounts_model::{Account, AccountUpdate, NewAccount, TrackingMode};
+use super::accounts_model::{
+    Account, AccountUpdate, DeletedBrokerAccount, NewAccount, TrackingMode,
+};
 use super::accounts_traits::{AccountRepositoryTrait, AccountServiceTrait};
 use crate::assets::AssetRepositoryTrait;
 use crate::errors::Result;
@@ -40,6 +42,17 @@ impl AccountService {
             asset_repository,
             sync_state_store,
         }
+    }
+
+    fn emit_account_added(&self, account: &Account) {
+        self.event_sink.emit(DomainEvent::accounts_changed(
+            vec![account.id.clone()],
+            vec![CurrencyChange {
+                account_id: account.id.clone(),
+                old_currency: None,
+                new_currency: account.currency.clone(),
+            }],
+        ));
     }
 
     fn validate_credit_card_tracking_mode(
@@ -85,16 +98,7 @@ impl AccountServiceTrait for AccountService {
         // Repository handles transaction internally
         let result = self.repository.create(new_account).await?;
 
-        // Emit AccountsChanged event with currency info for FX sync planning
-        let currency_changes = vec![CurrencyChange {
-            account_id: result.id.clone(),
-            old_currency: None,
-            new_currency: result.currency.clone(),
-        }];
-        self.event_sink.emit(DomainEvent::accounts_changed(
-            vec![result.id.clone()],
-            currency_changes,
-        ));
+        self.emit_account_added(&result);
 
         Ok(result)
     }
@@ -155,6 +159,16 @@ impl AccountServiceTrait for AccountService {
         }
 
         Ok(result)
+    }
+
+    fn list_deleted_broker_accounts(&self) -> Result<Vec<DeletedBrokerAccount>> {
+        self.repository.list_deleted_broker_accounts()
+    }
+
+    async fn restore_broker_account(&self, deleted_id: &str) -> Result<Account> {
+        let account = self.repository.restore_broker_account(deleted_id).await?;
+        self.emit_account_added(&account);
+        Ok(account)
     }
 
     /// Retrieves an account by its ID.
