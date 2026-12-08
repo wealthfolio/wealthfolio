@@ -90,10 +90,19 @@ impl SubscriptionService {
             })
             .collect();
 
+        let payee_of: HashMap<String, String> = saved
+            .iter()
+            .map(|saved| {
+                (
+                    saved.subscription.id.clone(),
+                    saved.subscription.payee_id.clone(),
+                )
+            })
+            .collect();
+
         // In order, so the result is the same each time.
         let mut series: BTreeMap<(String, PaymentDirection, String), Series> = BTreeMap::new();
         for found in payments {
-            let key = (found.payee.id, found.direction, found.currency);
             let mut payment = found.payment;
             if let Some(kept) = payment
                 .subscription_id
@@ -102,6 +111,13 @@ impl SubscriptionService {
             {
                 payment.subscription_id = Some(kept.clone());
             }
+            // One whose payee was taken off stays with the subscription it is
+            // kept with, which would otherwise lose its history.
+            let kept_with = || payee_of.get(payment.subscription_id.as_ref()?).cloned();
+            let Some(payee_id) = found.payee.map(|payee| payee.id).or_else(kept_with) else {
+                continue;
+            };
+            let key = (payee_id, found.direction, found.currency);
             series.entry(key).or_default().payments.push(payment);
         }
         for saved in saved {
