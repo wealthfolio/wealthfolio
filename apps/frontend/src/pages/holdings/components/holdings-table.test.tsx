@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { HoldingType, QuoteMode } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
+import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import type { ReactNode } from "react";
 
 import { HoldingsTable } from "./holdings-table";
@@ -13,6 +14,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
     data,
     defaultColumnVisibility,
     pinRowsToTop,
+    toolbarActions,
   }: {
     columns: {
       id?: string;
@@ -28,6 +30,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
     data: Holding[];
     defaultColumnVisibility?: Record<string, boolean>;
     pinRowsToTop?: (row: Holding) => boolean;
+    toolbarActions?: ReactNode;
   }) => {
     const getValue = (id: string) =>
       data[0] == null
@@ -54,6 +57,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
 
     return (
       <div>
+        {toolbarActions}
         {data[0] &&
           columns.find((column) => column.id === "symbol")?.cell?.({ row: { original: data[0] } })}
         <div data-testid="column-ids">{columns.map((column) => column.id).join(",")}</div>
@@ -66,6 +70,12 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
           {columns.find((column) => column.id === "saleProceeds")?.meta?.label}
         </div>
         <div data-testid="realized-return-cell">{realizedReturnCell}</div>
+        <div data-testid="income-cell">
+          {data[0] &&
+            columns
+              .find((column) => column.id === "income")
+              ?.cell?.({ row: { original: data[0] } })}
+        </div>
         <div data-testid="holding-type-cell">{holdingTypeCell}</div>
         <div data-testid="parent-type-match">{matchesHoldingType("FUND") ? "true" : "false"}</div>
         <div data-testid="exact-type-match">
@@ -108,6 +118,38 @@ describe("HoldingsTable columns", () => {
     expect(columnIds).toContain("marketValue");
     expect(columnIds).not.toContain("saleProceeds");
   });
+
+  it.each([
+    { local: null, base: 0, assetDisplay: "—", baseDisplay: "0.00" },
+    { local: 0, base: null, assetDisplay: "0.00", baseDisplay: "—" },
+  ])(
+    "distinguishes unavailable income from zero in both currencies ($local, $base)",
+    ({ local, base, assetDisplay, baseDisplay }) => {
+      const holding: Holding = {
+        id: "open-position",
+        accountId: "account-1",
+        holdingType: HoldingType.SECURITY,
+        isClosed: false,
+        quantity: 1,
+        localCurrency: "CAD",
+        baseCurrency: "USD",
+        marketValue: { local: 100, base: 75 },
+        income: { local, base },
+        weight: 1,
+        asOfDate: "2026-12-08",
+      };
+
+      render(
+        <TooltipProvider>
+          <HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["open"]} />
+        </TooltipProvider>,
+      );
+
+      expect(screen.getByTestId("income-cell")).toHaveTextContent(assetDisplay);
+      fireEvent.click(screen.getByRole("button", { name: "Show values in Base Currency" }));
+      expect(screen.getByTestId("income-cell")).toHaveTextContent(baseDisplay);
+    },
+  );
 
   it("uses realized-performance columns for closed positions", () => {
     render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["closed"]} />);
