@@ -386,9 +386,6 @@ function RealizedGainsContent({
   const start = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const end = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : today;
   const [filter, setFilter] = useState<RealizedFilter | null>(null);
-  // A refresh can take away a pick's last sale: the pick ends there, so the
-  // table shows every sale and a later refresh doesn't bring the pick back.
-  if (filter && sales && filterSales(sales, filter).length === 0) setFilter(null);
   const toggle = (next: RealizedFilter) => setFilter(isSameFilter(filter, next) ? null : next);
   const totals = useMemo(() => (sales ? realizedTotals(sales) : null), [sales]);
   const groups = useMemo(

@@ -5,7 +5,7 @@ import enSettings from "@/i18n/locales/en/settings.json";
 import type { RealizedSale, RealizedSales, TrackedItem } from "@/lib/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FormattingProvider } from "@wealthfolio/ui";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -100,7 +100,7 @@ async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
     </I18nextProvider>
   );
   const view = render(ui(dateRange));
-  return { client, showPeriod: (range: typeof year) => view.rerender(ui(range)) };
+  return { showPeriod: (range: typeof year) => view.rerender(ui(range)) };
 }
 
 const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!;
@@ -256,34 +256,6 @@ describe("RealizedGains", () => {
       "false",
     );
     expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("shows every sale again when a refresh takes away the pick's last one", async () => {
-    const { client } = await setup(brokerage);
-    comeNear();
-    await screen.findByRole("table");
-    await userEvent.click(screen.getByRole("button", { name: "Sold at a loss" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Sales at a loss");
-
-    // A recalculation leaves no sale at a loss.
-    mocks.getRealizedSales.mockResolvedValue({ ...sales, sales: [sales.sales[0], sales.sales[2]] });
-    await act(() => client.invalidateQueries());
-
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Sold at a loss" })).toBeNull();
-    expect(
-      within(screen.getByRole("table"))
-        .getAllByRole("row")
-        .map((row) => row.textContent),
-    ).toEqual(["SymbolSalesCostProceedsGain", "NVDA2$5,100.00$9,040.00$3,940.00"]);
-
-    // A later refresh with a loss again doesn't bring the old pick back.
-    mocks.getRealizedSales.mockResolvedValue(sales);
-    await act(() => client.invalidateQueries());
-    const losses = await screen.findByRole("button", { name: "Sold at a loss" });
-    expect(losses).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
   });
 
   it("leaves a tile without sales unpressable", async () => {
