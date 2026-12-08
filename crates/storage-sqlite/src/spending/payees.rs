@@ -315,6 +315,27 @@ pub(crate) fn save_link(
     Ok(())
 }
 
+/// Drops the payee and recurring payment of an activity made a transfer:
+/// money moved between accounts has neither. The row stays while it holds the
+/// name the source gave, as an unresolved import.
+pub(crate) fn clear_transfer_payee_tx(
+    tx: &mut DbWriteTx<'_>,
+    activity_id: &str,
+) -> wealthfolio_core::Result<()> {
+    let Some(existing) = find_link(tx.conn(), activity_id)? else {
+        return Ok(());
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+    unresolve(
+        tx,
+        ActivityPayeeDB {
+            subscription_id: None,
+            ..existing
+        },
+        &now,
+    )
+}
+
 /// Stores the name a new activity's source gives its payee. Every path that
 /// creates activities calls it, also when Spending is off, so the name is
 /// there when it is turned on. A blank name is none.
