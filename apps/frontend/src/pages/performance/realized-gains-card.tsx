@@ -1,6 +1,8 @@
+import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { yearLabel } from "@/features/spending/lib/year-period";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useIntersectionObserver } from "@/hooks/use-intersection-observer";
+import { isHoldingsScopeReady } from "@/lib/holdings-scope";
 import type { DateRange, RealizedSale, TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -340,21 +342,23 @@ function RealizedGainsContent({
   const holdingsNote = data.holdingsAccountCount > 0 && (
     <p className="text-muted-foreground text-xs">{t("performance:realized.holdings_note")}</p>
   );
-  // As on Holdings: an account being calculated, or that failed, may be missing sales.
-  const incompleteNote = data.incompleteAccounts.length > 0 && (
-    <p className="text-muted-foreground text-xs">{t("performance:realized.incomplete_note")}</p>
+  // As on Holdings: an account never calculated, or that failed, may be missing sales.
+  const isComplete = isHoldingsScopeReady(data.incompleteAccounts);
+  const notice = (
+    <HoldingsScopeNotice isComplete={isComplete} incompleteAccounts={data.incompleteAccounts} />
   );
   if (data.sales.length === 0) {
+    if (!isComplete) return notice;
     return (
       <Message>
         <p>{t("performance:realized.empty")}</p>
-        {incompleteNote && <div className="mt-1">{incompleteNote}</div>}
         {holdingsNote && <div className="mt-1">{holdingsNote}</div>}
       </Message>
     );
   }
   return (
     <div className="flex flex-col gap-4">
+      {notice}
       <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Tile label={t("performance:realized.realized_gain")}>
           <Gain value={totals.gain} currency={currency} />
@@ -386,7 +390,6 @@ function RealizedGainsContent({
           {t("performance:realized.unknown_note", { currency })}
         </p>
       )}
-      {incompleteNote}
       {holdingsNote}
     </div>
   );

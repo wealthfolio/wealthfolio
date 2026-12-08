@@ -1,4 +1,5 @@
 import enCommon from "@/i18n/locales/en/common.json";
+import enHoldings from "@/i18n/locales/en/holdings.json";
 import enPerformance from "@/i18n/locales/en/performance.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import type { RealizedSale, RealizedSales, TrackedItem } from "@/lib/types";
@@ -79,7 +80,14 @@ async function setup(item: TrackedItem, dateRange: typeof year | null = year) {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
     lng: "en",
-    resources: { en: { common: enCommon, performance: enPerformance, settings: enSettings } },
+    resources: {
+      en: {
+        common: enCommon,
+        holdings: enHoldings,
+        performance: enPerformance,
+        settings: enSettings,
+      },
+    },
     interpolation: { escapeValue: false },
   });
   const client = new QueryClient();
@@ -230,7 +238,7 @@ describe("RealizedGains", () => {
     expect(tile("Realized gain")).toHaveTextContent("$2,110.00");
   });
 
-  it("says when some accounts are still being calculated", async () => {
+  it("shows Holdings' notice while an account waits on its first calculation", async () => {
     mocks.getRealizedSales.mockResolvedValue({
       ...sales,
       incompleteAccounts: [
@@ -241,11 +249,55 @@ describe("RealizedGains", () => {
     comeNear();
     await screen.findByRole("table");
 
-    expect(
-      screen.getByText(
-        "Some accounts are still being calculated or couldn't be calculated, so these sales may be incomplete.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Some account calculations are incomplete. Totals will be available when they finish.",
+    );
+  });
+
+  it("shows Holdings' notice when an account can't be calculated", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      ...sales,
+      incompleteAccounts: [
+        { accountId: "b", status: "unavailable", reasonCode: "PROJECTION_FAILED" },
+      ],
+    });
+    await setup(allPortfolio);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Some account holdings are unavailable. Totals are incomplete.",
+    );
+  });
+
+  it("shows no notice, as Holdings doesn't, while a calculated account only updates", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      ...sales,
+      incompleteAccounts: [{ accountId: "a", status: "pending", reasonCode: "PROJECTION_PENDING" }],
+    });
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("doesn't say there are no sales while an account isn't calculated", async () => {
+    mocks.getRealizedSales.mockResolvedValue({
+      currency: "USD",
+      sales: [],
+      holdingsAccountCount: 0,
+      incompleteAccounts: [
+        { accountId: "a", status: "pending", reasonCode: "CALCULATION_REQUIRED" },
+      ],
+    });
+    await setup(brokerage);
+    comeNear();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Some account calculations are incomplete.",
+    );
+    expect(screen.queryByText("No sales in this period.")).toBeNull();
   });
 
   it("says when there are no sales, and why for accounts tracked by holdings", async () => {

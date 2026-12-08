@@ -54,7 +54,6 @@
     "export": "Ouvrir les exports",
     "unknown_note": "Certaines ventes n'ont pas de montant en {{currency}} et ne sont pas comptées dans les totaux.",
     "holdings_note": "Les comptes suivis par positions n'enregistrent pas leurs ventes : certaines peuvent manquer ici.",
-    "incomplete_note": "Certains comptes sont encore en cours de calcul ou n'ont pas pu être calculés : ces ventes peuvent être incomplètes.",
     "empty": "Aucune vente sur cette période.",
     "error": "Impossible de charger les plus-values réalisées."
   },

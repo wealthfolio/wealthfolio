@@ -54,7 +54,6 @@
     "export": "Abrir exportaciones",
     "unknown_note": "Algunas ventas no tienen importe en {{currency}} y no se cuentan en los totales.",
     "holdings_note": "Las cuentas registradas por posiciones no registran sus ventas, así que aquí pueden faltar algunas.",
-    "incomplete_note": "Algunas cuentas aún se están calculando o no se pudieron calcular, así que estas ventas pueden estar incompletas.",
     "empty": "No hay ventas en este periodo.",
     "error": "No se pudieron cargar las ganancias realizadas."
   },
