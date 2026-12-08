@@ -1335,6 +1335,16 @@ impl HoldingsServiceTrait for HoldingsService {
         start_date: Option<NaiveDate>,
         end_date: Option<NaiveDate>,
     ) -> Result<RealizedSales> {
+        // As the performance reads reject it.
+        if let (Some(start), Some(end)) = (start_date, end_date) {
+            if start > end {
+                return Err(CoreError::Validation(
+                    crate::errors::ValidationError::InvalidInput(
+                        "Start date must be before end date".to_string(),
+                    ),
+                ));
+            }
+        }
         let store = self
             .projection_store
             .clone()
@@ -5942,6 +5952,22 @@ mod tests {
             dec!(500)
         );
         assert_eq!(holding.total_gain_pct, Some(dec!(0.33333333)));
+    }
+
+    #[tokio::test]
+    async fn realized_sales_reject_a_start_after_the_end_as_performance_does() {
+        let service = test_service(AccountStateSnapshot::default(), Vec::new(), HashMap::new());
+
+        let result = service
+            .get_realized_sales(
+                &["acc-1".to_string()],
+                "USD",
+                NaiveDate::from_ymd_opt(2026, 6, 2),
+                NaiveDate::from_ymd_opt(2026, 6, 1),
+            )
+            .await;
+
+        assert!(matches!(result, Err(CoreError::Validation(_))));
     }
 
     #[tokio::test]
