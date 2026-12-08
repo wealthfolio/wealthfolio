@@ -247,6 +247,15 @@ describe("RealizedGains", () => {
       "false",
     );
     expect(screen.queryByRole("status")).toBeNull();
+
+    // Back in the first period, the pick made there is gone too.
+    showPeriod(year);
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Sold at a loss" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("leaves a tile without sales unpressable", async () => {

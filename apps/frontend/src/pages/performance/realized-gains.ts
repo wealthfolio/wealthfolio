@@ -3,6 +3,19 @@ import type { RealizedSale } from "@/lib/types";
 /** Past this many months, the bars show years. */
 const MAX_MONTH_BARS = 24;
 
+/**
+ * A sum rounded to the stored amounts' 8 decimals. Float sums leave residue
+ * (0.0049999… for 0.005) that would round differently in the tiles, the
+ * table and the bars; this removes it and nothing else.
+ */
+function exact(amount: number): number {
+  return Math.round(amount * 1e8) / 1e8;
+}
+
+function exactOrNull(amount: number | null): number | null {
+  return amount == null ? null : exact(amount);
+}
+
 export interface RealizedTotals {
   /** Sum of the sales whose gain is known; null when none is. */
   gain: number | null;
@@ -42,7 +55,13 @@ export function realizedTotals(sales: RealizedSale[]): RealizedTotals {
       totals.lossAmount += gain;
     }
   }
-  return totals;
+  return {
+    ...totals,
+    gain: exactOrNull(totals.gain),
+    gainAmount: exact(totals.gainAmount),
+    lossAmount: exact(totals.lossAmount),
+    proceeds: exactOrNull(totals.proceeds),
+  };
 }
 
 export interface RealizedGroup {
@@ -79,6 +98,11 @@ export function realizedGroups(sales: RealizedSale[]): RealizedGroup[] {
     group.proceeds = add(group.proceeds, sale.proceeds);
     group.realizedGain = add(group.realizedGain, sale.realizedGain);
     groups.set(sale.assetId, group);
+  }
+  for (const group of groups.values()) {
+    group.costBasis = exactOrNull(group.costBasis);
+    group.proceeds = exactOrNull(group.proceeds);
+    group.realizedGain = exactOrNull(group.realizedGain);
   }
   return [...groups.values()].sort((a, b) => {
     if (a.realizedGain == null || b.realizedGain == null) {
@@ -137,9 +161,8 @@ export function realizedBars(
     const bar = bars[key - firstKey];
     if (bar) bar.gain += sale.realizedGain;
   }
-  // Gains that cancel out leave a float residue that would draw a full bar;
-  // rounding to the stored amounts' 8 decimals removes it and nothing else.
-  for (const bar of bars) bar.gain = Math.round(bar.gain * 1e8) / 1e8;
+  // Gains that cancel out would otherwise leave a residue that draws a full bar.
+  for (const bar of bars) bar.gain = exact(bar.gain);
   return bars;
 }
 

@@ -183,3 +183,15 @@ describe("isSameFilter", () => {
     expect(isSameFilter(null, { kind: "gain" })).toBe(false);
   });
 });
+
+describe("half-cent sums", () => {
+  it("are the same exact amount in the totals, the symbol row and the bar", () => {
+    const sales = [sale("s1", "2026-03-02", 1000.11), sale("s2", "2026-03-20", -1000.105)];
+
+    expect(realizedTotals(sales).gain).toBe(0.005);
+    expect(realizedGroups(sales)[0].realizedGain).toBe(0.005);
+    expect(realizedBars(sales, { start: "2026-02-28", end: "2026-03-31" })).toEqual([
+      { year: 2026, month: 3, gain: 0.005 },
+    ]);
+  });
+});

@@ -476,7 +476,12 @@ export function MonthlyReturnsCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <CardTitle className={cn("text-lg sm:text-xl", isMobile && "text-base")}>
-              <AccountPicker item={item} onSelect={onItemChange} isMobile={isMobile} />
+              <AccountPicker
+                item={item}
+                onSelect={onItemChange}
+                isMobile={isMobile}
+                description={t("performance:monthly.select_account")}
+              />
             </CardTitle>
             {/* Wraps rather than cuts, so the explainer's button stays in reach. */}
             <CardDescription className="mt-0.5 text-xs sm:text-sm">
