@@ -495,11 +495,22 @@ interface AccountPickerProps {
   item: TrackedItem;
   onSelect: (item: TrackedItem) => void;
   isMobile: boolean;
+  /** What picking an account shows, under the list's title on a phone. */
+  description: string;
   className?: string;
 }
 
-/** A monthly card's title: the account or portfolio it shows, which opens a list to change it. */
-export function AccountPicker({ item, onSelect, isMobile, className }: AccountPickerProps) {
+/**
+ * A one-account card's title: the account or portfolio it shows, which opens
+ * a list to change it.
+ */
+export function AccountPicker({
+  item,
+  onSelect,
+  isMobile,
+  description,
+  className,
+}: AccountPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const name = performanceItemLabel(item, t);
@@ -510,7 +521,7 @@ export function AccountPicker({ item, onSelect, isMobile, className }: AccountPi
       onOpenChange={setOpen}
       isMobile={isMobile}
       title={title}
-      description={t("performance:monthly.select_account")}
+      description={description}
       trigger={
         <button
           type="button"

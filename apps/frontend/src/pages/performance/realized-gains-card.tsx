@@ -385,12 +385,8 @@ function RealizedGainsContent({
   const sales = data?.sales;
   const start = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const end = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : today;
-  // A pick belongs to the period it was made in; another period starts unfiltered.
-  const period = `${start ?? ""}/${end}`;
-  const [pick, setPick] = useState<{ filter: RealizedFilter; period: string } | null>(null);
-  const filter = pick?.period === period ? pick.filter : null;
-  const toggle = (next: RealizedFilter) =>
-    setPick(isSameFilter(filter, next) ? null : { filter: next, period });
+  const [filter, setFilter] = useState<RealizedFilter | null>(null);
+  const toggle = (next: RealizedFilter) => setFilter(isSameFilter(filter, next) ? null : next);
   const totals = useMemo(() => (sales ? realizedTotals(sales) : null), [sales]);
   const groups = useMemo(
     () => (sales ? realizedGroups(filterSales(sales, filter)) : []),
@@ -475,7 +471,7 @@ function RealizedGainsContent({
                     period: barLabel({ ...filter, gain: 0 }, "long"),
                   })}
           </span>
-          <Button size="xs" variant="ghost" onClick={() => setPick(null)}>
+          <Button size="xs" variant="ghost" onClick={() => setFilter(null)}>
             <Icons.Close className="size-3" aria-hidden="true" />
             {t("performance:realized.show_all_sales")}
           </Button>
@@ -521,9 +517,15 @@ export function RealizedGains({
   } else if (!isNear) {
     content = <Skeleton className="h-40 w-full" />;
   } else {
-    // Another item starts from its own data, not the last item's.
+    // Another item or period starts from its own data and with nothing picked.
+    const period = `${dateRange?.from?.getTime() ?? ""}/${dateRange?.to?.getTime() ?? ""}`;
     content = (
-      <RealizedGainsContent key={item.id} item={item} dateRange={dateRange} today={today} />
+      <RealizedGainsContent
+        key={`${item.id}/${period}`}
+        item={item}
+        dateRange={dateRange}
+        today={today}
+      />
     );
   }
   return <div ref={nearRef}>{content}</div>;
@@ -577,7 +579,12 @@ export function RealizedGainsCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <CardTitle className={cn("text-lg sm:text-xl", isMobile && "text-base")}>
-              <AccountPicker item={item} onSelect={onItemChange} isMobile={isMobile} />
+              <AccountPicker
+                item={item}
+                onSelect={onItemChange}
+                isMobile={isMobile}
+                description={t("performance:realized.select_account")}
+              />
             </CardTitle>
             <CardDescription className="mt-0.5 text-xs sm:text-sm">
               {`${t("performance:realized.title")} · `}

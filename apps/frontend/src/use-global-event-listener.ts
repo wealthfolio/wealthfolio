@@ -544,7 +544,12 @@ const useGlobalEventListener = () => {
       const unsubscribeQueries = queryClientRef.current.getQueryCache().subscribe((event) => {
         if (event.type !== "updated" || event.action.type !== "success") return;
         const key = event.query.queryKey[0];
-        if (key !== QueryKeys.HOLDINGS && key !== QueryKeys.ASSET_HOLDINGS) return;
+        if (
+          key !== QueryKeys.HOLDINGS &&
+          key !== QueryKeys.ASSET_HOLDINGS &&
+          key !== QueryKeys.REALIZED_SALES
+        )
+          return;
         const data = event.query.state.data;
         if (!data || typeof data !== "object" || !("incompleteAccounts" in data)) return;
         const accounts = data.incompleteAccounts;
