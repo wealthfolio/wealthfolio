@@ -879,9 +879,8 @@ fn merge_holdings(
     }
 
     if !include_closed {
-        let closed: Vec<(String, Holding)> = merged
-            .extract_if(|key, _| key.starts_with(CLOSED_KEY_PREFIX))
-            .collect();
+        let closed: Vec<(String, Holding)> =
+            merged.extract_if(|_, holding| holding.is_closed).collect();
         for (key, closed) in closed {
             if let Some(open) = key
                 .strip_prefix(CLOSED_KEY_PREFIX)
@@ -6351,6 +6350,36 @@ mod tests {
             .unwrap();
         assert_eq!(closed.realized_gain, money(dec!(20)));
         assert_eq!(closed.income, money(dec!(5)));
+    }
+
+    #[tokio::test]
+    async fn multi_account_open_view_keeps_an_open_asset_whose_id_looks_like_a_closed_key() {
+        let asset_id = format!("{CLOSED_KEY_PREFIX}HOUSE");
+        let accounts = ["first".to_string(), "second".to_string()];
+        let snapshots_by_account = HashMap::from([
+            (
+                accounts[0].clone(),
+                test_snapshot(&accounts[0], vec![test_position(&accounts[0], &asset_id)]),
+            ),
+            (accounts[1].clone(), test_snapshot(&accounts[1], Vec::new())),
+        ]);
+        let service = test_service_with_snapshots(
+            Arc::new(MockSnapshotService {
+                snapshot: snapshots_by_account[&accounts[0]].clone(),
+                snapshots_by_account,
+            }),
+            vec![test_asset(&asset_id, &asset_id, InstrumentType::Equity)],
+            HashMap::from([(asset_id.clone(), dec!(105))]),
+        );
+
+        let holdings = service
+            .get_holdings_for_accounts(&accounts, "USD", "portfolio")
+            .await
+            .unwrap();
+
+        assert_eq!(holdings.len(), 1);
+        assert!(!holdings[0].is_closed);
+        assert_eq!(holdings[0].instrument.as_ref().unwrap().id, asset_id);
     }
 
     #[tokio::test]
