@@ -672,7 +672,8 @@ export function createAddonHostAPI(
         try {
           await openUrlInBrowser(normalizedUrl);
         } catch {
-          cancelAddonRedirectFlow(addonId);
+          // A newer call may have replaced this flow while the page was opening.
+          cancelAddonRedirectFlow(addonId, result);
           throw new Error("Could not open the external URL");
         }
         return result;

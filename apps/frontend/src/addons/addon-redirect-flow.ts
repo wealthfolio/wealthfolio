@@ -33,6 +33,7 @@ interface PendingFlow {
   addonId: string;
   state: string;
   scopeId: string;
+  result: Promise<AddonRedirectResult>;
   resolve: (result: AddonRedirectResult) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -64,9 +65,9 @@ export function assertAddonRedirectFlowsAvailable() {
   }
 }
 
-function endFlow(addonId: string, error: Error) {
+function endFlow(addonId: string, error: Error, only?: Promise<AddonRedirectResult>) {
   const flow = flows.get(addonId);
-  if (!flow) {
+  if (!flow || (only && flow.result !== only)) {
     return;
   }
   flows.delete(addonId);
@@ -87,18 +88,26 @@ export function startAddonRedirectFlow(
   // The replaced flow's state is no longer accepted, so a late callback for it
   // is dropped rather than delivered to the new call.
   endFlow(addonId, new Error("Another sign-in replaced this one"));
-  return new Promise<AddonRedirectResult>((resolve, reject) => {
-    const timer = setTimeout(
-      () => endFlow(addonId, new Error("The sign-in did not complete in time")),
-      ADDON_REDIRECT_FLOW_TIMEOUT_MS,
-    );
-    flows.set(addonId, { addonId, state, scopeId, resolve, reject, timer });
+  let resolve!: PendingFlow["resolve"];
+  let reject!: PendingFlow["reject"];
+  const result = new Promise<AddonRedirectResult>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
   });
+  const timer = setTimeout(
+    () => endFlow(addonId, new Error("The sign-in did not complete in time")),
+    ADDON_REDIRECT_FLOW_TIMEOUT_MS,
+  );
+  flows.set(addonId, { addonId, state, scopeId, result, resolve, reject, timer });
+  return result;
 }
 
-/** Ends the waiting flow of an addon that stops or reloads. */
-export function cancelAddonRedirectFlow(addonId: string) {
-  endFlow(addonId, new Error("The sign-in was cancelled"));
+/**
+ * Ends the waiting flow of an addon that stops or reloads. Given the promise
+ * of one call, ends that flow only, never a newer one that replaced it.
+ */
+export function cancelAddonRedirectFlow(addonId: string, only?: Promise<AddonRedirectResult>) {
+  endFlow(addonId, new Error("The sign-in was cancelled"), only);
 }
 
 export function cancelAllAddonRedirectFlows() {
