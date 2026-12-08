@@ -71,6 +71,12 @@ vi.mock("@/components/performance-chart", async (importOriginal) => {
 vi.mock("./hooks/use-performance-data", () => ({
   useCalculatePerformanceHistory: mocks.performance,
 }));
+// The realized gains card has its own tests; here it only has to be in place.
+vi.mock("./realized-gains-card", () => ({
+  RealizedGainsCard: ({ item }: { item: TrackedItem }) => (
+    <section data-testid="realized-gains-card">Realized gains of {item.name}</section>
+  ),
+}));
 vi.mock("./comparison-picker", () => ({
   ComparisonPicker: ({ onToggle }: { onToggle: (item: TrackedItem) => void }) => (
     <>
@@ -379,6 +385,17 @@ describe("PerformancePage comparisons", () => {
       expect(screen.getAllByRole("button", { name: "Toggle comparison account" })).toHaveLength(1);
     });
 
+    it("are followed by All Portfolio's realized gains", async () => {
+      renderPage();
+
+      const card = await monthlyCard();
+      const realized = screen.getByTestId("realized-gains-card");
+      expect(realized).toHaveTextContent("Realized gains of All Portfolio");
+      expect(
+        card.compareDocumentPosition(realized) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
     it("ask for nothing while far from the screen", async () => {
       mocks.nearScreen = false;
       renderPage();
@@ -476,7 +493,7 @@ describe("PerformancePage comparisons", () => {
     });
 
     it("stay monthly when moved to the first place, and ask for no comparison there", async () => {
-      // A comparison of Brokerage, then All Portfolio's monthly returns.
+      // A comparison of Brokerage, then All Portfolio's monthly returns and realized gains.
       saveFirstChart([brokerageItem]);
       renderPage();
       await monthlyCard();
@@ -489,7 +506,10 @@ describe("PerformancePage comparisons", () => {
         kind: "monthly",
       });
       expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
-      expect(savedExtraCharts()).toMatchObject([{ kind: "comparison", items: [brokerageItem] }]);
+      expect(savedExtraCharts()).toMatchObject([
+        { kind: "comparison", items: [brokerageItem] },
+        { kind: "realized", items: [ALL_PORTFOLIO_ITEM] },
+      ]);
       expect(await monthlyCard()).toBeInTheDocument();
       const comparisons = mocks.performance.mock.calls
         .map(([request]) => request)
