@@ -34,6 +34,8 @@ const ERROR_KEYS: Record<string, string> = {
   DUPLICATE_ACTIVITY: "common:backendErrors.duplicateActivity",
   ALTERNATIVE_ASSET_NOT_IN_ACCOUNT: "common:backendErrors.alternativeAssetNotInAccount",
   WEIGHTED_CATEGORY_MOVE: "common:backendErrors.weightedCategoryMove",
+  duplicate_category_key: "common:backendErrors.duplicateCategoryKey",
+  ambiguous_category_key: "common:backendErrors.ambiguousCategoryKey",
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
   RATE_LIMITED: "common:backendErrors.rateLimited",

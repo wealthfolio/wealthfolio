@@ -93,6 +93,8 @@ describe("public backend errors", () => {
     ["DUPLICATE_ACTIVITY", "duplicateActivity"],
     ["ALTERNATIVE_ASSET_NOT_IN_ACCOUNT", "alternativeAssetNotInAccount"],
     ["WEIGHTED_CATEGORY_MOVE", "weightedCategoryMove"],
+    ["duplicate_category_key", "duplicateCategoryKey"],
+    ["ambiguous_category_key", "ambiguousCategoryKey"],
   ] as const)("names the refusal the user can act on (%s)", async (errorCode, key) => {
     const i18n = createInstance();
     await i18n.init({

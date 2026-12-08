@@ -141,7 +141,8 @@ pub async fn import_taxonomy_json(
         .taxonomy_service()
         .import_taxonomy_json(&json_str)
         .await
-        .map_err(|e| format!("Failed to import taxonomy: {}", e))
+        // The public code, so the page can explain a refused file.
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -156,7 +157,8 @@ pub async fn merge_taxonomy_json(
         .taxonomy_service()
         .merge_taxonomy_json(&taxonomy_id, &json_str)
         .await
-        .map_err(|e| format!("Failed to import taxonomy: {}", e))
+        // The public code, so the page can explain a refused file.
+        .map_err(String::from)
 }
 
 #[tauri::command]

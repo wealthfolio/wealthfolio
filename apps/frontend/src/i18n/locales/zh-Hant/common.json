@@ -710,6 +710,8 @@
     "duplicateActivity": "已存在相同的活動，因此未儲存此活動。",
     "alternativeAssetNotInAccount": "房產、車輛、收藏品、貴金屬、負債和其他個人資產單獨計入淨資產，不能在帳戶中持有。要在帳戶中持有自訂資產，請將其新增為投資。",
     "weightedCategoryMove": "配置目標為此類別設定了高於 0% 的權重，因此它必須保留在最上層。請先將其權重設為 0%。",
+    "duplicateCategoryKey": "檔案中有類別鍵值重複出現。請確保每個鍵值唯一，然後重新匯入。",
+    "ambiguousCategoryKey": "檔案中的某個類別鍵值與此分類中的多個類別相符，因此無法合併到此分類。請改為作為新分類匯入。",
     "rateLimited": "請求過多。請稍候一分鐘後再試一次。"
   }
 }
