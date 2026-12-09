@@ -728,7 +728,11 @@ export interface InterpretedActivity {
 }
 
 export type StatementDiagnostic =
-  | { kind: "skipped"; sourceRow: number; reason: "mappedToSkip" | "skippedByUser" }
+  | {
+      kind: "skipped";
+      sourceRow: number;
+      reason: "mappedToSkip" | "skippedByUser" | "cancelsOut" | "combinedIntoSplit";
+    }
   | { kind: "unknownType"; sourceRow: number; raw: string }
   | { kind: "unsupportedInput" }
   | { kind: "invalidNumber"; sourceRow: number; field: string };

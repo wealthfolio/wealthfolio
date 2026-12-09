@@ -9,9 +9,10 @@
 //!
 //! What the importer reads, and why:
 //!
-//! - **Date:** `effective_date` alone, as a date. Core places it at midnight in
-//!   the user's timezone. `effective_time` is left out: which timezone it is in
-//!   isn't known, and adding it would move some rows' duplicate keys.
+//! - **Date:** `effective_date` at `effective_time`, a wall-clock time core
+//!   places in the user's timezone. In a real export the times are local:
+//!   trades fall in market hours, and the UTC date in a description's
+//!   "executed at" is the next day only for times from 19:00.
 //! - **Type:** `activity_sub_type` first, then `activity_type`, as the retired
 //!   template read them. A lone `-` in any cell means the cell is empty.
 //! - **Signs:** `quantity` and `net_cash_amount` are signed. Trades without a
@@ -27,8 +28,25 @@
 //! - **FX conversions:** each leg is a transfer within the account
 //!   (`is_external: false`) with the `FxExchange` subtype, which core's
 //!   transfer linker reads to pair the legs.
-//! - **Splits:** the export states the shares added, not the ratio, so a split
-//!   row stays in review until the user gives one.
+//! - **Trade prices:** the cash amount is what moved. Where `unit_price`
+//!   disagrees with it by more than 5%, as on early crypto trades whose price
+//!   was converted twice, the price is the amount (less or plus the fee) per
+//!   unit.
+//! - **Transfers between the user's accounts:** a withdrawal from one account
+//!   and a deposit into another at the same second, for the same amount (or the
+//!   amount at the stated FX rate), are one internal transfer.
+//! - **Corporate actions and corrections:** rows that add and take away the
+//!   same units on one day cancel out and are left out. A corporate action
+//!   that changes the units is a split when the units held before it, from the
+//!   file's own rows, give a ratio a split states (4, 1/2) within the rounding
+//!   of fractional shares; the split keeps the exact ratio, so the units after
+//!   it are the broker's. Otherwise it stays in review with what the file
+//!   wrote.
+//! - **Option exercise:** the contract leaves with no cash, as an expiry does;
+//!   the shares bought or sold at the strike are a trade.
+//! - **Credits:** a management fee refund is a `REFUND`, cash back and
+//!   giveaways are a `BONUS` (money from outside the portfolio), and a
+//!   write-off, which brings the account's cash to zero, is a fee or a credit.
 //!
 //! Facts only: which account, asset and duplicate each row is stays with core
 //! and review.
@@ -42,8 +60,11 @@ use crate::{
     StatementRow, StatementTable,
 };
 
+mod groups;
 #[cfg(test)]
 mod tests;
+
+use groups::Decision;
 
 /// The importer's stable id.
 pub const ID: &str = "wealthsimple";
@@ -97,6 +118,10 @@ enum Rule {
     Review,
     /// Money paid to the user; a negative one takes it back, so it is a fee.
     Credit(Option<&'static str>),
+    /// Cash the broker writes off to bring the account to zero.
+    WriteOff,
+    /// The shares bought or sold at the strike, or the contract leaving.
+    OptionExercise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,15 +138,16 @@ const NOTIONAL_DISTRIBUTION: &str = "NOTIONAL_DISTRIBUTION";
 const FX_EXCHANGE: &str = "FxExchange";
 const STAKING_REWARD: &str = "STAKING_REWARD";
 const REFUND: &str = "REFUND";
-const REBATE: &str = "REBATE";
+const BONUS: &str = "BONUS";
+const OPTION_EXPIRY: &str = "OPTION_EXPIRY";
 
 /// The labels the export writes, normalized (upper case, no spaces, `_` or
 /// `-`). The list is the retired `system_wealthsimple` template's, with its
 /// fixes: NRT is tax, return of capital and non-cash distributions are cost
 /// basis adjustments, a corporate action is a split only when its sub-type
-/// says so, staking rewards and external security transfers are read, and
-/// an option exercise and a correction (`ANOMALY`, `WRITE_OFF`) stay in
-/// review: no single type states what their rows do.
+/// says so, staking rewards and external security transfers are read, an
+/// option exercise is read from its cash, and a units correction (`ANOMALY`)
+/// stays in review unless its rows cancel out.
 fn rule(label: &str) -> Option<Rule> {
     Some(match label {
         "BUY" | "SELL" | "DRIP" | "TRADE" => Rule::Trade,
@@ -139,15 +165,14 @@ fn rule(label: &str) -> Option<Rule> {
         "CRYPTOSTAKINGREWARD" | "STAKINGREWARD" => Rule::Staking,
         "RETURNOFCAPITAL" => Rule::Adjustment(RETURN_OF_CAPITAL),
         "NONCASHDISTRIBUTION" => Rule::Adjustment(NOTIONAL_DISTRIBUTION),
-        // An adjustment without a subtype changes neither cash nor units, so
-        // a write-off would import and book nothing. Units are corrected up
-        // and down in pairs, which an adjustment can't state either.
-        "CORRECTION" | "WRITEOFF" | "ANOMALY" => Rule::Review,
-        "REFUND" => Rule::Credit(Some(REFUND)),
-        "CASHBACK" => Rule::Credit(Some(REBATE)),
-        "ADMINISTRATIVEPAYMENT" | "MANAGEMENTFEEREFUND" | "GIVEAWAY" | "BONUSPAYMENT" => {
-            Rule::Credit(None)
-        }
+        // Units corrected up and down cancel out (see `groups`); any other
+        // correction states no type.
+        "CORRECTION" | "ANOMALY" => Rule::Review,
+        "WRITEOFF" => Rule::WriteOff,
+        "OPTIONEXERCISE" => Rule::OptionExercise,
+        "REFUND" | "MANAGEMENTFEEREFUND" => Rule::Credit(Some(REFUND)),
+        "CASHBACK" | "GIVEAWAY" | "BONUSPAYMENT" => Rule::Credit(Some(BONUS)),
+        "ADMINISTRATIVEPAYMENT" => Rule::Credit(None),
         _ => return None,
     })
 }
@@ -187,6 +212,7 @@ const CRYPTO: &str = "CRYPTO";
 struct Columns {
     positions: [usize; SIGNATURE.len()],
     account_type: Option<usize>,
+    description: Option<usize>,
 }
 
 impl Columns {
@@ -200,14 +226,24 @@ impl Columns {
                 .iter()
                 .rposition(|header| js::trim(header).eq_ignore_ascii_case(name))?;
         }
-        let account_type = table
-            .headers
-            .iter()
-            .rposition(|header| js::trim(header).eq_ignore_ascii_case("account_type"));
+        let optional = |name: &str| {
+            table
+                .headers
+                .iter()
+                .rposition(|header| js::trim(header).eq_ignore_ascii_case(name))
+        };
         Some(Self {
             positions,
-            account_type,
+            account_type: optional("account_type"),
+            description: optional("description"),
         })
+    }
+
+    /// The description, where the export states an FX rate.
+    fn description<'r>(&self, row: &'r [String]) -> &'r str {
+        self.description
+            .and_then(|index| row.get(index))
+            .map_or("", |cell| js::trim(cell))
     }
 
     fn is_crypto_account(&self, row: &[String]) -> bool {
@@ -281,9 +317,18 @@ fn interpret_table(table: &StatementTable<'_>) -> Interpretation {
             diagnostics: vec![Diagnostic::UnsupportedInput],
         };
     };
+    let decisions = groups::decide(&columns, table.rows);
     let mut interpretation = Interpretation::default();
     for (source_row, row) in table.rows.iter().enumerate() {
-        let (statement_row, unknown) = interpret_row(&columns, source_row, row);
+        let decision = decisions.get(&source_row);
+        if let Some(Decision::Skip(reason)) = decision {
+            interpretation.diagnostics.push(Diagnostic::Skipped {
+                source_row,
+                reason: *reason,
+            });
+            continue;
+        }
+        let (statement_row, unknown) = interpret_row(&columns, source_row, row, decision);
         if let Some(raw) = unknown {
             interpretation
                 .diagnostics
@@ -299,6 +344,7 @@ fn interpret_row(
     columns: &Columns,
     source_row: usize,
     row: &[String],
+    decision: Option<&Decision>,
 ) -> (StatementRow, Option<String>) {
     let activity_type = columns.text(row, "activity_type");
     let sub_type = columns.text(row, "activity_sub_type");
@@ -311,65 +357,101 @@ fn interpret_row(
 
     let mut subtype = None;
     let mut is_external = None;
-    let kind = found.and_then(|(rule, label)| {
-        Some(match rule {
-            Rule::Trade => {
-                let (side, intent) = trade_side(
-                    label,
-                    sub_type,
-                    signed_quantity.as_deref(),
-                    signed_amount.as_deref(),
-                );
-                subtype = intent;
-                side
-            }
-            Rule::Fixed(kind) => match kind {
-                Kind::Dividend => ActivityKind::Dividend,
-                Kind::Interest => ActivityKind::Interest,
-                Kind::Split => ActivityKind::Split,
-                Kind::Tax => ActivityKind::Tax,
-                Kind::Fee => ActivityKind::Fee,
-            },
-            Rule::CashMovement { outgoing } => match sign(signed_amount.as_deref()) {
-                Some(Sign::Negative) => ActivityKind::Withdrawal,
-                Some(Sign::Positive) => ActivityKind::Deposit,
-                None if outgoing => ActivityKind::Withdrawal,
-                None => ActivityKind::Deposit,
-            },
-            Rule::FxLeg => {
-                subtype = Some(FX_EXCHANGE.to_string());
-                is_external = Some(false);
-                match sign(signed_amount.as_deref()) {
-                    Some(Sign::Negative) => ActivityKind::TransferOut,
-                    _ => ActivityKind::TransferIn,
+    let mut split_ratio = None;
+    let has_cash = sign(signed_amount.as_deref()).is_some();
+    let kind = match decision {
+        Some(Decision::InternalTransfer) => {
+            is_external = Some(false);
+            Some(match sign(signed_amount.as_deref()) {
+                Some(Sign::Negative) => ActivityKind::TransferOut,
+                _ => ActivityKind::TransferIn,
+            })
+        }
+        Some(Decision::Split(ratio)) => {
+            split_ratio = Some(ratio.clone());
+            Some(ActivityKind::Split)
+        }
+        Some(Decision::Skip(_)) | None => None,
+    };
+    let kind = kind.or_else(|| {
+        found.and_then(|(rule, label)| {
+            Some(match rule {
+                Rule::Trade => {
+                    let (side, intent) = trade_side(
+                        label,
+                        sub_type,
+                        signed_quantity.as_deref(),
+                        signed_amount.as_deref(),
+                    );
+                    subtype = intent;
+                    side
                 }
-            }
-            Rule::SecurityTransfer { external } => {
-                is_external = Some(external);
-                let direction =
-                    sign(signed_quantity.as_deref()).or_else(|| sign(signed_amount.as_deref()));
-                match direction {
-                    Some(Sign::Positive) => ActivityKind::TransferIn,
-                    _ => ActivityKind::TransferOut,
+                Rule::Fixed(kind) => match kind {
+                    Kind::Dividend => ActivityKind::Dividend,
+                    Kind::Interest => ActivityKind::Interest,
+                    Kind::Split => ActivityKind::Split,
+                    Kind::Tax => ActivityKind::Tax,
+                    Kind::Fee => ActivityKind::Fee,
+                },
+                Rule::CashMovement { outgoing } => match sign(signed_amount.as_deref()) {
+                    Some(Sign::Negative) => ActivityKind::Withdrawal,
+                    Some(Sign::Positive) => ActivityKind::Deposit,
+                    None if outgoing => ActivityKind::Withdrawal,
+                    None => ActivityKind::Deposit,
+                },
+                Rule::FxLeg => {
+                    subtype = Some(FX_EXCHANGE.to_string());
+                    is_external = Some(false);
+                    match sign(signed_amount.as_deref()) {
+                        Some(Sign::Negative) => ActivityKind::TransferOut,
+                        _ => ActivityKind::TransferIn,
+                    }
                 }
-            }
-            Rule::Adjustment(label) => {
-                subtype = Some(label.to_string());
-                ActivityKind::Adjustment
-            }
-            Rule::Review => return None,
-            Rule::Staking => {
-                subtype = Some(STAKING_REWARD.to_string());
-                ActivityKind::Interest
-            }
-            Rule::Credit(label) => {
-                if sign(signed_amount.as_deref()) == Some(Sign::Negative) {
-                    ActivityKind::Fee
-                } else {
-                    subtype = label.map(str::to_string);
-                    ActivityKind::Credit
+                Rule::SecurityTransfer { external } => {
+                    is_external = Some(external);
+                    let direction =
+                        sign(signed_quantity.as_deref()).or_else(|| sign(signed_amount.as_deref()));
+                    match direction {
+                        Some(Sign::Positive) => ActivityKind::TransferIn,
+                        _ => ActivityKind::TransferOut,
+                    }
                 }
-            }
+                Rule::Adjustment(label) => {
+                    subtype = Some(label.to_string());
+                    ActivityKind::Adjustment
+                }
+                Rule::Review => return None,
+                Rule::Staking => {
+                    subtype = Some(STAKING_REWARD.to_string());
+                    ActivityKind::Interest
+                }
+                Rule::Credit(label) => {
+                    if sign(signed_amount.as_deref()) == Some(Sign::Negative) {
+                        ActivityKind::Fee
+                    } else {
+                        subtype = label.map(str::to_string);
+                        ActivityKind::Credit
+                    }
+                }
+                Rule::WriteOff => match sign(signed_amount.as_deref()) {
+                    Some(Sign::Negative) => ActivityKind::Fee,
+                    Some(Sign::Positive) => ActivityKind::Credit,
+                    None => return None,
+                },
+                Rule::OptionExercise if has_cash => {
+                    trade_side(
+                        label,
+                        sub_type,
+                        signed_quantity.as_deref(),
+                        signed_amount.as_deref(),
+                    )
+                    .0
+                }
+                Rule::OptionExercise => {
+                    subtype = Some(OPTION_EXPIRY.to_string());
+                    ActivityKind::Adjustment
+                }
+            })
         })
     });
 
@@ -387,17 +469,37 @@ fn interpret_row(
     // On cash rows the export repeats the amount in `quantity`; only these
     // rows count units. A row no rule reads keeps what the file wrote, for
     // review.
-    let counts_units = found.is_none_or(|(rule, _)| match rule {
-        Rule::Trade | Rule::SecurityTransfer { .. } | Rule::Staking | Rule::Review => true,
-        Rule::Fixed(kind) => kind == Kind::Split,
-        _ => false,
-    });
+    let counts_units = decision != Some(&Decision::InternalTransfer)
+        && split_ratio.is_none()
+        && found.is_none_or(|(rule, _)| match rule {
+            Rule::Trade
+            | Rule::SecurityTransfer { .. }
+            | Rule::Staking
+            | Rule::Review
+            | Rule::OptionExercise => true,
+            Rule::Fixed(kind) => kind == Kind::Split,
+            _ => false,
+        });
     let instrument_type =
         (symbol.is_some() && columns.is_crypto_account(row)).then(|| CRYPTO.to_string());
     let date_text = columns.text(row, "effective_date").to_string();
-    let date: Option<StatementDate> = (!date_text.is_empty())
-        .then(|| dates::parse_iso(&date_text))
+    let date = read_date(&date_text, columns.text(row, "effective_time"));
+    let quantity = counts_units
+        .then(|| columns.unsigned(row, "quantity"))
         .flatten();
+    let fee = columns.unsigned(row, "commission");
+    let unit_price = columns.unsigned(row, "unit_price");
+    let unit_price = match kind {
+        Some(ActivityKind::Buy) | Some(ActivityKind::Sell) => price_from_cash(
+            kind == Some(ActivityKind::Buy),
+            quantity.as_deref(),
+            unit_price.as_deref(),
+            signed_amount.as_deref(),
+            fee.as_deref(),
+        )
+        .or(unit_price),
+        _ => unit_price,
+    };
 
     let statement_row = StatementRow {
         source_row,
@@ -408,12 +510,10 @@ fn interpret_row(
         name: symbol.as_ref().and(name.clone()),
         symbol,
         instrument_type,
-        quantity: counts_units
-            .then(|| columns.unsigned(row, "quantity"))
-            .flatten(),
-        unit_price: columns.unsigned(row, "unit_price"),
-        amount: columns.unsigned(row, "net_cash_amount"),
-        fee: columns.unsigned(row, "commission"),
+        quantity,
+        unit_price,
+        amount: split_ratio.or_else(|| columns.unsigned(row, "net_cash_amount")),
+        fee,
         currency: columns.optional(row, "currency"),
         // As written, so the reference is the one account assignment shows.
         account: Some(columns.raw(row, "account_id"))
@@ -424,6 +524,47 @@ fn interpret_row(
         ..StatementRow::default()
     };
     (statement_row, unknown)
+}
+
+/// The date at its time of day; the date alone when the time is missing or
+/// unreadable.
+fn read_date(date: &str, time: &str) -> Option<StatementDate> {
+    if date.is_empty() {
+        return None;
+    }
+    let read = dates::parse_iso(date)?;
+    let StatementDate::Local(midnight) = read else {
+        return Some(read);
+    };
+    let time = ["%H:%M:%S", "%H:%M"]
+        .iter()
+        .find_map(|format| chrono::NaiveTime::parse_from_str(time, format).ok());
+    Some(StatementDate::Local(match time {
+        Some(time) => midnight.date().and_time(time),
+        None => midnight,
+    }))
+}
+
+/// The price per unit from the cash that moved, when the stated price
+/// disagrees with it by more than 5%. A purchase's cash includes its fee; a
+/// sale's is net of it.
+fn price_from_cash(
+    buying: bool,
+    quantity: Option<&str>,
+    unit_price: Option<&str>,
+    signed_amount: Option<&str>,
+    fee: Option<&str>,
+) -> Option<String> {
+    let quantity = js::number(quantity?)?;
+    let price = js::number(unit_price?)?;
+    let cash = js::number(signed_amount?)?.abs();
+    let fee = fee.and_then(js::number).unwrap_or(0.0);
+    let traded = if buying { cash - fee } else { cash + fee };
+    if quantity <= 0.0 || traded <= 0.0 || ((quantity * price - traded) / traded).abs() <= 0.05 {
+        return None;
+    }
+    let text = format!("{:.8}", traded / quantity);
+    Some(text.trim_end_matches('0').trim_end_matches('.').to_string())
 }
 
 /// A trade's side, and its position intent when the sub-type names one

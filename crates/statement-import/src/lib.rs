@@ -190,4 +190,9 @@ pub enum SkipReason {
     MappedToSkip,
     /// The user left the row out in the mapping step.
     SkippedByUser,
+    /// The row and others on its day add and take away the same units of a
+    /// security, with no cash: together they change nothing.
+    CancelsOut,
+    /// The row is one side of a split that another row of its day states.
+    CombinedIntoSplit,
 }
