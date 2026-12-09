@@ -17,16 +17,20 @@ use crate::Result;
 /// How far into a file to look for an OFX signature.
 const SNIFF_BYTES: usize = 4096;
 
-/// Whether the content is an OFX or QFX file: an OFX 1.x header, an OFX 2.x
-/// processing instruction, or an `<OFX>` root near the start. A spreadsheet
-/// never is, whatever text its container stores.
+/// Whether the content is an OFX or QFX file: it opens with an OFX 1.x header,
+/// an `<OFX>` root, or an XML declaration followed by OFX 2.x's processing
+/// instruction or root. Text further in, such as a CSV cell, doesn't count,
+/// and a spreadsheet never is, whatever text its container stores.
 pub fn looks_like_ofx(content: &[u8]) -> bool {
     if super::xlsx_reader::is_spreadsheet(content) {
         return false;
     }
     let head = decode(&content[..content.len().min(SNIFF_BYTES)]).to_ascii_uppercase();
     let start = head.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
-    start.starts_with("OFXHEADER") || head.contains("<?OFX") || head.contains("<OFX>")
+    start.starts_with("OFXHEADER")
+        || start.starts_with("<OFX>")
+        || start.starts_with("<?OFX")
+        || (start.starts_with("<?XML") && (head.contains("<?OFX") || head.contains("<OFX>")))
 }
 
 /// Reads the bank and credit card statements of an OFX file.
@@ -393,7 +397,10 @@ fn decode_entities(value: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let decoded = after.find(';').filter(|&i| i <= 10).and_then(|semi| {
+        // An entity is at most 10 characters, so look no further: a value full
+        // of bare `&` would otherwise rescan its rest at each one.
+        let semi = after.bytes().take(11).position(|byte| byte == b';');
+        let decoded = semi.and_then(|semi| {
             let entity = &after[..semi];
             let ch = match entity {
                 "amp" => Some('&'),

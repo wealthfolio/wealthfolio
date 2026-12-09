@@ -57,6 +57,11 @@ fn recognizes_ofx_by_content() {
     assert!(!looks_like_ofx(
         b"<?xml version=\"1.0\"?><Document></Document>"
     ));
+    // A CSV mentioning OFX in a cell stays a CSV.
+    assert!(!looks_like_ofx(b"Date,Amount,Note\n2026-01-01,1,<OFX>\n"));
+    assert!(!looks_like_ofx(
+        b"Date,Note\n2026-01-01,<?OFX OFXHEADER=\"200\"?>\n"
+    ));
     // A workbook storing the text uncompressed stays a workbook.
     assert!(!looks_like_ofx(b"PK\x03\x04<OFX><BANKMSGSRSV1>"));
 }
@@ -198,4 +203,17 @@ fn a_truncated_file_keeps_what_it_has() {
         .replace("</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1>", "");
     let document = read_ofx(content.as_bytes()).expect("reads");
     assert_eq!(document.statements[0].transactions[0].fitid, "F1");
+}
+
+#[test]
+fn decodes_entities_and_keeps_bare_ampersands() {
+    assert_eq!(
+        decode_entities("AT&amp;T &lt;Co&gt; caf&#233; &#x41;"),
+        "AT&T <Co> café A"
+    );
+    assert_eq!(decode_entities("Smith & Sons; Ltd"), "Smith & Sons; Ltd");
+    // A `;` beyond the longest entity ends no entity.
+    assert_eq!(decode_entities("&abcdefghijk;"), "&abcdefghijk;");
+    let many = "&".repeat(100_000);
+    assert_eq!(decode_entities(&many), many);
 }
