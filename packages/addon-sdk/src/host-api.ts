@@ -96,8 +96,8 @@ export interface AccountsAPI {
  */
 export interface PortfolioAPI {
   /**
-   * Get holdings for a specific account
-   * @param accountId Account identifier
+   * Get holdings for a specific account or across all accounts
+   * @param accountId Account identifier or "TOTAL" for all accounts
    * @returns Promise resolving to array of holdings
    */
   getHoldings(accountId: string): Promise<Holding[]>;

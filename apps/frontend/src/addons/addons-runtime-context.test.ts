@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
+  getHoldings: vi.fn(),
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -10,7 +11,9 @@ vi.mock("@/features/profiles/session", async (importOriginal) => ({
   profileScope: vi.fn(() => "scope-1"),
 }));
 
-import { openUrlInBrowser } from "@/adapters";
+import { getHoldings, openUrlInBrowser } from "@/adapters";
+import { HoldingType } from "@/lib/constants";
+import type { Holding } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
 import { deliverAddonRedirectCallback, mountAddonRedirectListener } from "./addon-redirect-flow";
 import {
@@ -184,6 +187,38 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon portfolio holdings", () => {
+  it("reads both accounts for TOTAL and only the selected account for an account ID", async () => {
+    const holdings: Holding[] = ["account-a", "account-b"].map((accountId) => ({
+      id: `position-${accountId}`,
+      accountId,
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      weight: null,
+      asOfDate: "2026-01-01",
+    }));
+    vi.mocked(getHoldings).mockImplementation(async (filter) => {
+      if (filter.type === "all") return holdings;
+      if (filter.type === "account")
+        return holdings.filter((h) => h.accountId === filter.accountId);
+      throw new Error("Unexpected holdings scope");
+    });
+
+    const api = createAddonHostAPI("sentiment-addon", [
+      {
+        category: "portfolio",
+        purpose: "Read portfolio holdings",
+        functions: [{ name: "getHoldings", isDeclared: true, isDetected: true }],
+      },
+    ]);
+    await expect(api.portfolio.getHoldings("TOTAL")).resolves.toEqual(holdings);
+    await expect(api.portfolio.getHoldings("account-a")).resolves.toEqual([holdings[0]]);
   });
 });
 
