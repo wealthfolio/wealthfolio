@@ -82,7 +82,7 @@
   "accounts_operations_edit": "Editar",
   "accounts_delete_title": "¿Seguro que quieres eliminar esta cuenta y las actividades relacionadas?",
   "accounts_delete_description": "Esta acción no se puede deshacer.",
-  "accounts_broker_delete_description": "Si esta cuenta sigue sincronizada en Connect, la próxima sincronización con el bróker la volverá a importar con el historial que proporcione tu bróker. Se perderán las entradas manuales, las importaciones CSV y tus cambios. Para que no vuelva, exclúyela de la sincronización en Connect.",
+  "accounts_broker_delete_description": "La sincronización con el bróker volverá a añadir esta cuenta con el historial que proporcione tu bróker. Para eliminarla definitivamente, exclúyela de la sincronización en Connect.",
   "accounts_form_update_title": "Actualizar cuenta",
   "accounts_form_add_title": "Añadir cuenta",
   "accounts_form_update_description": "Actualizar la información de la cuenta",

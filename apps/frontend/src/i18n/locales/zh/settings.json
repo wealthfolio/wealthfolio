@@ -82,7 +82,7 @@
   "accounts_operations_edit": "编辑",
   "accounts_delete_title": "确定要删除此账户及相关活动吗？",
   "accounts_delete_description": "此操作无法撤销。",
-  "accounts_broker_delete_description": "如果此账户在 Connect 中仍在同步，下次券商同步会按券商提供的历史记录重新导入它。手动记录、CSV 导入和您的修改将会丢失。如不想再导入，请在 Connect 中将其排除同步。",
+  "accounts_broker_delete_description": "券商同步会按券商提供的历史记录重新添加此账户。如需彻底移除，请在 Connect 中将其排除同步。",
   "accounts_form_update_title": "更新账户",
   "accounts_form_add_title": "添加账户",
   "accounts_form_update_description": "更新账户信息",
