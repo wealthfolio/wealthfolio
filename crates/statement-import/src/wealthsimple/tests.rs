@@ -7,8 +7,8 @@ use chrono::NaiveDate;
 use super::{WealthsimpleImporter, ID};
 use crate::builtin;
 use crate::{
-    ActivityKind, Diagnostic, Interpretation, StatementDate, StatementImporter, StatementInput,
-    StatementRow, StatementTable,
+    ActivityKind, Diagnostic, Interpretation, SkipReason, StatementDate, StatementImporter,
+    StatementInput, StatementRow, StatementTable,
 };
 
 const JANUARY: &str = include_str!("fixtures/activities-january.csv");
@@ -44,10 +44,20 @@ fn kinds(result: &Interpretation) -> Vec<Option<ActivityKind>> {
     result.rows.iter().map(|row| row.kind.clone()).collect()
 }
 
-fn midnight(y: i32, m: u32, d: u32) -> Option<StatementDate> {
+/// A wall-clock time; core places it in the user's timezone.
+fn at(y: i32, m: u32, d: u32, h: u32, min: u32, sec: u32) -> Option<StatementDate> {
     NaiveDate::from_ymd_opt(y, m, d)
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .and_then(|date| date.and_hms_opt(h, min, sec))
         .map(StatementDate::Local)
+}
+
+/// The edge cases' header with the given rows.
+fn export(rows: &[&str]) -> String {
+    let header = EDGE_CASES.lines().next().expect("header");
+    std::iter::once(header)
+        .chain(rows.iter().copied())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -114,7 +124,7 @@ fn reads_every_row_of_a_statement_including_the_last() {
     assert_eq!(rows, (0..16).collect::<Vec<_>>());
     let last = result.rows.last().expect("last row");
     assert_eq!(last.amount.as_deref(), Some("1.10"));
-    assert_eq!(last.date, midnight(2026, 1, 31));
+    assert_eq!(last.date, at(2026, 1, 31, 7, 0, 0));
 }
 
 #[test]
@@ -126,8 +136,8 @@ fn reads_a_trade_with_its_effective_date_and_the_security_name_as_comment() {
         &StatementRow {
             source_row: 1,
             date_text: "2026-01-05".into(),
-            // The effective date, not the settlement date, and no time of day.
-            date: midnight(2026, 1, 5),
+            // The effective date, not the settlement date, at its time.
+            date: at(2026, 1, 5, 14, 30, 12),
             kind: Some(ActivityKind::Buy),
             symbol: Some("VFV".into()),
             name: Some("Vanguard S&P 500 Index ETF".into()),
@@ -190,7 +200,7 @@ fn reads_an_fx_conversion_as_two_internal_legs_the_linker_pairs() {
         assert_eq!(row.currency.as_deref(), Some(currency));
         assert_eq!(row.amount.as_deref(), Some(amount));
         assert_eq!(row.symbol, None);
-        assert_eq!(row.date, midnight(2026, 1, 8));
+        assert_eq!(row.date, at(2026, 1, 8, 10, 0, 5));
     }
 }
 
@@ -308,7 +318,8 @@ fn reads_credits_tax_and_outgoing_transfers() {
     assert_eq!(result.rows[5].kind, Some(ActivityKind::Credit));
     assert_eq!(result.rows[5].subtype.as_deref(), Some("REFUND"));
     assert_eq!(result.rows[6].kind, Some(ActivityKind::Credit));
-    assert_eq!(result.rows[6].subtype.as_deref(), Some("REBATE"));
+    // Cash back is money from outside the portfolio.
+    assert_eq!(result.rows[6].subtype.as_deref(), Some("BONUS"));
     assert_eq!(result.rows[7].kind, Some(ActivityKind::Tax));
     assert_eq!(result.rows[8].kind, Some(ActivityKind::Withdrawal));
     assert_eq!(result.rows[8].amount.as_deref(), Some("75.00"));
@@ -319,7 +330,7 @@ fn an_unknown_type_is_a_review_error_not_a_skip() {
     let result = interpret(EDGE_CASES);
     // Every row comes back; the unknown ones without a kind.
     assert_eq!(result.rows.len(), 22);
-    for index in [9, 10, 16, 17, 18, 19, 20] {
+    for index in [9, 10, 17, 18, 19] {
         assert_eq!(result.rows[index].kind, None, "row {index}");
     }
     assert_eq!(
@@ -334,12 +345,8 @@ fn an_unknown_type_is_a_review_error_not_a_skip() {
                 source_row: 10,
                 raw: "CorporateAction (MERGER)".into(),
             },
-            // An exercise closes the option and moves the shares; no single
-            // type states that.
-            Diagnostic::UnknownType {
-                source_row: 16,
-                raw: "OptionExercise".into(),
-            },
+            // A name change to another symbol: the file holds no units of
+            // either before it, so nothing says what it does.
             Diagnostic::UnknownType {
                 source_row: 17,
                 raw: "LegacyCorporateAction (NAME_CHANGE)".into(),
@@ -348,13 +355,10 @@ fn an_unknown_type_is_a_review_error_not_a_skip() {
                 source_row: 18,
                 raw: "LegacyCorporateAction (NAME_CHANGE)".into(),
             },
+            // A units correction without the row that undoes it.
             Diagnostic::UnknownType {
                 source_row: 19,
                 raw: "Correction (ANOMALY)".into(),
-            },
-            Diagnostic::UnknownType {
-                source_row: 20,
-                raw: "Correction (WRITE_OFF)".into(),
             },
         ]
     );
@@ -400,20 +404,213 @@ fn a_negative_refund_is_a_fee() {
 }
 
 #[test]
-fn leaves_corrections_to_review() {
+fn leaves_a_lone_units_correction_to_review() {
     let result = interpret(EDGE_CASES);
-    // Units are corrected up and down in pairs; without a direction the two
-    // rows of a pair would read as duplicates.
     let units = &result.rows[19];
     assert_eq!(units.kind, None);
     assert_eq!(units.symbol.as_deref(), Some("ETH"));
     assert_eq!(units.quantity.as_deref(), Some("0.0003"));
-    // An adjustment without a subtype would book no cash, so a write-off
-    // waits for the user to pick its type.
+}
+
+#[test]
+fn leaves_out_units_corrected_up_and_down_on_one_day() {
+    let result = interpret(&export(&[
+        "2026-03-15,00:00:00,,WK0000003CAD,My Crypto,Crypto,Correction,ANOMALY,Corrected quantity of shares by 0.0003,LONG,ETH,ETH,Ethereum,,0.0003,,,",
+        "2026-03-15,00:00:00,,WK0000003CAD,My Crypto,Crypto,Correction,ANOMALY,Corrected quantity of shares by -0.0003,LONG,ETH,ETH,Ethereum,,-0.0003,,,",
+    ]));
+    assert!(result.rows.is_empty(), "{:?}", result.rows);
+    assert_eq!(
+        result.diagnostics,
+        [0, 1].map(|source_row| Diagnostic::Skipped {
+            source_row,
+            reason: SkipReason::CancelsOut,
+        })
+    );
+}
+
+#[test]
+fn a_write_off_is_a_fee_or_a_credit() {
+    // It brings the account's cash to zero: booking nothing would leave
+    // the balance the broker wrote off.
+    let result = interpret(EDGE_CASES);
     let write_off = &result.rows[20];
-    assert_eq!(write_off.kind, None);
-    assert_eq!(write_off.symbol, None);
+    assert_eq!(write_off.kind, Some(ActivityKind::Fee));
     assert_eq!(write_off.amount.as_deref(), Some("0.07"));
+    let result = interpret(&export(&[
+        "2026-03-15,00:00:00,,WK0000001CAD,My TFSA,TFSA,Correction,WRITE_OFF,Write-off,,,,,CAD,0.07,,,0.07",
+    ]));
+    assert_eq!(result.rows[0].kind, Some(ActivityKind::Credit));
+    assert_eq!(result.rows[0].subtype, None);
+}
+
+#[test]
+fn a_management_fee_refund_is_a_refund() {
+    let result = interpret(&export(&[
+        "2026-03-13,08:00:00,,WK0000001CAD,My TFSA,TFSA,AdministrativePayment,MANAGEMENT_FEE_REFUND,CAD credited,,,,,CAD,0.40,,,0.40",
+    ]));
+    assert_eq!(result.rows[0].kind, Some(ActivityKind::Credit));
+    assert_eq!(result.rows[0].subtype.as_deref(), Some("REFUND"));
+}
+
+#[test]
+fn an_option_exercise_closes_the_contract_and_trades_the_shares() {
+    let result = interpret(&export(&[
+        "2026-03-13,16:30:00,,WK0000001CAD,My TFSA,TFSA,OptionExercise,-,Exercised 1 contract,LONG,AAPL,AAPL,Apple Inc,USD,-100,250.00,0,25000.00",
+    ]));
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    // A put exercised: the shares are sold at the strike.
+    let shares = &result.rows[0];
+    assert_eq!(shares.kind, Some(ActivityKind::Sell));
+    assert_eq!(shares.quantity.as_deref(), Some("100"));
+    assert_eq!(shares.unit_price.as_deref(), Some("250.00"));
+    // The contract leaves with no cash, as an expiry does.
+    let contract = &interpret(EDGE_CASES).rows[16];
+    assert_eq!(contract.kind, Some(ActivityKind::Adjustment));
+    assert_eq!(contract.subtype.as_deref(), Some("OPTION_EXPIRY"));
+    assert_eq!(contract.symbol.as_deref(), Some("AAPL261218C00250000"));
+    assert_eq!(contract.quantity.as_deref(), Some("1"));
+}
+
+#[test]
+fn reads_a_split_ratio_from_the_units_held_before_it() {
+    let result = interpret(&export(&[
+        "2026-01-05,10:00:00,,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 3 shares,LONG,NVDA,NVDA,Nvidia,USD,3,100.00,0,-300.00",
+        "2026-01-06,10:00:00,,WK0000001CAD,My TFSA,TFSA,InternalSecurityTransfer,-,Transfer in,,NVDA,NVDA,Nvidia,USD,2,,,500.00",
+        // Another account's units don't count.
+        "2026-01-06,10:00:00,,WK0000002CAD,My RRSP,RRSP,Trade,BUY,Bought 7 shares,LONG,NVDA,NVDA,Nvidia,USD,7,100.00,0,-700.00",
+        "2026-02-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,SPLIT,Corrected quantity of shares by 45,LONG,NVDA,NVDA,Nvidia,,45,,,",
+    ]));
+    let split = &result.rows[3];
+    assert_eq!(split.kind, Some(ActivityKind::Split));
+    assert_eq!(split.amount.as_deref(), Some("10"));
+    assert_eq!(split.quantity, None);
+}
+
+#[test]
+fn reads_shares_replaced_on_one_day_as_a_split_or_as_nothing() {
+    let result = interpret(&export(&[
+        "2022-01-05,10:00:00,,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 30 shares,LONG,XYZ,XYZ,Xyz,CAD,30,10.00,0,-300.00",
+        "2022-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Corrected quantity of shares by -30,LONG,XYZ,XYZ,Xyz,,-30,,,",
+        "2022-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Corrected quantity of shares by 15,LONG,XYZ,XYZ,Xyz,,15,,,",
+        "2024-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Distribution of -15 shares,LONG,XYZ,XYZ,Xyz,,-15,,,",
+        "2024-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Distribution of 15 shares,LONG,XYZ,XYZ,Xyz,,15,,,",
+    ]));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| !matches!(d, Diagnostic::UnknownType { .. })),
+        "{:?}",
+        result.diagnostics
+    );
+    // Thirty shares for fifteen: a one-for-two consolidation, on one row.
+    let kinds: Vec<_> = result
+        .rows
+        .iter()
+        .map(|row| (row.source_row, row.kind.clone(), row.amount.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (0, Some(ActivityKind::Buy), Some("300.00".to_string())),
+            (2, Some(ActivityKind::Split), Some("0.5".to_string())),
+        ]
+    );
+    assert_eq!(
+        result.diagnostics,
+        [
+            (1, SkipReason::CombinedIntoSplit),
+            (3, SkipReason::CancelsOut),
+            (4, SkipReason::CancelsOut),
+        ]
+        .map(|(source_row, reason)| Diagnostic::Skipped { source_row, reason })
+    );
+}
+
+#[test]
+fn a_split_keeps_the_units_the_broker_rounded_fractional_shares_to() {
+    let result = interpret(&export(&[
+        "2022-01-05,10:00:00,,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought,LONG,XYZ,XYZ,Xyz,CAD,32.4447,10.00,0,-324.45",
+        "2022-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Corrected quantity of shares by -32.4447,LONG,XYZ,XYZ,Xyz,,-32.4447,,,",
+        "2022-06-01,00:00:00,,WK0000001CAD,My TFSA,TFSA,LegacyCorporateAction,NAME_CHANGE,Corrected quantity of shares by 16.2224,LONG,XYZ,XYZ,Xyz,,16.2224,,,",
+    ]));
+    let split = &result.rows[1];
+    assert_eq!(split.kind, Some(ActivityKind::Split));
+    // Not 0.5: selling all 16.2224 shares later must not go short.
+    let ratio: f64 = split.amount.as_deref().unwrap().parse().unwrap();
+    assert!((32.4447 * ratio - 16.2224).abs() < 1e-8, "{ratio}");
+}
+
+#[test]
+fn reads_money_moved_between_the_users_accounts_as_one_transfer() {
+    let result = interpret(&export(&[
+        "2026-02-02,11:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,TRANSFER_TF,Money transfer out of the account,,,,,CAD,-500.00,,,-500.00",
+        "2026-02-02,11:00:00,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,TRANSFER_TF,Money transfer into the account,,,,,CAD,500.00,,,500.00",
+        // Across currencies, at the stated rate.
+        "2026-02-03,12:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,TRANSFER_TF,Money transfer out of the account FX Rate: 0.7,,,,,CAD,-100.00,,,-100.00",
+        "2026-02-03,12:00:00,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,TRANSFER_TF,Money transfer into the account,,,,,USD,70.00,,,70.00",
+        // Not at the same second: a withdrawal and a deposit.
+        "2026-02-04,09:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,EFT,Withdrawal,,,,,CAD,-50.00,,,-50.00",
+        "2026-02-04,09:00:01,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,EFT,Deposit,,,,,CAD,50.00,,,50.00",
+        // Two moves of one amount out of one account into two others: which
+        // pairs with which doesn't matter, all four are internal.
+        "2026-02-06,09:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,TRANSFER,Money transfer out of the account,,,,,CAD,-30.00,,,-30.00",
+        "2026-02-06,09:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,TRANSFER,Money transfer out of the account,,,,,CAD,-30.00,,,-30.00",
+        "2026-02-06,09:00:00,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,EFT,Deposit,,,,,CAD,30.00,,,30.00",
+        "2026-02-06,09:00:00,,WK0000003CAD,My Crypto,Crypto,MoneyMovement,EFT,Deposit,,,,,CAD,30.00,,,30.00",
+        // Two deposits in two accounts could be the other side: neither is
+        // read as it.
+        "2026-02-05,09:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,TRANSFER,Money transfer out of the account,,,,,CAD,-20.00,,,-20.00",
+        "2026-02-05,09:00:00,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,EFT,Deposit,,,,,CAD,20.00,,,20.00",
+        "2026-02-05,09:00:00,,WK0000003CAD,My Crypto,Crypto,MoneyMovement,EFT,Deposit,,,,,CAD,20.00,,,20.00",
+    ]));
+    let read: Vec<_> = result
+        .rows
+        .iter()
+        .map(|row| (row.kind.clone(), row.is_external))
+        .collect();
+    let transfer = |kind| (Some(kind), Some(false));
+    assert_eq!(
+        read,
+        [
+            transfer(ActivityKind::TransferOut),
+            transfer(ActivityKind::TransferIn),
+            transfer(ActivityKind::TransferOut),
+            transfer(ActivityKind::TransferIn),
+            (Some(ActivityKind::Withdrawal), None),
+            (Some(ActivityKind::Deposit), None),
+            transfer(ActivityKind::TransferOut),
+            transfer(ActivityKind::TransferOut),
+            transfer(ActivityKind::TransferIn),
+            transfer(ActivityKind::TransferIn),
+            (Some(ActivityKind::Withdrawal), None),
+            (Some(ActivityKind::Deposit), None),
+            (Some(ActivityKind::Deposit), None),
+        ]
+    );
+    assert_eq!(result.rows[3].amount.as_deref(), Some("70.00"));
+}
+
+#[test]
+fn takes_a_trade_price_from_the_cash_when_the_stated_price_disagrees() {
+    let result = interpret(&export(&[
+        // The stated price was converted twice; the cash is what moved.
+        "2021-02-10,10:00:00,,WK0000003CAD,My Crypto,Crypto,Trade,BUY,Purchase of 0.01 BTC,LONG,BTC,BTC,Bitcoin,CAD,0.01,84000.00,10.00,-670.00",
+        // Within 5%: the stated price stays.
+        "2021-02-10,10:00:00,,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 10 shares,LONG,VFV,VFV,Vanguard,CAD,10,100.00,1.00,-1001.00",
+    ]));
+    assert_eq!(result.rows[0].unit_price.as_deref(), Some("66000"));
+    assert_eq!(result.rows[0].fee.as_deref(), Some("10.00"));
+    assert_eq!(result.rows[0].amount.as_deref(), Some("670.00"));
+    assert_eq!(result.rows[1].unit_price.as_deref(), Some("100.00"));
+}
+
+#[test]
+fn reads_the_date_alone_when_the_time_is_missing() {
+    let result = interpret(&export(&[
+        "2026-03-05,,,WK0000001CAD,My TFSA,TFSA,Interest,-,Interest,,,,,CAD,1.00,,,1.00",
+    ]));
+    assert_eq!(result.rows[0].date, at(2026, 3, 5, 0, 0, 0));
 }
 
 #[test]

@@ -583,7 +583,8 @@ mod tests {
         let value = serde_json::to_value(&result).expect("serializes");
         let activities = value["activities"].as_array().expect("activities");
         assert_eq!(activities.len(), 16);
-        assert_eq!(activities[1]["date"], "2026-01-05T05:00:00.000Z");
+        // 14:30:12 in Toronto.
+        assert_eq!(activities[1]["date"], "2026-01-05T19:30:12.000Z");
         assert_eq!(activities[1]["activityType"], "BUY");
         assert_eq!(activities[1]["amount"], "1205.00");
         assert_eq!(activities[1]["accountId"], "WK0000001CAD");
@@ -610,13 +611,15 @@ mod tests {
             json!([
                 { "kind": "unknownType", "sourceRow": 9, "raw": "MysteryEvent" },
                 { "kind": "unknownType", "sourceRow": 10, "raw": "CorporateAction (MERGER)" },
-                { "kind": "unknownType", "sourceRow": 16, "raw": "OptionExercise" },
                 { "kind": "unknownType", "sourceRow": 17, "raw": "LegacyCorporateAction (NAME_CHANGE)" },
                 { "kind": "unknownType", "sourceRow": 18, "raw": "LegacyCorporateAction (NAME_CHANGE)" },
-                { "kind": "unknownType", "sourceRow": 19, "raw": "Correction (ANOMALY)" },
-                { "kind": "unknownType", "sourceRow": 20, "raw": "Correction (WRITE_OFF)" }
+                { "kind": "unknownType", "sourceRow": 19, "raw": "Correction (ANOMALY)" }
             ])
         );
+        // The option contract leaves as an expiry does; the write-off is a fee.
+        assert_eq!(value["activities"][16]["activityType"], "ADJUSTMENT");
+        assert_eq!(value["activities"][16]["subtype"], "OPTION_EXPIRY");
+        assert_eq!(value["activities"][20]["activityType"], "FEE");
         // The staking reward reaches core as asset-backed income in the coin.
         let reward = &value["activities"][12];
         assert_eq!(reward["activityType"], "INTEREST");

@@ -593,8 +593,8 @@ mod tests {
         assert_eq!(deposit.activity_type.as_deref(), Some("DEPOSIT"));
         assert_eq!(deposit.account_id.as_deref(), Some("WK0000001CAD"));
         assert_eq!(deposit.amount, Some(rust_decimal::Decimal::new(15005, 1)));
-        // The date cell reads as the day, made local midnight in the zone.
-        assert_eq!(deposit.date, "2025-01-15T05:00:00.000Z");
+        // The date cell and the time cell (noon) read as one local time.
+        assert_eq!(deposit.date, "2025-01-15T17:00:00.000Z");
         assert!(statement.diagnostics.is_empty());
     }
 
