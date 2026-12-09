@@ -6,6 +6,7 @@ import {
   checkActivitiesImport,
   createAsset,
   importActivities,
+  linkAccountTemplate,
   logger,
   parseCsv,
   previewImportAssets,
@@ -31,6 +32,11 @@ import {
 } from "@/pages/activity/import/utils/asset-review-utils";
 import { validateDraft } from "@/pages/activity/import/utils/draft-utils";
 import { interpretStatementDrafts } from "@/pages/activity/import/utils/statement-drafts";
+import {
+  importerFieldMappings,
+  templateForImporter,
+} from "@/pages/activity/import/utils/statement-importers";
+import { ImportType } from "@/lib/types";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
   getActivityImportProfileForImportContext,
@@ -675,8 +681,11 @@ export function useChatImportSession({
         });
         const hits = countFieldMappingHits(aiFieldMappings, parsed.headers, importProfile);
 
-        const effectiveFieldMappings: Record<string, string | string[]> =
-          hits >= 2
+        // A built-in importer reads every column; only its account and type
+        // columns are kept, for review.
+        const effectiveFieldMappings: Record<string, string | string[]> = mapping.importer
+          ? importerFieldMappings(mapping.importer)
+          : hits >= 2
             ? computeFieldMappings(
                 parsed.headers,
                 aiFieldMappings as Record<string, string | string[]>,
@@ -724,6 +733,7 @@ export function useChatImportSession({
             validAccountIds,
             accountTypeById,
           },
+          mapping.importer,
         );
         if (cancelled) return;
 
@@ -940,11 +950,13 @@ export function useChatImportSession({
               sourceMapping.accountMappings ?? {},
               current.availableAccounts,
             );
-            const fieldMappings = computeFieldMappings(
-              parsed.headers,
-              sourceMapping.fieldMappings as Record<string, string | string[]>,
-              nextProfile,
-            );
+            const fieldMappings = current.importer
+              ? importerFieldMappings(current.importer)
+              : computeFieldMappings(
+                  parsed.headers,
+                  sourceMapping.fieldMappings as Record<string, string | string[]>,
+                  nextProfile,
+                );
             const effectiveParseConfig = {
               ...parseConfig,
               dateFormat: parsed.detectedConfig.dateFormat ?? parseConfig.dateFormat ?? "auto",
@@ -988,6 +1000,7 @@ export function useChatImportSession({
                 validAccountIds,
                 accountTypeById: state.accountTypeById,
               },
+              current.importer,
             );
             if (!nextProfile.assetResolutionEnabled) {
               shouldClearPreview = true;
@@ -1158,7 +1171,16 @@ export function useChatImportSession({
       invalidateSpendingCaches(queryClient);
 
       // Step 4: success path — save template + persist tool result.
-      if (state.accountId) {
+      // A file a built-in importer read links the account to the importer's
+      // template, as picking it in the import wizard does; no mapping is saved.
+      const importerTemplateId = current.importer && templateForImporter(current.importer);
+      if (state.accountId && importerTemplateId) {
+        try {
+          await linkAccountTemplate(state.accountId, importerTemplateId, ImportType.ACTIVITY);
+        } catch (err) {
+          logger.error("Failed to link the importer's template:", err);
+        }
+      } else if (state.accountId) {
         try {
           const accountName =
             current.availableAccounts.find((a) => a.id === state.accountId)?.name ?? "";

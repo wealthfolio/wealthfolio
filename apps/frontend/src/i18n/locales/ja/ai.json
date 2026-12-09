@@ -376,6 +376,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "保存済みテンプレートを使用中",
+    "builtInImporter": "組み込みインポーター",
     "aiMapping": "AIマッピング · {{confidence}}",
     "confidenceHigh": "高",
     "confidenceMedium": "中",

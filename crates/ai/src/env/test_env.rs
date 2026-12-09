@@ -476,6 +476,8 @@ pub struct MockActivityService {
             wealthfolio_core::activities::CashBalanceScope,
         ),
     >,
+    /// The account's saved import mapping; none when unset.
+    pub saved_import_mapping: Option<ImportMappingData>,
 }
 
 #[async_trait]
@@ -578,11 +580,9 @@ impl ActivityServiceTrait for MockActivityService {
         _account_id: String,
         _import_type: String,
     ) -> CoreResult<ImportMappingData> {
-        // Return error to simulate no saved mapping (tests will use auto-detection)
-        Err(wealthfolio_core::errors::DatabaseError::NotFound(
-            "No saved import mapping".to_string(),
-        )
-        .into())
+        // As the service does, an account with nothing saved gets the default
+        // mapping, without a template.
+        Ok(self.saved_import_mapping.clone().unwrap_or_default())
     }
 
     async fn create_activity(&self, _activity: NewActivity) -> CoreResult<Activity> {

@@ -376,6 +376,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "저장된 템플릿 사용 중",
+    "builtInImporter": "기본 제공 가져오기 도구",
     "aiMapping": "AI 매핑 · {{confidence}}",
     "confidenceHigh": "높음",
     "confidenceMedium": "보통",

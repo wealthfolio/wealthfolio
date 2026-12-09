@@ -646,6 +646,8 @@ export interface ImportCsvMappingOutput extends ImportCsvSubmissionResult {
   availableAccounts: ImportCsvAccountOption[];
   /** True when the mapping came from a saved template (no LLM inference). */
   usedSavedProfile?: boolean;
+  /** The built-in importer that reads the file; the mapping then holds only the account. */
+  importer?: string;
 }
 
 // ============================================================================

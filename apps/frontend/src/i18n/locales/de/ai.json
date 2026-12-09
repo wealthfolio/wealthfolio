@@ -388,6 +388,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "Gespeicherte Vorlage wird verwendet",
+    "builtInImporter": "Integrierter Importer",
     "aiMapping": "KI-Zuordnung · {{confidence}}",
     "confidenceHigh": "Hoch",
     "confidenceMedium": "Mittel",

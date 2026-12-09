@@ -16,6 +16,7 @@ const adapterMocks = vi.hoisted(() => ({
   createAsset: vi.fn(),
   importActivities: vi.fn(),
   interpretStatement: vi.fn(),
+  linkAccountTemplate: vi.fn(),
   parseCsv: vi.fn(),
   previewImportAssets: vi.fn(),
   saveAccountImportMapping: vi.fn(),
@@ -230,6 +231,71 @@ describe("useChatImportSession", () => {
       ],
     });
     expect(spendingInvalidationMocks.invalidateSpendingCaches).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the file with the importer the tool names and links its template", async () => {
+    adapterMocks.linkAccountTemplate.mockResolvedValue(undefined);
+    adapterMocks.parseCsv.mockResolvedValue({
+      headers: ["effective_date", "account_id", "activity_type", "net_cash_amount"],
+      rows: [["2026-01-02", "WK1", "MoneyMovement", "10"]],
+      detectedConfig: { defaultCurrency: "CAD" },
+      errors: [],
+      rowCount: 1,
+      detectedImporters: ["wealthsimple"],
+    });
+    adapterMocks.interpretStatement.mockResolvedValue({
+      activities: [
+        {
+          ...(
+            await fakeInterpretStatement(new File([], "x"), {
+              parseConfig: {},
+              mapping: { fieldMappings: {}, activityMappings: {}, symbolMappings: {} },
+            } as unknown as InterpretStatementRequest)
+          ).activities[0],
+          date: "2026-01-02T05:00:00.000Z",
+          activityType: "DEPOSIT",
+          amount: "10",
+          currency: "CAD",
+          accountId: "WK1",
+        },
+      ],
+      diagnostics: [],
+    });
+    const importerMapping: ImportCsvMappingOutput = {
+      ...mapping,
+      csvContent:
+        "effective_date,account_id,activity_type,net_cash_amount\n2026-01-02,WK1,MoneyMovement,10",
+      appliedMapping: {
+        ...mapping.appliedMapping,
+        fieldMappings: {},
+        activityMappings: {},
+      },
+      importer: "wealthsimple",
+    };
+
+    const { result } = renderHook(() => useChatImportSession({ mapping: importerMapping }), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    const request = adapterMocks.interpretStatement.mock.calls[0]?.[1] as InterpretStatementRequest;
+    expect(request.importer).toBe("wealthsimple");
+    expect(request.mapping.fieldMappings).toMatchObject({
+      account: "account_id",
+      activityType: "activity_type",
+    });
+
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    // As picking the importer in the wizard does; no mapping of its own is saved.
+    expect(adapterMocks.linkAccountTemplate).toHaveBeenCalledWith(
+      "acct-1",
+      "system_wealthsimple",
+      "CSV_ACTIVITY",
+    );
+    expect(adapterMocks.saveAccountImportMapping).not.toHaveBeenCalled();
   });
 
   it("saves the repaired mapping used for a successful chat import", async () => {

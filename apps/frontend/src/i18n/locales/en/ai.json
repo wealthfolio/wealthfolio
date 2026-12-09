@@ -388,6 +388,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "Using saved template",
+    "builtInImporter": "Built-in importer",
     "aiMapping": "AI mapping · {{confidence}}",
     "confidenceHigh": "High",
     "confidenceMedium": "Medium",

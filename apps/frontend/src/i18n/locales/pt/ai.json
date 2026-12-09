@@ -418,6 +418,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "Usando modelo salvo",
+    "builtInImporter": "Importador integrado",
     "aiMapping": "Mapeamento por IA · {{confidence}}",
     "confidenceHigh": "Alto",
     "confidenceMedium": "Médio",

@@ -91,6 +91,7 @@ async fn search_activities_returns_each_row_cash_balance() {
             ),
         )]
         .into(),
+        ..Default::default()
     });
 
     let env = Arc::new(env);
