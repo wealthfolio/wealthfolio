@@ -249,6 +249,10 @@ export function validateDraft(
     errors.accountId = [localMessage("activity:validation.account_is_required")];
   }
 
+  if (draft.correctionOf) {
+    errors.general = [localMessage("activity:validation.statement_correction")];
+  }
+
   const accountType = draft.accountId ? accountTypeById?.get(draft.accountId) : undefined;
   const allowedActivityTypes = new Set(getAllowedActivityTypesForAccountType(accountType));
   if (
@@ -478,5 +482,6 @@ export function draftToActivityImport(draft: DraftActivity): ActivityImport {
     comment: draft.comment,
     forceImport: draft.forceImport ?? false,
     isExternal: isTransfer || isCredit ? draft.isExternal : undefined,
+    sourceRecordId: draft.sourceRecordId,
   };
 }

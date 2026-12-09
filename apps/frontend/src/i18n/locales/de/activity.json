@@ -917,7 +917,8 @@
       "reviewActivities": "Aktivitäten prüfen",
       "reviewTransactions": "Transaktionen prüfen",
       "reviewHoldings": "Bestände prüfen",
-      "import": "Importieren"
+      "import": "Importieren",
+      "assignAccounts": "Konten zuordnen"
     },
     "page": {
       "titleActivities": "Aktivitäten importieren",
@@ -963,7 +964,13 @@
       "csvOrExcel": "CSV oder Excel (.xlsx)",
       "removeFile": "Datei entfernen",
       "failedToParse": "Datei konnte nicht gelesen werden",
-      "failedToReparse": "Datei konnte nicht erneut gelesen werden"
+      "failedToReparse": "Datei konnte nicht erneut gelesen werden",
+      "uploadStatementHelp": "CSV- und Excel-Dateien werden Spalte für Spalte zugeordnet; prüfen Sie daher nach dem Hochladen die Parse-Einstellungen unten. OFX- und QFX-Auszüge von Bank- und Kreditkartenkonten werden so gelesen, wie sie sind.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX oder QFX",
+      "statementPreview": "Auszugsvorschau",
+      "ofxDetected": "OFX-Auszug",
+      "ofxDetectedHelp": "Die Felder des Auszugs werden so gelesen, wie sie sind, daher gibt es keine Spalten zuzuordnen. Wählen Sie als Nächstes das Konto für jedes Konto in der Datei.",
+      "statementNotForHoldings": "OFX-Auszüge können nur in Konten importiert werden, die Transaktionen erfassen."
     },
     "parseSettings": {
       "title": "Analyseeinstellungen",
@@ -1507,6 +1514,13 @@
       "transfer": "Bargeldabhebung / Saldoübertragung",
       "refund": "Erstattung",
       "interest": "Zinsen"
+    },
+    "statementAccounts": {
+      "title": "Konten in diesem Auszug",
+      "statementAccount": "Konto im Auszug",
+      "importInto": "Importieren in",
+      "transactions_one": "{{count}} Transaktion",
+      "transactions_other": "{{count}} Transaktionen"
     }
   },
   "validation": {
@@ -1546,7 +1560,8 @@
     "fx_non_negative": "Der Wechselkurs darf nicht negativ sein",
     "transfer_pair": "Ein Transferpaar benötigt beide Seiten; im selben Konto müssen es zwei Währungen sein",
     "more": " (+{{remaining}} weitere)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Bitte geben Sie einen Betrag ein."
+    "amount_is_required_for_deposit_withdrawal_activities": "Bitte geben Sie einen Betrag ein.",
+    "statement_correction": "Dieser Eintrag korrigiert oder löscht eine frühere Transaktion des Auszugs, und Korrekturen werden nicht übernommen. Überspringen Sie diese Zeile und bearbeiten oder löschen Sie die frühere Transaktion von Hand."
   },
   "validationFields": {
     "external": "Externer Transfer",

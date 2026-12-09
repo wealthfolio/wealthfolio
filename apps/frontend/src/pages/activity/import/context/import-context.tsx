@@ -18,6 +18,7 @@ import type {
   ImportMappingData,
   ImportTemplateScope,
   NewAsset,
+  StatementFormat,
 } from "@/lib/types";
 import {
   applyAssetResolution,
@@ -116,6 +117,13 @@ export interface DraftActivity {
   isExternal?: boolean;
   /** Draft-only provenance used to safely recompute an inferred credit boundary. */
   boundaryInference?: "expense-reversal";
+  /** The statement's own id for the row (an OFX FITID scoped to its account). */
+  sourceRecordId?: string;
+  /**
+   * The id of the earlier record this one corrects or deletes. Corrections
+   * aren't applied, so the draft stays a review error until it is skipped.
+   */
+  correctionOf?: string;
 
   isin?: string;
 
@@ -174,6 +182,8 @@ export interface ImportState {
   step: ImportStep;
   stepOrder: ImportStep[];
   file: File | null;
+  /** Set when the file is a typed statement (OFX) rather than a CSV. */
+  statementFormat: StatementFormat | null;
   parseConfig: ParseConfig;
   headers: string[];
   parsedRows: string[][];
@@ -225,6 +235,7 @@ const INITIAL_STATE: ImportState = {
   step: "upload",
   stepOrder: ["upload", "mapping", "assets", "review", "confirm", "result"],
   file: null,
+  statementFormat: null,
   parseConfig: defaultParseConfig,
   headers: [],
   parsedRows: [],
@@ -257,6 +268,7 @@ const INITIAL_STATE: ImportState = {
 
 export type ImportAction =
   | { type: "SET_FILE"; payload: File }
+  | { type: "SET_STATEMENT_FORMAT"; payload: StatementFormat | null }
   | { type: "SET_ACCOUNT_ID"; payload: string }
   | { type: "SET_PARSE_CONFIG"; payload: Partial<ParseConfig> }
   | {
@@ -391,7 +403,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
 
   switch (action.type) {
     case "SET_FILE":
-      return { ...state, file: action.payload };
+      return { ...state, file: action.payload, statementFormat: null };
+
+    case "SET_STATEMENT_FORMAT":
+      return { ...state, statementFormat: action.payload };
 
     case "SET_ACCOUNT_ID":
       return { ...state, accountId: action.payload };
@@ -761,6 +776,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
                 comment: draft.comment,
                 fxRate: draft.fxRate,
                 subtype: draft.subtype,
+                sourceRecordId: draft.sourceRecordId,
               }) satisfies Partial<ActivityImport>,
           ) as ActivityImport[];
 

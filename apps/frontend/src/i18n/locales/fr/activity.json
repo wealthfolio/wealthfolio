@@ -943,7 +943,8 @@
       "reviewActivities": "Vérifier les activités",
       "reviewTransactions": "Vérifier les transactions",
       "reviewHoldings": "Vérifier les positions",
-      "import": "Importer"
+      "import": "Importer",
+      "assignAccounts": "Attribuer les comptes"
     },
     "page": {
       "titleActivities": "Importer des activités",
@@ -990,7 +991,13 @@
       "csvOrExcel": "CSV ou Excel (.xlsx)",
       "removeFile": "Retirer le fichier",
       "failedToParse": "Échec de la lecture du fichier",
-      "failedToReparse": "Échec de la relecture du fichier"
+      "failedToReparse": "Échec de la relecture du fichier",
+      "uploadStatementHelp": "Les fichiers CSV et Excel sont associés colonne par colonne : vérifiez donc les paramètres d’analyse ci-dessous après le téléversement. Les relevés OFX et QFX de comptes bancaires et de cartes de crédit sont lus tels quels.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX ou QFX",
+      "statementPreview": "Aperçu du relevé",
+      "ofxDetected": "Relevé OFX",
+      "ofxDetectedHelp": "Les champs du relevé sont lus tels quels : il n’y a donc aucune colonne à associer. Choisissez ensuite le compte de chaque compte du fichier.",
+      "statementNotForHoldings": "Les relevés OFX ne peuvent être importés que dans des comptes qui suivent les transactions."
     },
     "parseSettings": {
       "title": "Paramètres d'analyse",
@@ -1568,6 +1575,14 @@
       "transfer": "Avance de fonds / Transfert de solde",
       "refund": "Remboursement",
       "interest": "Intérêts"
+    },
+    "statementAccounts": {
+      "title": "Comptes de ce relevé",
+      "statementAccount": "Compte du relevé",
+      "importInto": "Importer dans",
+      "transactions_one": "{{count}} transaction",
+      "transactions_many": "{{count}} transactions",
+      "transactions_other": "{{count}} transactions"
     }
   },
   "validation": {
@@ -1607,7 +1622,8 @@
     "fx_non_negative": "Le taux de change ne peut pas être négatif",
     "transfer_pair": "Un transfert nécessite ses deux côtés, dans deux devises s’ils partagent le même compte",
     "more": " (+{{remaining}} autres)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Veuillez saisir un montant."
+    "amount_is_required_for_deposit_withdrawal_activities": "Veuillez saisir un montant.",
+    "statement_correction": "Cet enregistrement corrige ou supprime une transaction antérieure du relevé, et les corrections ne sont pas appliquées. Ignorez cette ligne, puis modifiez ou supprimez la transaction antérieure à la main."
   },
   "validationFields": {
     "external": "Transfert externe",

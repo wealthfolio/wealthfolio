@@ -44,6 +44,7 @@ import { AssetReviewStep } from "./steps/asset-review-step";
 import { ConfirmStep } from "./steps/confirm-step";
 import { ContextResultStep } from "./steps/context-result-step";
 import { MappingStepUnified } from "./steps/mapping-step-unified";
+import { StatementAccountStep } from "./steps/statement-account-step";
 import { ReviewStep } from "./steps/review-step";
 import { UploadStep } from "./steps/upload-step";
 
@@ -61,6 +62,11 @@ import {
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
+import {
+  buildStatementMapping,
+  statementAccounts,
+  statementAccountsResolved,
+} from "./utils/statement-accounts";
 import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./utils/draft-utils";
 import {
   findMappedActivityType,
@@ -87,6 +93,12 @@ const STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
   review: ReviewStep,
   confirm: ConfirmStep,
   result: ContextResultStep,
+};
+
+// A typed statement (OFX) has fixed columns, so its mapping step only assigns accounts.
+const STATEMENT_STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
+  ...STEP_COMPONENTS,
+  mapping: StatementAccountStep,
 };
 
 function HoldingsAssetReviewStep() {
@@ -126,6 +138,7 @@ export function useStepValidation(
     switch (step) {
       case "upload":
         // Can proceed if file is uploaded and parsed successfully
+        if (isHoldingsMode && state.statementFormat) return false;
         return file !== null && headers.length > 0 && parsedRows.length > 0;
 
       case "mapping": {
@@ -142,6 +155,14 @@ export function useStepValidation(
         // Columns are found with lastIndexOf: when two share a name, draft
         // creation and the preview read the last one, so the check must too.
         if (!mapping) return false;
+        if (state.statementFormat) {
+          // A typed statement maps nothing but its accounts.
+          return statementAccountsResolved(
+            statementAccounts(headers, parsedRows),
+            mapping.accountMappings,
+            new Set((accounts ?? []).map((account) => account.id)),
+          );
+        }
         // Rows skipped in this step don't need their values mapped
         const skippedRows = new Set(state.skippedRowIndexes);
         const keptRows = parsedRows.filter((_, rowIndex) => !skippedRows.has(rowIndex));
@@ -365,6 +386,7 @@ function ImportWizardContent() {
     ],
     [t],
   );
+  const isStatement = state.statementFormat !== null;
 
   const HOLDINGS_STEPS: WizardStep[] = useMemo(
     () => [
@@ -463,14 +485,25 @@ function ImportWizardContent() {
   ]);
 
   // Select the appropriate steps and components based on mode
+  // A typed statement's mapping step only assigns accounts; the list stays
+  // memoized because the step order is synced from it.
+  const activitySteps = useMemo(() => {
+    const base = isTransactionImport ? TRANSACTION_STEPS : STEPS;
+    if (!isStatement) return base;
+    return base.map((step) =>
+      step.id === "mapping" ? { ...step, label: t("activity:import.steps.assignAccounts") } : step,
+    );
+  }, [STEPS, TRANSACTION_STEPS, isStatement, isTransactionImport, t]);
   const steps = isHoldingsMode
     ? holdingsHasAssets
       ? HOLDINGS_STEPS
       : HOLDINGS_STEPS_CASH_ONLY
-    : isTransactionImport
-      ? TRANSACTION_STEPS
-      : STEPS;
-  const stepComponents = isHoldingsMode ? HOLDINGS_STEP_COMPONENTS : STEP_COMPONENTS;
+    : activitySteps;
+  const stepComponents = isHoldingsMode
+    ? HOLDINGS_STEP_COMPONENTS
+    : isStatement
+      ? STATEMENT_STEP_COMPONENTS
+      : STEP_COMPONENTS;
 
   useEffect(() => {
     dispatch(setStepOrder([...steps.map((step) => step.id), "result"]));
@@ -497,7 +530,18 @@ function ImportWizardContent() {
     void (async () => {
       if (!canGoNext) return;
 
-      if (state.step === "upload" && state.headers.length > 0 && !isHoldingsMode) {
+      if (state.step === "upload" && state.statementFormat && !isHoldingsMode) {
+        dispatch(
+          setMapping(
+            buildStatementMapping(
+              statementAccounts(state.headers, state.parsedRows),
+              state.accountId,
+              accounts ?? [],
+              state.mapping,
+            ),
+          ),
+        );
+      } else if (state.step === "upload" && state.headers.length > 0 && !isHoldingsMode) {
         const mergedFieldMappings = computeFieldMappings(
           state.headers,
           state.mapping?.fieldMappings,
@@ -647,6 +691,7 @@ function ImportWizardContent() {
     dispatch,
     canGoNext,
     state.step,
+    state.statementFormat,
     state.headers,
     state.mapping,
     state.accountId,
@@ -692,7 +737,9 @@ function ImportWizardContent() {
   const getNextLabel = useCallback(() => {
     switch (state.step) {
       case "upload":
-        return t("activity:import.toolbar.configureMapping");
+        return isStatement
+          ? t("activity:import.steps.assignAccounts")
+          : t("activity:import.toolbar.configureMapping");
       case "mapping":
         if (isTransactionImport) return t("activity:import.steps.reviewTransactions");
         if (isHoldingsMode && !holdingsHasAssets) return t("activity:import.steps.reviewHoldings");
@@ -710,6 +757,7 @@ function ImportWizardContent() {
     }
   }, [
     state.step,
+    isStatement,
     isHoldingsMode,
     holdingsHasAssets,
     isTransactionImport,

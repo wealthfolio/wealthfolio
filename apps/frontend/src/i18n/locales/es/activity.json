@@ -943,7 +943,8 @@
       "reviewActivities": "Revisar actividades",
       "reviewTransactions": "Revisar transacciones",
       "reviewHoldings": "Revisar posiciones",
-      "import": "Importar"
+      "import": "Importar",
+      "assignAccounts": "Asignar cuentas"
     },
     "page": {
       "titleActivities": "Importar actividades",
@@ -990,7 +991,13 @@
       "csvOrExcel": "CSV o Excel (.xlsx)",
       "removeFile": "Eliminar archivo",
       "failedToParse": "No se pudo leer el archivo",
-      "failedToReparse": "No se pudo volver a leer el archivo"
+      "failedToReparse": "No se pudo volver a leer el archivo",
+      "uploadStatementHelp": "Los archivos CSV y Excel se asignan columna por columna, así que revisa la configuración de análisis de abajo después de subirlos. Los extractos OFX y QFX de cuentas bancarias y tarjetas de crédito se leen tal cual.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX o QFX",
+      "statementPreview": "Vista previa del extracto",
+      "ofxDetected": "Extracto OFX",
+      "ofxDetectedHelp": "Los campos del extracto se leen tal cual, así que no hay columnas que asignar. A continuación, elige la cuenta para cada cuenta del archivo.",
+      "statementNotForHoldings": "Los extractos OFX solo se pueden importar en cuentas que registran transacciones."
     },
     "parseSettings": {
       "title": "Configuración de análisis",
@@ -1568,6 +1575,14 @@
       "transfer": "Adelanto de efectivo / Transferencia de saldo",
       "refund": "Devolución",
       "interest": "Intereses"
+    },
+    "statementAccounts": {
+      "title": "Cuentas de este extracto",
+      "statementAccount": "Cuenta en el extracto",
+      "importInto": "Importar en",
+      "transactions_one": "{{count}} transacción",
+      "transactions_many": "{{count}} transacciones",
+      "transactions_other": "{{count}} transacciones"
     }
   },
   "validation": {
@@ -1607,7 +1622,8 @@
     "fx_non_negative": "El tipo de cambio no puede ser negativo",
     "transfer_pair": "Una transferencia necesita ambas partes, en dos divisas si comparten cuenta",
     "more": " (+{{remaining}} más)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Introduce un importe."
+    "amount_is_required_for_deposit_withdrawal_activities": "Introduce un importe.",
+    "statement_correction": "Este registro corrige o elimina una transacción anterior del extracto, y las correcciones no se aplican. Omite esta fila y luego edita o elimina la transacción anterior a mano."
   },
   "validationFields": {
     "external": "Transferencia externa",

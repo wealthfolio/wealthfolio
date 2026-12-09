@@ -54,6 +54,7 @@ function interpreted(overrides: Partial<InterpretedActivity>): InterpretedActivi
     accountId: null,
     comment: null,
     isExternal: null,
+    sourceRecordId: null,
     ...overrides,
   };
 }
@@ -315,6 +316,14 @@ describe("drafts from interpreted rows", () => {
     expect(draft.providerSymbol).toBe("SHOP.TO");
     expect(draftToActivityImport(draft).providerId).toBe("YAHOO");
     expect(draftToActivityImport(draft).providerSymbol).toBe("SHOP.TO");
+  });
+
+  it("carries a statement's own record id into the final import payload", () => {
+    const draft = {
+      ...createSingleDraft({ activityType: ActivityType.DEPOSIT, amount: "10", currency: "USD" }),
+      sourceRecordId: "ofx:cc:4500000000001234:C-1",
+    };
+    expect(draftToActivityImport(draft).sourceRecordId).toBe("ofx:cc:4500000000001234:C-1");
   });
 
   it("uses a tax column as the cash amount for standalone tax activities", () => {

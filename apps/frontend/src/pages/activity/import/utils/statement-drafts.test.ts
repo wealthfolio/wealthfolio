@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InterpretedActivity } from "@/lib/types";
+import { validateDraft } from "./draft-utils";
 import {
   buildInterpretStatementRequest,
   draftsFromStatement,
@@ -33,6 +34,7 @@ function activity(overrides: Partial<InterpretedActivity>): InterpretedActivity 
     accountId: null,
     comment: null,
     isExternal: null,
+    sourceRecordId: null,
     ...overrides,
   };
 }
@@ -116,6 +118,32 @@ describe("draftsFromStatement", () => {
   it("validates each draft", () => {
     expect(draftFor({ activityType: null }).status).toBe("error");
     expect(draftFor({}).status).toBe("valid");
+  });
+
+  it("keeps the statement's own id for the row", () => {
+    expect(draftFor({ sourceRecordId: "ofx:bank:1:2:3" }).sourceRecordId).toBe("ofx:bank:1:2:3");
+    expect(draftFor({}).sourceRecordId).toBeUndefined();
+  });
+
+  it("makes a correction record a review error that stays after an edit", () => {
+    const [original, correction] = draftsFromStatement(
+      {
+        activities: [
+          activity({ sourceRow: 0, sourceRecordId: "ofx:cc:1:A" }),
+          activity({ sourceRow: 1, sourceRecordId: "ofx:cc:1:B" }),
+        ],
+        diagnostics: [{ kind: "correction", sourceRow: 1, action: "REPLACE", correctedId: "A" }],
+      },
+      context,
+    );
+    expect(original.status).toBe("valid");
+    expect(correction.status).toBe("error");
+    expect(correction.correctionOf).toBe("A");
+    expect(correction.localErrorMessages?.general?.[0]?.key).toBe(
+      "activity:validation.statement_correction",
+    );
+    // Review re-validates edited drafts; the correction is still not applied.
+    expect(validateDraft({ ...correction, amount: "5" }).status).toBe("error");
   });
 });
 

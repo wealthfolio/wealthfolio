@@ -42,6 +42,7 @@ import type { TFunction } from "i18next";
 import { CSVFileViewer, type CSVLine } from "../components/csv-file-viewer";
 import { FileDropzone } from "../components/file-dropzone";
 import { HelpTooltip } from "../components/help-tooltip";
+import { ImportAlert } from "../components/import-alert";
 import {
   setAccountId,
   setFile,
@@ -49,6 +50,7 @@ import {
   setParseConfig,
   setParsedData,
   setSelectedTemplate,
+  setStatementFormat,
   setSuppressLinkedTemplate,
 } from "../context/import-actions";
 import { useImportContext, type ParseConfig } from "../context/import-context";
@@ -71,7 +73,6 @@ import {
   importerForTemplate,
   templateForImporter,
 } from "../utils/statement-importers";
-import { ImportAlert } from "../components/import-alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { badgeVariants } from "@wealthfolio/ui";
 
@@ -179,10 +180,12 @@ function CsvPreviewTabs({
   file,
   headers,
   rows,
+  isStatement,
 }: {
   file: File;
   headers: string[];
   rows: string[][];
+  isStatement: boolean;
 }) {
   const { t } = useTranslation();
   const [csvLines, setCsvLines] = useState<CSVLine[] | null>(null);
@@ -209,7 +212,9 @@ function CsvPreviewTabs({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <CardTitle className="text-sm font-medium">
-                {t("activity:import.upload.csvPreview")}
+                {isStatement
+                  ? t("activity:import.upload.statementPreview")
+                  : t("activity:import.upload.csvPreview")}
               </CardTitle>
               <span className="text-muted-foreground text-xs">
                 {t("activity:import.upload.rows", { count: rows.length })}
@@ -590,6 +595,9 @@ function TemplateSelector({
 // ─────────────────────────────────────────────────────────────────────────────
 // Upload Step Component
 // ─────────────────────────────────────────────────────────────────────────────
+
+// OFX and QFX statements are read as typed records, so activity imports take them too.
+const ACTIVITY_FILE_ACCEPT = `${FILE_ACCEPT},.ofx,.qfx,application/x-ofx,application/ofx,application/vnd.intu.qfx,application/x-qfx`;
 
 export function UploadStep() {
   const { state, dispatch } = useImportContext();
@@ -1009,6 +1017,7 @@ export function UploadStep() {
     onSuccess: (result, { isLatestParse }) => {
       if (!isLatestParse()) return;
       setParseError(null);
+      dispatch(setStatementFormat(result.format ?? null));
       dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
       dispatch(setParseConfig(mergeDetectedParseConfig(state.parseConfig, result.detectedConfig)));
     },
@@ -1061,7 +1070,14 @@ export function UploadStep() {
     [dispatch, startParse, state.file, state.parseConfig, t],
   );
 
-  const hasParseErrors = parseError !== null;
+  const isStatement = state.statementFormat !== null;
+  // Holdings imports read position tables; a typed statement holds transactions.
+  const fileError =
+    parseError ??
+    (isStatement && importType === ImportType.HOLDINGS
+      ? t("activity:import.upload.statementNotForHoldings")
+      : null);
+  const hasParseErrors = fileError !== null;
   const fileParsed = state.file !== null && state.headers.length > 0;
   const selectedImporter = importerForTemplate(effectiveSelectedTemplateId);
   const selectedImporterName = templates.find((t) => t.id === effectiveSelectedTemplateId)?.name;
@@ -1130,78 +1146,101 @@ export function UploadStep() {
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground text-2xs font-mono tabular-nums">02</span>
             <h2 className="text-sm font-semibold">{t("activity:import.upload.uploadCsv")}</h2>
-            <HelpTooltip content={t("activity:import.upload.uploadCsvHelp")} />
+            <HelpTooltip
+              content={
+                importType === ImportType.ACTIVITY
+                  ? t("activity:import.upload.uploadStatementHelp")
+                  : t("activity:import.upload.uploadCsvHelp")
+              }
+            />
           </div>
           <div className="h-29">
             <FileDropzone
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              accept={FILE_ACCEPT}
+              accept={importType === ImportType.ACTIVITY ? ACTIVITY_FILE_ACCEPT : FILE_ACCEPT}
+              formatHint={
+                importType === ImportType.ACTIVITY
+                  ? t("activity:import.upload.csvExcelOrOfx")
+                  : undefined
+              }
               isValid={!hasParseErrors}
-              error={parseError}
+              error={fileError}
             />
           </div>
-          {state.file && parseError && (
+          {state.file && fileError && (
             <p role="alert" className="text-destructive text-xs">
-              {parseError}
+              {fileError}
             </p>
           )}
         </div>
       </div>
 
-      {/* Select Format */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-muted-foreground text-2xs font-mono tabular-nums">03</span>
-          <h2 className="text-sm font-semibold">{t("activity:import.upload.selectFormat")}</h2>
-          <span className="text-muted-foreground text-2xs rounded border px-1.5 py-px leading-none">
-            {t("activity:import.upload.optional")}
-          </span>
-        </div>
-        <TemplateSelector
-          templates={templates}
-          selectedTemplateId={effectiveSelectedTemplateId}
-          onSelect={handleTemplateSelect}
-          onClear={
-            isDefaultActivityTemplateId(effectiveSelectedTemplateId)
-              ? undefined
-              : handleTemplateClear
-          }
-          config={state.parseConfig}
-          onConfigChange={handleConfigChange}
-          hasConfigErrors={hasParseErrors}
+      {/* Select Format: a typed statement has no columns or parse settings to choose */}
+      {isStatement && !hasParseErrors ? (
+        <ImportAlert
+          variant="info"
+          size="sm"
+          title={t("activity:import.upload.ofxDetected")}
+          description={t("activity:import.upload.ofxDetectedHelp")}
+          icon={Icons.FileText}
         />
-        {fileParsed && selectedImporter && !state.detectedImporters.includes(selectedImporter) && (
-          <ImportAlert
-            variant="warning"
-            size="sm"
-            className="mb-0"
-            title={t("activity:import.importer.mismatchTitle", { name: selectedImporterName })}
-            description={t("activity:import.importer.mismatchDescription")}
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground text-2xs font-mono tabular-nums">03</span>
+            <h2 className="text-sm font-semibold">{t("activity:import.upload.selectFormat")}</h2>
+            <span className="text-muted-foreground text-2xs rounded border px-1.5 py-px leading-none">
+              {t("activity:import.upload.optional")}
+            </span>
+          </div>
+          <TemplateSelector
+            templates={templates}
+            selectedTemplateId={effectiveSelectedTemplateId}
+            onSelect={handleTemplateSelect}
+            onClear={
+              isDefaultActivityTemplateId(effectiveSelectedTemplateId)
+                ? undefined
+                : handleTemplateClear
+            }
+            config={state.parseConfig}
+            onConfigChange={handleConfigChange}
+            hasConfigErrors={hasParseErrors}
           />
-        )}
-        {fileParsed && !selectedImporter && detectedImporterTemplate && (
-          <ImportAlert
-            variant="info"
-            size="sm"
-            className="mb-0"
-            title={t("activity:import.importer.offerTitle", {
-              name: detectedImporterTemplate.name,
-            })}
-            description={t("activity:import.importer.offerDescription")}
-          >
-            <Button
+          {fileParsed &&
+            selectedImporter &&
+            !state.detectedImporters.includes(selectedImporter) && (
+              <ImportAlert
+                variant="warning"
+                size="sm"
+                className="mb-0"
+                title={t("activity:import.importer.mismatchTitle", { name: selectedImporterName })}
+                description={t("activity:import.importer.mismatchDescription")}
+              />
+            )}
+          {fileParsed && !selectedImporter && detectedImporterTemplate && (
+            <ImportAlert
+              variant="info"
               size="sm"
-              variant="outline"
-              className="mt-2"
-              onClick={() => void handleTemplateSelect(detectedImporterTemplate.id)}
+              className="mb-0"
+              title={t("activity:import.importer.offerTitle", {
+                name: detectedImporterTemplate.name,
+              })}
+              description={t("activity:import.importer.offerDescription")}
             >
-              {t("activity:import.importer.offerAction", { name: detectedImporterTemplate.name })}
-            </Button>
-          </ImportAlert>
-        )}
-      </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => void handleTemplateSelect(detectedImporterTemplate.id)}
+              >
+                {t("activity:import.importer.offerAction", { name: detectedImporterTemplate.name })}
+              </Button>
+            </ImportAlert>
+          )}
+        </div>
+      )}
 
       {/* CSV Preview */}
       {state.file && state.headers.length > 0 && (
@@ -1211,6 +1250,7 @@ export function UploadStep() {
           file={state.file}
           headers={state.headers}
           rows={state.parsedRows}
+          isStatement={isStatement}
         />
       )}
     </div>
