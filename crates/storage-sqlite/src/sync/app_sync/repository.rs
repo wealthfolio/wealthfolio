@@ -2196,16 +2196,19 @@ fn model_to_sql_fields<T: serde::Serialize>(
 /// to drop.
 fn lift_shared_categories_to_top_level(conn: &mut SqliteConnection) -> Result<()> {
     use crate::schema::{allocation_target_weights as weights, taxonomy_categories};
-    let shared: Vec<(String, String)> = taxonomy_categories::table
-        .filter(taxonomy_categories::taxonomy_id.eq_any(TOP_LEVEL_TARGET_TAXONOMY_IDS.to_vec()))
+    // Driven from the weights, so each one costs a primary-key lookup rather
+    // than every nested category costing a scan of the weights.
+    let shared: Vec<(String, String)> = weights::table
+        .inner_join(
+            taxonomy_categories::table.on(taxonomy_categories::taxonomy_id
+                .eq(weights::taxonomy_id)
+                .and(taxonomy_categories::id.eq(weights::category_id))),
+        )
+        .filter(weights::taxonomy_id.eq_any(TOP_LEVEL_TARGET_TAXONOMY_IDS.to_vec()))
+        .filter(weights::target_bps.gt(0))
         .filter(taxonomy_categories::parent_id.is_not_null())
-        .filter(diesel::dsl::exists(
-            weights::table
-                .filter(weights::taxonomy_id.eq(taxonomy_categories::taxonomy_id))
-                .filter(weights::category_id.eq(taxonomy_categories::id))
-                .filter(weights::target_bps.gt(0)),
-        ))
         .select((taxonomy_categories::taxonomy_id, taxonomy_categories::id))
+        .distinct()
         .load(conn)
         .map_err(StorageError::from)?;
 
