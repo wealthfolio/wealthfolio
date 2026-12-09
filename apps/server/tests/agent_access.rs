@@ -375,8 +375,8 @@ async fn mcp_pat_lifecycle() {
         .collect();
     assert_eq!(
         tools.len(),
-        46,
-        "read-only catalog must expose 46 tools (including Spending reads and proposals): {names:?}"
+        47,
+        "read-only catalog must expose 47 tools (including Spending reads and proposals): {names:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -570,8 +570,8 @@ async fn mcp_write_scoped_token_sees_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         tools.len(),
-        83,
-        "full-scope token must see all 83 tools: {names:?}"
+        84,
+        "full-scope token must see all 84 tools: {names:?}"
     );
     for name in [
         "list_categorization_rules",
