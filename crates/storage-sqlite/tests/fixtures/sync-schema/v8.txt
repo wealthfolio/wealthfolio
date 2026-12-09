@@ -1,47 +1,50 @@
 # Synced types and columns at sync version 8. Written by tests/sync_version_guard.rs; do not edit.
-type account -> accounts
-type activity -> activities
-type activity_import_profile -> import_account_templates
-type activity_taxonomy_assignment -> activity_taxonomy_assignments
-type addon_storage -> addon_storage
-type ai_message -> ai_messages
-type ai_thread -> ai_threads
-type ai_thread_tag -> ai_thread_tags
-type allocation_target -> allocation_targets
-type allocation_target_constraint -> allocation_target_constraints
-type allocation_target_weight -> allocation_target_weights
-type app_preference -> app_settings
-type asset -> assets
-type asset_taxonomy_assignment -> asset_taxonomy_assignments
-type budget_group -> budget_groups
-type budget_group_assignment -> budget_group_assignments
-type budget_rollover_setting -> budget_rollover_settings
-type budget_target -> budget_targets
-type contribution_limit -> contribution_limits
-type custom_provider -> market_data_custom_providers
-type custom_taxonomy -> taxonomies
-type entity_image -> entity_images
-type goal -> goals
-type goal_plan -> goal_plans
-type goals_allocation -> goals_allocation
-type import_run -> import_runs
-type import_template -> import_templates
-type platform -> platforms
-type portfolio -> portfolios
-type portfolio_account -> portfolio_accounts
-type quote -> quotes
-type snapshot -> holdings_snapshots
-type spending_activity_event -> spending_activity_events
-type spending_activity_payee -> spending_activity_payees
-type spending_activity_split -> spending_activity_splits
-type spending_categorization_rule -> spending_categorization_rules
-type spending_event -> spending_events
-type spending_event_type -> spending_event_types
-type spending_payee -> spending_payees
-type spending_payee_merge -> spending_payee_merges
-type spending_preset_rule_deletion -> spending_preset_rule_deletions
-type spending_setting -> app_settings
-type spending_subscription -> spending_subscriptions
+type account
+type activity
+type activity_import_profile
+type activity_taxonomy_assignment
+type addon_storage
+type ai_message
+type ai_thread
+type ai_thread_tag
+type allocation_target
+type allocation_target_constraint
+type allocation_target_weight
+type app_preference
+type asset
+type asset_logo
+type asset_taxonomy_assignment
+type broker_activity_user_patch
+type budget_group
+type budget_group_assignment
+type budget_rollover_setting
+type budget_target
+type contribution_limit
+type contribution_limit_v2
+type custom_provider
+type custom_taxonomy
+type entity_image
+type goal
+type goal_plan
+type goals_allocation
+type import_run
+type import_template
+type platform
+type portfolio
+type portfolio_account
+type quote
+type snapshot
+type spending_activity_event
+type spending_activity_payee
+type spending_activity_split
+type spending_categorization_rule
+type spending_event
+type spending_event_type
+type spending_payee
+type spending_payee_merge
+type spending_preset_rule_deletion
+type spending_setting
+type spending_subscription
 table accounts: account_number, account_type, created_at, currency, group, id, is_active, is_archived, is_default, meta, name, platform_id, provider, provider_account_id, tracking_mode, updated_at
 table activities: account_id, activity_date, activity_type, activity_type_override, amount, asset_id, created_at, currency, description, fee, fx_rate, id, idempotency_key, import_run_id, is_user_modified, metadata, needs_review, notes, quantity, settlement_date, source_group_id, source_record_id, source_system, source_type, status, subtype, tax, unit_price, updated_at
 table activity_taxonomy_assignments: activity_id, category_id, created_at, id, source, taxonomy_id, updated_at, weight
