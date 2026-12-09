@@ -155,7 +155,17 @@ pub fn interpret_statement(
             )))
         })?),
     };
-    let parsed = parse_csv(content, &request.parse_config)?;
+    // An importer reads numbers as the export writes them, so a workbook's
+    // number cells are written with a point whatever the upload settings say.
+    let parse_config = match importer {
+        Some(_) => ParseConfig {
+            decimal_separator: None,
+            thousands_separator: None,
+            ..request.parse_config.clone()
+        },
+        None => request.parse_config.clone(),
+    };
+    let parsed = parse_csv(content, &parse_config)?;
     let table = StatementInput::Table(StatementTable {
         headers: &parsed.headers,
         rows: &parsed.rows,

@@ -564,8 +564,8 @@ mod tests {
             text("G2", "MoneyMovement"),
             text("H2", "EFT"),
             text("N2", "CAD"),
-            r#"<c r="O2"><v>1500</v></c>"#.to_string(),
-            r#"<c r="R2"><v>1500</v></c>"#.to_string(),
+            r#"<c r="O2"><v>1500.5</v></c>"#.to_string(),
+            r#"<c r="R2"><v>1500.5</v></c>"#.to_string(),
         ]
         .concat();
         let content = workbook(
@@ -579,9 +579,12 @@ mod tests {
         let parsed = parse_csv(&content, &ParseConfig::default()).unwrap();
         assert_eq!(parsed.detected_importers, vec!["wealthsimple"]);
 
+        // Comma decimals chosen for another file must not change the export's
+        // numbers: the cell is still 1500.5, not 15005.
         let request: crate::activities::InterpretStatementRequest =
             serde_json::from_value(serde_json::json!({
                 "importer": "wealthsimple",
+                "parseConfig": { "decimalSeparator": ",", "thousandsSeparator": "." },
                 "timezone": "America/Toronto"
             }))
             .unwrap();
@@ -589,7 +592,7 @@ mod tests {
         let deposit = &statement.activities[0];
         assert_eq!(deposit.activity_type.as_deref(), Some("DEPOSIT"));
         assert_eq!(deposit.account_id.as_deref(), Some("WK0000001CAD"));
-        assert_eq!(deposit.amount, Some(rust_decimal::Decimal::from(1500)));
+        assert_eq!(deposit.amount, Some(rust_decimal::Decimal::new(15005, 1)));
         // The date cell reads as the day, made local midnight in the zone.
         assert_eq!(deposit.date, "2025-01-15T05:00:00.000Z");
         assert!(statement.diagnostics.is_empty());
