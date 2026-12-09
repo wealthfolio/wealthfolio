@@ -3419,10 +3419,17 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     {
                         Ok(count) => {
                             if count > 0 {
+                                // Sync the row as saved: an update keeps columns the
+                                // upsert does not set, such as the description.
+                                let stored = activities::table
+                                    .find(&activity_db.id)
+                                    .select(ActivityDB::as_select())
+                                    .first::<ActivityDB>(tx.conn())
+                                    .map_err(StorageError::from)?;
                                 if will_update {
-                                    tx.update(&activity_db)?;
+                                    tx.update(&stored)?;
                                 } else {
-                                    tx.insert(&activity_db)?;
+                                    tx.insert(&stored)?;
                                 }
 
                                 existing_by_id.insert(activity_db.id.clone(), 0);
@@ -8893,7 +8900,7 @@ mod tests {
     }
 
     /// The migration's outbox statement matches the events the app writes: a
-    /// pending create written before the copy gains the description.
+    /// pending create an older app wrote, without the description, gains it.
     #[tokio::test]
     async fn the_description_migration_updates_pending_activity_events() {
         let (pool, writer, _dir) = setup_db();
@@ -8908,6 +8915,14 @@ mod tests {
             .set(activities::description.eq("CARD TESCO 3021"))
             .execute(&mut conn)
             .expect("copy");
+        // Apps before the field wrote no description.
+        diesel::sql_query(
+            "UPDATE sync_outbox SET payload = json_remove(payload, '$.description') \
+             WHERE entity_id = ?",
+        )
+        .bind::<diesel::sql_types::Text, _>(&id)
+        .execute(&mut conn)
+        .expect("older app's event");
 
         const UP: &str =
             include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
@@ -8994,10 +9009,11 @@ mod tests {
         assert_eq!(stored.notes.as_deref(), Some("My note"));
     }
 
-    /// A manual activity without a description leaves the field out of its
-    /// sync payload, so a device on an older version still accepts it.
+    /// A manual activity without a description still sends the field, so a
+    /// receiver does not take it for an older app's create. Older apps never
+    /// get it: the cloud stops their download before this sync version.
     #[tokio::test]
-    async fn a_manual_activity_payload_leaves_the_description_out() {
+    async fn a_manual_activity_payload_sends_an_empty_description() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
@@ -9013,7 +9029,7 @@ mod tests {
             .expect("activity outbox");
         assert_eq!(payloads.len(), 1);
         let payload: serde_json::Value = serde_json::from_str(&payloads[0]).expect("outbox JSON");
-        assert!(payload.get("description").is_none());
+        assert_eq!(payload.get("description"), Some(&serde_json::Value::Null));
         assert!(payload.get("notes").is_some());
     }
 
