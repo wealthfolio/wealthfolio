@@ -24892,16 +24892,19 @@ pub(crate) mod tests {
             match reference {
                 Some("WK0000001CAD") => Some("tfsa".to_string()),
                 Some("WK0000002CAD") => Some("rrsp".to_string()),
+                Some("WK0000003CAD") => Some("crypto".to_string()),
                 other => panic!("unmapped account {other:?}"),
             }
         }
 
         /// What asset review settles for each of the fixtures' securities.
-        fn reviewed_asset(symbol: &str) -> (&'static str, &'static str, &'static str) {
+        fn reviewed_asset(symbol: &str) -> (&'static str, Option<&'static str>, &'static str) {
             match symbol {
-                "VFV" => ("asset-vfv", "XTSE", "CAD"),
-                "ZWC" => ("asset-zwc", "XTSE", "CAD"),
-                "AAPL" => ("asset-aapl", "XNAS", "USD"),
+                "VFV" => ("asset-vfv", Some("XTSE"), "CAD"),
+                "ZWC" => ("asset-zwc", Some("XTSE"), "CAD"),
+                "AAPL" => ("asset-aapl", Some("XNAS"), "USD"),
+                "ETH" => ("asset-eth", None, "USD"),
+                "SOL" => ("asset-sol", None, "USD"),
                 other => panic!("no asset for {other}"),
             }
         }
@@ -24942,9 +24945,12 @@ pub(crate) mod tests {
                         account_id: account_for(row.account_id.as_deref()),
                         account_name: None,
                         symbol_name: row.symbol_name,
-                        exchange_mic: asset.map(|(_, mic, _)| mic.to_string()),
+                        exchange_mic: asset.and_then(|(_, mic, _)| mic.map(str::to_string)),
                         quote_ccy: asset.map(|(_, _, ccy)| ccy.to_string()),
-                        instrument_type: asset.map(|_| "EQUITY".to_string()),
+                        // The importer's type where it gives one.
+                        instrument_type: row
+                            .instrument_type
+                            .or_else(|| asset.map(|_| "EQUITY".to_string())),
                         quote_mode: row.quote_mode,
                         provider_id: row.provider_id,
                         provider_symbol: row.provider_symbol,
@@ -24990,6 +24996,7 @@ pub(crate) mod tests {
             let account_service = Arc::new(MockAccountService::new());
             account_service.add_account(create_test_account("tfsa", "CAD"));
             account_service.add_account(create_test_account("rrsp", "CAD"));
+            account_service.add_account(create_test_account("crypto", "CAD"));
             let asset_service = Arc::new(MockAssetService::new());
             for (id, symbol, mic, currency) in [
                 ("asset-vfv", "VFV", "XTSE", "CAD"),
@@ -25002,6 +25009,15 @@ pub(crate) mod tests {
                     Some(mic),
                     Some(InstrumentType::Equity),
                     currency,
+                ));
+            }
+            for (id, symbol) in [("asset-eth", "ETH"), ("asset-sol", "SOL")] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    None,
+                    Some(InstrumentType::Crypto),
+                    "USD",
                 ));
             }
             let repository = Arc::new(MockActivityRepository::new());
@@ -25088,6 +25104,62 @@ pub(crate) mod tests {
         #[tokio::test]
         async fn reimport_and_overlap_berlin() {
             reimports_nothing_already_imported("Europe/Berlin").await;
+        }
+
+        /// The crypto account's rows: a staking reward is income paid in the
+        /// coin, and coins sent to or received from a wallet elsewhere are
+        /// external transfers, which core links to nothing.
+        #[tokio::test]
+        async fn crypto_rows_import_as_staking_income_and_external_transfers() {
+            // Its units correction stays in review, so it isn't sent.
+            let crypto = rearranged(&fixture("edge-cases.csv"), |rows| {
+                rows.iter()
+                    .filter(|row| row.contains("WK0000003CAD") && !row.contains("ANOMALY"))
+                    .map(|row| row.to_string())
+                    .collect()
+            });
+            let harness = harness();
+            let result = harness
+                .service
+                .import_activities(interpret(&crypto, "America/Toronto"))
+                .await
+                .expect("import runs");
+            assert_eq!(result.summary.imported, 4, "{:?}", result.summary);
+            // The mock repository doesn't store subtypes; the import result
+            // shows what core validated.
+            let reward = result
+                .activities
+                .iter()
+                .find(|activity| {
+                    activity.activity_type == crate::activities::ACTIVITY_TYPE_INTEREST
+                })
+                .expect("staking reward");
+            assert_eq!(reward.errors, None);
+            assert_eq!(reward.subtype.as_deref(), Some("STAKING_REWARD"));
+
+            let stored = harness.stored();
+            let reward = stored
+                .iter()
+                .find(|activity| {
+                    activity.activity_type == crate::activities::ACTIVITY_TYPE_INTEREST
+                })
+                .expect("staking reward stored");
+            assert_eq!(reward.asset_id.as_deref(), Some("asset-eth"));
+            assert_eq!(reward.quantity, Some(dec!(0.0012)));
+
+            let transfers: Vec<&Activity> = stored
+                .iter()
+                .filter(|activity| {
+                    activity.activity_type == ACTIVITY_TYPE_TRANSFER_IN
+                        || activity.activity_type == ACTIVITY_TYPE_TRANSFER_OUT
+                })
+                .collect();
+            assert_eq!(transfers.len(), 2);
+            for transfer in transfers {
+                assert!(transfer.is_external_transfer(), "{transfer:?}");
+                assert_eq!(transfer.source_group_id, None);
+                assert_eq!(transfer.asset_id.as_deref(), Some("asset-sol"));
+            }
         }
 
         fn fx_metadata(activity: &Activity) -> Option<&serde_json::Value> {
