@@ -228,13 +228,15 @@ export function setIsValidating(value: boolean): ImportAction {
 }
 
 /**
- * Track the template currently applied in the mapping step.
+ * Track the template currently applied in the mapping step. `automatic` marks
+ * an importer picked for the file rather than by the user.
  */
 export function setSelectedTemplate(
   id: string | null,
   scope: ImportTemplateScope | null,
+  automatic = false,
 ): ImportAction {
-  return { type: "SET_SELECTED_TEMPLATE", payload: { id, scope } };
+  return { type: "SET_SELECTED_TEMPLATE", payload: { id, scope, automatic } };
 }
 
 /**

@@ -640,8 +640,12 @@ export function UploadStep() {
     return () => ticket === latestParseRef.current;
   }, []);
 
+  const latestApplyRef = useRef(0);
   const applyTemplate = useCallback(
-    async (picked: ImportTemplateData, options?: { selectTemplate?: boolean }) => {
+    async (
+      picked: ImportTemplateData,
+      options?: { selectTemplate?: boolean; automatic?: boolean },
+    ) => {
       const selectTemplate = options?.selectTemplate ?? true;
       // An importer reads the file as the export writes it: default settings.
       const isImporter = importerForTemplate(picked.id) !== undefined;
@@ -658,6 +662,9 @@ export function UploadStep() {
 
       // Re-parse with the template's config to get fresh headers, then compute mappings
       // so auto-detected columns (e.g., ISIN) are merged with the saved template mappings.
+      // A format applied after this one, such as the user's pick while an
+      // automatic pick re-parses, owns the mapping and selection.
+      const applyTicket = ++latestApplyRef.current;
       let headers = state.headers;
       if (state.file) {
         const isLatestParse = startParse();
@@ -679,6 +686,7 @@ export function UploadStep() {
           }
         }
       }
+      if (applyTicket !== latestApplyRef.current) return;
 
       dispatch(
         setMapping(
@@ -701,7 +709,7 @@ export function UploadStep() {
         ),
       );
       if (selectTemplate) {
-        dispatch(setSelectedTemplate(template.id, template.scope));
+        dispatch(setSelectedTemplate(template.id, template.scope, options?.automatic));
       }
     },
     [
@@ -718,14 +726,10 @@ export function UploadStep() {
     ],
   );
 
-  // The importer picked for the file, by detection or the account's link,
-  // without the user choosing it.
-  const autoPickedTemplateIdRef = useRef<string | null>(null);
   const handleTemplateSelect = useCallback(
     async (templateId: string) => {
       const template = templates.find((t) => t.id === templateId);
       if (!template) return;
-      autoPickedTemplateIdRef.current = null;
       dispatch(setSuppressLinkedTemplate(false));
       await applyTemplate(template);
       if (state.accountId && !isDefaultActivityTemplateId(template.id)) {
@@ -863,10 +867,11 @@ export function UploadStep() {
     const linked = templates.find((t) => t.id === pendingLinkedTemplateId);
     if (linked) {
       setPendingLinkedTemplateId(null);
-      autoPickedTemplateIdRef.current = linkedImporter ? linked.id : null;
+      // An importer applied for its link follows the file, as a detected one does.
+      const automatic = linkedImporter !== undefined;
       // Selected first, so detection can't pick an importer while it applies.
-      dispatch(setSelectedTemplate(linked.id, linked.scope));
-      applyTemplateRef.current(linked).catch(() => {
+      dispatch(setSelectedTemplate(linked.id, linked.scope, automatic));
+      applyTemplateRef.current(linked, { automatic }).catch(() => {
         /* non-critical */
       });
     }
@@ -880,25 +885,31 @@ export function UploadStep() {
 
   // An importer the user didn't pick follows the file: another file it
   // doesn't recognize gets the default mapping.
+  // The flag lives in the import state, so it survives leaving this step.
   useEffect(() => {
-    const autoPicked = autoPickedTemplateIdRef.current;
-    const importer = autoPicked ? importerForTemplate(autoPicked) : undefined;
+    const importer = importerForTemplate(state.selectedTemplateId);
     if (
+      !state.selectedTemplateAutomatic ||
       !importer ||
-      state.selectedTemplateId !== autoPicked ||
       state.headers.length === 0 ||
       state.detectedImporters.includes(importer)
     ) {
       return;
     }
-    autoPickedTemplateIdRef.current = null;
     dispatch(setSelectedTemplate(null, null));
     applyTemplateRef
       .current(createDefaultActivityTemplate(importProfile), { selectTemplate: false })
       .catch(() => {
         /* non-critical */
       });
-  }, [dispatch, importProfile, state.detectedImporters, state.headers, state.selectedTemplateId]);
+  }, [
+    dispatch,
+    importProfile,
+    state.detectedImporters,
+    state.headers,
+    state.selectedTemplateAutomatic,
+    state.selectedTemplateId,
+  ]);
 
   // With no link and no pick, a file one importer recognizes gets that importer,
   // without linking it to the account.
@@ -921,9 +932,10 @@ export function UploadStep() {
       return;
     }
     // Selected first, so the re-parse's detection doesn't apply it again.
-    autoPickedTemplateIdRef.current = detectedImporterTemplate.id;
-    dispatch(setSelectedTemplate(detectedImporterTemplate.id, detectedImporterTemplate.scope));
-    applyTemplateRef.current(detectedImporterTemplate).catch(() => {
+    dispatch(
+      setSelectedTemplate(detectedImporterTemplate.id, detectedImporterTemplate.scope, true),
+    );
+    applyTemplateRef.current(detectedImporterTemplate, { automatic: true }).catch(() => {
       /* non-critical */
     });
   }, [

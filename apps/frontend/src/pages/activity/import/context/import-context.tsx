@@ -187,6 +187,9 @@ export interface ImportState {
   pendingImportAssets: Record<string, PendingImportAsset>;
   selectedTemplateId: string | null;
   selectedTemplateScope: ImportTemplateScope | null;
+  /** The selected template is an importer picked for the file, by detection or
+   * the account's link, not by the user; it follows the file. */
+  selectedTemplateAutomatic: boolean;
   suppressLinkedTemplate: boolean;
   duplicates: Record<string, string>; // idempotencyKey -> existingActivityId
   importResult: ImportResult | null;
@@ -233,6 +236,7 @@ const INITIAL_STATE: ImportState = {
   pendingImportAssets: {},
   selectedTemplateId: null,
   selectedTemplateScope: null,
+  selectedTemplateAutomatic: false,
   suppressLinkedTemplate: false,
   duplicates: {},
   importResult: null,
@@ -278,7 +282,7 @@ export type ImportAction =
   | { type: "CLEAR_PENDING_IMPORT_ASSETS" }
   | {
       type: "SET_SELECTED_TEMPLATE";
-      payload: { id: string | null; scope: ImportTemplateScope | null };
+      payload: { id: string | null; scope: ImportTemplateScope | null; automatic: boolean };
     }
   | { type: "SET_SUPPRESS_LINKED_TEMPLATE"; payload: boolean }
   | { type: "SET_DUPLICATES"; payload: Record<string, string> }
@@ -505,6 +509,7 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         ...state,
         selectedTemplateId: action.payload.id,
         selectedTemplateScope: action.payload.scope,
+        selectedTemplateAutomatic: action.payload.automatic,
       };
 
     case "SET_SUPPRESS_LINKED_TEMPLATE":

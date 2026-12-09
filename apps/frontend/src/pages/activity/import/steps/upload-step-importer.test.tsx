@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -117,17 +117,26 @@ function State() {
 
 function renderUploadStep() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { container } = render(
+  // The wizard unmounts the step when it moves on; the import state stays.
+  const tree = (showUpload: boolean) => (
     <QueryClientProvider client={queryClient}>
       <ImportProvider initialAccountId="account-1">
-        <UploadStep />
+        {showUpload ? <UploadStep /> : null}
         <State />
       </ImportProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  const dropzone = container.querySelector('input[type="file"]')?.parentElement;
-  if (!dropzone) throw new Error("file dropzone not found");
-  return (file: File) => fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+  const { container, rerender } = render(tree(true));
+  const drop = (file: File) => {
+    const dropzone = container.querySelector('input[type="file"]')?.parentElement;
+    if (!dropzone) throw new Error("file dropzone not found");
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+  };
+  drop.leaveAndReturn = () => {
+    rerender(tree(false));
+    rerender(tree(true));
+  };
+  return drop;
 }
 
 const selected = () => screen.getByTestId("selected-template").textContent;
@@ -174,6 +183,44 @@ describe("UploadStep with a built-in importer", () => {
       }),
     );
     expect(screen.queryByText("This file isn't a Wealthsimple export")).not.toBeInTheDocument();
+  });
+
+  it("drops the picked importer for a next file after leaving the step and coming back", async () => {
+    const drop = renderUploadStep();
+    drop(exportFile());
+    await waitFor(() => expect(selected()).toBe("system_wealthsimple"));
+
+    drop.leaveAndReturn();
+    drop(otherFile());
+
+    await waitFor(() => expect(selected()).toBe(""));
+  });
+
+  it("keeps the user's format when an automatic pick's parse finishes after it", async () => {
+    // The automatic pick's re-parse is held until the user has chosen.
+    let release: (() => void) | undefined;
+    let calls = 0;
+    vi.mocked(parseCsv).mockImplementation((file, config) => {
+      calls += 1;
+      if (calls === 2) {
+        return new Promise((resolve) => {
+          release = () => resolve(parse(file, config));
+        });
+      }
+      return parse(file, config);
+    });
+    const drop = renderUploadStep();
+    drop(exportFile());
+    await waitFor(() => expect(release).toBeDefined());
+    expect(selected()).toBe("system_wealthsimple");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick My broker" }));
+    await waitFor(() => expect(selected()).toBe("user-template"));
+    const userMapping = screen.getByTestId("field-mappings").textContent;
+    await act(async () => release?.());
+
+    expect(selected()).toBe("user-template");
+    expect(screen.getByTestId("field-mappings").textContent).toBe(userMapping);
   });
 
   it("keeps the default mapping for another file when the account links the importer", async () => {
