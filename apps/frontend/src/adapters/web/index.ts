@@ -114,7 +114,6 @@ export {
   unlinkTransferActivities,
   getActivities,
   importActivities,
-  interpretStatement,
   listImportTemplates,
   previewImportAssets,
   saveAccountImportMapping,
@@ -127,7 +126,7 @@ export {
   reviewActivitiesSplitEffects,
   reviewInternalTransferPairSplitEffects,
 } from "../shared/activities";
-export { parseCsv } from "./activities";
+export { interpretStatement, parseCsv } from "./activities";
 
 // Goal Commands
 export {

@@ -528,10 +528,42 @@ async fn parse_csv_endpoint(
     Ok(Json(result))
 }
 
+/// Multipart, as `parse_csv_endpoint`: the statement in `file`, and the
+/// rest of the request as JSON in `request`.
 async fn interpret_statement_endpoint(
-    Json(request): Json<InterpretStatementRequest>,
+    mut multipart: Multipart,
 ) -> ApiResult<Json<InterpretedStatement>> {
-    let result = wealthfolio_core::activities::interpret_statement(request)?;
+    let bad_request = |message: String| crate::error::ApiError::BadRequest(message);
+    let mut content: Option<Vec<u8>> = None;
+    let mut request: Option<InterpretStatementRequest> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad_request(format!("Failed to read multipart field: {}", e)))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|e| bad_request(format!("Failed to read field {}: {}", name, e)))?;
+        match name.as_str() {
+            "file" => content = Some(bytes.to_vec()),
+            "request" => {
+                request = Some(
+                    serde_json::from_slice(&bytes)
+                        .map_err(|e| bad_request(format!("Invalid request JSON: {}", e)))?,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    let content =
+        content.ok_or_else(|| bad_request("Missing file in multipart request".to_string()))?;
+    let request =
+        request.ok_or_else(|| bad_request("Missing request in multipart request".to_string()))?;
+    let result = wealthfolio_core::activities::interpret_statement(&content, request)?;
     Ok(Json(result))
 }
 
