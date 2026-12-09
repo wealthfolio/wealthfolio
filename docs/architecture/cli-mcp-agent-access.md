@@ -453,7 +453,16 @@ get_asset_taxonomy_assignments
 get_portfolios
 get_net_worth
 get_contribution_limits
+get_allocation_drift
 ```
+
+`get_allocation_drift` compares each non-archived allocation target with the
+current holdings of the accounts the target covers, through the same
+`DriftServiceTrait` call as the app's targets page; the target's accounts come
+from `AllocationTarget::account_scope`, resolved for holdings. Hosts that do not
+expose the allocation target and drift services on `AgentEnvironment` report
+that the tool is unavailable. Holding-level drift needs a `targetId`, so one
+call stays bounded.
 
 `get_health_status` reads the Health Center's cached status. With
 `refresh: true` it first runs the full checks through
@@ -1050,7 +1059,8 @@ Read scopes:
 ```text
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
-                         get_valuation_history, get_income, get_net_worth,
+                         get_allocation_drift, get_valuation_history,
+                         get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,
                          get_exchange_rates

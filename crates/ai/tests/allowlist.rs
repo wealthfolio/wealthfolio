@@ -100,6 +100,12 @@ fn normalize_expands_accounts_group_to_cash_balances() {
 }
 
 #[test]
+fn normalize_expands_allocation_group_to_allocation_drift() {
+    let tools = normalize_tools_allowlist(Some(vec!["get_asset_allocation".to_string()])).unwrap();
+    assert!(tools.contains(&"get_allocation_drift".to_string()));
+}
+
+#[test]
 fn normalize_expands_full_data_set_to_health_status() {
     let tools = normalize_tools_allowlist(Some(vec![
         "get_accounts".to_string(),
