@@ -82,6 +82,7 @@
   "accounts_operations_edit": "수정",
   "accounts_delete_title": "이 계좌와 관련 거래 내역을 삭제하시겠습니까?",
   "accounts_delete_description": "이 작업은 되돌릴 수 없습니다.",
+  "accounts_broker_delete_description": "이 계좌가 Connect에서 아직 동기화 중이면 다음 브로커 동기화 때 브로커가 제공하는 내역과 함께 다시 가져옵니다. 직접 입력한 항목, CSV 가져오기, 수정 내용은 사라집니다. 다시 가져오지 않으려면 Connect에서 동기화 대상에서 제외하세요.",
   "accounts_form_update_title": "계좌 수정",
   "accounts_form_add_title": "계좌 추가",
   "accounts_form_update_description": "계좌 정보를 수정합니다",

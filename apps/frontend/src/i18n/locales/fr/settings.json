@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Modifier",
   "accounts_delete_title": "Êtes-vous sûr de vouloir supprimer ce compte et les activités associées ?",
   "accounts_delete_description": "Cette action est irréversible.",
+  "accounts_broker_delete_description": "Si ce compte est toujours synchronisé dans Connect, la prochaine synchronisation du courtier l’importera à nouveau avec l’historique fourni par votre courtier. Les saisies manuelles, les imports CSV et vos modifications seront perdus. Pour l’écarter, excluez-le de la synchronisation dans Connect.",
   "accounts_form_update_title": "Mettre à jour le compte",
   "accounts_form_add_title": "Ajouter un compte",
   "accounts_form_update_description": "Mettre à jour les informations du compte",

@@ -82,6 +82,7 @@
   "accounts_operations_edit": "編輯",
   "accounts_delete_title": "確定要刪除此帳戶與相關交易紀錄嗎？",
   "accounts_delete_description": "此操作無法復原。",
+  "accounts_broker_delete_description": "如果此帳戶在 Connect 中仍在同步，下次券商同步會依券商提供的歷史記錄重新匯入。手動記錄、CSV 匯入和您的修改將會遺失。如不想再匯入，請在 Connect 中將其排除同步。",
   "accounts_form_update_title": "更新帳戶",
   "accounts_form_add_title": "新增帳戶",
   "accounts_form_update_description": "更新帳戶資訊",

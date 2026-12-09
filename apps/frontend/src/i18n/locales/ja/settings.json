@@ -82,6 +82,7 @@
   "accounts_operations_edit": "編集",
   "accounts_delete_title": "この口座と関連する取引を削除してもよろしいですか?",
   "accounts_delete_description": "この操作は取り消せません。",
+  "accounts_broker_delete_description": "この口座が Connect でまだ同期対象の場合、次回のブローカー同期で、ブローカーが提供する履歴とともに再度インポートされます。手動入力、CSV インポート、編集内容は失われます。再インポートを防ぐには、Connect で同期対象から外してください。",
   "accounts_form_update_title": "口座を編集",
   "accounts_form_add_title": "口座を追加",
   "accounts_form_update_description": "口座情報を編集します",

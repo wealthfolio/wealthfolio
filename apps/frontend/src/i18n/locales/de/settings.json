@@ -72,6 +72,7 @@
   "accounts_operations_edit": "Bearbeiten",
   "accounts_delete_title": "Dieses Konto und zugehörige Aktivitäten wirklich löschen?",
   "accounts_delete_description": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "accounts_broker_delete_description": "Wenn dieses Konto in Connect noch synchronisiert wird, importiert die nächste Broker-Synchronisierung es erneut mit dem Verlauf, den Ihr Broker bereitstellt. Manuelle Einträge, CSV-Importe und Ihre Änderungen gehen verloren. Um es fernzuhalten, schließen Sie es in Connect von der Synchronisierung aus.",
   "accounts_form_update_title": "Konto speichern",
   "accounts_form_add_title": "Konto hinzufügen",
   "accounts_form_update_description": "Kontoinformationen aktualisieren",

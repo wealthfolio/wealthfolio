@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Editar",
   "accounts_delete_title": "Tem certeza que deseja excluir esta conta e as atividades relacionadas?",
   "accounts_delete_description": "Esta ação não pode ser desfeita.",
+  "accounts_broker_delete_description": "Se esta conta ainda estiver sincronizada no Connect, a próxima sincronização da corretora vai importá-la novamente com o histórico que a sua corretora fornecer. Lançamentos manuais, importações CSV e suas edições serão perdidos. Para mantê-la de fora, exclua-a da sincronização no Connect.",
   "accounts_form_update_title": "Atualizar conta",
   "accounts_form_add_title": "Adicionar conta",
   "accounts_form_update_description": "Atualizar as informações da conta",
