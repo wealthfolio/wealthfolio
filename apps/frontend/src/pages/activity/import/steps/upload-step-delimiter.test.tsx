@@ -234,6 +234,47 @@ describe("UploadStep file picker", () => {
     expect(screen.getByText("Statement Preview")).toBeInTheDocument();
   });
 
+  it("keeps an OFX statement when a template's parse replaces the upload's", async () => {
+    const ofxResult = (config: ParseConfig) => ({
+      headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
+      rows: [["000123456789", "20260105", "2500.00"]],
+      detectedConfig: config,
+      errors: [],
+      rowCount: 1,
+      format: "ofx" as const,
+    });
+    // The account's linked template loads only after the file is dropped.
+    let loadTemplates: (templates: ImportTemplateData[]) => void = () => undefined;
+    vi.mocked(listImportTemplates).mockReturnValue(
+      new Promise((resolve) => {
+        loadTemplates = resolve;
+      }),
+    );
+    vi.mocked(getAccountImportMapping).mockResolvedValue(savedMapping("linked-template"));
+    // The upload's own parse is still running when the template parses again.
+    let finishUpload: () => void = () => undefined;
+    vi.mocked(parseCsv)
+      .mockImplementationOnce(
+        (_file, config) =>
+          new Promise((resolve) => {
+            finishUpload = () => resolve(ofxResult(config));
+          }),
+      )
+      .mockImplementation(async (_file, config) => ofxResult(config));
+
+    const { drop } = renderUploadStep();
+    drop(new File(["OFXHEADER:100"], "statement.ofx"));
+    await waitFor(() => expect(parseCsv).toHaveBeenCalledTimes(1));
+    loadTemplates([
+      { ...createDefaultActivityTemplate(), id: "linked-template", name: "Bank", scope: "USER" },
+    ]);
+    await waitFor(() => expect(parseCsv).toHaveBeenCalledTimes(2));
+    finishUpload();
+
+    expect(await screen.findByText("OFX statement")).toBeInTheDocument();
+    expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
+  });
+
   it("previews a dropped tab-separated file, whatever its name", async () => {
     const { drop } = renderUploadStep();
     const tsv = new File([await tabFile().text()], "statement.tsv", {

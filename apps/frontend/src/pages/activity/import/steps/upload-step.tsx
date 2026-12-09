@@ -680,6 +680,7 @@ export function UploadStep() {
           const result = await parseCsv(state.file, nextParseConfig);
           if (isLatestParse()) {
             setParseError(null);
+            dispatch(setStatementFormat(result.format ?? null));
             dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
             dispatch(
               setParseConfig(mergeDetectedParseConfig(nextParseConfig, result.detectedConfig)),
@@ -771,6 +772,7 @@ export function UploadStep() {
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
+          dispatch(setStatementFormat(result.format ?? null));
           dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
           dispatch(
             setParseConfig(mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig)),
@@ -820,6 +822,7 @@ export function UploadStep() {
             .then((result) => {
               if (!isLatestParse()) return;
               setParseError(null);
+              dispatch(setStatementFormat(result.format ?? null));
               dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
               dispatch(
                 setParseConfig(
@@ -992,6 +995,7 @@ export function UploadStep() {
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
+          dispatch(setStatementFormat(result.format ?? null));
           dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
         })
         .catch((error) => {
@@ -1057,6 +1061,7 @@ export function UploadStep() {
           .then((result) => {
             if (!isLatestParse()) return;
             setParseError(null);
+            dispatch(setStatementFormat(result.format ?? null));
             dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
           })
           .catch((error) => {
