@@ -9,8 +9,8 @@
 //!
 //! The generic column mapper ([`generic::GenericMapper`]) is configured by an
 //! import template. Built-in importers ([`builtin`]) read one source each,
-//! such as [`wealthsimple`]. The OFX normalizer ([`ofx::OfxImporter`]) reads
-//! bank and credit card statements.
+//! such as [`wealthsimple`] and [`schwab`]. The OFX normalizer
+//! ([`ofx::OfxImporter`]) reads bank and credit card statements.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
@@ -21,6 +21,7 @@ pub mod generic;
 mod js;
 mod numbers;
 pub mod ofx;
+pub mod schwab;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,19 @@ pub trait StatementImporter {
     fn detect(&self, input: &StatementInput<'_>) -> bool;
     /// Pure: no network, no portfolio state.
     fn interpret(&self, input: &StatementInput<'_>) -> Interpretation;
+    /// How many title lines this source writes above its header, read from a
+    /// file's first records. The reader drops them before it takes the
+    /// header, so the table has the source's columns. `0` when the records
+    /// don't start with this source's title.
+    fn title_rows(&self, _records: &[Vec<String>]) -> usize {
+        0
+    }
+    /// What the input is when it is another file from this importer's source
+    /// that the importer doesn't read, such as a broker's positions export:
+    /// a stable code the app names the file by. `None` for anything else.
+    fn unsupported(&self, _input: &StatementInput<'_>) -> Option<&'static str> {
+        None
+    }
 }
 
 /// The rows an importer produced, and what it has to say about the others.
@@ -214,4 +228,6 @@ pub enum SkipReason {
     CombinedIntoSplit,
     /// The transaction isn't completed yet: its amount and date can change.
     Pending,
+    /// The statement's total line, not an activity.
+    SummaryRow,
 }
