@@ -45,9 +45,11 @@ vi.mock("../components/template-picker", () => ({
   TemplatePicker: ({
     templates,
     onSelect,
+    onClear,
   }: {
     templates: ImportTemplateData[];
     onSelect: (id: string) => void;
+    onClear: () => void;
   }) => (
     <>
       {templates.map((template) => (
@@ -55,6 +57,7 @@ vi.mock("../components/template-picker", () => ({
           Pick {template.name}
         </button>
       ))}
+      <button onClick={onClear}>Clear format</button>
     </>
   ),
 }));
@@ -221,6 +224,107 @@ describe("UploadStep with a built-in importer", () => {
 
     expect(selected()).toBe("user-template");
     expect(screen.getByTestId("field-mappings").textContent).toBe(userMapping);
+  });
+
+  it("keeps the user's pick when the account's link arrives during its parse", async () => {
+    let resolveLookup: ((mapping: { templateId: string }) => void) | undefined;
+    vi.mocked(getAccountImportMapping).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve as typeof resolveLookup;
+        }) as ReturnType<typeof getAccountImportMapping>,
+    );
+    // The user's pick re-parses; its parse is held until the link has arrived.
+    let release: (() => void) | undefined;
+    let calls = 0;
+    vi.mocked(parseCsv).mockImplementation((file, config) => {
+      calls += 1;
+      if (calls === 2) {
+        return new Promise((resolve) => {
+          release = () => resolve(parse(file, config));
+        });
+      }
+      return parse(file, config);
+    });
+    const drop = renderUploadStep();
+    drop(exportFile());
+    await waitFor(() => expect(resolveLookup).toBeDefined());
+    await waitFor(() => expect(calls).toBe(1));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pick My broker" }));
+    await waitFor(() => expect(release).toBeDefined());
+    await act(async () => resolveLookup?.({ templateId: "system_wealthsimple" }));
+    await act(async () => release?.());
+
+    await waitFor(() => expect(linkAccountTemplate).toHaveBeenCalled());
+    expect(selected()).toBe("user-template");
+    // The link never applied: applying it would have parsed the file again.
+    expect(calls).toBe(2);
+    expect(linkAccountTemplate).toHaveBeenCalledWith(
+      "account-1",
+      "user-template",
+      ImportType.ACTIVITY,
+    );
+    expect(linkAccountTemplate).not.toHaveBeenCalledWith(
+      "account-1",
+      "system_wealthsimple",
+      expect.anything(),
+    );
+  });
+
+  it("doesn't apply a link that arrived during the user's pick once the pick is cleared", async () => {
+    let resolveLookup: ((mapping: { templateId: string }) => void) | undefined;
+    vi.mocked(getAccountImportMapping).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve as typeof resolveLookup;
+        }) as ReturnType<typeof getAccountImportMapping>,
+    );
+    const drop = renderUploadStep();
+    drop(exportFile());
+    await waitFor(() => expect(resolveLookup).toBeDefined());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pick My broker" }));
+    await waitFor(() => expect(selected()).toBe("user-template"));
+    await act(async () => resolveLookup?.({ templateId: "system_wealthsimple" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear format" }));
+
+    await waitFor(() => expect(selected()).toBe(""));
+    // Give a late link the chance to apply.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(selected()).toBe("");
+  });
+
+  it("links the account to the last of two quick picks", async () => {
+    // The first pick's parse finishes after the second's.
+    let release: (() => void) | undefined;
+    let calls = 0;
+    vi.mocked(parseCsv).mockImplementation((file, config) => {
+      calls += 1;
+      if (calls === 2) {
+        return new Promise((resolve) => {
+          release = () => resolve(parse(file, config));
+        });
+      }
+      return parse(file, config);
+    });
+    const drop = renderUploadStep();
+    drop(otherFile());
+    await waitFor(() => expect(calls).toBe(1));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pick Wealthsimple" }));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Pick My broker" }));
+    await waitFor(() => expect(linkAccountTemplate).toHaveBeenCalledTimes(1));
+    await act(async () => release?.());
+
+    expect(selected()).toBe("user-template");
+    expect(linkAccountTemplate).toHaveBeenCalledTimes(1);
+    expect(linkAccountTemplate).toHaveBeenCalledWith(
+      "account-1",
+      "user-template",
+      ImportType.ACTIVITY,
+    );
   });
 
   it("keeps the default mapping for another file when the account links the importer", async () => {
