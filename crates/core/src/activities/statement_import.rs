@@ -29,12 +29,11 @@ use super::csv_parser::{parse_csv, ParseConfig};
 use crate::errors::{Error, ValidationError};
 use crate::Result;
 
-/// A statement file and how to read it.
+/// How to read a statement file. The file's bytes travel apart from it, so
+/// the web runtime can upload them as a file instead of in JSON.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterpretStatementRequest {
-    /// The file's bytes.
-    pub content: Vec<u8>,
     /// How to read the file as a table, and its date and number formats.
     #[serde(default)]
     pub parse_config: ParseConfig,
@@ -119,9 +118,12 @@ pub enum ValueDiagnostic {
 }
 
 /// Reads the statement and interprets it with the generic column mapper.
-pub fn interpret_statement(request: InterpretStatementRequest) -> Result<InterpretedStatement> {
+pub fn interpret_statement(
+    content: &[u8],
+    request: InterpretStatementRequest,
+) -> Result<InterpretedStatement> {
     let timezone = parse_timezone(request.timezone.as_deref())?;
-    let parsed = parse_csv(&request.content, &request.parse_config)?;
+    let parsed = parse_csv(content, &request.parse_config)?;
 
     let mut config = request.mapping;
     config.parse_config = parse_settings(&request.parse_config);
@@ -464,12 +466,11 @@ mod tests {
 
     #[test]
     fn interprets_a_csv_with_a_template() {
+        let content = "Date,Type,Symbol,Qty,Price,Amount,Currency\n\
+                       2026-01-15,Buy,AAPL,10,150.25,,USD\n\
+                       2026-01-16,Skip me,,,,,\n\
+                       2026-01-17,Deposit,,,,\"1,000.50\",\n";
         let request: InterpretStatementRequest = serde_json::from_value(json!({
-            "content": "Date,Type,Symbol,Qty,Price,Amount,Currency\n\
-                        2026-01-15,Buy,AAPL,10,150.25,,USD\n\
-                        2026-01-16,Skip me,,,,,\n\
-                        2026-01-17,Deposit,,,,\"1,000.50\",\n"
-                .as_bytes(),
             "parseConfig": { "dateFormat": "auto" },
             "mapping": {
                 "fieldMappings": {
@@ -493,7 +494,7 @@ mod tests {
         }))
         .expect("request deserializes");
 
-        let result = interpret_statement(request).expect("interprets");
+        let result = interpret_statement(content.as_bytes(), request).expect("interprets");
         let value = serde_json::to_value(&result).expect("serializes");
         let activities = value["activities"].as_array().expect("activities");
         assert_eq!(activities.len(), 2);

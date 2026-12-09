@@ -132,6 +132,11 @@ mod tests {
             ),
             ("parse_csv", vec!["/activities/import/parse"], 270_000),
             (
+                "interpret_statement",
+                vec!["/activities/import/interpret"],
+                270_000,
+            ),
+            (
                 "device_sync_trigger_cycle",
                 vec!["/connect/device/trigger-cycle"],
                 270_000,

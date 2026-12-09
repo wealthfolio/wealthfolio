@@ -1,7 +1,12 @@
 import { profileFetch } from "@/features/profiles/session";
 import { BackendError, backendError } from "@/lib/backend-error";
 // Web-specific activity commands
-import type { ParseConfig, ParsedCsvResult } from "@/lib/types";
+import type {
+  InterpretedStatement,
+  InterpretStatementRequest,
+  ParseConfig,
+  ParsedCsvResult,
+} from "@/lib/types";
 import { API_PREFIX, logger } from "./core";
 import { invokeTimeoutMs } from "../invoke-timeout";
 
@@ -66,6 +71,46 @@ export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedC
     return parsed;
   } catch (err) {
     logger.error("Error parsing CSV file:", err);
+    throw err;
+  }
+};
+
+/**
+ * Interprets a statement file with a template's mapping. Reads and writes
+ * nothing; review resolves accounts, assets and duplicates.
+ * Web implementation: POSTs the file and the request as multipart form data
+ * to /api/v1/activities/import/interpret, as parseCsv does.
+ */
+export const interpretStatement = async (
+  file: File,
+  request: InterpretStatementRequest,
+): Promise<InterpretedStatement> => {
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("request", JSON.stringify(request));
+
+    const response = await profileFetch(`${API_PREFIX}/activities/import/interpret`, {
+      method: "POST",
+      body: formData,
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(invokeTimeoutMs("interpret_statement")),
+    });
+
+    if (!response.ok) {
+      const details = await extractErrorMessage(response);
+      if (details instanceof BackendError) throw details;
+      const fallback = `Request failed (${response.status}${response.statusText ? ` ${response.statusText}` : ""})`;
+      throw new Error(
+        details
+          ? `Failed to interpret statement: ${details}`
+          : `Failed to interpret statement: ${fallback}`,
+      );
+    }
+
+    return (await response.json()) as InterpretedStatement;
+  } catch (err) {
+    logger.error("Error interpreting statement.");
     throw err;
   }
 };

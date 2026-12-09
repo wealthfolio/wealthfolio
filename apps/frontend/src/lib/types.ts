@@ -684,9 +684,8 @@ export interface StatementMapping {
   ignoreAssetFields?: boolean;
 }
 
+/** How to read a statement file; the file itself is sent alongside. */
 export interface InterpretStatementRequest {
-  /** The file's bytes. */
-  content: number[];
   parseConfig: ParseConfig;
   mapping: StatementMapping;
   /** The user's IANA timezone; dates without a zone are placed in it. */

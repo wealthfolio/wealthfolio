@@ -40,18 +40,11 @@ function clientTimezone(): string | undefined {
   }
 }
 
-export async function buildInterpretStatementRequest(
-  file: File,
+export function buildInterpretStatementRequest(
   parseConfig: ParseConfig,
   mapping: StatementMapping,
-): Promise<InterpretStatementRequest> {
-  const buffer = await file.arrayBuffer();
-  return {
-    content: Array.from(new Uint8Array(buffer)),
-    parseConfig,
-    mapping,
-    timezone: clientTimezone(),
-  };
+): InterpretStatementRequest {
+  return { parseConfig, mapping, timezone: clientTimezone() };
 }
 
 /**
@@ -182,7 +175,7 @@ export async function interpretStatementDrafts(
   mapping: StatementMapping,
   context: StatementDraftContext,
 ): Promise<DraftActivity[]> {
-  const request = await buildInterpretStatementRequest(file, parseConfig, mapping);
-  const statement = await interpretStatement(request);
+  const request = buildInterpretStatementRequest(parseConfig, mapping);
+  const statement = await interpretStatement(file, request);
   return draftsFromStatement(statement, context);
 }

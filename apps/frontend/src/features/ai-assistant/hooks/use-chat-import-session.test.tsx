@@ -35,7 +35,10 @@ const spendingInvalidationMocks = vi.hoisted(() => ({
  * it reads the table the parseCsv mock last returned, takes each mapped
  * column as written and matches type labels exactly.
  */
-async function fakeInterpretStatement({ mapping: statementMapping }: InterpretStatementRequest) {
+async function fakeInterpretStatement(
+  _file: File,
+  { mapping: statementMapping }: InterpretStatementRequest,
+) {
   const parsed = (await adapterMocks.parseCsv.mock.results.at(-1)?.value) as
     | { headers: string[]; rows: string[][] }
     | undefined;

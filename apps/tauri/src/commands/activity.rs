@@ -461,12 +461,14 @@ pub async fn interpret_statement(
     mapping: GenericMapperConfig,
     timezone: Option<String>,
 ) -> Result<InterpretedStatement, String> {
-    wealthfolio_core::activities::interpret_statement(InterpretStatementRequest {
-        content,
-        parse_config,
-        mapping,
-        timezone,
-    })
+    wealthfolio_core::activities::interpret_statement(
+        &content,
+        InterpretStatementRequest {
+            parse_config,
+            mapping,
+            timezone,
+        },
+    )
     .map_err(|e| e.to_string())
 }
 
