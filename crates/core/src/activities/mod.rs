@@ -13,6 +13,7 @@ mod conversion_pairs;
 mod csv_parser;
 mod idempotency;
 mod import_run_model;
+mod ofx_reader;
 mod statement_import;
 mod transfer_pairs;
 mod xlsx_reader;
