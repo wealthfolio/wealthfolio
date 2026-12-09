@@ -2921,7 +2921,9 @@ fn apply_remote_event_lww_tx(
                         .collect::<Vec<_>>()
                         .join(", ");
                     // Added after `upserts`, so a row already here keeps its own.
-                    if entity == SyncEntity::Activity && op == SyncOperation::Create {
+                    // An older app's edit can arrive first, while its create waits
+                    // to be retried, so an update that inserts gets it too.
+                    if entity == SyncEntity::Activity {
                         fill_omitted_csv_description(&mut fields);
                     }
                     let columns = fields
@@ -8185,7 +8187,7 @@ mod tests {
 
     /// An app older than the description sends a CSV create without it, and the
     /// migration fills it there when that app updates. Replay fills it the same
-    /// way, only when the row is new here.
+    /// way, only when the row is new here, also when an edit comes first.
     #[tokio::test]
     async fn replay_copies_the_note_of_an_older_csv_create() {
         use serde_json::{json, Value};
@@ -8282,6 +8284,39 @@ mod tests {
         assert_eq!(stored("csv").as_deref(), Some(""));
         apply("csv-tab", update, 2, csv, note, Some(Value::Null)).await;
         assert_eq!(stored("csv-tab"), None);
+
+        // An edit before its create inserts the row with the copy; the create
+        // then keeps it.
+        apply("csv-edit-first", update, 2, csv, note, None).await;
+        assert_eq!(stored("csv-edit-first").as_deref(), note);
+        let older = repo
+            .apply_remote_event_lww(
+                SyncEntity::Activity,
+                "csv-edit-first".to_string(),
+                create,
+                "evt-csv-edit-first-1".to_string(),
+                "2026-02-01T00:00:00Z".to_string(),
+                3,
+                json!({
+                    "id": "csv-edit-first",
+                    "account_id": "acc-older-create",
+                    "activity_type": "WITHDRAWAL",
+                    "status": "POSTED",
+                    "activity_date": "2026-01-15T00:00:00Z",
+                    "amount": "10",
+                    "currency": "USD",
+                    "notes": note,
+                    "source_system": "CSV",
+                    "is_user_modified": 0,
+                    "needs_review": 0,
+                    "created_at": "2026-01-15T00:00:00Z",
+                    "updated_at": "2026-01-15T00:00:00Z"
+                }),
+            )
+            .await
+            .expect("apply delayed create");
+        assert!(!older, "the older create loses to the edit");
+        assert_eq!(stored("csv-edit-first").as_deref(), note);
     }
 
     #[tokio::test]
