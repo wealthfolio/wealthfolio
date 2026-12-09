@@ -103,6 +103,21 @@ pub struct ParsedCsvResult {
     /// then show the transactions, one per row; they are not mapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Another export from a built-in importer's source, which that importer
+    /// doesn't read, so the app can say what the file is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported_statement: Option<UnsupportedStatement>,
+}
+
+/// A file from a built-in importer's source that the importer doesn't read,
+/// such as Schwab's Equity Awards export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedStatement {
+    /// The importer's id.
+    pub importer: String,
+    /// A stable code for what the file is, such as `schwabEquityAwards`.
+    pub kind: String,
 }
 
 /// Error encountered during CSV parsing.
@@ -189,7 +204,7 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
     let (headers, rows) = parse_csv_content(&content_str, delimiter_byte, config, &mut errors)?;
 
     let row_count = rows.len();
-    let detected_importers = detect_importers(&headers, &rows);
+    let (detected_importers, unsupported_statement) = detect_importers(&headers, &rows);
 
     Ok(ParsedCsvResult {
         headers,
@@ -199,20 +214,32 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         row_count,
         detected_importers,
         format: None,
+        unsupported_statement,
     })
 }
 
 /// The built-in importers whose signature the parsed table carries, whether
-/// it came from a CSV or a workbook.
-fn detect_importers(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
-    wealthfolio_statement_import::builtin::detect(
-        &wealthfolio_statement_import::StatementInput::Table(
-            wealthfolio_statement_import::StatementTable { headers, rows },
-        ),
-    )
-    .into_iter()
-    .map(str::to_string)
-    .collect()
+/// it came from a CSV or a workbook, and the importer source's other export
+/// the table is, if any.
+fn detect_importers(
+    headers: &[String],
+    rows: &[Vec<String>],
+) -> (Vec<String>, Option<UnsupportedStatement>) {
+    let input = wealthfolio_statement_import::StatementInput::Table(
+        wealthfolio_statement_import::StatementTable { headers, rows },
+    );
+    let detected = wealthfolio_statement_import::builtin::detect(&input)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let unsupported =
+        wealthfolio_statement_import::builtin::unsupported(&input).map(|(importer, kind)| {
+            UnsupportedStatement {
+                importer: importer.to_string(),
+                kind: kind.to_string(),
+            }
+        });
+    (detected, unsupported)
 }
 
 /// Parses the first worksheet of an .xlsx file with the row settings of `config`.
@@ -230,7 +257,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
 
     let (headers, rows) = shape_records(records, config, &mut errors)?;
     let row_count = rows.len();
-    let detected_importers = detect_importers(&headers, &rows);
+    let (detected_importers, unsupported_statement) = detect_importers(&headers, &rows);
 
     Ok(ParsedCsvResult {
         headers,
@@ -240,6 +267,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
         row_count,
         detected_importers,
         format: None,
+        unsupported_statement,
     })
 }
 
@@ -272,6 +300,7 @@ fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
         errors: Vec::new(),
         detected_importers: Vec::new(),
         format: Some(OFX_FORMAT.to_string()),
+        unsupported_statement: None,
     })
 }
 
@@ -429,11 +458,20 @@ fn shape_records(
     config: &ParseConfig,
     errors: &mut Vec<ParseError>,
 ) -> Result<(Vec<String>, Vec<Vec<String>>)> {
-    let skip_top = config.top_skip();
     let skip_bottom = config.bottom_skip();
     let skip_empty = config.skip_empty();
     let has_header = config.has_header();
     let header_index = config.header_index();
+    // A broker's title line above its header, such as Schwab's
+    // "Transactions for account ...", is dropped when the user kept the default
+    // header settings; a built-in importer recognizes it. Settings the user
+    // chose are applied as given.
+    let skip_top = match config.top_skip() {
+        0 if has_header && header_index == 0 => {
+            wealthfolio_statement_import::builtin::title_rows(&all_records)
+        }
+        skip => skip,
+    };
 
     // Skip top rows
     let start_index = skip_top;
