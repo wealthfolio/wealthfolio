@@ -645,7 +645,7 @@ export function UploadStep() {
     async (
       picked: ImportTemplateData,
       options?: { selectTemplate?: boolean; automatic?: boolean },
-    ) => {
+    ): Promise<boolean> => {
       const selectTemplate = options?.selectTemplate ?? true;
       // An importer reads the file as the export writes it: default settings.
       const isImporter = importerForTemplate(picked.id) !== undefined;
@@ -686,7 +686,7 @@ export function UploadStep() {
           }
         }
       }
-      if (applyTicket !== latestApplyRef.current) return;
+      if (applyTicket !== latestApplyRef.current) return false;
 
       dispatch(
         setMapping(
@@ -711,6 +711,7 @@ export function UploadStep() {
       if (selectTemplate) {
         dispatch(setSelectedTemplate(template.id, template.scope, options?.automatic));
       }
+      return true;
     },
     [
       baselineParseConfig,
@@ -731,8 +732,12 @@ export function UploadStep() {
       const template = templates.find((t) => t.id === templateId);
       if (!template) return;
       dispatch(setSuppressLinkedTemplate(false));
-      await applyTemplate(template);
-      if (state.accountId && !isDefaultActivityTemplateId(template.id)) {
+      // Selected first, so neither the account's link nor detection applies
+      // over the user's choice while it re-parses.
+      dispatch(setSelectedTemplate(template.id, template.scope));
+      const applied = await applyTemplate(template);
+      // A pick made after this one owns the account's link too.
+      if (applied && state.accountId && !isDefaultActivityTemplateId(template.id)) {
         linkAccountTemplate(state.accountId, templateId, importType).catch(() => {
           /* non-critical */
         });
@@ -859,7 +864,10 @@ export function UploadStep() {
   const applyTemplateRef = useRef(applyTemplate);
   applyTemplateRef.current = applyTemplate;
   useEffect(() => {
-    if (!pendingLinkedTemplateId || state.selectedTemplateId) return;
+    // A user who picked or cleared a format has chosen over the link.
+    if (!pendingLinkedTemplateId || state.selectedTemplateId || state.suppressLinkedTemplate) {
+      return;
+    }
     // A link to an importer applies only to a file it recognizes; any other file
     // keeps the default mapping, never the retired template's.
     const linkedImporter = importerForTemplate(pendingLinkedTemplateId);
@@ -880,6 +888,7 @@ export function UploadStep() {
     pendingLinkedTemplateId,
     templates,
     state.selectedTemplateId,
+    state.suppressLinkedTemplate,
     state.detectedImporters,
   ]);
 
