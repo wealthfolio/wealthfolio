@@ -1059,6 +1059,16 @@
       "failedToSave": "Échec de l'enregistrement du modèle d'import.",
       "failedToDelete": "Échec de la suppression du modèle d'import."
     },
+    "importer": {
+      "mismatchTitle": "Ce fichier n'est pas un export {{name}}",
+      "mismatchDescription": "Le format choisi ne lit que cet export. Choisissez un autre format ou téléversez de nouveau l'export.",
+      "offerTitle": "Ce fichier ressemble à un export {{name}}",
+      "offerDescription": "L'importateur intégré le lit tel quel, y compris les types, les transferts et les conversions de devises.",
+      "offerAction": "Utiliser l'importateur {{name}}",
+      "readByTitle": "Lu par l'importateur {{name}}",
+      "readByDescription": "Les dates, types, montants et symboles proviennent de l'export tel quel. Choisissez un compte pour chaque compte du fichier ; vous pourrez vérifier chaque ligne lors de la revue.",
+      "accountsTitle": "Comptes du fichier"
+    },
     "mapping": {
       "fields": "Champs",
       "activities": "Activités",

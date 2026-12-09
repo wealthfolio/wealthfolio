@@ -34,10 +34,15 @@ export function setParseConfig(config: Partial<ParseConfig>): ImportAction {
 }
 
 /**
- * Set parsed CSV data (headers and rows).
+ * Set parsed CSV data (headers and rows), and the built-in importers that
+ * recognize the file.
  */
-export function setParsedData(headers: string[], rows: string[][]): ImportAction {
-  return { type: "SET_PARSED_DATA", payload: { headers, rows } };
+export function setParsedData(
+  headers: string[],
+  rows: string[][],
+  detectedImporters: string[] = [],
+): ImportAction {
+  return { type: "SET_PARSED_DATA", payload: { headers, rows, detectedImporters } };
 }
 
 /**

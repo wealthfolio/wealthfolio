@@ -1030,6 +1030,16 @@
       "failedToSave": "Speichern der Importvorlage fehlgeschlagen.",
       "failedToDelete": "Löschen der Importvorlage fehlgeschlagen."
     },
+    "importer": {
+      "mismatchTitle": "Diese Datei ist kein {{name}}-Export",
+      "mismatchDescription": "Das gewählte Format liest nur diesen Export. Wählen Sie ein anderes Format oder laden Sie den Export erneut hoch.",
+      "offerTitle": "Diese Datei sieht wie ein {{name}}-Export aus",
+      "offerDescription": "Der integrierte Importer liest sie so, wie sie geschrieben ist, einschließlich Typen, Überträgen und Währungsumrechnungen.",
+      "offerAction": "{{name}}-Importer verwenden",
+      "readByTitle": "Gelesen vom {{name}}-Importer",
+      "readByDescription": "Datum, Typ, Beträge und Symbole stammen unverändert aus dem Export. Wählen Sie für jedes Konto in der Datei ein Konto aus; jede Zeile können Sie in der Überprüfung kontrollieren.",
+      "accountsTitle": "Konten in der Datei"
+    },
     "mapping": {
       "fields": "Felder",
       "activities": "Aktivitäten",

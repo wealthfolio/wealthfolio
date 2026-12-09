@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { InterpretedActivity } from "@/lib/types";
-import { draftsFromStatement, type StatementDraftContext } from "./statement-drafts";
+import {
+  buildInterpretStatementRequest,
+  draftsFromStatement,
+  type StatementDraftContext,
+} from "./statement-drafts";
 
 function activity(overrides: Partial<InterpretedActivity>): InterpretedActivity {
   return {
@@ -112,5 +116,17 @@ describe("draftsFromStatement", () => {
   it("validates each draft", () => {
     expect(draftFor({ activityType: null }).status).toBe("error");
     expect(draftFor({}).status).toBe("valid");
+  });
+});
+
+describe("buildInterpretStatementRequest", () => {
+  const parseConfig = {} as Parameters<typeof buildInterpretStatementRequest>[0];
+  const mapping = { fieldMappings: {}, activityMappings: {}, symbolMappings: {} };
+
+  it("names the importer only when one reads the file", () => {
+    expect(buildInterpretStatementRequest(parseConfig, mapping, "wealthsimple").importer).toBe(
+      "wealthsimple",
+    );
+    expect(buildInterpretStatementRequest(parseConfig, mapping)).not.toHaveProperty("importer");
   });
 });

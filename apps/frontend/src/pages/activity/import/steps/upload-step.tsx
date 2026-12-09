@@ -66,6 +66,13 @@ import {
   sanitizeImportMappingForProfile,
 } from "../utils/activity-import-profile";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import {
+  asImporterTemplate,
+  importerForTemplate,
+  templateForImporter,
+} from "../utils/statement-importers";
+import { ImportAlert } from "../components/import-alert";
+import { Button } from "@wealthfolio/ui/components/ui/button";
 import { badgeVariants } from "@wealthfolio/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -634,10 +641,14 @@ export function UploadStep() {
   }, []);
 
   const applyTemplate = useCallback(
-    async (template: ImportTemplateData, options?: { selectTemplate?: boolean }) => {
+    async (picked: ImportTemplateData, options?: { selectTemplate?: boolean }) => {
       const selectTemplate = options?.selectTemplate ?? true;
+      // An importer reads the file as the export writes it: default settings.
+      const isImporter = importerForTemplate(picked.id) !== undefined;
+      const template = asImporterTemplate(picked);
       const nextParseConfig =
-        importType === ImportType.ACTIVITY && isDefaultActivityTemplateId(template.id)
+        (importType === ImportType.ACTIVITY && isDefaultActivityTemplateId(template.id)) ||
+        isImporter
           ? baselineParseConfig
           : template.parseConfig
             ? { ...state.parseConfig, ...template.parseConfig }
@@ -654,7 +665,7 @@ export function UploadStep() {
           const result = await parseCsv(state.file, nextParseConfig);
           if (isLatestParse()) {
             setParseError(null);
-            dispatch(setParsedData(result.headers, result.rows));
+            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
             dispatch(
               setParseConfig(mergeDetectedParseConfig(nextParseConfig, result.detectedConfig)),
             );
@@ -675,7 +686,7 @@ export function UploadStep() {
             {
               accountId: state.accountId || "",
               importType,
-              name: isDefaultActivityTemplateId(template.id) ? "" : template.name,
+              name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
               fieldMappings: computeFieldMappings(headers, template.fieldMappings, importProfile),
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
@@ -707,10 +718,14 @@ export function UploadStep() {
     ],
   );
 
+  // The importer picked for the file, by detection or the account's link,
+  // without the user choosing it.
+  const autoPickedTemplateIdRef = useRef<string | null>(null);
   const handleTemplateSelect = useCallback(
     async (templateId: string) => {
       const template = templates.find((t) => t.id === templateId);
       if (!template) return;
+      autoPickedTemplateIdRef.current = null;
       dispatch(setSuppressLinkedTemplate(false));
       await applyTemplate(template);
       if (state.accountId && !isDefaultActivityTemplateId(template.id)) {
@@ -739,7 +754,7 @@ export function UploadStep() {
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
-          dispatch(setParsedData(result.headers, result.rows));
+          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
           dispatch(
             setParseConfig(mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig)),
           );
@@ -766,6 +781,8 @@ export function UploadStep() {
   // Auto-suggest linked template when account changes.
   // Two-phase approach: fetch the linked template ID, then apply once templates are loaded.
   const [pendingLinkedTemplateId, setPendingLinkedTemplateId] = useState<string | null>(null);
+  // The account whose linked template has been looked up, so detection waits for it.
+  const [linkLookedUpFor, setLinkLookedUpFor] = useState<string | null>(null);
   const prevAccountIdRef = useRef(state.accountId);
   const accountChanged = prevAccountIdRef.current !== state.accountId;
   useEffect(() => {
@@ -786,7 +803,7 @@ export function UploadStep() {
             .then((result) => {
               if (!isLatestParse()) return;
               setParseError(null);
-              dispatch(setParsedData(result.headers, result.rows));
+              dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
               dispatch(
                 setParseConfig(
                   mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig),
@@ -810,13 +827,15 @@ export function UploadStep() {
     ) {
       return;
     }
-    getAccountImportMapping(state.accountId, importType)
+    const lookedUpAccountId = state.accountId;
+    getAccountImportMapping(lookedUpAccountId, importType)
       .then((mapping) => {
         setPendingLinkedTemplateId(mapping?.templateId ?? null);
       })
       .catch(() => {
         /* no saved mapping — ignore */
-      });
+      })
+      .finally(() => setLinkLookedUpFor(lookedUpAccountId));
     // oxlint-disable-next-line react/exhaustive-deps
   }, [
     accountChanged,
@@ -837,14 +856,85 @@ export function UploadStep() {
   applyTemplateRef.current = applyTemplate;
   useEffect(() => {
     if (!pendingLinkedTemplateId || state.selectedTemplateId) return;
+    // A link to an importer applies only to a file it recognizes; any other file
+    // keeps the default mapping, never the retired template's.
+    const linkedImporter = importerForTemplate(pendingLinkedTemplateId);
+    if (linkedImporter && !state.detectedImporters.includes(linkedImporter)) return;
     const linked = templates.find((t) => t.id === pendingLinkedTemplateId);
     if (linked) {
       setPendingLinkedTemplateId(null);
+      autoPickedTemplateIdRef.current = linkedImporter ? linked.id : null;
+      // Selected first, so detection can't pick an importer while it applies.
+      dispatch(setSelectedTemplate(linked.id, linked.scope));
       applyTemplateRef.current(linked).catch(() => {
         /* non-critical */
       });
     }
-  }, [pendingLinkedTemplateId, templates, state.selectedTemplateId]);
+  }, [
+    dispatch,
+    pendingLinkedTemplateId,
+    templates,
+    state.selectedTemplateId,
+    state.detectedImporters,
+  ]);
+
+  // An importer the user didn't pick follows the file: another file it
+  // doesn't recognize gets the default mapping.
+  useEffect(() => {
+    const autoPicked = autoPickedTemplateIdRef.current;
+    const importer = autoPicked ? importerForTemplate(autoPicked) : undefined;
+    if (
+      !importer ||
+      state.selectedTemplateId !== autoPicked ||
+      state.headers.length === 0 ||
+      state.detectedImporters.includes(importer)
+    ) {
+      return;
+    }
+    autoPickedTemplateIdRef.current = null;
+    dispatch(setSelectedTemplate(null, null));
+    applyTemplateRef
+      .current(createDefaultActivityTemplate(importProfile), { selectTemplate: false })
+      .catch(() => {
+        /* non-critical */
+      });
+  }, [dispatch, importProfile, state.detectedImporters, state.headers, state.selectedTemplateId]);
+
+  // With no link and no pick, a file one importer recognizes gets that importer,
+  // without linking it to the account.
+  const detectedImporter =
+    importType === ImportType.ACTIVITY && state.detectedImporters.length === 1
+      ? state.detectedImporters[0]
+      : undefined;
+  const detectedImporterTemplate = useMemo(() => {
+    const templateId = detectedImporter ? templateForImporter(detectedImporter) : undefined;
+    return templates.find((t) => t.id === templateId);
+  }, [detectedImporter, templates]);
+  useEffect(() => {
+    if (
+      !detectedImporterTemplate ||
+      state.selectedTemplateId ||
+      state.suppressLinkedTemplate ||
+      pendingLinkedTemplateId ||
+      (state.accountId && linkLookedUpFor !== state.accountId)
+    ) {
+      return;
+    }
+    // Selected first, so the re-parse's detection doesn't apply it again.
+    autoPickedTemplateIdRef.current = detectedImporterTemplate.id;
+    dispatch(setSelectedTemplate(detectedImporterTemplate.id, detectedImporterTemplate.scope));
+    applyTemplateRef.current(detectedImporterTemplate).catch(() => {
+      /* non-critical */
+    });
+  }, [
+    detectedImporterTemplate,
+    dispatch,
+    linkLookedUpFor,
+    pendingLinkedTemplateId,
+    state.accountId,
+    state.selectedTemplateId,
+    state.suppressLinkedTemplate,
+  ]);
 
   const fileRef = useRef(state.file);
   fileRef.current = state.file;
@@ -873,7 +963,7 @@ export function UploadStep() {
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
-          dispatch(setParsedData(result.headers, result.rows));
+          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
         })
         .catch((error) => {
           if (!isLatestParse()) return;
@@ -898,7 +988,7 @@ export function UploadStep() {
     onSuccess: (result, { isLatestParse }) => {
       if (!isLatestParse()) return;
       setParseError(null);
-      dispatch(setParsedData(result.headers, result.rows));
+      dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
       dispatch(setParseConfig(mergeDetectedParseConfig(state.parseConfig, result.detectedConfig)));
     },
     onError: (error, { isLatestParse }) => {
@@ -937,7 +1027,7 @@ export function UploadStep() {
           .then((result) => {
             if (!isLatestParse()) return;
             setParseError(null);
-            dispatch(setParsedData(result.headers, result.rows));
+            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
           })
           .catch((error) => {
             if (!isLatestParse()) return;
@@ -951,6 +1041,9 @@ export function UploadStep() {
   );
 
   const hasParseErrors = parseError !== null;
+  const fileParsed = state.file !== null && state.headers.length > 0;
+  const selectedImporter = importerForTemplate(effectiveSelectedTemplateId);
+  const selectedImporterName = templates.find((t) => t.id === effectiveSelectedTemplateId)?.name;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1058,6 +1151,35 @@ export function UploadStep() {
           onConfigChange={handleConfigChange}
           hasConfigErrors={hasParseErrors}
         />
+        {fileParsed && selectedImporter && !state.detectedImporters.includes(selectedImporter) && (
+          <ImportAlert
+            variant="warning"
+            size="sm"
+            className="mb-0"
+            title={t("activity:import.importer.mismatchTitle", { name: selectedImporterName })}
+            description={t("activity:import.importer.mismatchDescription")}
+          />
+        )}
+        {fileParsed && !selectedImporter && detectedImporterTemplate && (
+          <ImportAlert
+            variant="info"
+            size="sm"
+            className="mb-0"
+            title={t("activity:import.importer.offerTitle", {
+              name: detectedImporterTemplate.name,
+            })}
+            description={t("activity:import.importer.offerDescription")}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              onClick={() => void handleTemplateSelect(detectedImporterTemplate.id)}
+            >
+              {t("activity:import.importer.offerAction", { name: detectedImporterTemplate.name })}
+            </Button>
+          </ImportAlert>
+        )}
       </div>
 
       {/* CSV Preview */}

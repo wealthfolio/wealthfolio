@@ -1021,6 +1021,16 @@
       "failedToSave": "保存导入模板失败。",
       "failedToDelete": "删除导入模板失败。"
     },
+    "importer": {
+      "mismatchTitle": "此文件不是 {{name}} 导出文件",
+      "mismatchDescription": "所选格式只读取该导出文件。请选择其他格式，或重新上传导出文件。",
+      "offerTitle": "这看起来是 {{name}} 导出文件",
+      "offerDescription": "内置导入器会按原样读取，包括类型、转账和货币兑换。",
+      "offerAction": "使用 {{name}} 导入器",
+      "readByTitle": "由 {{name}} 导入器读取",
+      "readByDescription": "日期、类型、金额和代码按导出文件原样读取。请为文件中的每个账户选择对应账户；每一行都可以在审核中检查。",
+      "accountsTitle": "文件中的账户"
+    },
     "mapping": {
       "fields": "字段",
       "activities": "活动",

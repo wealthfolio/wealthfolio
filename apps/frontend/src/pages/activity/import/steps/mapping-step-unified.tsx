@@ -45,6 +45,8 @@ import {
   prependDefaultActivityTemplate,
 } from "../utils/default-activity-template";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import { asImporterTemplate, importerForTemplate } from "../utils/statement-importers";
+import { ImporterMappingPanel } from "../components/importer-mapping-panel";
 import {
   activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
@@ -180,6 +182,8 @@ export function MappingStepUnified() {
     [allTemplates, importProfile],
   );
   const effectiveSelectedTemplateId = state.selectedTemplateId ?? templates[0]?.id ?? null;
+  // A built-in importer reads the file itself; the step only assigns accounts.
+  const importer = importerForTemplate(state.selectedTemplateId);
 
   // Sync localMapping to context whenever it changes (covers auto-detection, user edits, etc.)
   useEffect(() => {
@@ -742,21 +746,25 @@ export function MappingStepUnified() {
           return;
         }
 
-        const template = templates.find((item) => item.id === templateId);
-        if (!template) {
+        const picked = templates.find((item) => item.id === templateId);
+        if (!picked) {
           setTemplateError(t("activity:import.template.notAvailable"));
           return;
         }
+        // An importer reads the file as the export writes it: default settings.
+        const isImporter = importerForTemplate(picked.id) !== undefined;
+        const template = asImporterTemplate(picked);
 
         setTemplateError(null);
 
         let nextHeaders = headers;
         let nextRows = parsedRows;
-        let nextParseConfig: typeof state.parseConfig = isDefaultTemplate
-          ? baselineParseConfig
-          : template.parseConfig
-            ? ({ ...state.parseConfig, ...template.parseConfig } as typeof state.parseConfig)
-            : state.parseConfig;
+        let nextParseConfig: typeof state.parseConfig =
+          isDefaultTemplate || isImporter
+            ? baselineParseConfig
+            : template.parseConfig
+              ? ({ ...state.parseConfig, ...template.parseConfig } as typeof state.parseConfig)
+              : state.parseConfig;
 
         dispatch(setParseConfig(nextParseConfig));
         dispatch(setSuppressLinkedTemplate(false));
@@ -766,7 +774,7 @@ export function MappingStepUnified() {
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
           nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);
-          dispatch(setParsedData(parsed.headers, parsed.rows));
+          dispatch(setParsedData(parsed.headers, parsed.rows, parsed.detectedImporters));
           dispatch(setParseConfig(nextParseConfig));
         }
 
@@ -780,7 +788,7 @@ export function MappingStepUnified() {
           sanitizeImportMappingForProfile(
             {
               accountId: accountId || "",
-              name: isDefaultActivityTemplateId(template.id) ? "" : template.name,
+              name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
               fieldMappings: nextFieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
@@ -910,6 +918,28 @@ export function MappingStepUnified() {
         description={t("activity:import.mapping.noCsvDescription")}
         icon={Icons.AlertCircle}
         className="shrink-0"
+      />
+    );
+  }
+
+  if (importer && state.selectedTemplateId) {
+    return (
+      <ImporterMappingPanel
+        templates={templates}
+        selectedTemplateId={state.selectedTemplateId}
+        onSelectTemplate={(id) => void applyTemplate(id)}
+        importerName={
+          templates.find((template) => template.id === state.selectedTemplateId)?.name ?? importer
+        }
+        recognized={state.detectedImporters.includes(importer)}
+        statementAccounts={distinctAccountRows.map(({ accountId, count, mappedAccount }) => ({
+          reference: accountId,
+          count,
+          mappedAccountId: mappedAccount,
+        }))}
+        accounts={accounts}
+        onAccountChange={handleAccountIdMapping}
+        unassignedRowsCount={missingAccountRowsCount}
       />
     );
   }

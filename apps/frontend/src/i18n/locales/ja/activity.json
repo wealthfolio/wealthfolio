@@ -1021,6 +1021,16 @@
       "failedToSave": "インポートテンプレートの保存に失敗しました。",
       "failedToDelete": "インポートテンプレートの削除に失敗しました。"
     },
+    "importer": {
+      "mismatchTitle": "このファイルは{{name}}のエクスポートではありません",
+      "mismatchDescription": "選択した形式はそのエクスポートだけを読み込みます。別の形式を選ぶか、エクスポートをもう一度アップロードしてください。",
+      "offerTitle": "{{name}}のエクスポートのようです",
+      "offerDescription": "組み込みのインポーターが、種類・振替・通貨換算を含めてそのまま読み込みます。",
+      "offerAction": "{{name}}インポーターを使う",
+      "readByTitle": "{{name}}インポーターで読み込み",
+      "readByDescription": "日付・種類・金額・シンボルはエクスポートの内容をそのまま使います。ファイル内の各口座に対応する口座を選んでください。各行はレビューで確認できます。",
+      "accountsTitle": "ファイル内の口座"
+    },
     "mapping": {
       "fields": "フィールド",
       "activities": "取引",
