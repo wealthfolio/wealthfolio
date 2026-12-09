@@ -221,6 +221,7 @@
   },
   "deviceStatus": {
     "syncError": "Sync error",
+    "updateNeeded": "Update needed",
     "syncPaused": "Sync paused",
     "upToDate": "Up to date",
     "syncing": "Syncing"

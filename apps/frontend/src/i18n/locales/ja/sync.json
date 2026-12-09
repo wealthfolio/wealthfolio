@@ -21,6 +21,7 @@
   },
   "status": {
     "syncError": "同期エラー",
+    "updateNeeded": "アップデートが必要",
     "syncPaused": "同期を一時停止中",
     "synced": "同期済み",
     "syncing": "同期中",

@@ -891,6 +891,9 @@ function isDeviceInactive(device: Device): boolean {
 function getEngineStatus(engineStatus: EngineStatus, t: TFunction) {
   if (!engineStatus) return null;
   const { backgroundRunning, lastCycleStatus, lastError, consecutiveFailures } = engineStatus;
+  // Another device runs a newer app; this one waits for its update.
+  if (lastCycleStatus === "update_required")
+    return { dot: "bg-warning", label: t("connect:deviceStatus.updateNeeded") };
   if (lastError || consecutiveFailures > 2)
     return { dot: "bg-destructive", label: t("connect:deviceStatus.syncError") };
   if (!backgroundRunning)

@@ -2,7 +2,7 @@ use chrono::Utc;
 use log::{debug, info, warn};
 use std::sync::Arc;
 use std::time::Duration;
-use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_core::sync::{SyncEntity, SyncOperation, SNAPSHOT_SCHEMA_VERSION};
 
 use crate::{
     sync_entity_from_remote, ApiRetryClass, SyncPushEventRequest, SyncPushRequest, SyncState,
@@ -44,6 +44,9 @@ pub const DEVICE_SYNC_DEAD_OUTBOX_RETENTION_DAYS: i64 = 30;
 /// The relay rejects batches over 8,000,000 chars with a 400 that dead-letters
 /// the whole batch; large rows (asset logos) can reach that within 500 events.
 const MAX_PUSH_BATCH_CHARS: usize = 7_000_000;
+/// Idle wait after the cloud answers that this app must update: as long as
+/// `replay_blocked`'s. A local edit still starts a cycle, which uploads it.
+const UPDATE_REQUIRED_RETRY_SECS: i64 = 6 * 60 * 60;
 
 /// Exponential backoff in seconds with cap.
 pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
@@ -540,10 +543,12 @@ where
         }
         push_batch_chars += encrypted_payload.len();
         max_retry_count = max_retry_count.max(event.retry_count);
+        // The version tells the cloud which apps can read this change.
         let event_type = format!(
-            "{}.{}.v1",
+            "{}.{}.v{}",
             sync_entity_name(&event.entity),
-            sync_operation_name(&event.op)
+            sync_operation_name(&event.op),
+            SNAPSHOT_SCHEMA_VERSION
         );
         push_event_ids.push(event.event_id.clone());
         if payload_key_version < current_key_version {
@@ -786,6 +791,18 @@ where
                                 "auth_error",
                                 "Authentication required".to_string(),
                                 Some(30),
+                            )
+                            .await;
+                    }
+                    // The next change is from a newer app. Wait at it, keeping the
+                    // cursor, rather than skip it; uploads above still went out.
+                    if err.error_code.as_deref() == Some(crate::error::SYNC_UPDATE_REQUIRED) {
+                        return ctx
+                            .fail(
+                                "update_required",
+                                "Update this app to receive changes from your other devices"
+                                    .to_string(),
+                                Some(UPDATE_REQUIRED_RETRY_SECS),
                             )
                             .await;
                     }
@@ -1281,6 +1298,9 @@ mod tests {
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
+        pushed_event_types: Arc<Mutex<Vec<String>>>,
+        push_server_cursor: Option<i64>,
+        pull_error: Option<TransportError>,
         reconcile_response: crate::ReconcileReadyStateResponse,
         persisted_trust_states: Arc<Mutex<Vec<String>>>,
         cycle_outcomes: Arc<Mutex<Vec<String>>>,
@@ -1314,6 +1334,9 @@ mod tests {
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
+                pushed_event_types: Arc::new(Mutex::new(Vec::new())),
+                push_server_cursor: None,
+                pull_error: None,
                 reconcile_response: crate::ReconcileReadyStateResponse {
                     action: "NOOP".to_string(),
                     cursor: Some(0),
@@ -1544,13 +1567,17 @@ mod tests {
                     .map(|event| event.event_id.clone())
                     .collect(),
             );
+            self.pushed_event_types
+                .lock()
+                .await
+                .extend(request.events.iter().map(|event| event.event_type.clone()));
             if let Some(err) = &self.push_error {
                 return Err(err.clone());
             }
             Ok(crate::SyncPushResponse {
                 accepted: Vec::new(),
                 duplicate: Vec::new(),
-                server_cursor: self.cursor,
+                server_cursor: self.push_server_cursor.unwrap_or(self.cursor),
             })
         }
 
@@ -1562,6 +1589,9 @@ mod tests {
             _limit: Option<i64>,
         ) -> Result<crate::SyncPullResponse, TransportError> {
             self.pull_cursors.lock().await.push(from_cursor);
+            if let Some(err) = &self.pull_error {
+                return Err(err.clone());
+            }
             self.pull_responses
                 .lock()
                 .await
@@ -2673,6 +2703,71 @@ mod tests {
             retry_at <= latest_original_deadline,
             "download extended the upload retry deadline"
         );
+    }
+
+    #[tokio::test]
+    async fn uploads_carry_the_apps_sync_version() {
+        let ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(
+            ports.pushed_event_types.lock().await.as_slice(),
+            [format!("account.update.v{SNAPSHOT_SCHEMA_VERSION}")]
+        );
+    }
+
+    /// The cloud stops this device before a change from a newer app. The device
+    /// waits there: it keeps its cursor and its uploads, and asks again later.
+    #[tokio::test]
+    async fn update_required_keeps_the_cursor_and_still_uploads() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(8);
+        ports.push_server_cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert!(!result.needs_bootstrap);
+        assert_eq!(result.cursor, 5);
+        assert_eq!(
+            ports.push_batches.lock().await.as_slice(),
+            [vec!["evt-local".to_string()]]
+        );
+        assert_eq!(ports.pull_cursors.lock().await.as_slice(), [Some(5)]);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert!(ports.set_cursor_calls.lock().await.is_empty());
+        assert!(ports.applied_events.lock().await.is_empty());
+        assert_eq!(
+            ports.cycle_outcomes.lock().await.as_slice(),
+            ["update_required"]
+        );
+        let retry_at = ports
+            .last_cycle_retry_at
+            .lock()
+            .await
+            .clone()
+            .expect("retry time");
+        let retry_at = chrono::DateTime::parse_from_rfc3339(&retry_at).expect("valid retry time");
+        let wait = retry_at.with_timezone(&Utc) - Utc::now();
+        assert!(wait > chrono::Duration::hours(5) && wait <= chrono::Duration::hours(6));
     }
 
     #[tokio::test]

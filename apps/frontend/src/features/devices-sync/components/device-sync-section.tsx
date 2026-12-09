@@ -1116,7 +1116,11 @@ function SyncStatusDot({
   let color: string;
   let label: string;
 
-  if (lastError || consecutiveFailures > 2) {
+  // Another device runs a newer app; this one waits for its update.
+  if (lastCycleStatus === "update_required") {
+    color = "bg-warning";
+    label = t("sync:status.updateNeeded");
+  } else if (lastError || consecutiveFailures > 2) {
     color = "bg-destructive";
     label = t("sync:status.syncError");
   } else if (!backgroundRunning) {
