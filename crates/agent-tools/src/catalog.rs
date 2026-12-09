@@ -714,8 +714,8 @@ mod tests {
             );
             assert!(assistant.get(name).is_none(), "{name}");
         }
-        // The shared v1 read catalog stays unchanged; category management is MCP-only.
-        assert_eq!(crate::tools::v1_read_tools().len(), 16);
+        // Category management is MCP-only: it adds nothing to the shared v1 read catalog.
+        assert_eq!(crate::tools::v1_read_tools().len(), 17);
     }
 
     #[tokio::test]

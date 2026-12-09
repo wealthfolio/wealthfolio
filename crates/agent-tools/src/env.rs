@@ -17,9 +17,13 @@ use wealthfolio_core::{
     health::{HealthServiceTrait, HealthStatus},
     limits::ContributionLimitServiceTrait,
     portfolio::{
-        allocation::AllocationServiceTrait, holdings::HoldingsServiceTrait,
-        income::IncomeServiceTrait, net_worth::NetWorthServiceTrait,
-        performance::PerformanceServiceTrait, snapshot::SnapshotServiceTrait,
+        allocation::AllocationServiceTrait,
+        allocation_targets::{AllocationTargetServiceTrait, DriftServiceTrait},
+        holdings::HoldingsServiceTrait,
+        income::IncomeServiceTrait,
+        net_worth::NetWorthServiceTrait,
+        performance::PerformanceServiceTrait,
+        snapshot::SnapshotServiceTrait,
         valuation::ValuationServiceTrait,
     },
     portfolios::PortfolioServiceTrait,
@@ -146,6 +150,18 @@ pub trait AgentEnvironment: Send + Sync {
     /// The alternative asset service, for creating alternative assets and
     /// liabilities. The default has none, as for [`Self::snapshot_service`].
     fn alternative_asset_service(&self) -> Option<Arc<dyn AlternativeAssetServiceTrait>> {
+        None
+    }
+
+    /// The allocation target service, for reading the user's targets. The
+    /// default has none, as for [`Self::snapshot_service`].
+    fn allocation_target_service(&self) -> Option<Arc<dyn AllocationTargetServiceTrait>> {
+        None
+    }
+
+    /// The drift service, for comparing holdings with an allocation target.
+    /// The default has none, as for [`Self::snapshot_service`].
+    fn drift_service(&self) -> Option<Arc<dyn DriftServiceTrait>> {
         None
     }
 

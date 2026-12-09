@@ -21,7 +21,9 @@ use wealthfolio_core::{
     lots::LotRepositoryTrait,
     performance::PerformanceServiceTrait,
     portfolio::{
-        coordinator::PortfolioCoordinator, net_worth::NetWorthServiceTrait,
+        allocation_targets::{AllocationTargetServiceTrait, DriftServiceTrait},
+        coordinator::PortfolioCoordinator,
+        net_worth::NetWorthServiceTrait,
         snapshot::SnapshotServiceTrait,
     },
     portfolios::PortfolioServiceTrait,
@@ -81,6 +83,8 @@ pub struct ServerAiEnvironment {
     event_bus: EventBus,
     fx_service: Arc<dyn FxServiceTrait + Send + Sync>,
     alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait + Send + Sync>,
+    allocation_target_service: Arc<dyn AllocationTargetServiceTrait>,
+    drift_service: Arc<dyn DriftServiceTrait>,
 }
 
 impl ServerAiEnvironment {
@@ -121,6 +125,8 @@ impl ServerAiEnvironment {
         event_bus: EventBus,
         fx_service: Arc<dyn FxServiceTrait + Send + Sync>,
         alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait + Send + Sync>,
+        allocation_target_service: Arc<dyn AllocationTargetServiceTrait>,
+        drift_service: Arc<dyn DriftServiceTrait>,
     ) -> Self {
         Self {
             base_currency,
@@ -157,6 +163,8 @@ impl ServerAiEnvironment {
             event_bus,
             fx_service,
             alternative_asset_service,
+            allocation_target_service,
+            drift_service,
         }
     }
 }
@@ -293,6 +301,14 @@ impl AgentEnvironment for ServerAiEnvironment {
 
     fn alternative_asset_service(&self) -> Option<Arc<dyn AlternativeAssetServiceTrait>> {
         Some(self.alternative_asset_service.clone())
+    }
+
+    fn allocation_target_service(&self) -> Option<Arc<dyn AllocationTargetServiceTrait>> {
+        Some(self.allocation_target_service.clone())
+    }
+
+    fn drift_service(&self) -> Option<Arc<dyn DriftServiceTrait>> {
+        Some(self.drift_service.clone())
     }
 
     async fn run_health_checks(&self) -> wealthfolio_core::Result<HealthStatus> {

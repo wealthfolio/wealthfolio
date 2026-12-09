@@ -67,6 +67,17 @@ describe("ProviderSettingsCard data access", () => {
     for (const tool of SPENDING_TOOLS) expect(allowlist).not.toContain(tool);
   });
 
+  it("keeps allocation drift with the Allocation group when another group is turned off", async () => {
+    const { onToolsAllowlistChange, spending } = await openDataAccess(null);
+
+    await userEvent.click(spending);
+
+    const allowlist = onToolsAllowlistChange.mock.calls[0]?.[0] as string[];
+    expect(allowlist).toEqual(
+      expect.arrayContaining(["get_asset_allocation", "get_allocation_drift"]),
+    );
+  });
+
   it("leaves Spending off for a saved list and turns it on as one group", async () => {
     const { onToolsAllowlistChange, spending } = await openDataAccess(["get_holdings"]);
 
