@@ -25,8 +25,8 @@ use yahoo_finance_api as yahoo;
 
 use crate::errors::MarketDataError;
 use crate::models::{
-    to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentKind, ProviderInstrument,
-    Quote, QuoteContext, SearchResult, SplitEvent,
+    to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentId, InstrumentKind,
+    ProviderInstrument, Quote, QuoteContext, SearchResult, SplitEvent,
 };
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::{yahoo_equity_search_queries, yahoo_exchange_to_mic, ResolverChain};
@@ -389,13 +389,23 @@ impl YahooProvider {
             .unwrap_or_else(|_| OffsetDateTime::now_utc())
     }
 
+    /// A bond is classified from the quote context, not only the resolved
+    /// provider instrument: a Bond asset can carry a YAHOO `EquitySymbol`
+    /// override (e.g. `AO28D.BA`), which the resolver passes through
+    /// unchanged, and it must still scale and fail over as a bond.
+    fn is_bond(context: &QuoteContext, instrument: &ProviderInstrument) -> bool {
+        matches!(context.instrument, InstrumentId::Bond { .. })
+            || matches!(instrument, ProviderInstrument::BondIsin { .. })
+    }
+
     /// Yahoo quotes bonds as a percentage of par (e.g. 82.69), while
     /// Wealthfolio stores prices per nominal unit, so bond prices scale
     /// by 1/100. This mirrors the Börse Frankfurt provider.
-    fn bond_price_scale(instrument: &ProviderInstrument) -> f64 {
-        match instrument {
-            ProviderInstrument::BondIsin { .. } => 0.01,
-            _ => 1.0,
+    fn bond_price_scale(is_bond: bool) -> f64 {
+        if is_bond {
+            0.01
+        } else {
+            1.0
         }
     }
 
@@ -624,14 +634,22 @@ impl YahooProvider {
             .clone()
             .unwrap_or_else(|| ResolverChain::new().quote_currency(&"YAHOO".into(), context));
 
-        let close = price
-            .regular_market_price
-            .as_ref()
-            .and_then(|p| p.raw)
-            .and_then(|v| Decimal::from_f64_retain(v * price_scale))
-            .ok_or_else(|| MarketDataError::ValidationFailed {
-                message: "No valid price in backup response".to_string(),
-            })?;
+        // A missing backup price is a provider-local miss: for bonds it
+        // must fail over (`NoDataForRange`), not terminate. A present but
+        // invalid price stays `ValidationFailed` for every instrument.
+        let close = match price.regular_market_price.as_ref().and_then(|p| p.raw) {
+            Some(raw) => Decimal::from_f64_retain(raw * price_scale).ok_or_else(|| {
+                MarketDataError::ValidationFailed {
+                    message: "No valid price in backup response".to_string(),
+                }
+            })?,
+            None if is_bond => return Err(MarketDataError::NoDataForRange),
+            None => {
+                return Err(MarketDataError::ValidationFailed {
+                    message: "No valid price in backup response".to_string(),
+                });
+            }
+        };
 
         let timestamp = price
             .regular_market_time
@@ -989,8 +1007,8 @@ impl MarketDataProvider for YahooProvider {
         instrument: ProviderInstrument,
     ) -> Result<Quote, MarketDataError> {
         let symbol = self.extract_symbol(&instrument)?;
-        let price_scale = Self::bond_price_scale(&instrument);
-        let is_bond = matches!(instrument, ProviderInstrument::BondIsin { .. });
+        let is_bond = Self::is_bond(context, &instrument);
+        let price_scale = Self::bond_price_scale(is_bond);
 
         debug!("Fetching latest quote for {} from Yahoo", symbol);
 
@@ -1021,8 +1039,8 @@ impl MarketDataProvider for YahooProvider {
         end: DateTime<Utc>,
     ) -> Result<Vec<Quote>, MarketDataError> {
         let symbol = self.extract_symbol(&instrument)?;
-        let price_scale = Self::bond_price_scale(&instrument);
-        let is_bond = matches!(instrument, ProviderInstrument::BondIsin { .. });
+        let is_bond = Self::is_bond(context, &instrument);
+        let price_scale = Self::bond_price_scale(is_bond);
 
         debug!(
             "Fetching historical quotes for {} from {} to {} from Yahoo",
@@ -1597,9 +1615,27 @@ mod tests {
             adjclose: 82.69,
             volume: 5_496_031,
         };
-        let bond_scale = YahooProvider::bond_price_scale(&ProviderInstrument::BondIsin {
-            isin: Arc::from("AO28D.BA"),
-        });
+        // Classification comes from the quote context: a Bond asset with a
+        // YAHOO EquitySymbol override still scales as a bond.
+        let bond_context = QuoteContext {
+            instrument: crate::models::InstrumentId::Bond {
+                isin: Arc::from("AO28D.BA"),
+            },
+            identifiers: Default::default(),
+            overrides: None,
+            currency_hint: None,
+            preferred_provider: None,
+            bond_metadata: None,
+            custom_provider_code: None,
+        };
+        let override_instrument = ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("AO28D.BA"),
+        };
+        assert!(YahooProvider::is_bond(&bond_context, &override_instrument));
+        let bond_scale = YahooProvider::bond_price_scale(YahooProvider::is_bond(
+            &bond_context,
+            &override_instrument,
+        ));
         let bond_quote = provider
             .yahoo_quote_to_quote(raw_bond, "USD".to_string(), bond_scale)
             .unwrap();
@@ -1617,9 +1653,26 @@ mod tests {
             adjclose: 9_680.0,
             volume: 142_501,
         };
-        let equity_scale = YahooProvider::bond_price_scale(&ProviderInstrument::EquitySymbol {
+        let equity_context = QuoteContext {
+            instrument: crate::models::InstrumentId::Equity {
+                ticker: Arc::from("NVDA"),
+                mic: Some(Cow::Borrowed("XBUE")),
+            },
+            identifiers: Default::default(),
+            overrides: None,
+            currency_hint: None,
+            preferred_provider: None,
+            bond_metadata: None,
+            custom_provider_code: None,
+        };
+        let equity_instrument = ProviderInstrument::EquitySymbol {
             symbol: Arc::from("NVDA.BA"),
-        });
+        };
+        assert!(!YahooProvider::is_bond(&equity_context, &equity_instrument));
+        let equity_scale = YahooProvider::bond_price_scale(YahooProvider::is_bond(
+            &equity_context,
+            &equity_instrument,
+        ));
         let equity_quote = provider
             .yahoo_quote_to_quote(raw_equity, "ARS".to_string(), equity_scale)
             .unwrap();
