@@ -310,7 +310,7 @@
     "go_to_account": "Go to Account"
   },
   "page": {
-    "import_from_csv": "Import from CSV",
+    "import_from_csv": "Import from file",
     "transfer_holdings": "Transfer Holdings",
     "add_personal_asset": "Add Personal Asset",
     "connect_account": "Connect Account",
@@ -884,7 +884,7 @@
     "loading": "Loading...",
     "no_activities": "No activities",
     "no_activities_filtered": "No activities match your filters.",
-    "no_activities_desc": "Add your first activity to get started.",
+    "no_activities_desc": "Add your first activity or import activities from a CSV or Excel file.",
     "clear_filters": "Clear filters",
     "ratio": "Ratio",
     "premium": "Premium",
@@ -962,8 +962,8 @@
       "orDrop": "or drop",
       "csvOrExcel": "CSV or Excel (.xlsx)",
       "removeFile": "Remove File",
-      "failedToParse": "Failed to parse CSV file",
-      "failedToReparse": "Failed to re-parse CSV"
+      "failedToParse": "Failed to read the file",
+      "failedToReparse": "Failed to re-read the file"
     },
     "parseSettings": {
       "title": "Parse Settings",

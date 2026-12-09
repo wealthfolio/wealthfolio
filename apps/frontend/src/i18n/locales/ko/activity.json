@@ -309,7 +309,7 @@
     "go_to_account": "계좌로 이동"
   },
   "page": {
-    "import_from_csv": "CSV에서 가져오기",
+    "import_from_csv": "파일에서 가져오기",
     "transfer_holdings": "보유 종목 이체",
     "add_personal_asset": "개인 자산 추가",
     "connect_account": "계좌 연결",
@@ -877,7 +877,7 @@
     "loading": "불러오는 중...",
     "no_activities": "활동 없음",
     "no_activities_filtered": "필터와 일치하는 활동이 없습니다.",
-    "no_activities_desc": "첫 활동을 추가하여 시작하세요.",
+    "no_activities_desc": "첫 활동을 추가하거나 CSV 또는 Excel 파일에서 활동을 가져와 시작하세요.",
     "clear_filters": "필터 지우기",
     "ratio": "비율",
     "premium": "프리미엄",
@@ -955,8 +955,8 @@
       "orDrop": "또는 끌어다 놓기",
       "csvOrExcel": "CSV 또는 Excel(.xlsx)",
       "removeFile": "파일 제거",
-      "failedToParse": "CSV 파일 분석 실패",
-      "failedToReparse": "CSV 재분석 실패"
+      "failedToParse": "파일 읽기 실패",
+      "failedToReparse": "파일 다시 읽기 실패"
     },
     "parseSettings": {
       "title": "분석 설정",

@@ -139,6 +139,8 @@ interface ActivityTableProps {
   accountTypeById?: ReadonlyMap<string, string>;
   filtersActive?: boolean;
   onAdd?: () => void;
+  /** Show an "Import from file" button next to the add button when there are no activities. */
+  onImport?: () => void;
   /** Show a "Connect Account" button next to the add button when there are no activities. */
   showConnectAccountLink?: boolean;
   onClearFilters?: () => void;
@@ -162,6 +164,7 @@ export const ActivityTable = ({
   accountTypeById,
   filtersActive = false,
   onAdd,
+  onImport,
   showConnectAccountLink = false,
   onClearFilters,
   onLoadMore,
@@ -929,7 +932,7 @@ export const ActivityTable = ({
 
   if (!hasRows && !isLoading) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col py-16">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -953,8 +956,14 @@ export const ActivityTable = ({
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button onClick={onAdd}>
                   <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("activity:add_activity")}
+                  {t("activity:add_transaction")}
                 </Button>
+                {onImport && (
+                  <Button variant="outline" onClick={onImport}>
+                    <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.import_from_csv")}
+                  </Button>
+                )}
                 {showConnectAccountLink && (
                   <Link
                     to={connectPagePath("activities_empty")}
