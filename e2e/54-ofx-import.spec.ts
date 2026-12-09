@@ -38,7 +38,7 @@ async function storedActivities(page: Page, accountId: string) {
 async function uploadStatement(
   page: Page,
   accountId: string,
-  file: { name: string; mimeType: string; fixture: string },
+  file: { name: string; mimeType: string; fixture: string; content?: Buffer },
   direction: "ltr" | "rtl" = "ltr",
 ) {
   await page.goto(`${BASE_URL}/import?account=${accountId}&dir=${direction}`, {
@@ -47,7 +47,7 @@ async function uploadStatement(
   await page.locator('input[type="file"]').setInputFiles({
     name: file.name,
     mimeType: file.mimeType,
-    buffer: fixture(file.fixture),
+    buffer: file.content ?? fixture(file.fixture),
   });
   await expect(page.getByText("OFX statement")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Select Format")).toHaveCount(0);
@@ -129,11 +129,18 @@ test("a statement of several accounts stops at account assignment; a correction 
     currency: "CAD",
   });
   // A card account whose number matches the statement's is assigned on its own.
+  // The number is new on each attempt: a retry's second card with the same
+  // number would make the match ambiguous.
+  const cardNumber = `4500${String(Date.now()).slice(-12).padStart(12, "0")}`;
+  const statement = Buffer.from(
+    fixture("several-accounts.ofx").toString("latin1").replace("4500000000001234", cardNumber),
+    "latin1",
+  );
   const card = await api<ApiAccount>(page, "POST", "/accounts", {
     name: uniqueName("OFX visa"),
     accountType: "CREDIT_CARD",
     currency: "CAD",
-    accountNumber: "4500 0000 0000 1234",
+    accountNumber: cardNumber,
     group: null,
     isDefault: false,
     isActive: true,
@@ -144,7 +151,12 @@ test("a statement of several accounts stops at account assignment; a correction 
   await uploadStatement(
     page,
     chequing.id,
-    { name: "accounts.ofx", mimeType: "application/octet-stream", fixture: "several-accounts.ofx" },
+    {
+      name: "accounts.ofx",
+      mimeType: "application/octet-stream",
+      fixture: "several-accounts.ofx",
+      content: statement,
+    },
     "rtl",
   );
   await expect(accountsCard(page)).toContainText("1 of 3 mapped");
