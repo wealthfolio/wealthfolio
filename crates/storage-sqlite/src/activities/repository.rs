@@ -3441,7 +3441,8 @@ impl ActivityRepositoryTrait for ActivityRepository {
                         .execute(tx.conn())
                     {
                         Ok(count) => {
-                            if count > 0 {
+                            // Broker rows never sync as raw rows, so skip the read.
+                            if count > 0 && should_sync_raw_activity_outbox(&activity_db) {
                                 // Sync the row as saved: an update keeps columns the
                                 // upsert does not set, such as the description.
                                 let stored = activities::table
@@ -3454,6 +3455,8 @@ impl ActivityRepositoryTrait for ActivityRepository {
                                 } else {
                                     tx.insert(&stored)?;
                                 }
+                            }
+                            if count > 0 {
 
                                 existing_by_id.insert(activity_db.id.clone(), 0);
                                 if let Some(key) = activity_db.idempotency_key.clone() {
