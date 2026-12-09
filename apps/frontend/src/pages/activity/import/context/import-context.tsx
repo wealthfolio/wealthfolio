@@ -19,6 +19,7 @@ import type {
   ImportTemplateScope,
   NewAsset,
   StatementFormat,
+  UnsupportedStatement,
 } from "@/lib/types";
 import {
   applyAssetResolution,
@@ -191,6 +192,8 @@ export interface ImportState {
   skippedRowIndexes: number[];
   // Built-in importers that recognize the parsed file
   detectedImporters: string[];
+  // A built-in importer source's other export, which no importer reads
+  unsupportedStatement: UnsupportedStatement | null;
   mapping: ImportMappingData | null;
   draftActivities: DraftActivity[];
   assetPreviewItems: ImportAssetPreviewItem[];
@@ -241,6 +244,7 @@ const INITIAL_STATE: ImportState = {
   parsedRows: [],
   skippedRowIndexes: [],
   detectedImporters: [],
+  unsupportedStatement: null,
   mapping: null,
   draftActivities: [],
   assetPreviewItems: [],
@@ -273,7 +277,12 @@ export type ImportAction =
   | { type: "SET_PARSE_CONFIG"; payload: Partial<ParseConfig> }
   | {
       type: "SET_PARSED_DATA";
-      payload: { headers: string[]; rows: string[][]; detectedImporters?: string[] };
+      payload: {
+        headers: string[];
+        rows: string[][];
+        detectedImporters?: string[];
+        unsupportedStatement?: UnsupportedStatement;
+      };
     }
   | { type: "SET_SKIPPED_ROWS"; payload: number[] }
   | { type: "SET_MAPPING"; payload: ImportMappingData }
@@ -425,6 +434,7 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         // A new parse can renumber rows, so skips from the old rows no longer apply
         skippedRowIndexes: [],
         detectedImporters: action.payload.detectedImporters ?? [],
+        unsupportedStatement: action.payload.unsupportedStatement ?? null,
       };
 
     case "SET_SKIPPED_ROWS":

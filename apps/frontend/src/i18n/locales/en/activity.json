@@ -1045,7 +1045,16 @@
       "offerAction": "Use the {{name}} importer",
       "readByTitle": "Read by the {{name}} importer",
       "readByDescription": "The importer turns each row into an activity, with its type, amount and date. Choose an account for each account in the file; you can check every row in review.",
-      "accountsTitle": "Accounts in the file"
+      "accountsTitle": "Accounts in the file",
+      "readByDescriptionOneAccount": "The importer turns each row into an activity, with its type, amount and date, in the account you chose. You can check every row in review.",
+      "unsupportedDescription": "The {{name}} importer reads only the brokerage account's transaction history. Export the account's History as CSV, or map this file's columns yourself.",
+      "unsupported": {
+        "schwabEquityAwards": "This is a Schwab Equity Awards export",
+        "schwabBank": "This is a Schwab Bank account export",
+        "schwabPositions": "This is a Schwab Positions export",
+        "schwabRealizedGainLoss": "This is a Schwab Realized Gain/Loss export",
+        "other": "This export isn't one the importer reads"
+      }
     },
     "mapping": {
       "fields": "Fields",

@@ -1,4 +1,9 @@
-import type { ImportMappingData, ImportTemplateScope, StatementFormat } from "@/lib/types";
+import type {
+  ImportMappingData,
+  ImportTemplateScope,
+  ParsedCsvResult,
+  StatementFormat,
+} from "@/lib/types";
 import type {
   DraftActivity,
   ImportAction,
@@ -50,6 +55,20 @@ export function setParsedData(
   detectedImporters: string[] = [],
 ): ImportAction {
   return { type: "SET_PARSED_DATA", payload: { headers, rows, detectedImporters } };
+}
+
+/**
+ * Set what parsing the file returned: its table, the built-in importers that
+ * recognize it, and the importer source's other export it is, if any.
+ */
+export function setParsedResult(
+  result: Pick<ParsedCsvResult, "headers" | "rows" | "detectedImporters" | "unsupportedStatement">,
+): ImportAction {
+  const { headers, rows, detectedImporters, unsupportedStatement } = result;
+  return {
+    type: "SET_PARSED_DATA",
+    payload: { headers, rows, detectedImporters, unsupportedStatement },
+  };
 }
 
 /**

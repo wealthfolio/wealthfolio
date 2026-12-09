@@ -20,6 +20,8 @@ interface ImporterMappingPanelProps {
   importerName: string;
   /** Whether the importer recognizes the file. */
   recognized: boolean;
+  /** Whether the file names its accounts; otherwise rows go to the chosen account. */
+  readsAccounts: boolean;
   statementAccounts: StatementAccount[];
   accounts: Account[];
   onAccountChange: (reference: string, accountId: string) => void;
@@ -37,6 +39,7 @@ export function ImporterMappingPanel({
   onSelectTemplate,
   importerName,
   recognized,
+  readsAccounts,
   statementAccounts,
   accounts,
   onAccountChange,
@@ -61,7 +64,11 @@ export function ImporterMappingPanel({
           size="sm"
           className="mb-0"
           title={t("activity:import.importer.readByTitle", { name: importerName })}
-          description={t("activity:import.importer.readByDescription")}
+          description={
+            readsAccounts
+              ? t("activity:import.importer.readByDescription")
+              : t("activity:import.importer.readByDescriptionOneAccount")
+          }
         />
       ) : (
         <ImportAlert

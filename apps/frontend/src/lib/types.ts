@@ -665,6 +665,16 @@ export interface ParsedCsvResult {
    * rows are then a read-only view of its records.
    */
   format?: StatementFormat;
+  /** Another export from a built-in importer's source, which it doesn't read. */
+  unsupportedStatement?: UnsupportedStatement;
+}
+
+/** A file from a built-in importer's source that the importer doesn't read. */
+export interface UnsupportedStatement {
+  /** The importer's id. */
+  importer: string;
+  /** What the file is, such as `schwabEquityAwards`. */
+  kind: string;
 }
 
 /** Typed statement formats the parse call can report. */
@@ -741,7 +751,13 @@ export type StatementDiagnostic =
   | {
       kind: "skipped";
       sourceRow: number;
-      reason: "mappedToSkip" | "skippedByUser" | "cancelsOut" | "combinedIntoSplit" | "pending";
+      reason:
+        | "mappedToSkip"
+        | "skippedByUser"
+        | "cancelsOut"
+        | "combinedIntoSplit"
+        | "pending"
+        | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
   | { kind: "unsupportedInput" }

@@ -1036,7 +1036,16 @@
       "offerAction": "使用 {{name}} 导入器",
       "readByTitle": "由 {{name}} 导入器读取",
       "readByDescription": "导入器会将每一行转换为活动，包含类型、金额和日期。请为文件中的每个账户选择对应账户；每一行都可以在审核中检查。",
-      "accountsTitle": "文件中的账户"
+      "accountsTitle": "文件中的账户",
+      "readByDescriptionOneAccount": "导入器会将每一行转换为活动，包含类型、金额和日期，并导入你选择的账户。每一行都可以在审核中检查。",
+      "unsupportedDescription": "{{name}} 导入器只读取证券账户的交易历史。请将该账户的历史记录（History）导出为 CSV，或自行映射此文件的列。",
+      "unsupported": {
+        "schwabEquityAwards": "这是 Schwab 的 Equity Awards 导出文件",
+        "schwabBank": "这是 Schwab Bank 账户的导出文件",
+        "schwabPositions": "这是 Schwab 的持仓导出文件",
+        "schwabRealizedGainLoss": "这是 Schwab 的已实现盈亏导出文件",
+        "other": "导入器无法读取此导出文件"
+      }
     },
     "mapping": {
       "fields": "字段",
