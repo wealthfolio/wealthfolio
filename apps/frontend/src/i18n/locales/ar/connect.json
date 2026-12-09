@@ -152,6 +152,7 @@
   },
   "deviceStatus": {
     "syncError": "خطأ في المزامنة",
+    "updateNeeded": "يلزم التحديث",
     "syncPaused": "المزامنة متوقفة مؤقتًا",
     "syncing": "جارٍ المزامنة",
     "upToDate": "محدّث"

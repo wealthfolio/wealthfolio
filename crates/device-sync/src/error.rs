@@ -15,6 +15,8 @@ pub enum ApiRetryClass {
 
 // Known error codes returned by the sync-v2 API.
 pub const SYNC_CURSOR_TOO_OLD: &str = "SYNC_CURSOR_TOO_OLD";
+/// The next change comes from a newer app; this one must update to read on.
+pub const SYNC_UPDATE_REQUIRED: &str = "SYNC_UPDATE_REQUIRED";
 pub const SYNC_SEGMENT_OBJECT_MISSING: &str = "SYNC_SEGMENT_OBJECT_MISSING";
 pub const SYNC_SEGMENT_OFFSET_INVALID: &str = "SYNC_SEGMENT_OFFSET_INVALID";
 pub const SYNC_SEGMENT_CHECKSUM_MISMATCH: &str = "SYNC_SEGMENT_CHECKSUM_MISMATCH";

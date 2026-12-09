@@ -23,6 +23,7 @@
   },
   "status": {
     "syncError": "Erreur de synchronisation",
+    "updateNeeded": "Mise à jour requise",
     "syncPaused": "Synchronisation en pause",
     "synced": "Synchronisé",
     "syncing": "Synchronisation",

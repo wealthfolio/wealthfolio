@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "同步錯誤",
+    "updateNeeded": "需要更新",
     "syncPaused": "同步已暫停",
     "synced": "已同步",
     "syncing": "同步中",

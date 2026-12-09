@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "Sync error",
+    "updateNeeded": "Update needed",
     "syncPaused": "Sync paused",
     "synced": "Synced",
     "syncing": "Syncing",
