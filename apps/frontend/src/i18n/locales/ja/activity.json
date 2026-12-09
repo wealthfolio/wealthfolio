@@ -309,7 +309,7 @@
     "go_to_account": "口座へ移動"
   },
   "page": {
-    "import_from_csv": "CSVからインポート",
+    "import_from_csv": "ファイルからインポート",
     "transfer_holdings": "保有銘柄を振替",
     "add_personal_asset": "個人資産を追加",
     "connect_account": "口座を連携",
@@ -877,7 +877,7 @@
     "loading": "読み込み中...",
     "no_activities": "取引がありません",
     "no_activities_filtered": "フィルタに一致する取引がありません。",
-    "no_activities_desc": "最初の取引を追加して始めましょう。",
+    "no_activities_desc": "最初の取引を追加するか、CSVまたはExcelファイルから取引をインポートして始めましょう。",
     "clear_filters": "フィルタをクリア",
     "ratio": "比率",
     "premium": "プレミアム",
@@ -955,8 +955,8 @@
       "orDrop": "またはドロップ",
       "csvOrExcel": "CSV または Excel (.xlsx)",
       "removeFile": "ファイルを削除",
-      "failedToParse": "CSVファイルの解析に失敗しました",
-      "failedToReparse": "CSVの再解析に失敗しました"
+      "failedToParse": "ファイルの読み込みに失敗しました",
+      "failedToReparse": "ファイルの再読み込みに失敗しました"
     },
     "parseSettings": {
       "title": "解析設定",

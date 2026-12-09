@@ -311,7 +311,7 @@
     "go_to_account": "Ir para a conta"
   },
   "page": {
-    "import_from_csv": "Importar do CSV",
+    "import_from_csv": "Importar de arquivo",
     "transfer_holdings": "Transferir posições",
     "add_personal_asset": "Adicionar ativo pessoal",
     "connect_account": "Conectar conta",
@@ -909,7 +909,7 @@
     "loading": "Carregando...",
     "no_activities": "Nenhuma atividade",
     "no_activities_filtered": "Nenhuma atividade corresponde aos seus filtros.",
-    "no_activities_desc": "Adicione sua primeira atividade para começar.",
+    "no_activities_desc": "Adicione sua primeira atividade ou importe atividades de um arquivo CSV ou Excel.",
     "clear_filters": "Limpar filtros",
     "ratio": "Razão",
     "premium": "Prêmio",
@@ -989,8 +989,8 @@
       "orDrop": "ou solte",
       "csvOrExcel": "CSV ou Excel (.xlsx)",
       "removeFile": "Remover arquivo",
-      "failedToParse": "Não foi possível analisar o arquivo CSV",
-      "failedToReparse": "Não foi possível reanalisar o CSV"
+      "failedToParse": "Não foi possível ler o arquivo",
+      "failedToReparse": "Não foi possível reler o arquivo"
     },
     "parseSettings": {
       "title": "Configurações de análise",

@@ -13,6 +13,9 @@ export function ActivityPagination({
   totalCount,
 }: ActivityPaginationProps) {
   const { t } = useTranslation();
+  // An empty list says so itself; "0/0 activities" under it adds nothing.
+  if (totalFetched === 0) return null;
+
   return (
     <div className="my-3 flex shrink-0 items-center justify-center">
       <div

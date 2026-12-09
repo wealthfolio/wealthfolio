@@ -309,7 +309,7 @@
     "go_to_account": "前往账户"
   },
   "page": {
-    "import_from_csv": "从 CSV 导入",
+    "import_from_csv": "从文件导入",
     "transfer_holdings": "转移持仓",
     "add_personal_asset": "添加个人资产",
     "connect_account": "连接账户",
@@ -877,7 +877,7 @@
     "loading": "加载中……",
     "no_activities": "没有活动",
     "no_activities_filtered": "没有符合您筛选条件的活动。",
-    "no_activities_desc": "添加您的第一条活动以开始。",
+    "no_activities_desc": "添加您的第一条活动，或从 CSV 或 Excel 文件导入活动。",
     "clear_filters": "清除筛选",
     "ratio": "比例",
     "premium": "权利金",
@@ -955,8 +955,8 @@
       "orDrop": "或拖放",
       "csvOrExcel": "CSV 或 Excel (.xlsx)",
       "removeFile": "移除文件",
-      "failedToParse": "解析 CSV 文件失败",
-      "failedToReparse": "重新解析 CSV 失败"
+      "failedToParse": "读取文件失败",
+      "failedToReparse": "重新读取文件失败"
     },
     "parseSettings": {
       "title": "解析设置",

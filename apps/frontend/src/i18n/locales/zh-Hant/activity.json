@@ -310,7 +310,7 @@
     "go_to_account": "前往帳戶"
   },
   "page": {
-    "import_from_csv": "從 CSV 匯入",
+    "import_from_csv": "從檔案匯入",
     "transfer_holdings": "移轉持有部位",
     "add_personal_asset": "新增個人資產",
     "connect_account": "連結帳戶",
@@ -884,7 +884,7 @@
     "loading": "載入中……",
     "no_activities": "沒有交易紀錄",
     "no_activities_filtered": "沒有符合你篩選條件的交易紀錄。",
-    "no_activities_desc": "新增你的第一筆交易紀錄以開始。",
+    "no_activities_desc": "新增你的第一筆交易紀錄，或從 CSV 或 Excel 檔案匯入交易紀錄。",
     "clear_filters": "清除篩選",
     "ratio": "比例",
     "premium": "權利金",
@@ -962,8 +962,8 @@
       "orDrop": "或拖放",
       "csvOrExcel": "CSV 或 Excel (.xlsx)",
       "removeFile": "移除檔案",
-      "failedToParse": "解析 CSV 檔案失敗",
-      "failedToReparse": "重新解析 CSV 失敗"
+      "failedToParse": "讀取檔案失敗",
+      "failedToReparse": "重新讀取檔案失敗"
     },
     "parseSettings": {
       "title": "解析設定",

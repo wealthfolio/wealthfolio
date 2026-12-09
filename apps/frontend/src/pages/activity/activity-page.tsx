@@ -806,6 +806,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -845,6 +846,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
