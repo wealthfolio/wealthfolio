@@ -1074,7 +1074,16 @@
       "offerAction": "Usa l'importatore {{name}}",
       "readByTitle": "Letto dall'importatore {{name}}",
       "readByDescription": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
-      "accountsTitle": "Conti nel file"
+      "accountsTitle": "Conti nel file",
+      "readByDescriptionOneAccount": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data, nel conto scelto. Potrai controllare ogni riga nella revisione.",
+      "unsupportedDescription": "L'importatore {{name}} legge solo lo storico delle transazioni del conto titoli. Esporta lo storico (History) del conto in CSV, oppure associa tu le colonne di questo file.",
+      "unsupported": {
+        "schwabEquityAwards": "Questa è un'esportazione Equity Awards di Schwab",
+        "schwabBank": "Questa è un'esportazione di un conto Schwab Bank",
+        "schwabPositions": "Questa è un'esportazione delle posizioni Schwab",
+        "schwabRealizedGainLoss": "Questa è un'esportazione di utili/perdite realizzati Schwab",
+        "other": "L'importatore non legge questa esportazione"
+      }
     },
     "mapping": {
       "fields": "Campi",

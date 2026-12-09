@@ -1074,7 +1074,16 @@
       "offerAction": "Usar el importador de {{name}}",
       "readByTitle": "Leído por el importador de {{name}}",
       "readByDescription": "El importador convierte cada fila en una actividad, con su tipo, importe y fecha. Elige una cuenta para cada cuenta del archivo; podrás revisar cada fila en la revisión.",
-      "accountsTitle": "Cuentas del archivo"
+      "accountsTitle": "Cuentas del archivo",
+      "readByDescriptionOneAccount": "El importador convierte cada fila en una actividad, con su tipo, importe y fecha, en la cuenta que elegiste. Podrás revisar cada fila en la revisión.",
+      "unsupportedDescription": "El importador de {{name}} solo lee el historial de transacciones de la cuenta de corretaje. Exporta el historial (History) de la cuenta como CSV, o asigna tú mismo las columnas de este archivo.",
+      "unsupported": {
+        "schwabEquityAwards": "Esta es una exportación de Equity Awards de Schwab",
+        "schwabBank": "Esta es una exportación de una cuenta de Schwab Bank",
+        "schwabPositions": "Esta es una exportación de posiciones de Schwab",
+        "schwabRealizedGainLoss": "Esta es una exportación de ganancias/pérdidas realizadas de Schwab",
+        "other": "El importador no lee esta exportación"
+      }
     },
     "mapping": {
       "fields": "Campos",

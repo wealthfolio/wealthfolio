@@ -1045,7 +1045,16 @@
       "offerAction": "使用 {{name}} 匯入工具",
       "readByTitle": "由 {{name}} 匯入工具讀取",
       "readByDescription": "匯入工具會將每一列轉為活動，包含類型、金額和日期。請為檔案中的每個帳戶選取對應帳戶；每一列都可以在審查時檢查。",
-      "accountsTitle": "檔案中的帳戶"
+      "accountsTitle": "檔案中的帳戶",
+      "readByDescriptionOneAccount": "匯入工具會將每一列轉為活動，包含類型、金額和日期，並匯入你選取的帳戶。每一列都可以在審查時檢查。",
+      "unsupportedDescription": "{{name}} 匯入器只讀取證券帳戶的交易歷史。請將該帳戶的歷史紀錄（History）匯出為 CSV，或自行對應此檔案的欄位。",
+      "unsupported": {
+        "schwabEquityAwards": "這是 Schwab 的 Equity Awards 匯出檔",
+        "schwabBank": "這是 Schwab Bank 帳戶的匯出檔",
+        "schwabPositions": "這是 Schwab 的持倉匯出檔",
+        "schwabRealizedGainLoss": "這是 Schwab 的已實現損益匯出檔",
+        "other": "匯入器無法讀取此匯出檔"
+      }
     },
     "mapping": {
       "fields": "欄位",

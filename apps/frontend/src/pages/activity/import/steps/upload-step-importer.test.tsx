@@ -93,6 +93,9 @@ async function parse(file: File, config: ParseConfig) {
     errors: [],
     rowCount: rows.length,
     detectedImporters: headers.includes("effective_date") ? ["wealthsimple"] : [],
+    ...(headers.includes("AwardId")
+      ? { unsupportedStatement: { importer: "schwab", kind: "schwabEquityAwards" } }
+      : {}),
   };
 }
 
@@ -104,6 +107,16 @@ const exportFile = () =>
     "activities-export.csv",
     { type: "text/csv" },
   );
+const schwabTemplate: ImportTemplateData = {
+  ...createDefaultActivityTemplate(),
+  id: "system_schwab",
+  name: "Charles Schwab",
+  scope: "SYSTEM",
+};
+const equityAwardsFile = () =>
+  new File(["Date,Action,Symbol,AwardId,Amount\n08/14/2026,Lapse,EMPL,,\n"], "awards.csv", {
+    type: "text/csv",
+  });
 const otherFile = () =>
   new File(["Date,Symbol,Quantity\n2026-01-03,BBB,2\n"], "other.csv", { type: "text/csv" });
 
@@ -383,5 +396,22 @@ describe("UploadStep with a built-in importer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pick Wealthsimple" }));
 
     expect(await screen.findByText("This file isn't a Wealthsimple export")).toBeInTheDocument();
+  });
+
+  it("names a Schwab export the importer doesn't read, and reads it with no importer", async () => {
+    vi.mocked(listImportTemplates).mockResolvedValue([schwabTemplate, userTemplate]);
+    vi.mocked(getAccountImportMapping).mockResolvedValue({
+      templateId: "system_schwab",
+    } as Awaited<ReturnType<typeof getAccountImportMapping>>);
+    const drop = renderUploadStep();
+    drop(equityAwardsFile());
+
+    expect(await screen.findByText("This is a Schwab Equity Awards export")).toBeInTheDocument();
+    expect(
+      screen.getByText(/The Charles Schwab importer reads only the brokerage account/),
+    ).toBeInTheDocument();
+    // The account's link to the importer doesn't apply to this file.
+    expect(selected()).toBe("");
+    expect(screen.queryByText(/isn't a Charles Schwab export/)).toBeNull();
   });
 });

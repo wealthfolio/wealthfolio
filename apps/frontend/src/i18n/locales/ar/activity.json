@@ -1185,7 +1185,16 @@
       "offerAction": "استخدم مستورد {{name}}",
       "readByTitle": "يقرؤه مستورد {{name}}",
       "readByDescription": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه. اختر حسابًا لكل حساب في الملف، ويمكنك التحقق من كل صف في المراجعة.",
-      "accountsTitle": "الحسابات في الملف"
+      "accountsTitle": "الحسابات في الملف",
+      "readByDescriptionOneAccount": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه، ويضيفه إلى الحساب الذي اخترته. ويمكنك التحقق من كل صف في المراجعة.",
+      "unsupportedDescription": "لا يقرأ مستورد {{name}} إلا سجل معاملات حساب الوساطة. صدّر سجل الحساب (History) بصيغة CSV، أو طابق أعمدة هذا الملف بنفسك.",
+      "unsupported": {
+        "schwabEquityAwards": "هذا تصدير Equity Awards من Schwab",
+        "schwabBank": "هذا تصدير لحساب Schwab Bank",
+        "schwabPositions": "هذا تصدير المراكز من Schwab",
+        "schwabRealizedGainLoss": "هذا تصدير الأرباح/الخسائر المحققة من Schwab",
+        "other": "لا يقرأ المستورد هذا التصدير"
+      }
     },
     "toolbar": {
       "back": "رجوع",

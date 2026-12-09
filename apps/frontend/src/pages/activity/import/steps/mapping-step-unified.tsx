@@ -23,7 +23,7 @@ import { MappingTable } from "../components/mapping-table";
 import {
   setMapping,
   setParseConfig,
-  setParsedData,
+  setParsedResult,
   setSelectedTemplate,
   setSkippedRows,
   setSuppressLinkedTemplate,
@@ -774,7 +774,7 @@ export function MappingStepUnified() {
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
           nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);
-          dispatch(setParsedData(parsed.headers, parsed.rows, parsed.detectedImporters));
+          dispatch(setParsedResult(parsed));
           dispatch(setParseConfig(nextParseConfig));
         }
 
@@ -932,6 +932,7 @@ export function MappingStepUnified() {
           templates.find((template) => template.id === state.selectedTemplateId)?.name ?? importer
         }
         recognized={state.detectedImporters.includes(importer)}
+        readsAccounts={Boolean(localMapping.fieldMappings[ImportFormat.ACCOUNT])}
         statementAccounts={distinctAccountRows.map(({ accountId, count, mappedAccount }) => ({
           reference: accountId,
           count,

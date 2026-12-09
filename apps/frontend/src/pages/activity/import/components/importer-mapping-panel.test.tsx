@@ -24,7 +24,7 @@ vi.mock("@/components/account-selector", () => ({
 }));
 vi.mock("./template-picker", () => ({ TemplatePicker: () => null }));
 
-function renderPanel(recognized = true) {
+function renderPanel(recognized = true, readsAccounts = true) {
   const onAccountChange = vi.fn();
   render(
     <ImporterMappingPanel
@@ -33,6 +33,7 @@ function renderPanel(recognized = true) {
       onSelectTemplate={vi.fn()}
       importerName="Wealthsimple"
       recognized={recognized}
+      readsAccounts={readsAccounts}
       statementAccounts={[
         { reference: "WK0000001CAD", count: 3, mappedAccountId: "tfsa" },
         { reference: "WK0000002CAD", count: 1 },
@@ -55,6 +56,12 @@ describe("ImporterMappingPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Choose account" }));
     expect(onAccountChange).toHaveBeenCalledWith("WK0000002CAD", "rrsp");
+  });
+
+  it("says rows go to the chosen account when the file names none", () => {
+    renderPanel(true, false);
+
+    expect(screen.getByText(/in the account you chose/)).toBeInTheDocument();
   });
 
   it("says so when the importer doesn't recognize the file", () => {

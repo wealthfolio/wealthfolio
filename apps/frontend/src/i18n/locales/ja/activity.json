@@ -1036,7 +1036,16 @@
       "offerAction": "{{name}}インポーターを使う",
       "readByTitle": "{{name}}インポーターで読み込み",
       "readByDescription": "インポーターは各行を種類・金額・日付を持つアクティビティに変換します。ファイル内の各口座に対応する口座を選んでください。各行はレビューで確認できます。",
-      "accountsTitle": "ファイル内の口座"
+      "accountsTitle": "ファイル内の口座",
+      "readByDescriptionOneAccount": "インポーターは各行を種類・金額・日付を持つアクティビティに変換し、選んだ口座に取り込みます。各行はレビューで確認できます。",
+      "unsupportedDescription": "{{name}}インポーターが読み込めるのは証券口座の取引履歴だけです。口座の履歴（History）をCSVでエクスポートするか、このファイルの列を手動で割り当ててください。",
+      "unsupported": {
+        "schwabEquityAwards": "これはSchwabのEquity Awardsエクスポートです",
+        "schwabBank": "これはSchwab Bank口座のエクスポートです",
+        "schwabPositions": "これはSchwabのポジションのエクスポートです",
+        "schwabRealizedGainLoss": "これはSchwabの実現損益のエクスポートです",
+        "other": "このエクスポートはインポーターで読み込めません"
+      }
     },
     "mapping": {
       "fields": "フィールド",

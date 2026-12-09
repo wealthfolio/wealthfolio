@@ -49,6 +49,7 @@ import {
   setMapping,
   setParseConfig,
   setParsedData,
+  setParsedResult,
   setSelectedTemplate,
   setStatementFormat,
   setSuppressLinkedTemplate,
@@ -681,7 +682,7 @@ export function UploadStep() {
           if (isLatestParse()) {
             setParseError(null);
             dispatch(setStatementFormat(result.format ?? null));
-            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+            dispatch(setParsedResult(result));
             dispatch(
               setParseConfig(mergeDetectedParseConfig(nextParseConfig, result.detectedConfig)),
             );
@@ -773,7 +774,7 @@ export function UploadStep() {
           if (!isLatestParse()) return;
           setParseError(null);
           dispatch(setStatementFormat(result.format ?? null));
-          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+          dispatch(setParsedResult(result));
           dispatch(
             setParseConfig(mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig)),
           );
@@ -823,7 +824,7 @@ export function UploadStep() {
               if (!isLatestParse()) return;
               setParseError(null);
               dispatch(setStatementFormat(result.format ?? null));
-              dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+              dispatch(setParsedResult(result));
               dispatch(
                 setParseConfig(
                   mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig),
@@ -996,7 +997,7 @@ export function UploadStep() {
           if (!isLatestParse()) return;
           setParseError(null);
           dispatch(setStatementFormat(result.format ?? null));
-          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+          dispatch(setParsedResult(result));
         })
         .catch((error) => {
           if (!isLatestParse()) return;
@@ -1022,7 +1023,7 @@ export function UploadStep() {
       if (!isLatestParse()) return;
       setParseError(null);
       dispatch(setStatementFormat(result.format ?? null));
-      dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+      dispatch(setParsedResult(result));
       dispatch(setParseConfig(mergeDetectedParseConfig(state.parseConfig, result.detectedConfig)));
     },
     onError: (error, { isLatestParse }) => {
@@ -1062,7 +1063,7 @@ export function UploadStep() {
             if (!isLatestParse()) return;
             setParseError(null);
             dispatch(setStatementFormat(result.format ?? null));
-            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+            dispatch(setParsedResult(result));
           })
           .catch((error) => {
             if (!isLatestParse()) return;
@@ -1086,6 +1087,11 @@ export function UploadStep() {
   const fileParsed = state.file !== null && state.headers.length > 0;
   const selectedImporter = importerForTemplate(effectiveSelectedTemplateId);
   const selectedImporterName = templates.find((t) => t.id === effectiveSelectedTemplateId)?.name;
+  const unsupported = fileParsed ? state.unsupportedStatement : null;
+  const unsupportedImporterName = unsupported
+    ? (templates.find((t) => t.id === templateForImporter(unsupported.importer))?.name ??
+      unsupported.importer)
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1213,7 +1219,19 @@ export function UploadStep() {
             onConfigChange={handleConfigChange}
             hasConfigErrors={hasParseErrors}
           />
+          {unsupported && (
+            <ImportAlert
+              variant="warning"
+              size="sm"
+              className="mb-0"
+              title={unsupportedStatementTitle(unsupported.kind, t)}
+              description={t("activity:import.importer.unsupportedDescription", {
+                name: unsupportedImporterName,
+              })}
+            />
+          )}
           {fileParsed &&
+            !unsupported &&
             selectedImporter &&
             !state.detectedImporters.includes(selectedImporter) && (
               <ImportAlert
@@ -1260,4 +1278,20 @@ export function UploadStep() {
       )}
     </div>
   );
+}
+
+/** Names a file from an importer's source that the importer doesn't read. */
+function unsupportedStatementTitle(kind: string, t: TFunction): string {
+  switch (kind) {
+    case "schwabEquityAwards":
+      return t("activity:import.importer.unsupported.schwabEquityAwards");
+    case "schwabBank":
+      return t("activity:import.importer.unsupported.schwabBank");
+    case "schwabPositions":
+      return t("activity:import.importer.unsupported.schwabPositions");
+    case "schwabRealizedGainLoss":
+      return t("activity:import.importer.unsupported.schwabRealizedGainLoss");
+    default:
+      return t("activity:import.importer.unsupported.other");
+  }
 }

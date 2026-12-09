@@ -1074,7 +1074,16 @@
       "offerAction": "Utiliser l'importateur {{name}}",
       "readByTitle": "Lu par l'importateur {{name}}",
       "readByDescription": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date. Choisissez un compte pour chaque compte du fichier ; vous pourrez vérifier chaque ligne lors de la revue.",
-      "accountsTitle": "Comptes du fichier"
+      "accountsTitle": "Comptes du fichier",
+      "readByDescriptionOneAccount": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date, dans le compte choisi. Vous pourrez vérifier chaque ligne lors de la revue.",
+      "unsupportedDescription": "L'importateur {{name}} lit uniquement l'historique des transactions du compte de courtage. Exportez l'historique (History) du compte en CSV, ou associez vous-même les colonnes de ce fichier.",
+      "unsupported": {
+        "schwabEquityAwards": "Ceci est un export Equity Awards de Schwab",
+        "schwabBank": "Ceci est un export d'un compte Schwab Bank",
+        "schwabPositions": "Ceci est un export des positions Schwab",
+        "schwabRealizedGainLoss": "Ceci est un export des gains/pertes réalisés Schwab",
+        "other": "L'importateur ne lit pas cet export"
+      }
     },
     "mapping": {
       "fields": "Champs",
