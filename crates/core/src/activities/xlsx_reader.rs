@@ -31,6 +31,12 @@ const MAX_CELLS: u64 = 5_000_000;
 /// `zip` reader stops at the declared size, so checking it bounds what is read.
 const MAX_PART_SIZE: u64 = 64 * 1024 * 1024;
 
+/// Bytes of cell text read from the sheet. A shared string is copied for each
+/// cell that uses it, so a long one used by many cells could otherwise fill
+/// memory from a small file that passes both caps above. 64 MiB is the most
+/// text a CSV upload can carry to the web server; statements are far smaller.
+const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Whether the bytes are a spreadsheet container rather than CSV text.
 pub(crate) fn is_spreadsheet(content: &[u8]) -> bool {
     content.starts_with(ZIP_MAGIC) || content.starts_with(CFB_MAGIC)
@@ -54,10 +60,15 @@ pub(crate) fn read_xlsx_rows(content: &[u8], decimal_separator: char) -> Result<
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut width = 0usize;
     let mut height = 0usize;
+    let mut text_bytes = 0u64;
     while let Some(cell) = cells.next_cell().map_err(|_| unreadable())? {
         let text = cell_text(cell.get_value(), decimal_separator);
         if text.is_empty() {
             continue;
+        }
+        text_bytes += text.len() as u64;
+        if text_bytes > MAX_TEXT_BYTES {
+            return Err(invalid("The spreadsheet is too large to import."));
         }
         let (row, col) = cell.get_position();
         let (row, col) = (row as usize, col as usize);
@@ -421,6 +432,23 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_a_sheet_whose_cells_hold_too_much_text() {
+        // One shared string of 1 MiB, used by just enough cells to pass the cap.
+        let text = "a".repeat(1024 * 1024);
+        let cells: String = (1..=MAX_TEXT_BYTES as usize / text.len() + 1)
+            .map(|row| format!(r#"<row r="{row}"><c r="A{row}" t="s"><v>0</v></c></row>"#))
+            .collect();
+        let content = workbook(&[("Sheet1", &cells)], &[&text]);
+        assert!(content.len() < 64 * 1024);
+
+        // Not `unwrap_err`: a failure would print every row it read.
+        assert!(matches!(
+            read_xlsx_rows(&content, '.'),
+            Err(Error::Validation(ValidationError::InvalidInput(_)))
+        ));
     }
 
     #[test]
