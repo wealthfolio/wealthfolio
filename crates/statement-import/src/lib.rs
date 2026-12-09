@@ -7,12 +7,14 @@
 //! row says; core converts the rows to its import contract and decides what
 //! they mean (accounting, classification, duplicate identity).
 //!
-//! Lot 1 ships one importer, the generic column mapper
-//! ([`generic::GenericMapper`]), configured by an import template.
+//! The generic column mapper ([`generic::GenericMapper`]) is configured by an
+//! import template. Built-in importers ([`builtin`]) read one source each,
+//! such as [`wealthsimple`].
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
 
+pub mod builtin;
 mod dates;
 pub mod generic;
 mod js;
@@ -20,6 +22,7 @@ mod numbers;
 mod symbols;
 #[cfg(test)]
 mod tests;
+pub mod wealthsimple;
 
 pub use symbols::{normalize_instrument_type, split_instrument_prefixed_symbol};
 
