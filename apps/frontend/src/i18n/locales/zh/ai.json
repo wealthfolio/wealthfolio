@@ -376,6 +376,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "使用已保存的模板",
+    "builtInImporter": "内置导入器",
     "aiMapping": "AI 映射 · {{confidence}}",
     "confidenceHigh": "高",
     "confidenceMedium": "中",

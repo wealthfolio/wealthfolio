@@ -388,6 +388,7 @@
   },
   "mapping": {
     "usingSavedTemplate": "使用已儲存的範本",
+    "builtInImporter": "內建匯入工具",
     "aiMapping": "AI 對應 · {{confidence}}",
     "confidenceHigh": "高",
     "confidenceMedium": "中",

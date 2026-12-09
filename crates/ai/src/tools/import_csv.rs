@@ -11,9 +11,11 @@
 //!    LLM-proposed mapping. It reads the file from the chat's attachments, so
 //!    the model never copies rows into the call.
 //! 2. If account has a saved template, short-circuit and return it
-//! 3. Otherwise run `parse_csv` to get headers + sample rows, auto-detect
+//! 3. Otherwise, if one built-in importer recognizes the file, name it: it
+//!    reads the file, so no mapping is inferred
+//! 4. Otherwise run `parse_csv` to get headers + sample rows, auto-detect
 //!    field mappings, merge with LLM-provided overrides
-//! 4. Return `(ParseConfig, ImportMappingData)` plus a small sample for UI
+//! 5. Return `(ParseConfig, ImportMappingData)` plus a small sample for UI
 
 use log::debug;
 use rig::tool::{Tool, ToolContext};
@@ -103,7 +105,7 @@ fn has_usable_llm_mappings(args: &ImportCsvArgs) -> bool {
 
 use wealthfolio_core::accounts::{account_types, Account};
 use wealthfolio_core::activities::{
-    import_type, FieldMappingValue, ImportMappingData, ParseConfig,
+    import_type, importer_for_template, FieldMappingValue, ImportMappingData, ParseConfig,
 };
 
 use super::AccountOption;
@@ -247,6 +249,11 @@ pub struct ImportCsvMappingOutput {
     /// True when the mapping came from a saved template (no LLM inference).
     #[serde(default)]
     pub used_saved_profile: bool,
+
+    /// The built-in importer that reads the file, by id. When set, the
+    /// mapping holds only the account; the importer reads every column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importer: Option<String>,
 }
 
 // ============================================================================
@@ -1071,6 +1078,8 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 The tool returns a mapping (column→field, value normalization, symbol translations, parse config); \
                 the app then parses/validates the whole file and shows the user an inline review grid in the chat. \
                 You do NOT need to parse or validate the data yourself. \
+                When the result names an `importer`, a built-in importer recognized the broker's export and reads \
+                every column itself: the mapping holds only the account, and there is nothing to map. \
                 \n\nA large CSV appears in the message as a preview: its first and last lines plus each \
                 column's distinct values. That is enough to build the mapping. Attached CSV files stay available \
                 for the rest of the app session, so to change the mapping or the account, call this tool again \
@@ -1225,10 +1234,65 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                     .activity_service()
                     .get_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
                 {
-                    debug!("Loaded saved import mapping for account {}", account_id);
-                    used_saved_profile = true;
-                    mapping = Some(saved);
+                    // An account with nothing saved gets the default mapping,
+                    // without a template. A link to an importer's template is
+                    // not a mapping either: the importer reads a file it
+                    // recognizes, and any other file gets a mapping inferred
+                    // as if nothing were saved.
+                    let is_saved_mapping = saved
+                        .template_id
+                        .as_deref()
+                        .is_some_and(|id| importer_for_template(id).is_none());
+                    if is_saved_mapping {
+                        debug!("Loaded saved import mapping for account {}", account_id);
+                        used_saved_profile = true;
+                        mapping = Some(saved);
+                    }
                 }
+            }
+        }
+
+        // A file one built-in importer recognizes is read by it, whatever the
+        // model proposed. It is read as the export writes it, so detection
+        // uses default settings.
+        if mapping.is_none() {
+            let parse_config = ParseConfig {
+                default_currency: llm_parse_config.default_currency.clone(),
+                ..Default::default()
+            };
+            let parsed = self
+                .env
+                .activity_service()
+                .parse_csv(csv_content, &parse_config)
+                .map_err(|e| AiError::ToolExecutionFailed(format!("CSV parse error: {}", e)))?;
+            if let [importer] = parsed.detected_importers.as_slice() {
+                debug!("import_csv: read by the {} importer", importer);
+                return Ok(ImportCsvMappingOutput {
+                    attachment_name: attachment.name.clone(),
+                    applied_mapping: ImportMappingData {
+                        account_id: account_id.clone().unwrap_or_default(),
+                        context_kind: import_type::ACTIVITY.to_string(),
+                        field_mappings: HashMap::new(),
+                        activity_mappings: HashMap::new(),
+                        // The model may still say which app account each of the
+                        // file's accounts is.
+                        account_mappings: clean_account_mappings(
+                            args.account_mappings.clone(),
+                            &accounts,
+                        ),
+                        parse_config: Some(parse_config.clone()),
+                        ..Default::default()
+                    },
+                    parse_config,
+                    account_id,
+                    total_rows: parsed.rows.len(),
+                    detected_headers: parsed.headers,
+                    sample_rows: Vec::new(),
+                    mapping_confidence: MappingConfidence::High,
+                    available_accounts,
+                    used_saved_profile: false,
+                    importer: Some(importer.clone()),
+                });
             }
         }
 
@@ -1321,6 +1385,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
             mapping_confidence,
             available_accounts,
             used_saved_profile,
+            importer: None,
         })
     }
 }
@@ -1918,6 +1983,141 @@ mod tests {
         assert_eq!(result.parse_config.skip_top_rows, Some(0));
         assert_eq!(result.detected_headers[0], "Date");
         assert_eq!(result.total_rows, 2);
+    }
+
+    /// The Wealthsimple activities export's header, with made-up values.
+    const WEALTHSIMPLE_EXPORT: &str = "effective_date,effective_time,settlement_date,account_id,account_type,activity_type,activity_sub_type,description,direction,symbol,name,currency,quantity,unit_price,commission,net_cash_amount\n\
+        2026-01-02,09:12:44,,WK0000001CAD,TFSA,MoneyMovement,EFT,Deposit,,,,CAD,1500.00,,,1500.00\n\
+        2026-01-05,14:30:12,2026-01-06,WK0000001CAD,TFSA,Trade,BUY,Bought,LONG,VFV,Vanguard,CAD,10,120.50,0,-1205.00\n";
+
+    fn importer_env(saved: Option<ImportMappingData>) -> MockEnvironment {
+        let mut env = MockEnvironment::new();
+        env.account_service = Arc::new(MockAccountService {
+            accounts: vec![account("acct-1", "TFSA", "CAD")],
+        });
+        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+            saved_import_mapping: saved,
+            ..Default::default()
+        });
+        env
+    }
+
+    async fn call_for_account(
+        env: MockEnvironment,
+        csv: &str,
+        args: ImportCsvArgs,
+    ) -> ImportCsvMappingOutput {
+        ImportCsvTool::new(Arc::new(env), "CAD".to_string(), vec![csv_attachment(csv)])
+            .call(
+                &mut ToolContext::new(),
+                ImportCsvArgs {
+                    attachment_name: ATTACHMENT_NAME.to_string(),
+                    account_id: Some("acct-1".to_string()),
+                    ..args
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_import_csv_names_the_importer_that_recognizes_the_file() {
+        // The model's mapping and skips don't apply: the importer reads the
+        // export as written.
+        let mut field_mappings = HashMap::new();
+        field_mappings.insert(
+            FIELD_DATE.to_string(),
+            FieldMappingValue::Single("settlement_date".to_string()),
+        );
+        let result = call_for_account(
+            importer_env(None),
+            WEALTHSIMPLE_EXPORT,
+            ImportCsvArgs {
+                field_mappings: Some(field_mappings),
+                account_mappings: Some(HashMap::from([
+                    ("WK0000001CAD".to_string(), "acct-1".to_string()),
+                    ("WK0000002USD".to_string(), "stale-account".to_string()),
+                ])),
+                skip_bottom_rows: Some(1),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result.importer.as_deref(), Some("wealthsimple"));
+        assert_eq!(result.total_rows, 2);
+        assert_eq!(result.parse_config.skip_bottom_rows, None);
+        assert!(result.applied_mapping.field_mappings.is_empty());
+        // The model's account assignments stay; an unknown account drops.
+        assert_eq!(
+            result.applied_mapping.account_mappings,
+            HashMap::from([("WK0000001CAD".to_string(), "acct-1".to_string())])
+        );
+        assert_eq!(result.applied_mapping.account_id, "acct-1");
+        assert!(!result.used_saved_profile);
+    }
+
+    #[tokio::test]
+    async fn test_import_csv_reads_a_linked_importer_as_no_saved_mapping() {
+        let link = || ImportMappingData {
+            template_id: Some("system_wealthsimple".to_string()),
+            name: "Wealthsimple".to_string(),
+            parse_config: Some(ParseConfig {
+                skip_bottom_rows: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        // A file the importer recognizes: the importer.
+        let result = call_for_account(
+            importer_env(Some(link())),
+            WEALTHSIMPLE_EXPORT,
+            Default::default(),
+        )
+        .await;
+        assert_eq!(result.importer.as_deref(), Some("wealthsimple"));
+        assert!(!result.used_saved_profile);
+
+        // Any other file: a mapping inferred as if nothing were saved, never
+        // the retired template's.
+        let result = call_for_account(
+            importer_env(Some(link())),
+            "Date,Symbol,Quantity,Price,Type\n2024-01-15,AAPL,10,150.00,Buy\n",
+            Default::default(),
+        )
+        .await;
+        assert_eq!(result.importer, None);
+        assert!(!result.used_saved_profile);
+        assert_eq!(result.total_rows, 1);
+        assert!(result
+            .applied_mapping
+            .field_mappings
+            .contains_key(FIELD_DATE));
+    }
+
+    #[tokio::test]
+    async fn test_import_csv_keeps_another_saved_mapping_over_detection() {
+        let mut field_mappings = HashMap::new();
+        field_mappings.insert(
+            FIELD_DATE.to_string(),
+            FieldMappingValue::Single("effective_date".to_string()),
+        );
+        let saved = ImportMappingData {
+            template_id: Some("acct_custom".to_string()),
+            name: "My mapping".to_string(),
+            field_mappings,
+            ..Default::default()
+        };
+        let result = call_for_account(
+            importer_env(Some(saved)),
+            WEALTHSIMPLE_EXPORT,
+            Default::default(),
+        )
+        .await;
+
+        assert_eq!(result.importer, None);
+        assert!(result.used_saved_profile);
     }
 
     async fn call_without_mappings(
