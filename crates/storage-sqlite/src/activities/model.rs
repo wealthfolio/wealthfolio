@@ -142,10 +142,11 @@ pub struct ActivityDB {
     pub created_at: String,
     pub updated_at: String,
 
-    /// `None` leaves the stored text in place on an update or upsert, and is
-    /// left out of sync payloads. A cleared description is stored as "", so
-    /// that clearing it syncs; reads return it as none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `None` leaves the stored text in place on an update or upsert. A
+    /// cleared description is stored as "", so that clearing it syncs; reads
+    /// return it as none. Sync payloads always carry it, as the saved row has
+    /// it, so a receiver can tell them from an older app's, which leave it out.
+    #[serde(default)]
     pub description: Option<String>,
 }
 
