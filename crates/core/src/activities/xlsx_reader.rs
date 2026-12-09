@@ -599,6 +599,77 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_schwab_history_saved_as_a_workbook_under_its_title() {
+        // Schwab's title line in A1 above the header, with made-up values.
+        let text = |reference: &str, value: &str| {
+            format!(r#"<c r="{reference}" t="inlineStr"><is><t>{value}</t></is></c>"#)
+        };
+        let row = |number: usize, cells: &[&str]| -> String {
+            let cells: String = cells
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| !value.is_empty())
+                .map(|(index, value)| {
+                    text(
+                        &format!("{}{number}", char::from(b'A' + index as u8)),
+                        value,
+                    )
+                })
+                .collect();
+            format!(r#"<row r="{number}">{cells}</row>"#)
+        };
+        let rows = [
+            row(
+                1,
+                &["Transactions for account Individual ...123 as of 04/04/2026"],
+            ),
+            row(
+                2,
+                &[
+                    "Date",
+                    "Action",
+                    "Symbol",
+                    "Description",
+                    "Quantity",
+                    "Price",
+                    "Fees &amp; Comm",
+                    "Amount",
+                ],
+            ),
+            row(
+                3,
+                &[
+                    "04/01/2026",
+                    "Buy",
+                    "SMPL",
+                    "SAMPLE CORP",
+                    "5",
+                    "$30.00",
+                    "",
+                    "-$150.00",
+                ],
+            ),
+        ]
+        .concat();
+        let content = workbook(&[("Transactions", &rows)], &[]);
+
+        let parsed = parse_csv(&content, &ParseConfig::default()).unwrap();
+        assert_eq!(parsed.headers[0], "Date");
+        assert_eq!(parsed.detected_importers, vec!["schwab"]);
+
+        let request: crate::activities::InterpretStatementRequest =
+            serde_json::from_value(serde_json::json!({
+                "importer": "schwab",
+                "timezone": "America/Toronto"
+            }))
+            .unwrap();
+        let statement = crate::activities::interpret_statement(&content, request).unwrap();
+        let buy = &statement.activities[0];
+        assert_eq!(buy.activity_type.as_deref(), Some("BUY"));
+        assert_eq!(buy.amount, Some(rust_decimal::Decimal::new(15000, 2)));
+    }
+
+    #[test]
     fn leaves_csv_text_to_the_csv_reader() {
         assert!(!is_spreadsheet(b"Date,Amount\n2025-01-15,10"));
         assert!(!is_spreadsheet(b""));

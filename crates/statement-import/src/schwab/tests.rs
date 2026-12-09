@@ -130,6 +130,23 @@ fn detects_every_layout_by_its_columns() {
 }
 
 #[test]
+fn leaves_an_ofx_statement_alone() {
+    let document = crate::ofx::OfxDocument::default();
+    let input = StatementInput::Ofx(&document);
+    let importer = SchwabImporter;
+
+    assert!(!importer.detect(&input));
+    assert_eq!(importer.unsupported(&input), None);
+    assert_eq!(
+        importer.interpret(&input),
+        Interpretation {
+            rows: Vec::new(),
+            diagnostics: vec![Diagnostic::UnsupportedInput],
+        }
+    );
+}
+
+#[test]
 fn names_the_title_line_above_the_header() {
     assert_eq!(builtin::title_rows(&records(LAYOUT_2014)), 1);
     assert_eq!(builtin::title_rows(&records(LAYOUT_2022)), 1);
