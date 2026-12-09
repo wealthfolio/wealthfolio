@@ -181,17 +181,7 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
     let (headers, rows) = parse_csv_content(&content_str, delimiter_byte, config, &mut errors)?;
 
     let row_count = rows.len();
-    let detected_importers = wealthfolio_statement_import::builtin::detect(
-        &wealthfolio_statement_import::StatementInput::Table(
-            wealthfolio_statement_import::StatementTable {
-                headers: &headers,
-                rows: &rows,
-            },
-        ),
-    )
-    .into_iter()
-    .map(str::to_string)
-    .collect();
+    let detected_importers = detect_importers(&headers, &rows);
 
     Ok(ParsedCsvResult {
         headers,
@@ -201,6 +191,19 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         row_count,
         detected_importers,
     })
+}
+
+/// The built-in importers whose signature the parsed table carries, whether
+/// it came from a CSV or a workbook.
+fn detect_importers(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
+    wealthfolio_statement_import::builtin::detect(
+        &wealthfolio_statement_import::StatementInput::Table(
+            wealthfolio_statement_import::StatementTable { headers, rows },
+        ),
+    )
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
 /// Parses the first worksheet of an .xlsx file with the row settings of `config`.
@@ -218,6 +221,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
 
     let (headers, rows) = shape_records(records, config, &mut errors)?;
     let row_count = rows.len();
+    let detected_importers = detect_importers(&headers, &rows);
 
     Ok(ParsedCsvResult {
         headers,
@@ -225,6 +229,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
         detected_config,
         errors,
         row_count,
+        detected_importers,
     })
 }
 
