@@ -2097,6 +2097,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_import_csv_reads_a_schwab_history_for_a_linked_account() {
+        // The retired Schwab template's settings skipped the title and the
+        // total line; the importer reads the export as written instead.
+        let link = ImportMappingData {
+            template_id: Some("system_schwab".to_string()),
+            name: "Charles Schwab".to_string(),
+            parse_config: Some(ParseConfig {
+                skip_top_rows: Some(1),
+                skip_bottom_rows: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let history = "\"Transactions  for account Individual ...123 as of 04/04/2026\"\n\
+            \"Date\",\"Action\",\"Symbol\",\"Description\",\"Quantity\",\"Price\",\"Fees & Comm\",\"Amount\"\n\
+            \"04/01/2026\",\"Buy\",\"SMPL\",\"SAMPLE CORP\",\"5\",\"$30.00\",\"\",\"-$150.00\"\n\
+            \"03/31/2026\",\"Qualified Dividend\",\"SMPL\",\"SAMPLE CORP\",\"\",\"\",\"\",\"$1.50\"\n\
+            \"Transactions Total\",\"\",\"\",\"\",\"\",\"\",\"\",\"-$148.50\"\n";
+        let result = call_for_account(importer_env(Some(link)), history, Default::default()).await;
+
+        assert_eq!(result.importer.as_deref(), Some("schwab"));
+        assert!(!result.used_saved_profile);
+        // Both activities and the total line, which the importer skips.
+        assert_eq!(result.total_rows, 3);
+        assert_eq!(result.parse_config.skip_top_rows, None);
+    }
+
+    #[tokio::test]
     async fn test_import_csv_keeps_another_saved_mapping_over_detection() {
         let mut field_mappings = HashMap::new();
         field_mappings.insert(
