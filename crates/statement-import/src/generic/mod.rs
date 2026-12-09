@@ -82,6 +82,10 @@ impl StatementImporter for GenericMapper {
     fn interpret(&self, input: &StatementInput<'_>) -> Interpretation {
         match input {
             StatementInput::Table(table) => interpret_table(&self.config, self.reference, table),
+            StatementInput::Ofx(_) => Interpretation {
+                rows: Vec::new(),
+                diagnostics: vec![Diagnostic::UnsupportedInput],
+            },
         }
     }
 }
@@ -663,6 +667,7 @@ fn interpret_table(
                 .map(str::to_string),
             comment,
             is_external,
+            source_record_id: None,
         });
     }
     interpretation
