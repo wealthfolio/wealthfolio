@@ -5286,8 +5286,8 @@ mod tests {
 
         assert!(applied);
 
-        // A patch from an app older than the field keeps the description, a
-        // newer one replaces it, and "" clears it.
+        // A patch from an app older than the field keeps the description, as
+        // does an explicit null; a newer one replaces it, and "" clears it.
         let description = |conn: &mut SqliteConnection| {
             activities::table
                 .find("broker-local-activity")
@@ -5296,9 +5296,13 @@ mod tests {
                 .expect("description")
         };
         for (patch, expected) in [
-            (Some("CARD TESCO 3021"), "CARD TESCO 3021"),
+            (
+                Some(serde_json::json!("CARD TESCO 3021")),
+                "CARD TESCO 3021",
+            ),
             (None, "CARD TESCO 3021"),
-            (Some(""), ""),
+            (Some(serde_json::Value::Null), "CARD TESCO 3021"),
+            (Some(serde_json::json!("")), ""),
         ] {
             let mut payload = serde_json::json!({
                 "sourceSystem": "SNAPTRADE",
@@ -5312,7 +5316,7 @@ mod tests {
                 }
             });
             if let Some(patch) = patch {
-                payload["overlay"]["description"] = serde_json::json!(patch);
+                payload["overlay"]["description"] = patch;
             }
             apply_broker_activity_user_patch_tx(
                 &mut conn,
@@ -5369,11 +5373,16 @@ mod tests {
     }
 
     /// Patches that wait for their broker row end as they would with the row
-    /// present: a newer one without a description keeps the edit or clear
-    /// before it.
+    /// present: a newer one without a description, or with a null one, keeps
+    /// the edit or clear before it.
     #[tokio::test]
     async fn deferred_broker_patches_keep_a_description_a_newer_one_omits() {
-        for description in ["Edited", ""] {
+        for (description, newer) in [
+            ("Edited", None),
+            ("", None),
+            ("Edited", Some(serde_json::Value::Null)),
+            ("", Some(serde_json::Value::Null)),
+        ] {
             let (pool, writer, _dir) = setup_db();
             let mut conn = get_connection(&pool).expect("conn");
             insert_account_for_test(&mut conn, "acc-deferred").expect("insert account");
@@ -5390,8 +5399,10 @@ mod tests {
             )
             .expect("broker identity");
             let patches = &writer.sync_state().broker_activity_patches;
-            for (seq, notes, description) in [(1, "First", Some(description)), (2, "Second", None)]
-            {
+            for (seq, notes, description) in [
+                (1, "First", Some(serde_json::json!(description))),
+                (2, "Second", newer.clone()),
+            ] {
                 let mut payload = serde_json::json!({
                     "sourceSystem": "SNAPTRADE",
                     "providerAccountId": "provider-account-1",
@@ -5399,7 +5410,7 @@ mod tests {
                     "overlay": { "notes": notes }
                 });
                 if let Some(description) = description {
-                    payload["overlay"]["description"] = serde_json::json!(description);
+                    payload["overlay"]["description"] = description;
                 }
                 let applied = apply_remote_event_lww_tx(
                     &mut conn,
