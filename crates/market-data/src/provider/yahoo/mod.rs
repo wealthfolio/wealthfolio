@@ -1084,7 +1084,10 @@ impl MarketDataProvider for YahooProvider {
                 );
                 Err(MarketDataError::NoDataForRange)
             }
-            Err(e) => Err(self.convert_yahoo_error(e, &symbol)),
+            Err(e) => Err(Self::bond_fallback_error(
+                is_bond,
+                self.convert_yahoo_error(e, &symbol),
+            )),
         }
     }
 
