@@ -658,6 +658,8 @@ export interface ParsedCsvResult {
   errors: ParseError[];
   /** Total number of data rows (excluding headers and skipped rows) */
   rowCount: number;
+  /** Built-in importers (by id) that recognize the file. */
+  detectedImporters?: string[];
 }
 
 /** A template's mapping as the statement interpreter reads it. */
@@ -690,6 +692,8 @@ export interface InterpretStatementRequest {
   mapping: StatementMapping;
   /** The user's IANA timezone; dates without a zone are placed in it. */
   timezone?: string;
+  /** A built-in importer to read the file with, instead of the mapping. */
+  importer?: string;
 }
 
 /** One row as the statement interpreter read it. Numbers are decimal strings. */

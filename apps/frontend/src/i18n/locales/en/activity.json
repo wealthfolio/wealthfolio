@@ -1030,6 +1030,16 @@
       "failedToSave": "Failed to save the import template.",
       "failedToDelete": "Failed to delete the import template."
     },
+    "importer": {
+      "mismatchTitle": "This file isn't a {{name}} export",
+      "mismatchDescription": "The selected format reads only that export. Choose another format, or upload the export again.",
+      "offerTitle": "This looks like a {{name}} export",
+      "offerDescription": "The built-in importer reads it as written, including types, transfers and currency conversions.",
+      "offerAction": "Use the {{name}} importer",
+      "readByTitle": "Read by the {{name}} importer",
+      "readByDescription": "Dates, types, amounts and symbols come from the export as written. Choose an account for each account in the file; you can check every row in review.",
+      "accountsTitle": "Accounts in the file"
+    },
     "mapping": {
       "fields": "Fields",
       "activities": "Activities",

@@ -1059,6 +1059,16 @@
       "failedToSave": "Impossibile salvare il modello di importazione.",
       "failedToDelete": "Impossibile eliminare il modello di importazione."
     },
+    "importer": {
+      "mismatchTitle": "Questo file non è un'esportazione {{name}}",
+      "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
+      "offerTitle": "Sembra un'esportazione {{name}}",
+      "offerDescription": "L'importatore integrato la legge così com'è, inclusi tipi, trasferimenti e conversioni di valuta.",
+      "offerAction": "Usa l'importatore {{name}}",
+      "readByTitle": "Letto dall'importatore {{name}}",
+      "readByDescription": "Date, tipi, importi e simboli vengono letti dall'esportazione così come sono. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
+      "accountsTitle": "Conti nel file"
+    },
     "mapping": {
       "fields": "Campi",
       "activities": "Movimenti",

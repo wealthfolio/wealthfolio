@@ -30,6 +30,7 @@ import {
   type ImportStep,
 } from "./context";
 import { interpretStatementDrafts } from "./utils/statement-drafts";
+import { importerForTemplate } from "./utils/statement-importers";
 import { createDefaultActivityMapping } from "./utils/default-activity-template";
 
 // Components
@@ -169,6 +170,13 @@ export function useStepValidation(
               return false;
             }
           }
+        }
+
+        // A built-in importer reads the columns and types itself: it needs only
+        // accounts, and a file it recognizes.
+        const importer = importerForTemplate(state.selectedTemplateId);
+        if (importer) {
+          return state.detectedImporters.includes(importer);
         }
 
         const requiredFieldsMapped = importProfile.requiredMappingFields.every((field) =>
@@ -581,6 +589,7 @@ function ImportWizardContent() {
               validAccountIds,
               accountTypeById,
             },
+            importerForTemplate(state.selectedTemplateId),
           );
         } catch (error) {
           logger.error("Failed to interpret the import file.");
@@ -643,6 +652,7 @@ function ImportWizardContent() {
     state.accountId,
     state.parsedRows,
     state.skippedRowIndexes,
+    state.selectedTemplateId,
     state.parseConfig,
     state.file,
     state.draftActivities,

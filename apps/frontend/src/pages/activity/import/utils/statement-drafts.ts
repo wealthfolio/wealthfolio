@@ -43,8 +43,9 @@ function clientTimezone(): string | undefined {
 export function buildInterpretStatementRequest(
   parseConfig: ParseConfig,
   mapping: StatementMapping,
+  importer?: string,
 ): InterpretStatementRequest {
-  return { parseConfig, mapping, timezone: clientTimezone() };
+  return { parseConfig, mapping, timezone: clientTimezone(), ...(importer ? { importer } : {}) };
 }
 
 /**
@@ -168,14 +169,18 @@ export function draftsFromStatement(
   return statement.activities.map((activity) => toDraft(activity, context, headerIndex));
 }
 
-/** Interprets the file with the mapping and builds review drafts. */
+/**
+ * Interprets the file with the mapping, or with a built-in importer when one
+ * is named, and builds review drafts.
+ */
 export async function interpretStatementDrafts(
   file: File,
   parseConfig: ParseConfig,
   mapping: StatementMapping,
   context: StatementDraftContext,
+  importer?: string,
 ): Promise<DraftActivity[]> {
-  const request = buildInterpretStatementRequest(parseConfig, mapping);
+  const request = buildInterpretStatementRequest(parseConfig, mapping, importer);
   const statement = await interpretStatement(file, request);
   return draftsFromStatement(statement, context);
 }
