@@ -452,13 +452,15 @@ pub async fn check_existing_duplicates(
         .map_err(|e| e.to_string())
 }
 
-/// Interprets a statement file with the import template's mapping. Reads
-/// nothing from the profile and writes nothing.
+/// Interprets a statement file with the import template's mapping, or with
+/// the named built-in importer. Reads nothing from the profile and writes
+/// nothing.
 #[tauri::command]
 pub async fn interpret_statement(
     content: Vec<u8>,
     parse_config: ParseConfig,
     mapping: GenericMapperConfig,
+    importer: Option<String>,
     timezone: Option<String>,
 ) -> Result<InterpretedStatement, String> {
     wealthfolio_core::activities::interpret_statement(
@@ -466,6 +468,7 @@ pub async fn interpret_statement(
         InterpretStatementRequest {
             parse_config,
             mapping,
+            importer,
             timezone,
         },
     )

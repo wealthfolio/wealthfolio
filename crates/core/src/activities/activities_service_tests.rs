@@ -24871,4 +24871,308 @@ pub(crate) mod tests {
         );
         assert!(quote_service.updated_quotes().is_empty(), "nothing priced");
     }
+
+    /// Lot 2 acceptance tests: Wealthsimple exports read by the importer
+    /// through `interpret_statement`, then imported as the wizard does.
+    mod wealthsimple_import {
+        use super::*;
+        use crate::activities::{interpret_statement, InterpretStatementRequest};
+
+        const FIXTURES: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../statement-import/src/wealthsimple/fixtures/"
+        );
+
+        fn fixture(name: &str) -> String {
+            std::fs::read_to_string(format!("{FIXTURES}{name}")).expect("fixture exists")
+        }
+
+        /// The statement's account references, as the user maps them.
+        fn account_for(reference: Option<&str>) -> Option<String> {
+            match reference {
+                Some("WK0000001CAD") => Some("tfsa".to_string()),
+                Some("WK0000002CAD") => Some("rrsp".to_string()),
+                other => panic!("unmapped account {other:?}"),
+            }
+        }
+
+        /// What asset review settles for each of the fixtures' securities.
+        fn reviewed_asset(symbol: &str) -> (&'static str, &'static str, &'static str) {
+            match symbol {
+                "VFV" => ("asset-vfv", "XTSE", "CAD"),
+                "ZWC" => ("asset-zwc", "XTSE", "CAD"),
+                "AAPL" => ("asset-aapl", "XNAS", "USD"),
+                other => panic!("no asset for {other}"),
+            }
+        }
+
+        /// Interprets a file with the importer, in the user's timezone, and
+        /// builds the rows the wizard sends once review is done.
+        fn interpret(content: &str, timezone: &str) -> Vec<ActivityImport> {
+            let request: InterpretStatementRequest = serde_json::from_value(json!({
+                "parseConfig": {},
+                "importer": "wealthsimple",
+                "timezone": timezone,
+            }))
+            .expect("request deserializes");
+            let statement =
+                interpret_statement(content.as_bytes(), request).expect("statement interprets");
+            assert!(
+                statement.diagnostics.is_empty(),
+                "{:?}",
+                statement.diagnostics
+            );
+            statement
+                .activities
+                .into_iter()
+                .map(|row| {
+                    let asset = row.symbol.as_deref().map(reviewed_asset);
+                    ActivityImport {
+                        id: None,
+                        date: row.date,
+                        symbol: row.symbol.unwrap_or_default(),
+                        activity_type: row.activity_type.expect("every row has a type"),
+                        quantity: row.quantity,
+                        unit_price: row.unit_price,
+                        currency: row.currency.unwrap_or_default(),
+                        fee: row.fee,
+                        tax: row.tax,
+                        amount: row.amount,
+                        comment: row.comment,
+                        account_id: account_for(row.account_id.as_deref()),
+                        account_name: None,
+                        symbol_name: row.symbol_name,
+                        exchange_mic: asset.map(|(_, mic, _)| mic.to_string()),
+                        quote_ccy: asset.map(|(_, _, ccy)| ccy.to_string()),
+                        instrument_type: asset.map(|_| "EQUITY".to_string()),
+                        quote_mode: row.quote_mode,
+                        provider_id: row.provider_id,
+                        provider_symbol: row.provider_symbol,
+                        errors: None,
+                        warnings: None,
+                        duplicate_of_id: None,
+                        duplicate_of_line_number: None,
+                        is_draft: false,
+                        is_valid: true,
+                        line_number: row.line_number,
+                        fx_rate: row.fx_rate,
+                        subtype: row.subtype,
+                        asset_id: asset.map(|(id, _, _)| id.to_string()),
+                        isin: row.isin,
+                        force_import: false,
+                        is_external: row.is_external,
+                        source_group_id: None,
+                        charges: None,
+                        source_record_id: None,
+                        metadata: None,
+                    }
+                })
+                .collect()
+        }
+
+        /// The same statement with its rows in another order or left out:
+        /// the header stays, the rows are picked by index.
+        fn rearranged(content: &str, pick: impl Fn(&[&str]) -> Vec<String>) -> String {
+            let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+            let header = lines.next().expect("header");
+            let rows: Vec<&str> = lines.collect();
+            let mut out = vec![header.to_string()];
+            out.extend(pick(&rows));
+            out.join("\n") + "\n"
+        }
+
+        struct Harness {
+            service: ActivityService,
+            repository: Arc<MockActivityRepository>,
+        }
+
+        fn harness() -> Harness {
+            let account_service = Arc::new(MockAccountService::new());
+            account_service.add_account(create_test_account("tfsa", "CAD"));
+            account_service.add_account(create_test_account("rrsp", "CAD"));
+            let asset_service = Arc::new(MockAssetService::new());
+            for (id, symbol, mic, currency) in [
+                ("asset-vfv", "VFV", "XTSE", "CAD"),
+                ("asset-zwc", "ZWC", "XTSE", "CAD"),
+                ("asset-aapl", "AAPL", "XNAS", "USD"),
+            ] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    Some(mic),
+                    Some(InstrumentType::Equity),
+                    currency,
+                ));
+            }
+            let repository = Arc::new(MockActivityRepository::new());
+            let service = ActivityService::new(
+                repository.clone(),
+                account_service,
+                asset_service,
+                Arc::new(MockFxService::new()),
+                Arc::new(MockQuoteService),
+            );
+            Harness {
+                service,
+                repository,
+            }
+        }
+
+        impl Harness {
+            async fn import(&self, rows: Vec<ActivityImport>) -> ImportActivitiesSummary {
+                let result = self
+                    .service
+                    .import_activities(rows)
+                    .await
+                    .expect("import runs");
+                let errors: Vec<_> = result
+                    .activities
+                    .iter()
+                    .filter_map(|activity| activity.errors.as_ref())
+                    .collect();
+                assert!(errors.is_empty(), "rows in error: {errors:?}");
+                result.summary
+            }
+
+            fn stored(&self) -> Vec<Activity> {
+                self.repository.get_activities().expect("stored")
+            }
+        }
+
+        /// Importer, importer again, then reordered, subset and overlapping
+        /// statements: nothing already imported comes in again. Date-only rows
+        /// are keyed by the user's local midnight, so the run is repeated west
+        /// and east of UTC, where a UTC-only run would pass trivially.
+        async fn reimports_nothing_already_imported(timezone: &str) {
+            let january = fixture("activities-january.csv");
+            let overlap = fixture("activities-overlap.csv");
+            let harness = harness();
+
+            let first = harness.import(interpret(&january, timezone)).await;
+            assert!(first.success, "{first:?}");
+            assert_eq!(first.imported, 16, "{timezone}: every row of the statement");
+
+            let again = harness.import(interpret(&january, timezone)).await;
+            assert_eq!((again.imported, again.duplicates), (0, 16), "{timezone}");
+
+            let reordered = rearranged(&january, |rows| {
+                rows.iter().rev().map(|row| row.to_string()).collect()
+            });
+            let reordered = harness.import(interpret(&reordered, timezone)).await;
+            assert_eq!(
+                (reordered.imported, reordered.duplicates),
+                (0, 16),
+                "{timezone}"
+            );
+
+            let subset = rearranged(&january, |rows| {
+                rows.iter().step_by(3).map(|row| row.to_string()).collect()
+            });
+            let subset = harness.import(interpret(&subset, timezone)).await;
+            assert_eq!((subset.imported, subset.duplicates), (0, 6), "{timezone}");
+
+            let later = harness.import(interpret(&overlap, timezone)).await;
+            assert_eq!(
+                (later.imported, later.duplicates),
+                (5, 6),
+                "{timezone}: only February's rows are new"
+            );
+            assert_eq!(harness.stored().len(), 21, "{timezone}");
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_toronto() {
+            reimports_nothing_already_imported("America/Toronto").await;
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_berlin() {
+            reimports_nothing_already_imported("Europe/Berlin").await;
+        }
+
+        fn fx_metadata(activity: &Activity) -> Option<&serde_json::Value> {
+            activity
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("fx"))
+        }
+
+        #[tokio::test]
+        async fn one_conversion_links_its_legs_with_fx_metadata() {
+            let harness = harness();
+            harness
+                .import(interpret(
+                    &fixture("activities-january.csv"),
+                    "America/Toronto",
+                ))
+                .await;
+            let legs: Vec<Activity> = harness
+                .stored()
+                .into_iter()
+                .filter(|activity| {
+                    activity.activity_type == ACTIVITY_TYPE_TRANSFER_IN
+                        || activity.activity_type == ACTIVITY_TYPE_TRANSFER_OUT
+                })
+                .collect();
+            assert_eq!(legs.len(), 2);
+            let group = legs[0].source_group_id.clone();
+            assert!(group.is_some(), "the legs are linked");
+            assert_eq!(legs[1].source_group_id, group);
+            for leg in &legs {
+                let fx = fx_metadata(leg).expect("linked legs carry metadata.fx");
+                assert_eq!(fx["sourceCurrency"], "CAD");
+                assert_eq!(fx["destinationCurrency"], "USD");
+                assert_eq!(fx["sourceAmount"], "137.50");
+                assert_eq!(fx["destinationAmount"], "100.00");
+            }
+        }
+
+        /// Two conversions at one timestamp and a third later that day:
+        /// every leg links and each currency's cash is right. Which leg pairs
+        /// with which isn't asserted: grouping waits on a decision.
+        #[tokio::test]
+        async fn same_day_conversions_link_every_leg_and_keep_cash_right() {
+            let harness = harness();
+            let summary = harness
+                .import(interpret(&fixture("fx-conversions.csv"), "Europe/Berlin"))
+                .await;
+            assert_eq!(summary.imported, 6);
+            let legs = harness.stored();
+            assert!(legs
+                .iter()
+                .all(|leg| leg.source_group_id.is_some() && fx_metadata(leg).is_some()));
+
+            let mut groups: HashMap<String, Vec<&Activity>> = HashMap::new();
+            for leg in &legs {
+                groups
+                    .entry(leg.source_group_id.clone().unwrap_or_default())
+                    .or_default()
+                    .push(leg);
+            }
+            assert_eq!(groups.len(), 3);
+            for pair in groups.values() {
+                let currencies: HashSet<&str> =
+                    pair.iter().map(|leg| leg.currency.as_str()).collect();
+                assert_eq!(pair.len(), 2);
+                assert_eq!(
+                    currencies.len(),
+                    2,
+                    "a pair converts between two currencies"
+                );
+            }
+
+            let mut cash: HashMap<&str, Decimal> = HashMap::new();
+            for leg in &legs {
+                let amount = leg.amount.unwrap_or_default();
+                let signed = if leg.activity_type == ACTIVITY_TYPE_TRANSFER_IN {
+                    amount
+                } else {
+                    -amount
+                };
+                *cash.entry(leg.currency.as_str()).or_default() += signed;
+            }
+            assert_eq!(cash.get("CAD").copied(), Some(dec!(-179.15)));
+            assert_eq!(cash.get("USD").copied(), Some(dec!(130.00)));
+        }
+    }
 }

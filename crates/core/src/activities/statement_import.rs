@@ -1,6 +1,7 @@
 //! Interprets an activity statement for import review: reads the file as a
-//! table, runs the generic column mapper from `wealthfolio-statement-import`,
-//! and turns each row's facts into an [`ActivityImport`].
+//! table, runs a built-in importer or the generic column mapper from
+//! `wealthfolio-statement-import`, and turns each row's facts into an
+//! [`ActivityImport`].
 //!
 //! Account resolution, validation, asset resolution and duplicate keys stay
 //! with the existing review and import steps.
@@ -14,8 +15,8 @@ use serde::{Deserialize, Serialize};
 pub use wealthfolio_statement_import::generic::GenericMapperConfig;
 use wealthfolio_statement_import::generic::{GenericMapper, ParseSettings};
 use wealthfolio_statement_import::{
-    ActivityKind, Diagnostic, StatementDate, StatementImporter, StatementInput, StatementRow,
-    StatementTable,
+    builtin, wealthsimple, ActivityKind, Diagnostic, StatementDate, StatementImporter,
+    StatementInput, StatementRow, StatementTable,
 };
 
 use super::activities_constants::{
@@ -38,9 +39,13 @@ pub struct InterpretStatementRequest {
     #[serde(default)]
     pub parse_config: ParseConfig,
     /// The template's mappings and the rows skipped in the mapping step. Its
-    /// parse settings come from `parse_config`.
+    /// parse settings come from `parse_config`. Unused when `importer` is set.
     #[serde(default)]
     pub mapping: GenericMapperConfig,
+    /// A built-in importer to run instead of the generic column mapper, by
+    /// its id (see [`importer_for_template`]).
+    #[serde(default)]
+    pub importer: Option<String>,
     /// The user's IANA timezone. Dates without a time zone are placed in it;
     /// with none, in UTC.
     #[serde(default)]
@@ -117,26 +122,57 @@ pub enum ValueDiagnostic {
     },
 }
 
-/// Reads the statement and interprets it with the generic column mapper.
+/// The system import template each built-in importer replaces. An account
+/// linked to one of these ids gets the importer for a file it detects, and
+/// generic column mapping otherwise; the template's stored mapping is never
+/// applied. The template row stays only as this link key: deleting it would
+/// cascade to every account's link.
+const IMPORTER_TEMPLATES: [(&str, &str); 1] = [(wealthsimple::ID, WEALTHSIMPLE_TEMPLATE_ID)];
+
+/// The seeded Wealthsimple template, retired in favour of its importer.
+pub const WEALTHSIMPLE_TEMPLATE_ID: &str = "system_wealthsimple";
+
+/// The built-in importer bound to a template id, if any.
+pub fn importer_for_template(template_id: &str) -> Option<&'static str> {
+    IMPORTER_TEMPLATES
+        .iter()
+        .find(|(_, template)| *template == template_id)
+        .map(|(importer, _)| *importer)
+}
+
+/// Reads the statement and interprets it with the requested built-in
+/// importer, or with the generic column mapper.
 pub fn interpret_statement(
     content: &[u8],
     request: InterpretStatementRequest,
 ) -> Result<InterpretedStatement> {
     let timezone = parse_timezone(request.timezone.as_deref())?;
-    let parsed = parse_csv(content, &request.parse_config)?;
-
-    let mut config = request.mapping;
-    config.parse_config = parse_settings(&request.parse_config);
-    let reference = match timezone {
-        Some(tz) => Utc::now().with_timezone(&tz).naive_local(),
-        None => Utc::now().naive_utc(),
+    let importer = match request.importer.as_deref() {
+        None => None,
+        Some(id) => Some(builtin::importer(id).ok_or_else(|| {
+            Error::Validation(ValidationError::InvalidInput(format!(
+                "Unknown statement importer '{id}'"
+            )))
+        })?),
     };
-    let mapper = GenericMapper::new(config, reference);
-    let table = StatementTable {
+    let parsed = parse_csv(content, &request.parse_config)?;
+    let table = StatementInput::Table(StatementTable {
         headers: &parsed.headers,
         rows: &parsed.rows,
+    });
+
+    let interpretation = match importer {
+        Some(importer) => importer.interpret(&table),
+        None => {
+            let mut config = request.mapping;
+            config.parse_config = parse_settings(&request.parse_config);
+            let reference = match timezone {
+                Some(tz) => Utc::now().with_timezone(&tz).naive_local(),
+                None => Utc::now().naive_utc(),
+            };
+            GenericMapper::new(config, reference).interpret(&table)
+        }
     };
-    let interpretation = mapper.interpret(&StatementInput::Table(table));
 
     let mut diagnostics: Vec<InterpretDiagnostic> = interpretation
         .diagnostics
@@ -513,6 +549,99 @@ mod tests {
             value["diagnostics"],
             json!([{ "kind": "skipped", "sourceRow": 1, "reason": "mappedToSkip" }])
         );
+    }
+
+    fn wealthsimple_fixture(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../statement-import/src/wealthsimple/fixtures")
+            .join(name);
+        std::fs::read(path).expect("fixture exists")
+    }
+
+    #[test]
+    fn runs_the_requested_importer_instead_of_the_mapping() {
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "parseConfig": {},
+            // A stored mapping is ignored when an importer runs.
+            "mapping": { "fieldMappings": { "date": "settlement_date" } },
+            "importer": "wealthsimple",
+            "timezone": "America/Toronto"
+        }))
+        .expect("request deserializes");
+        let result = interpret_statement(&wealthsimple_fixture("activities-january.csv"), request)
+            .expect("interprets");
+        let value = serde_json::to_value(&result).expect("serializes");
+        let activities = value["activities"].as_array().expect("activities");
+        assert_eq!(activities.len(), 16);
+        assert_eq!(activities[1]["date"], "2026-01-05T05:00:00.000Z");
+        assert_eq!(activities[1]["activityType"], "BUY");
+        assert_eq!(activities[1]["amount"], "1205.00");
+        assert_eq!(activities[1]["accountId"], "WK0000001CAD");
+        assert_eq!(activities[1]["comment"], "Vanguard S&P 500 Index ETF");
+        assert_eq!(activities[2]["activityType"], "TRANSFER_OUT");
+        assert_eq!(activities[2]["subtype"], "FxExchange");
+        assert_eq!(activities[2]["isExternal"], false);
+        assert_eq!(activities[13]["activityType"], "ADJUSTMENT");
+        assert_eq!(activities[13]["subtype"], "RETURN_OF_CAPITAL");
+        assert_eq!(value["diagnostics"], json!([]));
+    }
+
+    #[test]
+    fn reports_unknown_types_from_the_importer() {
+        let request: InterpretStatementRequest =
+            serde_json::from_value(json!({ "importer": "wealthsimple" })).expect("request");
+        let result =
+            interpret_statement(&wealthsimple_fixture("edge-cases.csv"), request).expect("runs");
+        let value = serde_json::to_value(&result).expect("serializes");
+        assert_eq!(value["activities"].as_array().map(Vec::len), Some(12));
+        assert!(value["activities"][9]["activityType"].is_null());
+        assert_eq!(
+            value["diagnostics"],
+            json!([
+                { "kind": "unknownType", "sourceRow": 9, "raw": "MysteryEvent" },
+                { "kind": "unknownType", "sourceRow": 10, "raw": "CorporateAction (MERGER)" }
+            ])
+        );
+    }
+
+    #[test]
+    fn rejects_an_unknown_importer() {
+        let request: InterpretStatementRequest =
+            serde_json::from_value(json!({ "importer": "nope" })).expect("request");
+        assert!(interpret_statement(b"a,b\n1,2\n", request).is_err());
+    }
+
+    #[test]
+    fn binds_the_wealthsimple_importer_to_its_retired_template() {
+        assert_eq!(
+            importer_for_template(WEALTHSIMPLE_TEMPLATE_ID),
+            Some("wealthsimple")
+        );
+        assert_eq!(importer_for_template("system_schwab"), None);
+        assert_eq!(importer_for_template("acct_123"), None);
+        // Every bound importer exists.
+        for (importer, _) in IMPORTER_TEMPLATES {
+            assert!(builtin::importer(importer).is_some());
+        }
+    }
+
+    #[test]
+    fn the_parse_reports_the_importers_it_detects() {
+        let parsed = parse_csv(
+            &wealthsimple_fixture("activities-january.csv"),
+            &ParseConfig::default(),
+        )
+        .expect("parses");
+        assert_eq!(parsed.detected_importers, vec!["wealthsimple".to_string()]);
+        let value = serde_json::to_value(&parsed).expect("serializes");
+        assert_eq!(value["detectedImporters"], json!(["wealthsimple"]));
+
+        let other = parse_csv(
+            b"Date,Type,Amount\n2026-01-01,BUY,5\n",
+            &ParseConfig::default(),
+        )
+        .expect("parses");
+        assert!(other.detected_importers.is_empty());
     }
 
     /// Rows the TypeScript converter produced for the same inputs, under two
