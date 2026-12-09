@@ -917,7 +917,8 @@
       "reviewActivities": "Review Activities",
       "reviewTransactions": "Review Transactions",
       "reviewHoldings": "Review Holdings",
-      "import": "Import"
+      "import": "Import",
+      "assignAccounts": "Assign Accounts"
     },
     "page": {
       "titleActivities": "Import Activities",
@@ -963,7 +964,13 @@
       "csvOrExcel": "CSV or Excel (.xlsx)",
       "removeFile": "Remove File",
       "failedToParse": "Failed to read the file",
-      "failedToReparse": "Failed to re-read the file"
+      "failedToReparse": "Failed to re-read the file",
+      "uploadStatementHelp": "CSV and Excel files are mapped column by column, so check the Parse Settings below after uploading. OFX and QFX bank and credit card statements are read as they are.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX or QFX",
+      "statementPreview": "Statement Preview",
+      "ofxDetected": "OFX statement",
+      "ofxDetectedHelp": "The statement's fields are read as they are, so there are no columns to map. Next, choose the account for each account in the file.",
+      "statementNotForHoldings": "OFX statements can only be imported into accounts that track transactions."
     },
     "parseSettings": {
       "title": "Parse Settings",
@@ -1507,6 +1514,13 @@
       "transfer": "Cash Advance / Balance Transfer",
       "refund": "Refund",
       "interest": "Interest"
+    },
+    "statementAccounts": {
+      "title": "Accounts in this statement",
+      "statementAccount": "Account in the statement",
+      "importInto": "Import into",
+      "transactions_one": "{{count}} transaction",
+      "transactions_other": "{{count}} transactions"
     }
   },
   "validation": {
@@ -1546,7 +1560,8 @@
     "fx_non_negative": "FX rate cannot be negative",
     "transfer_pair": "A transfer pair needs both legs, in two currencies when they share an account",
     "more": " (+{{remaining}} more)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Amount is required for deposit/withdrawal activities"
+    "amount_is_required_for_deposit_withdrawal_activities": "Amount is required for deposit/withdrawal activities",
+    "statement_correction": "This record corrects or deletes an earlier transaction in the statement, and corrections aren't applied. Skip this row, then edit or delete the earlier transaction by hand."
   },
   "validationFields": {
     "external": "External Transfer",

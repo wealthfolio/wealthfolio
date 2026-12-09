@@ -910,7 +910,8 @@
       "reviewActivities": "활동 검토",
       "reviewTransactions": "거래 검토",
       "reviewHoldings": "보유 종목 검토",
-      "import": "가져오기"
+      "import": "가져오기",
+      "assignAccounts": "계좌 지정"
     },
     "page": {
       "titleActivities": "활동 가져오기",
@@ -956,7 +957,13 @@
       "csvOrExcel": "CSV 또는 Excel(.xlsx)",
       "removeFile": "파일 제거",
       "failedToParse": "파일 읽기 실패",
-      "failedToReparse": "파일 다시 읽기 실패"
+      "failedToReparse": "파일 다시 읽기 실패",
+      "uploadStatementHelp": "CSV 및 Excel 파일은 열 단위로 매핑되므로 업로드한 후 아래의 구문 분석 설정을 확인하세요. 은행 계좌와 신용카드의 OFX 및 QFX 명세서는 그대로 읽힙니다.",
+      "csvExcelOrOfx": "CSV, Excel(.xlsx), OFX 또는 QFX",
+      "statementPreview": "명세서 미리보기",
+      "ofxDetected": "OFX 명세서",
+      "ofxDetectedHelp": "명세서의 필드는 그대로 읽히므로 매핑할 열이 없습니다. 다음으로 파일에 있는 각 계좌를 가져올 계좌를 선택하세요.",
+      "statementNotForHoldings": "OFX 명세서는 거래를 기록하는 계좌로만 가져올 수 있습니다."
     },
     "parseSettings": {
       "title": "분석 설정",
@@ -1488,6 +1495,13 @@
       "transfer": "현금서비스 / 잔액 이체",
       "refund": "환불",
       "interest": "이자"
+    },
+    "statementAccounts": {
+      "title": "이 명세서의 계좌",
+      "statementAccount": "명세서의 계좌",
+      "importInto": "가져올 계좌",
+      "transactions_one": "거래 {{count}}건",
+      "transactions_other": "거래 {{count}}건"
     }
   },
   "validation": {
@@ -1527,7 +1541,8 @@
     "fx_non_negative": "환율은 음수일 수 없습니다",
     "transfer_pair": "이체에는 양쪽 거래가 필요하며 같은 계좌일 경우 두 통화를 사용해야 합니다",
     "more": " (추가 {{remaining}}개)",
-    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요."
+    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요.",
+    "statement_correction": "이 레코드는 명세서의 이전 거래를 정정하거나 삭제하며, 정정 내용은 적용되지 않습니다. 이 행을 건너뛴 다음 이전 거래를 직접 수정하거나 삭제하세요."
   },
   "validationFields": {
     "external": "외부 이체",

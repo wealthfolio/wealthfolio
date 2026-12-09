@@ -133,7 +133,7 @@ describe("UploadStep file picker", () => {
 
     const incompatible = new File(["not CSV"], "statement.pdf", { type: "application/pdf" });
     fireEvent.change(input, { target: { files: [incompatible] } });
-    expect(toast.error).toHaveBeenCalledWith("CSV or Excel (.xlsx)");
+    expect(toast.error).toHaveBeenCalledWith("CSV, Excel (.xlsx), OFX or QFX");
     expect(parseCsv).not.toHaveBeenCalled();
 
     const csv = new File([commaFile()], "statement.CSV", { type: "application/octet-stream" });
@@ -184,13 +184,43 @@ describe("UploadStep file picker", () => {
     { name: "Android browser", isMobile: true, isAndroid: true, isTauri: false },
     { name: "iOS app", isMobile: true, isAndroid: false, isTauri: true },
     { name: "desktop app", isMobile: false, isAndroid: false, isTauri: true },
-  ])("keeps the CSV and Excel picker filter in the $name", (runtime) => {
+  ])("keeps the CSV, Excel and OFX picker filter in the $name", (runtime) => {
     Object.assign(platform, runtime);
     const { input } = renderUploadStep();
     expect(input).toHaveAttribute(
       "accept",
-      ".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.ofx,.qfx,application/x-ofx,application/ofx,application/vnd.intu.qfx,application/x-qfx",
     );
+  });
+
+  it.each([
+    { name: "statement.QFX", type: "application/octet-stream" },
+    { name: "statement", type: "application/x-ofx" },
+    { name: "download", type: "application/vnd.intu.qfx" },
+  ])("takes an OFX statement named $name of type $type on Android", async (picked) => {
+    Object.assign(platform, { isMobile: true, isAndroid: true, isTauri: true });
+    const { input } = renderUploadStep();
+    const ofx = new File(["OFXHEADER:100"], picked.name, { type: picked.type });
+    fireEvent.change(input, { target: { files: [ofx] } });
+    await waitFor(() => expect(parseCsv).toHaveBeenCalledWith(ofx, expect.anything()));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows an OFX statement without templates or parse settings", async () => {
+    vi.mocked(parseCsv).mockImplementation(async (_file, config) => ({
+      headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
+      rows: [["000123456789", "20260105", "2500.00"]],
+      detectedConfig: config,
+      errors: [],
+      rowCount: 1,
+      format: "ofx",
+    }));
+    const { drop } = renderUploadStep();
+    expect(screen.getByText("Select Format")).toBeInTheDocument();
+    drop(new File(["OFXHEADER:100"], "statement.ofx"));
+    await screen.findByText("OFX statement");
+    expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
+    expect(screen.getByText("Statement Preview")).toBeInTheDocument();
   });
 
   it("previews a dropped tab-separated file, whatever its name", async () => {

@@ -503,6 +503,7 @@ function buildActivitiesToValidate(
           fxRate: draft.fxRate,
           subtype: draft.subtype,
           forceImport: draft.forceImport ?? false,
+          sourceRecordId: draft.sourceRecordId,
         }) satisfies Partial<ActivityImport>,
     ) as ActivityImport[];
 }

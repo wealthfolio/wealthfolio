@@ -1,4 +1,4 @@
-import type { ImportMappingData, ImportTemplateScope } from "@/lib/types";
+import type { ImportMappingData, ImportTemplateScope, StatementFormat } from "@/lib/types";
 import type {
   DraftActivity,
   ImportAction,
@@ -16,6 +16,13 @@ import type {
  */
 export function setFile(file: File): ImportAction {
   return { type: "SET_FILE", payload: file };
+}
+
+/**
+ * Record the typed format the parse reported for the file (null for CSV).
+ */
+export function setStatementFormat(format: StatementFormat | null): ImportAction {
+  return { type: "SET_STATEMENT_FORMAT", payload: format };
 }
 
 /**

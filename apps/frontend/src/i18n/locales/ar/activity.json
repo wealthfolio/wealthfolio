@@ -1120,7 +1120,8 @@
       "reviewAssets": "مراجعة الأصول",
       "reviewHoldings": "مراجعة الحيازات",
       "reviewTransactions": "مراجعة المعاملات",
-      "upload": "رفع"
+      "upload": "رفع",
+      "assignAccounts": "تعيين الحسابات"
     },
     "symbolPanel": {
       "affectingRows": " · الصفوف المتأثرة: {{count}}",
@@ -1219,7 +1220,15 @@
       "selectFormat": "اختر التنسيق",
       "showingFirstRows": "عرض أول {{max}} من أصل {{total}} من الصفوف",
       "uploadCsv": "رفع ملف",
-      "uploadCsvHelp": "بعد الرفع، تحقق مجددًا من إعدادات التحليل أدناه — تأكد من أن الفاصل وتنسيق التاريخ والصفوف المراد تخطيها تطابق ملفك."
+      "uploadCsvHelp": "بعد الرفع، تحقق مجددًا من إعدادات التحليل أدناه — تأكد من أن الفاصل وتنسيق التاريخ والصفوف المراد تخطيها تطابق ملفك.",
+      "uploadCsv": "رفع ملف CSV",
+      "uploadCsvHelp": "بعد الرفع، تحقق مجددًا من إعدادات التحليل أدناه — تأكد من أن الفاصل وتنسيق التاريخ والصفوف المراد تخطيها تطابق ملفك.",
+      "uploadStatementHelp": "تُربط ملفات CSV وExcel عمودًا بعمود، لذا راجع إعدادات التحليل أدناه بعد الرفع. أما كشوف OFX وQFX للحسابات المصرفية وبطاقات الائتمان فتُقرأ كما هي.",
+      "csvExcelOrOfx": "CSV أو Excel (.xlsx) أو OFX أو QFX",
+      "statementPreview": "معاينة الكشف",
+      "ofxDetected": "كشف OFX",
+      "ofxDetectedHelp": "تُقرأ حقول الكشف كما هي، لذا لا توجد أعمدة لربطها. بعد ذلك، اختر الحساب لكل حساب في الملف.",
+      "statementNotForHoldings": "لا يمكن استيراد كشوف OFX إلا إلى الحسابات التي تتتبع المعاملات."
     },
     "validationAlert": {
       "allValidDescriptionPrefix": "انقر ",
@@ -1245,6 +1254,17 @@
       "transfer": "سلفة نقدية / تحويل رصيد",
       "refund": "استرداد",
       "interest": "فوائد"
+    },
+    "statementAccounts": {
+      "title": "الحسابات في هذا الكشف",
+      "statementAccount": "الحساب في الكشف",
+      "importInto": "الاستيراد إلى",
+      "transactions_zero": "{{count}} معاملات",
+      "transactions_one": "معاملة واحدة",
+      "transactions_two": "معاملتان",
+      "transactions_few": "{{count}} معاملات",
+      "transactions_many": "{{count}} معاملة",
+      "transactions_other": "{{count}} معاملة"
     }
   },
   "import_activities": "استيراد الأنشطة",
@@ -1790,7 +1810,8 @@
     "fx_non_negative": "لا يمكن أن يكون سعر الصرف سالبًا",
     "transfer_pair": "يتطلب التحويل طرفيه، وبعملتين مختلفتين إذا كانا في الحساب نفسه",
     "more": " ({{remaining}} إضافية)",
-    "amount_is_required_for_deposit_withdrawal_activities": "يرجى إدخال مبلغ."
+    "amount_is_required_for_deposit_withdrawal_activities": "يرجى إدخال مبلغ.",
+    "statement_correction": "يصحّح هذا السجل معاملة سابقة في الكشف أو يحذفها، ولا تُطبَّق التصحيحات. تخطَّ هذا الصف، ثم عدّل المعاملة السابقة أو احذفها يدويًا."
   },
   "validationFields": {
     "external": "تحويل خارجي",

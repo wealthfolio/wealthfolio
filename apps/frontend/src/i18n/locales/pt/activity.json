@@ -943,7 +943,8 @@
       "reviewActivities": "Revisar atividades",
       "reviewTransactions": "Revisar transações",
       "reviewHoldings": "Revisar posições",
-      "import": "Importar"
+      "import": "Importar",
+      "assignAccounts": "Atribuir contas"
     },
     "page": {
       "titleActivities": "Importar atividades",
@@ -990,7 +991,13 @@
       "csvOrExcel": "CSV ou Excel (.xlsx)",
       "removeFile": "Remover arquivo",
       "failedToParse": "Não foi possível ler o arquivo",
-      "failedToReparse": "Não foi possível reler o arquivo"
+      "failedToReparse": "Não foi possível reler o arquivo",
+      "uploadStatementHelp": "Arquivos CSV e Excel são mapeados coluna por coluna, então confira as configurações de análise abaixo depois de enviar. Extratos OFX e QFX de contas bancárias e cartões de crédito são lidos como estão.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX ou QFX",
+      "statementPreview": "Prévia do extrato",
+      "ofxDetected": "Extrato OFX",
+      "ofxDetectedHelp": "Os campos do extrato são lidos como estão, então não há colunas para mapear. Em seguida, escolha a conta para cada conta do arquivo.",
+      "statementNotForHoldings": "Extratos OFX só podem ser importados em contas que registram transações."
     },
     "parseSettings": {
       "title": "Configurações de análise",
@@ -1568,6 +1575,14 @@
       "transfer": "Saque / Transferência de saldo",
       "refund": "Estorno",
       "interest": "Juros"
+    },
+    "statementAccounts": {
+      "title": "Contas neste extrato",
+      "statementAccount": "Conta no extrato",
+      "importInto": "Importar para",
+      "transactions_one": "{{count}} transação",
+      "transactions_many": "{{count}} transações",
+      "transactions_other": "{{count}} transações"
     }
   },
   "validation": {
@@ -1607,7 +1622,8 @@
     "fx_non_negative": "A taxa de câmbio não pode ser negativa",
     "transfer_pair": "Uma transferência requer os dois lados, em duas moedas se compartilharem a conta",
     "more": " (+{{remaining}} mais)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Insira um valor."
+    "amount_is_required_for_deposit_withdrawal_activities": "Insira um valor.",
+    "statement_correction": "Este registro corrige ou exclui uma transação anterior do extrato, e as correções não são aplicadas. Ignore esta linha e depois edite ou exclua a transação anterior manualmente."
   },
   "validationFields": {
     "external": "Transferência externa",
