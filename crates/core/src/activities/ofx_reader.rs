@@ -34,17 +34,11 @@ pub fn read_ofx(content: &[u8]) -> Result<OfxDocument> {
     let text = decode(content);
     let root = parse_elements(&text);
     let Some(ofx) = root.find("OFX") else {
-        return Err(invalid(
-            "This file isn't an OFX statement: it has no <OFX> element.",
-        ));
+        return Err(OfxRefusal::NotOfx.into());
     };
 
     if ofx.find("INVSTMTRS").is_some() {
-        return Err(invalid(
-            "This OFX file contains an investment statement. Only bank and credit card \
-             statements can be imported from OFX for now; export the account's activity as CSV \
-             instead.",
-        ));
+        return Err(OfxRefusal::InvestmentStatement.into());
     }
 
     let mut statements = Vec::new();
@@ -55,18 +49,47 @@ pub fn read_ofx(content: &[u8]) -> Result<OfxDocument> {
     });
 
     if statements.is_empty() {
-        return Err(invalid(
-            "This OFX file has no bank or credit card statement to import.",
-        ));
+        return Err(OfxRefusal::NoStatement.into());
     }
     if statements.iter().all(|s| s.transactions.is_empty()) {
-        return Err(invalid("This OFX statement has no transactions."));
+        return Err(OfxRefusal::NoTransactions.into());
     }
     Ok(OfxDocument { statements })
 }
 
-fn invalid(message: &str) -> Error {
-    Error::Validation(ValidationError::InvalidInput(message.to_string()))
+/// Why an OFX file can't be imported. Fixed text with nothing from the file,
+/// so it is safe to show to clients (see `Error::public_error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OfxRefusal {
+    #[error("This file isn't an OFX statement: it has no <OFX> element.")]
+    NotOfx,
+    #[error(
+        "This OFX file contains an investment statement. Only bank and credit card statements \
+         can be imported from OFX for now; export the account's activity as CSV instead."
+    )]
+    InvestmentStatement,
+    #[error("This OFX file has no bank or credit card statement to import.")]
+    NoStatement,
+    #[error("This OFX statement has no transactions.")]
+    NoTransactions,
+}
+
+impl OfxRefusal {
+    /// A stable code for clients.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotOfx => "OFX_NOT_A_STATEMENT",
+            Self::InvestmentStatement => "OFX_INVESTMENT_STATEMENT",
+            Self::NoStatement => "OFX_NO_STATEMENT",
+            Self::NoTransactions => "OFX_NO_TRANSACTIONS",
+        }
+    }
+}
+
+impl From<OfxRefusal> for Error {
+    fn from(refusal: OfxRefusal) -> Self {
+        Error::Validation(ValidationError::Ofx(refusal))
+    }
 }
 
 /// The encoding a byte-order mark names; else UTF-8 when the bytes are,

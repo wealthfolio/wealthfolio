@@ -206,6 +206,17 @@ describe("UploadStep file picker", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("says why a file can't be imported", async () => {
+    vi.mocked(parseCsv).mockRejectedValue(
+      new Error("This OFX file contains an investment statement."),
+    );
+    const { drop } = renderUploadStep();
+    drop(new File(["OFXHEADER:100"], "brokerage.ofx"));
+    expect(
+      await screen.findByText("This OFX file contains an investment statement."),
+    ).toBeInTheDocument();
+  });
+
   it("shows an OFX statement without templates or parse settings", async () => {
     vi.mocked(parseCsv).mockImplementation(async (_file, config) => ({
       headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
