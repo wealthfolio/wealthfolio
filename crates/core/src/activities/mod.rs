@@ -75,7 +75,7 @@ pub use ofx_reader::OfxRefusal;
 pub use statement_import::{
     importer_for_template, interpret_statement, GenericMapperConfig, InterpretDiagnostic,
     InterpretStatementRequest, InterpretedActivity, InterpretedStatement, ValueDiagnostic,
-    WEALTHSIMPLE_TEMPLATE_ID,
+    SCHWAB_TEMPLATE_ID, WEALTHSIMPLE_TEMPLATE_ID,
 };
 pub use transfer_pairs::{
     is_contribution_neutral_same_account_cash_fx_conversion, is_same_account_cash_fx_conversion,

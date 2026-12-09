@@ -25397,4 +25397,193 @@ pub(crate) mod tests {
             assert_eq!(cash.get("USD").copied(), Some(dec!(130.00)));
         }
     }
+
+    /// Schwab brokerage histories read by the importer through
+    /// `interpret_statement`, then imported as the wizard does.
+    mod schwab_import {
+        use super::*;
+        use crate::activities::{interpret_statement, InterpretStatementRequest};
+
+        const FIXTURES: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../statement-import/src/schwab/fixtures/"
+        );
+
+        fn fixture(name: &str) -> String {
+            std::fs::read_to_string(format!("{FIXTURES}{name}")).expect("fixture exists")
+        }
+
+        fn asset_for(symbol: &str) -> &'static str {
+            match symbol {
+                "SMPL" => "asset-smpl",
+                "EXMP" => "asset-exmp",
+                other => panic!("no asset for {other}"),
+            }
+        }
+
+        /// Interprets a history in the user's timezone and builds the rows
+        /// the wizard sends: every row has a type, the account is the one the
+        /// file was uploaded to, and review settled each security.
+        fn interpret(content: &str, timezone: &str) -> Vec<ActivityImport> {
+            let request: InterpretStatementRequest = serde_json::from_value(json!({
+                "parseConfig": {},
+                "importer": "schwab",
+                "timezone": timezone,
+            }))
+            .expect("request deserializes");
+            let statement =
+                interpret_statement(content.as_bytes(), request).expect("statement interprets");
+            assert!(
+                statement.diagnostics.is_empty(),
+                "{:?}",
+                statement.diagnostics
+            );
+            statement
+                .activities
+                .into_iter()
+                .map(|row| {
+                    let asset = row.symbol.as_deref().map(asset_for);
+                    ActivityImport {
+                        id: None,
+                        date: row.date,
+                        symbol: row.symbol.unwrap_or_default(),
+                        activity_type: row.activity_type.expect("every row has a type"),
+                        quantity: row.quantity,
+                        unit_price: row.unit_price,
+                        currency: row.currency.unwrap_or_default(),
+                        fee: row.fee,
+                        tax: row.tax,
+                        amount: row.amount,
+                        comment: row.comment,
+                        account_id: Some("schwab".to_string()),
+                        account_name: None,
+                        symbol_name: row.symbol_name,
+                        exchange_mic: asset.map(|_| "XNYS".to_string()),
+                        quote_ccy: asset.map(|_| "USD".to_string()),
+                        instrument_type: row
+                            .instrument_type
+                            .or_else(|| asset.map(|_| "EQUITY".to_string())),
+                        quote_mode: row.quote_mode,
+                        provider_id: row.provider_id,
+                        provider_symbol: row.provider_symbol,
+                        errors: None,
+                        warnings: None,
+                        duplicate_of_id: None,
+                        duplicate_of_line_number: None,
+                        is_draft: false,
+                        is_valid: true,
+                        line_number: row.line_number,
+                        fx_rate: row.fx_rate,
+                        subtype: row.subtype,
+                        asset_id: asset.map(str::to_string),
+                        isin: row.isin,
+                        force_import: false,
+                        is_external: row.is_external,
+                        source_group_id: None,
+                        charges: None,
+                        source_record_id: None,
+                        metadata: None,
+                    }
+                })
+                .collect()
+        }
+
+        struct Harness {
+            service: ActivityService,
+            repository: Arc<MockActivityRepository>,
+        }
+
+        fn harness() -> Harness {
+            let account_service = Arc::new(MockAccountService::new());
+            account_service.add_account(create_test_account("schwab", "USD"));
+            let asset_service = Arc::new(MockAssetService::new());
+            for (id, symbol) in [("asset-smpl", "SMPL"), ("asset-exmp", "EXMP")] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    Some("XNYS"),
+                    Some(InstrumentType::Equity),
+                    "USD",
+                ));
+            }
+            let repository = Arc::new(MockActivityRepository::new());
+            let service = ActivityService::new(
+                repository.clone(),
+                account_service,
+                asset_service,
+                Arc::new(MockFxService::new()),
+                Arc::new(MockQuoteService),
+            );
+            Harness {
+                service,
+                repository,
+            }
+        }
+
+        impl Harness {
+            async fn import(&self, rows: Vec<ActivityImport>) -> ImportActivitiesSummary {
+                let result = self
+                    .service
+                    .import_activities(rows)
+                    .await
+                    .expect("import runs");
+                let errors: Vec<_> = result
+                    .activities
+                    .iter()
+                    .filter_map(|activity| activity.errors.as_ref())
+                    .collect();
+                assert!(errors.is_empty(), "rows in error: {errors:?}");
+                result.summary
+            }
+        }
+
+        /// Importer, the same file again, then a later file that overlaps it:
+        /// nothing already imported comes in again. Date-only rows are keyed
+        /// by the user's local midnight, so the run is repeated west and east
+        /// of UTC, where a UTC-only run would pass trivially.
+        async fn reimports_nothing_already_imported(timezone: &str) {
+            let earlier = fixture("history-overlap-a.csv");
+            let later = fixture("history-overlap-b.csv");
+            let harness = harness();
+
+            // Two identical buys on one day share a duplicate key, so review
+            // flags the second; the user keeps it, as the wizard allows.
+            let first = harness.import(interpret(&earlier, timezone)).await;
+            assert_eq!((first.imported, first.duplicates), (6, 1), "{timezone}");
+            let harness = self::harness();
+            let mut rows = interpret(&earlier, timezone);
+            rows[1].force_import = true;
+            let first = harness.import(rows).await;
+            assert_eq!(
+                (first.imported, first.duplicates),
+                (7, 0),
+                "{timezone}: every row, the kept buy included"
+            );
+
+            let again = harness.import(interpret(&earlier, timezone)).await;
+            assert_eq!((again.imported, again.duplicates), (0, 7), "{timezone}");
+
+            let overlap = harness.import(interpret(&later, timezone)).await;
+            assert_eq!(
+                (overlap.imported, overlap.duplicates),
+                (2, 4),
+                "{timezone}: only March's rows are new"
+            );
+            assert_eq!(
+                harness.repository.get_activities().expect("stored").len(),
+                9,
+                "{timezone}"
+            );
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_toronto() {
+            reimports_nothing_already_imported("America/Toronto").await;
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_berlin() {
+            reimports_nothing_already_imported("Europe/Berlin").await;
+        }
+    }
 }
