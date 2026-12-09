@@ -1,6 +1,7 @@
 //! Reads every OFX and QFX file under `OFX_SAMPLES_DIR` the way the import
-//! does, and prints what each one gave. Real exports aren't committed, so the
-//! test is ignored; run it with
+//! does, and prints counts of what each one gave: never amounts, dates or
+//! payees, since the samples can be someone's real exports. Real exports
+//! aren't committed, so the test is ignored; run it with
 //! `OFX_SAMPLES_DIR=db/ofx-samples cargo test -p wealthfolio-core --test ofx_samples -- --ignored --nocapture`.
 #![allow(
     clippy::unwrap_used,
@@ -108,21 +109,6 @@ fn reads_the_sample_files() {
             unread_dates,
             ids.len(),
         );
-        if std::env::var_os("OFX_SAMPLES_VERBOSE").is_some() {
-            for (row, activity) in parsed.rows.iter().zip(activities).take(3) {
-                println!(
-                    "    {} {:>8} {:<10} {:<12} {} {} | {} | {}",
-                    row[1],
-                    row[3],
-                    row[2],
-                    activity["activityType"].as_str().unwrap_or("?"),
-                    activity["amount"].as_str().unwrap_or("-"),
-                    activity["currency"].as_str().unwrap_or("-"),
-                    activity["date"].as_str().unwrap_or("-"),
-                    activity["comment"].as_str().unwrap_or("-"),
-                );
-            }
-        }
         for (row, activity) in parsed.rows.iter().zip(activities) {
             let sign = if row[3].trim().starts_with('-') {
                 "-"
