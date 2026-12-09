@@ -201,7 +201,20 @@ fn reads_the_dash_sub_type_as_empty() {
     assert_eq!(dividend.kind, Some(ActivityKind::Dividend));
     assert_eq!(dividend.subtype, None);
     assert_eq!(dividend.amount.as_deref(), Some("4.20"));
-    assert_eq!(dividend.quantity.as_deref(), Some("10"));
+}
+
+#[test]
+fn cash_rows_carry_no_quantity() {
+    // The export repeats the amount in `quantity` on every cash row.
+    let result = interpret(JANUARY);
+    for index in [0, 2, 3, 5, 6, 7, 10, 11, 13, 14, 15] {
+        let row = &result.rows[index];
+        assert_eq!(row.quantity, None, "row {index}: {:?}", row.kind);
+        assert!(row.amount.is_some(), "row {index}");
+    }
+    for index in [1, 4, 9, 12] {
+        assert!(result.rows[index].quantity.is_some(), "trade {index}");
+    }
 }
 
 #[test]
@@ -305,9 +318,10 @@ fn reads_credits_tax_and_outgoing_transfers() {
 fn an_unknown_type_is_a_review_error_not_a_skip() {
     let result = interpret(EDGE_CASES);
     // Every row comes back; the unknown ones without a kind.
-    assert_eq!(result.rows.len(), 12);
-    assert_eq!(result.rows[9].kind, None);
-    assert_eq!(result.rows[10].kind, None);
+    assert_eq!(result.rows.len(), 22);
+    for index in [9, 10, 16, 17, 18, 19, 20] {
+        assert_eq!(result.rows[index].kind, None, "row {index}");
+    }
     assert_eq!(
         result.diagnostics,
         vec![
@@ -320,8 +334,97 @@ fn an_unknown_type_is_a_review_error_not_a_skip() {
                 source_row: 10,
                 raw: "CorporateAction (MERGER)".into(),
             },
+            // An exercise closes the option and moves the shares; no single
+            // type states that.
+            Diagnostic::UnknownType {
+                source_row: 16,
+                raw: "OptionExercise".into(),
+            },
+            Diagnostic::UnknownType {
+                source_row: 17,
+                raw: "LegacyCorporateAction (NAME_CHANGE)".into(),
+            },
+            Diagnostic::UnknownType {
+                source_row: 18,
+                raw: "LegacyCorporateAction (NAME_CHANGE)".into(),
+            },
+            Diagnostic::UnknownType {
+                source_row: 19,
+                raw: "Correction (ANOMALY)".into(),
+            },
+            Diagnostic::UnknownType {
+                source_row: 20,
+                raw: "Correction (WRITE_OFF)".into(),
+            },
         ]
     );
+    // Review gets the units the file wrote.
+    assert_eq!(result.rows[18].quantity.as_deref(), Some("5"));
+}
+
+#[test]
+fn reads_a_staking_reward_as_interest_paid_in_the_coin() {
+    let result = interpret(EDGE_CASES);
+    let reward = &result.rows[12];
+    assert_eq!(reward.kind, Some(ActivityKind::Interest));
+    assert_eq!(reward.subtype.as_deref(), Some("STAKING_REWARD"));
+    assert_eq!(reward.symbol.as_deref(), Some("ETH"));
+    assert_eq!(reward.instrument_type.as_deref(), Some("CRYPTO"));
+    assert_eq!(reward.quantity.as_deref(), Some("0.0012"));
+    assert_eq!(reward.unit_price.as_deref(), Some("3000.00"));
+    assert_eq!(reward.amount.as_deref(), Some("3.60"));
+    assert_eq!(reward.currency.as_deref(), Some("USD"));
+}
+
+#[test]
+fn reads_security_transfers_with_a_wallet_elsewhere_as_external() {
+    let result = interpret(EDGE_CASES);
+    let incoming = &result.rows[13];
+    assert_eq!(incoming.kind, Some(ActivityKind::TransferIn));
+    assert_eq!(incoming.is_external, Some(true));
+    assert_eq!(incoming.quantity.as_deref(), Some("2"));
+    assert_eq!(incoming.amount.as_deref(), Some("300.00"));
+    let outgoing = &result.rows[14];
+    assert_eq!(outgoing.kind, Some(ActivityKind::TransferOut));
+    assert_eq!(outgoing.is_external, Some(true));
+    assert_eq!(outgoing.quantity.as_deref(), Some("0.5"));
+}
+
+#[test]
+fn a_negative_refund_is_a_fee() {
+    let result = interpret(EDGE_CASES);
+    let reversal = &result.rows[15];
+    assert_eq!(reversal.kind, Some(ActivityKind::Fee));
+    assert_eq!(reversal.subtype, None);
+    assert_eq!(reversal.amount.as_deref(), Some("0.40"));
+}
+
+#[test]
+fn leaves_corrections_to_review() {
+    let result = interpret(EDGE_CASES);
+    // Units are corrected up and down in pairs; without a direction the two
+    // rows of a pair would read as duplicates.
+    let units = &result.rows[19];
+    assert_eq!(units.kind, None);
+    assert_eq!(units.symbol.as_deref(), Some("ETH"));
+    assert_eq!(units.quantity.as_deref(), Some("0.0003"));
+    // An adjustment without a subtype would book no cash, so a write-off
+    // waits for the user to pick its type.
+    let write_off = &result.rows[20];
+    assert_eq!(write_off.kind, None);
+    assert_eq!(write_off.symbol, None);
+    assert_eq!(write_off.amount.as_deref(), Some("0.07"));
+}
+
+#[test]
+fn marks_securities_of_the_crypto_account_as_crypto() {
+    let result = interpret(EDGE_CASES);
+    let buy = &result.rows[21];
+    assert_eq!(buy.kind, Some(ActivityKind::Buy));
+    assert_eq!(buy.instrument_type.as_deref(), Some("CRYPTO"));
+    // Other accounts' securities, and cash rows, get no type.
+    assert_eq!(result.rows[1].instrument_type, None);
+    assert_eq!(result.rows[20].instrument_type, None);
 }
 
 #[test]
@@ -331,6 +434,23 @@ fn a_row_without_an_account_leaves_it_to_review() {
     assert_eq!(fee.kind, Some(ActivityKind::Fee));
     assert_eq!(fee.account, None);
     assert_eq!(fee.amount.as_deref(), Some("2.00"));
+}
+
+#[test]
+fn keeps_an_account_written_as_a_dash_for_assignment() {
+    // The wizard lists the account cell as written; reading `-` as no
+    // account would drop the user's assignment for it.
+    let (headers, mut rows) = table(JANUARY);
+    let account = headers
+        .iter()
+        .position(|name| name == "account_id")
+        .unwrap();
+    rows[0][account] = "-".to_string();
+    let result = WealthsimpleImporter.interpret(&StatementInput::Table(StatementTable {
+        headers: &headers,
+        rows: &rows,
+    }));
+    assert_eq!(result.rows[0].account.as_deref(), Some("-"));
 }
 
 #[test]

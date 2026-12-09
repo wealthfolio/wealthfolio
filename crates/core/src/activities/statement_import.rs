@@ -593,15 +593,25 @@ mod tests {
         let result =
             interpret_statement(&wealthsimple_fixture("edge-cases.csv"), request).expect("runs");
         let value = serde_json::to_value(&result).expect("serializes");
-        assert_eq!(value["activities"].as_array().map(Vec::len), Some(12));
+        assert_eq!(value["activities"].as_array().map(Vec::len), Some(22));
         assert!(value["activities"][9]["activityType"].is_null());
         assert_eq!(
             value["diagnostics"],
             json!([
                 { "kind": "unknownType", "sourceRow": 9, "raw": "MysteryEvent" },
-                { "kind": "unknownType", "sourceRow": 10, "raw": "CorporateAction (MERGER)" }
+                { "kind": "unknownType", "sourceRow": 10, "raw": "CorporateAction (MERGER)" },
+                { "kind": "unknownType", "sourceRow": 16, "raw": "OptionExercise" },
+                { "kind": "unknownType", "sourceRow": 17, "raw": "LegacyCorporateAction (NAME_CHANGE)" },
+                { "kind": "unknownType", "sourceRow": 18, "raw": "LegacyCorporateAction (NAME_CHANGE)" },
+                { "kind": "unknownType", "sourceRow": 19, "raw": "Correction (ANOMALY)" },
+                { "kind": "unknownType", "sourceRow": 20, "raw": "Correction (WRITE_OFF)" }
             ])
         );
+        // The staking reward reaches core as asset-backed income in the coin.
+        let reward = &value["activities"][12];
+        assert_eq!(reward["activityType"], "INTEREST");
+        assert_eq!(reward["subtype"], "STAKING_REWARD");
+        assert_eq!(reward["instrumentType"], "CRYPTO");
     }
 
     #[test]
