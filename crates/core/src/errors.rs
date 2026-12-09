@@ -169,6 +169,11 @@ impl Error {
                 error_code: error.to_string(),
                 message: error.to_string(),
             },
+            // A closed set of fixed messages with nothing from the file.
+            Self::Validation(ValidationError::Ofx(refusal)) => PublicError {
+                error_code: refusal.code().into(),
+                message: refusal.to_string(),
+            },
             Self::Validation(ValidationError::InvalidSnapshotDate { .. }) => PublicError::new(
                 "INVALID_SNAPSHOT_DATE",
                 "This date is outside the supported snapshot range.",
@@ -473,6 +478,10 @@ pub enum ValidationError {
     #[error("{0}")]
     Loan(#[from] crate::assets::loan::LoanError),
 
+    /// An OFX file the importer can't take; the message is fixed text.
+    #[error("{0}")]
+    Ofx(crate::activities::OfxRefusal),
+
     #[error("Required field '{0}' is missing")]
     MissingField(String),
 
@@ -742,6 +751,13 @@ mod public_error_tests {
             )),
             "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT"
         );
+    }
+
+    #[test]
+    fn public_errors_explain_an_ofx_refusal() {
+        let error = Error::from(crate::activities::OfxRefusal::InvestmentStatement).public_error();
+        assert_eq!(error.error_code, "OFX_INVESTMENT_STATEMENT");
+        assert!(error.message.contains("investment statement"));
     }
 
     #[test]

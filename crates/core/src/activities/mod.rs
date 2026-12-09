@@ -71,6 +71,7 @@ pub use import_run_model::{
     ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary,
     ImportRunType, ReviewMode,
 };
+pub use ofx_reader::OfxRefusal;
 pub use statement_import::{
     importer_for_template, interpret_statement, GenericMapperConfig, InterpretDiagnostic,
     InterpretStatementRequest, InterpretedActivity, InterpretedStatement, ValueDiagnostic,
