@@ -407,4 +407,48 @@ mod tests {
             portfolio.account_ids
         );
     }
+
+    #[tokio::test]
+    async fn portfolio_membership_of_a_reimported_broker_account_reaches_the_paired_device() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let deleted = create_broker_account(&sender).await;
+        create_broker_account(&receiver).await;
+        AccountRepository::new(sender.pool.clone(), sender.writer.clone())
+            .delete(&deleted)
+            .await
+            .unwrap();
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        // Broker sync re-imports the deleted account on both devices.
+        let reimported = create_broker_account(&sender).await;
+        assert_eq!(create_broker_account(&receiver).await, reimported);
+
+        let portfolio = sender
+            .create(NewPortfolio {
+                name: "Family".to_string(),
+                description: None,
+                sort_order: 0,
+                account_ids: vec![reimported],
+            })
+            .await
+            .unwrap();
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            receiver
+                .resolve_account_ids(&AccountScope::Portfolio {
+                    portfolio_id: portfolio.id.clone(),
+                })
+                .unwrap(),
+            portfolio.account_ids
+        );
+    }
 }

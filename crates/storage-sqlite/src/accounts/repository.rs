@@ -41,26 +41,23 @@ fn broker_account_row_id(provider_name: &str, broker_id: &str) -> String {
         .to_string()
 }
 
-/// Whether this device already used a derived id: an account detached from its
-/// broker keeps its row, and a deleted account leaves a sync tombstone that would
-/// refuse every later edit of a recreated copy. Such a copy gets a random id, as
-/// every broker account did before.
-fn derived_id_is_taken(conn: &mut SqliteConnection, derived: &str) -> Result<bool> {
-    let held: i64 = accounts
-        .find(derived)
-        .count()
-        .get_result(conn)
-        .map_err(StorageError::from)?;
+/// The sync record of a delete refuses every later edit of its id. Record the
+/// re-import as a create at the delete's time instead: edits made before the
+/// delete still lose to it, and later edits apply.
+fn reopen_deleted_account_id(conn: &mut SqliteConnection, derived: &str) -> Result<()> {
     let entity_name = serde_json::to_value(SyncEntity::Account)?;
     let delete_name = serde_json::to_value(SyncOperation::Delete)?;
-    let deleted: i64 = sync_entity_metadata::table
-        .filter(sync_entity_metadata::entity.eq(entity_name.as_str().unwrap_or_default()))
-        .filter(sync_entity_metadata::entity_id.eq(derived))
-        .filter(sync_entity_metadata::last_op.eq(delete_name.as_str().unwrap_or_default()))
-        .count()
-        .get_result(conn)
-        .map_err(StorageError::from)?;
-    Ok(held > 0 || deleted > 0)
+    let create_name = serde_json::to_value(SyncOperation::Create)?;
+    diesel::update(
+        sync_entity_metadata::table
+            .filter(sync_entity_metadata::entity.eq(entity_name.as_str().unwrap_or_default()))
+            .filter(sync_entity_metadata::entity_id.eq(derived))
+            .filter(sync_entity_metadata::last_op.eq(delete_name.as_str().unwrap_or_default())),
+    )
+    .set(sync_entity_metadata::last_op.eq(create_name.as_str().unwrap_or_default()))
+    .execute(conn)
+    .map_err(StorageError::from)?;
+    Ok(())
 }
 
 /// Repository for managing account data in the database
@@ -97,9 +94,18 @@ impl AccountRepositoryTrait for AccountRepository {
                         if !provider_name.trim().is_empty() && !broker_id.trim().is_empty() =>
                     {
                         let derived = broker_account_row_id(provider_name, broker_id);
-                        if derived_id_is_taken(tx.conn(), &derived)? {
+                        // A row detached from its broker still holds the id, so a
+                        // copy linked again gets a random id. A deleted account is
+                        // re-imported under its id, as paired devices name it.
+                        let held: i64 = accounts
+                            .find(&derived)
+                            .count()
+                            .get_result(tx.conn())
+                            .map_err(StorageError::from)?;
+                        if held > 0 {
                             uuid::Uuid::new_v4().to_string()
                         } else {
+                            reopen_deleted_account_id(tx.conn(), &derived)?;
                             derived
                         }
                     }
@@ -513,22 +519,106 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_recreated_broker_account_avoids_its_deleted_id() {
-        let (repo, _pool, _dir) = setup().await;
+    async fn a_reimported_broker_account_keeps_its_id_and_a_fresh_broker_cursor() {
+        let (repo, pool, _dir) = setup().await;
         let deleted = repo
             .create(broker_account("Brokerage", "broker-1"))
             .await
             .unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO brokers_sync_state (account_id, provider, checkpoint_json) \
+             VALUES (?, 'SNAPTRADE', '{}')",
+        )
+        .bind::<diesel::sql_types::Text, _>(&deleted.id)
+        .execute(&mut conn)
+        .unwrap();
         repo.delete(&deleted.id).await.unwrap();
 
-        // Broker sync recreates the account. A copy under the deleted id would
-        // have every later edit refused by the delete's sync tombstone.
-        let recreated = repo
+        // Broker sync re-imports the account to fetch its history again.
+        let reimported = repo
             .create(broker_account("Brokerage", "broker-1"))
             .await
             .unwrap();
 
-        assert_ne!(recreated.id, deleted.id);
+        assert_eq!(reimported.id, deleted.id);
+        let cursors: i64 = crate::schema::brokers_sync_state::table
+            .filter(crate::schema::brokers_sync_state::account_id.eq(&reimported.id))
+            .count()
+            .get_result(&mut conn)
+            .unwrap();
+        assert_eq!(cursors, 0);
+    }
+
+    #[tokio::test]
+    async fn a_reimported_broker_account_takes_later_edits_but_not_older_ones() {
+        let (repo, pool, _dir) = setup().await;
+        let account = repo
+            .create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        repo.delete(&account.id).await.unwrap();
+        repo.create(broker_account("Brokerage", "broker-1"))
+            .await
+            .unwrap();
+        let stored = serde_json::to_value(
+            accounts
+                .find(&account.id)
+                .select(AccountDB::as_select())
+                .first(&mut get_connection(&pool).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let sync = crate::sync::app_sync::AppSyncRepository::new(pool, repo.writer.clone());
+        let remote = |op, event_id: &str, timestamp: &str, seq, new_name: &str| {
+            (
+                SyncEntity::Account,
+                account.id.clone(),
+                op,
+                event_id.to_string(),
+                timestamp.to_string(),
+                seq,
+                {
+                    let mut payload = stored.clone();
+                    payload["name"] = serde_json::json!(new_name);
+                    payload
+                },
+            )
+        };
+
+        // An edit made offline before the delete arrives late.
+        sync.apply_remote_events_lww_batch(vec![remote(
+            SyncOperation::Update,
+            "edit-before-delete",
+            "2000-01-01T00:00:00Z",
+            1,
+            "Offline edit",
+        )])
+        .await
+        .unwrap();
+        assert_eq!(repo.get_by_id(&account.id).unwrap().name, "Brokerage");
+
+        sync.apply_remote_events_lww_batch(vec![remote(
+            SyncOperation::Update,
+            "edit-after-reimport",
+            "2099-01-01T00:00:00Z",
+            2,
+            "Renamed",
+        )])
+        .await
+        .unwrap();
+        assert_eq!(repo.get_by_id(&account.id).unwrap().name, "Renamed");
+
+        sync.apply_remote_events_lww_batch(vec![remote(
+            SyncOperation::Delete,
+            "later-delete",
+            "2099-02-01T00:00:00Z",
+            3,
+            "Renamed",
+        )])
+        .await
+        .unwrap();
+        assert!(repo.get_by_id(&account.id).is_err());
     }
 
     #[tokio::test]

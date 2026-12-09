@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Edit",
   "accounts_delete_title": "Are you sure you want to delete this account and related activities?",
   "accounts_delete_description": "This action cannot be undone.",
+  "accounts_broker_delete_description": "If this account is still synced in Connect, the next broker sync imports it again with the history your broker provides. Manual entries, CSV imports and your edits are lost. To keep it out, exclude it from sync in Connect.",
   "accounts_form_update_title": "Update account",
   "accounts_form_add_title": "Add account",
   "accounts_form_update_description": "Update account information",
