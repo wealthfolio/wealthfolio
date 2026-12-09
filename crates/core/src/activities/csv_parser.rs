@@ -95,6 +95,10 @@ pub struct ParsedCsvResult {
     pub errors: Vec<ParseError>,
     /// Total number of data rows (excluding headers and skipped rows)
     pub row_count: usize,
+    /// Ids of the built-in statement importers whose signature the table
+    /// carries. Detection only proposes an importer; the caller chooses.
+    #[serde(default)]
+    pub detected_importers: Vec<String>,
 }
 
 /// Error encountered during CSV parsing.
@@ -177,6 +181,17 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
     let (headers, rows) = parse_csv_content(&content_str, delimiter_byte, config, &mut errors)?;
 
     let row_count = rows.len();
+    let detected_importers = wealthfolio_statement_import::builtin::detect(
+        &wealthfolio_statement_import::StatementInput::Table(
+            wealthfolio_statement_import::StatementTable {
+                headers: &headers,
+                rows: &rows,
+            },
+        ),
+    )
+    .into_iter()
+    .map(str::to_string)
+    .collect();
 
     Ok(ParsedCsvResult {
         headers,
@@ -184,6 +199,7 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         detected_config,
         errors,
         row_count,
+        detected_importers,
     })
 }
 

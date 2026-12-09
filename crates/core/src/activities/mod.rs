@@ -71,8 +71,9 @@ pub use import_run_model::{
     ImportRunType, ReviewMode,
 };
 pub use statement_import::{
-    interpret_statement, GenericMapperConfig, InterpretDiagnostic, InterpretStatementRequest,
-    InterpretedActivity, InterpretedStatement, ValueDiagnostic,
+    importer_for_template, interpret_statement, GenericMapperConfig, InterpretDiagnostic,
+    InterpretStatementRequest, InterpretedActivity, InterpretedStatement, ValueDiagnostic,
+    WEALTHSIMPLE_TEMPLATE_ID,
 };
 pub use transfer_pairs::{
     is_contribution_neutral_same_account_cash_fx_conversion, is_same_account_cash_fx_conversion,
