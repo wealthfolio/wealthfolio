@@ -399,6 +399,19 @@ impl YahooProvider {
         }
     }
 
+    /// Downgrade a bond miss to `NoDataForRange` so the registry fails
+    /// over to the next provider (e.g. Börse Frankfurt, which lists many
+    /// bonds Yahoo does not). `SymbolNotFound` is terminal
+    /// (`RetryClass::Never`); `NoDataForRange` is not
+    /// (`RetryClass::NextProvider`). Non-bond errors pass through.
+    fn bond_fallback_error(is_bond: bool, error: MarketDataError) -> MarketDataError {
+        if is_bond && matches!(error, MarketDataError::SymbolNotFound(_)) {
+            MarketDataError::NoDataForRange
+        } else {
+            error
+        }
+    }
+
     /// Convert a Yahoo quote to our Quote model, scaling prices by
     /// `price_scale` (1/100 for bonds, 1 otherwise).
     fn yahoo_quote_to_quote(
@@ -522,12 +535,13 @@ impl YahooProvider {
         symbol: &str,
         context: &QuoteContext,
         price_scale: f64,
+        is_bond: bool,
     ) -> Result<Quote, MarketDataError> {
         let response = self
             .connector
             .get_latest_quotes(symbol, "1d")
             .await
-            .map_err(|e| self.convert_yahoo_error(e, symbol))?;
+            .map_err(|e| Self::bond_fallback_error(is_bond, self.convert_yahoo_error(e, symbol)))?;
 
         // Prefer Yahoo's own currency from response metadata over resolver chain
         let currency = response
@@ -538,7 +552,7 @@ impl YahooProvider {
 
         let yahoo_quote = response.last_quote().map_err(|e| {
             warn!("No quotes returned for {}: {}", symbol, e);
-            MarketDataError::SymbolNotFound(symbol.to_string())
+            Self::bond_fallback_error(is_bond, MarketDataError::SymbolNotFound(symbol.to_string()))
         })?;
 
         self.yahoo_quote_to_quote(yahoo_quote, currency, price_scale)
@@ -550,6 +564,7 @@ impl YahooProvider {
         symbol: &str,
         context: &QuoteContext,
         price_scale: f64,
+        is_bond: bool,
     ) -> Result<Quote, MarketDataError> {
         let crumb = self.ensure_crumb().await?;
 
@@ -596,7 +611,12 @@ impl YahooProvider {
             .result
             .first()
             .and_then(|r| r.price.as_ref())
-            .ok_or_else(|| MarketDataError::SymbolNotFound(symbol.to_string()))?;
+            .ok_or_else(|| {
+                Self::bond_fallback_error(
+                    is_bond,
+                    MarketDataError::SymbolNotFound(symbol.to_string()),
+                )
+            })?;
 
         // Extract currency: API response > context hint (derived from MIC)
         let currency = price
@@ -970,12 +990,13 @@ impl MarketDataProvider for YahooProvider {
     ) -> Result<Quote, MarketDataError> {
         let symbol = self.extract_symbol(&instrument)?;
         let price_scale = Self::bond_price_scale(&instrument);
+        let is_bond = matches!(instrument, ProviderInstrument::BondIsin { .. });
 
         debug!("Fetching latest quote for {} from Yahoo", symbol);
 
         // Try primary method first
         match self
-            .fetch_latest_quote_primary(&symbol, context, price_scale)
+            .fetch_latest_quote_primary(&symbol, context, price_scale, is_bond)
             .await
         {
             Ok(quote) => return Ok(quote),
@@ -988,7 +1009,7 @@ impl MarketDataProvider for YahooProvider {
         }
 
         // Fallback to quoteSummary price data
-        self.fetch_latest_quote_backup(&symbol, context, price_scale)
+        self.fetch_latest_quote_backup(&symbol, context, price_scale, is_bond)
             .await
     }
 
@@ -1001,6 +1022,7 @@ impl MarketDataProvider for YahooProvider {
     ) -> Result<Vec<Quote>, MarketDataError> {
         let symbol = self.extract_symbol(&instrument)?;
         let price_scale = Self::bond_price_scale(&instrument);
+        let is_bond = matches!(instrument, ProviderInstrument::BondIsin { .. });
 
         debug!(
             "Fetching historical quotes for {} from {} to {} from Yahoo",
@@ -1021,7 +1043,9 @@ impl MarketDataProvider for YahooProvider {
             .connector
             .get_quote_history(&symbol, start_time, end_time)
             .await
-            .map_err(|e| self.convert_yahoo_error(e, &symbol))?;
+            .map_err(|e| {
+                Self::bond_fallback_error(is_bond, self.convert_yahoo_error(e, &symbol))
+            })?;
 
         // Prefer Yahoo's own currency from response metadata over resolver chain
         let currency = response
@@ -1597,6 +1621,38 @@ mod tests {
             .yahoo_quote_to_quote(raw_equity, "ARS".to_string(), equity_scale)
             .unwrap();
         assert_eq!(equity_quote.close, Decimal::from(9_680));
+    }
+
+    #[test]
+    fn test_bond_miss_is_fallback_eligible_but_equity_miss_is_terminal() {
+        use crate::errors::RetryClass;
+
+        // A bond Yahoo does not list must not block failover to the next
+        // provider (e.g. Börse Frankfurt): SymbolNotFound is terminal in
+        // the registry, NoDataForRange is not.
+        let bond_err = YahooProvider::bond_fallback_error(
+            true,
+            MarketDataError::SymbolNotFound("AO28D.BA".to_string()),
+        );
+        assert!(matches!(bond_err, MarketDataError::NoDataForRange));
+        assert_eq!(bond_err.retry_class(), RetryClass::NextProvider);
+
+        // Equity misses keep the terminal classification.
+        let equity_err = YahooProvider::bond_fallback_error(
+            false,
+            MarketDataError::SymbolNotFound("NVDA.BA".to_string()),
+        );
+        assert!(matches!(equity_err, MarketDataError::SymbolNotFound(_)));
+        assert_eq!(equity_err.retry_class(), RetryClass::Never);
+
+        // Non-miss errors pass through untouched.
+        let rate_limited = YahooProvider::bond_fallback_error(
+            true,
+            MarketDataError::RateLimited {
+                provider: "YAHOO".to_string(),
+            },
+        );
+        assert!(matches!(rate_limited, MarketDataError::RateLimited { .. }));
     }
 
     #[test]
