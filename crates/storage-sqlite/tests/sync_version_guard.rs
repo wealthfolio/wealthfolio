@@ -19,9 +19,72 @@ use std::path::PathBuf;
 
 use diesel::prelude::*;
 use diesel::sql_types::Text;
-use wealthfolio_core::sync::{APP_SYNC_TABLES, SNAPSHOT_SCHEMA_VERSION};
+use wealthfolio_core::sync::{SyncEntity, APP_SYNC_TABLES, SNAPSHOT_SCHEMA_VERSION};
 use wealthfolio_storage_sqlite::db::{self, get_connection};
-use wealthfolio_storage_sqlite::sync::app_sync::adapters::default_adapter_descriptors;
+
+/// Lists every synced type once. The match does not compile until a new type
+/// is listed, and a listed one changes the saved list.
+macro_rules! sync_entities {
+    ($($variant:ident),* $(,)?) => {
+        const SYNC_ENTITIES: &[SyncEntity] = &[$(SyncEntity::$variant),*];
+
+        #[allow(dead_code)]
+        fn every_sync_entity_is_listed(entity: SyncEntity) {
+            match entity {
+                $(SyncEntity::$variant)|* => {}
+            }
+        }
+    };
+}
+
+sync_entities!(
+    Account,
+    Asset,
+    Quote,
+    AssetTaxonomyAssignment,
+    Activity,
+    BrokerActivityUserPatch,
+    ActivityImportProfile,
+    ImportTemplate,
+    Goal,
+    GoalPlan,
+    GoalsAllocation,
+    AiThread,
+    AiMessage,
+    AiThreadTag,
+    ContributionLimit,
+    ContributionLimitV2,
+    Platform,
+    Snapshot,
+    CustomProvider,
+    CustomTaxonomy,
+    ImportRun,
+    Portfolio,
+    PortfolioAccount,
+    AllocationTarget,
+    AllocationTargetWeight,
+    AllocationTargetConstraint,
+    SpendingSetting,
+    AppPreference,
+    ActivityTaxonomyAssignment,
+    SpendingActivitySplit,
+    SpendingActivityEvent,
+    SpendingCategorizationRule,
+    SpendingPresetRuleDeletion,
+    SpendingEvent,
+    SpendingEventType,
+    SpendingPayee,
+    SpendingActivityPayee,
+    SpendingPayeeMerge,
+    SpendingSubscription,
+    BudgetGroup,
+    BudgetGroupAssignment,
+    BudgetTarget,
+    BudgetRolloverSetting,
+    AddonStorage,
+    AssetLogo,
+    EntityImage,
+);
 
 #[derive(QueryableByName)]
 struct Column {
@@ -42,28 +105,22 @@ fn synced_schema() -> String {
          Written by tests/sync_version_guard.rs; do not edit."
     )];
 
-    let entities: BTreeSet<String> = default_adapter_descriptors()
-        .into_iter()
-        .map(|descriptor| {
-            let entity = serde_json::to_value(descriptor.entity).unwrap();
-            format!(
-                "type {} -> {}",
-                entity.as_str().unwrap(),
-                descriptor.table_name
-            )
+    let entities: BTreeSet<String> = SYNC_ENTITIES
+        .iter()
+        .map(|entity| {
+            let name = serde_json::to_value(entity).unwrap();
+            format!("type {}", name.as_str().unwrap())
         })
         .collect();
+    assert_eq!(
+        entities.len(),
+        SYNC_ENTITIES.len(),
+        "a type is listed twice"
+    );
     lines.extend(entities);
 
-    let tables: BTreeSet<&str> = APP_SYNC_TABLES
-        .iter()
-        .copied()
-        .chain(
-            default_adapter_descriptors()
-                .into_iter()
-                .map(|descriptor| descriptor.table_name),
-        )
-        .collect();
+    // The tables a snapshot carries, which hold every synced type's rows.
+    let tables: BTreeSet<&str> = APP_SYNC_TABLES.iter().copied().collect();
     for table in tables {
         let columns: BTreeSet<String> = diesel::sql_query("SELECT name FROM pragma_table_info(?)")
             .bind::<Text, _>(table)

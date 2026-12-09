@@ -796,7 +796,14 @@ where
                     }
                     // The next change is from a newer app. Wait at it, keeping the
                     // cursor, rather than skip it; uploads above still went out.
+                    // Pages applied before it still get their follow-up work.
                     if err.error_code.as_deref() == Some(crate::error::SYNC_UPDATE_REQUIRED) {
+                        if pulled_count > 0 {
+                            ports
+                                .on_pull_complete(pulled_count)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
                         return ctx
                             .fail(
                                 "update_required",
@@ -1589,19 +1596,16 @@ mod tests {
             _limit: Option<i64>,
         ) -> Result<crate::SyncPullResponse, TransportError> {
             self.pull_cursors.lock().await.push(from_cursor);
-            if let Some(err) = &self.pull_error {
+            let next = self.pull_responses.lock().await.pop_front();
+            if let (None, Some(err)) = (&next, &self.pull_error) {
                 return Err(err.clone());
             }
-            self.pull_responses
-                .lock()
-                .await
-                .pop_front()
-                .ok_or_else(|| TransportError {
-                    message: "missing pull response".to_string(),
-                    retry_class: ApiRetryClass::Permanent,
-                    error_code: None,
-                    details: None,
-                })
+            next.ok_or_else(|| TransportError {
+                message: "missing pull response".to_string(),
+                retry_class: ApiRetryClass::Permanent,
+                error_code: None,
+                details: None,
+            })
         }
 
         async fn get_reconcile_ready_state(
@@ -2768,6 +2772,47 @@ mod tests {
         let retry_at = chrono::DateTime::parse_from_rfc3339(&retry_at).expect("valid retry time");
         let wait = retry_at.with_timezone(&Utc) - Utc::now();
         assert!(wait > chrono::Duration::hours(5) && wait <= chrono::Duration::hours(6));
+    }
+
+    /// The cloud ends a page before a newer app's change, then answers update
+    /// required: the page is applied and its follow-up work still runs.
+    #[tokio::test]
+    async fn update_required_after_a_page_still_finishes_that_page() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        let mut page = single_event_pull_response(
+            8,
+            pull_event(
+                "evt-remote",
+                "account",
+                "account.update.v1",
+                "account-remote",
+                8,
+                r#"{"id":"account-remote","name":"Checking"}"#,
+            ),
+        );
+        page.has_more = true;
+        ports.pull_responses.lock().await.push_back(page);
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 8);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(
+            ports.pull_cursors.lock().await.as_slice(),
+            [Some(5), Some(8)]
+        );
+        assert_eq!(ports.set_cursor_calls.lock().await.as_slice(), [8]);
+        assert_eq!(ports.applied_events.lock().await.len(), 1);
+        assert_eq!(ports.pull_complete_counts.lock().await.as_slice(), [1]);
     }
 
     #[tokio::test]
