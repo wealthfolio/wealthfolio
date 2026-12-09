@@ -462,7 +462,9 @@ current holdings of the accounts the target covers, through the same
 from `AllocationTarget::account_scope`, resolved for holdings. Hosts that do not
 expose the allocation target and drift services on `AgentEnvironment` report
 that the tool is unavailable. Holding-level drift needs a `targetId`, so one
-call stays bounded.
+call stays bounded. Without a `targetId`, a target whose drift cannot be
+computed is reported in `failedTargets` with the reason and the other targets
+are still returned; a target asked for by id fails the call instead.
 
 `get_health_status` reads the Health Center's cached status. With
 `refresh: true` it first runs the full checks through
