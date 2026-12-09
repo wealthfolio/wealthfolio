@@ -21,6 +21,7 @@
   },
   "status": {
     "syncError": "동기화 오류",
+    "updateNeeded": "업데이트 필요",
     "syncPaused": "동기화 일시 중지됨",
     "synced": "동기화됨",
     "syncing": "동기화 중",
