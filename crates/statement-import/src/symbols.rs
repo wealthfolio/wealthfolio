@@ -174,7 +174,10 @@ fn normalizes_option_symbol(value: &str) -> bool {
     if letters == 0 || bytes.len() < letters + 8 {
         return false;
     }
-    let date = &s[letters..letters + 6];
+    // A multi-byte character can straddle the date; that is no option symbol.
+    let Some(date) = s.get(letters..letters + 6) else {
+        return false;
+    };
     if !date.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
@@ -505,6 +508,10 @@ mod tests {
             Some("IE00BK5BQT80".to_string())
         );
         assert_eq!(isin_fallback_symbol("AAPL", Some("US0378331005")), None);
+        assert_eq!(
+            isin_fallback_symbol("FondsÉtéÉpargne", Some("US0378331005")),
+            Some("US0378331005".to_string())
+        );
     }
 
     #[test]
