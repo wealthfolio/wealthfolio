@@ -524,6 +524,78 @@ mod tests {
     }
 
     #[test]
+    fn detects_and_interprets_a_wealthsimple_export_saved_as_a_workbook() {
+        // The export's header with made-up values, as Excel saves it: a date
+        // cell, a time cell and number cells.
+        let header = [
+            "effective_date",
+            "effective_time",
+            "settlement_date",
+            "account_id",
+            "account_name",
+            "account_type",
+            "activity_type",
+            "activity_sub_type",
+            "description",
+            "direction",
+            "symbol",
+            "underlying symbol",
+            "name",
+            "currency",
+            "quantity",
+            "unit_price",
+            "commission",
+            "net_cash_amount",
+        ];
+        let text = |reference: &str, value: &str| {
+            format!(r#"<c r="{reference}" t="inlineStr"><is><t>{value}</t></is></c>"#)
+        };
+        let column = |index: usize| char::from(b'A' + index as u8);
+        let header_row: String = header
+            .iter()
+            .enumerate()
+            .map(|(index, name)| text(&format!("{}1", column(index)), name))
+            .collect();
+        let deposit = [
+            r#"<c r="A2" s="1"><v>45672</v></c>"#.to_string(),
+            r#"<c r="B2" s="3"><v>0.5</v></c>"#.to_string(),
+            text("D2", "WK0000001CAD"),
+            text("F2", "TFSA"),
+            text("G2", "MoneyMovement"),
+            text("H2", "EFT"),
+            text("N2", "CAD"),
+            r#"<c r="O2"><v>1500</v></c>"#.to_string(),
+            r#"<c r="R2"><v>1500</v></c>"#.to_string(),
+        ]
+        .concat();
+        let content = workbook(
+            &[(
+                "Activities",
+                &format!(r#"<row r="1">{header_row}</row><row r="2">{deposit}</row>"#),
+            )],
+            &[],
+        );
+
+        let parsed = parse_csv(&content, &ParseConfig::default()).unwrap();
+        assert_eq!(parsed.detected_importers, vec!["wealthsimple"]);
+
+        let request: crate::activities::InterpretStatementRequest =
+            serde_json::from_value(serde_json::json!({
+                "importer": "wealthsimple",
+                "timezone": "America/Toronto"
+            }))
+            .unwrap();
+        let statement = crate::activities::interpret_statement(&content, request).unwrap();
+        let deposit = &statement.activities[0];
+        assert_eq!(deposit.activity_type.as_deref(), Some("DEPOSIT"));
+        assert_eq!(deposit.account_id.as_deref(), Some("WK0000001CAD"));
+        assert_eq!(deposit.amount, Some(rust_decimal::Decimal::from(1500)));
+        // The date cell reads as the day, made local midnight in the zone.
+        assert_eq!(deposit.date, "2025-01-15T05:00:00.000Z");
+        assert!(statement.diagnostics.is_empty());
+    }
+
+    #[test]
     fn leaves_csv_text_to_the_csv_reader() {
         assert!(!is_spreadsheet(b"Date,Amount\n2025-01-15,10"));
         assert!(!is_spreadsheet(b""));
