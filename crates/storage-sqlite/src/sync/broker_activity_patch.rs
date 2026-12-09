@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::str::FromStr;
 use std::sync::Mutex;
+use wealthfolio_connect::broker::CONNECT_BROKER_ACCOUNT_PROVIDER;
 use wealthfolio_core::activities::stored_type_override;
 use wealthfolio_core::errors::{DatabaseError, Error};
 use wealthfolio_core::sync::{should_apply_lww, SyncEntity, SyncOperation};
@@ -25,6 +26,11 @@ use crate::sync::app_sync::{SyncAppliedEventDB, SyncEntityMetadataDB};
 use crate::sync::OutboxWriteRequest;
 
 const ENTITY_ID_PREFIX: &str = "broker_activity_patch:";
+
+pub(crate) struct BrokerActivityAccount {
+    pub account_id: String,
+    pub provider_account_id: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BrokerActivityIdentity {
@@ -253,28 +259,15 @@ pub(crate) fn broker_activity_user_patch_request(
     conn: &mut SqliteConnection,
     before: &ActivityDB,
     activity: &ActivityDB,
-    provider_account_id: Option<&str>,
-) -> Result<Option<OutboxWriteRequest>> {
-    let Some(identity) = broker_activity_identity(
-        activity.source_system.as_deref(),
-        provider_account_id,
-        activity.source_record_id.as_deref(),
-    ) else {
-        return Ok(None);
-    };
-
-    let lifetime = crate::accounts::lifecycle::latest_lifetime(
-        conn,
-        &identity.source_system,
-        &identity.provider_account_id,
-    )?;
+    origin_account_id: &str,
+    identity: BrokerActivityIdentity,
+) -> Result<OutboxWriteRequest> {
+    let restored = crate::accounts::lifecycle::is_restored_account(conn, origin_account_id)?;
     let payload = BrokerActivityUserPatchPayload {
         source_system: identity.source_system.clone(),
         provider_account_id: identity.provider_account_id.clone(),
         source_record_id: identity.source_record_id.clone(),
-        account_lifetime_id: lifetime
-            .filter(|lifetime| lifetime.epoch > 1)
-            .map(|lifetime| lifetime.account_id),
+        account_lifetime_id: restored.then(|| origin_account_id.to_owned()),
         overlay: BrokerActivityUserOverlay {
             notes: activity.notes.clone(),
             activity_type_override: normalize_optional(activity.activity_type_override.as_deref()),
@@ -284,12 +277,12 @@ pub(crate) fn broker_activity_user_patch_request(
         },
     };
 
-    Ok(Some(OutboxWriteRequest::new(
+    Ok(OutboxWriteRequest::new(
         SyncEntity::BrokerActivityUserPatch,
         scoped_patch_id(&identity, payload.account_lifetime_id.as_deref()),
         SyncOperation::Update,
         serde_json::to_value(payload)?,
-    )))
+    ))
 }
 
 pub(crate) fn broker_activity_user_overlay_changed(
@@ -432,11 +425,17 @@ fn apply_broker_activity_user_patch_payload_tx(
         ))));
     }
 
-    let latest = crate::accounts::lifecycle::latest_lifetime(
+    use crate::accounts::lifecycle::latest_lifetime;
+    // Activity source labels can differ from the account provider used by Connect.
+    // Resolve even when the account row is gone and only its lifecycle remains.
+    let mut latest = latest_lifetime(
         conn,
-        &identity.source_system,
+        CONNECT_BROKER_ACCOUNT_PROVIDER,
         &identity.provider_account_id,
     )?;
+    if latest.is_none() && identity.source_system != CONNECT_BROKER_ACCOUNT_PROVIDER {
+        latest = latest_lifetime(conn, &identity.source_system, &identity.provider_account_id)?;
+    }
     match (latest, payload.account_lifetime_id.as_deref()) {
         (Some(current), Some(scoped)) if current.account_id == scoped && !current.is_deleted => {}
         (Some(current), None) if current.is_deleted || current.epoch > 1 => {
@@ -694,7 +693,7 @@ mod tests {
         assert!(!error.to_string().contains("54.25"));
     }
     #[test]
-    fn a_legacy_patch_cannot_wait_for_a_restored_broker_lifetime() {
+    fn an_unscoped_patch_with_a_different_source_cannot_target_a_restored_lifetime() {
         use crate::db::{create_pool, get_connection, run_migrations, TestDir};
         use crate::schema::broker_account_lifecycles as lifetimes;
 
@@ -720,17 +719,14 @@ mod tests {
             .unwrap();
 
         let mut payload = serde_json::json!({
-            "sourceSystem": "SNAPTRADE",
+            "sourceSystem": "PLAID",
             "providerAccountId": "provider-account-1",
             "sourceRecordId": "record-1",
             "overlay": { "notes": "Delayed broker edit" }
         });
-        let identity = broker_activity_identity(
-            Some("SNAPTRADE"),
-            Some("provider-account-1"),
-            Some("record-1"),
-        )
-        .unwrap();
+        let identity =
+            broker_activity_identity(Some("PLAID"), Some("provider-account-1"), Some("record-1"))
+                .unwrap();
         let queue = BrokerActivityPatchQueue::default();
         let apply = |conn: &mut SqliteConnection, id: &str, payload: &serde_json::Value| {
             apply_broker_activity_user_patch_tx(

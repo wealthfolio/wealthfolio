@@ -948,7 +948,7 @@ where
                         return ctx
                             .fail(
                                 "replay_blocked",
-                                format!("Category merge replay blocked: {err}"),
+                                format!("Atomic sync replay blocked: {err}"),
                                 Some(10),
                             )
                             .await;

@@ -506,6 +506,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn broker_snapshot_can_skip_retired_epochs_but_cannot_undo_a_delete() {
+        let (local, _local_dir) = setup();
+        let (peer, _peer_dir) = setup();
+        let local_sync = AppSyncRepository::new(local.pool.clone(), local.writer.clone());
+        let peer_sync = AppSyncRepository::new(peer.pool.clone(), peer.writer.clone());
+        let accounts = account_repository(&local);
+        let (behind, _behind_dir) = setup();
+        let behind_sync = AppSyncRepository::new(behind.pool.clone(), behind.writer.clone());
+        let original = create_broker_account(&local).await;
+        assert_eq!(original, create_broker_account(&peer).await);
+
+        let tables = vec!["accounts".into(), "broker_account_lifecycles".into()];
+        let stale_snapshot = tempfile::NamedTempFile::new().unwrap();
+        let restore = |path: &std::path::Path, cursor| {
+            local_sync.restore_snapshot_tables_from_file(
+                path.to_str().unwrap().into(),
+                tables.clone(),
+                cursor,
+                "local".into(),
+                Some(1),
+            )
+        };
+        let export = || peer_sync.export_snapshot_sqlite_image(tables.clone());
+        std::fs::write(stale_snapshot.path(), export().await.unwrap()).unwrap();
+        accounts.delete(&original).await.unwrap();
+        let pending_before = local_sync.list_pending_outbox(20).unwrap();
+
+        let error = restore(stale_snapshot.path(), 1).await.unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Snapshot predates local broker account lifecycle changes"));
+        assert!(accounts.get_by_id(&original).is_err());
+        assert!(pending_before.iter().any(|event| {
+            event.entity == SyncEntity::BrokerAccountLifecycle && event.op == SyncOperation::Delete
+        }));
+        assert_eq!(
+            local_sync.list_pending_outbox(20).unwrap().len(),
+            pending_before.len()
+        );
+
+        let second = accounts.restore_broker_account(&original).await.unwrap();
+        behind_sync
+            .apply_remote_events_lww_batch(outbox_events(&local))
+            .await
+            .unwrap();
+        assert!(account_repository(&behind).get_by_id(&second.id).is_ok());
+
+        accounts.delete(&second.id).await.unwrap();
+        let third = accounts.restore_broker_account(&second.id).await.unwrap();
+        let third_restore = outbox_events(&local)
+            .into_iter()
+            .find(|event| event.1 == third.id)
+            .unwrap();
+        peer_sync
+            .apply_remote_events_lww_batch(vec![third_restore])
+            .await
+            .unwrap();
+
+        let latest = export().await.unwrap();
+        let snapshot = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(snapshot.path(), &latest).unwrap();
+        restore(snapshot.path(), 4).await.unwrap();
+        assert!(accounts.get_by_id(&third.id).is_ok());
+        assert!(accounts.get_by_id(&second.id).is_err());
+        let second_copy = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(second_copy.path(), latest).unwrap();
+        behind_sync
+            .restore_snapshot_tables_from_file(
+                second_copy.path().to_str().unwrap().into(),
+                tables,
+                4,
+                "behind".into(),
+                Some(1),
+            )
+            .await
+            .unwrap();
+        assert!(account_repository(&behind).get_by_id(&second.id).is_err());
+        assert!(account_repository(&behind).get_by_id(&third.id).is_ok());
+        for receiver in [&local, &behind] {
+            let mut conn = get_connection(&receiver.pool).unwrap();
+            assert!(crate::accounts::lifecycle::retired_account(&mut conn, &second.id).unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn unsent_broker_delete_and_restore_survive_same_identity_bootstrap() {
         let (sender, _sender_dir) = setup();
         let (receiver, _receiver_dir) = setup();
@@ -704,6 +789,70 @@ mod tests {
             first.name
         );
     }
+    #[tokio::test]
+    async fn detached_broker_lifecycle_conflicts_do_not_block_unrelated_replay() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let sender_accounts = account_repository(&sender);
+        let receiver_accounts = account_repository(&receiver);
+        let replay = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        let original = create_broker_account(&sender).await;
+        assert_eq!(original, create_broker_account(&receiver).await);
+        let membership = create_portfolio(&receiver, "Detached membership", &original).await;
+
+        replay.clear_connect_binding_state().await.unwrap();
+        assert!(receiver_accounts
+            .get_by_id(&original)
+            .unwrap()
+            .provider_account_id
+            .is_none());
+        sender_accounts.delete(&original).await.unwrap();
+        let restored = sender_accounts
+            .restore_broker_account(&original)
+            .await
+            .unwrap();
+        let unrelated = sender
+            .create(NewPortfolio {
+                name: "Unrelated change".into(),
+                description: None,
+                sort_order: 0,
+                account_ids: vec![],
+            })
+            .await
+            .unwrap();
+        let events: Vec<_> = outbox_events(&sender)
+            .into_iter()
+            .filter(|event| {
+                event.0 == SyncEntity::BrokerAccountLifecycle || event.1 == unrelated.id
+            })
+            .collect();
+        let lifecycle_events: Vec<_> = events
+            .iter()
+            .filter(|event| event.0 == SyncEntity::BrokerAccountLifecycle)
+            .map(|event| event.3.clone())
+            .collect();
+        assert_eq!(lifecycle_events.len(), 2);
+
+        assert_eq!(
+            replay.apply_remote_events_lww_batch(events).await.unwrap(),
+            1
+        );
+        for event in lifecycle_events {
+            assert!(replay.has_applied_event(&event).unwrap());
+        }
+        assert!(receiver.get_by_id(&unrelated.id).is_ok());
+        assert!(receiver_accounts
+            .get_by_id(&original)
+            .unwrap()
+            .provider_account_id
+            .is_none());
+        assert_eq!(
+            receiver.get_by_id(&membership.id).unwrap().account_ids,
+            vec![original]
+        );
+        assert!(receiver_accounts.get_by_id(&restored.id).is_err());
+    }
+
     #[tokio::test]
     async fn broker_restore_preserves_an_unreconciled_legacy_copy() {
         let (sender, _sender_dir) = setup();

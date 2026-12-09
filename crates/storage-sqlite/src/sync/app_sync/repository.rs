@@ -3008,7 +3008,7 @@ fn apply_remote_event_lww_tx(
     Ok(should_apply || merge_changed)
 }
 
-/// A snapshot must retain known retired IDs and may only advance a lifetime.
+/// A snapshot may advance a lifetime while omitting older, already retired IDs.
 fn verify_broker_lifecycle_snapshot(
     conn: &mut SqliteConnection,
     snapshot_alias: &str,
@@ -3025,9 +3025,17 @@ fn verify_broker_lifecycle_snapshot(
             SELECT 1 FROM main.broker_account_lifecycles AS local
             WHERE NOT EXISTS (
                 SELECT 1 FROM {snapshot_alias}.broker_account_lifecycles AS snapshot
-                WHERE snapshot.account_id = local.account_id
-                  AND (NOT local.is_deleted OR snapshot.is_deleted)
+                WHERE snapshot.provider = local.provider
+                  AND snapshot.provider_account_id = local.provider_account_id
+                  AND (snapshot.epoch > local.epoch
+                    OR (snapshot.account_id = local.account_id
+                      AND snapshot.epoch = local.epoch
+                      AND (NOT local.is_deleted OR snapshot.is_deleted)))
             )
+            OR (local.is_deleted AND EXISTS (
+                SELECT 1 FROM {snapshot_alias}.broker_account_lifecycles AS snapshot
+                WHERE snapshot.account_id = local.account_id AND NOT snapshot.is_deleted
+            ))
         ) AS would_regress"
     ))
     .get_result::<SnapshotCheck>(conn)
@@ -4285,16 +4293,20 @@ impl AppSyncRepository {
                                 "INSERT INTO {table_ident} ({columns_sql}) SELECT {columns_sql} FROM {alias_ident}.{table_ident}"
                             ),
                         };
-                        if table == "broker_account_lifecycles" {
+                        let clear_sql = if table == "broker_account_lifecycles" {
                             verify_broker_lifecycle_snapshot(conn, &alias_ident)?;
-                        }
-                        // For filtered tables, only delete rows matching the filter so
-                        // unfiltered rows (e.g. system taxonomies) are preserved.
-                        let clear_sql = match snapshot_clear_filter_for_table(table) {
-                            Some(where_clause) => {
-                                format!("DELETE FROM {table_ident} WHERE {where_clause}")
-                            }
-                            None => format!("DELETE FROM {table_ident}"),
+                            // Keep known IDs the snapshot skipped so delayed writes
+                            // still cannot target those account lifetimes.
+                            format!(
+                                "DELETE FROM {table_ident} WHERE account_id IN (
+                                    SELECT account_id FROM {alias_ident}.{table_ident}
+                                )"
+                            )
+                        } else if let Some(where_clause) = snapshot_clear_filter_for_table(table) {
+                            // Preserve rows outside the filter, such as system taxonomies.
+                            format!("DELETE FROM {table_ident} WHERE {where_clause}")
+                        } else {
+                            format!("DELETE FROM {table_ident}")
                         };
                         restore_plans.push(RestorePlan {
                             table: table.clone(),
@@ -4323,6 +4335,14 @@ impl AppSyncRepository {
                             .map_err(|err| restore_sql_error("clear", &plan.table, err))?;
                         if plan.table == "holdings_snapshots" {
                             delete_orphan_snapshot_rows(conn)?;
+                        } else if plan.table == "broker_account_lifecycles" {
+                            // The guard only allows an absent local ID if the
+                            // snapshot has already advanced past its epoch.
+                            diesel::sql_query(
+                                "UPDATE broker_account_lifecycles SET is_deleted = 1 WHERE NOT is_deleted",
+                            )
+                            .execute(conn)
+                            .map_err(|err| restore_sql_error("retire omitted lifetimes", &plan.table, err))?;
                         }
                     }
 

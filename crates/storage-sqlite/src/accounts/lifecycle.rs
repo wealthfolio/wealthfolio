@@ -314,16 +314,6 @@ pub(crate) fn restore(tx: &mut DbWriteTx<'_>, deleted_id: &str) -> Result<Accoun
 }
 
 fn retire(conn: &mut SqliteConnection, mut prior: BrokerAccountLifetime) -> Result<()> {
-    if let Some(existing) = account_by_id(conn, &prior.account_id)? {
-        if broker_identity(&existing) != Some((&prior.provider, &prior.provider_account_id)) {
-            // A Connect rebind may have detached this row. Reusing or deleting
-            // it here would modify financial history from another binding.
-            return Err(ValidationError::InvalidInput(
-                "Broker account requires explicit relink".into(),
-            )
-            .into());
-        }
-    }
     delete_account_references(conn, &prior.account_id)?;
     diesel::delete(accounts::table.find(&prior.account_id))
         .execute(conn)
@@ -382,23 +372,37 @@ fn apply_lifetime(
         }
     }
 
+    // Check both rows before writing. A Connect rebind can leave a
+    // detached account whose financial history belongs to the prior binding.
+    let requires_relink = |account: &AccountDB| {
+        broker_identity(account) != Some((&incoming.provider, &incoming.provider_account_id))
+    };
+    let existing = account_by_id(conn, &incoming.account_id)?;
+    let prior_account = match &prior {
+        Some(prior) => account_by_id(conn, &prior.account_id)?,
+        None => None,
+    };
+    if existing.as_ref().is_some_and(requires_relink)
+        || prior_account.as_ref().is_some_and(requires_relink)
+    {
+        if context == SyncApplyContext::RemoteReplay {
+            log::warn!("Skipping broker account lifecycle event because an account requires explicit relink");
+            return Ok(false);
+        }
+        return Err(ValidationError::InvalidInput(
+            "Broker account requires explicit relink".into(),
+        )
+        .into());
+    }
+
     if let Some(prior) = prior {
         retire(conn, prior)?;
     }
     if incoming.is_deleted {
         retire(conn, incoming.clone())?;
     } else {
-        // Do not insert over a detached account or replace locally edited data.
-        if let Some(existing) = account_by_id(conn, &incoming.account_id)? {
-            if broker_identity(&existing)
-                != Some((&incoming.provider, &incoming.provider_account_id))
-            {
-                return Err(ValidationError::InvalidInput(
-                    "Broker account requires explicit relink".into(),
-                )
-                .into());
-            }
-        } else {
+        // Preserve locally edited data on an existing broker account.
+        if existing.is_none() {
             diesel::insert_into(accounts::table)
                 .values(incoming.restored_account()?)
                 .execute(conn)

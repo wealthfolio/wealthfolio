@@ -43,6 +43,8 @@ use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_t
 use wealthfolio_spending::settings::SpendingSettingsService;
 
 const DEFAULT_BROKERAGE_PROVIDER: &str = "snaptrade";
+/// Account provider used for broker accounts imported through Connect.
+pub const CONNECT_BROKER_ACCOUNT_PROVIDER: &str = "SNAPTRADE";
 /// Precision used for holdings normalization/diff comparisons.
 /// Higher than generic valuation precision to preserve crypto fidelity.
 const HOLDINGS_DECIMAL_PRECISION: u32 = 12;
@@ -523,7 +525,7 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 platform_id,
                 account_number: broker_account.account_number.clone(),
                 meta: broker_account.to_meta_json(),
-                provider: Some("SNAPTRADE".to_string()),
+                provider: Some(CONNECT_BROKER_ACCOUNT_PROVIDER.to_string()),
                 provider_account_id: Some(provider_account_id.clone()),
                 is_archived: false,
                 tracking_mode,

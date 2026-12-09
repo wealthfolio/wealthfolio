@@ -42,6 +42,7 @@ use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
+    BrokerActivityAccount,
 };
 use crate::sync::should_sync_outbox_for_activity;
 use crate::utils::{chunk_for_sqlite, SQLITE_MAX_PARAMS_CHUNK};
@@ -171,23 +172,28 @@ fn apply_decimal_patch(existing: Option<String>, patch: Option<Option<Decimal>>)
     }
 }
 
-fn provider_account_id_for_account(
+fn broker_activity_account(
     conn: &mut SqliteConnection,
     account_id: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<BrokerActivityAccount>> {
     let provider_account_id = accounts::table
         .find(account_id)
         .select(accounts::provider_account_id)
         .first::<Option<String>>(conn)
         .optional()
         .map_err(StorageError::from)?;
-    Ok(provider_account_id.flatten())
+    Ok(provider_account_id
+        .flatten()
+        .map(|provider_account_id| BrokerActivityAccount {
+            account_id: account_id.to_owned(),
+            provider_account_id,
+        }))
 }
 
-fn provider_account_id_for_broker_activity(
+fn origin_account_for_broker_activity(
     conn: &mut SqliteConnection,
     activity: &ActivityDB,
-) -> Result<Option<String>> {
+) -> Result<Option<BrokerActivityAccount>> {
     if let Some(import_run_id) = activity.import_run_id.as_deref() {
         if let Some(import_account_id) = import_runs::table
             .find(import_run_id)
@@ -196,15 +202,13 @@ fn provider_account_id_for_broker_activity(
             .optional()
             .map_err(StorageError::from)?
         {
-            if let Some(provider_account_id) =
-                provider_account_id_for_account(conn, &import_account_id)?
-            {
-                return Ok(Some(provider_account_id));
+            if let Some(origin) = broker_activity_account(conn, &import_account_id)? {
+                return Ok(Some(origin));
             }
         }
     }
 
-    provider_account_id_for_account(conn, &activity.account_id)
+    broker_activity_account(conn, &activity.account_id)
 }
 
 fn should_sync_raw_activity_outbox(activity: &ActivityDB) -> bool {
@@ -250,21 +254,21 @@ fn queue_activity_update_outbox(
     tx: &mut crate::db::write_actor::DbWriteTx<'_>,
     before: &ActivityDB,
     after: &ActivityDB,
-    provider_account_id: Option<&str>,
+    origin: Option<&BrokerActivityAccount>,
 ) -> Result<()> {
-    if broker_activity_identity(
-        after.source_system.as_deref(),
-        provider_account_id,
-        after.source_record_id.as_deref(),
-    )
-    .is_some()
-    {
+    let broker_activity = origin.and_then(|origin| {
+        broker_activity_identity(
+            after.source_system.as_deref(),
+            Some(&origin.provider_account_id),
+            after.source_record_id.as_deref(),
+        )
+        .map(|identity| (&origin.account_id, identity))
+    });
+    if let Some((account_id, identity)) = broker_activity {
         if broker_activity_user_overlay_changed(before, after) {
-            if let Some(request) =
-                broker_activity_user_patch_request(tx.conn(), before, after, provider_account_id)?
-            {
-                tx.queue_outbox(request);
-            }
+            let request =
+                broker_activity_user_patch_request(tx.conn(), before, after, account_id, identity)?;
+            tx.queue_outbox(request);
         }
     } else {
         tx.update(after)?;
@@ -322,7 +326,7 @@ fn project_activity_update(
     let subtype_patch = update.subtype.clone();
     let existing_activity_type = existing.activity_type.clone();
     let existing_activity_type_override = existing.activity_type_override.clone();
-    let provider_account_id = provider_account_id_for_broker_activity(conn, existing)?;
+    let origin = origin_account_for_broker_activity(conn, existing)?;
     let existing = existing.clone();
     let mut activity_to_update: ActivityDB = update.clone().into();
     // Preserve fields from existing record that shouldn't be overwritten
@@ -405,7 +409,9 @@ fn project_activity_update(
         &mut activity_to_update,
         &existing_activity_type,
         existing_activity_type_override.as_deref(),
-        provider_account_id.as_deref(),
+        origin
+            .as_ref()
+            .map(|account| account.provider_account_id.as_str()),
     );
     activity_to_update.activity_type_override =
         stored_type_override(activity_to_update.activity_type_override.as_deref());
@@ -1302,8 +1308,7 @@ fn bulk_mutate_activities_tx(
             .find(&update.id)
             .first::<ActivityDB>(tx.conn())
             .map_err(StorageError::from)?;
-        let provider_account_id =
-            provider_account_id_for_broker_activity(tx.conn(), &existing_before_update)?;
+        let origin = origin_account_for_broker_activity(tx.conn(), &existing_before_update)?;
         let mut activity_db = project_activity_update(tx.conn(), &existing_before_update, &update)?;
         validate_split_review(tx.conn(), &existing_before_update, &activity_db, &update)?;
         activity_db.updated_at = chrono::Utc::now().to_rfc3339();
@@ -1321,7 +1326,7 @@ fn bulk_mutate_activities_tx(
                 tx,
                 &existing_before_update,
                 &updated_activity,
-                provider_account_id.as_deref(),
+                origin.as_ref(),
             )?;
         }
         outcome.updated.push(Activity::from(updated_activity));
@@ -1338,8 +1343,8 @@ fn bulk_mutate_activities_tx(
             .map_err(StorageError::from)?;
         let (after_in, after_out) = unlink_transfer_pair_tx(tx, current_in, current_out)?;
         for (before, after) in [(&before_in, &after_in), (&before_out, &after_out)] {
-            let provider_account_id = provider_account_id_for_broker_activity(tx.conn(), before)?;
-            queue_activity_update_outbox(tx, before, after, provider_account_id.as_deref())?;
+            let origin = origin_account_for_broker_activity(tx.conn(), before)?;
+            queue_activity_update_outbox(tx, before, after, origin.as_ref())?;
             if let Some(row) = outcome.updated.iter_mut().find(|row| row.id == after.id) {
                 *row = Activity::from(after.clone());
             } else {
@@ -1607,8 +1612,8 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     .find(&activity_update.id)
                     .first::<ActivityDB>(tx.conn())
                     .map_err(StorageError::from)?;
-                let provider_account_id =
-                    provider_account_id_for_broker_activity(tx.conn(), &existing_before_update)?;
+                let origin =
+                    origin_account_for_broker_activity(tx.conn(), &existing_before_update)?;
                 let mut activity_to_update =
                     project_activity_update(tx.conn(), &existing_before_update, &activity_update)?;
                 validate_split_review(
@@ -1635,7 +1640,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     tx,
                     &existing_before_update,
                     &updated_activity,
-                    provider_account_id.as_deref(),
+                    origin.as_ref(),
                 )?;
                 let activity = Activity::from(updated_activity);
                 Ok(activity)
@@ -4182,7 +4187,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_broker_activity_queues_user_patch_outbox() {
+    async fn update_moved_broker_activity_scopes_patch_to_restored_import_account() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
@@ -4198,6 +4203,16 @@ mod tests {
             )
             .execute(&mut conn)
             .expect("insert broker account");
+            insert_account(&mut conn, "local-destination");
+            diesel::sql_query(
+                "INSERT INTO broker_account_lifecycles
+                 (account_id, provider, provider_account_id, epoch, is_deleted,
+                  name, account_type, currency, tracking_mode)
+                 VALUES ('broker-local-account', 'SNAPTRADE', 'provider-account-1',
+                         2, FALSE, 'Broker Account', 'CASH', 'USD', 'TRANSACTIONS')",
+            )
+            .execute(&mut conn)
+            .expect("record restored broker account");
 
             diesel::sql_query(
                 "INSERT INTO import_runs \
@@ -4219,9 +4234,9 @@ mod tests {
                   status, activity_date, settlement_date, quantity, unit_price, amount, fee, currency, \
                   fx_rate, notes, metadata, source_system, source_record_id, source_group_id, \
                   idempotency_key, import_run_id, is_user_modified, needs_review, created_at, updated_at) \
-                 VALUES ('broker-local-activity', 'broker-local-account', NULL, 'BUY', NULL, NULL, NULL, \
+                 VALUES ('broker-local-activity', 'local-destination', NULL, 'BUY', NULL, NULL, NULL, \
                          'POSTED', '2026-01-01T00:00:00Z', NULL, '10', '5', '50', '1', 'USD', \
-                         NULL, 'Broker note', '{\"broker\":\"keep\"}', 'SNAPTRADE', 'broker-record-1', \
+                         NULL, 'Broker note', '{\"broker\":\"keep\"}', 'PLAID', 'broker-record-1', \
                          NULL, 'local-idempotency-key', 'local-import-run', 0, 1, \
                          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
             )
@@ -4233,7 +4248,7 @@ mod tests {
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-local-activity".to_string(),
-            account_id: "broker-local-account".to_string(),
+            account_id: "local-destination".to_string(),
             asset: None,
             activity_type: "SELL".to_string(),
             subtype: Some("DRIP".to_string()),
@@ -4287,7 +4302,8 @@ mod tests {
         assert_eq!(rows[0].2, "update");
 
         let payload: serde_json::Value = serde_json::from_str(&rows[0].3).expect("outbox payload");
-        assert_eq!(payload["source_system"], "SNAPTRADE");
+        assert_eq!(payload["source_system"], "PLAID");
+        assert_eq!(payload["account_lifetime_id"], "broker-local-account");
         assert_eq!(payload["provider_account_id"], "provider-account-1");
         assert_eq!(payload["source_record_id"], "broker-record-1");
         assert_eq!(payload["overlay"]["notes"], "User note");
