@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wealthfolio_core::accounts::AccountPurpose;
 use wealthfolio_core::portfolio::allocation_targets::{
-    AllocationTarget, DriftHoldingRow, DriftReport, DriftRow, DriftStatus,
+    AllocationTarget, DriftHoldingRow, DriftReport, DriftRow, DriftServiceTrait, DriftStatus,
 };
+use wealthfolio_core::portfolios::PortfolioServiceTrait;
 
 use crate::constants::{MAX_ALLOCATION_TARGETS, MAX_HOLDINGS};
 use crate::env::AgentEnvironment;
@@ -91,8 +92,20 @@ pub struct GetAllocationDriftOutput {
     /// Base currency of every value.
     pub currency: String,
     pub targets: Vec<TargetDriftDto>,
+    /// Targets whose drift could not be computed, when listing every target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_targets: Vec<FailedTargetDto>,
     /// More non-archived targets exist than were returned.
     pub truncated: bool,
+}
+
+/// A target left out of a listing because its drift could not be computed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedTargetDto {
+    pub target_id: String,
+    pub name: String,
+    pub error: String,
 }
 
 /// Tool to compare allocation targets with current holdings.
@@ -176,6 +189,42 @@ fn target_dto(target: &AllocationTarget, report: DriftReport) -> TargetDriftDto 
     }
 }
 
+/// Drift of `target` on the accounts it covers: the same accounts the app's
+/// targets page computes drift on.
+async fn drift_report(
+    target: &AllocationTarget,
+    portfolio_service: &dyn PortfolioServiceTrait,
+    drift_service: &dyn DriftServiceTrait,
+    base_currency: &str,
+    include_holdings: bool,
+) -> wealthfolio_core::Result<DriftReport> {
+    let scope = target.account_scope()?;
+    let resolved = portfolio_service.resolve_account_scope_for_purpose(
+        &scope,
+        base_currency,
+        AccountPurpose::Holdings,
+    )?;
+    if include_holdings {
+        drift_service
+            .get_drift_report_with_holdings_for_target(
+                &target.id,
+                &resolved.account_ids,
+                base_currency,
+                &resolved.scope_id,
+            )
+            .await
+    } else {
+        drift_service
+            .get_drift_report_for_target(
+                &target.id,
+                &resolved.account_ids,
+                base_currency,
+                &resolved.scope_id,
+            )
+            .await
+    }
+}
+
 #[async_trait::async_trait]
 impl AgentTool for GetAllocationDrift {
     fn name(&self) -> &'static str {
@@ -183,7 +232,7 @@ impl AgentTool for GetAllocationDrift {
     }
 
     fn description(&self) -> &'static str {
-        "Compare the user's allocation targets with their current holdings. A target is a set of percentage weights over one taxonomy (for example asset classes), applied to all accounts, one account or one portfolio. For each category it returns targetPct, currentPct, driftPct (currentPct minus targetPct, positive means overweight), bandPct (how far the category may drift before it counts as off target; a 'hybrid' band is the larger of driftBandPct and a share of the category's target), status ('in_band', 'underweight', 'overweight', or 'not_targeted' for a held category without a target) and valueDelta (current value minus target value, positive means above target). outOfBandCount and maxDriftPct cover required categories outside their band and held categories without a target; an optional category (isRequired false) outside its band does not count. Values are a snapshot of current holdings at the latest prices, in the base currency. Omit targetId to get every non-archived target (up to 10). Pass targetId with includeHoldings true to also get holding-level drift (up to 100 holdings, largest drift first). An empty targets list means the user has defined no targets. For the allocation without targets, use get_asset_allocation."
+        "Compare the user's allocation targets with their current holdings. A target is a set of percentage weights over one taxonomy (for example asset classes), applied to all accounts, one account or one portfolio. For each category it returns targetPct, currentPct, driftPct (currentPct minus targetPct, positive means overweight), bandPct (how far the category may drift before it counts as off target; a 'hybrid' band is the larger of driftBandPct and a share of the category's target), status ('in_band', 'underweight', 'overweight', or 'not_targeted' for a held category without a target) and valueDelta (current value minus target value, positive means above target). outOfBandCount and maxDriftPct cover required categories outside their band and held categories without a target; an optional category (isRequired false) outside its band does not count. Values are a snapshot of current holdings at the latest prices, in the base currency. Omit targetId to get every non-archived target (up to 10); a target whose drift cannot be computed is listed in failedTargets with the reason, and the others are still returned. Pass targetId with includeHoldings true to also get holding-level drift (up to 100 holdings, largest drift first). An empty targets list means the user has defined no targets. For the allocation without targets, use get_asset_allocation."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -267,38 +316,33 @@ impl AgentTool for GetAllocationDrift {
         let base_currency = env.base_currency();
         let portfolio_service = env.portfolio_service();
         let mut target_dtos = Vec::with_capacity(targets.len());
+        let mut failed_targets = Vec::new();
         for target in &targets {
-            // The same accounts the app's targets page computes drift on.
-            let scope = target.account_scope().map_err(failed)?;
-            let resolved = portfolio_service
-                .resolve_account_scope_for_purpose(&scope, &base_currency, AccountPurpose::Holdings)
-                .map_err(failed)?;
-            let report = if include_holdings {
-                drift_service
-                    .get_drift_report_with_holdings_for_target(
-                        &target.id,
-                        &resolved.account_ids,
-                        &base_currency,
-                        &resolved.scope_id,
-                    )
-                    .await
-            } else {
-                drift_service
-                    .get_drift_report_for_target(
-                        &target.id,
-                        &resolved.account_ids,
-                        &base_currency,
-                        &resolved.scope_id,
-                    )
-                    .await
+            let report = drift_report(
+                target,
+                portfolio_service.as_ref(),
+                drift_service.as_ref(),
+                &base_currency,
+                include_holdings,
+            )
+            .await;
+            match report {
+                Ok(report) => target_dtos.push(target_dto(target, report)),
+                // A target asked for by id fails the call; in a listing, one
+                // broken target must not hide the others.
+                Err(error) if target_id.is_some() => return Err(failed(error)),
+                Err(error) => failed_targets.push(FailedTargetDto {
+                    target_id: target.id.clone(),
+                    name: target.name.clone(),
+                    error: error.to_string(),
+                }),
             }
-            .map_err(failed)?;
-            target_dtos.push(target_dto(target, report));
         }
 
         let output = GetAllocationDriftOutput {
             currency: base_currency,
             targets: target_dtos,
+            failed_targets,
             truncated,
         };
         Ok(AgentToolResult {
@@ -771,6 +815,49 @@ mod tests {
             .expect_err("an archived target is refused");
         assert!(
             matches!(&error, AgentToolError::InvalidInput(message) if message.contains("archived")),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broken_target_does_not_hide_the_others_in_a_listing() {
+        // A scoped target without a scope_id cannot be resolved to accounts.
+        let env = Arc::new(TestEnv::new(vec![
+            target("t-broken", ScopeType::Account, None),
+            target("t-live", ScopeType::All, None),
+        ]));
+        let output = call(&env, serde_json::json!({}))
+            .await
+            .expect("drift output");
+
+        assert_eq!(output["targets"][0]["targetId"], "t-live");
+        assert_eq!(output["targets"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            output["failedTargets"],
+            serde_json::json!([{
+                "targetId": "t-broken",
+                "name": "Target t-broken",
+                "error": "Invalid input: Allocation target t-broken is missing scope_id for scoped drift"
+            }])
+        );
+        let calls = env.drift_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].target_id, "t-live");
+    }
+
+    #[tokio::test]
+    async fn a_broken_target_asked_for_by_id_fails_the_call() {
+        let env = Arc::new(TestEnv::new(vec![target(
+            "t-broken",
+            ScopeType::Account,
+            None,
+        )]));
+        let error = call(&env, serde_json::json!({ "targetId": "t-broken" }))
+            .await
+            .expect_err("a broken target asked for by id is an error");
+        assert!(
+            matches!(&error, AgentToolError::ExecutionFailed(message)
+                if message.contains("missing scope_id")),
             "unexpected error: {error}"
         );
     }

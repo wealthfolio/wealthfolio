@@ -64,7 +64,7 @@ pub use allocation::{
     AllocationDto, GetAssetAllocation, GetAssetAllocationArgs, GetAssetAllocationOutput,
 };
 pub use allocation_drift::{
-    DriftCategoryDto, DriftHoldingDto, GetAllocationDrift, GetAllocationDriftArgs,
+    DriftCategoryDto, DriftHoldingDto, FailedTargetDto, GetAllocationDrift, GetAllocationDriftArgs,
     GetAllocationDriftOutput, TargetDriftDto,
 };
 pub use asset_lookup::ResolvedAssetDto;
