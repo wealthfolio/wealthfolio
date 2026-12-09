@@ -24872,6 +24872,113 @@ pub(crate) mod tests {
         assert!(quote_service.updated_quotes().is_empty(), "nothing priced");
     }
 
+    /// The rows review sends for an OFX fixture, every account assigned to
+    /// `qa-acc`, dated in `timezone`. Correction rows are left out, as review
+    /// blocks them.
+    fn ofx_import_rows(fixture: &str, timezone: &str) -> Vec<ActivityImport> {
+        use crate::activities::ofx_reader::read_ofx;
+        use crate::activities::statement_import::to_activity_import;
+        use wealthfolio_statement_import::ofx::OfxImporter;
+        use wealthfolio_statement_import::{Diagnostic, StatementImporter, StatementInput};
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../statement-import/tests/fixtures/ofx")
+            .join(fixture);
+        let document = read_ofx(&std::fs::read(path).unwrap()).unwrap();
+        let interpretation = OfxImporter.interpret(&StatementInput::Ofx(&document));
+        let corrections: HashSet<usize> = interpretation
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                Diagnostic::Correction { source_row, .. } => Some(*source_row),
+                _ => None,
+            })
+            .collect();
+        let tz: chrono_tz::Tz = timezone.parse().unwrap();
+        interpretation
+            .rows
+            .into_iter()
+            .filter(|row| !corrections.contains(&row.source_row))
+            .map(|row| {
+                let (mut activity, invalid) = to_activity_import(row, Some(tz));
+                assert!(invalid.is_empty());
+                activity.account_id = Some("qa-acc".to_string());
+                activity.is_draft = false;
+                activity.is_valid = true;
+                activity
+            })
+            .collect()
+    }
+
+    /// Lot 3 acceptance: the same statement imported twice (as SGML, then as
+    /// XML) and an overlapping later statement import each transaction once,
+    /// matched by its transaction id, west and east of UTC.
+    #[tokio::test]
+    async fn ofx_statements_import_each_transaction_once() {
+        for timezone in ["America/Toronto", "Europe/Berlin"] {
+            let (service, repository, _) = qa_import_service("USD", Vec::new());
+
+            let january = ofx_import_rows("bank-statement-sgml.ofx", timezone);
+            let first = service.import_activities(january).await.unwrap();
+            assert_eq!(first.summary.imported, 3, "{timezone}");
+
+            let again = ofx_import_rows("bank-statement-xml.ofx", timezone);
+            let checked = service
+                .check_activities_import(again.clone())
+                .await
+                .unwrap();
+            assert!(checked.iter().all(|row| row.duplicate_of_id.is_some()));
+            let result = service.import_activities(again).await.unwrap();
+            assert_eq!(result.summary.imported, 0, "{timezone}");
+            assert_eq!(result.summary.duplicates, 3, "{timezone}");
+
+            let later = ofx_import_rows("bank-statement-later.qfx", timezone);
+            let checked = service
+                .check_activities_import(later.clone())
+                .await
+                .unwrap();
+            let duplicates: Vec<bool> = checked
+                .iter()
+                .map(|row| row.duplicate_of_id.is_some())
+                .collect();
+            assert_eq!(duplicates, vec![true, false, false], "{timezone}");
+            let result = service.import_activities(later).await.unwrap();
+            assert_eq!(result.summary.imported, 2, "{timezone}");
+            assert_eq!(result.summary.duplicates, 1, "{timezone}");
+
+            let stored = repository.get_activities().unwrap();
+            assert_eq!(stored.len(), 5, "{timezone}");
+            assert!(stored.iter().all(|activity| activity
+                .source_record_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("ofx:bank:021000021:000123456789:"))));
+        }
+    }
+
+    /// Lot 3 acceptance: two accounts at one bank that reuse a transaction id
+    /// import both transactions, even into one account.
+    #[tokio::test]
+    async fn ofx_accounts_reusing_a_transaction_id_dont_collide() {
+        let (service, repository, _) = qa_import_service("CAD", Vec::new());
+        let rows: Vec<ActivityImport> = ofx_import_rows("several-accounts.ofx", "UTC")
+            .into_iter()
+            .filter(|row| {
+                row.source_record_id
+                    .as_deref()
+                    .is_some_and(|id| id.ends_with(":1001"))
+            })
+            .collect();
+        assert_eq!(rows.len(), 2);
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none()));
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
     /// Lot 2 acceptance tests: Wealthsimple exports read by the importer
     /// through `interpret_statement`, then imported as the wizard does.
     mod wealthsimple_import {

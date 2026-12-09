@@ -1,7 +1,7 @@
-//! Interprets an activity statement for import review: reads the file as a
-//! table, runs a built-in importer or the generic column mapper from
-//! `wealthfolio-statement-import`, and turns each row's facts into an
-//! [`ActivityImport`].
+//! Interprets an activity statement for import review: reads the file, runs
+//! an importer from `wealthfolio-statement-import` (the OFX normalizer for an
+//! OFX or QFX statement; for a table, a built-in importer or the generic
+//! column mapper), and turns each row's facts into an [`ActivityImport`].
 //!
 //! Account resolution, validation, asset resolution and duplicate keys stay
 //! with the existing review and import steps.
@@ -14,9 +14,10 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 pub use wealthfolio_statement_import::generic::GenericMapperConfig;
 use wealthfolio_statement_import::generic::{GenericMapper, ParseSettings};
+use wealthfolio_statement_import::ofx::OfxImporter;
 use wealthfolio_statement_import::{
-    builtin, wealthsimple, ActivityKind, Diagnostic, StatementDate, StatementImporter,
-    StatementInput, StatementRow, StatementTable,
+    builtin, wealthsimple, ActivityKind, Diagnostic, Interpretation, StatementDate,
+    StatementImporter, StatementInput, StatementRow, StatementTable,
 };
 
 use super::activities_constants::{
@@ -27,6 +28,7 @@ use super::activities_constants::{
 };
 use super::activities_model::ActivityImport;
 use super::csv_parser::{parse_csv, ParseConfig};
+use super::ofx_reader::{looks_like_ofx, read_ofx};
 use crate::errors::{Error, ValidationError};
 use crate::Result;
 
@@ -39,7 +41,8 @@ pub struct InterpretStatementRequest {
     #[serde(default)]
     pub parse_config: ParseConfig,
     /// The template's mappings and the rows skipped in the mapping step. Its
-    /// parse settings come from `parse_config`. Unused when `importer` is set.
+    /// parse settings come from `parse_config`. Unused when `importer` is set
+    /// or the file is an OFX statement.
     #[serde(default)]
     pub mapping: GenericMapperConfig,
     /// A built-in importer to run instead of the generic column mapper, by
@@ -100,6 +103,9 @@ pub struct InterpretedActivity {
     pub account_id: Option<String>,
     pub comment: Option<String>,
     pub is_external: Option<bool>,
+    /// The source's id for the row, such as an OFX transaction id scoped by
+    /// its account; duplicates are matched by it.
+    pub source_record_id: Option<String>,
 }
 
 /// A note about a row: from the importer, or a number core could not hold.
@@ -140,13 +146,30 @@ pub fn importer_for_template(template_id: &str) -> Option<&'static str> {
         .map(|(importer, _)| *importer)
 }
 
-/// Reads the statement and interprets it with the requested built-in
-/// importer, or with the generic column mapper.
+/// Reads the statement and interprets it: an OFX or QFX statement with the
+/// OFX normalizer, any other file as a table with the requested built-in
+/// importer or the generic column mapper.
 pub fn interpret_statement(
     content: &[u8],
     request: InterpretStatementRequest,
 ) -> Result<InterpretedStatement> {
     let timezone = parse_timezone(request.timezone.as_deref())?;
+    let interpretation = if looks_like_ofx(content) {
+        let document = read_ofx(content)?;
+        OfxImporter.interpret(&StatementInput::Ofx(&document))
+    } else {
+        interpret_table(content, request, timezone)?
+    };
+    Ok(to_interpreted_statement(interpretation, timezone))
+}
+
+/// Reads the file as a table and runs the requested built-in importer, or
+/// applies the template's mapping.
+fn interpret_table(
+    content: &[u8],
+    request: InterpretStatementRequest,
+    timezone: Option<Tz>,
+) -> Result<Interpretation> {
     let importer = match request.importer.as_deref() {
         None => None,
         Some(id) => Some(builtin::importer(id).ok_or_else(|| {
@@ -171,7 +194,7 @@ pub fn interpret_statement(
         rows: &parsed.rows,
     });
 
-    let interpretation = match importer {
+    Ok(match importer {
         Some(importer) => importer.interpret(&table),
         None => {
             let mut config = request.mapping;
@@ -182,8 +205,13 @@ pub fn interpret_statement(
             };
             GenericMapper::new(config, reference).interpret(&table)
         }
-    };
+    })
+}
 
+fn to_interpreted_statement(
+    interpretation: Interpretation,
+    timezone: Option<Tz>,
+) -> InterpretedStatement {
     let mut diagnostics: Vec<InterpretDiagnostic> = interpretation
         .diagnostics
         .into_iter()
@@ -202,10 +230,10 @@ pub fn interpret_statement(
         })
         .collect();
 
-    Ok(InterpretedStatement {
+    InterpretedStatement {
         activities,
         diagnostics,
-    })
+    }
 }
 
 fn parse_timezone(timezone: Option<&str>) -> Result<Option<Tz>> {
@@ -364,7 +392,7 @@ pub fn to_activity_import(
         is_external: row.is_external,
         source_group_id: None,
         charges: None,
-        source_record_id: None,
+        source_record_id: row.source_record_id,
         metadata: None,
     };
     (activity, invalid)
@@ -401,6 +429,7 @@ impl InterpretedActivity {
             account_id: activity.account_id,
             comment: activity.comment,
             is_external: activity.is_external,
+            source_record_id: activity.source_record_id,
         }
     }
 }
@@ -561,11 +590,172 @@ mod tests {
         );
     }
 
+    fn ofx_fixture(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../statement-import/tests/fixtures/ofx")
+            .join(name);
+        std::fs::read(path).expect("fixture exists")
+    }
+
     fn wealthsimple_fixture(name: &str) -> Vec<u8> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../statement-import/src/wealthsimple/fixtures")
             .join(name);
         std::fs::read(path).expect("fixture exists")
+    }
+
+    fn interpret_ofx(name: &str, timezone: &str) -> serde_json::Value {
+        let request: InterpretStatementRequest =
+            serde_json::from_value(json!({ "timezone": timezone })).expect("request");
+        let result = interpret_statement(&ofx_fixture(name), request).expect("interprets");
+        serde_json::to_value(result).expect("serializes")
+    }
+
+    /// Lot 3 acceptance: an OFX 1.x (SGML) file and an OFX 2.x (XML) file of
+    /// the same statement give the same rows.
+    #[test]
+    fn sgml_and_xml_ofx_statements_give_the_same_rows() {
+        for timezone in ["America/Toronto", "Europe/Berlin"] {
+            let sgml = interpret_ofx("bank-statement-sgml.ofx", timezone);
+            let xml = interpret_ofx("bank-statement-xml.ofx", timezone);
+            assert_eq!(sgml, xml, "{timezone}");
+        }
+        let rows = interpret_ofx("bank-statement-sgml.ofx", "America/Toronto");
+        assert_eq!(
+            rows["activities"][0],
+            json!({
+                "sourceRow": 0,
+                "lineNumber": 1,
+                // The posted day, at midnight in the user's timezone.
+                "date": "2026-01-05T05:00:00.000Z",
+                "activityType": "DEPOSIT",
+                "subtype": null,
+                "symbol": null,
+                "symbolName": null,
+                "isin": null,
+                "instrumentType": null,
+                "exchangeMic": null,
+                "quoteCcy": null,
+                "quoteMode": null,
+                "providerId": null,
+                "providerSymbol": null,
+                "quantity": null,
+                "unitPrice": null,
+                "amount": "2500.00",
+                "fee": null,
+                "tax": null,
+                "fxRate": null,
+                "currency": "USD",
+                "accountId": "000123456789",
+                "comment": "ACME PAYROLL - Salary & bonus",
+                "isExternal": null,
+                "sourceRecordId": "ofx:bank:021000021:000123456789:202601050001"
+            })
+        );
+        let types: Vec<&str> = rows["activities"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["activityType"].as_str().expect("type"))
+            .collect();
+        assert_eq!(types, vec!["DEPOSIT", "WITHDRAWAL", "INTEREST"]);
+        assert_eq!(rows["diagnostics"], json!([]));
+    }
+
+    /// Lot 3 acceptance: accounts that reuse a transaction id get different
+    /// ids; a correction is reported for review, not applied or skipped.
+    #[test]
+    fn ofx_ids_are_scoped_by_account_and_corrections_are_reported() {
+        let value = interpret_ofx("several-accounts.ofx", "UTC");
+        let rows = value["activities"].as_array().expect("rows");
+        let summary: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row["accountId"].as_str().expect("account"),
+                    row["activityType"].as_str().expect("type"),
+                    row["sourceRecordId"].as_str().expect("id"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("5550001", "WITHDRAWAL", "ofx:bank:000312345:5550001:1001"),
+                ("5550001", "WITHDRAWAL", "ofx:bank:000312345:5550001:1002"),
+                ("5550002", "INTEREST", "ofx:bank:000312345:5550002:1001"),
+                (
+                    "4500000000001234",
+                    "WITHDRAWAL",
+                    "ofx:cc:4500000000001234:C-1"
+                ),
+                (
+                    "4500000000001234",
+                    "TRANSFER_IN",
+                    "ofx:cc:4500000000001234:C-2"
+                ),
+            ]
+        );
+        assert_eq!(
+            value["diagnostics"],
+            json!([{
+                "kind": "correction",
+                "sourceRow": 1,
+                "action": "REPLACE",
+                "correctedId": "1001"
+            }])
+        );
+    }
+
+    /// Lot 3 acceptance: an investment statement is refused with a clear
+    /// message, at upload and at interpretation.
+    #[test]
+    fn ofx_investment_statements_are_refused() {
+        let content = ofx_fixture("investment-statement.ofx");
+        let request: InterpretStatementRequest =
+            serde_json::from_value(json!({})).expect("request");
+        let error = interpret_statement(&content, request).expect_err("refused");
+        assert!(
+            error.to_string().contains("investment statement"),
+            "{error}"
+        );
+        let error = parse_csv(&content, &ParseConfig::default()).expect_err("refused");
+        assert!(
+            error.to_string().contains("investment statement"),
+            "{error}"
+        );
+    }
+
+    /// Upload shows an OFX file's transactions as a table, one row per row
+    /// the interpreter returns, and says the file is OFX.
+    #[test]
+    fn parse_reports_an_ofx_statement_and_its_transactions() {
+        let parsed = parse_csv(
+            &ofx_fixture("several-accounts.ofx"),
+            &ParseConfig::default(),
+        )
+        .expect("parses");
+        assert_eq!(parsed.format.as_deref(), Some("ofx"));
+        assert_eq!(parsed.headers[0], "ACCTID");
+        assert_eq!(parsed.row_count, 5);
+        let accounts: Vec<&str> = parsed.rows.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(
+            accounts,
+            vec![
+                "5550001",
+                "5550001",
+                "5550002",
+                "4500000000001234",
+                "4500000000001234"
+            ]
+        );
+        let csv = parse_csv(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
+        assert_eq!(csv.format, None);
+        assert!(!serde_json::to_value(&csv)
+            .expect("json")
+            .as_object()
+            .expect("object")
+            .contains_key("format"));
     }
 
     #[test]
