@@ -119,22 +119,31 @@ describe("PickerList", () => {
 });
 
 describe("AddChartPicker", () => {
-  it("adds the picked items, and adds nothing when closed without adding", async () => {
+  it("discards the draft when closed without adding", async () => {
     const onAdd = vi.fn();
     wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
 
     await chooseKind("Comparison chart");
-    await userEvent.click(screen.getByRole("option", { name: /Brokerage/ }));
+    const brokerage = await screen.findByRole("option", { name: /Brokerage/ });
+    await userEvent.click(brokerage);
+    expect(brokerage).toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
+    expect(brokerage).not.toBeInTheDocument();
     expect(onAdd).not.toHaveBeenCalled();
 
     await chooseKind("Comparison chart");
-    // The earlier pick was dropped with the closed picker.
-    expect(screen.getByRole("option", { name: /Brokerage/ })).toHaveAttribute(
+    expect(await screen.findByRole("option", { name: /Brokerage/ })).toHaveAttribute(
       "aria-checked",
       "false",
     );
-    await userEvent.click(screen.getByRole("option", { name: /Brokerage/ }));
+  });
+
+  it("adds the picked items to a comparison chart", async () => {
+    const onAdd = vi.fn();
+    wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
+
+    await chooseKind("Comparison chart");
+    await userEvent.click(await screen.findByRole("option", { name: /Brokerage/ }));
     await userEvent.click(screen.getByRole("option", { name: /^S&P 500/ }));
     const addButtons = screen.getAllByRole("button", { name: "Add chart" });
     await userEvent.click(addButtons[addButtons.length - 1]);
@@ -149,8 +158,9 @@ describe("AddChartPicker", () => {
     wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
 
     await chooseKind("Monthly returns");
+    const brokerage = await screen.findByRole("option", { name: /Brokerage/ });
     expect(screen.queryByRole("option", { name: /^S&P 500/ })).toBeNull();
-    await userEvent.click(screen.getByRole("option", { name: /Brokerage/ }));
+    await userEvent.click(brokerage);
 
     expect(onAdd).toHaveBeenCalledWith([expect.objectContaining({ id: "a" })], "monthly");
   });
@@ -160,8 +170,9 @@ describe("AddChartPicker", () => {
     wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
 
     await chooseKind("Realized gains");
+    const brokerage = await screen.findByRole("option", { name: /Brokerage/ });
     expect(screen.queryByRole("option", { name: /^S&P 500/ })).toBeNull();
-    await userEvent.click(screen.getByRole("option", { name: /Brokerage/ }));
+    await userEvent.click(brokerage);
 
     expect(onAdd).toHaveBeenCalledWith([expect.objectContaining({ id: "a" })], "realized");
   });
