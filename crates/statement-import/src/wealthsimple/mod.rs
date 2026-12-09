@@ -197,6 +197,7 @@ impl StatementImporter for WealthsimpleImporter {
             StatementInput::Table(table) => {
                 Columns::new(table).is_some() || card::Columns::new(table).is_some()
             }
+            StatementInput::Ofx(_) => false,
         }
     }
 
@@ -207,6 +208,10 @@ impl StatementImporter for WealthsimpleImporter {
                     card::interpret_table(table, &columns)
                 }
                 _ => interpret_table(table),
+            },
+            StatementInput::Ofx(_) => Interpretation {
+                rows: Vec::new(),
+                diagnostics: vec![Diagnostic::UnsupportedInput],
             },
         }
     }

@@ -12,6 +12,7 @@ use crate::{Interpretation, StatementDate, StatementImporter, StatementInput, St
 mod dates;
 mod generic;
 mod numbers;
+mod ofx;
 mod symbols;
 
 /// Stands in for `new Date()` in the TypeScript tests: two-digit years and
