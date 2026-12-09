@@ -70,6 +70,7 @@ import {
   unassignActivityCategory,
   setActivityEvent,
 } from "@/features/spending/adapters/cash-activities";
+import { LEGACY_PORTFOLIO_ACCOUNT_ID } from "@/lib/constants";
 import { getSpendingContext } from "@/features/spending/adapters/settings";
 import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
@@ -499,7 +500,12 @@ export function createAddonHostAPI(
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
     {
-      getHoldings: (accountId: string) => getHoldings({ type: "account", accountId }),
+      getHoldings: (accountId: string) =>
+        getHoldings(
+          accountId === LEGACY_PORTFOLIO_ACCOUNT_ID
+            ? { type: "all" }
+            : { type: "account", accountId },
+        ),
       getActivities,
       getAccounts,
       getAlternativeHoldings,
