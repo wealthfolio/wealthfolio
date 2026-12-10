@@ -306,7 +306,9 @@ export function ConfirmStep() {
       };
     });
 
-    dispatch({ type: "SET_VALIDATED_DRAFT_ACTIVITIES", payload: nextDrafts });
+    // The check ran before these assets existed: a check of their ids can
+    // differ (such as the quote currency it copies), so ask for a new one.
+    dispatch({ type: "SET_DRAFT_ACTIVITIES", payload: nextDrafts });
     dispatch({
       type: "SET_ASSET_PREVIEW_ITEMS",
       payload: state.assetPreviewItems.map((item) => {
