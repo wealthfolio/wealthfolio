@@ -14,10 +14,11 @@ use uuid::Uuid;
 
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
-use crate::schema::{spending_activity_payees, spending_subscriptions};
+use crate::schema::{activities, spending_activity_payees, spending_subscriptions};
 use crate::spending::payees::{
     find_link, load_directory, require_payee, save_link, ActivityPayeeDB,
 };
+use wealthfolio_core::activities::ACTIVITY_TYPE_TRANSFER_IN;
 use wealthfolio_core::errors::ValidationError;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::recurring::{
@@ -119,6 +120,59 @@ fn save_changed(
         .execute(tx.conn())
         .map_err(StorageError::from)?;
     tx.update(&row)?;
+    Ok(())
+}
+
+/// Pauses the active subscriptions a transaction paid before it was linked
+/// as a transfer: the one it was kept with, and those of its payee in its
+/// direction and currency, which counted it by its payee. Without it they
+/// would count, and be late, for a payment that was a transfer. The user can
+/// resume them; paused, cancelled and dismissed ones are left as they are.
+pub(crate) fn pause_paid_by_transfer_tx(
+    tx: &mut DbWriteTx<'_>,
+    link: &ActivityPayeeDB,
+) -> wealthfolio_core::Result<()> {
+    let active = spending_subscriptions::table
+        .filter(spending_subscriptions::status.eq(SubscriptionStatus::Active.as_str()))
+        .select(SubscriptionDB::as_select())
+        .load::<SubscriptionDB>(tx.conn())
+        .map_err(StorageError::from)?;
+    if active.is_empty() {
+        return Ok(());
+    }
+    let (activity_type, currency) = activities::table
+        .find(&link.activity_id)
+        .select((activities::activity_type, activities::currency))
+        .first::<(String, String)>(tx.conn())
+        .map_err(StorageError::from)?;
+    let direction = match activity_type.as_str() {
+        ACTIVITY_TYPE_TRANSFER_IN => PaymentDirection::Inflow,
+        _ => PaymentDirection::Outflow,
+    };
+    let payees = match link.payee_id {
+        Some(_) => Some(load_directory(tx.conn())?),
+        None => None,
+    };
+    let shown = |id: &str| payees.as_ref()?.canonical_id(id).map(str::to_string);
+    let paid_payee = link.payee_id.as_deref().and_then(shown);
+    let now = Utc::now().to_rfc3339();
+    for mut row in active {
+        let kept = link.subscription_id.as_deref() == Some(row.id.as_str());
+        let by_payee = paid_payee.is_some()
+            && shown(&row.payee_id) == paid_payee
+            && row.direction == direction.as_str()
+            && row.currency == currency;
+        if !kept && !by_payee {
+            continue;
+        }
+        row.status = SubscriptionStatus::Paused.as_str().to_string();
+        row.updated_at = now.clone();
+        diesel::update(spending_subscriptions::table.find(&row.id))
+            .set(&row)
+            .execute(tx.conn())
+            .map_err(StorageError::from)?;
+        tx.update(&row)?;
+    }
     Ok(())
 }
 
