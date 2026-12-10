@@ -167,6 +167,29 @@ it("suggests the rules after an accept and creates the ticked ones on one click"
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "Create rules" })).not.toBeInTheDocument(),
   );
+  // The rules would set the payees again, so Undo is not offered back.
+  expect(mocks.success).toHaveBeenCalledTimes(2);
+});
+
+it("offers Undo again when the rules are closed without creating one", async () => {
+  mocks.accept.mockResolvedValue([{ payeeId: "p-cafe", created: true, activityIds: ["a1"] }]);
+  const user = userEvent.setup();
+  render(
+    <PayeeSuggestionsDialog suggestions={[suggestion("cafe", "Corner Cafe")]} onClose={vi.fn()} />,
+    { wrapper },
+  );
+  await user.click(screen.getByRole("button", { name: "Add to 2 transactions" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  mocks.success.mock.lastCall![1].cancel.onClick();
+
+  const dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(2));
+  const [message, options] = mocks.success.mock.lastCall!;
+  expect(message).toBe("Payee updated on 1 transaction");
+  expect(options.action.label).toBe("Undo");
+  expect(options.cancel.label).toBe("Create rules…");
+  expect(mocks.create).not.toHaveBeenCalled();
 });
 
 it("says nothing about rules when no accepted payee has a suggested rule", async () => {
