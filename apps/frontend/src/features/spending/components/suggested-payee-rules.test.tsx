@@ -13,6 +13,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   accept: vi.fn(),
+  undo: vi.fn(),
   matching: vi.fn(),
   rules: vi.fn(),
   preview: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("../adapters/payees", () => ({
   listPayeeBrands: () => Promise.resolve([]),
   getPayeesMatching: mocks.matching,
   acceptPayeeSuggestions: mocks.accept,
-  undoPayeeSuggestions: vi.fn(),
+  undoPayeeSuggestions: mocks.undo,
 }));
 vi.mock("../adapters/rules", () => ({
   listCategorizationRules: mocks.rules,
@@ -190,6 +191,13 @@ it("offers Undo again when the rules are closed without creating one", async () 
   expect(options.action.label).toBe("Undo");
   expect(options.cancel.label).toBe("Create rules…");
   expect(mocks.create).not.toHaveBeenCalled();
+  // It undoes what was accepted.
+  options.action.onClick();
+  await waitFor(() =>
+    expect(mocks.undo).toHaveBeenCalledExactlyOnceWith([
+      { payeeId: "p-cafe", created: true, activityIds: ["a1"] },
+    ]),
+  );
 });
 
 it("offers no Undo after a rule request that failed, as it may have saved", async () => {
