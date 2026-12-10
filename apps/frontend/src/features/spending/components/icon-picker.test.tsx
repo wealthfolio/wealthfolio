@@ -6,7 +6,8 @@ import { expect, it, vi } from "vitest";
 import { CATEGORY_ICON_NAMES } from "../lib/category-icons";
 import { IconPicker } from "./icon-picker";
 
-const icon = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+const icon = (name: string) =>
+  within(screen.getByRole("group", { name: "Choose an icon" })).getByRole("button", { name });
 
 it("gives the icon grid a single Tab stop", async () => {
   const user = userEvent.setup();
@@ -53,10 +54,11 @@ it("swaps left and right in RTL", async () => {
   expect(icon(CATEGORY_ICON_NAMES[1])).toHaveFocus();
 });
 
-it("starts again from the first match after a search", async () => {
+it("starts a search at its first match, even when the selected icon matches", async () => {
   const user = userEvent.setup();
-  render(<IconPicker value={null} onChange={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Choose an icon" }));
+  const onChange = vi.fn();
+  render(<IconPicker value="Carrot" onChange={onChange} />);
+  await user.click(screen.getByRole("button", { name: "Carrot" }));
   await user.tab();
   await user.keyboard("{ArrowDown}");
 
@@ -64,4 +66,18 @@ it("starts again from the first match after a search", async () => {
   await user.keyboard("car");
   await user.tab();
   expect(icon("Car")).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(onChange).toHaveBeenCalledWith("Car");
+});
+
+it("puts the Tab stop back on the selected icon when reopened", async () => {
+  const user = userEvent.setup();
+  render(<IconPicker value="Home" onChange={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Home" }));
+  await user.tab();
+  await user.keyboard("{ArrowRight}{Escape}");
+
+  await user.click(screen.getByRole("button", { name: "Home" }));
+  await user.tab();
+  expect(icon("Home")).toHaveFocus();
 });
