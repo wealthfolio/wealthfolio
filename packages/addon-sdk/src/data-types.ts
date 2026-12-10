@@ -325,12 +325,18 @@ export interface ActivityCreate {
   /**
    * The statement's text for the activity, such as a bank's transaction
    * description. Any creator may set it; `comment` is the user's own note.
-   * Both can be edited later.
+   * Both can be edited later. With it or `payee` set, duplicate detection
+   * ignores `comment`: if only `comment` tells your transactions apart, leave
+   * both out.
    */
   description?: string | null;
   /**
    * The other party's name as the source gives it, up to 200 characters. Set
    * it only when the source has it on its own, apart from the description.
+   * In accounts that use Spending, Wealthfolio uses it to find or create the
+   * transaction's payee; a payee the user set or cleared by hand stays. With
+   * it or `description` set, duplicate detection ignores `comment`: if only
+   * `comment` tells your transactions apart, leave both out.
    */
   payee?: string | null;
   fxRate?: string | number | null;
@@ -511,6 +517,8 @@ export interface ActivityImport {
    * merchant column, up to 200 characters. Set it only when the source has it
    * on its own, apart from the description. Duplicate detection keys on it
    * together with `description`, so send it in every import or in none.
+   * In accounts that use Spending, Wealthfolio uses it to find or create the
+   * transaction's payee; a payee the user set or cleared by hand stays.
    */
   payee?: string;
   /**
@@ -732,7 +740,10 @@ export interface CategorizationRuleInput {
   ruleKey: string;
   /** Shown in Wealthfolio's own Settings → Spending → Rules UI */
   name: string;
-  /** Text matched against the activity's notes/description */
+  /**
+   * Text matched against the activity's notes, its description and the payee
+   * name its source gave, each on its own.
+   */
   pattern: string;
   /** @default "contains" */
   matchType?: CategorizationRuleMatchType;

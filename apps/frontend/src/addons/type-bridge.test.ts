@@ -1025,6 +1025,7 @@ describe("addon import rows", () => {
       { ...base, comment: "Absent fields" },
       { ...base, sourceRecordId: null, metadata: null, comment: "Null fields" },
       { ...base, sourceRecordId: "empty-details", metadata: {} },
+      { ...base, sourceRecordId: "card-9", description: "CARD 1234 COFFEE", payee: "Coffee Club" },
     ];
 
     const checked = await api.activities.checkImport(rows as never);
@@ -1042,6 +1043,12 @@ describe("addon import rows", () => {
         sourceRecordId: "addon:statement-importer:empty-details",
         metadata: { addons: { "statement-importer": {} } },
       },
+      {
+        ...base,
+        sourceRecordId: "addon:statement-importer:card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ];
     expect(checkActivitiesImport.mock.calls[0][0].activities).toEqual(sent);
     expect(checked).toEqual([
@@ -1050,6 +1057,13 @@ describe("addon import rows", () => {
       { ...base, isValid: true, comment: "Absent fields" },
       { ...base, isValid: true, comment: "Null fields" },
       { ...base, isValid: true, sourceRecordId: "empty-details", metadata: {} },
+      {
+        ...base,
+        isValid: true,
+        sourceRecordId: "card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ]);
 
     const result = await api.activities.import(checked);
@@ -1109,10 +1123,17 @@ it("preserves SDK update values, legacy aliases, and bulk create/delete requests
       activityDate: "2026-04-01",
       currency: "USD",
       amount: "5",
+      description: "CARD 1234 COFFEE CLUB",
+      payee: "Coffee Club",
     },
   ];
   await api.activities.saveMany({ creates, deleteIds: ["old"] });
   expect(saveActivities).toHaveBeenCalledExactlyOnceWith({ creates, deleteIds: ["old"] });
+  // Literal values, so a bridge that dropped them from the shared object fails.
+  expect(saveActivities.mock.calls[0][0].creates[0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
 });
 
 describe("allocationTargets namespace", () => {
