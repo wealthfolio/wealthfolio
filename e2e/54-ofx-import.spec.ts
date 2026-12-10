@@ -61,7 +61,7 @@ async function clickWhenEnabled(page: Page, name: RegExp) {
 }
 
 async function importReviewed(page: Page, count: number) {
-  await clickWhenEnabled(page, /Continue to Import|Revalidate and Continue/i);
+  await clickWhenEnabled(page, /Continue to Import|Revalidate & Continue/i);
   await clickWhenEnabled(page, new RegExp(`Import ${count} Activit`, "i"));
   await expect(page.getByText("Import Complete")).toBeVisible({ timeout: 60_000 });
 }
