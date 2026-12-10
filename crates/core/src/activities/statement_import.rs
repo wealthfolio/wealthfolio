@@ -940,9 +940,10 @@ mod tests {
                 c => u8::try_from(c).expect("ASCII"),
             })
             .collect();
-        // UTF-8 with a BOM and Windows line ends.
+        // UTF-8 with a BOM; the fixture already ends its lines with CRLF.
+        assert!(text.contains("\r\n"));
         let mut bom = vec![0xEF, 0xBB, 0xBF];
-        bom.extend(text.replace('\n', "\r\n").into_bytes());
+        bom.extend(text.into_bytes());
 
         for content in [cp1252, bom] {
             let parsed = parse_csv(&content, &ParseConfig::default()).expect("parses");
