@@ -195,6 +195,9 @@ export const COMMANDS: CommandMap = {
   get_addon_secret: { method: "GET", path: "/addons" },
   delete_addon_secret: { method: "DELETE", path: "/addons" },
   addon_network_request: { method: "POST", path: "/addons" },
+  start_addon_redirect_flow: { method: "POST", path: "/addon-redirect-flows" },
+  get_addon_redirect_flow: { method: "GET", path: "/addon-redirect-flows" },
+  cancel_addon_redirect_flow: { method: "DELETE", path: "/addon-redirect-flows" },
   // Taxonomies
   get_taxonomies: { method: "GET", path: "/taxonomies" },
   get_taxonomy: { method: "GET", path: "/taxonomies" },
@@ -1688,6 +1691,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "load_addon_for_runtime": {
       const { addonId } = payload as { addonId: string };
       url += `/${encodeURIComponent(addonId)}`;
+      break;
+    }
+    case "start_addon_redirect_flow": {
+      const { addonId, state } = payload as { addonId: string; state: string };
+      body = JSON.stringify({ addonId, state });
+      break;
+    }
+    case "get_addon_redirect_flow":
+    case "cancel_addon_redirect_flow": {
+      const { flowId } = payload as { flowId: string };
+      url += `/${encodeURIComponent(flowId)}`;
       break;
     }
     case "get_addon_storage_item":

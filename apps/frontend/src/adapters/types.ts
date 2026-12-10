@@ -94,6 +94,18 @@ export type {
   Permission,
 };
 
+/** Parsed provider callback of an addon sign-in redirect. */
+export interface AddonRedirectFlowResult {
+  code?: string;
+  state: string;
+  error?: string;
+  errorDescription?: string;
+}
+
+export type AddonRedirectFlowStatus =
+  | { status: "pending" }
+  | { status: "completed"; result: AddonRedirectFlowResult };
+
 export interface ExtractedAddon {
   metadata: AddonManifest;
   files: AddonFile[];

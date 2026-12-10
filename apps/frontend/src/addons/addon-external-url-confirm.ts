@@ -10,15 +10,33 @@ export interface AddonExternalUrlConfirmRequest {
   host: string;
   /** Set for `startRedirectFlow`: the dialog says the result comes back to the addon. */
   returnsResult?: boolean;
+  /**
+   * Work that must finish before the page may open, such as registering a
+   * sign-in redirect with the server. The confirm button stays disabled until
+   * it settles, so the page still opens straight from the user's click, which
+   * popup blockers require. If it rejects, the request rejects with its error.
+   */
+  ready?: Promise<unknown>;
+}
+
+/** What the dialog shows: `preparing` while `ready` has not settled. */
+export interface AddonExternalUrlConfirmSnapshot {
+  addonId: string;
+  addonName: string;
+  host: string;
+  returnsResult?: boolean;
+  preparing?: boolean;
 }
 
 interface PendingConfirmation extends AddonExternalUrlConfirmRequest {
   resolve: (confirmed: boolean) => void;
+  reject: (error: Error) => void;
+  preparing: boolean;
 }
 
 let dialogMounted = false;
 let pending: PendingConfirmation | null = null;
-let snapshot: AddonExternalUrlConfirmRequest | null = null;
+let snapshot: AddonExternalUrlConfirmSnapshot | null = null;
 const listeners = new Set<() => void>();
 
 function setPending(next: PendingConfirmation | null) {
@@ -29,6 +47,7 @@ function setPending(next: PendingConfirmation | null) {
         addonName: next.addonName,
         host: next.host,
         ...(next.returnsResult && { returnsResult: true }),
+        ...(next.preparing && { preparing: true }),
       }
     : null;
   for (const listener of listeners) {
@@ -46,14 +65,34 @@ export function requestAddonExternalUrlConfirmation(
   if (pending) {
     return Promise.reject(new Error("Another external URL is already waiting for confirmation"));
   }
-  return new Promise<boolean>((resolve) => {
-    setPending({ ...request, resolve });
+  return new Promise<boolean>((resolve, reject) => {
+    const current: PendingConfirmation = {
+      ...request,
+      resolve,
+      reject,
+      preparing: !!request.ready,
+    };
+    setPending(current);
+    request.ready?.then(
+      () => {
+        if (pending === current) {
+          current.preparing = false;
+          setPending(current);
+        }
+      },
+      (error: unknown) => {
+        if (pending === current) {
+          setPending(null);
+          reject(error instanceof Error ? error : new Error("The page cannot be opened right now"));
+        }
+      },
+    );
   });
 }
 
 export function settleAddonExternalUrlConfirmation(confirmed: boolean) {
   const current = pending;
-  if (!current) {
+  if (!current || (confirmed && current.preparing)) {
     return;
   }
   setPending(null);
@@ -86,6 +125,6 @@ export function subscribeAddonExternalUrlConfirmation(listener: () => void) {
   };
 }
 
-export function getAddonExternalUrlConfirmation(): AddonExternalUrlConfirmRequest | null {
+export function getAddonExternalUrlConfirmation(): AddonExternalUrlConfirmSnapshot | null {
   return snapshot;
 }

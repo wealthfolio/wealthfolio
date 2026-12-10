@@ -15,6 +15,8 @@ import {
   cancelAddonRedirectFlow,
   getAddonRedirectUri,
   normalizeAddonRedirectState,
+  releaseAddonRedirectRelay,
+  reserveAddonRedirectRelay,
   startAddonRedirectFlow,
 } from "./addon-redirect-flow";
 import { profileScope } from "@/features/profiles/session";
@@ -722,23 +724,37 @@ export function createAddonHostAPI(
         const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
         const expectedState = normalizeAddonRedirectState(state);
         assertAddonRedirectFlowsAvailable();
-        const confirmed = await requestAddonExternalUrlConfirmation({
-          addonId,
-          addonName: addonName || addonId,
-          host: new URL(normalizedUrl).host,
-          returnsResult: true,
-        });
+        // On the web build, the server relay registers while the user reads
+        // the dialog, which enables its confirm button only once the relay is
+        // ready: the page then opens straight from that click, as popup
+        // blockers require, with nothing left to await.
+        const relay = reserveAddonRedirectRelay(addonId, expectedState);
+        let confirmed: boolean;
+        try {
+          confirmed = await requestAddonExternalUrlConfirmation({
+            addonId,
+            addonName: addonName || addonId,
+            host: new URL(normalizedUrl).host,
+            returnsResult: true,
+            ...(relay && { ready: relay.ready }),
+          });
+        } catch (error) {
+          releaseAddonRedirectRelay(relay);
+          throw error;
+        }
         if (!confirmed) {
+          releaseAddonRedirectRelay(relay);
           throw new Error("The user declined to open the external URL");
         }
         let scopeId: string;
         try {
           scopeId = profileScope();
         } catch {
+          releaseAddonRedirectRelay(relay);
           throw new Error("Sign-in results cannot be received right now");
         }
         // Registered before the page opens, so the callback always finds it.
-        const result = startAddonRedirectFlow(addonId, expectedState, scopeId);
+        const result = startAddonRedirectFlow(addonId, expectedState, scopeId, relay);
         // The flow can end while the page is opening, as when the addon stops.
         void result.catch(() => undefined);
         try {

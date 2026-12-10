@@ -83,6 +83,8 @@ pub struct WebProfiles {
     initialization: Arc<Mutex<()>>,
     mcp: Mutex<HashMap<Uuid, Router>>,
     visited: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Addon sign-in redirects waiting for their callback (web build only).
+    pub(crate) addon_redirects: wealthfolio_core::addons::redirect_flows::AddonRedirectFlows,
 }
 impl WebProfiles {
     pub async fn open(config: &Config) -> anyhow::Result<Arc<Self>> {
@@ -148,6 +150,7 @@ impl WebProfiles {
             initialization: Arc::new(Mutex::new(())),
             mcp: Mutex::new(HashMap::new()),
             visited: std::sync::Mutex::new(Default::default()),
+            addon_redirects: Default::default(),
         }))
     }
 
@@ -261,6 +264,7 @@ impl WebProfiles {
             initialization: Arc::new(Mutex::new(())),
             mcp: Mutex::new(HashMap::new()),
             visited: std::sync::Mutex::new(Default::default()),
+            addon_redirects: Default::default(),
         }))
     }
     fn auto_open(&self, owner: &str) -> Result<Option<wealthfolio_core::profiles::ProfileSession>> {
@@ -381,6 +385,14 @@ async fn close_mcp_sessions(
         manager.close_session(&id).await.map_err(failure)?;
     }
     Ok(())
+}
+
+impl WebProfiles {
+    /// Same-origin check of the profile commands, for other routes that a
+    /// cross-site page must not call with the user's cookie.
+    pub(crate) fn allows_profile_origin(&self, headers: &axum::http::HeaderMap) -> bool {
+        allowed_profile_origin(headers, &self.config.cors_allow)
+    }
 }
 
 pub fn router<S: Clone + Send + Sync + 'static>(root: Arc<WebProfiles>) -> Router<S> {
