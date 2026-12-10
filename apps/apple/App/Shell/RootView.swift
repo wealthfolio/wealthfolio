@@ -31,6 +31,7 @@ enum AppTab: Hashable {
 /// shows the names and lists More's destinations.
 struct MainTabView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(AddonHost.self) private var addons
     @State private var selection: AppTab = .dashboard
     @State private var showsMore = false
     /// What the More tab shows after a pick from the drawer.
@@ -86,12 +87,39 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: addons.appRouteRequest) { _, route in
+            guard let route else { return }
+            addons.appRouteRequest = nil
+            open(appRoute: route)
+        }
         .sheet(isPresented: $showsMore) {
-            MoreDrawer(current: selection == .more ? moreDestination : nil) { destination in
+            MoreDrawer(
+                destinations: MoreDestination.all(addonPages: addons.pages),
+                current: selection == .more ? moreDestination : nil
+            ) { destination in
                 moreDestination = destination
                 selection = .more
                 showsMore = false
             }
+        }
+    }
+}
+
+extension MainTabView {
+    /// An add-on linking to one of the app's screens (`ctx.api.navigation`):
+    /// the screens this app has open; others stay where they are.
+    func open(appRoute route: String) {
+        let path = route.split(separator: "?").first.map(String.init) ?? route
+        let first = path.split(separator: "/").first.map(String.init) ?? "dashboard"
+        switch first {
+        case "dashboard": selection = .dashboard
+        case "insights", "performance", "income": selection = .insights
+        case "holdings": selection = .holdings
+        case "activities": selection = .activities
+        case "settings":
+            moreDestination = .settings
+            selection = .more
+        default: break
         }
     }
 }
@@ -154,10 +182,28 @@ struct InsightsView: View {
 }
 
 /// The destinations without a tab, in the web phone app's More menu.
-enum MoreDestination: CaseIterable, Identifiable {
+enum MoreDestination: Hashable, Identifiable {
     case goals, assistant, connect, settings
+    /// A page an add-on put in the menu.
+    case addon(AddonPageLink)
 
-    var id: Self { self }
+    static let builtIn: [MoreDestination] = [.goals, .assistant, .connect, .settings]
+
+    /// The built-in destinations, then the add-on pages, as in the web's menu.
+    @MainActor
+    static func all(addonPages: [AddonPageLink]) -> [MoreDestination] {
+        builtIn + addonPages.map(MoreDestination.addon)
+    }
+
+    var id: String {
+        switch self {
+        case .goals: "goals"
+        case .assistant: "assistant"
+        case .connect: "connect"
+        case .settings: "settings"
+        case .addon(let page): "addon:\(page.id)"
+        }
+    }
 
     var title: String {
         switch self {
@@ -165,6 +211,7 @@ enum MoreDestination: CaseIterable, Identifiable {
         case .assistant: L10n.t("common:assistant")
         case .connect: L10n.t("common:connect")
         case .settings: L10n.t("common:settings")
+        case .addon(let page): page.title
         }
     }
 
@@ -174,6 +221,7 @@ enum MoreDestination: CaseIterable, Identifiable {
         case .assistant: "ph-assistant"
         case .connect: "ph-connect"
         case .settings: "ph-settings"
+        case .addon: "ph-addons"
         }
     }
 
@@ -182,6 +230,8 @@ enum MoreDestination: CaseIterable, Identifiable {
         switch self {
         case .settings:
             SettingsView()
+        case .addon(let page):
+            AddonPageView(href: page.href)
         case .goals, .assistant, .connect:
             NotInNativeView(title: title, image: image)
                 .navigationTitle(title)
@@ -192,6 +242,7 @@ enum MoreDestination: CaseIterable, Identifiable {
 /// The web phone app's More drawer: a card from the bottom edge with a big
 /// title, a round close button and one row per destination.
 private struct MoreDrawer: View {
+    let destinations: [MoreDestination]
     let current: MoreDestination?
     let select: (MoreDestination) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -216,7 +267,7 @@ private struct MoreDrawer: View {
             .padding(.top, 28)
             .padding(.bottom, 8)
 
-            ForEach(MoreDestination.allCases) { destination in
+            ForEach(destinations) { destination in
                 Button {
                     select(destination)
                 } label: {
@@ -235,7 +286,7 @@ private struct MoreDrawer: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(destination == current ? .isSelected : [])
-                if destination != MoreDestination.allCases.last {
+                if destination != destinations.last {
                     Divider().overlay(Theme.border)
                 }
             }
@@ -253,8 +304,10 @@ private struct MoreDrawer: View {
 
 /// More's destinations as a list, for the iPad and Mac sidebar.
 struct MoreView: View {
+    @Environment(AddonHost.self) private var addons
+
     var body: some View {
-        List(MoreDestination.allCases) { destination in
+        List(MoreDestination.all(addonPages: addons.pages)) { destination in
             NavigationLink {
                 destination.screen
             } label: {

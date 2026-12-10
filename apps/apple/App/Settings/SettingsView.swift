@@ -38,6 +38,9 @@ struct SettingsView: View {
             Section {
                 NavigationLink(L10n.t("native:accounts")) { AccountsView() }
                 NavigationLink(L10n.t("native:market_data")) { MarketDataView() }
+                if AddonHost.isBundled {
+                    NavigationLink(L10n.t("settings:addons")) { AddonsView() }
+                }
                 NavigationLink(L10n.t("native:about")) { AboutView() }
             }
             Section(L10n.t("native:coming_next")) {

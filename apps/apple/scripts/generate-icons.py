@@ -39,6 +39,7 @@ ICONS = {
     "ph-assistant": ("ph", "Sparkle"),
     "ph-connect": ("web", "CloudSync2"),
     "ph-settings": ("web", "Settings"),
+    "ph-addons": ("web", "Addons"),
     # Activity types.
     "ph-plus": ("ph", "Plus", "bold"),
     "ph-minus": ("ph", "Minus", "bold"),

@@ -31,6 +31,10 @@ public final class AppModel {
     public private(set) var session: CoreSession?
     public var core: (any WealthfolioCoreProtocol)? { session?.core }
 
+    /// Sees every core event after the app has; the add-on host forwards
+    /// them to add-ons as the desktop app's window events.
+    @ObservationIgnored public var onCoreEvent: ((CoreEvent) -> Void)?
+
     private static let privacyKey = "privacy.hidesAmounts"
     private let defaults: UserDefaults
     private var eventTask: Task<Void, Never>?
@@ -104,6 +108,7 @@ public final class AppModel {
     }
 
     private func handle(_ event: CoreEvent) {
+        defer { onCoreEvent?(event) }
         switch event {
         case .marketSyncStarted, .portfolioUpdateStarted:
             isUpdating = true
