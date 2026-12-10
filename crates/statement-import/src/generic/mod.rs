@@ -401,7 +401,12 @@ fn interpret_table(
     };
 
     let ignores_asset_fields = config.ignore_asset_fields;
-    let mut interpretation = Interpretation::default();
+    // Most rows become activities: reserve them all instead of growing by
+    // doubling, which can leave nearly half the vector unused.
+    let mut interpretation = Interpretation {
+        rows: Vec::with_capacity(table.rows.len()),
+        diagnostics: Vec::new(),
+    };
 
     for (row_index, row) in table.rows.iter().enumerate() {
         if skipped.contains(&row_index) {
