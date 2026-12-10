@@ -15,10 +15,14 @@ public struct ValueFormatter: Sendable {
         self.hidesAmounts = hidesAmounts
     }
 
+    /// Halves round away from zero, as `Intl.NumberFormat` does on the web
+    /// (Foundation's default rounds them to even).
+    static let rounding: FloatingPointRoundingRule = .toNearestOrAwayFromZero
+
     public func amount(_ value: Decimal?, currency: String) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
-        return value.formatted(.currency(code: currency).locale(locale))
+        return value.formatted(.currency(code: currency).rounded(rule: Self.rounding).locale(locale))
     }
 
     /// A gain or change: always signed, except zero.
@@ -27,6 +31,7 @@ public struct ValueFormatter: Sendable {
         if hidesAmounts { return Self.maskedAmount }
         return value.formatted(
             .currency(code: currency)
+                .rounded(rule: Self.rounding)
                 .sign(strategy: .always(showZero: false))
                 .locale(locale)
         )
@@ -39,6 +44,7 @@ public struct ValueFormatter: Sendable {
             .currency(code: currency)
                 .notation(.compactName)
                 .precision(.significantDigits(1...3))
+                .rounded(rule: Self.rounding)
                 .locale(locale)
         )
     }
@@ -49,6 +55,7 @@ public struct ValueFormatter: Sendable {
         guard let fraction else { return "–" }
         let style = Decimal.FormatStyle.Percent(locale: locale)
             .precision(.fractionLength(2))
+            .rounded(rule: Self.rounding)
         return fraction.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style)
     }
 
