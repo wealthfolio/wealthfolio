@@ -617,6 +617,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn payee_and_recurring_writes_need_spending_write_before_service_access() {
+        let catalog = AgentToolCatalog::mcp_catalog();
+        let assistant = AgentToolCatalog::assistant_catalog();
+        let read_only = AgentScopeSet::from_strs(["spending:read"]);
+        for name in [
+            "commit_transaction_payees",
+            "commit_payee_suggestions",
+            "commit_payee_change",
+            "commit_recurring_payment_change",
+        ] {
+            let tool = catalog.get(name).expect(name);
+            assert_eq!(tool.access_level(), crate::tool::AgentToolAccess::Write);
+            assert!(assistant.get(name).is_none(), "{name}");
+            let err = catalog
+                .execute(
+                    Arc::new(PanicEnv::default()),
+                    &read_only,
+                    name,
+                    serde_json::json!({}),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentToolError::ScopeDenied { .. }),
+                "{name}: {err}"
+            );
+        }
+        for name in [
+            "get_payee_suggestions",
+            "prepare_transaction_payees",
+            "prepare_payee_change",
+            "prepare_recurring_payment_change",
+        ] {
+            assert!(catalog.get(name).is_some(), "{name}");
+            assert!(assistant.get(name).is_none(), "{name}");
+        }
+    }
+
+    #[tokio::test]
     async fn transaction_category_parse_errors_do_not_echo_private_input() {
         let catalog = AgentToolCatalog::mcp_catalog();
         let granted = AgentScopeSet::from_strs(["spending:read", "spending:write"]);

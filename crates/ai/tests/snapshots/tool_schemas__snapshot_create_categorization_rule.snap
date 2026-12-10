@@ -36,6 +36,9 @@ expression: snapshot
       "payeeId": {
         "type": "string"
       },
+      "payeeName": {
+        "type": "string"
+      },
       "taxonomyId": {
         "type": "string"
       }

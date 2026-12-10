@@ -582,7 +582,7 @@
       "transactionsLabel": "Transactions",
       "transactionsDescription": "Consulter, rédiger, importer et catégoriser les activités",
       "spendingLabel": "Dépenses",
-      "spendingDescription": "Rapports de dépenses, budgets, transactions et événements",
+      "spendingDescription": "Rapports de dépenses, budgets, transactions, événements, bénéficiaires et paiements récurrents",
       "performanceLabel": "Performance",
       "performanceDescription": "Rendements et indicateurs de performance",
       "incomeLabel": "Revenus",

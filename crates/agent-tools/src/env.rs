@@ -133,6 +133,21 @@ pub trait AgentEnvironment: Send + Sync {
         ))
     }
 
+    /// The payee catalog, for creating, renaming, merging and deleting
+    /// payees. The default has none, so the tools that need it report that
+    /// this environment cannot run them.
+    fn payee_service(&self) -> Option<Arc<wealthfolio_spending::payees::PayeeService>> {
+        None
+    }
+
+    /// Recurring payments: what is found, what the user saved, and their
+    /// decisions. The default has none, as for [`Self::payee_service`].
+    fn subscription_service(
+        &self,
+    ) -> Option<Arc<wealthfolio_spending::recurring::SubscriptionService>> {
+        None
+    }
+
     /// The snapshot service, for reading and saving holdings snapshots. The
     /// default has none, so the tools that need it report that this
     /// environment cannot run them.

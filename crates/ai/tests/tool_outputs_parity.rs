@@ -749,6 +749,7 @@ fn categorization_env() -> Arc<MockEnvironment> {
     env.cash_activity_service = Arc::new(MockCashActivityService {
         payees: Default::default(),
         context: Default::default(),
+        usage: Vec::new(),
         items: vec![
             fixture_cash_activity(
                 "cash-a",
@@ -874,6 +875,7 @@ async fn rule_proposals_follow_the_payees_shown() {
                 context: Default::default(),
                 items: vec![row],
                 payees: directory.clone(),
+                usage: Vec::new(),
             });
             let mut sets = rule("sets", 50);
             sets.taxonomy_id = None;
@@ -933,6 +935,7 @@ async fn rule_list_names_payees_only_while_spending_is_on() {
                 ..Default::default()
             },
             items: vec![],
+            usage: Vec::new(),
             payees: PayeeDirectory::new(vec![cafe.clone()], &[]),
         });
         env.categorization_rules_service = Arc::new(MockCategorizationRulesService {
@@ -983,6 +986,7 @@ fn categorization_env_with(rows: &[(&str, Row)]) -> Arc<MockEnvironment> {
     env.cash_activity_service = Arc::new(MockCashActivityService {
         payees: Default::default(),
         context: Default::default(),
+        usage: Vec::new(),
         items: rows
             .iter()
             .map(|(id, kind)| {

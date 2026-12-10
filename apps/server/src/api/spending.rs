@@ -626,18 +626,14 @@ async fn set_activity_payees(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<ActivityPayeesBody>,
 ) -> ApiResult<()> {
-    // A cleared payee leaves the category as the user left it.
-    let categorize = body.payee_id.is_some() && body.categorize.unwrap_or(true);
-    state
-        .cash_activity_service
-        .set_payee(&body.activity_ids, body.payee_id)
-        .await?;
-    if categorize {
-        state
-            .categorization_rules_service
-            .categorize_by_payee(&body.activity_ids)
-            .await;
-    }
+    wealthfolio_spending::cash_activities::set_activity_payees(
+        state.cash_activity_service.as_ref(),
+        state.categorization_rules_service.as_ref(),
+        &body.activity_ids,
+        body.payee_id,
+        body.categorize.unwrap_or(true),
+    )
+    .await?;
     Ok(())
 }
 

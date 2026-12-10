@@ -1098,7 +1098,10 @@ classification:suggest   prepare_asset_classification
 classification:write     commit_asset_classification_draft
                          (also requires classification:suggest)
 spending:write           commit_categorization_rule, commit_transaction_categories,
-                         rerun_categorization_rules (also requires spending:read)
+                         rerun_categorization_rules, commit_transaction_payees,
+                         commit_payee_suggestions, commit_payee_change,
+                         commit_recurring_payment_change
+                         (also requires spending:read)
 budget:write             budget management (also requires spending:read;
                          independent of spending:write)
 market-data:write        prepare_quote_import, commit_quote_import,

@@ -20,6 +20,10 @@ use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 #[serde(rename_all = "camelCase")]
 pub struct CommitCategorizationRuleArgs {
     pub rule: NewCategorizationRule,
+    /// A payee the rule sets that doesn't exist yet: created on commit, in
+    /// place of `rule.payeeId`.
+    #[serde(default)]
+    pub new_payee_name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,7 +32,27 @@ pub struct CommitCategorizationRuleOutput {
     pub created: CategorizationRule,
 }
 
-pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
+#[cfg(test)]
+fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
+    validate_draft_with(rule, None)
+}
+
+/// Validates a rule draft. `new_payee` names a payee the rule sets that
+/// doesn't exist yet: it takes the place of `rule.payeeId`.
+pub(crate) fn validate_draft_with(
+    rule: &NewCategorizationRule,
+    new_payee: Option<&str>,
+) -> Result<(), AgentToolError> {
+    if let Some(name) = new_payee {
+        if rule.payee_id.is_some() {
+            return Err(AgentToolError::InvalidInput(
+                "Give rule.payeeId or newPayeeName, not both".to_string(),
+            ));
+        }
+        wealthfolio_spending::payees::validate_payee_name(name)
+            .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
+    }
+    let sets_payee = rule.payee_id.as_deref().or(new_payee);
     // The draft tool always assigns an ID. Requiring it here makes a retry
     // fail with a duplicate-ID error instead of silently creating two rules.
     if rule.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
@@ -43,7 +67,7 @@ pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentTo
     }
     validate_rule_payees(
         rule.match_type,
-        rule.payee_id.as_deref(),
+        sets_payee,
         rule.match_payee_id.as_deref(),
         rule.category_id.as_deref(),
     )
@@ -58,7 +82,7 @@ pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentTo
             AgentToolError::InvalidInput("rule.pattern is not a valid regex".to_string())
         })?;
     }
-    if !only_sets_payee(rule) {
+    if !only_sets_payee(rule, new_payee.is_some()) {
         if rule
             .taxonomy_id
             .as_deref()
@@ -95,8 +119,10 @@ pub(crate) fn validate_draft(rule: &NewCategorizationRule) -> Result<(), AgentTo
 }
 
 /// Whether all the rule does is set a payee, so it needs no category.
-fn only_sets_payee(rule: &NewCategorizationRule) -> bool {
-    rule.payee_id.is_some() && rule.taxonomy_id.is_none() && rule.category_id.is_none()
+fn only_sets_payee(rule: &NewCategorizationRule, new_payee: bool) -> bool {
+    (rule.payee_id.is_some() || new_payee)
+        && rule.taxonomy_id.is_none()
+        && rule.category_id.is_none()
 }
 
 /// Validate target ownership and enrollment before touching a mutation
@@ -105,6 +131,16 @@ pub(super) async fn validate_target(
     env: &dyn AgentEnvironment,
     rule: &NewCategorizationRule,
     saved: Option<&CategorizationRule>,
+) -> Result<(), AgentToolError> {
+    validate_target_with(env, rule, saved, false).await
+}
+
+/// [`validate_target`] for a rule that may set a payee created on commit.
+async fn validate_target_with(
+    env: &dyn AgentEnvironment,
+    rule: &NewCategorizationRule,
+    saved: Option<&CategorizationRule>,
+    new_payee: bool,
 ) -> Result<(), AgentToolError> {
     let saved_payees = saved.map_or((None, None), |rule| {
         (rule.payee_id.as_deref(), rule.match_payee_id.as_deref())
@@ -117,7 +153,7 @@ pub(super) async fn validate_target(
             payee_name(env, id).await?;
         }
     }
-    if !only_sets_payee(rule) {
+    if !only_sets_payee(rule, new_payee) {
         validate_category(env, rule)?;
     }
     if let Some(id) = &rule.account_id {
@@ -150,7 +186,7 @@ pub(super) async fn payee_name(
         .map(|payee| payee.name.clone())
         .ok_or_else(|| {
             AgentToolError::InvalidInput(
-                "Unknown payee; use an id from list_categorization_context".into(),
+                "Unknown payee; use an id from list_payees, or payeeName for a new payee".into(),
             )
         })
 }
@@ -197,9 +233,11 @@ impl AgentTool for CommitCategorizationRule {
 
     fn description(&self) -> &'static str {
         "Persist a reviewed rule draft from create_categorization_rule. Pass the \
-         returned rule object as `rule`. This MUTATES data — call it only after \
+         returned rule object as `rule`, and its `newPayeeName` when the draft has \
+         one: that payee is created first. This MUTATES data — call it only after \
          the user has reviewed and confirmed the draft. A successful call \
-         returns the saved rule."
+         returns the saved rule. It changes no existing transaction; call \
+         rerun_categorization_rules for that."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -230,7 +268,8 @@ impl AgentTool for CommitCategorizationRule {
                         "presetVersion": { "type": "null" }
                     },
                     "required": ["id", "name", "pattern", "taxonomyId", "categoryId", "activityType", "amountOp", "amountValue", "amountValue2", "accountId", "presetId", "presetRuleKey", "presetVersion"]
-                }
+                },
+                "newPayeeName": { "type": "string", "description": "The draft's newPayeeName, when it has one: a payee created before the rule, which then sets it." }
             },
             "required": ["rule"]
         })
@@ -264,12 +303,31 @@ impl AgentTool for CommitCategorizationRule {
         let args: CommitCategorizationRuleArgs = serde_json::from_value(args).map_err(|_| {
             AgentToolError::InvalidInput("Invalid categorization rule draft".to_string())
         })?;
-        validate_draft(&args.rule)?;
-        validate_target(env.as_ref(), &args.rule, None).await?;
+        let new_payee = args.new_payee_name.as_deref();
+        validate_draft_with(&args.rule, new_payee)?;
+        validate_target_with(env.as_ref(), &args.rule, None, new_payee.is_some()).await?;
 
+        let mut rule = args.rule;
+        if let Some(name) = new_payee {
+            let payees = env.payee_service().ok_or_else(|| {
+                AgentToolError::ExecutionFailed(
+                    "Payees are not available in this environment".into(),
+                )
+            })?;
+            let payee = payees
+                .find_or_create(wealthfolio_spending::payees::NewPayee {
+                    name: name.to_string(),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|_| {
+                    AgentToolError::ExecutionFailed("The payee could not be created".into())
+                })?;
+            rule.payee_id = Some(payee.id);
+        }
         let created = env
             .categorization_rules_service()
-            .create(args.rule)
+            .create(rule)
             .await
             .map_err(|_| {
                 AgentToolError::ExecutionFailed(

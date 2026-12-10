@@ -497,6 +497,8 @@ export interface RecordActivitiesDraft {
   accountName?: string;
   subtype?: string;
   notes?: string;
+  /** Who was paid, saved as the transaction's imported payee name. */
+  payee?: string;
   priceSource: string;
   pricingMode: string;
   isCustomAsset: boolean;
@@ -912,6 +914,8 @@ export interface CreateCategorizationRuleOutput {
   categoryPath?: string;
   payeeName?: string;
   matchPayeeName?: string;
+  /** A payee the rule sets that doesn't exist yet: created before the rule. */
+  newPayeeName?: string;
   accountName?: string | null;
   message?: string;
   submitted?: boolean;

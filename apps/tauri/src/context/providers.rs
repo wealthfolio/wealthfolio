@@ -762,6 +762,8 @@ async fn build_context(
         alternative_asset_service.clone(),
         allocation_target_service.clone(),
         drift_service.clone(),
+        payee_service.clone(),
+        subscription_service.clone(),
     ));
     let agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
         ai_environment.clone();

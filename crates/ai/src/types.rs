@@ -56,6 +56,18 @@ pub const DEFAULT_TOOLS_ALLOWLIST: &[&str] = &[
     "get_spending_report",
     "get_spending_insight",
     "get_event_spending_summaries",
+    "list_payees",
+    "get_recurring_payments",
+];
+
+const SPENDING_TOOLS_BEFORE_PAYEES: &[&str] = &[
+    "get_spending_context",
+    "search_spending_transactions",
+    "get_budget",
+    "list_spending_events",
+    "get_spending_report",
+    "get_spending_insight",
+    "get_event_spending_summaries",
 ];
 
 const LEGACY_VISIBLE_DATA_TOOLS: &[&str] = &[
@@ -114,6 +126,16 @@ pub fn normalize_tools_allowlist(tools_allowlist: Option<Vec<String>>) -> Option
         .all(|tool| has(&tools, tool))
     {
         push_tool_once(&mut tools, "get_health_status");
+    }
+
+    // Settings saved before the payee tools hold the whole Spending group; a
+    // hand-made partial list gains nothing.
+    if SPENDING_TOOLS_BEFORE_PAYEES
+        .iter()
+        .all(|tool| has(&tools, tool))
+    {
+        push_tool_once(&mut tools, "list_payees");
+        push_tool_once(&mut tools, "get_recurring_payments");
     }
 
     Some(tools)
