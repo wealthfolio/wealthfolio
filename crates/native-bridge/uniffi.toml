@@ -1,0 +1,13 @@
+[bindings.swift]
+# Generated `WealthfolioBridge.swift` imports this C module from the XCFramework.
+ffi_module_name = "WealthfolioBridgeFFI"
+ffi_module_filename = "WealthfolioBridgeFFI"
+module_name = "WealthfolioBridge"
+generate_immutable_records = true
+
+# Amounts cross the FFI as exact decimal strings and surface as Foundation.Decimal.
+[bindings.swift.custom_types.Decimal]
+type_name = "Foundation.Decimal"
+imports = ["Foundation"]
+lift = "Foundation.Decimal(string: {}, locale: Locale(identifier: \"en_US_POSIX\")) ?? .zero"
+lower = "NSDecimalNumber(decimal: {}).description(withLocale: Locale(identifier: \"en_US_POSIX\"))"

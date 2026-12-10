@@ -1,0 +1,54 @@
+[package]
+name = "wealthfolio-native-bridge"
+version.workspace = true
+edition.workspace = true
+description = "Typed UniFFI bridge from the Wealthfolio core services to native Apple clients"
+license = "AGPL-3.0"
+publish = false
+
+[lib]
+name = "wealthfolio_bridge"
+# staticlib: linked into the iOS/macOS apps through the XCFramework.
+# cdylib: lets uniffi-bindgen read the interface metadata on any host.
+# lib: Rust contract tests.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = { version = "0.33", features = ["tokio"] }
+wealthfolio-core = { workspace = true }
+wealthfolio-storage-sqlite = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+async-trait = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+keyring-core = "1.0.0"
+
+[target.'cfg(target_os = "macos")'.dependencies.apple-native-keyring-store]
+version = "1.0.2"
+features = ["keychain"]
+
+[target.'cfg(target_os = "ios")'.dependencies.apple-native-keyring-store]
+version = "1.0.2"
+features = ["protected"]
+
+[dev-dependencies]
+tempfile = "3"
+chrono-tz = "0.10"
+tokio = { workspace = true, features = ["time", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
