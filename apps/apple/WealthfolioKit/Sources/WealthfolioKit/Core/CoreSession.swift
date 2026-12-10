@@ -12,6 +12,15 @@ public enum DataLocation {
     }
 
     public static func directory(fileManager: FileManager = .default) throws -> URL {
+        #if DEBUG
+        // Debug runs on a database copy: `-WealthfolioDataDirectory <path>`.
+        if let path = UserDefaults.standard.string(forKey: "WealthfolioDataDirectory"),
+           !path.isEmpty {
+            let directory = URL(filePath: path, directoryHint: .isDirectory)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            return directory
+        }
+        #endif
         let directory = try fileManager.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
