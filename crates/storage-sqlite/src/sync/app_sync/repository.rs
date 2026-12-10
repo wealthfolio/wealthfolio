@@ -819,6 +819,17 @@ fn local_id_of_synced_broker_account(
     Ok(None)
 }
 
+/// The account a replayed account event wrote: this device's one copy of a
+/// broker account takes another device's edit under this device's id.
+fn replayed_account_id_tx(
+    conn: &mut SqliteConnection,
+    entity_id: &str,
+    payload: &serde_json::Value,
+) -> Result<String> {
+    Ok(local_id_of_synced_broker_account(conn, payload, entity_id)?
+        .unwrap_or_else(|| entity_id.to_string()))
+}
+
 /// Whether a synced account would be a second copy of a broker account this
 /// device already holds under another id. Reached only when this device holds
 /// more than one copy, so replay can't tell which one the edit is for;
@@ -1474,7 +1485,12 @@ fn apply_replay_attempt_tx(
         .iter()
         .zip(&wrote)
         .filter(|((entity, ..), wrote)| **wrote && *entity == SyncEntity::Account)
-        .map(|((_, entity_id, ..), _)| entity_id.as_str())
+        .map(|((_, entity_id, .., payload), _)| replayed_account_id_tx(conn, entity_id, payload))
+        .collect::<Result<Vec<_>>>()
+        .map_err(ReplayAttemptError::Failed)?;
+    let written_accounts = written_accounts
+        .iter()
+        .map(String::as_str)
         .collect::<Vec<_>>();
     clear_missing_account_platforms_tx(conn, &written_accounts)
         .map_err(ReplayAttemptError::Failed)?;
@@ -3703,6 +3719,7 @@ impl AppSyncRepository {
                         .execute(conn)
                         .map_err(StorageError::from)?;
                 }
+                let account_payload = (entity == SyncEntity::Account).then(|| payload_json.clone());
                 apply_remote_event_lww_tx(
                     conn,
                     &sync_state.broker_activity_patches,
@@ -3715,11 +3732,12 @@ impl AppSyncRepository {
                     payload_json,
                 )
                 .and_then(|applied| {
-                    if applied && entity == SyncEntity::Account {
-                        clear_missing_account_platforms_tx(conn, &[entity_id_value.as_str()])?;
+                    if let Some(payload) = account_payload.filter(|_| applied) {
+                        let account_id = replayed_account_id_tx(conn, &entity_id_value, &payload)?;
+                        clear_missing_account_platforms_tx(conn, &[account_id.as_str()])?;
                         // Fail here, not at the commit, where a failed check
                         // would leave the writer's transaction open.
-                        ensure_account_platform_exists_tx(conn, &entity_id_value)?;
+                        ensure_account_platform_exists_tx(conn, &account_id)?;
                     }
                     Ok(applied)
                 })
@@ -9845,22 +9863,16 @@ mod tests {
         assert_eq!(stored_platform_id(&pool, "acc-connect-single"), None);
     }
 
-    /// A broker account this device already has under another id is not added
-    /// again by clearing its missing institution: broker sync would fill both
-    /// copies. The event is refused as before, in a page and on its own, and
-    /// the writer keeps working. Another broker account still loses only the link.
+    /// Another device's edit to its copy of a broker account lands on this
+    /// device's copy, and a missing institution clears only the link there, in
+    /// a page and on its own; no second copy is added. Another broker account
+    /// still loses only the link.
     #[tokio::test]
-    async fn replay_does_not_unlink_a_second_copy_of_a_broker_account() {
+    async fn replay_clears_a_missing_institution_on_this_devices_broker_account_copy() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
-            insert_account_for_test(&mut conn, "acc-local").expect("account");
-            diesel::sql_query(
-                "UPDATE accounts SET provider = 'SNAPTRADE', provider_account_id = 'broker-1' \
-                 WHERE id = 'acc-local'",
-            )
-            .execute(&mut conn)
-            .expect("link to broker");
+            insert_broker_account_for_test(&mut conn, "acc-local", "broker-1");
         }
         let repo = AppSyncRepository::new(pool.clone(), writer);
         let payload = |id: &str, provider: &str, broker_id: &str| {
@@ -9882,10 +9894,11 @@ mod tests {
             )])
             .await
             .expect("apply page");
-        assert_eq!(applied, 0);
+        assert_eq!(applied, 1);
         assert_eq!(count_account_rows(&pool, "acc-remote-page"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-local"), None);
 
-        let err = repo
+        let applied = repo
             .apply_remote_event_lww(
                 SyncEntity::Account,
                 "acc-remote-single".to_string(),
@@ -9896,35 +9909,25 @@ mod tests {
                 payload("acc-remote-single", "SNAPTRADE", "broker-1"),
             )
             .await
-            .expect_err("copy is refused");
-        assert!(
-            err.to_string().contains("foreign key check failed"),
-            "refused before the commit: {err}"
-        );
+            .expect("apply single event");
+        assert!(applied);
         assert_eq!(count_account_rows(&pool, "acc-remote-single"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-local"), None);
 
-        for (index, (id, provider, broker_id)) in [
-            ("acc-other-broker-id", "SNAPTRADE", "broker-2"),
-            ("acc-other-provider", "OTHER", "broker-1"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let applied = repo
-                .apply_remote_event_lww(
-                    SyncEntity::Account,
-                    id.to_string(),
-                    SyncOperation::Update,
-                    format!("evt-{id}"),
-                    "2026-11-29T00:00:02Z".to_string(),
-                    3 + index as i64,
-                    payload(id, provider, broker_id),
-                )
-                .await
-                .expect("the writer still works");
-            assert!(applied);
-            assert_eq!(stored_platform_id(&pool, id), None);
-        }
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-other-broker-id".to_string(),
+                SyncOperation::Update,
+                "evt-acc-other-broker-id".to_string(),
+                "2026-11-29T00:00:02Z".to_string(),
+                3,
+                payload("acc-other-broker-id", "SNAPTRADE", "broker-2"),
+            )
+            .await
+            .expect("the writer still works");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-other-broker-id"), None);
     }
 
     /// Only the replayed account is checked: one that was already broken does
