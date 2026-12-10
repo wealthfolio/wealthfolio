@@ -46,6 +46,8 @@
 "07/06/2026","MoneyLink Transfer","","Tfr SAMPLE BANK, ACCOUNT HOLDER","","","","$3,000.00"
 "07/06/2026","MoneyLink Deposit","","ACCOUNT HOLDER","","","","$250.00"
 "07/02/2026 as of 06/30/2026","MoneyLink Adj","","Tfr SAMPLE BANK, ACCOUNT HOLDER","","","","-$250.00"
+"07/01/2026","MoneyLink Withdrawal","","Tfr SAMPLE BANK, ACCOUNT HOLDER","","","","-$400.00"
+"07/01/2026","Funds Disbursed","","DISBURSEMENT","","","","-$75.00"
 "06/29/2026","Futures MM Sweep","","Sweep to Futures","","","","-$400.00"
 "06/29/2026","Futures MM Sweep","","Sweep from Futures","","","","$400.00"
 "06/22/2026","Wire Sent","","WIRED FUNDS DISBURSED","","","","-$900.00"

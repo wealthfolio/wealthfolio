@@ -649,6 +649,24 @@ mod tests {
                     "-$150.00",
                 ],
             ),
+            // The same day as a typed date cell, as Excel saves it.
+            row(
+                4,
+                &[
+                    "",
+                    "Buy",
+                    "SMPL",
+                    "SAMPLE CORP",
+                    "5",
+                    "$30.00",
+                    "",
+                    "-$150.00",
+                ],
+            )
+            .replace(
+                "<row r=\"4\">",
+                r#"<row r="4"><c r="A4" s="1"><v>46113</v></c>"#,
+            ),
         ]
         .concat();
         let content = workbook(&[("Transactions", &rows)], &[]);
@@ -660,13 +678,16 @@ mod tests {
         let request: crate::activities::InterpretStatementRequest =
             serde_json::from_value(serde_json::json!({
                 "importer": "schwab",
-                "timezone": "America/Toronto"
+                "timezone": "Europe/Berlin"
             }))
             .unwrap();
         let statement = crate::activities::interpret_statement(&content, request).unwrap();
         let buy = &statement.activities[0];
         assert_eq!(buy.activity_type.as_deref(), Some("BUY"));
         assert_eq!(buy.amount, Some(rust_decimal::Decimal::new(15000, 2)));
+        // Text and typed dates are both local midnight, so they key alike.
+        assert_eq!(buy.date, "2026-03-31T22:00:00.000Z");
+        assert_eq!(statement.activities[1].date, buy.date);
     }
 
     #[test]

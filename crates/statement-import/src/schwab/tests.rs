@@ -23,6 +23,8 @@ const EQUITY_AWARDS_FILE: &str = include_str!("fixtures/equity-awards.csv");
 const BANK_FILE: &str = include_str!("fixtures/bank-checking.csv");
 const POSITIONS_FILE: &str = include_str!("fixtures/positions.csv");
 const LOT_DETAILS_FILE: &str = include_str!("fixtures/realized-lot-details.csv");
+const HEADER: &str =
+    r#""Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount""#;
 const WEALTHSIMPLE: &str = include_str!("../wealthsimple/fixtures/activities-january.csv");
 
 /// The file's non-blank records: quoted cells, no quote inside a cell.
@@ -224,6 +226,8 @@ fn reads_every_action() {
         ("MoneyLink Transfer", Some(Deposit), None),
         ("MoneyLink Deposit", Some(Deposit), None),
         ("MoneyLink Adj", Some(Withdrawal), None),
+        ("MoneyLink Withdrawal", Some(Withdrawal), None),
+        ("Funds Disbursed", Some(Withdrawal), None),
         ("Futures MM Sweep", None, None), // by sign, below
         ("Wire Sent", Some(Withdrawal), None),
         ("Wire Fee", Some(Fee), None),
@@ -304,10 +308,22 @@ fn reads_every_action() {
     let (headers, rows) = table(CURRENT);
     let action_at = headers.iter().position(|h| h == "Action").expect("Action");
     assert_eq!(result.rows.len(), rows.len(), "every row is returned");
+    // The trades the file cancels wait in review with their cancellations.
+    let date_at = headers.iter().position(|h| h == "Date").expect("Date");
+    let cancelled = |row: &StatementRow| {
+        let cells = &rows[row.source_row];
+        matches!(
+            (cells[date_at].as_str(), cells[action_at].as_str()),
+            ("07/10/2026", "Buy") | ("07/08/2026", "Sell")
+        )
+    };
     let mut seen = std::collections::BTreeSet::new();
     for statement_row in &result.rows {
         let action = rows[statement_row.source_row][action_at].as_str();
         seen.insert(action);
+        if cancelled(statement_row) {
+            continue;
+        }
         let (_, kind, subtype) = expected
             .iter()
             .find(|(name, _, _)| *name == action)
@@ -696,10 +712,10 @@ fn reports_an_unknown_action_with_the_row() {
 }
 
 #[test]
-fn keeps_a_cancelled_trade_and_its_cancellation_for_review() {
+fn holds_a_cancelled_trade_in_review_with_its_cancellation() {
     let result = interpret(CURRENT);
-    // The cancelled buy itself imports as written; its cancellation is a
-    // review error, so the user sees both and decides.
+    // Neither the cancellation nor the trade it reverses imports on its
+    // own: both wait in review, with the action as written.
     let cancel = row(&result, CURRENT, "Cancel Buy", "SAMPLE CORP");
     assert_eq!(cancel.kind, None);
     assert_eq!(cancel.date, local(2026, 7, 13));
@@ -711,12 +727,101 @@ fn keeps_a_cancelled_trade_and_its_cancellation_for_review() {
         ),
         (Some("4"), Some("39.00"), Some("156.00"))
     );
-    let cancelled = result
+    for (date, raw) in [(local(2026, 7, 10), "Buy"), (local(2026, 7, 8), "Sell")] {
+        let cancelled = result
+            .rows
+            .iter()
+            .find(|row| row.date == date && row.comment.is_some())
+            .expect("the cancelled trade");
+        assert_eq!(cancelled.kind, None, "{raw}");
+        assert!(result.diagnostics.contains(&Diagnostic::UnknownType {
+            source_row: cancelled.source_row,
+            raw: raw.to_string(),
+        }));
+    }
+}
+
+#[test]
+fn a_cancellation_holds_one_matching_trade_and_no_other() {
+    let csv = [
+        HEADER,
+        r#""03/05/2026","Cancel Buy","SMPL","SAMPLE CORP","5","$20.00","","$100.00""#,
+        r#""03/03/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+        r#""03/02/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+        r#""03/02/2026","Buy","SMPL","SAMPLE CORP","6","$20.00","","-$120.00""#,
+        r#""03/02/2026","Buy","EXMP","EXAMPLE INC","5","$20.00","","-$100.00""#,
+    ]
+    .join("\n");
+    let kinds: Vec<_> = interpret(&csv)
         .rows
-        .iter()
-        .find(|row| row.date == local(2026, 7, 10))
-        .expect("the cancelled buy");
-    assert_eq!(cancelled.kind, Some(ActivityKind::Buy));
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+    use ActivityKind::Buy;
+    // The nearest identical buy waits; the earlier one, another quantity and
+    // another security import.
+    assert_eq!(kinds, [None, None, Some(Buy), Some(Buy), Some(Buy)]);
+
+    // A cancellation that repeats no trade in the file holds nothing else.
+    let alone = [
+        HEADER,
+        r#""03/05/2026","Cancel Sell","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+        r#""03/03/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+    ]
+    .join("\n");
+    let kinds: Vec<_> = interpret(&alone)
+        .rows
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+    assert_eq!(kinds, [None, Some(Buy)]);
+}
+
+#[test]
+fn negative_income_waits_in_review() {
+    let csv = [
+        HEADER,
+        r#""03/05/2026","Cash Dividend","SMPL","SAMPLE CORP","","","","-$4.00""#,
+        r#""03/05/2026","Bank Interest","","BANK INT REVERSAL","","","","-$0.10""#,
+        r#""03/04/2026","Cash Dividend","SMPL","SAMPLE CORP","","","","$4.00""#,
+    ]
+    .join("\n");
+    let kinds: Vec<_> = interpret(&csv)
+        .rows
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+    assert_eq!(kinds, [None, None, Some(ActivityKind::Dividend)]);
+}
+
+#[test]
+fn a_split_never_takes_its_cash_column_as_the_ratio() {
+    let csv = [
+        HEADER,
+        r#""03/05/2026","Stock Split","SMPL","SAMPLE CORP","30","","","$12.50""#,
+    ]
+    .join("\n");
+    let result = interpret(&csv);
+    assert_eq!(result.rows[0].kind, Some(ActivityKind::Split));
+    assert_eq!(result.rows[0].amount, None);
+}
+
+#[test]
+fn reads_a_workbook_date_cell() {
+    // The reader writes a typed date cell as YYYY-MM-DD.
+    let csv = [
+        HEADER,
+        r#""2026-04-01","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+    ]
+    .join("\n");
+    assert_eq!(interpret(&csv).rows[0].date, local(2026, 4, 1));
+}
+
+#[test]
+fn a_lot_report_from_elsewhere_is_not_named_as_schwabs() {
+    let report =
+        "Symbol,Name,Closed Date,Opened Date,Quantity\nAAA,AAA CORP,01/02/2026,01/01/2025,1\n";
+    assert_eq!(with_table(report, builtin::unsupported), None);
 }
 
 /// Every CSV under `SCHWAB_SAMPLES`, such as the public samples gathered for

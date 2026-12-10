@@ -186,9 +186,22 @@ fn rule(label: &str) -> Option<Rule> {
         }
         "MISCCASHENTRY" | "MISCCREDITS" => Rule::Credit(None),
         "PROMOTIONALAWARD" => Rule::Credit(Some(BONUS)),
-        "MONEYLINKTRANSFER" | "MONEYLINKDEPOSIT" | "MONEYLINKADJ" | "WIREFUNDS" | "WIRESENT"
-        | "WIRERECEIVED" | "WIREFUNDSRECEIVED" | "WIREFUNDSADJ" | "WIRETRANSFER"
-        | "FUNDSRECEIVED" | "FUNDSPAID" | "RETURNEDCHECK" | "AUTOS1DEBIT" | "AUTOS1CREDIT"
+        "MONEYLINKTRANSFER"
+        | "MONEYLINKDEPOSIT"
+        | "MONEYLINKWITHDRAWAL"
+        | "MONEYLINKADJ"
+        | "WIREFUNDS"
+        | "WIRESENT"
+        | "FUNDSDISBURSED"
+        | "WIRERECEIVED"
+        | "WIREFUNDSRECEIVED"
+        | "WIREFUNDSADJ"
+        | "WIRETRANSFER"
+        | "FUNDSRECEIVED"
+        | "FUNDSPAID"
+        | "RETURNEDCHECK"
+        | "AUTOS1DEBIT"
+        | "AUTOS1CREDIT"
         | "VISAPURCHASE" => Rule::CashMovement,
         "JOURNAL" | "JOURNALEDSHARES" | "INTERNALTRANSFER" | "BANKTRANSFER" | "FUTURESMMSWEEP" => {
             Rule::Transfer { external: false }
@@ -286,8 +299,8 @@ fn other_export(table: &StatementTable<'_>) -> Option<&'static str> {
         Some(BANK)
     } else if title.starts_with("positions for") || has("Qty (Quantity)") {
         Some(POSITIONS)
-    } else if title.starts_with("realized gain/loss") || (has("Closed Date") && has("Opened Date"))
-    {
+    } else if title.starts_with("realized gain/loss") {
+        // Its columns are a generic lot report's; only the title is Schwab's.
         Some(REALIZED_GAIN_LOSS)
     } else {
         None
@@ -368,6 +381,7 @@ fn interpret_table(table: &StatementTable<'_>) -> Interpretation {
         };
     };
     let mut interpretation = Interpretation::default();
+    let mut cancels = Vec::new();
     for (source_row, row) in table.rows.iter().enumerate() {
         if is_total(columns.text(row, "Date")) {
             interpretation.diagnostics.push(Diagnostic::Skipped {
@@ -377,6 +391,11 @@ fn interpret_table(table: &StatementTable<'_>) -> Interpretation {
             continue;
         }
         let (statement_row, unknown) = interpret_row(&columns, source_row, row);
+        match normalize_label(columns.text(row, "Action")).as_str() {
+            "CANCELBUY" => cancels.push((interpretation.rows.len(), ActivityKind::Buy)),
+            "CANCELSELL" => cancels.push((interpretation.rows.len(), ActivityKind::Sell)),
+            _ => {}
+        }
         if let Some(raw) = unknown {
             interpretation
                 .diagnostics
@@ -384,7 +403,54 @@ fn interpret_table(table: &StatementTable<'_>) -> Interpretation {
         }
         interpretation.rows.push(statement_row);
     }
+    hold_cancelled_trades(&columns, table, &mut interpretation, &cancels);
     interpretation
+}
+
+/// A cancellation names the trade it reverses only by repeating it, so the
+/// trade with the same security, quantity, price and amount goes to review
+/// with it: importing one without the other books a trade that didn't
+/// happen. The nearest such trade in the file is taken, each one once.
+fn hold_cancelled_trades(
+    columns: &Columns,
+    table: &StatementTable<'_>,
+    interpretation: &mut Interpretation,
+    cancels: &[(usize, ActivityKind)],
+) {
+    let facts = |row: &StatementRow| {
+        (
+            row.symbol.clone(),
+            row.quantity.clone(),
+            row.unit_price.clone(),
+            row.amount.clone(),
+        )
+    };
+    let mut held = Vec::new();
+    for (cancel, side) in cancels {
+        let wanted = facts(&interpretation.rows[*cancel]);
+        let original = interpretation
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(index, row)| {
+                row.kind.as_ref() == Some(side) && !held.contains(index) && facts(row) == wanted
+            })
+            .min_by_key(|(index, _)| index.abs_diff(*cancel))
+            .map(|(index, _)| index);
+        if let Some(index) = original {
+            held.push(index);
+        }
+    }
+    for index in held {
+        let row = &mut interpretation.rows[index];
+        row.kind = None;
+        row.subtype = None;
+        let source_row = row.source_row;
+        let raw = columns.text(&table.rows[source_row], "Action").to_string();
+        interpretation
+            .diagnostics
+            .push(Diagnostic::UnknownType { source_row, raw });
+    }
 }
 
 /// The `Transactions Total` line that ends exports until 2024.
@@ -425,10 +491,14 @@ fn interpret_row(
                     ActivityKind::Sell
                 }
             }
-            Rule::Income(income, label) => {
-                subtype = label.map(str::to_string);
-                income_kind(income)
-            }
+            // Negative income, such as a reversed dividend, isn't income.
+            Rule::Income(income, label) => match amount_sign {
+                Some(Sign::Negative) => return None,
+                _ => {
+                    subtype = label.map(str::to_string);
+                    income_kind(income)
+                }
+            },
             Rule::IncomeAdjustment(income) => match amount_sign {
                 Some(Sign::Positive) => income_kind(income),
                 _ => return None,
@@ -493,7 +563,12 @@ fn interpret_row(
     let description = columns.optional(row, "Description");
     let mut unit_price = columns.unsigned(row, "Price");
     let quantity = columns.unsigned(row, "Quantity");
-    let amount = columns.unsigned(row, "Amount");
+    // A split's amount is its ratio, which the file doesn't give: its cash
+    // column is not one.
+    let amount = match kind {
+        Some(ActivityKind::Split) => None,
+        _ => columns.unsigned(row, "Amount"),
+    };
     let fee = columns.unsigned(row, "Fees & Comm");
     if matches!(kind, Some(ActivityKind::Buy | ActivityKind::Sell))
         && security.as_ref().is_some_and(Security::is_bond)
@@ -543,10 +618,11 @@ fn income_kind(income: Income) -> ActivityKind {
 }
 
 /// The first date of `MM/DD/YYYY` or `MM/DD/YYYY as of MM/DD/YYYY`, as a
-/// local date.
+/// local date. A workbook's date cell reads as `YYYY-MM-DD`.
 fn posted_date(text: &str) -> Option<StatementDate> {
     let first = text.split_whitespace().next()?;
     NaiveDate::parse_from_str(first, "%m/%d/%Y")
+        .or_else(|_| NaiveDate::parse_from_str(first, "%Y-%m-%d"))
         .ok()
         .and_then(|date| date.and_hms_opt(0, 0, 0))
         .map(StatementDate::Local)
