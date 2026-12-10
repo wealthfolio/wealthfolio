@@ -153,9 +153,11 @@ export function SuggestedPayeeRulesDialog({
     };
   });
   const rules = rows.map(({ rule }) => rule);
-  // One request reads the transactions once for every rule.
+  // One request reads the transactions once for every rule. Dropped when the
+  // dialog closes: reopened later, the rules may match other transactions.
   const previews = useQuery({
     queryKey: [QueryKeys.SPENDING_RULES, "preview-counts", JSON.stringify(rules)],
+    gcTime: 0,
     queryFn: async () => {
       const counts = [];
       for (let start = 0; start < rules.length; start += PREVIEW_BATCH) {
