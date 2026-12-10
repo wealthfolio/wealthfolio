@@ -317,7 +317,8 @@ pub(crate) fn save_link(
 
 /// Drops the payee and recurring payment of an activity made a transfer:
 /// money moved between accounts has neither. The row stays while it holds the
-/// name the source gave, as an unresolved import.
+/// name the source gave, as an unresolved import. An active recurring payment
+/// it paid is paused, as it would count and be late without that payment.
 pub(crate) fn clear_transfer_payee_tx(
     tx: &mut DbWriteTx<'_>,
     activity_id: &str,
@@ -325,6 +326,7 @@ pub(crate) fn clear_transfer_payee_tx(
     let Some(existing) = find_link(tx.conn(), activity_id)? else {
         return Ok(());
     };
+    crate::spending::subscriptions::pause_paid_by_transfer_tx(tx, &existing)?;
     let now = chrono::Utc::now().to_rfc3339();
     unresolve(
         tx,

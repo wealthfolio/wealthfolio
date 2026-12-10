@@ -10,6 +10,7 @@ use chrono::NaiveDate;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use rust_decimal::Decimal;
+use wealthfolio_core::activities::ActivityRepositoryTrait;
 use wealthfolio_core::fx::{FxService, FxServiceTrait};
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 use wealthfolio_core::taxonomies::TaxonomyService;
@@ -40,6 +41,7 @@ const TODAY: &str = "2026-04-10";
 
 struct Fixture {
     pool: Arc<db::DbPool>,
+    activities: Arc<ActivityRepository>,
     fx: Arc<FxService>,
     repo: Arc<SubscriptionRepository>,
     settings: Arc<SpendingSettingsService>,
@@ -68,6 +70,7 @@ impl Fixture {
             SpendingSettingsRepository
         )));
         let activities = repo!(ActivityRepository);
+        let activities_repo = activities.clone();
         let activity_events = repo!(ActivityEventsRepository);
         let fx = Arc::new(FxService::new(repo!(FxRepository)));
         let cash = Arc::new(CashActivityService::new(
@@ -92,6 +95,7 @@ impl Fixture {
         let repo = repo!(SubscriptionRepository);
         let fixture = Self {
             service: SubscriptionService::new(repo.clone(), cash, fx.clone()),
+            activities: activities_repo,
             pool,
             fx,
             repo,
@@ -1516,4 +1520,72 @@ async fn a_price_change_is_a_payment_that_does_not_agree_with_the_one_before() {
         changes,
         [("2026-02-05".to_string(), amount("9.9"), amount("13"))]
     );
+}
+
+/// A card autopay confirmed as recurring stops counting once a bank sync
+/// links its payments as transfers between the user's accounts: linking
+/// pauses it, whether it takes every payment or only the newest, paid after
+/// it was confirmed. Another recurring payment keeps counting.
+#[tokio::test]
+async fn linking_its_payments_as_transfers_pauses_a_recurring_payment() {
+    let all = ["2025-12", "2026-01", "2026-02", "2026-03"];
+    for linked in [&all[..], &all[3..]] {
+        let fixture = Fixture::new().await;
+        fixture.pay_monthly("netflix", &all[..3]);
+        fixture.pay_monthly("employer", &all[..3]);
+        let overview = fixture.overview_on("2026-03-01").await;
+        for found in &overview.proposals {
+            let mut decided = decision(found, SubscriptionStatus::Active);
+            decided.activity_ids = found
+                .payments
+                .iter()
+                .map(|payment| payment.activity_id.clone())
+                .collect();
+            fixture.service.decide(decided).await.unwrap();
+        }
+        // Paid after they were confirmed: they count by their payee alone.
+        fixture.pay_monthly("netflix", &all[3..]);
+        fixture.pay_monthly("employer", &all[3..]);
+        let paid = |view: &SubscriptionView| view.payments.len();
+        let before = fixture.overview_on("2026-03-20").await;
+        assert_eq!(before.subscriptions.iter().map(paid).sum::<usize>(), 8);
+        assert_eq!(before.totals[0].count, 2);
+
+        for month in linked {
+            let day = format!("{month}-05");
+            let out = format!("netflix-WITHDRAWAL-{day}-10");
+            let card = fixture.pay("savings", "TRANSFER_IN", "netflix-2", &day, "10");
+            fixture.execute(&format!(
+                "UPDATE activities SET activity_type = 'TRANSFER_OUT' WHERE id = '{out}'"
+            ));
+            fixture
+                .activities
+                .link_transfer_activities(out, card)
+                .await
+                .unwrap();
+        }
+
+        let overview = fixture.overview_on("2026-03-20").await;
+        let view = |payee: &str| {
+            overview
+                .subscriptions
+                .iter()
+                .find(|view| view.payee.id == payee)
+                .unwrap()
+        };
+        let card = view("netflix");
+        assert_eq!(
+            card.subscription.status,
+            SubscriptionStatus::Paused,
+            "{linked:?}"
+        );
+        assert_eq!(card.late, None, "{linked:?}");
+        assert_eq!(card.payments.len(), 4 - linked.len(), "{linked:?}");
+        assert_eq!(
+            view("employer").subscription.status,
+            SubscriptionStatus::Active
+        );
+        assert_eq!(overview.totals.len(), 1, "{linked:?}");
+        assert_eq!(overview.totals[0].count, 1, "only the other one counts");
+    }
 }
