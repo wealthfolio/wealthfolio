@@ -2703,14 +2703,14 @@ fn apply_remote_event_lww_tx(
     conn: &mut SqliteConnection,
     pending: &BrokerActivityPatchQueue,
     entity: SyncEntity,
-    mut entity_id_value: String,
+    entity_id_value: String,
     op: SyncOperation,
     event_id_value: String,
     client_timestamp_value: String,
     seq_value: i64,
     payload_json: serde_json::Value,
 ) -> Result<bool> {
-    let (entity, entity_id_value, mut payload_json) = if entity == SyncEntity::AssetLogo {
+    let (entity, mut entity_id_value, mut payload_json) = if entity == SyncEntity::AssetLogo {
         let (id, payload) = translate_legacy_asset_logo_event(&entity_id_value, payload_json)?;
         (SyncEntity::EntityImage, id, payload)
     } else {

@@ -14,7 +14,7 @@ vi.mock("../providers/wealthfolio-connect-provider", () => ({
   useWealthfolioConnect: () => ({ isConnected: false, userInfo: null }),
 }));
 vi.mock("../services/broker-service", () => ({
-  getPlatforms: vi.fn().mockResolvedValue([]),
+  getInstitutions: vi.fn().mockResolvedValue([]),
   listBrokerConnections: vi.fn().mockResolvedValue([]),
 }));
 

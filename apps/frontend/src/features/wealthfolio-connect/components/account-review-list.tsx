@@ -19,7 +19,7 @@ import { useTranslation } from "react-i18next";
 import { maskAccountNumber } from "@/lib/account-number";
 import { AccountType } from "@/lib/constants";
 import { newAccountSchema } from "@/lib/schemas";
-import type { Account, Platform, TrackingMode } from "@/lib/types";
+import type { Account, Institution, TrackingMode } from "@/lib/types";
 import {
   useSpendingSettings,
   useSpendingSettingsMutation,
@@ -57,7 +57,7 @@ interface AccountReviewListProps {
   /** Broker connections, for each group's logo and known limitations. */
   connections?: BrokerConnection[];
   /** Local platforms: their stored logo is used when the connection is not loaded. */
-  platforms?: Platform[];
+  platforms?: Institution[];
   /** Called when the user leaves the list: saved, kept the defaults, or put it off. */
   onDone: () => void;
 }
@@ -126,7 +126,7 @@ function TrackingModeInfo() {
 }
 
 const NO_CONNECTIONS: BrokerConnection[] = [];
-const NO_PLATFORMS: Platform[] = [];
+const NO_PLATFORMS: Institution[] = [];
 
 const ACCOUNT_TYPE_LABEL_KEYS: Record<string, string> = {
   [AccountType.SECURITIES]: "settings:accounts_form_type_securities",

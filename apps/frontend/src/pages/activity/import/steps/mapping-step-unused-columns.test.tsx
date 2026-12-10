@@ -136,7 +136,7 @@ describe("CSV columns the mapping step leaves out", () => {
     );
     expect(before.names).toHaveLength(7);
 
-    await user.click(screen.getByRole("combobox", { name: ImportFormat.COMMENT }));
+    await user.click(screen.getByRole("combobox", { name: ImportFormat.NOTES }));
     await user.click(await screen.findByRole("option", { name: "trade_id" }));
 
     const after = await findNotice("6 of 13 columns not imported");
@@ -146,7 +146,7 @@ describe("CSV columns the mapping step leaves out", () => {
   });
 
   it("counts a field's fallback columns as read", async () => {
-    renderMapping({ ...zerodhaMappings, [ImportFormat.COMMENT]: ["trade_id", "order_id"] });
+    renderMapping({ ...zerodhaMappings, [ImportFormat.NOTES]: ["trade_id", "order_id"] });
 
     const { list } = await findNotice("5 of 13 columns not imported");
     expect(list).toHaveTextContent(

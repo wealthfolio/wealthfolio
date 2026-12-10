@@ -5048,6 +5048,7 @@ mod tests {
                 status: Some(ActivityStatus::Posted),
                 needs_review: None,
                 notes: Some(Some("Lunch with a client".to_string())),
+                description: None,
                 fx_rate: None,
                 metadata: None,
             })

@@ -43,7 +43,7 @@ describe("MappingHeaderCell", () => {
         headerFields={
           new Map([
             ["isin", [ImportFormat.SYMBOL, ImportFormat.ISIN]],
-            ["trade_id", [ImportFormat.COMMENT, ImportFormat.SUBTYPE]],
+            ["trade_id", [ImportFormat.NOTES, ImportFormat.SUBTYPE]],
           ])
         }
         handleColumnMapping={handleColumnMapping}
@@ -62,9 +62,7 @@ describe("MappingHeaderCell", () => {
     // The trigger shows the chosen column alone, without its note
     expect(trigger).toHaveTextContent(/^isin$/);
 
-    await user.click(
-      screen.getByRole("option", { name: "trade_id (used by comment and subtype)" }),
-    );
+    await user.click(screen.getByRole("option", { name: "trade_id (used by notes and subtype)" }));
     expect(handleColumnMapping).toHaveBeenCalledWith(ImportFormat.SYMBOL, "trade_id");
   });
 });
