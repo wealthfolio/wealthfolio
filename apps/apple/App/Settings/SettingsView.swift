@@ -14,6 +14,22 @@ struct SettingsView: View {
                     SettingsPatch(baseCurrency: $0)
                 })
                 TimezonePicker(selection: setting(\.timezone) { SettingsPatch(timezone: $0) })
+                Picker(selection: setting(\.formattingRegion) { SettingsPatch(formattingRegion: $0) }) {
+                    ForEach(FormattingRegion.options, id: \.region) { option in
+                        Text(verbatim: regionLabel(option)).tag(option.region)
+                    }
+                } label: {
+                    // The Mac form right-aligns its labels; iOS starts them at the leading edge.
+                    #if os(macOS)
+                    let alignment = HorizontalAlignment.trailing
+                    #else
+                    let alignment = HorizontalAlignment.leading
+                    #endif
+                    VStack(alignment: alignment) {
+                        Text(L10n.t("settings:formattingRegion.title"))
+                        Text(verbatim: formatPreview).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Picker(L10n.t("native:appearance"), selection: setting(\.theme) { SettingsPatch(theme: $0) }) {
                     Text(L10n.t("native:appearance_system")).tag("system")
                     Text(L10n.t("native:appearance_light")).tag("light")
@@ -51,6 +67,20 @@ struct SettingsView: View {
         }
         .signaturePage()
         .navigationTitle(L10n.t("settings:title"))
+    }
+
+    /// "Germany (de-DE)", as the web lists regions; "System" alone.
+    private func regionLabel(_ option: (region: String, labelKey: String, locale: String?)) -> String {
+        let name = L10n.t("settings:formattingRegion.options.\(option.labelKey)")
+        return option.locale.map { "\(name) (\($0))" } ?? name
+    }
+
+    /// A sample amount and today's date in the chosen region's conventions;
+    /// never masked, since it shows no data.
+    private var formatPreview: String {
+        let formatter = ValueFormatter(locale: app.formatter.locale)
+        let sample = formatter.amount(Decimal(123_456_789) / 100, currency: app.baseCurrency)
+        return "\(sample) · \(formatter.date(CalendarDay(date: Date()), style: .numeric))"
     }
 
     /// A binding that saves one setting through the core when changed.

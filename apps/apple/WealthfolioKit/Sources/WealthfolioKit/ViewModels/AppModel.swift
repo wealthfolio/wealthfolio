@@ -49,7 +49,7 @@ public final class AppModel {
     }
 
     public var formatter: ValueFormatter {
-        ValueFormatter(hidesAmounts: hidesAmounts)
+        ValueFormatter(locale: FormattingRegion.locale(for: settings?.formattingRegion), hidesAmounts: hidesAmounts)
     }
 
     public var baseCurrency: String { settings?.baseCurrency ?? "USD" }

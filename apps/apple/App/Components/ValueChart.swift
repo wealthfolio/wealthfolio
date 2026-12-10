@@ -69,7 +69,7 @@ struct ValueChart: View {
                 if let selected {
                     Text(app.hidesAmounts ? "" : format(selected.value)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     Spacer()
-                    Text(selected.day.formatted()).font(.caption).foregroundStyle(Theme.mutedForeground)
+                    Text(app.formatter.date(selected.day)).font(.caption).foregroundStyle(Theme.mutedForeground)
                 }
             }
             .frame(height: 18)
@@ -186,7 +186,7 @@ private struct ChartTooltip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(point.day.formatted())
+            Text(app.formatter.date(point.day))
                 .foregroundStyle(Theme.mutedForeground)
             row(L10n.t("common:component.total_value_label"), point.value, dashed: false)
             if let netContribution = point.netContribution {
@@ -236,7 +236,7 @@ extension ValueChart: AXChartDescriptorRepresentable {
         let values = points.map { NSDecimalNumber(decimal: $0.value).doubleValue }
         let xAxis = AXCategoricalDataAxisDescriptor(
             title: L10n.t("native:date"),
-            categoryOrder: points.map { $0.day.formatted() }
+            categoryOrder: points.map { app.formatter.date($0.day) }
         )
         let yAxis = AXNumericDataAxisDescriptor(
             title: L10n.t("native:market_value"),
@@ -246,7 +246,7 @@ extension ValueChart: AXChartDescriptorRepresentable {
         let series = AXDataSeriesDescriptor(
             name: L10n.t("native:market_value"),
             isContinuous: true,
-            dataPoints: points.map { .init(x: $0.day.formatted(), y: NSDecimalNumber(decimal: $0.value).doubleValue) }
+            dataPoints: points.map { .init(x: app.formatter.date($0.day), y: NSDecimalNumber(decimal: $0.value).doubleValue) }
         )
         return AXChartDescriptor(title: nil, summary: nil, xAxis: xAxis, yAxis: yAxis, additionalAxes: [], series: [series])
     }

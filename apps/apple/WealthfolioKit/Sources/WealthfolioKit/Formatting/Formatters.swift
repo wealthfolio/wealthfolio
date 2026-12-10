@@ -76,6 +76,11 @@ public struct ValueFormatter: Sendable {
     public func quantity(_ value: Decimal) -> String {
         value.formatted(.number.precision(.fractionLength(0...8)).locale(locale))
     }
+
+    /// A calendar day in the formatting region's conventions.
+    public func date(_ day: CalendarDay?, style: Date.FormatStyle.DateStyle = .abbreviated) -> String {
+        day?.formatted(style, locale: locale) ?? ""
+    }
 }
 
 /// A calendar day as the core sends it (`YYYY-MM-DD`). Converted to a `Date`

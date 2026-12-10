@@ -145,6 +145,7 @@ struct InlinePrivacyToggle: View {
 
 /// Small activity row used by the activity list and account detail.
 struct ActivityRow: View {
+    @Environment(AppModel.self) private var app
     let activity: ActivityRecord
     let timeZone: TimeZone
 
@@ -176,7 +177,7 @@ struct ActivityRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 AmountText(value: displayAmount, currency: activity.currency)
                     .font(.body.weight(.semibold))
-                Text(CalendarDay(instant: activity.date, in: timeZone)?.formatted() ?? "")
+                Text(app.formatter.date(CalendarDay(instant: activity.date, in: timeZone)))
                     .font(.caption)
                     .foregroundStyle(Theme.mutedForeground)
             }

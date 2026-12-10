@@ -97,6 +97,9 @@ pub struct AppSettings {
     /// "light", "dark" or "system".
     pub theme: String,
     pub language: String,
+    /// "system" or a two-letter region (`US`, `DE`…) whose conventions write
+    /// numbers and dates, as the web's Region & formats setting.
+    pub formatting_region: String,
     pub onboarding_completed: bool,
     /// "twr" or "irr" (legacy "valueReturn" reads as money-weighted).
     pub default_return_metric: String,
@@ -113,6 +116,8 @@ pub struct SettingsPatch {
     pub theme: Option<String>,
     #[uniffi(default = None)]
     pub language: Option<String>,
+    #[uniffi(default = None)]
+    pub formatting_region: Option<String>,
     #[uniffi(default = None)]
     pub onboarding_completed: Option<bool>,
     #[uniffi(default = None)]

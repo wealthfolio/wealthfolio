@@ -127,6 +127,47 @@ fn fresh_database_needs_onboarding_and_settings_round_trip() {
 }
 
 #[test]
+fn the_formatting_region_saves_and_rejects_unsupported_regions() {
+    let fixture = Fixture::new();
+    let core = &fixture.core;
+    assert_eq!(
+        fixture
+            .block_on(core.get_settings())
+            .expect("settings")
+            .formatting_region,
+        "system"
+    );
+
+    let saved = fixture
+        .block_on(core.update_settings(SettingsPatch {
+            formatting_region: Some("DE".into()),
+            ..Default::default()
+        }))
+        .expect("save");
+    assert_eq!(saved.formatting_region, "DE");
+    assert_eq!(
+        fixture
+            .block_on(core.get_settings())
+            .expect("settings")
+            .formatting_region,
+        "DE"
+    );
+
+    let rejected = fixture.block_on(core.update_settings(SettingsPatch {
+        formatting_region: Some("ZZ".into()),
+        ..Default::default()
+    }));
+    assert!(rejected.is_err());
+    assert_eq!(
+        fixture
+            .block_on(core.get_settings())
+            .expect("settings")
+            .formatting_region,
+        "DE"
+    );
+}
+
+#[test]
 fn accounts_match_the_account_service() {
     let fixture = Fixture::new();
     fixture.set_up_usd();

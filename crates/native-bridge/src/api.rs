@@ -125,6 +125,7 @@ fn settings_record(settings: wealthfolio_core::settings::Settings) -> AppSetting
         timezone: settings.timezone,
         theme: settings.theme,
         language: settings.language,
+        formatting_region: settings.formatting_region,
         onboarding_completed: settings.onboarding_completed,
         default_return_metric: settings.default_return_metric,
     }
@@ -442,7 +443,7 @@ impl WealthfolioCore {
                     font: None,
                     text_size: None,
                     language: patch.language,
-                    formatting_region: None,
+                    formatting_region: patch.formatting_region,
                     currency_formatting_regions: None,
                     base_currency: patch.base_currency,
                     timezone: patch.timezone,
