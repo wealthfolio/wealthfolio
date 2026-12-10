@@ -1621,6 +1621,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Il rapporto di frazionamento deve essere maggiore di 0.",
     "amount_is_required_for_credit_activities": "Inserisci un importo.",
     "activity_type_is_required": "Seleziona un tipo di attività",
+    "type_in_file_not_imported": "Il file indica «{{type}}», che non viene importato così com’è. Scegli un tipo per questa riga oppure saltala.",
     "date_not_recognized": "Data non riconosciuta",
     "map_type": "Associa il tipo di attività CSV prima di continuare",
     "credit_card_types": "Le importazioni di carte supportano solo addebiti, pagamenti, trasferimenti in uscita, rimborsi, commissioni e interessi",

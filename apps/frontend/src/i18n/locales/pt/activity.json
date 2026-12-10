@@ -1621,6 +1621,7 @@
     "amount_split_ratio_must_be_greater_than_0": "A razão de desdobramento deve ser maior que 0.",
     "amount_is_required_for_credit_activities": "Insira um valor.",
     "activity_type_is_required": "Selecione um tipo de atividade",
+    "type_in_file_not_imported": "O arquivo indica \"{{type}}\", que não é importado como está. Escolha um tipo para esta linha ou ignore-a.",
     "date_not_recognized": "Data não reconhecida",
     "map_type": "Mapeie o tipo de atividade CSV antes de continuar",
     "credit_card_types": "As importações de cartões aceitam apenas cobranças, pagamentos, transferências de saída, reembolsos, tarifas e juros",

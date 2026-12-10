@@ -1,7 +1,10 @@
 import type { TFunction } from "i18next";
 
 /** Display-only provenance for local validation; never sent to the import API. */
-export type LocalDraftErrorMessages = Record<string, { key: string; originalMessage: string }[]>;
+export type LocalDraftErrorMessages = Record<
+  string,
+  { key: string; params?: Record<string, string>; originalMessage: string }[]
+>;
 
 export function formatDraftErrors(
   t: TFunction,
@@ -10,7 +13,11 @@ export function formatDraftErrors(
 ): string[] {
   return messages.map((message, index) => {
     const local = localMessages?.[index];
-    return local?.originalMessage === message ? t(local.key) : message;
+    if (local?.originalMessage !== message) return message;
+    // A file's own text is shown as written; React escapes it.
+    return local.params
+      ? t(local.key, { ...local.params, interpolation: { escapeValue: false } })
+      : t(local.key);
   });
 }
 

@@ -1540,6 +1540,7 @@
     "amount_split_ratio_must_be_greater_than_0": "分割比率は0より大きい値である必要があります。",
     "amount_is_required_for_credit_activities": "金額を入力してください。",
     "activity_type_is_required": "取引種類を選択してください",
+    "type_in_file_not_imported": "ファイルの種類は「{{type}}」で、そのままではインポートされません。この行の種類を選ぶか、この行をスキップしてください。",
     "date_not_recognized": "日付を認識できません",
     "map_type": "続行する前にCSVの取引種類を対応付けてください",
     "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、手数料、利息のみ対応しています",

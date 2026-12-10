@@ -1540,6 +1540,7 @@
     "amount_split_ratio_must_be_greater_than_0": "분할 비율은 0보다 커야 합니다.",
     "amount_is_required_for_credit_activities": "금액을 입력해 주세요.",
     "activity_type_is_required": "거래 유형을 선택하세요",
+    "type_in_file_not_imported": "파일에 적힌 유형은 \"{{type}}\"이며 그대로 가져오지 않습니다. 이 행의 유형을 선택하거나 이 행을 건너뛰세요.",
     "date_not_recognized": "날짜를 인식할 수 없습니다",
     "map_type": "계속하기 전에 CSV 거래 유형을 매핑하세요",
     "credit_card_types": "신용카드 가져오기는 청구, 결제, 출금 이체, 환불, 수수료 및 이자만 지원합니다",

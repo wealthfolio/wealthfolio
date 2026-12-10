@@ -1621,6 +1621,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Le ratio de fractionnement doit être supérieur à 0.",
     "amount_is_required_for_credit_activities": "Veuillez saisir un montant.",
     "activity_type_is_required": "Veuillez sélectionner un type d’activité",
+    "type_in_file_not_imported": "Le fichier indique « {{type}} », qui n'est pas importé tel quel. Choisissez un type pour cette ligne, ou ignorez-la.",
     "date_not_recognized": "Date non reconnue",
     "map_type": "Associez le type d’activité CSV avant de continuer",
     "credit_card_types": "Les imports de cartes de crédit acceptent uniquement les achats, paiements, virements sortants, remboursements, frais et intérêts",

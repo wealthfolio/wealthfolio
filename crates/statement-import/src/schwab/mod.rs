@@ -449,7 +449,7 @@ fn hold_cancelled_trades(
             .enumerate()
             .filter(|(index, row)| {
                 row.kind.as_ref() == Some(side)
-                    && !held.contains(index)
+                    && !held.iter().any(|(taken, _)| taken == index)
                     && facts(row) == wanted
                     && match (posted(row), cancelled_on) {
                         (Some(traded), Some(cancelled)) => traded <= cancelled,
@@ -459,15 +459,17 @@ fn hold_cancelled_trades(
             .min_by_key(|(index, _)| index.abs_diff(*cancel))
             .map(|(index, _)| index);
         if let Some(index) = original {
-            held.push(index);
+            held.push((index, *cancel));
         }
     }
-    for index in held {
+    // The trade waits under its cancellation's action, so review says why.
+    for (index, cancel) in held {
+        let cancel_row = interpretation.rows[cancel].source_row;
+        let raw = columns.text(&table.rows[cancel_row], "Action").to_string();
         let row = &mut interpretation.rows[index];
         row.kind = None;
         row.subtype = None;
         let source_row = row.source_row;
-        let raw = columns.text(&table.rows[source_row], "Action").to_string();
         interpretation
             .diagnostics
             .push(Diagnostic::UnknownType { source_row, raw });

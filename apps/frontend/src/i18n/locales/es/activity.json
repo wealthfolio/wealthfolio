@@ -1621,6 +1621,7 @@
     "amount_split_ratio_must_be_greater_than_0": "El ratio de división debe ser mayor que 0.",
     "amount_is_required_for_credit_activities": "Introduce un importe.",
     "activity_type_is_required": "Seleccione un tipo de actividad",
+    "type_in_file_not_imported": "El archivo indica «{{type}}», que no se importa tal cual. Elige un tipo para esta fila u omítela.",
     "date_not_recognized": "Fecha no reconocida",
     "map_type": "Asigne el tipo de actividad CSV antes de continuar",
     "credit_card_types": "Las importaciones de tarjetas solo admiten cargos, pagos, transferencias salientes, reembolsos, comisiones e intereses",

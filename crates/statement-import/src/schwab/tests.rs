@@ -753,7 +753,11 @@ fn holds_a_cancelled_trade_in_review_with_its_cancellation() {
         ),
         (Some("4"), Some("39.00"), Some("156.00"))
     );
-    for (date, raw) in [(local(2026, 7, 10), "Buy"), (local(2026, 7, 8), "Sell")] {
+    // Each waits under its cancellation's action, which review shows.
+    for (date, raw) in [
+        (local(2026, 7, 10), "Cancel Buy"),
+        (local(2026, 7, 8), "Cancel Sell"),
+    ] {
         let cancelled = result
             .rows
             .iter()
