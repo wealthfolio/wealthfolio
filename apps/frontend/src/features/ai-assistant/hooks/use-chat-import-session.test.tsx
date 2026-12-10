@@ -405,6 +405,51 @@ describe("useChatImportSession", () => {
     expect(result.current.stats.valid).toBe(1);
   });
 
+  it("matches check results to drafts by line number around a skipped row", async () => {
+    const rows = [
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+      ["2024-01-16", "NEWCO", "3", "10", "Buy"],
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+    ];
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
+      rows,
+      detectedConfig: mapping.parseConfig,
+      errors: [],
+      rowCount: rows.length,
+    });
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce(
+      [3, 2, 1].map((lineNumber) => ({ lineNumber, isValid: true, warnings: {}, errors: {} })),
+    );
+
+    const { result } = renderHook(
+      () => useChatImportSession({ mapping: { ...mapping, totalRows: rows.length } }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.stats.valid).toBe(3));
+
+    act(() => {
+      result.current.skipRow(1);
+    });
+    // Out of line order, and line 2 left out because it is skipped.
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce([
+      { lineNumber: 3, isValid: true, warnings: {}, errors: {}, duplicateOfLineNumber: 1 },
+      { lineNumber: 1, isValid: true, warnings: {}, errors: {} },
+    ]);
+    await act(async () => {
+      await result.current.revalidate();
+    });
+
+    expect(result.current.drafts.map((draft) => draft.status)).toEqual([
+      "valid",
+      "skipped",
+      "duplicate",
+    ]);
+    expect(result.current.drafts[0]?.duplicateOfLineNumber).toBeUndefined();
+    expect(result.current.drafts[2]?.duplicateOfLineNumber).toBe(1);
+  });
+
   it("allows confirm when CSV rows carry valid per-row accounts", async () => {
     adapterMocks.parseStatement.mockResolvedValueOnce({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
