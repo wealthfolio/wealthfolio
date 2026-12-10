@@ -1034,10 +1034,10 @@
       "mismatchTitle": "This file isn't a {{name}} export",
       "mismatchDescription": "The selected format reads only that export. Choose another format, or upload the export again.",
       "offerTitle": "This looks like a {{name}} export",
-      "offerDescription": "The built-in importer reads it as written, including types, transfers and currency conversions.",
+      "offerDescription": "The built-in importer reads its types, transfers, splits and currency conversions for you.",
       "offerAction": "Use the {{name}} importer",
       "readByTitle": "Read by the {{name}} importer",
-      "readByDescription": "Dates, types, amounts and symbols come from the export as written. Choose an account for each account in the file; you can check every row in review.",
+      "readByDescription": "The importer turns each row into an activity, with its type, amount and date. Choose an account for each account in the file; you can check every row in review.",
       "accountsTitle": "Accounts in the file"
     },
     "mapping": {

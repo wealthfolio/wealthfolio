@@ -1063,10 +1063,10 @@
       "mismatchTitle": "Este archivo no es una exportación de {{name}}",
       "mismatchDescription": "El formato elegido solo lee esa exportación. Elige otro formato o vuelve a subir la exportación.",
       "offerTitle": "Parece una exportación de {{name}}",
-      "offerDescription": "El importador integrado la lee tal como está, incluidos tipos, transferencias y conversiones de divisas.",
+      "offerDescription": "El importador integrado interpreta por ti los tipos, las transferencias, los desdoblamientos y las conversiones de divisas.",
       "offerAction": "Usar el importador de {{name}}",
       "readByTitle": "Leído por el importador de {{name}}",
-      "readByDescription": "Las fechas, tipos, importes y símbolos se toman de la exportación tal como está. Elige una cuenta para cada cuenta del archivo; podrás revisar cada fila en la revisión.",
+      "readByDescription": "El importador convierte cada fila en una actividad, con su tipo, importe y fecha. Elige una cuenta para cada cuenta del archivo; podrás revisar cada fila en la revisión.",
       "accountsTitle": "Cuentas del archivo"
     },
     "mapping": {

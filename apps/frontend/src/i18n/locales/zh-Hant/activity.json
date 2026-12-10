@@ -1034,10 +1034,10 @@
       "mismatchTitle": "此檔案不是 {{name}} 匯出檔",
       "mismatchDescription": "所選格式只讀取該匯出檔。請選取其他格式，或重新上傳匯出檔。",
       "offerTitle": "這看起來是 {{name}} 匯出檔",
-      "offerDescription": "內建匯入工具會依原樣讀取，包括類型、轉帳和貨幣兌換。",
+      "offerDescription": "內建匯入工具會自動解讀類型、轉帳、股票分割和貨幣兌換。",
       "offerAction": "使用 {{name}} 匯入工具",
       "readByTitle": "由 {{name}} 匯入工具讀取",
-      "readByDescription": "日期、類型、金額和代號依匯出檔原樣讀取。請為檔案中的每個帳戶選取對應帳戶；每一列都可以在審查時檢查。",
+      "readByDescription": "匯入工具會將每一列轉為活動，包含類型、金額和日期。請為檔案中的每個帳戶選取對應帳戶；每一列都可以在審查時檢查。",
       "accountsTitle": "檔案中的帳戶"
     },
     "mapping": {
