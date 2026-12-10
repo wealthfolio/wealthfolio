@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use wealthfolio_core::assets::AssetServiceTrait;
 use wealthfolio_core::events::{plan_asset_enrichment, plan_portfolio_job, DomainEvent};
 use wealthfolio_core::fx::FxServiceTrait;
+use wealthfolio_core::goals::{summary_refresh_error_kind, GoalServiceTrait};
 use wealthfolio_core::portfolio::coordinator::{AccountFailure, JobObserver, RetryPolicy};
 use wealthfolio_core::quotes::{MarketSyncMode, SyncResult};
 
@@ -64,32 +65,54 @@ impl ListenerSlot {
     }
 }
 
-pub(crate) struct ListenerObserver(pub(crate) Arc<ListenerSlot>);
+/// Reports job progress to Swift, and runs what desktop runs after a job
+/// (`apps/tauri/src/portfolio_jobs.rs`). Health is not built here, so there
+/// is no health cache to clear.
+pub(crate) struct ListenerObserver {
+    listener: Arc<ListenerSlot>,
+    goal_service: Arc<dyn GoalServiceTrait>,
+}
+
+impl ListenerObserver {
+    pub(crate) fn new(listener: Arc<ListenerSlot>, context: &CoreContext) -> Self {
+        Self {
+            listener,
+            goal_service: context.goal_service.clone(),
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl JobObserver for ListenerObserver {
     fn market_sync_started(&self) {
-        self.0.send(CoreEvent::MarketSyncStarted);
+        self.listener.send(CoreEvent::MarketSyncStarted);
     }
     fn market_sync_completed(&self, result: &SyncResult) {
-        self.0.send(CoreEvent::MarketSyncCompleted {
+        self.listener.send(CoreEvent::MarketSyncCompleted {
             failed_asset_count: u32::try_from(result.failures.len()).unwrap_or(u32::MAX),
         });
     }
     fn market_sync_failed(&self, _message: &str) {
-        self.0.send(CoreEvent::MarketSyncFailed);
+        self.listener.send(CoreEvent::MarketSyncFailed);
     }
     fn update_started(&self) {
-        self.0.send(CoreEvent::PortfolioUpdateStarted);
+        self.listener.send(CoreEvent::PortfolioUpdateStarted);
     }
     fn update_failed(&self, failure: &AccountFailure) {
-        self.0.send(CoreEvent::PortfolioUpdateFailed {
+        self.listener.send(CoreEvent::PortfolioUpdateFailed {
             account_id: (!failure.account_id.is_empty()).then(|| failure.account_id.clone()),
             code: failure.code.clone(),
         });
     }
     async fn update_completed(&self) {
-        self.0.send(CoreEvent::PortfolioUpdateCompleted);
+        // Goal progress is stored, so it is refreshed before the app reloads.
+        if let Err(error) = self.goal_service.refresh_all_goal_summaries().await {
+            log::warn!(
+                "Goal summary batch refresh failed ({})",
+                summary_refresh_error_kind(&error)
+            );
+        }
+        self.listener.send(CoreEvent::PortfolioUpdateCompleted);
     }
 }
 
@@ -157,7 +180,7 @@ async fn process_batch(
             return;
         }
     }
-    let observer = ListenerObserver(listener.clone());
+    let observer = ListenerObserver::new(listener.clone(), context);
     if let Err(error) = context
         .portfolio_coordinator
         .run_job_with_retry(request, &observer, RetryPolicy::default())

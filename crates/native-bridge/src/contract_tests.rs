@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use rust_decimal::Decimal;
 use wealthfolio_core::accounts::{AccountServiceTrait, TrackingMode};
 use wealthfolio_core::activities::ActivityServiceTrait;
+use wealthfolio_core::goals::{GoalFundingRuleInput, NewGoal};
 use wealthfolio_core::performance::{PerformanceServiceTrait, PerformanceSummaryProfile};
 use wealthfolio_core::portfolio::holdings::HoldingsServiceTrait;
 use wealthfolio_core::portfolio::valuation::ValuationServiceTrait;
@@ -322,6 +323,55 @@ fn an_edit_keeps_the_values_the_form_leaves_empty() {
     assert_eq!(edited.amount, Some(d(1_250)));
     assert_eq!(edited.tax, Some(d(2)));
     assert_eq!(edited.fx_rate, Some(fx_rate));
+}
+
+#[test]
+fn a_portfolio_update_refreshes_stored_goal_progress() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    let account = fixture.account("Savings");
+    let goals = fixture.core.context.goal_service.clone();
+    let goal = fixture
+        .block_on(goals.create_goal(NewGoal {
+            id: None,
+            goal_type: "custom_save_up".into(),
+            title: "House".into(),
+            description: None,
+            target_amount: Some(10_000.0),
+            status_lifecycle: None,
+            status_health: None,
+            priority: None,
+            cover_image_key: None,
+            currency: Some("USD".into()),
+            start_date: None,
+            target_date: None,
+            created_at: None,
+            updated_at: None,
+        }))
+        .expect("goal created");
+    fixture
+        .block_on(goals.save_goal_funding(
+            &goal.id,
+            vec![GoalFundingRuleInput {
+                account_id: account.id.clone(),
+                share_percent: 100.0,
+                tax_bucket: None,
+            }],
+        ))
+        .expect("funding saved");
+
+    fixture.deposit(&account.id, "2025-01-02", 1_000);
+    fixture.refresh();
+
+    // Desktop and server refresh goal progress after every update; the
+    // Goals screen reads these stored fields.
+    let stored = goals
+        .get_goals()
+        .expect("goals")
+        .into_iter()
+        .find(|g| g.id == goal.id)
+        .expect("goal exists");
+    assert_eq!(stored.summary_current_value, Some(1_000.0));
 }
 
 #[test]

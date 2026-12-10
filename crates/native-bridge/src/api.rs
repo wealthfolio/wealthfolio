@@ -316,7 +316,7 @@ impl PortfolioJobs {
             request.market_sync = MarketSyncMode::None;
         }
         let context = self.context.clone();
-        let observer = ListenerObserver(self.listener.clone());
+        let observer = ListenerObserver::new(self.listener.clone(), &context);
         self.handle.spawn(async move {
             if let Err(error) = context
                 .portfolio_coordinator
@@ -858,7 +858,7 @@ impl WealthfolioCore {
         sync_market_data: bool,
         force_full: bool,
     ) -> BridgeResult<PortfolioJobSummary> {
-        let observer = ListenerObserver(self.listener.clone());
+        let observer = ListenerObserver::new(self.listener.clone(), &self.context);
         let market_sync = if sync_market_data && self.market_data_enabled {
             MarketSyncMode::Incremental { asset_ids: None }
         } else {
