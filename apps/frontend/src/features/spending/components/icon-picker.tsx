@@ -30,7 +30,8 @@ export function IconPicker({ value, onChange, accent, compact = false }: IconPic
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  // The icon that holds the grid's single Tab stop once focus has entered it.
+  // The icon that holds the grid's single Tab stop. Until focus enters the grid
+  // or the user searches, the selected icon (or the first one) holds it.
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const direction = useDirection();
@@ -103,13 +104,19 @@ export function IconPicker({ value, onChange, accent, compact = false }: IconPic
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setFocusedIndex(null);
+              // A search means a new pick, so start at the first match.
+              setFocusedIndex(0);
             }}
             placeholder={t("spending:category.searchIcons")}
             className="h-8 text-xs"
             autoFocus
           />
-          <div ref={gridRef} className="grid max-h-64 grid-cols-8 gap-1 overflow-y-auto pe-1">
+          <div
+            ref={gridRef}
+            role="group"
+            aria-label={t("spending:category.chooseIcon")}
+            className="grid max-h-64 grid-cols-8 gap-1 overflow-y-auto pe-1"
+          >
             {filtered.map((name, index) => {
               const isActive = name === value;
               return (
