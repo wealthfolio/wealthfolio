@@ -11,11 +11,7 @@ import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
 import { setMapping } from "../context/import-actions";
 import { useImportContext } from "../context/import-context";
-import {
-  statementAccountResolved,
-  statementAccounts,
-  statementAccountsResolved,
-} from "../utils/statement-accounts";
+import { statementAccountResolved, statementAccountsResolved } from "../utils/statement-accounts";
 
 /**
  * Account assignment for a typed statement (OFX). The statement's columns are
@@ -24,7 +20,7 @@ import {
 export function StatementAccountStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
-  const { headers, parsedRows, mapping } = state;
+  const { statementAccounts: sourceAccounts, mapping } = state;
 
   const { data: accounts = [] } = useQuery<Account[], Error>({
     queryKey: [QueryKeys.ACCOUNTS],
@@ -36,10 +32,6 @@ export function StatementAccountStep() {
   );
   const validAccountIds = useMemo(() => new Set(accountsById.keys()), [accountsById]);
 
-  const sourceAccounts = useMemo(
-    () => statementAccounts(headers, parsedRows),
-    [headers, parsedRows],
-  );
   const accountMappings = mapping?.accountMappings;
   const assignedCount = sourceAccounts.filter(({ reference }) =>
     statementAccountResolved(reference, accountMappings, validAccountIds),

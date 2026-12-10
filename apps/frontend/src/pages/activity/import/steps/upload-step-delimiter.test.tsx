@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
 import { ImportType } from "@/lib/types";
 import type { Account, ImportMappingData, ImportTemplateData, ParseConfig } from "@/lib/types";
-import { ImportProvider } from "../context";
+import { ImportProvider, useImportContext } from "../context";
 import { createDefaultActivityTemplate } from "../utils/default-activity-template";
 import { UploadStep } from "./upload-step";
 
@@ -78,12 +78,21 @@ const tabFile = () =>
     type: "text/csv",
   });
 
+// The statement accounts the wizard keeps from the last parse.
+function StatementAccountsProbe() {
+  const { state } = useImportContext();
+  return (
+    <output data-testid="statement-accounts">{JSON.stringify(state.statementAccounts)}</output>
+  );
+}
+
 function renderUploadStep() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(
     <QueryClientProvider client={queryClient}>
       <ImportProvider initialAccountId="account-1">
         <UploadStep />
+        <StatementAccountsProbe />
       </ImportProvider>
     </QueryClientProvider>,
   );
@@ -218,6 +227,7 @@ describe("UploadStep file picker", () => {
   });
 
   it("shows an OFX statement without templates or parse settings", async () => {
+    const statementAccounts = [{ reference: "000123456789", transactionCount: 1 }];
     vi.mocked(parseStatement).mockImplementation(async (_file, config) => ({
       headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
       rows: [["000123456789", "20260105", "2500.00"]],
@@ -225,6 +235,7 @@ describe("UploadStep file picker", () => {
       errors: [],
       rowCount: 1,
       format: "ofx",
+      statementAccounts,
     }));
     const { drop } = renderUploadStep();
     expect(screen.getByText("Select Format")).toBeInTheDocument();
@@ -232,9 +243,13 @@ describe("UploadStep file picker", () => {
     await screen.findByText("OFX statement");
     expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
     expect(screen.getByText("Statement Preview")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("statement-accounts").textContent ?? "")).toEqual(
+      statementAccounts,
+    );
   });
 
   it("keeps an OFX statement when a template's parse replaces the upload's", async () => {
+    const statementAccounts = [{ reference: "000123456789", transactionCount: 1 }];
     const ofxResult = (config: ParseConfig) => ({
       headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
       rows: [["000123456789", "20260105", "2500.00"]],
@@ -242,6 +257,7 @@ describe("UploadStep file picker", () => {
       errors: [],
       rowCount: 1,
       format: "ofx" as const,
+      statementAccounts,
     });
     // The account's linked template loads only after the file is dropped.
     let loadTemplates: (templates: ImportTemplateData[]) => void = () => undefined;
@@ -273,6 +289,9 @@ describe("UploadStep file picker", () => {
 
     expect(await screen.findByText("OFX statement")).toBeInTheDocument();
     expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("statement-accounts").textContent ?? "")).toEqual(
+      statementAccounts,
+    );
   });
 
   it("previews a dropped tab-separated file, whatever its name", async () => {

@@ -8,6 +8,8 @@
 //! A transaction id (`FITID`) is unique only within one institution and
 //! account, so the row's source record id carries both.
 
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
 
 use crate::{
@@ -131,6 +133,29 @@ pub fn inspection_table(document: &OfxDocument) -> (Vec<String>, Vec<Vec<String>
         })
         .collect();
     (headers, rows)
+}
+
+/// The statement's accounts in file order, as [`OfxStatement::account_reference`]
+/// names them, each with how many transactions it has. An account with no
+/// transactions, or with a blank reference, is left out.
+pub fn statement_accounts(document: &OfxDocument) -> Vec<(String, usize)> {
+    let mut accounts: Vec<(String, usize)> = Vec::new();
+    let mut positions: HashMap<&str, usize> = HashMap::new();
+    for statement in &document.statements {
+        let reference = crate::js::trim(statement.account_reference());
+        let count = statement.transactions.len();
+        if reference.is_empty() || count == 0 {
+            continue;
+        }
+        match positions.get(reference) {
+            Some(&position) => accounts[position].1 += count,
+            None => {
+                positions.insert(reference, accounts.len());
+                accounts.push((reference.to_string(), count));
+            }
+        }
+    }
+    accounts
 }
 
 /// Every transaction with its statement, in file order.

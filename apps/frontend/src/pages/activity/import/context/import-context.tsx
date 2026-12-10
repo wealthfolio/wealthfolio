@@ -18,6 +18,7 @@ import type {
   ImportMappingData,
   ImportTemplateScope,
   NewAsset,
+  StatementAccount,
   StatementFormat,
   UnsupportedStatement,
 } from "@/lib/types";
@@ -199,6 +200,8 @@ export interface ImportState {
   detectedImporters: string[];
   // A built-in importer source's other export, which no importer reads
   unsupportedStatement: UnsupportedStatement | null;
+  // A typed statement's accounts, as the parse reports them
+  statementAccounts: StatementAccount[];
   mapping: ImportMappingData | null;
   draftActivities: DraftActivity[];
   assetPreviewItems: ImportAssetPreviewItem[];
@@ -250,6 +253,7 @@ const INITIAL_STATE: ImportState = {
   skippedRowIndexes: [],
   detectedImporters: [],
   unsupportedStatement: null,
+  statementAccounts: [],
   mapping: null,
   draftActivities: [],
   assetPreviewItems: [],
@@ -287,6 +291,7 @@ export type ImportAction =
         rows: string[][];
         detectedImporters?: string[];
         unsupportedStatement?: UnsupportedStatement;
+        statementAccounts?: StatementAccount[];
       };
     }
   | { type: "SET_SKIPPED_ROWS"; payload: number[] }
@@ -440,6 +445,7 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         skippedRowIndexes: [],
         detectedImporters: action.payload.detectedImporters ?? [],
         unsupportedStatement: action.payload.unsupportedStatement ?? null,
+        statementAccounts: action.payload.statementAccounts ?? [],
       };
 
     case "SET_SKIPPED_ROWS":

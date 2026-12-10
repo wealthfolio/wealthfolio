@@ -667,6 +667,8 @@ export interface ParsedStatement {
   format?: StatementFormat;
   /** Another export from a built-in importer's source, which it doesn't read. */
   unsupportedStatement?: UnsupportedStatement;
+  /** A typed statement's accounts in file order; absent for a table. */
+  statementAccounts?: StatementAccount[];
 }
 
 /** A file from a built-in importer's source that the importer doesn't read. */
@@ -675,6 +677,13 @@ export interface UnsupportedStatement {
   importer: string;
   /** What the file is, such as `schwabEquityAwards`. */
   kind: string;
+}
+
+/** An account a typed statement holds transactions for. */
+export interface StatementAccount {
+  /** The account number as the statement writes it. */
+  reference: string;
+  transactionCount: number;
 }
 
 /** Typed statement formats the parse call can report. */
