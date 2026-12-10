@@ -19,7 +19,8 @@ struct AmountText: View {
     }
 }
 
-/// A gain amount and/or percentage, colored by sign.
+/// A gain amount and/or percentage, colored by sign. Both together are
+/// split by a hairline, as on the web.
 struct GainText: View {
     @Environment(AppModel.self) private var app
     let amount: Decimal?
@@ -27,21 +28,29 @@ struct GainText: View {
     let currency: String
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
             if amount != nil || percent == nil {
                 Text(app.formatter.signedAmount(amount, currency: currency))
             }
+            if amount != nil, percent != nil {
+                Rectangle()
+                    .fill(Theme.secondary)
+                    .frame(width: 1)
+                    .frame(maxHeight: .infinity)
+            }
             if let percent {
-                Text(amount == nil ? app.formatter.percent(percent) : "(\(app.formatter.percent(percent)))")
+                Text(app.formatter.percent(percent))
             }
         }
+        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
         .monospacedDigit()
         .foregroundStyle(GainText.color(for: amount ?? percent))
     }
 
     static func color(for value: Decimal?) -> Color {
-        guard let value, value != 0 else { return .secondary }
-        return value > 0 ? .green : .red
+        guard let value, value != 0 else { return Theme.mutedForeground }
+        return value > 0 ? Theme.gain : Theme.loss
     }
 }
 
@@ -56,7 +65,8 @@ struct ErrorStateView: View {
             Text(message)
         } actions: {
             Button(L10n.t("native:retry"), action: retry)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
+                .foregroundStyle(Theme.primaryForeground)
         }
     }
 }
@@ -84,12 +94,11 @@ struct PeriodPicker: View {
     @Binding var period: ChartPeriod
 
     var body: some View {
-        Picker(L10n.t("native:date"), selection: $period) {
-            ForEach(Labels.periods, id: \.self) { period in
-                Text(verbatim: Labels.period(period)).tag(period)
-            }
-        }
-        .pickerStyle(.segmented)
+        ChipPicker(
+            options: Labels.periods.map { (value: $0, label: Labels.period($0)) },
+            selection: $period
+        )
+        .accessibilityLabel(L10n.t("native:date"))
     }
 }
 
@@ -107,13 +116,40 @@ struct PrivacyToggle: View {
     }
 }
 
+/// The eye beside a hero figure, as on the web dashboard.
+struct InlinePrivacyToggle: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Button {
+            app.hidesAmounts.toggle()
+        } label: {
+            Image(systemName: app.hidesAmounts ? "eye" : "eye.slash")
+                .font(.body)
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.t("native:privacy_mode"))
+        .accessibilityAddTraits(app.hidesAmounts ? .isSelected : [])
+        .sensoryFeedback(.selection, trigger: app.hidesAmounts)
+    }
+}
+
 /// Small activity row used by the activity list and account detail.
 struct ActivityRow: View {
     let activity: ActivityRecord
     let timeZone: TimeZone
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: Self.symbol(for: activity.activityType))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.foreground)
+                .frame(width: 36, height: 36)
+                .background(Theme.secondary, in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(Labels.activityType(activity.activityType))
                     .font(.headline)
@@ -122,15 +158,33 @@ struct ActivityRow: View {
                     .filter { !$0.isEmpty }
                     .joined(separator: " · "))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 AmountText(value: displayAmount, currency: activity.currency)
+                    .font(.body.weight(.semibold))
                 Text(CalendarDay(instant: activity.date, in: timeZone)?.formatted() ?? "")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.mutedForeground)
             }
+        }
+    }
+
+    /// An icon per activity type; the label beside it says the type.
+    static func symbol(for type: String) -> String {
+        switch type.uppercased() {
+        case "BUY": "plus"
+        case "SELL": "minus"
+        case "DIVIDEND": "dollarsign"
+        case "INTEREST": "percent"
+        case "DEPOSIT", "TRANSFER_IN": "arrow.down"
+        case "WITHDRAWAL", "TRANSFER_OUT": "arrow.up"
+        case "FEE": "receipt"
+        case "TAX": "building.columns"
+        case "SPLIT": "arrow.triangle.branch"
+        default: "circle"
         }
     }
 

@@ -11,12 +11,14 @@ struct ChartPoint: Identifiable, Equatable {
 }
 
 /// Line + area chart with scrubbing: drag to read a day's value, with a
-/// selection haptic on each new day.
+/// selection haptic on each new day. As on the web, the line takes the gain
+/// color above zero and the loss color below it, over a fading wash, with no
+/// axes unless asked for.
 struct ValueChart: View {
     @Environment(AppModel.self) private var app
     let points: [ChartPoint]
     let format: (Decimal) -> String
-    var tint: Color = .accentColor
+    var showsAxis = false
 
     @State private var selectedDate: Date?
 
@@ -25,56 +27,111 @@ struct ValueChart: View {
         return points.min { abs($0.day.date.timeIntervalSince(selectedDate)) < abs($1.day.date.timeIntervalSince(selectedDate)) }
     }
 
+    private var values: [Double] { points.map { NSDecimalNumber(decimal: $0.value).doubleValue } }
+
+    /// The plotted range, padded so the line does not touch the edges.
+    private var domain: ClosedRange<Double> {
+        let low = values.min() ?? 0
+        let high = values.max() ?? 0
+        let pad = max((high - low) * 0.08, abs(high) * 0.002, 0.0001)
+        return (low - pad)...(high + pad)
+    }
+
+    /// Top-to-bottom: gain above zero, loss below.
+    private var lineStyle: LinearGradient {
+        let range = domain
+        let zero = range.upperBound <= 0 ? 0 : range.lowerBound >= 0 ? 1 : range.upperBound / (range.upperBound - range.lowerBound)
+        return LinearGradient(
+            stops: [
+                .init(color: Theme.gain, location: 0),
+                .init(color: Theme.gain, location: zero),
+                .init(color: Theme.loss, location: zero),
+                .init(color: Theme.loss, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    private var fillColor: Color { (values.last ?? 0) < 0 ? Theme.loss : Theme.gain }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let selected {
-                HStack {
-                    Text(format(selected.value)).font(.headline).monospacedDigit()
+            HStack {
+                if let selected {
+                    Text(app.hidesAmounts ? "" : format(selected.value)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     Spacer()
-                    Text(selected.day.formatted()).font(.caption).foregroundStyle(.secondary)
+                    Text(selected.day.formatted()).font(.caption).foregroundStyle(Theme.mutedForeground)
                 }
             }
-            Chart(points) { point in
-                AreaMark(
-                    x: .value("Date", point.day.date),
-                    y: .value("Value", NSDecimalNumber(decimal: point.value).doubleValue)
+            .frame(height: 18)
+            .padding(.horizontal, showsAxis ? 0 : Theme.pageInset)
+            chart
+        }
+    }
+
+    private var chart: some View {
+        let range = domain
+        return Chart(points) { point in
+            let value = NSDecimalNumber(decimal: point.value).doubleValue
+            AreaMark(
+                x: .value("Date", point.day.date),
+                yStart: .value("Base", range.lowerBound),
+                yEnd: .value("Value", value)
+            )
+            .foregroundStyle(
+                LinearGradient(
+                    stops: [
+                        .init(color: fillColor.opacity(0.2), location: 0.05),
+                        .init(color: fillColor.opacity(0.12), location: 0.7),
+                        .init(color: fillColor.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-                .foregroundStyle(tint.opacity(0.15).gradient)
-                .interpolationMethod(.monotone)
-                LineMark(
+            )
+            .interpolationMethod(.monotone)
+            LineMark(
+                x: .value("Date", point.day.date),
+                y: .value("Value", value)
+            )
+            .foregroundStyle(lineStyle)
+            .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+            .interpolationMethod(.monotone)
+            if let selected, selected == point {
+                RuleMark(x: .value("Date", point.day.date))
+                    .foregroundStyle(Theme.border)
+                PointMark(
                     x: .value("Date", point.day.date),
-                    y: .value("Value", NSDecimalNumber(decimal: point.value).doubleValue)
+                    y: .value("Value", value)
                 )
-                .foregroundStyle(tint)
-                .interpolationMethod(.monotone)
-                if let selected, selected == point {
-                    RuleMark(x: .value("Date", point.day.date))
-                        .foregroundStyle(.secondary.opacity(0.5))
-                    PointMark(
-                        x: .value("Date", point.day.date),
-                        y: .value("Value", NSDecimalNumber(decimal: point.value).doubleValue)
-                    )
-                    .foregroundStyle(tint)
-                }
+                .symbolSize(40)
+                .foregroundStyle(value < 0 ? Theme.loss : Theme.gain)
             }
-            .chartXSelection(value: $selectedDate)
-            // Points are calendar days at UTC midnight: label them in UTC.
-            .environment(\.timeZone, TimeZone(identifier: "UTC") ?? .gmt)
-            .chartYAxis {
-                AxisMarks(position: .trailing) { value in
-                    AxisGridLine()
+        }
+        .chartXSelection(value: $selectedDate)
+        // Points are calendar days at UTC midnight: label them in UTC.
+        .environment(\.timeZone, TimeZone(identifier: "UTC") ?? .gmt)
+        .chartXAxis(.hidden)
+        .chartYAxis {
+            if showsAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine().foregroundStyle(Theme.border)
                     AxisValueLabel {
                         if let number = value.as(Double.self) {
                             Text(app.hidesAmounts ? "" : format(Decimal(number)))
+                                .foregroundStyle(Theme.mutedForeground)
                         }
                     }
                 }
             }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .sensoryFeedback(.selection, trigger: selected?.day)
-            .frame(minHeight: 200)
-            .accessibilityChartDescriptor(self)
         }
+        .chartYScale(domain: range)
+        .sensoryFeedback(.selection, trigger: selected?.day)
+        // Time runs left to right in every language, as on the web.
+        .environment(\.layoutDirection, .leftToRight)
+        .frame(minHeight: 200)
+        .accessibilityChartDescriptor(self)
     }
 }
 
