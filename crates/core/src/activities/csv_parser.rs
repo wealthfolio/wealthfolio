@@ -518,7 +518,9 @@ fn shape_records(
         )));
     }
 
-    let working_records: Vec<Vec<String>> = all_records[start_index..end_index].to_vec();
+    let mut working_records = all_records;
+    working_records.truncate(end_index);
+    working_records.drain(..start_index);
 
     // Filter empty rows if configured
     let filtered_records: Vec<Vec<String>> = if skip_empty {
@@ -704,6 +706,21 @@ mod tests {
 
         assert_eq!(result.rows.len(), 2);
         assert_eq!(result.rows[1], vec!["Bob", "25"]);
+    }
+
+    #[test]
+    fn test_skip_top_and_bottom_rows() {
+        let content = b"Some title\nname,age\nAlice,30\nBob,25\nTotal,55\nGenerated today";
+        let config = ParseConfig {
+            skip_top_rows: Some(1),
+            skip_bottom_rows: Some(2),
+            ..Default::default()
+        };
+
+        let result = parse_statement(content, &config).unwrap();
+
+        assert_eq!(result.headers, vec!["name", "age"]);
+        assert_eq!(result.rows, vec![vec!["Alice", "30"], vec!["Bob", "25"]]);
     }
 
     #[test]
