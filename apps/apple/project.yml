@@ -74,13 +74,10 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-    entitlements:
-      path: App/Supporting/Wealthfolio-iOS.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.teymz.wealthfolio
 
-  # Builds the same shell for the Mac. Not a release target yet.
+  # Builds the same shell for the Mac. Not a release target yet. Like the
+  # desktop app's DMG it ships outside the Mac App Store, unsandboxed, so it
+  # opens the desktop app's data folder in place.
   Wealthfolio-macOS:
     templates: [WealthfolioApp]
     platform: macOS
@@ -89,13 +86,6 @@ targets:
         PRODUCT_NAME: Wealthfolio
         PRODUCT_BUNDLE_IDENTIFIER: com.teymz.wealthfolio.native.mac
         ENABLE_HARDENED_RUNTIME: YES
-    entitlements:
-      path: App/Supporting/Wealthfolio-macOS.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.network.client: true
-        com.apple.security.application-groups:
-          - group.com.teymz.wealthfolio
 
 schemes:
   Wealthfolio-iOS:

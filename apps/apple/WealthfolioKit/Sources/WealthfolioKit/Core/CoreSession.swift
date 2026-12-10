@@ -1,29 +1,23 @@
 import Foundation
 import WealthfolioBridge
 
-/// Where the native app keeps its database: the App Group container, so a
-/// future widget extension can open the same file. Falls back to Application
-/// Support when the entitlement is missing (e.g. an unsigned debug build).
+/// The app's data folder, laid out as the desktop app's (`profiles.json`,
+/// `app.db`, `profiles/<id>/`) and in the same place: Application Support
+/// under the bundle identifier, where Tauri keeps its `app_data_dir`. Under
+/// the desktop app's bundle identifier the native app opens that data in place.
 public enum DataLocation {
-    public static let appGroupIdentifier = "group.com.teymz.wealthfolio"
+    /// Selects the folder and the keychain namespace, as on desktop.
+    public static var appIdentifier: String {
+        Bundle.main.bundleIdentifier ?? "com.teymz.wealthfolio.native"
+    }
 
     public static func directory(fileManager: FileManager = .default) throws -> URL {
-        let base: URL
-        if let group = fileManager.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupIdentifier
-        ) {
-            base = group
-                .appending(path: "Library", directoryHint: .isDirectory)
-                .appending(path: "Application Support", directoryHint: .isDirectory)
-        } else {
-            base = try fileManager.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-        }
-        let directory = base.appending(path: "Wealthfolio", directoryHint: .isDirectory)
+        let directory = try fileManager.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ).appending(path: appIdentifier, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -57,12 +51,20 @@ public final class CoreSession: Sendable {
         core.setEventListener(listener: CoreEventRelay(continuation: continuation))
     }
 
-    /// Opens the database (creating and migrating it on first launch) off the
-    /// main thread.
-    public static func open(marketDataEnabled: Bool = true) async throws -> CoreSession {
+    /// Opens a profile's database (creating and migrating it on first launch)
+    /// off the main thread. With no `profileId` the only profile opens, as on
+    /// desktop; otherwise `BridgeError.Profile` says what is needed.
+    public static func open(
+        profileId: String? = nil,
+        password: String? = nil,
+        marketDataEnabled: Bool = true
+    ) async throws -> CoreSession {
         let directory = try DataLocation.directory()
         let config = CoreConfig(
             dataDir: directory.path(percentEncoded: false),
+            appIdentifier: DataLocation.appIdentifier,
+            profileId: profileId,
+            password: password,
             marketDataEnabled: marketDataEnabled
         )
         let core = try await Task.detached(priority: .userInitiated) {
@@ -70,4 +72,15 @@ public final class CoreSession: Sendable {
         }.value
         return CoreSession(core: core)
     }
+}
+
+/// The profiles in the app's data folder, for the chooser.
+public func availableProfiles() async throws -> [ProfileInfo] {
+    let directory = try DataLocation.directory()
+    return try await Task.detached(priority: .userInitiated) {
+        try listProfiles(
+            dataDir: directory.path(percentEncoded: false),
+            appIdentifier: DataLocation.appIdentifier
+        )
+    }.value
 }

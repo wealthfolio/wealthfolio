@@ -33,7 +33,7 @@ public func displayMessage(for error: any Error) -> String {
         switch bridgeError {
         case .Validation(let message), .Setup(let message):
             return message
-        case .Core(_, let message):
+        case .Core(_, let message), .Profile(_, let message):
             return message
         case .Cancelled:
             return L10n.t("native:error_title")

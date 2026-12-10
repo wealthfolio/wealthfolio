@@ -13,6 +13,11 @@ struct RootView: View {
             ErrorStateView(message: message) {
                 Task { await app.start() }
             }
+        case .chooseProfile(let profiles):
+            ProfileChooserView(profiles: profiles)
+        case .unlock(let profile, let message):
+            UnlockProfileView(profile: profile, message: message)
+                .id(profile.id)
         case .onboarding:
             OnboardingView()
         case .ready:

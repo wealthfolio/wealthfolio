@@ -21,7 +21,6 @@ apps/apple/
     Components/               amounts and gains (privacy-aware), states, period picker, chart
     Onboarding/ Dashboard/ Holdings/ Accounts/ Activities/ Performance/ Settings/
     Resources/                asset catalog; Localizable.xcstrings is generated here
-    Supporting/               entitlements (App Group)
   WealthfolioKit/             Swift package: bindings, session, view models, formatting
     WealthfolioBridgeFFI.xcframework                 generated
     Sources/WealthfolioBridge/WealthfolioBridge.swift   generated
@@ -65,13 +64,9 @@ Steps, from the repository root:
 
 4. Set up signing for each target under Signing & Capabilities:
    1. Choose your team.
-   2. The App Group `group.com.teymz.wealthfolio` must exist for that team.
-      If you use another group, also change `DataLocation.appGroupIdentifier`
-      in `WealthfolioKit/Sources/WealthfolioKit/Core/CoreSession.swift`.
-   3. The bundle identifiers (`com.teymz.wealthfolio.native` and `.mac`) are
-      placeholders.
-
-   Without an App Group the app falls back to Application Support.
+   2. The bundle identifiers (`com.teymz.wealthfolio.native` and `.mac`) are
+      placeholders. The bundle identifier also picks the data folder and the
+      keychain namespace, so these builds never touch the desktop app's data.
 
 5. Run the `Wealthfolio-iOS` scheme on an iPhone simulator. `Wealthfolio-macOS`
    builds the same shell for the Mac.
@@ -94,9 +89,12 @@ missing symbols, add the missing system framework or library to the
 
 ## How it fits together
 
-- **Data.** `CoreSession.open()` opens the core off the main thread with the
-  App Group directory as `data_dir`. The core creates `app.db` there and runs
-  the same migrations as desktop.
+- **Data.** `CoreSession.open()` opens the core off the main thread with
+  Application Support/`<bundle id>` as `data_dir`: the desktop app's data
+  folder and layout (`profiles.json`, `app.db`, `profiles/<id>/`). The bridge
+  opens it through the core's `ProfileRegistry`, so profiles, encrypted
+  databases and profile passwords work as on desktop. The Mac app is not
+  sandboxed, like the desktop DMG.
 - **Calls and events.** Each view model calls the generated async API. The
   core's progress events (`CoreEventListener`) arrive as an `AsyncStream`.
   `AppModel` turns "portfolio updated" into a `dataVersion` bump, and each

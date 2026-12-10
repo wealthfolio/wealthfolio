@@ -72,6 +72,8 @@ ICONS = {
     "ph-caret-down": ("ph", "CaretDown", "bold"),
     "ph-funnel": ("ph", "FunnelSimple"),
     "ph-stack": ("ph", "Stack"),
+    # Profile chooser: a locked profile.
+    "ph-lock": ("ph", "Lock"),
     # Pointing forward: mirrored in right-to-left languages.
     "ph-caret-right": ("ph", "CaretRight", "bold"),
     "ph-arrow-right": ("ph", "ArrowRight", "bold"),

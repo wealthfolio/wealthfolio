@@ -1,0 +1,91 @@
+import SwiftUI
+import WealthfolioBridge
+import WealthfolioKit
+
+/// The desktop app's profile chooser: shown when the data folder holds
+/// several profiles.
+struct ProfileChooserView: View {
+    @Environment(AppModel.self) private var app
+    let profiles: [ProfileInfo]
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(L10n.t("common:profiles.chooseProfile"))
+                .font(.title2.weight(.semibold))
+            VStack(spacing: 8) {
+                ForEach(profiles, id: \.id) { profile in
+                    Button {
+                        Task { await app.choose(profile) }
+                    } label: {
+                        HStack {
+                            Text(profile.name)
+                            Spacer()
+                            if profile.lockEnabled {
+                                Image("ph-lock")
+                                    .foregroundStyle(Theme.mutedForeground)
+                                    .accessibilityLabel(L10n.t("common:profiles.password"))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .frame(maxWidth: 360)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Asks for a locked profile's password or recovery code, as the desktop
+/// unlock screen does. The core checks it; nothing is stored here.
+struct UnlockProfileView: View {
+    @Environment(AppModel.self) private var app
+    let profile: ProfileInfo
+    let message: String?
+    @State private var password = ""
+    @State private var isUnlocking = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(L10n.t("common:profiles.unlockLabel", profile.name))
+                .font(.title2.weight(.semibold))
+            SecureField(L10n.t("common:profiles.enterPassword"), text: $password)
+                .textContentType(.password)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 320)
+                .onSubmit(unlock)
+            if let message {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(Theme.destructive)
+            }
+            Button(L10n.t("common:profiles.unlock"), action: unlock)
+                .buttonStyle(.glassProminent)
+                .foregroundStyle(Theme.primaryForeground)
+                .disabled(password.isEmpty || isUnlocking)
+            Button(L10n.t("common:profiles.backToProfiles")) {
+                Task { await app.showProfiles() }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.mutedForeground)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func unlock() {
+        guard !password.isEmpty, !isUnlocking else { return }
+        isUnlocking = true
+        let entered = password
+        password = ""
+        Task {
+            await app.start(profile: profile, password: entered)
+            isUnlocking = false
+        }
+    }
+}

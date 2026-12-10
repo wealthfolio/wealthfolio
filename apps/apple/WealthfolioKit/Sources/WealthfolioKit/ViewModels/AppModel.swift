@@ -10,6 +10,10 @@ public final class AppModel {
     public enum Phase: Equatable {
         case launching
         case failed(String)
+        /// Several profiles and none chosen yet, as the desktop chooser.
+        case chooseProfile([ProfileInfo])
+        /// A locked profile needs its password; `message` explains a failed try.
+        case unlock(ProfileInfo, message: String?)
         case onboarding
         case ready
     }
@@ -51,11 +55,12 @@ public final class AppModel {
     public var baseCurrency: String { settings?.baseCurrency ?? "USD" }
 
     /// Opens the core, then decides between first-run setup and the app.
-    public func start() async {
+    /// Without a profile it opens the only one, as desktop startup does.
+    public func start(profile: ProfileInfo? = nil, password: String? = nil) async {
         guard session == nil else { return }
         phase = .launching
         do {
-            let session = try await CoreSession.open()
+            let session = try await CoreSession.open(profileId: profile?.id, password: password)
             self.session = session
             listen(to: session.events)
             let settings = try await session.core.getSettings()
@@ -64,8 +69,46 @@ public final class AppModel {
             if settings.onboardingCompleted {
                 refreshInBackground()
             }
+        } catch BridgeError.Profile(let code, let message) {
+            await showProfileStep(code: code, message: message, profile: profile)
         } catch {
             phase = .failed(displayMessage(for: error))
+        }
+    }
+
+    /// Opens the chosen profile, asking for its password first when it has one.
+    public func choose(_ profile: ProfileInfo) async {
+        if profile.lockEnabled {
+            phase = .unlock(profile, message: nil)
+        } else {
+            await start(profile: profile)
+        }
+    }
+
+    public func showProfiles() async {
+        await showProfileStep(code: "PROFILE_CHOICE_REQUIRED", message: "", profile: nil)
+    }
+
+    private func showProfileStep(code: String, message: String, profile: ProfileInfo?) async {
+        let profiles: [ProfileInfo]
+        do {
+            profiles = try await availableProfiles()
+        } catch {
+            phase = .failed(displayMessage(for: error))
+            return
+        }
+        switch code {
+        case "PROFILE_CHOICE_REQUIRED":
+            phase = .chooseProfile(profiles)
+        case "PROFILE_LOCKED", "PROFILE_PASSWORD_INVALID", "PROFILE_COOLDOWN":
+            // The only profile was locked when none was named.
+            guard let locked = profile ?? (profiles.count == 1 ? profiles.first : nil) else {
+                phase = .chooseProfile(profiles)
+                return
+            }
+            phase = .unlock(locked, message: code == "PROFILE_LOCKED" ? nil : message)
+        default:
+            phase = .failed(message)
         }
     }
 
