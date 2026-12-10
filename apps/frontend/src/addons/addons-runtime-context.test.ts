@@ -766,6 +766,33 @@ describe("addon redirect flows on the web build", () => {
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
 
+  it("registers nothing for a call the dialog refuses, so the waiting relay keeps its flow", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const first = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+
+    await expect(
+      api.navigation.startRedirectFlow({
+        url: "https://auth.provider.example/start",
+        state: "state-fedcba9876543210",
+      }),
+    ).rejects.toThrow("Another external URL is already waiting for confirmation");
+    expect(web.register).toHaveBeenCalledExactlyOnceWith("bank-addon", STATE);
+
+    finishRegistration("flow-1");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()?.preparing).toBeUndefined());
+    web.poll.mockResolvedValueOnce({ status: "completed", result: { code: CODE, state: STATE } });
+    settleAddonExternalUrlConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(1));
+    pollAddonRedirectRelaysNow();
+
+    await expect(first).resolves.toEqual({ code: CODE, state: STATE });
+    expect(web.release).not.toHaveBeenCalled();
+  });
+
   it("closes the dialog and opens nothing when the relay cannot register", async () => {
     const api = createAddonHostAPI("bank-addon", permissions, options);
     const flow = api.navigation.startRedirectFlow({

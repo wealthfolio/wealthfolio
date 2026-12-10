@@ -21,7 +21,7 @@ and this project adheres to
   `errorDescription` of the provider's redirect back to the address
   `ctx.api.navigation.getRedirectUri()` returns:
   `wealthfolio://addon/<addon-id>/callback` in the desktop app,
-  `https://<instance>/addon-callback/<addon-id>` on the web build, where the
+  `<instance-origin>/addon-callback/<addon-id>` on the web build, where the
   provider answers in the query string and the user registers that address with
   it. Not available in the mobile app. It needs `startRedirectFlow` in the
   `external-links` permission, applies the `openExternal` checks and

@@ -111,6 +111,10 @@ export function reserveAddonRedirectRelay(
   if (!isWeb) {
     return undefined;
   }
+  // The server forgets this addon's waiting flow once the new relay registers,
+  // even if the user then declines: end it here too, so a poll answer still
+  // on its way cannot deliver to it.
+  endFlow(addonId, new Error("Another sign-in replaced this one"));
   const flowId = registerAddonRedirectFlow(addonId, state);
   // The server's error stays out of the message the addon receives.
   const ready = flowId.then(

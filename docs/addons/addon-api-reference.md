@@ -229,8 +229,11 @@ Returns the address a sign-in provider must send the user back to for
 `startRedirectFlow`, with your manifest `id`. It needs no permission.
 
 - Desktop app: `wealthfolio://addon/<addon-id>/callback`.
-- Web build: `https://<your-instance>/addon-callback/<addon-id>`, on the origin
-  the user opened Wealthfolio from. Each instance has its own address.
+- Web build: `<instance-origin>/addon-callback/<addon-id>`, on the origin the
+  user opened Wealthfolio from, such as
+  `https://wealthfolio.example.com/addon-callback/<addon-id>`. An instance
+  served over plain HTTP gives an `http://` address. Each instance has its own
+  address.
 
 #### `startRedirectFlow(options: { url: string; state: string }): Promise<RedirectFlowResult>`
 
