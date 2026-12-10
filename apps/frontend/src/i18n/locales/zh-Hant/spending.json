@@ -1349,6 +1349,7 @@
     "title": "建立規則",
     "description": "規則會為銀行文字包含其詞語的交易（包括新交易）設定收款方。會同時變更其他交易的規則預設不勾選。",
     "rule": "文字包含「{{pattern}}」：設定收款方",
+    "previewFailed": "無法檢查它符合的交易。",
     "include": "為 {{name}} 建立規則",
     "create_one": "建立 {{count}} 條規則",
     "create_other": "建立 {{count}} 條規則",

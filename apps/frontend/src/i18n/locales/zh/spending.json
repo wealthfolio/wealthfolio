@@ -1338,6 +1338,7 @@
     "title": "创建规则",
     "description": "规则会为银行文本包含其词语的交易（包括新交易）设置收款方。会同时更改其他交易的规则默认不勾选。",
     "rule": "文本包含“{{pattern}}”：设置收款方",
+    "previewFailed": "无法检查它匹配的交易。",
     "include": "为 {{name}} 创建规则",
     "create_one": "创建 {{count}} 条规则",
     "create_other": "创建 {{count}} 条规则",

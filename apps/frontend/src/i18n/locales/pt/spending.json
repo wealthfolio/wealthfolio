@@ -1430,6 +1430,7 @@
     "title": "Criar regras",
     "description": "Uma regra atribui o beneficiário às transações cujo texto bancário contém as suas palavras, incluindo as novas. Uma regra que também alteraria outras transações começa desmarcada.",
     "rule": "O texto contém “{{pattern}}”: atribui o beneficiário",
+    "previewFailed": "Não foi possível verificar o que ela encontra.",
     "include": "Criar uma regra para {{name}}",
     "create_one": "Criar {{count}} regra",
     "create_many": "Criar {{count}} regras",

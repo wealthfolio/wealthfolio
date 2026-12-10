@@ -1430,6 +1430,7 @@
     "title": "Crea regole",
     "description": "Una regola assegna il beneficiario alle transazioni il cui testo bancario contiene le sue parole, anche a quelle nuove. Una regola che cambierebbe anche altre transazioni parte non selezionata.",
     "rule": "Il testo contiene «{{pattern}}»: assegna il beneficiario",
+    "previewFailed": "Impossibile verificare quali transazioni trova.",
     "include": "Crea una regola per {{name}}",
     "create_one": "Crea {{count}} regola",
     "create_many": "Crea {{count}} regole",

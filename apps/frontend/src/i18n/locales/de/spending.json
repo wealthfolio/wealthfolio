@@ -1349,6 +1349,7 @@
     "title": "Regeln erstellen",
     "description": "Eine Regel setzt den Empfänger bei Transaktionen, deren Banktext ihre Wörter enthält, auch bei neuen. Eine Regel, die auch andere Transaktionen ändern würde, ist zunächst nicht ausgewählt.",
     "rule": "Text enthält „{{pattern}}“: setzt den Empfänger",
+    "previewFailed": "Die Treffer konnten nicht geprüft werden.",
     "include": "Regel für {{name}} erstellen",
     "create_one": "{{count}} Regel erstellen",
     "create_other": "{{count}} Regeln erstellen",
