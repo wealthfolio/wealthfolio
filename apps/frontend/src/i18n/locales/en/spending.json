@@ -1196,7 +1196,7 @@
     "mergeTitle": "Merge {{name}}",
     "mergeInto": "Merge into",
     "mergeDescription": "The transactions and rules of {{name}} will show the payee you choose, which keeps its name and logo. {{name}} will no longer be listed. This can't be undone.",
-    "mergeRules": "These rules will then also apply to the chosen payee's transactions:",
+    "mergeRules": "These rules will then refer to the chosen payee:",
     "merged": "{{name}} merged into {{target}}",
     "deleteTitle": "Delete {{name}}?",
     "deleteTransactions": "Its transactions stay, without a payee.",

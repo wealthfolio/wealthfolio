@@ -555,9 +555,9 @@ it("offers to merge instead of taking another payee's name", async () => {
   await user.click(screen.getByRole("button", { name: "Merge with it" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("Merge Corner Cafe")).toBeInTheDocument();
-  // Its rules then also set or match the payee it is merged into.
+  // Its rules then set or match the payee it is merged into.
   expect(
-    await dialog.findByText("These rules will then also apply to the chosen payee's transactions:"),
+    await dialog.findByText("These rules will then refer to the chosen payee:"),
   ).toBeInTheDocument();
   expect(dialog.getByRole("listitem")).toHaveTextContent("Corner rule");
   await user.click(dialog.getByRole("button", { name: "Merge" }));

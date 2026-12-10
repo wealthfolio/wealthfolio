@@ -1258,7 +1258,7 @@
     "mergeTitle": "Combinar {{name}}",
     "mergeInto": "Combinar en",
     "mergeDescription": "Las transacciones y reglas de {{name}} mostrarán el beneficiario que elijas, que conserva su nombre y logotipo. {{name}} dejará de aparecer en la lista. Esta acción no se puede deshacer.",
-    "mergeRules": "Estas reglas se aplicarán también a las transacciones del beneficiario que elijas:",
+    "mergeRules": "Estas reglas pasarán a referirse al beneficiario que elijas:",
     "merged": "{{name}} se combinó en {{target}}",
     "deleteTitle": "¿Eliminar {{name}}?",
     "deleteTransactions": "Sus transacciones se conservan, sin beneficiario.",

@@ -255,11 +255,15 @@ pub fn is_transfer_text(text: &str) -> bool {
     }
     text.push_str(rest);
     let text = text.to_lowercase();
+    // A reference among the leading words is skipped, as a payee's name
+    // skips it.
     text.split(|c: char| c.is_whitespace() || c == '*' || c == '#')
-        .map(clean)
-        .filter(|word| !word.is_empty() && !NOISE.contains(word))
-        .take_while(|word| GENERIC.contains(word))
-        .any(|word| TRANSFER_WORDS.contains(&word))
+        .filter(|word| !clean(word).is_empty())
+        .take_while(|word| {
+            let clean = clean(word);
+            NOISE.contains(&clean) || GENERIC.contains(&clean) || is_reference(word)
+        })
+        .any(|word| TRANSFER_WORDS.contains(&clean(word)))
 }
 
 /// The brand the longest run of leading words names.
@@ -607,6 +611,7 @@ mod tests {
             "INTERAC E-TRANSFER 123456 ROSS SMITH",
             "POS XFER *JOHN",
             "[card 4021] TRANSFERRED TO SAVINGS",
+            "ONLINE #0042 TRANSFER TO SAVINGS",
         ] {
             assert!(is_transfer_text(text), "{text:?}");
         }
