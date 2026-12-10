@@ -129,7 +129,8 @@ pub fn find_before_migration(
     for name in names {
         let path = directory.join(name);
         // A pre-migration copy has migration history; an empty file opens
-        // as an empty database but has none.
+        // as an empty database but has none. Reuse gets the checks a new
+        // snapshot gets before publication; a failure writes a fresh one.
         let readable = path.to_str().is_some_and(|path| {
             DbAccess::new(path, access.key().cloned())
                 .connect_rusqlite()
@@ -140,6 +141,9 @@ pub fn find_before_migration(
                         |row| row.get::<_, i64>(0),
                     )
                     .is_ok_and(|applied| applied > 0)
+                        && super::maintenance::integrity_check(&conn).is_ok()
+                        && (!access.is_encrypted()
+                            || super::maintenance::cipher_integrity_check(&conn).is_ok())
                 })
         });
         if readable {
