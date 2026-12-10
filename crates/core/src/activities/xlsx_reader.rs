@@ -667,6 +667,24 @@ mod tests {
                 "<row r=\"4\">",
                 r#"<row r="4"><c r="A4" s="1"><v>46113</v></c>"#,
             ),
+            // And as a cell that stores the date as ISO text.
+            row(
+                5,
+                &[
+                    "",
+                    "Buy",
+                    "SMPL",
+                    "SAMPLE CORP",
+                    "5",
+                    "$30.00",
+                    "",
+                    "-$150.00",
+                ],
+            )
+            .replace(
+                "<row r=\"5\">",
+                r#"<row r="5"><c r="A5" t="d"><v>2026-04-01T00:00:00</v></c>"#,
+            ),
         ]
         .concat();
         let content = workbook(&[("Transactions", &rows)], &[]);
@@ -688,6 +706,7 @@ mod tests {
         // Text and typed dates are both local midnight, so they key alike.
         assert_eq!(buy.date, "2026-03-31T22:00:00.000Z");
         assert_eq!(statement.activities[1].date, buy.date);
+        assert_eq!(statement.activities[2].date, buy.date);
     }
 
     #[test]

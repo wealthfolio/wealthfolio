@@ -414,33 +414,47 @@ fn interpret_table(table: &StatementTable<'_>) -> Interpretation {
 /// A cancellation names the trade it reverses only by repeating it, so the
 /// trade with the same security, quantity, price and amount goes to review
 /// with it: importing one without the other books a trade that didn't
-/// happen. The nearest such trade in the file is taken, each one once.
+/// happen. Of the trades posted no later than the cancellation, the nearest
+/// in the file is taken, each one once.
 fn hold_cancelled_trades(
     columns: &Columns,
     table: &StatementTable<'_>,
     interpretation: &mut Interpretation,
     cancels: &[(usize, ActivityKind)],
 ) {
-    // The file's own cells: a bond's price is converted on the trade but not
-    // on its cancellation.
+    // The file's own cells, as numbers: a bond's price is converted on the
+    // trade but not on its cancellation, and a workbook may write $20 for
+    // $20.00.
     let facts = |row: &StatementRow| {
         let cells = &table.rows[row.source_row];
+        let number = |column| columns.unsigned(cells, column).map(|text| magnitude(&text));
         (
             js::upper(columns.text(cells, "Symbol")),
-            columns.unsigned(cells, "Quantity"),
-            columns.unsigned(cells, "Price"),
-            columns.unsigned(cells, "Amount"),
+            number("Quantity"),
+            number("Price"),
+            number("Amount"),
         )
+    };
+    let posted = |row: &StatementRow| match row.date {
+        Some(StatementDate::Local(date)) => Some(date),
+        _ => None,
     };
     let mut held = Vec::new();
     for (cancel, side) in cancels {
         let wanted = facts(&interpretation.rows[*cancel]);
+        let cancelled_on = posted(&interpretation.rows[*cancel]);
         let original = interpretation
             .rows
             .iter()
             .enumerate()
             .filter(|(index, row)| {
-                row.kind.as_ref() == Some(side) && !held.contains(index) && facts(row) == wanted
+                row.kind.as_ref() == Some(side)
+                    && !held.contains(index)
+                    && facts(row) == wanted
+                    && match (posted(row), cancelled_on) {
+                        (Some(traded), Some(cancelled)) => traded <= cancelled,
+                        _ => true,
+                    }
             })
             .min_by_key(|(index, _)| index.abs_diff(*cancel))
             .map(|(index, _)| index);
@@ -457,6 +471,18 @@ fn hold_cancelled_trades(
         interpretation
             .diagnostics
             .push(Diagnostic::UnknownType { source_row, raw });
+    }
+}
+
+/// A plain decimal without its trailing zeros: `20.00` and `20` are one
+/// number.
+fn magnitude(text: &str) -> String {
+    match text.split_once('.') {
+        Some((whole, fraction)) => match fraction.trim_end_matches('0') {
+            "" => whole.to_string(),
+            fraction => format!("{whole}.{fraction}"),
+        },
+        None => text.to_string(),
     }
 }
 
@@ -635,9 +661,11 @@ fn income_kind(income: Income) -> ActivityKind {
 }
 
 /// The first date of `MM/DD/YYYY` or `MM/DD/YYYY as of MM/DD/YYYY`, as a
-/// local date. A workbook's date cell reads as `YYYY-MM-DD`.
+/// local date. A workbook's date cell reads as `YYYY-MM-DD`, or as
+/// `YYYY-MM-DDTHH:MM:SS` when the cell stores the date as ISO text.
 fn posted_date(text: &str) -> Option<StatementDate> {
     let first = text.split_whitespace().next()?;
+    let first = first.split_once('T').map_or(first, |(date, _)| date);
     NaiveDate::parse_from_str(first, "%m/%d/%Y")
         .or_else(|_| NaiveDate::parse_from_str(first, "%Y-%m-%d"))
         .ok()
