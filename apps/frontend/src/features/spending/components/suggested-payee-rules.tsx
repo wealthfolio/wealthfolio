@@ -1,5 +1,5 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -21,7 +21,7 @@ import { getPayeesMatching, listPayees } from "../adapters/payees";
 import {
   createCategorizationRule,
   listCategorizationRules,
-  previewCategorizationRule,
+  previewCategorizationRuleCounts,
 } from "../adapters/rules";
 import { usePayeeIndex } from "../hooks/use-payees";
 import { indexPayees } from "../lib/payee";
@@ -59,6 +59,9 @@ export async function findSuggestedPayeeRules(payeeIds: string[]): Promise<Sugge
       : [];
   });
 }
+
+/** Rules one preview request reads at most, as the server allows. */
+const PREVIEW_BATCH = 1_000;
 
 /** The rule a suggestion describes: it sets the payee, and no category. */
 function suggestedRule(
@@ -149,16 +152,24 @@ export function SuggestedPayeeRulesDialog({
       rule: suggestedRule(suggestion, payee?.name ?? suggestion.pattern),
     };
   });
-  const previews = useQueries({
-    queries: rows.map(({ rule }) => ({
-      queryKey: [QueryKeys.SPENDING_RULES, "preview", JSON.stringify(rule)],
-      queryFn: () => previewCategorizationRule(rule),
-    })),
+  const rules = rows.map(({ rule }) => rule);
+  // One request reads the transactions once for every rule.
+  const previews = useQuery({
+    queryKey: [QueryKeys.SPENDING_RULES, "preview-counts", JSON.stringify(rules)],
+    queryFn: async () => {
+      const counts = [];
+      for (let start = 0; start < rules.length; start += PREVIEW_BATCH) {
+        counts.push(
+          ...(await previewCategorizationRuleCounts(rules.slice(start, start + PREVIEW_BATCH))),
+        );
+      }
+      return counts;
+    },
   });
   // Only what the user ticked or unticked; the rest follows its preview.
   const [choices, setChoices] = useState(() => new Map<string, boolean>());
   const ticked = (index: number) => {
-    const preview = previews[index].data;
+    const preview = previews.data?.[index];
     return (
       choices.get(rows[index].suggestion.payeeId) ??
       (preview?.otherPayeeCount === 0 && preview.withoutPayeeCount === 0)
@@ -193,7 +204,7 @@ export function SuggestedPayeeRulesDialog({
         </DialogHeader>
         <ul className="divide-border min-h-0 flex-1 divide-y overflow-y-auto rounded-lg border">
           {rows.map(({ suggestion, payee, rule }, index) => {
-            const preview = previews[index].data;
+            const preview = previews.data?.[index];
             const included = ticked(index);
             return (
               <li key={suggestion.payeeId} className="flex items-start gap-3 px-4 py-2.5">
@@ -220,7 +231,7 @@ export function SuggestedPayeeRulesDialog({
                       {t("spending:suggestedPayeeRules.rule", { pattern: suggestion.pattern })}
                     </p>
                     <p className="text-muted-foreground text-xs">
-                      {previews[index].isError
+                      {previews.isError
                         ? t("spending:suggestedPayeeRules.previewFailed")
                         : !preview
                           ? "…"

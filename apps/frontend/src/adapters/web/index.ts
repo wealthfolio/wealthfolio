@@ -274,6 +274,7 @@ export {
   isSpendingEnabled,
   listCategorizationRules,
   previewCategorizationRule,
+  previewCategorizationRuleCounts,
   rerunCategorizationRules,
   rerunCategorizationRulesDetailed,
   SPEND_CATEGORY_KIND_TO_TAXONOMY_ID,

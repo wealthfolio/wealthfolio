@@ -71,6 +71,21 @@ export const previewCategorizationRule = async (
   }
 };
 
+/**
+ * What each of these rules not yet saved would match, in their order, from
+ * one read of the spending transactions. Counts only: no example rows.
+ */
+export const previewCategorizationRuleCounts = async (
+  rules: NewCategorizationRule[],
+): Promise<RulePreview[]> => {
+  try {
+    return await invoke<RulePreview[]>("preview_categorization_rule_counts", { rules });
+  } catch (e) {
+    logger.error("Error previewing categorization rules.");
+    throw e;
+  }
+};
+
 export const updateCategorizationRule = async (
   id: string,
   patch: UpdateCategorizationRule,
