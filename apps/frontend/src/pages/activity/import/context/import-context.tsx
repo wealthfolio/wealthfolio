@@ -515,12 +515,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         draftActivities: state.draftActivities.map((draft) =>
           indexSet.has(draft.rowIndex) ? { ...draft, ...updates } : draft,
         ),
-        // Skipping and "import anyway" keep the last check. Unskipping sets
-        // rows back to valid unchecked, so they need a new check, as a single
-        // unskip does.
-        ...(updates.status !== undefined && updates.status !== "skipped"
-          ? { draftRevision: state.draftRevision + 1 }
-          : {}),
+        // Skipping or unskipping needs a new check, as for a single row:
+        // unskipped rows come back unchecked, and skipping a row can change
+        // which rows are duplicates of others. "Import anyway" keeps it.
+        ...(updates.status !== undefined ? { draftRevision: state.draftRevision + 1 } : {}),
       };
     }
 
