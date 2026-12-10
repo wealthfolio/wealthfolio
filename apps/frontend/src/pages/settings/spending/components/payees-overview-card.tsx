@@ -1,7 +1,12 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { usePayees, usePayeeUsage } from "@/features/spending/hooks/use-payees";
+import { PayeeSuggestionsCallout } from "@/features/spending/components/payee-suggestions";
+import {
+  usePayees,
+  usePayeeSuggestions,
+  usePayeeUsage,
+} from "@/features/spending/hooks/use-payees";
 
 import { OverviewCard, type OverviewChip } from "./overview-card";
 
@@ -9,6 +14,7 @@ export function PayeesOverviewCard() {
   const { t } = useTranslation();
   const { data: payees = [], isLoading, isError } = usePayees();
   const { data: usage } = usePayeeUsage();
+  const { data: suggestions = [] } = usePayeeSuggestions();
 
   // The most used first; by name until the counts load.
   const chips = useMemo<OverviewChip[]>(() => {
@@ -32,6 +38,13 @@ export function PayeesOverviewCard() {
       errorTitle={t("spending:payees.loadError")}
       chipShape="tag"
       maxVisible={12}
+      footer={
+        <PayeeSuggestionsCallout
+          suggestions={suggestions}
+          prominent={payees.length === 0}
+          className={payees.length > 0 ? "border-border/60 mt-4 border-t pt-4" : "mt-4"}
+        />
+      }
     />
   );
 }
