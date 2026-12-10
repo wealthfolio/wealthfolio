@@ -1078,14 +1078,15 @@ describe("addon import rows", () => {
 it("preserves SDK update values, legacy aliases, and bulk create/delete requests", async () => {
   const updateActivity = vi.fn().mockResolvedValue({ id: "a" });
   const saveActivities = vi.fn().mockResolvedValue({ updated: [] });
+  const createActivity = vi.fn().mockResolvedValue({ id: "c" });
   const api = createSDKHostAPIBridge(
-    { updateActivity, saveActivities } as unknown as InternalHostAPI,
+    { updateActivity, saveActivities, createActivity } as unknown as InternalHostAPI,
     "addon",
     createPermissionGuard("addon", [
       {
         category: "activities",
         purpose: "Manage transactions",
-        functions: ["update", "saveMany"].map((name) => ({
+        functions: ["create", "update", "saveMany"].map((name) => ({
           name,
           isDeclared: true,
           isDetected: false,
@@ -1131,6 +1132,11 @@ it("preserves SDK update values, legacy aliases, and bulk create/delete requests
   expect(saveActivities).toHaveBeenCalledExactlyOnceWith({ creates, deleteIds: ["old"] });
   // Literal values, so a bridge that dropped them from the shared object fails.
   expect(saveActivities.mock.calls[0][0].creates[0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
+  await api.activities.create({ ...creates[0] });
+  expect(createActivity.mock.calls[0][0]).toMatchObject({
     description: "CARD 1234 COFFEE CLUB",
     payee: "Coffee Club",
   });

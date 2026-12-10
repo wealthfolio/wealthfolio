@@ -325,18 +325,19 @@ export interface ActivityCreate {
   /**
    * The statement's text for the activity, such as a bank's transaction
    * description. Any creator may set it; `comment` is the user's own note.
-   * Both can be edited later. With it or `payee` set, duplicate detection
-   * ignores `comment`: if only `comment` tells your transactions apart, leave
-   * both out.
+   * Both can be edited later. With it or `payee` set, `comment` no longer
+   * tells two otherwise identical activities apart, and the second is refused
+   * as a duplicate: if only `comment` tells yours apart, leave both out.
    */
   description?: string | null;
   /**
    * The other party's name as the source gives it, up to 200 characters. Set
    * it only when the source has it on its own, apart from the description.
    * In accounts that use Spending, Wealthfolio uses it to find or create the
-   * transaction's payee; a payee the user set or cleared by hand stays. With
-   * it or `description` set, duplicate detection ignores `comment`: if only
-   * `comment` tells your transactions apart, leave both out.
+   * transaction's payee, unless a payee rule matches. Linked transfers and
+   * other transactions outside spending, income and saving get none, and a payee the user set or cleared by hand
+   * stays. With it or `description` set, `comment` no longer tells two
+   * otherwise identical activities apart: see `description`.
    */
   payee?: string | null;
   fxRate?: string | number | null;
@@ -507,9 +508,10 @@ export interface ActivityImport {
   /**
    * The statement's text for the row, such as a bank's transaction
    * description, stored as the activity's description. An import sets it only
-   * on the activities it creates, so it never overwrites an edit. Duplicate
-   * detection keys on it when present, else on `comment`, so send the same
-   * text in every import.
+   * on the activities it creates, so it never overwrites an edit. Without a
+   * `sourceRecordId`, duplicate detection keys on it when present, else on
+   * `comment` when the row has no `payee` either, so send the same text in
+   * every import.
    */
   description?: string;
   /**
@@ -518,7 +520,9 @@ export interface ActivityImport {
    * on its own, apart from the description. Duplicate detection keys on it
    * together with `description`, so send it in every import or in none.
    * In accounts that use Spending, Wealthfolio uses it to find or create the
-   * transaction's payee; a payee the user set or cleared by hand stays.
+   * transaction's payee, unless a payee rule matches. Linked transfers and
+   * other transactions outside spending, income and saving get none, and a payee the user set or cleared by hand
+   * stays.
    */
   payee?: string;
   /**
@@ -735,7 +739,7 @@ export interface CategorizationRuleInput {
    * edits/re-saves. Internally combined with your addon's id, so it can't
    * collide with another addon's ruleKey. Calling this again with the same
    * ruleKey updates the existing rule in place instead of creating a
-   * duplicate.
+   * duplicate, unless the user changed it to match a payee (see `saveRule`).
    */
   ruleKey: string;
   /** Shown in Wealthfolio's own Settings → Spending → Rules UI */
