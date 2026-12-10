@@ -197,10 +197,32 @@ fn another_database_sharing_the_backup_root_gets_its_own_backup() {
     assert_eq!(listed(&root, &first).len(), 2);
 }
 
+// Zero the page type of one user table's root page. The schema and migration
+// history still read; only an integrity check finds the damage.
+fn damage_a_table_page(path: &Path) {
+    let (root_page, page_size): (u32, u32) = rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            "SELECT rootpage, (SELECT page_size FROM pragma_page_size())
+             FROM sqlite_schema WHERE name = 'app_settings'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let mut bytes = fs::read(path).unwrap();
+    bytes[(root_page as usize - 1) * page_size as usize] = 0;
+    fs::write(path, bytes).unwrap();
+}
+
 #[test]
 fn an_unreadable_batch_backup_is_replaced_before_retrying() {
-    // SQLite opens an empty file as an empty database.
-    for damage in [&b"damaged snapshot"[..], b""] {
+    let damages: [fn(&Path); 3] = [
+        |path| fs::write(path, b"damaged snapshot").unwrap(),
+        // SQLite opens an empty file as an empty database.
+        |path| fs::write(path, b"").unwrap(),
+        damage_a_table_page,
+    ];
+    for damage in damages {
         let (root, access, owner) = older_database(false);
         access
             .connect_rusqlite()
@@ -209,7 +231,7 @@ fn an_unreadable_batch_backup_is_replaced_before_retrying() {
             .unwrap();
         assert!(upgrade(&root, &access, &owner).is_err());
         let damaged = listed(&root, &access).remove(0).filename;
-        fs::write(root.path().join("backups").join(&damaged), damage).unwrap();
+        damage(&root.path().join("backups").join(&damaged));
         let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
         assert!(!error.contains(&damaged), "{error}");
         let fresh = listed(&root, &access)
