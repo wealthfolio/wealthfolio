@@ -70,8 +70,7 @@ struct PerformanceView: View {
                             row(L10n.t("native:market_value")) {
                                 HStack(spacing: 6) {
                                     AmountText(value: startValue, currency: report.currency)
-                                    Image(systemName: "arrow.forward")
-                                        .font(.caption)
+                                    PhIcon("ph-arrow-right", size: 12)
                                         .foregroundStyle(Theme.mutedForeground)
                                     AmountText(value: report.endValue, currency: report.currency)
                                 }
@@ -85,7 +84,7 @@ struct PerformanceView: View {
                     if !report.warnings.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(report.warnings, id: \.self) { warning in
-                                Label(warning, systemImage: "info.circle")
+                                Label(warning, ph: "ph-info", size: 14)
                                     .font(.caption)
                                     .foregroundStyle(Theme.mutedForeground)
                             }

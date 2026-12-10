@@ -1,0 +1,51 @@
+import SwiftUI
+
+/// A Phosphor icon from the asset catalog (scripts/generate-icons.py), tinted
+/// by the foreground style. Unlike SF Symbols, asset images do not follow the
+/// font, so each use gives its size.
+struct PhIcon: View {
+    let name: String
+    var size: CGFloat
+
+    init(_ name: String, size: CGFloat = 20) {
+        self.name = name
+        self.size = size
+    }
+
+    var body: some View {
+        Image(name)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+    }
+}
+
+extension Label where Title == Text, Icon == PhIcon {
+    /// A label with a Phosphor icon sized to sit beside its text.
+    init(_ title: String, ph name: String, size: CGFloat = 16) {
+        self.init {
+            Text(verbatim: title)
+        } icon: {
+            PhIcon(name, size: size)
+        }
+    }
+}
+
+/// An empty or error state's headline with its Phosphor icon.
+struct EmptyStateLabel: View {
+    let title: String
+    let icon: String
+
+    init(_ title: String, icon: String) {
+        self.title = title
+        self.icon = icon
+    }
+
+    var body: some View {
+        Label {
+            Text(verbatim: title)
+        } icon: {
+            PhIcon(icon, size: 44)
+        }
+    }
+}

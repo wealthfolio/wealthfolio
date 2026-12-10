@@ -119,12 +119,12 @@ struct InvestmentsDashboard: View {
             )
             .font(.subheadline)
             if snapshot.valuation.valueStatus != .complete {
-                Label(L10n.t("native:incomplete_accounts"), systemImage: "exclamationmark.circle")
+                Label(L10n.t("native:incomplete_accounts"), ph: "ph-warning-circle", size: 14)
                     .font(.caption)
                     .foregroundStyle(Theme.warning)
             }
             if app.isUpdating {
-                Label(L10n.t("native:syncing"), systemImage: "arrow.triangle.2.circlepath")
+                Label(L10n.t("native:syncing"), ph: "ph-arrows-clockwise", size: 14)
                     .font(.caption)
                     .foregroundStyle(Theme.mutedForeground)
             }
@@ -134,7 +134,7 @@ struct InvestmentsDashboard: View {
     @ViewBuilder private func accounts(_ snapshot: DashboardSnapshot) -> some View {
         if snapshot.accounts.isEmpty {
             ContentUnavailableView {
-                Label(L10n.t("native:no_accounts_title"), systemImage: "building.columns")
+                EmptyStateLabel(L10n.t("native:no_accounts_title"), icon: "ph-bank")
             } description: {
                 Text(L10n.t("native:no_accounts_message"))
             } actions: {
@@ -196,8 +196,7 @@ private struct DashboardAccountRowView: View {
                 .font(.footnote)
             }
             .layoutPriority(1)
-            Image(systemName: "chevron.forward")
-                .font(.footnote.weight(.semibold))
+            PhIcon("ph-caret-right", size: 13)
                 .foregroundStyle(Theme.mutedForeground.opacity(0.6))
                 .accessibilityHidden(true)
         }

@@ -97,7 +97,7 @@ private struct TimezoneList: View {
                     Text(verbatim: identifier).foregroundStyle(.primary)
                     Spacer()
                     if identifier == selection {
-                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                        PhIcon("ph-check", size: 16).foregroundStyle(.tint)
                     }
                 }
             }

@@ -101,7 +101,7 @@ struct NotInNativeView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(title, image: image)
+            EmptyStateLabel(title, icon: image)
         } description: {
             Text(L10n.t("native:not_in_native_message"))
         }

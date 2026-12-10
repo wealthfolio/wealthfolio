@@ -52,7 +52,7 @@ private struct CurrencyList: View {
                             .accessibilityLabel(Text(verbatim: CurrencyList.name(for: code) ?? code))
                         }
                         tile(selected: false) { searchFocused = true } label: {
-                            Label(L10n.t("ui:currency.more"), systemImage: "magnifyingglass")
+                            Label(L10n.t("ui:currency.more"), ph: "ph-magnifying-glass", size: 18)
                                 .font(.body.weight(.semibold))
                         }
                     }
@@ -71,7 +71,9 @@ private struct CurrencyList: View {
         }
         .overlay {
             if matches.isEmpty {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView {
+                    EmptyStateLabel(L10n.t("ui:currency.noneFoundShort"), icon: "ph-magnifying-glass")
+                }
             }
         }
         .searchable(text: $query, isPresented: $searchFocused, prompt: L10n.t("ui:currency.searchAll"))
@@ -126,7 +128,7 @@ private struct CurrencyList: View {
             }
             Spacer()
             if code == selection {
-                Image(systemName: "checkmark").font(.body.weight(.semibold))
+                PhIcon("ph-check", size: 18)
             }
         }
         .foregroundStyle(Theme.foreground)

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WEB_ICONS = ROOT / "packages/ui/src/components/ui/icons.tsx"
 OUT = ROOT / "apps/apple/App/Resources/Assets.xcassets/Phosphor"
 
-# asset name -> ("web", key in icons.tsx) or ("ph", Phosphor icon name)
+# asset name -> ("web", key in icons.tsx) or ("ph", Phosphor icon name[, weight])
 ICONS = {
     # Tab bar, as the web navigation draws it.
     "ph-dashboard": ("web", "Dashboard"),
@@ -39,7 +39,39 @@ ICONS = {
     "ph-assistant": ("ph", "Sparkle"),
     "ph-connect": ("web", "CloudSync2"),
     "ph-settings": ("web", "Settings"),
+    # Activity types.
+    "ph-plus": ("ph", "Plus", "bold"),
+    "ph-minus": ("ph", "Minus", "bold"),
+    "ph-currency-dollar": ("ph", "CurrencyDollar"),
+    "ph-percent": ("ph", "Percent"),
+    "ph-arrow-down": ("ph", "ArrowDown", "bold"),
+    "ph-arrow-up": ("ph", "ArrowUp", "bold"),
+    "ph-receipt": ("ph", "Receipt"),
+    "ph-bank": ("ph", "Bank"),
+    "ph-arrows-split": ("ph", "ArrowsSplit"),
+    "ph-circle": ("ph", "Circle"),
+    # Actions and states.
+    "ph-pencil": ("ph", "PencilSimple"),
+    "ph-trash": ("ph", "Trash"),
+    "ph-dots-three-circle": ("ph", "DotsThreeCircle"),
+    "ph-list-bullets": ("ph", "ListBullets"),
+    "ph-magnifying-glass": ("web", "Search2"),
+    "ph-check": ("ph", "Check", "bold"),
+    "ph-x": ("ph", "X", "bold"),
+    "ph-eye": ("ph", "Eye"),
+    "ph-eye-slash": ("ph", "EyeSlash"),
+    "ph-warning": ("ph", "Warning"),
+    "ph-warning-circle": ("ph", "WarningCircle"),
+    "ph-arrows-clockwise": ("ph", "ArrowsClockwise"),
+    "ph-hourglass": ("ph", "Hourglass"),
+    "ph-tray": ("ph", "Tray"),
+    "ph-info": ("ph", "Info"),
+    # Pointing forward: mirrored in right-to-left languages.
+    "ph-caret-right": ("ph", "CaretRight", "bold"),
+    "ph-arrow-right": ("ph", "ArrowRight", "bold"),
 }
+
+MIRRORED = {"ph-caret-right", "ph-arrow-right"}
 
 ELEMENT = re.compile(r'createElement\(\s*"(\w+)",\s*\{(.*?)\}\s*\)', re.S)
 PROP = re.compile(r'(\w+):\s*"([^"]*)"')
@@ -55,10 +87,15 @@ def phosphor_defs() -> Path:
     raise SystemExit("@phosphor-icons/react not found: run pnpm install")
 
 
-def from_phosphor(defs: Path, name: str) -> str:
+WEIGHTS = ["bold", "duotone", "fill", "light", "regular", "thin"]
+
+
+def from_phosphor(defs: Path, name: str, weight: str = "duotone") -> str:
     source = (defs / f"{name}.es.js").read_text()
-    start = source.index('"duotone"')
-    end = source.index('"fill"', start)
+    start = source.index(f'"{weight}"')
+    following = WEIGHTS[WEIGHTS.index(weight) + 1 :]
+    ends = [source.find(f'"{w}"', start) for w in following]
+    end = min([e for e in ends if e != -1], default=len(source))
     shapes = []
     for tag, props in ELEMENT.findall(source[start:end]):
         if tag == "Fragment":
@@ -66,7 +103,7 @@ def from_phosphor(defs: Path, name: str) -> str:
         attrs = " ".join(f'{k}="{v}"' for k, v in PROP.findall(props))
         shapes.append(f"<{tag} {attrs}/>")
     if not shapes:
-        raise SystemExit(f"no duotone shapes in {name}")
+        raise SystemExit(f"no {weight} shapes in {name}")
     return "".join(shapes)
 
 
@@ -87,8 +124,11 @@ def main() -> None:
         json.dumps({"info": {"author": "xcode", "version": 1}, "properties": {"provides-namespace": False}}, indent=2)
         + "\n"
     )
-    for asset, (kind, key) in ICONS.items():
-        shapes = from_web(key) if kind == "web" else from_phosphor(defs, key)
+    for asset, (kind, key, *weight) in ICONS.items():
+        shapes = from_web(key) if kind == "web" else from_phosphor(defs, key, *weight)
+        image = {"filename": f"{asset}.svg", "idiom": "universal"}
+        if asset in MIRRORED:
+            image["language-direction"] = "left-to-right"
         folder = OUT / f"{asset}.imageset"
         folder.mkdir()
         (folder / f"{asset}.svg").write_text(
@@ -98,7 +138,7 @@ def main() -> None:
         (folder / "Contents.json").write_text(
             json.dumps(
                 {
-                    "images": [{"filename": f"{asset}.svg", "idiom": "universal"}],
+                    "images": [image],
                     "info": {"author": "xcode", "version": 1},
                     "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
                 },

@@ -21,7 +21,9 @@ struct ActivitiesView: View {
                 Text(message).foregroundStyle(Theme.destructive)
             }
             if model.activities.isEmpty, !model.isLoading {
-                ContentUnavailableView(L10n.t("native:no_activities_title"), systemImage: "list.bullet.rectangle")
+                ContentUnavailableView {
+                    EmptyStateLabel(L10n.t("native:no_activities_title"), icon: "ph-list-bullets")
+                }
             }
             ForEach(model.activities, id: \.id) { activity in
                 Button {
@@ -31,8 +33,10 @@ struct ActivitiesView: View {
                 }
                 .foregroundStyle(.primary)
                 .swipeActions {
-                    Button(L10n.t("native:delete"), systemImage: "trash", role: .destructive) {
+                    Button(role: .destructive) {
                         pendingDelete = activity
+                    } label: {
+                        Label(L10n.t("native:delete"), ph: "ph-trash", size: 20)
                     }
                 }
                 .onAppear {
@@ -56,7 +60,7 @@ struct ActivitiesView: View {
                 Button {
                     editing = EditTarget(activity: nil)
                 } label: {
-                    Label(L10n.t("native:add_activity"), systemImage: "plus")
+                    Label(L10n.t("native:add_activity"), ph: "ph-plus", size: 20)
                 }
             }
         }

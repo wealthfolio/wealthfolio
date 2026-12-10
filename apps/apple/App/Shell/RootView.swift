@@ -206,8 +206,7 @@ private struct MoreDrawer: View {
                 Button {
                     dismiss()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
+                    PhIcon("ph-x", size: 18)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(Theme.secondary))
                 }
@@ -228,8 +227,7 @@ private struct MoreDrawer: View {
                         Text(verbatim: destination.title)
                             .font(.title3.weight(.semibold))
                         Spacer()
-                        Image(systemName: "chevron.forward")
-                            .font(.body.weight(.semibold))
+                        PhIcon("ph-caret-right", size: 18)
                             .foregroundStyle(Theme.mutedForeground.opacity(0.5))
                     }
                     .frame(height: 64)
@@ -260,7 +258,7 @@ struct MoreView: View {
             NavigationLink {
                 destination.screen
             } label: {
-                Label(destination.title, image: destination.image)
+                Label(destination.title, ph: destination.image, size: 22)
             }
         }
         .tint(Theme.foreground)

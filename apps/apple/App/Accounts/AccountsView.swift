@@ -13,7 +13,7 @@ struct AccountsView: View {
             List {
                 if accounts.isEmpty {
                     ContentUnavailableView {
-                        Label(L10n.t("native:no_accounts_title"), systemImage: "building.columns")
+                        EmptyStateLabel(L10n.t("native:no_accounts_title"), icon: "ph-bank")
                     } description: {
                         Text(L10n.t("native:no_accounts_message"))
                     }
@@ -41,7 +41,7 @@ struct AccountsView: View {
                 Button {
                     isCreating = true
                 } label: {
-                    Label(L10n.t("native:add_account"), systemImage: "plus")
+                    Label(L10n.t("native:add_account"), ph: "ph-plus", size: 20)
                 }
             }
         }
@@ -160,13 +160,15 @@ struct AccountDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button(L10n.t("native:edit"), systemImage: "pencil") { isEditing = true }
+                        Button { isEditing = true } label: { Label(L10n.t("native:edit"), ph: "ph-pencil", size: 20) }
                             .disabled(snapshot.account.isConnected)
-                        Button(L10n.t("native:delete"), systemImage: "trash", role: .destructive) {
+                        Button(role: .destructive) {
                             confirmsDelete = true
+                        } label: {
+                            Label(L10n.t("native:delete"), ph: "ph-trash", size: 20)
                         }
                     } label: {
-                        Label(L10n.t("native:edit"), systemImage: "ellipsis.circle")
+                        Label(L10n.t("native:edit"), ph: "ph-dots-three-circle", size: 22)
                     }
                 }
             }

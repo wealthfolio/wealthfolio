@@ -32,13 +32,15 @@ struct HoldingsView: View {
                     )
                     .padding(.vertical, 8)
                     if !list.incompleteAccountIds.isEmpty {
-                        Label(L10n.t("native:incomplete_accounts"), systemImage: "hourglass")
+                        Label(L10n.t("native:incomplete_accounts"), ph: "ph-hourglass", size: 15)
                             .font(.footnote)
                             .foregroundStyle(Theme.warning)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if model.visibleHoldings.isEmpty {
-                        ContentUnavailableView(L10n.t("native:no_holdings_title"), systemImage: "tray")
+                        ContentUnavailableView {
+                            EmptyStateLabel(L10n.t("native:no_holdings_title"), icon: "ph-tray")
+                        }
                             .card()
                     } else {
                         ForEach(model.visibleHoldings, id: \.id) { holding in

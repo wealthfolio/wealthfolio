@@ -1,0 +1,17 @@
+{
+  "images": [
+    {
+      "filename": "ph-arrow-right.svg",
+      "idiom": "universal",
+      "language-direction": "left-to-right"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true,
+    "template-rendering-intent": "template"
+  }
+}

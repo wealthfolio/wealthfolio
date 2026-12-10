@@ -73,7 +73,7 @@ struct NetWorthDashboard: View {
             )
             .font(.subheadline)
             if snapshot.summary.valueStatus != .complete {
-                Label(L10n.t("native:incomplete_accounts"), systemImage: "exclamationmark.circle")
+                Label(L10n.t("native:incomplete_accounts"), ph: "ph-warning-circle", size: 14)
                     .font(.caption)
                     .foregroundStyle(Theme.warning)
             }

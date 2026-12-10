@@ -65,7 +65,7 @@ struct ErrorStateView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(L10n.t("native:error_title"), systemImage: "exclamationmark.triangle")
+            EmptyStateLabel(L10n.t("native:error_title"), icon: "ph-warning")
         } description: {
             Text(message)
         } actions: {
@@ -114,7 +114,7 @@ struct PrivacyToggle: View {
     var body: some View {
         @Bindable var app = app
         Toggle(isOn: $app.hidesAmounts) {
-            Label(L10n.t("native:privacy_mode"), systemImage: app.hidesAmounts ? "eye.slash" : "eye")
+            Label(L10n.t("native:privacy_mode"), ph: app.hidesAmounts ? "ph-eye-slash" : "ph-eye", size: 20)
         }
         .toggleStyle(.button)
         .sensoryFeedback(.selection, trigger: app.hidesAmounts)
@@ -129,8 +129,7 @@ struct InlinePrivacyToggle: View {
         Button {
             app.hidesAmounts.toggle()
         } label: {
-            Image(systemName: app.hidesAmounts ? "eye" : "eye.slash")
-                .font(.body)
+            PhIcon(app.hidesAmounts ? "ph-eye" : "ph-eye-slash", size: 22)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
@@ -154,8 +153,7 @@ struct ActivityRow: View {
                 instrumentType: activity.instrumentType,
                 size: 36
             ) {
-                Image(systemName: Self.symbol(for: activity.activityType))
-                    .font(.subheadline.weight(.semibold))
+                PhIcon(Self.icon(for: activity.activityType), size: 18)
                     .foregroundStyle(Theme.foreground)
                     .frame(width: 36, height: 36)
                     .background(Theme.secondary, in: Circle())
@@ -184,18 +182,18 @@ struct ActivityRow: View {
     }
 
     /// An icon per activity type; the label beside it says the type.
-    static func symbol(for type: String) -> String {
+    static func icon(for type: String) -> String {
         switch type.uppercased() {
-        case "BUY": "plus"
-        case "SELL": "minus"
-        case "DIVIDEND": "dollarsign"
-        case "INTEREST": "percent"
-        case "DEPOSIT", "TRANSFER_IN": "arrow.down"
-        case "WITHDRAWAL", "TRANSFER_OUT": "arrow.up"
-        case "FEE": "receipt"
-        case "TAX": "building.columns"
-        case "SPLIT": "arrow.triangle.branch"
-        default: "circle"
+        case "BUY": "ph-plus"
+        case "SELL": "ph-minus"
+        case "DIVIDEND": "ph-currency-dollar"
+        case "INTEREST": "ph-percent"
+        case "DEPOSIT", "TRANSFER_IN": "ph-arrow-down"
+        case "WITHDRAWAL", "TRANSFER_OUT": "ph-arrow-up"
+        case "FEE": "ph-receipt"
+        case "TAX": "ph-bank"
+        case "SPLIT": "ph-arrows-split"
+        default: "ph-circle"
         }
     }
 
