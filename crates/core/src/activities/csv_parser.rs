@@ -107,6 +107,9 @@ pub struct ParsedStatement {
     /// doesn't read, so the app can say what the file is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported_statement: Option<UnsupportedStatement>,
+    /// An OFX or QFX statement's accounts in file order. Empty for a table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statement_accounts: Vec<StatementAccount>,
 }
 
 /// A file from a built-in importer's source that the importer doesn't read,
@@ -118,6 +121,15 @@ pub struct UnsupportedStatement {
     pub importer: String,
     /// A stable code for what the file is, such as `schwabEquityAwards`.
     pub kind: String,
+}
+
+/// An account a statement holds transactions for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementAccount {
+    /// The account number as the statement writes it.
+    pub reference: String,
+    pub transaction_count: usize,
 }
 
 /// Error encountered during CSV parsing.
@@ -215,6 +227,7 @@ pub fn parse_statement(content: &[u8], config: &ParseConfig) -> Result<ParsedSta
         detected_importers,
         format: None,
         unsupported_statement,
+        statement_accounts: Vec::new(),
     })
 }
 
@@ -268,6 +281,7 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedState
         detected_importers,
         format: None,
         unsupported_statement,
+        statement_accounts: Vec::new(),
     })
 }
 
@@ -292,6 +306,13 @@ fn spreadsheet_decimal_separator(config: &ParseConfig) -> char {
 fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
     let document = super::ofx_reader::read_ofx(content)?;
     let (headers, rows) = wealthfolio_statement_import::ofx::inspection_table(&document);
+    let statement_accounts = wealthfolio_statement_import::ofx::statement_accounts(&document)
+        .into_iter()
+        .map(|(reference, transaction_count)| StatementAccount {
+            reference,
+            transaction_count,
+        })
+        .collect();
     Ok(ParsedStatement {
         row_count: rows.len(),
         headers,
@@ -301,6 +322,7 @@ fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
         detected_importers: Vec::new(),
         format: Some(OFX_FORMAT.to_string()),
         unsupported_statement: None,
+        statement_accounts,
     })
 }
 

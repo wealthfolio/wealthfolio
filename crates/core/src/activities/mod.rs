@@ -61,7 +61,7 @@ pub use cash_balances::{
 pub use charges::{ActivityCharge, ActivityChargeCategory, CHARGES_METADATA_KEY};
 pub use compiler::{ActivityCompiler, DefaultActivityCompiler};
 pub use conversion_pairs::{is_conversion_row, ConversionPair, ConversionPairResolution};
-pub use csv_parser::{parse_statement, ParseConfig, ParseError, ParsedStatement};
+pub use csv_parser::{parse_statement, ParseConfig, ParseError, ParsedStatement, StatementAccount};
 pub use idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, generate_manual_idempotency_key,

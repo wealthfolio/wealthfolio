@@ -1,33 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import { ImportFormat } from "@/lib/constants";
-import type { Account } from "@/lib/types";
+import type { Account, StatementAccount } from "@/lib/types";
 import {
   buildStatementMapping,
   OFX_ACCOUNT_COLUMN,
-  statementAccounts,
   statementAccountsResolved,
 } from "./statement-accounts";
 
-const headers = [OFX_ACCOUNT_COLUMN, "DTPOSTED", "TRNAMT"];
-const rows = [
-  ["5550001", "20260105", "-60.00"],
-  ["5550001", "20260106", "-65.00"],
-  ["4500000000001234", "20260107", "-23.40"],
+// The accounts the parse reports for a statement of two accounts.
+const sources: StatementAccount[] = [
+  { reference: "5550001", transactionCount: 2 },
+  { reference: "4500000000001234", transactionCount: 1 },
 ];
 
 const account = (id: string, name: string, accountNumber?: string) =>
   ({ id, name, accountNumber }) as unknown as Account;
-
-describe("statementAccounts", () => {
-  it("lists each account once, in file order, with its transactions", () => {
-    expect(statementAccounts(headers, rows)).toEqual([
-      { reference: "5550001", transactionCount: 2 },
-      { reference: "4500000000001234", transactionCount: 1 },
-    ]);
-    expect(statementAccounts(["Date"], [["x"]])).toEqual([]);
-  });
-});
 
 describe("buildStatementMapping", () => {
   it("maps a single-account statement to the account chosen in Upload", () => {
@@ -42,7 +30,6 @@ describe("buildStatementMapping", () => {
   });
 
   it("leaves several accounts to assignment unless they match by number", () => {
-    const sources = statementAccounts(headers, rows);
     const mapping = buildStatementMapping(
       sources,
       "acct-chosen",
@@ -62,7 +49,7 @@ describe("buildStatementMapping", () => {
   });
 
   it("keeps an earlier assignment", () => {
-    const mapping = buildStatementMapping(statementAccounts(headers, rows), "", [], {
+    const mapping = buildStatementMapping(sources, "", [], {
       ...buildStatementMapping([], "", [], null),
       accountMappings: { "5550001": "acct-a" },
     });

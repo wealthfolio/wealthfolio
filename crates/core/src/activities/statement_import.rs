@@ -755,14 +755,21 @@ mod tests {
                 "4500000000001234"
             ]
         );
+        assert_eq!(
+            serde_json::to_value(&parsed).expect("json")["statementAccounts"],
+            json!([
+                { "reference": "5550001", "transactionCount": 2 },
+                { "reference": "5550002", "transactionCount": 1 },
+                { "reference": "4500000000001234", "transactionCount": 2 }
+            ])
+        );
         let csv =
             parse_statement(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
         assert_eq!(csv.format, None);
-        assert!(!serde_json::to_value(&csv)
-            .expect("json")
-            .as_object()
-            .expect("object")
-            .contains_key("format"));
+        let csv_json = serde_json::to_value(&csv).expect("json");
+        let csv_fields = csv_json.as_object().expect("object");
+        assert!(!csv_fields.contains_key("format"));
+        assert!(!csv_fields.contains_key("statementAccounts"));
     }
 
     #[test]

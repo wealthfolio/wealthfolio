@@ -59,15 +59,19 @@ export function setParsedData(
 
 /**
  * Set what parsing the file returned: its table, the built-in importers that
- * recognize it, and the importer source's other export it is, if any.
+ * recognize it, the importer source's other export it is, if any, and a typed
+ * statement's accounts.
  */
 export function setParsedResult(
-  result: Pick<ParsedStatement, "headers" | "rows" | "detectedImporters" | "unsupportedStatement">,
+  result: Pick<
+    ParsedStatement,
+    "headers" | "rows" | "detectedImporters" | "unsupportedStatement" | "statementAccounts"
+  >,
 ): ImportAction {
-  const { headers, rows, detectedImporters, unsupportedStatement } = result;
+  const { headers, rows, detectedImporters, unsupportedStatement, statementAccounts } = result;
   return {
     type: "SET_PARSED_DATA",
-    payload: { headers, rows, detectedImporters, unsupportedStatement },
+    payload: { headers, rows, detectedImporters, unsupportedStatement, statementAccounts },
   };
 }
 
