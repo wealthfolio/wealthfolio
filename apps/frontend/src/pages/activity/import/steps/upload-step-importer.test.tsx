@@ -6,7 +6,7 @@ import {
   getAccountImportMapping,
   linkAccountTemplate,
   listImportTemplates,
-  parseCsv,
+  parseStatement,
 } from "@/adapters";
 import type { Account, ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportType } from "@/lib/types";
@@ -32,7 +32,7 @@ const { accounts } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/adapters", () => ({
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
@@ -171,8 +171,8 @@ const selected = () => screen.getByTestId("selected-template").textContent;
 
 describe("UploadStep with a built-in importer", () => {
   beforeEach(() => {
-    vi.mocked(parseCsv).mockReset();
-    vi.mocked(parseCsv).mockImplementation(parse);
+    vi.mocked(parseStatement).mockReset();
+    vi.mocked(parseStatement).mockImplementation(parse);
     vi.mocked(linkAccountTemplate).mockClear();
     vi.mocked(listImportTemplates).mockResolvedValue([wealthsimpleTemplate, userTemplate]);
     vi.mocked(getAccountImportMapping).mockRejectedValue(new Error("no saved mapping"));
@@ -228,7 +228,7 @@ describe("UploadStep with a built-in importer", () => {
     // The automatic pick's re-parse is held until the user has chosen.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {
@@ -262,7 +262,7 @@ describe("UploadStep with a built-in importer", () => {
     // The user's pick re-parses; its parse is held until the link has arrived.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {
@@ -324,7 +324,7 @@ describe("UploadStep with a built-in importer", () => {
     // The first pick's parse finishes after the second's.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {

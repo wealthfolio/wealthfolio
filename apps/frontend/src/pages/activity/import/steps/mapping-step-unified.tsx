@@ -3,7 +3,7 @@ import {
   getAccounts,
   deleteImportTemplate,
   listImportTemplates,
-  parseCsv,
+  parseStatement,
   saveImportTemplate,
 } from "@/adapters";
 import { FacetedFilter } from "@wealthfolio/ui";
@@ -780,7 +780,7 @@ export function MappingStepUnified() {
         dispatch(setSuppressLinkedTemplate(false));
 
         if (state.file) {
-          const parsed = await parseCsv(state.file, nextParseConfig);
+          const parsed = await parseStatement(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
           nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);

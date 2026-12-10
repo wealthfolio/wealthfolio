@@ -64,7 +64,7 @@ use crate::activities::cash_balances::{
 use crate::activities::charges::{
     check_import_charges, normalize_charges, without_charges, CHARGES_METADATA_KEY,
 };
-use crate::activities::csv_parser::{self, ParseConfig, ParsedCsvResult};
+use crate::activities::csv_parser::{self, ParseConfig, ParsedStatement};
 use crate::activities::idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, idempotency_activity_type,
@@ -4441,8 +4441,8 @@ impl ActivityService {
     }
 
     /// Parses CSV content with the given configuration.
-    pub fn parse_csv(&self, content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
-        csv_parser::parse_csv(content, config)
+    pub fn parse_statement(&self, content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
+        csv_parser::parse_statement(content, config)
     }
 }
 
@@ -9504,12 +9504,12 @@ impl ActivityServiceTrait for ActivityService {
             .check_existing_duplicates(&idempotency_keys)
     }
 
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &csv_parser::ParseConfig,
-    ) -> Result<csv_parser::ParsedCsvResult> {
-        csv_parser::parse_csv(content, config)
+    ) -> Result<csv_parser::ParsedStatement> {
+        csv_parser::parse_statement(content, config)
     }
 
     /// Upserts multiple activities (insert or update on conflict).

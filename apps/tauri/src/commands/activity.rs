@@ -8,7 +8,7 @@ use wealthfolio_core::activities::{
     GenericMapperConfig, ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem,
     ImportMappingData, ImportTemplateData, InternalTransferPairRequest,
     InternalTransferPairResponse, InterpretStatementRequest, InterpretedStatement,
-    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedCsvResult, Sort,
+    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedStatement, Sort,
     TransferMatchCandidate, TransferMatchCandidateRequest, TransferMatchReview,
     TransferPairLinkRequest,
 };
@@ -476,11 +476,11 @@ pub async fn interpret_statement(
 }
 
 #[tauri::command]
-pub async fn parse_csv(
+pub async fn parse_statement(
     content: Vec<u8>,
     config: ParseConfig,
     state: ProfileAccess,
-) -> Result<ParsedCsvResult, String> {
+) -> Result<ParsedStatement, String> {
     let context = state.context()?;
     debug!(
         "Parsing CSV with {} bytes, config: {:?}",
@@ -489,7 +489,7 @@ pub async fn parse_csv(
     );
     context
         .activity_service()
-        .parse_csv(&content, &config)
+        .parse_statement(&content, &config)
         .map_err(|e| {
             debug!("CSV parse error: {}", e);
             String::from(e)

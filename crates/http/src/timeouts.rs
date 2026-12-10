@@ -130,7 +130,7 @@ mod tests {
                 vec!["/cloud-backups/action"],
                 270_000,
             ),
-            ("parse_csv", vec!["/activities/import/parse"], 270_000),
+            ("parse_statement", vec!["/activities/import/parse"], 270_000),
             (
                 "interpret_statement",
                 vec!["/activities/import/interpret"],

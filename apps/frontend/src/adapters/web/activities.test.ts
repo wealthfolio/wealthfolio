@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { installProfileSession } from "@/features/profiles/session";
-import { interpretStatement, parseCsv } from "./activities";
+import { interpretStatement, parseStatement } from "./activities";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -15,7 +15,7 @@ it("bounds multipart CSV parsing without changing its content or profile scope",
   vi.stubGlobal("fetch", fetch);
   const file = new File(["date\n2026-01-01"], "transactions.csv", { type: "text/csv" });
   const config = { delimiter: ",", hasHeaderRow: true, skipTopRows: 0 };
-  await expect(parseCsv(file, config)).resolves.toEqual({ headers: ["date"] });
+  await expect(parseStatement(file, config)).resolves.toEqual({ headers: ["date"] });
   expect(timeout).toHaveBeenCalledWith(300_000);
   const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
   expect(url).toBe("/api/v1/activities/import/parse");
@@ -44,7 +44,7 @@ it("passes a spreadsheet refusal on as its code", async () => {
   );
   const file = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], "statement.xlsx");
 
-  await expect(parseCsv(file, {})).rejects.toMatchObject({
+  await expect(parseStatement(file, {})).rejects.toMatchObject({
     errorCode: "SPREADSHEET_PASSWORD_PROTECTED",
   });
   await expect(

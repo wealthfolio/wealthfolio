@@ -1,7 +1,7 @@
 import type {
   ImportMappingData,
   ImportTemplateScope,
-  ParsedCsvResult,
+  ParsedStatement,
   StatementFormat,
 } from "@/lib/types";
 import type {
@@ -62,7 +62,7 @@ export function setParsedData(
  * recognize it, and the importer source's other export it is, if any.
  */
 export function setParsedResult(
-  result: Pick<ParsedCsvResult, "headers" | "rows" | "detectedImporters" | "unsupportedStatement">,
+  result: Pick<ParsedStatement, "headers" | "rows" | "detectedImporters" | "unsupportedStatement">,
 ): ImportAction {
   const { headers, rows, detectedImporters, unsupportedStatement } = result;
   return {

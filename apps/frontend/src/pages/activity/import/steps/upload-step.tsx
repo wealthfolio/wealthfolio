@@ -1,5 +1,5 @@
 import {
-  parseCsv,
+  parseStatement,
   listImportTemplates,
   getAccountImportMapping,
   linkAccountTemplate,
@@ -678,7 +678,7 @@ export function UploadStep() {
       if (state.file) {
         const isLatestParse = startParse();
         try {
-          const result = await parseCsv(state.file, nextParseConfig);
+          const result = await parseStatement(state.file, nextParseConfig);
           if (isLatestParse()) {
             setParseError(null);
             dispatch(setStatementFormat(result.format ?? null));
@@ -769,7 +769,7 @@ export function UploadStep() {
     dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
     if (state.file) {
       const isLatestParse = startParse();
-      parseCsv(state.file, baselineParseConfig)
+      parseStatement(state.file, baselineParseConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
@@ -819,7 +819,7 @@ export function UploadStep() {
         dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
         if (state.file) {
           const isLatestParse = startParse();
-          parseCsv(state.file, baselineParseConfig)
+          parseStatement(state.file, baselineParseConfig)
             .then((result) => {
               if (!isLatestParse()) return;
               setParseError(null);
@@ -999,7 +999,7 @@ export function UploadStep() {
     if (fileRef.current) {
       const newConfig = { ...parseConfigRef.current, ...updates };
       const isLatestParse = startParse();
-      parseCsv(fileRef.current, newConfig)
+      parseStatement(fileRef.current, newConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
@@ -1025,7 +1025,7 @@ export function UploadStep() {
   // `useMutation`'s own callbacks also run for superseded mutations, hence the ticket.
   const { mutate: parseFile, isPending } = useMutation({
     mutationFn: ({ file }: { file: File; isLatestParse: () => boolean }) =>
-      parseCsv(file, state.parseConfig),
+      parseStatement(file, state.parseConfig),
     onSuccess: (result, { isLatestParse }) => {
       if (!isLatestParse()) return;
       setParseError(null);
@@ -1065,7 +1065,7 @@ export function UploadStep() {
       if (state.file) {
         const newConfig = { ...state.parseConfig, ...updates };
         const isLatestParse = startParse();
-        parseCsv(state.file, newConfig)
+        parseStatement(state.file, newConfig)
           .then((result) => {
             if (!isLatestParse()) return;
             setParseError(null);

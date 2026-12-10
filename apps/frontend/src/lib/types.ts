@@ -647,7 +647,7 @@ export interface ParseError {
 /**
  * Result of parsing a CSV file.
  */
-export interface ParsedCsvResult {
+export interface ParsedStatement {
   /** Headers extracted from the CSV */
   headers: string[];
   /** Data rows (each row is an array of string values) */

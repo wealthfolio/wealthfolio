@@ -5,7 +5,7 @@ import type {
   InterpretedStatement,
   InterpretStatementRequest,
   ParseConfig,
-  ParsedCsvResult,
+  ParsedStatement,
 } from "@/lib/types";
 import { API_PREFIX, logger } from "./core";
 import { invokeTimeoutMs } from "../invoke-timeout";
@@ -45,7 +45,7 @@ async function extractErrorMessage(response: Response): Promise<BackendError | s
  * Parse a CSV file with the given configuration.
  * Web implementation: POSTs multipart form data to /api/v1/activities/import/parse.
  */
-export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedCsvResult> => {
+export const parseStatement = async (file: File, config: ParseConfig): Promise<ParsedStatement> => {
   try {
     const formData = new FormData();
     formData.append("file", file);
@@ -55,7 +55,7 @@ export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedC
       method: "POST",
       body: formData,
       credentials: "same-origin",
-      signal: AbortSignal.timeout(invokeTimeoutMs("parse_csv")),
+      signal: AbortSignal.timeout(invokeTimeoutMs("parse_statement")),
     });
 
     if (!response.ok) {
@@ -67,7 +67,7 @@ export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedC
       );
     }
 
-    const parsed = (await response.json()) as ParsedCsvResult;
+    const parsed = (await response.json()) as ParsedStatement;
     return parsed;
   } catch (err) {
     logger.error("Error parsing CSV file:", err);
@@ -79,7 +79,7 @@ export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedC
  * Interprets a statement file with a template's mapping. Reads and writes
  * nothing; review resolves accounts, assets and duplicates.
  * Web implementation: POSTs the file and the request as multipart form data
- * to /api/v1/activities/import/interpret, as parseCsv does.
+ * to /api/v1/activities/import/interpret, as parseStatement does.
  */
 export const interpretStatement = async (
   file: File,
