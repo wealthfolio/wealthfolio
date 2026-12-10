@@ -110,8 +110,9 @@ export function SuggestedPayeeRulesProvider({ children }: { children: ReactNode 
 
 /**
  * One row per suggested rule: the rule and what it would match. A row starts
- * ticked only when none of its matches shows another payee or has none yet.
- * Nothing is created before the user confirms.
+ * ticked only when none of its matches shows another payee or has none yet,
+ * so not when its preview failed. Nothing is created before the user
+ * confirms.
  */
 export function SuggestedPayeeRulesDialog({
   suggestions,
@@ -197,11 +198,13 @@ export function SuggestedPayeeRulesDialog({
                       {t("spending:suggestedPayeeRules.rule", { pattern: suggestion.pattern })}
                     </p>
                     <p className="text-muted-foreground text-xs">
-                      {!preview
-                        ? "…"
-                        : preview.matchCount > 0
-                          ? t("spending:rules.previewMatches", { count: preview.matchCount })
-                          : t("spending:rules.previewNoMatches")}
+                      {previews[index].isError
+                        ? t("spending:suggestedPayeeRules.previewFailed")
+                        : !preview
+                          ? "…"
+                          : preview.matchCount > 0
+                            ? t("spending:rules.previewMatches", { count: preview.matchCount })
+                            : t("spending:rules.previewNoMatches")}
                     </p>
                     {preview && preview.otherPayeeCount > 0 && (
                       <PreviewWarning>

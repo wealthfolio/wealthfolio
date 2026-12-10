@@ -5,7 +5,11 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { PayeeSuggestionsDialog } from "./payee-suggestions";
-import { findSuggestedPayeeRules, SuggestedPayeeRulesProvider } from "./suggested-payee-rules";
+import {
+  findSuggestedPayeeRules,
+  SuggestedPayeeRulesDialog,
+  SuggestedPayeeRulesProvider,
+} from "./suggested-payee-rules";
 
 const mocks = vi.hoisted(() => ({
   accept: vi.fn(),
@@ -218,4 +222,30 @@ it("says to add again when the server timed out before it answered", async () =>
       "Some payees may already be added. Add again to finish.",
     ),
   );
+});
+
+it("leaves a rule unticked and says so when its preview fails", async () => {
+  mocks.preview.mockImplementation(({ payeeId }: { payeeId: string }) =>
+    payeeId === "p-shop"
+      ? Promise.reject(new Error("payees unreadable"))
+      : Promise.resolve({ matchCount: 4, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] }),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <SuggestedPayeeRulesDialog
+        suggestions={[
+          { payeeId: "p-cafe", pattern: "CORNER CAFE" },
+          { payeeId: "p-shop", pattern: "LAKE SHOP" },
+        ]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Couldn't check what it matches.")).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: "Create a rule for Corner Cafe" })).toBeChecked(),
+  );
+  expect(screen.getByRole("checkbox", { name: "Create a rule for Lake Shop" })).not.toBeChecked();
 });

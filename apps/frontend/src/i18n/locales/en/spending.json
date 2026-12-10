@@ -1349,6 +1349,7 @@
     "title": "Create rules",
     "description": "A rule sets the payee on transactions whose bank text contains its words, new ones included. A rule that would also change other transactions starts unticked.",
     "rule": "Text contains “{{pattern}}”: sets the payee",
+    "previewFailed": "Couldn't check what it matches.",
     "include": "Create a rule for {{name}}",
     "create_one": "Create {{count}} rule",
     "create_other": "Create {{count}} rules",
