@@ -294,11 +294,14 @@ impl WealthfolioCore {
         }
     }
 
+    /// A base currency or timezone change recalculates everything from the
+    /// start, as desktop's `emit_portfolio_trigger_recalculate` does: stored
+    /// valuations were computed under the old setting.
     fn spawn_recalculation(&self, market_sync: MarketSyncMode) {
         self.portfolio_jobs().spawn(PortfolioJobRequest {
             account_ids: None,
             market_sync,
-            force_full: false,
+            force_full: true,
         });
     }
 }
