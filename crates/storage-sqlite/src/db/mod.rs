@@ -49,7 +49,7 @@ pub mod snapshots;
 mod space;
 pub mod write_actor;
 
-pub use encryption::{DbEncryptionKey, KeyProvider, NoKeyProvider};
+pub use encryption::{DbEncryptionKey, KeyProvider, KeychainKeyProvider, NoKeyProvider};
 pub use ownership::DatabaseOwner;
 pub use write_actor::{WriteHandle, WriterTask};
 
@@ -63,6 +63,78 @@ use encryption::{apply_key, apply_key_rusqlite};
 pub enum EncryptionPolicy {
     Plaintext,
     Encrypted,
+}
+
+/// Marks that this device's database is meant to be encrypted.
+///
+/// Read only when the database file is missing, to decide how to create the
+/// replacement. Nothing infers the *current* state from it: that is always
+/// resolved by probing the file.
+pub fn encryption_marker(db_path: &str) -> PathBuf {
+    PathBuf::from(format!("{db_path}.encrypted"))
+}
+
+/// How the apps that keep their key in the OS keychain create a missing
+/// database: encryption is opt-in, so a database that does not exist yet is
+/// created plaintext and only the explicit enable path mints a key. Unless the
+/// user already opted in — a database that has gone missing must not come back
+/// plaintext underneath them. The policy applies to nothing else: an existing
+/// file is always resolved by probing.
+pub fn creation_policy(db_path: &str) -> EncryptionPolicy {
+    if encryption_marker(db_path).exists() {
+        EncryptionPolicy::Encrypted
+    } else {
+        EncryptionPolicy::Plaintext
+    }
+}
+
+/// Records on disk whether the database just opened is encrypted, so that
+/// [`creation_policy`] can honour the user's choice when the database file
+/// itself is gone.
+///
+/// The retained key cannot stand in for this. It is deliberately kept after
+/// encryption is disabled, so its presence says nothing about what the user
+/// asked for — a key beside a plaintext database is a normal state.
+///
+/// Best effort: a marker that cannot be written must not fail an operation
+/// that has otherwise succeeded. It is also rewritten from the observed state
+/// on every open, so a marker that disagrees with the file corrects itself
+/// rather than compounding.
+pub fn record_encryption_state(db_path: &str, access: &DbAccess) {
+    let marker = encryption_marker(db_path);
+    let result = if access.is_encrypted() {
+        std::fs::write(&marker, b"")
+    } else {
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+
+    if let Err(e) = result {
+        warn!(
+            "Failed to record the database encryption state at {}: {}",
+            marker.display(),
+            e
+        );
+    }
+}
+
+/// Migrates the database (backing up an existing one first) off the async
+/// workers, then opens the pool. The caller keeps `owner` until startup ends.
+pub async fn migrate_and_create_pool(
+    access: &DbAccess,
+    owner: Arc<DatabaseOwner>,
+    backup_root: &str,
+) -> std::result::Result<Arc<DbPool>, Box<dyn std::error::Error + Send + Sync>> {
+    let migration_access = access.clone();
+    let migration_owner = owner.clone();
+    let backup_root = backup_root.to_owned();
+    tokio::task::spawn_blocking(move || {
+        migration_access.run_migrations_with_backup(&backup_root, &migration_owner)
+    })
+    .await??;
+    Ok(access.create_pool_with_owner(owner)?)
 }
 
 /// Where the application database lives and, when it is encrypted, the key that
@@ -699,6 +771,82 @@ mod encryption_tests {
     use super::*;
     use std::sync::Mutex;
     use tempfile::TempDir;
+
+    /// A key store that keeps writes like a working keychain, or drops them
+    /// like a keyring backend writing to a collection that does not survive
+    /// the session.
+    #[derive(Default)]
+    struct FakeSecretStore {
+        stored: Mutex<Option<String>>,
+        forgetful: bool,
+    }
+
+    impl wealthfolio_core::secrets::SecretStore for FakeSecretStore {
+        fn set_secret(&self, _service: &str, secret: &str) -> Result<()> {
+            if !self.forgetful {
+                *self.stored.lock().unwrap() = Some(secret.to_string());
+            }
+            Ok(())
+        }
+
+        fn get_secret(&self, _service: &str) -> Result<Option<String>> {
+            Ok(self.stored.lock().unwrap().clone())
+        }
+
+        fn delete_secret(&self, _service: &str) -> Result<()> {
+            *self.stored.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_key_store_that_forgets_the_key_is_caught_before_anything_is_encrypted() {
+        // The failure this prevents is unrecoverable: the database would be
+        // encrypted with a key that is gone after the restart, and enabling
+        // deletes the plaintext pre-operation backup on its way out.
+        let provider = KeychainKeyProvider::new(Arc::new(FakeSecretStore {
+            forgetful: true,
+            ..Default::default()
+        }));
+
+        let error = provider.create().expect_err("a lost key must not be used");
+
+        assert!(
+            error.to_string().contains("did not keep it"),
+            "the user must be told the key store is the problem: {error}"
+        );
+    }
+
+    #[test]
+    fn a_working_key_store_mints_a_key_once_and_reuses_it() {
+        let provider = KeychainKeyProvider::new(Arc::new(FakeSecretStore::default()));
+
+        let first = provider.create().expect("mint");
+        let second = provider.create().expect("reuse");
+
+        assert_eq!(first.as_hex(), second.as_hex());
+        assert_eq!(
+            provider
+                .existing()
+                .unwrap()
+                .map(|key| key.as_hex().to_string()),
+            Some(first.as_hex().to_string())
+        );
+    }
+
+    #[test]
+    fn the_marker_decides_how_a_missing_database_is_created() {
+        let dir = TempDir::new().unwrap();
+        let db = temp_db_path(&dir);
+        assert_eq!(creation_policy(&db), EncryptionPolicy::Plaintext);
+
+        let encrypted = DbAccess::new(&db, Some(Arc::new(DbEncryptionKey::generate())));
+        record_encryption_state(&db, &encrypted);
+        assert_eq!(creation_policy(&db), EncryptionPolicy::Encrypted);
+
+        record_encryption_state(&db, &DbAccess::plaintext(&db));
+        assert_eq!(creation_policy(&db), EncryptionPolicy::Plaintext);
+    }
 
     /// Records key reads and creation so plaintext startup can avoid the store
     /// and encryption detection can never mint a replacement key.

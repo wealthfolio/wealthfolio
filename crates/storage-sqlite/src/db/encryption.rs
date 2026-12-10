@@ -7,10 +7,15 @@
 //! HKDF-derived (server) key rather than a passphrase. SQLCipher generates and
 //! stores the salt itself, in the first 16 bytes of the database.
 
+use std::sync::Arc;
+
 use diesel::connection::SimpleConnection;
 use diesel::sqlite::SqliteConnection;
+use log::info;
 use rusqlite::Connection as RusqliteConnection;
 use wealthfolio_core::errors::{DatabaseError, Error, Result};
+use wealthfolio_core::profiles::DATABASE_KEY_SECRET;
+use wealthfolio_core::secrets::SecretStore;
 use zeroize::Zeroizing;
 
 use crate::errors::StorageError;
@@ -143,6 +148,63 @@ impl KeyProvider for NoKeyProvider {
         Err(Error::Database(DatabaseError::Encryption(
             "Database encryption is not available on this platform".to_string(),
         )))
+    }
+}
+
+/// Stores the database key in the OS keychain, alongside the app's other
+/// secrets (`Security.framework` on macOS/iOS, Credential Manager on Windows,
+/// the Secret Service on Linux, Android Keystore on Android).
+pub struct KeychainKeyProvider {
+    store: Arc<dyn SecretStore>,
+}
+
+impl KeychainKeyProvider {
+    pub fn new(store: Arc<dyn SecretStore>) -> Self {
+        Self { store }
+    }
+}
+
+impl KeyProvider for KeychainKeyProvider {
+    fn existing(&self) -> Result<Option<DbEncryptionKey>> {
+        match self.store.get_secret(DATABASE_KEY_SECRET)? {
+            Some(value) if !value.trim().is_empty() => DbEncryptionKey::from_hex(&value).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn create(&self) -> Result<DbEncryptionKey> {
+        // Never replace a key that already exists. Internal and pre-operation
+        // backups inherit the source database's encryption, so overwriting the
+        // key would orphan every encrypted backup it opens. Replacing a key is
+        // rotation, which Phase 1 does not do.
+        if let Some(existing) = self.existing()? {
+            return Ok(existing);
+        }
+
+        let key = DbEncryptionKey::generate();
+        self.store.set_secret(DATABASE_KEY_SECRET, key.as_hex())?;
+
+        // Read the key back before anything is encrypted with it. A backend
+        // that accepts the write without persisting it — a session-only Secret
+        // Service collection, a keyring shim — reports success here and returns
+        // nothing after the restart, by which point the database is encrypted
+        // and its plaintext pre-operation backup has been deleted. Failing now
+        // costs the user a message; failing later costs them the database.
+        match self.existing() {
+            Ok(Some(stored)) if stored.as_hex() == key.as_hex() => {
+                info!("Generated and stored a new database encryption key");
+                Ok(key)
+            }
+            Ok(_) => Err(Error::Database(DatabaseError::Encryption(
+                "The database key was not stored: this device's key store accepted it but did \
+                 not keep it. Encryption was not enabled and the database is untouched."
+                    .to_string(),
+            ))),
+            Err(e) => Err(Error::Database(DatabaseError::Encryption(format!(
+                "The database key could not be read back after storing it ({e}). Encryption was \
+                 not enabled and the database is untouched."
+            )))),
+        }
     }
 }
 

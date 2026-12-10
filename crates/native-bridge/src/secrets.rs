@@ -113,36 +113,6 @@ mod apple {
     }
 }
 
-/// Opens databases another install encrypted, using the key the desktop app
-/// stores under `DATABASE_KEY_SECRET`. The native app does not encrypt new
-/// databases yet (iOS data protection covers files at rest), so `create`
-/// refuses instead of minting a key.
-pub(crate) struct ExistingKeyProvider {
-    pub(crate) store: Arc<dyn SecretStore>,
-}
-
-impl wealthfolio_storage_sqlite::db::KeyProvider for ExistingKeyProvider {
-    fn existing(
-        &self,
-    ) -> wealthfolio_core::Result<Option<wealthfolio_storage_sqlite::db::DbEncryptionKey>> {
-        match self
-            .store
-            .get_secret(wealthfolio_core::profiles::DATABASE_KEY_SECRET)?
-        {
-            Some(value) if !value.trim().is_empty() => {
-                wealthfolio_storage_sqlite::db::DbEncryptionKey::from_hex(&value).map(Some)
-            }
-            _ => Ok(None),
-        }
-    }
-
-    fn create(&self) -> wealthfolio_core::Result<wealthfolio_storage_sqlite::db::DbEncryptionKey> {
-        Err(wealthfolio_core::Error::Unexpected(
-            "Database encryption is not available in the native app yet".to_string(),
-        ))
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod memory {
     use std::collections::HashMap;

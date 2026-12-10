@@ -146,20 +146,10 @@ pub(crate) async fn open(
         std::path::Path::new(&db_path),
         std::path::Path::new(data_dir),
     );
-    let provider = crate::secrets::ExistingKeyProvider {
-        store: secret_store.clone(),
-    };
-    let access = db::bootstrap(&db_path, &provider, db::EncryptionPolicy::Plaintext)?;
-
-    let migration_access = access.clone();
-    let migration_owner = owner.clone();
-    let backup_root = data_dir.to_owned();
-    tokio::task::spawn_blocking(move || {
-        migration_access.run_migrations_with_backup(&backup_root, &migration_owner)
-    })
-    .await??;
-
-    let pool = access.create_pool_with_owner(owner.clone())?;
+    let provider = db::KeychainKeyProvider::new(secret_store.clone());
+    let access = db::bootstrap(&db_path, &provider, db::creation_policy(&db_path))?;
+    let pool = db::migrate_and_create_pool(&access, owner.clone(), data_dir).await?;
+    db::record_encryption_state(&db_path, &access);
     // No device sync in the native app yet: nothing listens for outbox wakes.
     let (writer, writer_task) =
         write_actor::spawn_writer_with_outbox_observer(pool.as_ref().clone(), Arc::new(|| {}))?;

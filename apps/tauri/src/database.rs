@@ -21,13 +21,12 @@ use log::{error, info, warn};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter};
 use wealthfolio_ai::ProviderApiError;
-use wealthfolio_core::errors::{DatabaseError, Error, Result as CoreResult};
 use wealthfolio_core::events::DomainEvent;
 use wealthfolio_core::secrets::SecretStore;
 use wealthfolio_storage_sqlite::db::{
     self,
     maintenance::{self, MaintenanceOutcome, MaintenanceRequest},
-    DatabaseOwner, DbAccess, DbEncryptionKey, EncryptionPolicy, KeyProvider, WriteHandle,
+    DatabaseOwner, DbAccess, DbEncryptionKey, KeyProvider, KeychainKeyProvider, WriteHandle,
     WriterTask,
 };
 use wealthfolio_storage_sqlite::sync::ProfileSyncState;
@@ -36,23 +35,13 @@ use crate::context::{initialize_context, ServiceContext};
 #[cfg(test)]
 use crate::secret_store::shared_secret_store;
 
-/// Keychain entry holding this device's database key.
-use wealthfolio_core::profiles::{ProfilePaths, DATABASE_KEY_SECRET};
+use wealthfolio_core::profiles::ProfilePaths;
 
 /// How long teardown waits for in-flight commands to release the context before
 /// giving up. Long enough for an ordinary query, short enough that a stuck one
 /// still fails promptly.
 const OWNERSHIP_WAIT: Duration = Duration::from_secs(3);
 const OWNERSHIP_POLL: Duration = Duration::from_millis(50);
-
-/// Marks that this device's database is meant to be encrypted.
-///
-/// Read only when the database file is missing, to decide how to create the
-/// replacement. Nothing infers the *current* state from it: that is always
-/// resolved by probing the file.
-fn encryption_marker(db_path: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{db_path}.encrypted"))
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Unavailability
@@ -98,67 +87,6 @@ impl From<DatabaseUnavailable> for ProviderApiError {
     fn from(value: DatabaseUnavailable) -> Self {
         ProviderApiError::ProviderError {
             message: value.to_string(),
-        }
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Key provider
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Stores the database key in the OS keychain, alongside the app's other
-/// secrets (`Security.framework` on macOS/iOS, Credential Manager on Windows,
-/// the Secret Service on Linux, Android Keystore on Android).
-pub struct KeychainKeyProvider {
-    store: Arc<dyn SecretStore>,
-}
-
-impl KeychainKeyProvider {
-    pub fn new(store: Arc<dyn SecretStore>) -> Self {
-        Self { store }
-    }
-}
-
-impl KeyProvider for KeychainKeyProvider {
-    fn existing(&self) -> CoreResult<Option<DbEncryptionKey>> {
-        match self.store.get_secret(DATABASE_KEY_SECRET)? {
-            Some(value) if !value.trim().is_empty() => DbEncryptionKey::from_hex(&value).map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    fn create(&self) -> CoreResult<DbEncryptionKey> {
-        // Never replace a key that already exists. Internal and pre-operation
-        // backups inherit the source database's encryption, so overwriting the
-        // key would orphan every encrypted backup it opens. Replacing a key is
-        // rotation, which Phase 1 does not do.
-        if let Some(existing) = self.existing()? {
-            return Ok(existing);
-        }
-
-        let key = DbEncryptionKey::generate();
-        self.store.set_secret(DATABASE_KEY_SECRET, key.as_hex())?;
-
-        // Read the key back before anything is encrypted with it. A backend
-        // that accepts the write without persisting it — a session-only Secret
-        // Service collection, a keyring shim — reports success here and returns
-        // nothing after the restart, by which point the database is encrypted
-        // and its plaintext pre-operation backup has been deleted. Failing now
-        // costs the user a message; failing later costs them the database.
-        match self.existing() {
-            Ok(Some(stored)) if stored.as_hex() == key.as_hex() => {
-                info!("Generated and stored a new database encryption key");
-                Ok(key)
-            }
-            Ok(_) => Err(Error::Database(DatabaseError::Encryption(
-                "The database key was not stored: this device's key store accepted it but did \
-                 not keep it. Encryption was not enabled and the database is untouched."
-                    .to_string(),
-            ))),
-            Err(e) => Err(Error::Database(DatabaseError::Encryption(format!(
-                "The database key could not be read back after storing it ({e}). Encryption was \
-                 not enabled and the database is untouched."
-            )))),
         }
     }
 }
@@ -393,7 +321,7 @@ impl DatabaseRuntime {
         let recovery_encrypted = can_recover.then(|| {
             db::recovery::requires_encryption(
                 std::path::Path::new(&path),
-                encryption_marker(&path).exists(),
+                db::encryption_marker(&path).exists(),
             )
         });
         Ok(DatabaseStartupStatus {
@@ -548,19 +476,12 @@ impl DatabaseRuntime {
             );
         }
 
-        // Native apps are opt-in: a database that does not exist yet is
-        // created plaintext, and only the explicit enable path mints a key.
-        // Unless the user already opted in — a database that has gone missing
-        // must not come back plaintext underneath them. The policy applies to
-        // nothing else: an existing file is always resolved by probing.
-        let policy = if encryption_marker(&db_path).exists() {
-            EncryptionPolicy::Encrypted
-        } else {
-            EncryptionPolicy::Plaintext
-        };
-
-        let access = db::bootstrap(&db_path, self.key_provider.as_ref(), policy)
-            .map_err(|e| e.to_string())?;
+        let access = db::bootstrap(
+            &db_path,
+            self.key_provider.as_ref(),
+            db::creation_policy(&db_path),
+        )
+        .map_err(|e| e.to_string())?;
 
         self.install(handle, access).await
     }
@@ -666,7 +587,7 @@ impl DatabaseRuntime {
                     if let Some(rebuild) = init.final_cash_rebuild {
                         workers.push(tauri::async_runtime::spawn(rebuild));
                     }
-                    self.record_encryption_state(&access);
+                    db::record_encryption_state(&self.db_path, &access);
                     *live = Some(Live {
                         generation: uuid::Uuid::new_v4(),
                         access,
@@ -718,38 +639,6 @@ impl DatabaseRuntime {
         let live = self.live.lock().unwrap().take().unwrap();
         live.writer.shutdown().await;
         live.writer_task.join().await;
-    }
-
-    /// Records on disk whether the database this runtime just opened is
-    /// encrypted, so that [`DatabaseRuntime::initialize`] can honour the user's
-    /// choice when the database file itself is gone.
-    ///
-    /// The retained key cannot stand in for this. It is deliberately kept after
-    /// encryption is disabled, so its presence says nothing about what the user
-    /// asked for — a key beside a plaintext database is a normal state.
-    ///
-    /// Best effort: a marker that cannot be written must not fail an operation
-    /// that has otherwise succeeded. It is also rewritten from the observed
-    /// state on every open, so a marker that disagrees with the file corrects
-    /// itself rather than compounding.
-    fn record_encryption_state(&self, access: &DbAccess) {
-        let marker = encryption_marker(&self.db_path.clone());
-        let result = if access.is_encrypted() {
-            std::fs::write(&marker, b"")
-        } else {
-            match std::fs::remove_file(&marker) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                other => other,
-            }
-        };
-
-        if let Err(e) = result {
-            warn!(
-                "Failed to record the database encryption state at {}: {}",
-                marker.display(),
-                e
-            );
-        }
     }
 
     /// Runs a maintenance operation: tear the runtime down, replace the database
@@ -854,7 +743,7 @@ impl DatabaseRuntime {
                 })
                 .await
                 .map_err(|e| format!("Database maintenance task failed: {e}"))?
-                .map_err(|e: Error| e.to_string())
+                .map_err(|e: wealthfolio_core::Error| e.to_string())
             }
             Err(e) => Err(e),
         };
@@ -866,7 +755,7 @@ impl DatabaseRuntime {
             Err(_) => access.clone(),
         };
         if self.suspended.load(Ordering::SeqCst) {
-            self.record_encryption_state(&next_access);
+            db::record_encryption_state(&self.db_path, &next_access);
             return outcome;
         }
         if let Err(rebuild_error) = self.install(handle, next_access.clone()).await {
@@ -1090,7 +979,7 @@ impl DatabaseRuntime {
             }
             let candidate = runtime.backup_imports.take(id, "native").map_err(|e| e.to_string())?;
             let path = runtime.db_path.clone();
-            let encrypted = db::recovery::requires_encryption(std::path::Path::new(&path), encryption_marker(&path).exists());
+            let encrypted = db::recovery::requires_encryption(std::path::Path::new(&path), db::encryption_marker(&path).exists());
             let key = if encrypted {
                 Some(Arc::new(runtime.key_provider.create().map_err(|e| e.to_string())?))
             } else { None };
@@ -1136,7 +1025,9 @@ impl DatabaseRuntime {
             let key = runtime
                 .key_provider
                 .create()
-                .map_err(|e: Error| format!("Failed to prepare the database key: {e}"))?;
+                .map_err(|e: wealthfolio_core::Error| {
+                    format!("Failed to prepare the database key: {e}")
+                })?;
 
             Ok(MaintenanceRequest::Enable { key: Arc::new(key) })
         })
@@ -1263,6 +1154,7 @@ fn start_workers(
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+    use wealthfolio_core::errors::{DatabaseError, Error, Result as CoreResult};
 
     fn runtime() -> DatabaseRuntime {
         DatabaseRuntime::new("/tmp/wealthfolio-test".to_string())
@@ -1362,7 +1254,7 @@ mod tests {
         *runtime.owner.lock().unwrap() = Some(Arc::new(DatabaseOwner::acquire(&path).unwrap()));
         assert!(runtime.startup_status().can_recover);
         assert_eq!(runtime.startup_status().recovery_encrypted, Some(false));
-        std::fs::write(encryption_marker(&path), b"").unwrap();
+        std::fs::write(db::encryption_marker(&path), b"").unwrap();
         assert_eq!(runtime.startup_status().recovery_encrypted, Some(true));
         let lease = runtime.import_lease().unwrap();
         assert!(runtime.has_outstanding_jobs().unwrap());
@@ -1488,41 +1380,6 @@ mod tests {
             .unwrap();
             assert!(prepared.access.connect_rusqlite().is_ok());
         }
-    }
-
-    #[test]
-    fn a_key_store_that_forgets_the_key_is_caught_before_anything_is_encrypted() {
-        // The failure this prevents is unrecoverable: the database would be
-        // encrypted with a key that is gone after the restart, and enabling
-        // deletes the plaintext pre-operation backup on its way out.
-        let provider = KeychainKeyProvider::new(Arc::new(FakeSecretStore {
-            forgetful: true,
-            ..Default::default()
-        }));
-
-        let error = provider.create().expect_err("a lost key must not be used");
-
-        assert!(
-            error.to_string().contains("did not keep it"),
-            "the user must be told the key store is the problem: {error}"
-        );
-    }
-
-    #[test]
-    fn a_working_key_store_mints_a_key_once_and_reuses_it() {
-        let provider = KeychainKeyProvider::new(Arc::new(FakeSecretStore::default()));
-
-        let first = provider.create().expect("mint");
-        let second = provider.create().expect("reuse");
-
-        assert_eq!(first.as_hex(), second.as_hex());
-        assert_eq!(
-            provider
-                .existing()
-                .unwrap()
-                .map(|key| key.as_hex().to_string()),
-            Some(first.as_hex().to_string())
-        );
     }
 
     #[test]

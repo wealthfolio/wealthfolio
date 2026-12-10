@@ -89,15 +89,9 @@ pub async fn initialize_context(
     secret_store: Arc<dyn SecretStore>,
     sync_state: Arc<ProfileSyncState>,
 ) -> Result<ContextInitResult, Box<dyn std::error::Error>> {
-    let migration_access = access.clone();
-    let migration_owner = owner.clone();
-    let backup_root = app_data_dir.to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
-        migration_access.run_migrations_with_backup(&backup_root, &migration_owner)
-    })
-    .await??;
-
-    let pool = access.create_pool_with_owner(owner)?;
+    let pool = db::migrate_and_create_pool(access, owner, app_data_dir)
+        .await
+        .map_err(|error| error as Box<dyn std::error::Error>)?;
     initialize_with_pool(app_data_dir, pool, profile_id, secret_store, sync_state).await
 }
 
@@ -923,7 +917,9 @@ mod initialization_tests {
             directory.path().to_str().unwrap(),
             pool,
             uuid::Uuid::nil(),
-            crate::secret_store::shared_secret_store(crate::data_dir::PRODUCTION_APP_IDENTIFIER),
+            crate::secret_store::shared_secret_store(
+                crate::data_dir::PRODUCTION_APP_IDENTIFIER
+            ),
             Arc::default(),
         )
         .await
