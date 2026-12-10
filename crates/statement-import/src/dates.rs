@@ -204,6 +204,36 @@ pub(crate) fn parse_date_value(
     }
 }
 
+/// The formats `tryParseDate` tries, in order, for each day/month order:
+/// the leading formats, the numeric ones, then the trailing ones. Tokenized
+/// once, since every cell of a column tries them.
+fn tokenized_patterns<'a>(numeric: impl IntoIterator<Item = &'a str>) -> Vec<Vec<Token>> {
+    LEADING_FORMATS
+        .iter()
+        .copied()
+        .chain(numeric)
+        .chain(TRAILING_FORMATS.iter().copied())
+        .map(tokenize)
+        .collect()
+}
+
+static AUTO_PATTERNS: LazyLock<Vec<Vec<Token>>> =
+    LazyLock::new(|| tokenized_patterns(AUTO_NUMERIC_FORMATS));
+static DAY_FIRST_PATTERNS: LazyLock<Vec<Vec<Token>>> = LazyLock::new(|| {
+    tokenized_patterns(
+        DAY_FIRST_NUMERIC_FORMATS
+            .into_iter()
+            .chain(MONTH_FIRST_NUMERIC_FORMATS),
+    )
+});
+static MONTH_FIRST_PATTERNS: LazyLock<Vec<Vec<Token>>> = LazyLock::new(|| {
+    tokenized_patterns(
+        MONTH_FIRST_NUMERIC_FORMATS
+            .into_iter()
+            .chain(DAY_FIRST_NUMERIC_FORMATS),
+    )
+});
+
 /// `tryParseDate`: ISO, then the known formats, then a Unix timestamp. Every
 /// result must fall in 1900-2100.
 fn try_parse_date(
@@ -220,26 +250,13 @@ fn try_parse_date(
         return Some(date);
     }
 
-    let numeric: Vec<&str> = match order {
-        None => AUTO_NUMERIC_FORMATS.to_vec(),
-        Some(DateOrder::Dmy) => DAY_FIRST_NUMERIC_FORMATS
-            .iter()
-            .chain(MONTH_FIRST_NUMERIC_FORMATS.iter())
-            .copied()
-            .collect(),
-        Some(DateOrder::Mdy) => MONTH_FIRST_NUMERIC_FORMATS
-            .iter()
-            .chain(DAY_FIRST_NUMERIC_FORMATS.iter())
-            .copied()
-            .collect(),
+    let patterns: &[Vec<Token>] = match order {
+        None => &AUTO_PATTERNS,
+        Some(DateOrder::Dmy) => &DAY_FIRST_PATTERNS,
+        Some(DateOrder::Mdy) => &MONTH_FIRST_PATTERNS,
     };
-    let patterns = LEADING_FORMATS
-        .iter()
-        .copied()
-        .chain(numeric)
-        .chain(TRAILING_FORMATS.iter().copied());
-    for pattern in patterns {
-        if let Some(date) = date_fns_parse(&cleaned, pattern, reference).filter(is_in_range) {
+    for tokens in patterns {
+        if let Some(date) = parse_tokens(&cleaned, tokens, reference).filter(is_in_range) {
             return Some(date);
         }
     }
@@ -559,15 +576,20 @@ fn date_fns_parse(value: &str, pattern: &str, reference: NaiveDateTime) -> Optio
     if pattern.is_empty() {
         return None;
     }
+    parse_tokens(value, &tokenize(pattern), reference)
+}
+
+/// [`date_fns_parse`] with the pattern already tokenized.
+fn parse_tokens(value: &str, tokens: &[Token], reference: NaiveDateTime) -> Option<StatementDate> {
     let mut rest = value;
     let mut setters: Vec<Setter> = Vec::new();
     let mut used: Vec<char> = Vec::new();
     let mut has_date_of_month = false;
 
-    for token in tokenize(pattern) {
-        match token {
+    for token in tokens {
+        match *token {
             Token::Unsupported => return None,
-            Token::Literal(text) => {
+            Token::Literal(ref text) => {
                 rest = rest.strip_prefix(text.as_str())?;
             }
             Token::Field(field, len) => {
