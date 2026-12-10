@@ -41,6 +41,7 @@ DEFAULT_NAMESPACES = [
     "account",
     "activity",
     "performance",
+    "insights",
     "settings",
     "onboarding",
 ]

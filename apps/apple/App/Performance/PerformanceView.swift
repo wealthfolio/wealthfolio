@@ -98,7 +98,6 @@ struct PerformanceView: View {
             }
         }
         .background(PageBackground())
-        .navigationTitle(L10n.t("native:performance"))
         .refreshable { await app.refresh() }
         .task(id: TaskKey(version: app.dataVersion, period: model.period, accountId: model.accountId)) {
             guard let core = app.core else { return }
