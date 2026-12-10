@@ -35,7 +35,7 @@ vi.mock("../adapters/payees", () => ({
 }));
 vi.mock("../adapters/rules", () => ({
   listCategorizationRules: mocks.rules,
-  previewCategorizationRule: mocks.preview,
+  previewCategorizationRuleCounts: mocks.preview,
   createCategorizationRule: mocks.create,
 }));
 vi.mock("@/lib/settings-provider", () => ({
@@ -68,13 +68,15 @@ beforeEach(() => {
   });
   // The shop's rule would also match a transaction another payee has, and
   // the gym's one with no payee yet.
-  mocks.preview.mockImplementation(({ payeeId }: { payeeId: string }) =>
-    Promise.resolve({
-      matchCount: payeeId === "p-cafe" ? 4 : 5,
-      otherPayeeCount: payeeId === "p-shop" ? 1 : 0,
-      withoutPayeeCount: payeeId === "p-gym" ? 2 : 0,
-      examples: [],
-    }),
+  mocks.preview.mockImplementation((rules: { payeeId: string }[]) =>
+    Promise.resolve(
+      rules.map(({ payeeId }) => ({
+        matchCount: payeeId === "p-cafe" ? 4 : 5,
+        otherPayeeCount: payeeId === "p-shop" ? 1 : 0,
+        withoutPayeeCount: payeeId === "p-gym" ? 2 : 0,
+        examples: [],
+      })),
+    ),
   );
   mocks.create.mockImplementation((rule: unknown) => Promise.resolve(rule));
 });
@@ -145,6 +147,13 @@ it("suggests the rules after an accept and creates the ticked ones on one click"
   // Rules that would change other transactions wait for the user's tick.
   expect(shop).not.toBeChecked();
   expect(gym).not.toBeChecked();
+  // One request previews every rule, in order.
+  expect(mocks.preview).toHaveBeenCalledOnce();
+  expect(mocks.preview.mock.lastCall![0].map((rule: { payeeId: string }) => rule.payeeId)).toEqual([
+    "p-cafe",
+    "p-shop",
+    "p-gym",
+  ]);
   expect(within(dialog).getByText("Text contains “LAKE SHOP”: sets the payee")).toBeVisible();
   expect(within(dialog).getAllByText("Matches 5 transactions")).toHaveLength(2);
   expect(within(dialog).getByText("1 of them shows another payee.")).toBeVisible();
@@ -281,12 +290,8 @@ it("says to add again when the server timed out before it answered", async () =>
   );
 });
 
-it("leaves a rule unticked and says so when its preview fails", async () => {
-  mocks.preview.mockImplementation(({ payeeId }: { payeeId: string }) =>
-    payeeId === "p-shop"
-      ? Promise.reject(new Error("payees unreadable"))
-      : Promise.resolve({ matchCount: 4, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] }),
-  );
+it("leaves the rules unticked and says so when their preview fails", async () => {
+  mocks.preview.mockRejectedValue(new Error("payees unreadable"));
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -300,9 +305,11 @@ it("leaves a rule unticked and says so when its preview fails", async () => {
       />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Couldn't check what it matches.")).toBeVisible();
   await waitFor(() =>
-    expect(screen.getByRole("checkbox", { name: "Create a rule for Corner Cafe" })).toBeChecked(),
+    expect(screen.getAllByText("Couldn't check what it matches.")).toHaveLength(2),
   );
+  expect(screen.getByRole("checkbox", { name: "Create a rule for Corner Cafe" })).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Create a rule for Lake Shop" })).not.toBeChecked();
+  // The user can still tick one and create it.
+  expect(screen.getByRole("button", { name: "Create 0 rules" })).toBeDisabled();
 });

@@ -378,6 +378,7 @@ pub fn run() {
             commands::spending::rerun_categorization_rules,
             commands::spending::rerun_categorization_rules_detailed,
             commands::spending::preview_categorization_rule,
+            commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,
             commands::spending::import_rule_preset,
             commands::spending::remove_rule_preset,
