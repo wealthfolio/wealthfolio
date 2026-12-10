@@ -35,10 +35,8 @@ struct ValueChart: View {
         return points.min { abs($0.day.date.timeIntervalSince(selectedDate)) < abs($1.day.date.timeIntervalSince(selectedDate)) }
     }
 
-    private var values: [Double] { points.map { NSDecimalNumber(decimal: $0.value).doubleValue } }
-
     /// The plotted range, padded so the line does not touch the edges.
-    private var domain: ClosedRange<Double> {
+    private static func domain(_ values: [Double]) -> ClosedRange<Double> {
         let low = values.min() ?? 0
         let high = values.max() ?? 0
         let pad = max((high - low) * 0.08, abs(high) * 0.002, 0.0001)
@@ -46,11 +44,10 @@ struct ValueChart: View {
     }
 
     /// Top-to-bottom: gain above zero, loss below.
-    private var lineStyle: LinearGradient {
+    private func lineStyle(_ range: ClosedRange<Double>) -> LinearGradient {
         if let color {
             return LinearGradient(colors: [color], startPoint: .top, endPoint: .bottom)
         }
-        let range = domain
         let zero = range.upperBound <= 0 ? 0 : range.lowerBound >= 0 ? 1 : range.upperBound / (range.upperBound - range.lowerBound)
         return LinearGradient(
             stops: [
@@ -64,7 +61,6 @@ struct ValueChart: View {
         )
     }
 
-    private var fillColor: Color { color ?? ((values.last ?? 0) < 0 ? Theme.loss : Theme.gain) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -84,31 +80,35 @@ struct ValueChart: View {
     }
 
     private var chart: some View {
-        let range = domain
-        return Chart(points) { point in
-            let value = NSDecimalNumber(decimal: point.value).doubleValue
+        // Worked out once per render, not per point: the mark builder below
+        // runs for every point, and All has over a thousand.
+        let values = points.map { NSDecimalNumber(decimal: $0.value).doubleValue }
+        let range = Self.domain(values)
+        let line = lineStyle(range)
+        let fillColor = color ?? ((values.last ?? 0) < 0 ? Theme.loss : Theme.gain)
+        let fill = LinearGradient(
+            stops: [
+                .init(color: fillColor.opacity(0.2), location: 0.05),
+                .init(color: fillColor.opacity(0.12), location: 0.7),
+                .init(color: fillColor.opacity(0), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        let selected = selected
+        return Chart(Array(zip(points, values)), id: \.0.id) { point, value in
             AreaMark(
                 x: .value("Date", point.day.date),
                 yStart: .value("Base", range.lowerBound),
                 yEnd: .value("Value", value)
             )
-            .foregroundStyle(
-                LinearGradient(
-                    stops: [
-                        .init(color: fillColor.opacity(0.2), location: 0.05),
-                        .init(color: fillColor.opacity(0.12), location: 0.7),
-                        .init(color: fillColor.opacity(0), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .foregroundStyle(fill)
             .interpolationMethod(.monotone)
             LineMark(
                 x: .value("Date", point.day.date),
                 y: .value("Value", value)
             )
-            .foregroundStyle(lineStyle)
+            .foregroundStyle(line)
             .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
             .interpolationMethod(.monotone)
             if let selected, selected == point {
