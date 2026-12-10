@@ -672,6 +672,12 @@ function ImportWizardContent() {
       }
 
       if (state.step === "review" && !isHoldingsMode) {
+        // Unchanged since the last check: its results still stand.
+        if (state.lastValidatedRevision === state.draftRevision) {
+          if (state.draftActivities.some((d) => d.status === "error")) return;
+          dispatch(nextStep());
+          return;
+        }
         setIsNextLoading(true);
         try {
           const result = await validateDrafts(state.draftActivities);
@@ -699,6 +705,7 @@ function ImportWizardContent() {
     state.file,
     state.draftActivities,
     state.draftRevision,
+    state.lastValidatedRevision,
     accounts,
     isHoldingsMode,
     importProfile,

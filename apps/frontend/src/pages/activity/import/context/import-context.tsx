@@ -515,7 +515,12 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         draftActivities: state.draftActivities.map((draft) =>
           indexSet.has(draft.rowIndex) ? { ...draft, ...updates } : draft,
         ),
-        // draftRevision intentionally NOT incremented — skip/unskip doesn't invalidate validation
+        // Skipping and "import anyway" keep the last check. Unskipping sets
+        // rows back to valid unchecked, so they need a new check, as a single
+        // unskip does.
+        ...(updates.status !== undefined && updates.status !== "skipped"
+          ? { draftRevision: state.draftRevision + 1 }
+          : {}),
       };
     }
 
