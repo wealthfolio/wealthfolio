@@ -154,6 +154,7 @@ import {
   Camera,
   Candy,
   Carrot,
+  CarTaxiFront,
   Cat,
   Church,
   Cigarette,
@@ -167,6 +168,7 @@ import {
   Droplet,
   Dumbbell,
   Film,
+  Flame,
   Footprints,
   Fuel,
   Gamepad2,
@@ -179,8 +181,10 @@ import {
   Headphones,
   Heart,
   Hospital,
+  Hotel,
   IceCreamCone,
   KeyRound,
+  Landmark,
   Laptop,
   Lightbulb,
   Luggage,
@@ -189,20 +193,20 @@ import {
   Music,
   ParkingCircle,
   PartyPopper,
+  PawPrint,
   PiggyBank,
   Pill,
   Pizza,
   Plane,
   Plug,
-  PocketKnife,
   Popcorn,
+  Repeat,
   RotateCcw,
   School,
   Ship,
   Shirt,
   ShoppingBag,
   ShoppingCart,
-  Skull,
   Smile,
   Sofa,
   SprayCan,
@@ -213,6 +217,7 @@ import {
   Ticket,
   ToyBrick,
   Train,
+  TreePalm,
   Truck,
   Tv,
   Umbrella,
@@ -221,6 +226,7 @@ import {
   Wifi,
   Wine,
   Wrench,
+  Zap,
 } from "lucide-react";
 import type { ComponentType, CSSProperties } from "react";
 
@@ -857,6 +863,7 @@ const IconsInternal = {
   Camera: Camera,
   Candy: Candy,
   Carrot: Carrot,
+  CarTaxiFront: CarTaxiFront,
   Cat: Cat,
   Church: Church,
   Cigarette: Cigarette,
@@ -870,6 +877,7 @@ const IconsInternal = {
   Droplet: Droplet,
   Dumbbell: Dumbbell,
   Film: Film,
+  Flame: Flame,
   Footprints: Footprints,
   Fuel: Fuel,
   Gamepad2: Gamepad2,
@@ -882,8 +890,10 @@ const IconsInternal = {
   Headphones: Headphones,
   Heart: Heart,
   Hospital: Hospital,
+  Hotel: Hotel,
   IceCreamCone: IceCreamCone,
   KeyRound: KeyRound,
+  Landmark: Landmark,
   Laptop: Laptop,
   Lightbulb: Lightbulb,
   Luggage: Luggage,
@@ -892,20 +902,20 @@ const IconsInternal = {
   Music: Music,
   ParkingCircle: ParkingCircle,
   PartyPopper: PartyPopper,
+  PawPrint: PawPrint,
   PiggyBank: PiggyBank,
   Pill: Pill,
   Pizza: Pizza,
   Plane: Plane,
   Plug: Plug,
-  PocketKnife: PocketKnife,
   Popcorn: Popcorn,
+  Repeat: Repeat,
   RotateCcw: RotateCcw,
   School: School,
   Ship: Ship,
   Shirt: Shirt,
   ShoppingBag: ShoppingBag,
   ShoppingCart: ShoppingCart,
-  Skull: Skull,
   Smile: Smile,
   Sofa: Sofa,
   SprayCan: SprayCan,
@@ -918,6 +928,7 @@ const IconsInternal = {
   Ticket: Ticket,
   ToyBrick: ToyBrick,
   Train: Train,
+  TreePalm: TreePalm,
   Truck: Truck,
   Tv: Tv,
   Umbrella: Umbrella,
@@ -926,6 +937,7 @@ const IconsInternal = {
   Wifi: Wifi,
   Wine: Wine,
   Wrench: Wrench,
+  Zap: Zap,
 };
 
 /**
@@ -1135,6 +1147,7 @@ export type IconName =
   | "Camera"
   | "Candy"
   | "Carrot"
+  | "CarTaxiFront"
   | "Cat"
   | "Church"
   | "Cigarette"
@@ -1148,6 +1161,7 @@ export type IconName =
   | "Droplet"
   | "Dumbbell"
   | "Film"
+  | "Flame"
   | "Footprints"
   | "Fuel"
   | "Gamepad2"
@@ -1160,8 +1174,10 @@ export type IconName =
   | "Headphones"
   | "Heart"
   | "Hospital"
+  | "Hotel"
   | "IceCreamCone"
   | "KeyRound"
+  | "Landmark"
   | "Laptop"
   | "Lightbulb"
   | "Luggage"
@@ -1170,20 +1186,20 @@ export type IconName =
   | "Music"
   | "ParkingCircle"
   | "PartyPopper"
+  | "PawPrint"
   | "PiggyBank"
   | "Pill"
   | "Pizza"
   | "Plane"
   | "Plug"
-  | "PocketKnife"
   | "Popcorn"
+  | "Repeat"
   | "RotateCcw"
   | "School"
   | "Ship"
   | "Shirt"
   | "ShoppingBag"
   | "ShoppingCart"
-  | "Skull"
   | "Smile"
   | "Sofa"
   | "SprayCan"
@@ -1194,6 +1210,7 @@ export type IconName =
   | "Ticket"
   | "ToyBrick"
   | "Train"
+  | "TreePalm"
   | "Truck"
   | "Tv"
   | "Umbrella"
@@ -1201,7 +1218,8 @@ export type IconName =
   | "WashingMachine"
   | "Wifi"
   | "Wine"
-  | "Wrench";
+  | "Wrench"
+  | "Zap";
 
 /**
  * Icons object with unified typing - all icons have the same Icon type
