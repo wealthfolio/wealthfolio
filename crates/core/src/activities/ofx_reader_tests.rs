@@ -53,12 +53,19 @@ fn recognizes_ofx_by_content() {
     assert!(looks_like_ofx(XML_STATEMENT.as_bytes()));
     assert!(looks_like_ofx(b"\xEF\xBB\xBF\r\n  ofxheader:100\n"));
     assert!(looks_like_ofx(b"<OFX><SIGNONMSGSRSV1>"));
+    // The root tag may have whitespace before it closes, as the reader allows.
+    assert!(looks_like_ofx(b"<OFX ><SIGNONMSGSRSV1>"));
+    assert!(looks_like_ofx(b"<OFX\n><SIGNONMSGSRSV1>"));
+    assert!(looks_like_ofx(b"<?xml version=\"1.0\"?>\n<OFX >"));
+    assert!(!looks_like_ofx(b"<OFXFOO>"));
+    assert!(!looks_like_ofx(b"<?xml version=\"1.0\"?><OFXFOO>"));
     assert!(!looks_like_ofx(b"Date,Type,Amount\n2026-01-01,DEPOSIT,1\n"));
     assert!(!looks_like_ofx(
         b"<?xml version=\"1.0\"?><Document></Document>"
     ));
     // A CSV mentioning OFX in a cell stays a CSV.
     assert!(!looks_like_ofx(b"Date,Amount,Note\n2026-01-01,1,<OFX>\n"));
+    assert!(!looks_like_ofx(b"Date,Amount,Note\n2026-01-01,1,<OFX >\n"));
     assert!(!looks_like_ofx(
         b"Date,Note\n2026-01-01,<?OFX OFXHEADER=\"200\"?>\n"
     ));
