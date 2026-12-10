@@ -36,17 +36,17 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
   const { remove } = useCategorizationRuleMutations();
   // A rule to edit, null for a new one, undefined when the form is closed.
   const [editing, setEditing] = useState<CategorizationRule | null>();
-  // The pattern a new rule starts with, when it comes from the offer.
+  // The pattern a new rule starts with, when it comes from the suggestion.
   const [pattern, setPattern] = useState<string>();
-  const [offerDismissed, setOfferDismissed] = useState(false);
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   // A rule may name a payee merged into this one.
   const matching = rules.filter(
     (rule) => rule.payeeId && payees?.get(rule.payeeId)?.id === payee.id,
   );
-  // Offered only while no rule sets the payee: one that does already
-  // matches what its history misses, or was chosen over the offer.
-  const offered =
-    isSuccess && matching.length === 0 && !offerDismissed ? found?.suggestedPattern : null;
+  // Suggested only while no rule sets the payee: one that does already
+  // matches what its history misses, or was chosen over the suggestion.
+  const suggested =
+    isSuccess && matching.length === 0 && !suggestionDismissed ? found?.suggestedPattern : null;
 
   return (
     <section className="space-y-2 border-t pt-5">
@@ -58,10 +58,15 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
         </Button>
       </div>
       <PayeeBankTexts payeeId={payee.id} />
-      {found && offered && (
+      {found && suggested && (
         <div className="bg-muted/50 space-y-2 rounded-md border p-3">
           <p className="text-xs">
-            {t("spending:payees.ruleOffer", { count: found.unmatchedCount, pattern: offered })}
+            {found.unmatchedCount > 0
+              ? t("spending:payees.suggestedRule", {
+                  count: found.unmatchedCount,
+                  pattern: suggested,
+                })
+              : t("spending:payees.suggestedRuleRepeating", { pattern: suggested })}
           </p>
           <ul className="text-muted-foreground space-y-0.5 text-xs">
             {found.unmatchedExamples.map((text) => (
@@ -78,14 +83,19 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
               variant="outline"
               size="sm"
               onClick={() => {
-                setPattern(offered);
+                setPattern(suggested);
                 setEditing(null);
               }}
             >
               {t("spending:payees.addMatchingRule")}
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setOfferDismissed(true)}>
-              {t("spending:payees.ruleOfferDismiss")}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setSuggestionDismissed(true)}
+            >
+              {t("spending:payees.suggestedRuleDismiss")}
             </Button>
           </div>
         </div>

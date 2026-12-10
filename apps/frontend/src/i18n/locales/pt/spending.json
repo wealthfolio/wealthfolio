@@ -1258,6 +1258,7 @@
     "mergeTitle": "Mesclar {{name}}",
     "mergeInto": "Mesclar em",
     "mergeDescription": "As transações e regras de {{name}} mostrarão o beneficiário escolhido, que mantém o próprio nome e logotipo. {{name}} não aparecerá mais na lista. Esta ação não pode ser desfeita.",
+    "mergeRules": "Essas regras passarão a valer também para as transações do beneficiário escolhido:",
     "merged": "{{name}} foi mesclado em {{target}}",
     "deleteTitle": "Excluir {{name}}?",
     "deleteTransactions": "As transações continuam, sem beneficiário.",
@@ -1277,10 +1278,11 @@
     "matchingEmpty": "Nenhuma regra define este beneficiário ainda.",
     "matchingTexts": "Novas transações recebem este beneficiário quando o texto bancário delas é um destes.",
     "matchingNoTexts": "Nenhum texto bancário encontra este beneficiário ainda. Uma regra pode atribuí-lo a novas transações.",
-    "ruleOffer_one": "O texto bancário de {{count}} transação não se repete, então uma nova parecida não receberá este beneficiário. Associar textos que contêm “{{pattern}}”?",
-    "ruleOffer_many": "Os textos bancários de {{count}} transações não se repetem, então novas parecidas não receberão este beneficiário. Associar textos que contêm “{{pattern}}”?",
-    "ruleOffer_other": "Os textos bancários de {{count}} transações não se repetem, então novas parecidas não receberão este beneficiário. Associar textos que contêm “{{pattern}}”?",
-    "ruleOfferDismiss": "Agora não",
+    "suggestedRule_one": "O texto bancário de {{count}} transação não se repete, então uma nova parecida não receberá este beneficiário. Associar textos que contêm “{{pattern}}”?",
+    "suggestedRule_many": "Os textos bancários de {{count}} transações não se repetem, então novas parecidas não receberão este beneficiário. Associar textos que contêm “{{pattern}}”?",
+    "suggestedRule_other": "Os textos bancários de {{count}} transações não se repetem, então novas parecidas não receberão este beneficiário. Associar textos que contêm “{{pattern}}”?",
+    "suggestedRuleRepeating": "Uma regra também encontra novas transações cujo texto bancário muda, por exemplo com um novo número de referência. Associar textos que contêm “{{pattern}}”?",
+    "suggestedRuleDismiss": "Agora não",
     "moreTexts_one": "Mais {{count}} texto",
     "moreTexts_many": "Mais {{count}} textos",
     "moreTexts_other": "Mais {{count}} textos",
@@ -1421,11 +1423,12 @@
     "moreTexts_other": "+{{count}} outros",
     "showTransactions": "Mostrar transações de {{name}}",
     "transactionsFailed": "Não foi possível carregar as transações.",
-    "createRules": "Criar regras…"
+    "createRules": "Criar regras…",
+    "acceptUnknown": "Alguns beneficiários podem já ter sido adicionados. Adicione novamente para concluir."
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "Criar regras",
-    "description": "Os textos bancários destes beneficiários mudam sempre. Uma regra atribui o beneficiário às novas transações cujo texto contém as suas palavras.",
+    "description": "Uma regra atribui o beneficiário às transações cujo texto bancário contém as suas palavras, incluindo as novas. Uma regra que também alteraria outras transações começa desmarcada.",
     "rule": "O texto contém “{{pattern}}”: atribui o beneficiário",
     "include": "Criar uma regra para {{name}}",
     "create_one": "Criar {{count}} regra",
@@ -1433,7 +1436,10 @@
     "create_other": "Criar {{count}} regras",
     "created_one": "{{count}} regra criada.",
     "created_many": "{{count}} regras criadas.",
-    "created_other": "{{count}} regras criadas."
+    "created_other": "{{count}} regras criadas.",
+    "withoutPayee_one": "Também atribui o beneficiário a {{count}} transação sem beneficiário.",
+    "withoutPayee_many": "Também atribui o beneficiário a {{count}} transações sem beneficiário.",
+    "withoutPayee_other": "Também atribui o beneficiário a {{count}} transações sem beneficiário."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transação · {{average}} em média",

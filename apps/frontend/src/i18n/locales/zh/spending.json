@@ -1185,6 +1185,7 @@
     "mergeTitle": "合并 {{name}}",
     "mergeInto": "合并到",
     "mergeDescription": "{{name}} 的交易和规则将显示您选择的收款方，该收款方会保留自己的名称和徽标。{{name}} 将不再显示在列表中。此操作无法撤销。",
+    "mergeRules": "这些规则也将应用于所选收款方的交易：",
     "merged": "已将 {{name}} 合并到 {{target}}",
     "deleteTitle": "删除 {{name}}？",
     "deleteTransactions": "其交易会保留，但不再有收款方。",
@@ -1203,9 +1204,10 @@
     "matchingEmpty": "还没有规则设置此收款方。",
     "matchingTexts": "银行文本为以下之一的新交易会设置为此收款方。",
     "matchingNoTexts": "还没有银行文本能找到此收款方。规则可以为新交易设置它。",
-    "ruleOffer_one": "{{count}} 笔交易的银行文本每次都不同，因此类似的新交易不会设置为此收款方。要匹配包含“{{pattern}}”的文本吗？",
-    "ruleOffer_other": "{{count}} 笔交易的银行文本每次都不同，因此类似的新交易不会设置为此收款方。要匹配包含“{{pattern}}”的文本吗？",
-    "ruleOfferDismiss": "暂不",
+    "suggestedRule_one": "{{count}} 笔交易的银行文本每次都不同，因此类似的新交易不会设置为此收款方。要匹配包含“{{pattern}}”的文本吗？",
+    "suggestedRule_other": "{{count}} 笔交易的银行文本每次都不同，因此类似的新交易不会设置为此收款方。要匹配包含“{{pattern}}”的文本吗？",
+    "suggestedRuleRepeating": "规则也能找到银行文本有变化的新交易，例如带有新参考号的交易。要匹配包含“{{pattern}}”的文本吗？",
+    "suggestedRuleDismiss": "暂不",
     "moreTexts_one": "另外 {{count}} 条文本",
     "moreTexts_other": "另外 {{count}} 条文本",
     "matchingDescription": "文本匹配的交易会设置为此收款方。您自己选择的收款方绝不会被替换。",
@@ -1329,17 +1331,20 @@
     "moreTexts_other": "另外 {{count}} 条",
     "showTransactions": "显示 {{name}} 的交易",
     "transactionsFailed": "无法加载交易。",
-    "createRules": "创建规则…"
+    "createRules": "创建规则…",
+    "acceptUnknown": "部分收款方可能已添加。请再次添加以完成。"
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "创建规则",
-    "description": "这些收款方的银行文本经常变化。规则会为文本包含其词语的新交易设置收款方。",
+    "description": "规则会为银行文本包含其词语的交易（包括新交易）设置收款方。会同时更改其他交易的规则默认不勾选。",
     "rule": "文本包含“{{pattern}}”：设置收款方",
     "include": "为 {{name}} 创建规则",
     "create_one": "创建 {{count}} 条规则",
     "create_other": "创建 {{count}} 条规则",
     "created_one": "已创建 {{count}} 条规则。",
-    "created_other": "已创建 {{count}} 条规则。"
+    "created_other": "已创建 {{count}} 条规则。",
+    "withoutPayee_one": "还会为 {{count}} 笔没有收款方的交易设置此收款方。",
+    "withoutPayee_other": "还会为 {{count}} 笔没有收款方的交易设置此收款方。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 笔交易 · 平均 {{average}}",

@@ -26,6 +26,7 @@ const NOISE: &[&str] = &[
 /// names no payee.
 const GENERIC: &[&str] = &[
     "transfer",
+    "transferred",
     "e-transfer",
     "etransfer",
     "interac",
@@ -66,6 +67,9 @@ const GENERIC: &[&str] = &[
     "statement",
     "cashback",
 ];
+
+/// Words of [`GENERIC`] that say money was moved rather than spent.
+const TRANSFER_WORDS: &[&str] = &["transfer", "transferred", "e-transfer", "etransfer", "xfer"];
 
 /// US states and Canadian provinces, as card texts end: `… SPRINGFIELD IL`.
 /// `CO` is left out: it more often ends a company's name.
@@ -132,9 +136,19 @@ impl SuggestedPayee {
 /// The payee [`suggested_payee_name`] proposes, with its grouping key.
 pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
     // A note's tail after ` · ` and anything from a bracket on are the
-    // user's or the app's words, not the merchant's.
+    // user's or the app's words, not the merchant's, once a merchant was
+    // named before them. A bracket before the merchant, as the phone number
+    // in `SQ *(555) PIZZA`, is left out on its own.
     let text = text.split(" · ").next().unwrap_or_default();
-    let text = text.split(['(', '[']).next().unwrap_or_default();
+    if let Some(at) = text.find(['(', '[']) {
+        if let Some(payee) = suggested_payee(&text[..at]) {
+            return Some(payee);
+        }
+        let end = text[at..]
+            .find([')', ']'])
+            .map_or(text.len(), |close| at + close + 1);
+        return suggested_payee(&format!("{} {}", &text[..at], &text[end..]));
+    }
     let text = text.to_lowercase();
     let raw: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '*' || c == '#')
@@ -211,6 +225,18 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
         name,
         key: normalize_payee_name(&words.join(" ")),
     })
+}
+
+/// Whether a bank text starts by saying money was moved, as
+/// `TRANSFERRED TO SAVINGS` or `E-TRANSFER ROSS SMITH` do: what it names may
+/// be one of the user's own accounts.
+pub fn is_transfer_text(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.split(|c: char| c.is_whitespace() || c == '*' || c == '#')
+        .map(clean)
+        .filter(|word| !word.is_empty() && !NOISE.contains(word))
+        .take_while(|word| GENERIC.contains(word))
+        .any(|word| TRANSFER_WORDS.contains(&word))
 }
 
 /// The brand the longest run of leading words names.
@@ -374,6 +400,9 @@ mod tests {
             ("(moved between my own accounts)", None),
             ("BEAN CAFE [card 4021]", Some("Bean Cafe")),
             ("BEAN CAFE [card 4021] (refunded)", Some("Bean Cafe")),
+            // A bracket before the merchant is not the end of its name.
+            ("SQ *(555) PIZZA", Some("Pizza")),
+            ("[card 4021] BEAN CAFE (refunded)", Some("Bean Cafe")),
         ] {
             assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
         }
@@ -533,6 +562,7 @@ mod tests {
             ("PAYMENT NETFLIX.COM", "Netflix"),
             // A reference before the name is skipped, as a store number is.
             ("INTERAC E-TRANSFER 123456 ROSS SMITH", "Ross Smith"),
+            ("TRANSFERRED TO ROSS SMITH", "Ross Smith"),
             ("BILL PAYMENT 0042 HYDRO ONE", "Hydro One"),
         ] {
             assert_eq!(
@@ -540,6 +570,26 @@ mod tests {
                 Some(name),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_text_that_starts_with_a_transfer_says_so() {
+        for text in [
+            "TRANSFERRED TO SAVINGS 1234",
+            "Online Transfer to CHK ...0042",
+            "INTERAC E-TRANSFER 123456 ROSS SMITH",
+            "POS XFER *JOHN",
+        ] {
+            assert!(is_transfer_text(text), "{text:?}");
+        }
+        for text in [
+            "ONLINE BILL PAYMENT HYDRO",
+            "TRANSFERWISE",
+            "COFFEE TRANSFER CO",
+            "",
+        ] {
+            assert!(!is_transfer_text(text), "{text:?}");
         }
     }
 

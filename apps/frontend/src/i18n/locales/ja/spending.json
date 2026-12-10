@@ -1185,6 +1185,7 @@
     "mergeTitle": "{{name}} を統合",
     "mergeInto": "統合先",
     "mergeDescription": "{{name}} の取引とルールには、選択した支払先が表示されます。選択した支払先の名前とロゴはそのままです。{{name}} は一覧に表示されなくなります。この操作は元に戻せません。",
+    "mergeRules": "これらのルールは、選択した支払先の取引にも適用されます：",
     "merged": "{{name}} を {{target}} に統合しました",
     "deleteTitle": "{{name}} を削除しますか？",
     "deleteTransactions": "取引は残りますが、支払先はなくなります。",
@@ -1203,9 +1204,10 @@
     "matchingEmpty": "この支払先を設定するルールはまだありません。",
     "matchingTexts": "銀行テキストがこれらのいずれかである新しい取引に、この支払先が設定されます。",
     "matchingNoTexts": "この支払先に一致する銀行テキストはまだありません。ルールを使うと新しい取引に設定できます。",
-    "ruleOffer_one": "{{count}} 件の取引の銀行テキストは毎回異なるため、似た新しい取引にはこの支払先が設定されません。「{{pattern}}」を含むテキストを照合しますか？",
-    "ruleOffer_other": "{{count}} 件の取引の銀行テキストは毎回異なるため、似た新しい取引にはこの支払先が設定されません。「{{pattern}}」を含むテキストを照合しますか？",
-    "ruleOfferDismiss": "後で",
+    "suggestedRule_one": "{{count}} 件の取引の銀行テキストは毎回異なるため、似た新しい取引にはこの支払先が設定されません。「{{pattern}}」を含むテキストを照合しますか？",
+    "suggestedRule_other": "{{count}} 件の取引の銀行テキストは毎回異なるため、似た新しい取引にはこの支払先が設定されません。「{{pattern}}」を含むテキストを照合しますか？",
+    "suggestedRuleRepeating": "ルールは、新しい参照番号などで銀行テキストが変わる新しい取引も見つけます。「{{pattern}}」を含むテキストを照合しますか？",
+    "suggestedRuleDismiss": "後で",
     "moreTexts_one": "他 {{count}} 件のテキスト",
     "moreTexts_other": "他 {{count}} 件のテキスト",
     "matchingDescription": "テキストが一致する取引にこの支払先が設定されます。自分で選んだ支払先が置き換えられることはありません。",
@@ -1329,17 +1331,20 @@
     "moreTexts_other": "他 {{count}} 件",
     "showTransactions": "{{name}} の取引を表示",
     "transactionsFailed": "取引を読み込めませんでした。",
-    "createRules": "ルールを作成…"
+    "createRules": "ルールを作成…",
+    "acceptUnknown": "一部の支払先はすでに追加されている可能性があります。もう一度追加して完了してください。"
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "ルールを作成",
-    "description": "これらの支払先の銀行テキストは毎回変わります。ルールは、テキストにその語句を含む新しい取引に支払先を設定します。",
+    "description": "ルールは、銀行テキストにその語句を含む取引（新しい取引を含む）に支払先を設定します。ほかの取引も変更するルールは、最初はチェックされていません。",
     "rule": "テキストに「{{pattern}}」を含む：支払先を設定",
     "include": "{{name}} のルールを作成",
     "create_one": "{{count}} 件のルールを作成",
     "create_other": "{{count}} 件のルールを作成",
     "created_one": "{{count}} 件のルールを作成しました。",
-    "created_other": "{{count}} 件のルールを作成しました。"
+    "created_other": "{{count}} 件のルールを作成しました。",
+    "withoutPayee_one": "支払先のない {{count}} 件の取引にもこの支払先を設定します。",
+    "withoutPayee_other": "支払先のない {{count}} 件の取引にもこの支払先を設定します。"
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} 件の取引 · 平均 {{average}}",

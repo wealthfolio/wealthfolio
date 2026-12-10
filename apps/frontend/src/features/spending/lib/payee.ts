@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
+import type { CategorizationRule } from "../types/rule";
 
 /** In a payee filter, the transactions without a payee. */
 export const NO_PAYEE_FILTER = "__none__";
@@ -48,6 +49,15 @@ function words(name: string, isSeparator: (char: string) => boolean): string {
  * The payee each stored reference stands for. A merged payee's ID gives the
  * payee it was merged into; a payee this device does not have is absent.
  */
+/** The rules that set or match a payee, also by a payee merged into it. */
+export function rulesOfPayee(rules: readonly CategorizationRule[], payee: Payee) {
+  const ids = new Set([payee.id, ...payee.mergedIds]);
+  return rules.filter(
+    (rule) =>
+      (rule.payeeId && ids.has(rule.payeeId)) || (rule.matchPayeeId && ids.has(rule.matchPayeeId)),
+  );
+}
+
 export function indexPayees(payees: readonly Payee[]): Map<string, Payee> {
   const index = new Map<string, Payee>();
   for (const payee of payees) {

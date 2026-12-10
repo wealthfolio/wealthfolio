@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -89,8 +89,10 @@ impl PayeeService {
         let directory = self.repo.directory().await?;
         let links = self.repo.history().await?;
         let history = PayeeHistory::new(&links, &directory);
+        // Each payee once, however often it is asked for.
+        let ids: HashSet<&String> = ids.iter().collect();
         Ok(ids
-            .iter()
+            .into_iter()
             .filter_map(|id| {
                 let payee_id = directory.canonical_id(id)?;
                 let matching = PayeeMatching::new(payee_id, &links, &directory, &history);
