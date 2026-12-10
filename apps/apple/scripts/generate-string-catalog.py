@@ -74,17 +74,29 @@ def load_locale(locale: str, namespaces: list[str]) -> dict[str, str]:
     return strings
 
 
-def split_plural(key: str) -> tuple[str, str | None]:
+def plural_bases(source: dict[str, str]) -> set[str]:
+    """Keys the source language pluralizes (`key_one` and `key_other`).
+
+    A lone `_other` suffix is an ordinary key, such as `account:type_other`.
+    """
+    return {
+        key[: -len("_other")]
+        for key in source
+        if key.endswith("_other") and key[: -len("_other")] + "_one" in source
+    }
+
+
+def split_plural(key: str, bases: set[str]) -> tuple[str, str | None]:
     base, _, suffix = key.rpartition("_")
-    if base and suffix in PLURAL_CATEGORIES:
+    if base in bases and suffix in PLURAL_CATEGORIES:
         return base, suffix
     return key, None
 
 
-def group(strings: dict[str, str]) -> dict[str, dict[str | None, str]]:
+def group(strings: dict[str, str], bases: set[str]) -> dict[str, dict[str | None, str]]:
     grouped: dict[str, dict[str | None, str]] = {}
     for key, value in strings.items():
-        base, category = split_plural(key)
+        base, category = split_plural(key, bases)
         grouped.setdefault(base, {})[category] = value
     return grouped
 
@@ -140,7 +152,9 @@ def main() -> int:
     if SOURCE_LANGUAGE not in locales:
         print(f"error: no '{SOURCE_LANGUAGE}' locale in {WEB_LOCALES}", file=sys.stderr)
         return 1
-    grouped = {locale: group(load_locale(locale, namespaces)) for locale in locales}
+    loaded = {locale: load_locale(locale, namespaces) for locale in locales}
+    bases = plural_bases(loaded[SOURCE_LANGUAGE])
+    grouped = {locale: group(strings, bases) for locale, strings in loaded.items()}
     source = grouped[SOURCE_LANGUAGE]
 
     catalog: dict = {"sourceLanguage": SOURCE_LANGUAGE, "strings": {}, "version": "1.0"}
@@ -150,6 +164,11 @@ def main() -> int:
             skipped += 1
             continue
         order = placeholder_order(source[key])
+        # Xcode needs the number in a plural string, and L10n.plural passes it
+        # as `count`: plurals keyed on another value are left out.
+        if key in bases and "count" not in order:
+            skipped += 1
+            continue
         localizations = {}
         for locale in locales:
             forms = grouped[locale].get(key)
