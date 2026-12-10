@@ -1258,7 +1258,7 @@
     "mergeTitle": "Unisci {{name}}",
     "mergeInto": "Unisci a",
     "mergeDescription": "Le transazioni e le regole di {{name}} mostreranno il beneficiario scelto, che mantiene il proprio nome e logo. {{name}} non sarà più nell'elenco. Questa operazione non può essere annullata.",
-    "mergeRules": "Queste regole si applicheranno poi anche alle transazioni del beneficiario scelto:",
+    "mergeRules": "Queste regole faranno poi riferimento al beneficiario scelto:",
     "merged": "{{name}} e {{target}}: unione completata",
     "deleteTitle": "Eliminare {{name}}?",
     "deleteTransactions": "Le sue transazioni restano, senza beneficiario.",

@@ -622,13 +622,14 @@ impl CategorizationRulesService {
             let stale = by_rule.is_some_and(|payee| {
                 match_payee(&compiled, &run.subject(row)) != Some(payee.id.as_str())
             });
-            if stale {
-                if no_payee {
+            if no_payee {
+                // It keeps no payee a rule set, even one the rule still gives.
+                if by_rule.is_some() {
                     plan.cleared.push(row.activity.id.clone());
-                } else {
-                    open.push((row, true));
                 }
-            } else if !no_payee && accepts_automatic_payee(link, &payees.directory, overwrite) {
+            } else if stale {
+                open.push((row, true));
+            } else if accepts_automatic_payee(link, &payees.directory, overwrite) {
                 open.push((row, false));
             }
         }
@@ -696,6 +697,11 @@ impl CategorizationRulesService {
         let _guard = self.rerun_lock.lock().await;
         let account_ids = self.cash_service.payee_accounts(activity_ids).await?;
         let mut run = self.load_run(&account_ids, true).await?;
+        // Without the payees, their rules cannot be read: text rules alone
+        // would replace categories the payee's rule may not.
+        if run.payees.is_none() {
+            return Ok(());
+        }
         let wanted: HashSet<&str> = activity_ids.iter().map(String::as_str).collect();
         // The other rows of these accounts only vote for a payee's category.
         let (rows, others): (Vec<_>, Vec<_>) = std::mem::take(&mut run.activities)
@@ -3407,6 +3413,46 @@ mod tests {
     /// A payee set by hand gives its rows the category of a "payee is" rule,
     /// also in place of one a rule set for the old payee, or else the payee's
     /// usual category while they are uncategorized. Only those rows, and never
+    /// Without the payees, a payee changed by hand changes no category: a
+    /// text rule alone could replace one the payee's rule would not.
+    #[tokio::test]
+    async fn a_payee_set_by_hand_changes_no_category_when_payees_cannot_be_read() {
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Cafe");
+        payees.set_link("row", Some("Cafe"), None, "manual");
+        payees
+            .fail_reads
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let assignments = vec![mk_assignment(
+            "row",
+            "spending_categories",
+            "cat_imported",
+            "import",
+        )];
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        *assignment_repo.existing.lock().unwrap() = assignments.clone();
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(vec![
+                    payee_rule("cafe", "Cafe", "cat_cafe", 9),
+                    mk_rule("text", "LUNCH", "spending_categories", "cat_text", 1),
+                ]),
+            }),
+            Arc::new(MockActivityRepo {
+                activities: vec![mk_activity("row", "acct1", "LUNCH")],
+                assignments,
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+            payees.clone(),
+        );
+
+        service.categorize_by_payee(&["row".into()]).await;
+
+        assert!(assignment_repo.writes.lock().unwrap().is_empty());
+    }
+
     /// over a category the user chose.
     #[tokio::test]
     async fn a_payee_set_by_hand_categorizes_its_rows() {
@@ -3722,11 +3768,15 @@ mod tests {
             transfer("by_rule", Some("g1")),
             transfer("named", Some("g2")),
             transfer("unlinked", None),
+            // Its payee was set before it was linked, by the rule that still
+            // matches it.
+            transfer("linked_late", Some("g3")),
         ];
         for overwrite in [false, true] {
             let payees = Arc::new(MemoryPayees::default());
             payees.add_payee("Broker");
             payees.set_link("named", None, Some("Brokerage"), "import");
+            payees.set_link("linked_late", Some("Broker"), None, "rule");
             let (service, _) =
                 payee_service(vec![sets_broker.clone()], activities.clone(), &payees);
             service
@@ -3740,6 +3790,7 @@ mod tests {
                 "overwrite {overwrite}"
             );
             assert_eq!(payees.link("unlinked"), linked("Broker", "rule"));
+            assert_eq!(payees.link("linked_late"), None, "overwrite {overwrite}");
         }
     }
 

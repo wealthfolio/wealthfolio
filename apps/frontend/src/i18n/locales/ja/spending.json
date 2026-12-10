@@ -1185,7 +1185,7 @@
     "mergeTitle": "{{name}} を統合",
     "mergeInto": "統合先",
     "mergeDescription": "{{name}} の取引とルールには、選択した支払先が表示されます。選択した支払先の名前とロゴはそのままです。{{name}} は一覧に表示されなくなります。この操作は元に戻せません。",
-    "mergeRules": "これらのルールは、選択した支払先の取引にも適用されます：",
+    "mergeRules": "これらのルールは、選択した支払先を参照するようになります：",
     "merged": "{{name}} を {{target}} に統合しました",
     "deleteTitle": "{{name}} を削除しますか？",
     "deleteTransactions": "取引は残りますが、支払先はなくなります。",

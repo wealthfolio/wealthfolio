@@ -1185,7 +1185,7 @@
     "mergeTitle": "{{name}} 병합",
     "mergeInto": "병합 대상",
     "mergeDescription": "{{name}}의 거래와 규칙에 선택한 수취인이 표시되며, 선택한 수취인의 이름과 로고는 그대로 유지됩니다. {{name}}은(는) 더 이상 목록에 표시되지 않습니다. 이 작업은 되돌릴 수 없습니다.",
-    "mergeRules": "이 규칙은 선택한 수취인의 거래에도 적용됩니다:",
+    "mergeRules": "이 규칙은 이후 선택한 수취인을 참조합니다:",
     "merged": "{{name}} 항목을 {{target}} 항목으로 병합했습니다",
     "deleteTitle": "{{name}}을(를) 삭제할까요?",
     "deleteTransactions": "거래는 유지되지만 수취인은 없어집니다.",
