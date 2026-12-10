@@ -120,8 +120,20 @@ struct HoldingAvatar: View {
     let holding: HoldingRecord
 
     var body: some View {
+        if holding.holdingType == .cash {
+            letter
+        } else {
+            TickerAvatar(
+                symbol: holding.symbol,
+                exchangeMic: holding.exchangeMic,
+                instrumentType: holding.instrumentType
+            ) { letter }
+        }
+    }
+
+    private var letter: some View {
         let isCash = holding.holdingType == .cash
-        Text(verbatim: isCash ? currencySymbol : initial)
+        return Text(verbatim: isCash ? currencySymbol : initial)
             .font(.system(size: isCash ? 15 : 16, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.6)

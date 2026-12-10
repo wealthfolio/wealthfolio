@@ -144,12 +144,18 @@ struct ActivityRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: Self.symbol(for: activity.activityType))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.foreground)
-                .frame(width: 36, height: 36)
-                .background(Theme.secondary, in: Circle())
-                .accessibilityHidden(true)
+            TickerAvatar(
+                symbol: activity.assetSymbol.hasPrefix("$CASH") ? nil : activity.assetSymbol,
+                instrumentType: activity.instrumentType,
+                size: 36
+            ) {
+                Image(systemName: Self.symbol(for: activity.activityType))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.foreground)
+                    .frame(width: 36, height: 36)
+                    .background(Theme.secondary, in: Circle())
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(Labels.activityType(activity.activityType))
                     .font(.headline)
