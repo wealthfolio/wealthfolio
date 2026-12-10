@@ -63,6 +63,10 @@ pub(super) fn is_current_filename(name: &str) -> bool {
 }
 
 pub fn new_path(root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
+    path_with_id(root, reason, uuid::Uuid::new_v4().simple().to_string())
+}
+
+fn path_with_id(root: &str, reason: SnapshotReason, id: String) -> anyhow::Result<PathBuf> {
     let directory = Path::new(root).join("backups");
     fs::create_dir_all(&directory)?;
     #[cfg(unix)]
@@ -71,8 +75,56 @@ pub fn new_path(root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
         "wealthfolio_backup_{}_{}_{}.db",
         chrono::Local::now().format("%Y%m%d_%H%M%S"),
         reason.label(),
-        uuid::Uuid::new_v4().simple()
+        id
     )))
+}
+
+// A before-migration snapshot's id starts with the newest migration of its
+// batch, so a retry of that batch can find it. The name keeps the format that
+// earlier releases list and restore.
+fn migration_marker(batch: &str) -> anyhow::Result<String> {
+    ensure!(
+        !batch.is_empty() && batch.len() < 32 && batch.bytes().all(|b| b.is_ascii_digit()),
+        "Unexpected migration version"
+    );
+    Ok(format!(
+        "_{}_{batch}",
+        SnapshotReason::BeforeMigration.label()
+    ))
+}
+
+/// The oldest before-migration snapshot taken for this pending batch, if any.
+pub fn find_before_migration(root: &str, batch: &str) -> anyhow::Result<Option<PathBuf>> {
+    let marker = migration_marker(batch)?;
+    let directory = Path::new(root).join("backups");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut names = vec![];
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_current_filename(&name) && name.contains(&marker) && entry.file_type()?.is_file() {
+            names.push(name);
+        }
+    }
+    Ok(names.into_iter().min().map(|name| directory.join(name)))
+}
+
+pub fn create_before_migration(
+    access: &DbAccess,
+    root: &str,
+    batch: &str,
+) -> anyhow::Result<PathBuf> {
+    migration_marker(batch)?;
+    let mut id = format!("{batch}{}", uuid::Uuid::new_v4().simple());
+    id.truncate(32);
+    publish(
+        access,
+        path_with_id(root, SnapshotReason::BeforeMigration, id)?,
+    )
 }
 
 // Leases are owned values, so blocking jobs and streaming response bodies can
@@ -138,7 +190,10 @@ pub fn delete(root: &str, filename: &str) -> anyhow::Result<()> {
 }
 
 pub fn create(access: &DbAccess, root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
-    let destination = new_path(root, reason)?;
+    publish(access, new_path(root, reason)?)
+}
+
+fn publish(access: &DbAccess, destination: PathBuf) -> anyhow::Result<PathBuf> {
     let directory = destination.parent().context("Missing backup directory")?;
     // Partial copies are private and never match a listed filename. Publishing
     // with persist_noclobber cannot overwrite an earlier backup.
