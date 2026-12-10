@@ -22,6 +22,8 @@ pub(crate) struct MemoryPayees {
     pub fail_reads: AtomicBool,
     pub fail_writes: AtomicBool,
     pub writes: AtomicUsize,
+    /// How many times the payee links were read.
+    pub link_reads: AtomicUsize,
 }
 
 impl MemoryPayees {
@@ -134,6 +136,7 @@ impl PayeeRepositoryTrait for MemoryPayees {
 
     async fn links_for_activities(&self, ids: &[String]) -> Result<HashMap<String, ActivityPayee>> {
         self.check(&self.fail_reads)?;
+        self.link_reads.fetch_add(1, Ordering::SeqCst);
         let ids: HashSet<&String> = ids.iter().collect();
         let links = self.links.lock().unwrap();
         Ok(links

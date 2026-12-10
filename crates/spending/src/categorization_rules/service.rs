@@ -472,20 +472,13 @@ impl CategorizationRulesService {
         account_ids: &[String],
         draft: NewCategorizationRule,
     ) -> Result<RulePreview> {
-        validate_rule_scope(draft.is_global, draft.account_id.as_deref())?;
-        validate_rule_activity_type(draft.activity_type.as_deref())?;
-        validate_rule_pattern(&draft.match_type, &draft.pattern)?;
-        validate_rule_amount(draft.amount_op, draft.amount_value, draft.amount_value2)?;
+        validate_rule_draft(&draft)?;
         if account_ids.is_empty() {
             return Ok(RulePreview::default());
         }
-        let names_payee = draft.payee_id.is_some() || draft.match_payee_id.is_some();
-        let mut run = self.load_run(account_ids, false).await?;
-        // Without the payees, a rule that names one would seem to change
-        // nothing it should warn about: the preview fails instead.
-        if names_payee && run.payees.is_none() {
-            run.payees = Some(self.read_payees(&run).await?);
-        }
+        let run = self
+            .load_preview_run(account_ids, names_payee(&draft))
+            .await?;
         let rule = [draft_rule(draft)];
         let no_payees = PayeeDirectory::default();
         let directory = run
@@ -505,17 +498,7 @@ impl CategorizationRulesService {
             if !matches_rule(&compiled[0], &subject) {
                 continue;
             }
-            preview.match_count += 1;
-            if sets.is_some() && subject.payee_id.is_some_and(|shown| Some(shown) != sets) {
-                preview.other_payee_count += 1;
-            }
-            let unresolved = run
-                .payees
-                .as_ref()
-                .is_some_and(|payees| payees.is_unresolved(&row.activity.id));
-            if sets.is_some() && unresolved && !takes_no_payee(row) {
-                preview.without_payee_count += 1;
-            }
+            preview.count_match(&run, row, subject.payee_id, sets);
             matched.push((row, subject.payee_id));
         }
         matched.sort_by_key(|(row, _)| std::cmp::Reverse(row.activity.activity_date));
@@ -544,6 +527,67 @@ impl CategorizationRulesService {
             })
             .collect();
         Ok(preview)
+    }
+
+    /// What each of these rules not yet saved would match, as
+    /// [`Self::preview_rule`] counts it, from one read of the transactions.
+    /// Lists no example rows. Fails as a whole when any rule is invalid.
+    pub async fn preview_rule_counts(
+        &self,
+        account_ids: &[String],
+        drafts: Vec<NewCategorizationRule>,
+    ) -> Result<Vec<RulePreview>> {
+        if drafts.len() > MAX_RULE_PREVIEW_BATCH {
+            return Err(SpendingError::InvalidInput {
+                message: format!("At most {MAX_RULE_PREVIEW_BATCH} rules can be previewed at once"),
+            }
+            .into());
+        }
+        for draft in &drafts {
+            validate_rule_draft(draft)?;
+        }
+        let mut previews = vec![RulePreview::default(); drafts.len()];
+        if account_ids.is_empty() || drafts.is_empty() {
+            return Ok(previews);
+        }
+        let run = self
+            .load_preview_run(account_ids, drafts.iter().any(names_payee))
+            .await?;
+        let rules: Vec<CategorizationRule> = drafts.into_iter().map(draft_rule).collect();
+        let no_payees = PayeeDirectory::default();
+        let directory = run
+            .payees
+            .as_ref()
+            .map_or(&no_payees, |payees| &payees.directory);
+        let compiled = compile_rules(&rules, directory);
+        let sets: Vec<Option<&str>> = rules
+            .iter()
+            .map(|rule| {
+                rule.payee_id
+                    .as_deref()
+                    .and_then(|id| directory.canonical_id(id))
+            })
+            .collect();
+        for row in &run.activities {
+            let subject = run.subject(row);
+            for (index, rule) in compiled.iter().enumerate() {
+                if matches_rule(rule, &subject) {
+                    previews[index].count_match(&run, row, subject.payee_id, sets[index]);
+                }
+            }
+        }
+        Ok(previews)
+    }
+
+    /// The transactions a preview reads. Without the payees, a rule that
+    /// names one would seem to change nothing it should warn about: the
+    /// preview fails instead.
+    async fn load_preview_run(&self, account_ids: &[String], names_payee: bool) -> Result<RuleRun> {
+        let mut run = self.load_run(account_ids, false).await?;
+        if names_payee && run.payees.is_none() {
+            run.payees = Some(self.read_payees(&run).await?);
+        }
+        Ok(run)
     }
 
     /// With `history`, also the rows of the other opted-in accounts.
@@ -968,6 +1012,45 @@ fn assignment(
 /// Pure native validation for previews and reviewed rule edits.
 /// Transactions a rule preview lists.
 const RULE_PREVIEW_EXAMPLES: usize = 5;
+
+/// Rules one batch preview reads at most.
+const MAX_RULE_PREVIEW_BATCH: usize = 1_000;
+
+/// The checks a rule not yet saved passes before it is previewed.
+fn validate_rule_draft(draft: &NewCategorizationRule) -> Result<()> {
+    validate_rule_scope(draft.is_global, draft.account_id.as_deref())?;
+    validate_rule_activity_type(draft.activity_type.as_deref())?;
+    validate_rule_pattern(&draft.match_type, &draft.pattern)?;
+    validate_rule_amount(draft.amount_op, draft.amount_value, draft.amount_value2)
+}
+
+fn names_payee(draft: &NewCategorizationRule) -> bool {
+    draft.payee_id.is_some() || draft.match_payee_id.is_some()
+}
+
+impl RulePreview {
+    /// Counts a row the rule matches. `shown` is the payee it shows now and
+    /// `sets` the one the rule sets.
+    fn count_match(
+        &mut self,
+        run: &RuleRun,
+        row: &CashActivity,
+        shown: Option<&str>,
+        sets: Option<&str>,
+    ) {
+        self.match_count += 1;
+        if sets.is_some() && shown.is_some_and(|shown| Some(shown) != sets) {
+            self.other_payee_count += 1;
+        }
+        let unresolved = run
+            .payees
+            .as_ref()
+            .is_some_and(|payees| payees.is_unresolved(&row.activity.id));
+        if sets.is_some() && unresolved && !takes_no_payee(row) {
+            self.without_payee_count += 1;
+        }
+    }
+}
 
 /// A rule not yet saved, as the matcher reads one.
 fn draft_rule(draft: NewCategorizationRule) -> CategorizationRule {
@@ -3061,6 +3144,102 @@ mod tests {
             .preview_rule(&["acct1".to_string()], bad_regex)
             .await
             .is_err());
+    }
+
+    /// Many rules are previewed from one read of the transactions, with the
+    /// counts a preview of each rule gives, in the order they were sent.
+    #[tokio::test]
+    async fn many_rules_are_previewed_from_one_read() {
+        let mut linked_leg = mk_activity("linked", "acct1", "ONLINE ORDER");
+        linked_leg.activity_type = "TRANSFER_OUT".to_string();
+        linked_leg.source_group_id = Some("g1".to_string());
+        let activities = vec![
+            mk_activity("mine", "acct1", "ONLINE ORDER"),
+            mk_activity("none", "acct1", "ONLINE ORDER"),
+            mk_activity("named", "acct1", "ONLINE ORDER"),
+            mk_activity("cleared", "acct1", "ONLINE ORDER"),
+            mk_activity("cafe", "acct1", "CORNER CAFE"),
+            linked_leg,
+        ];
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Shop");
+        payees.add_payee("Cafe");
+        payees.set_link("mine", Some("Shop"), None, "manual");
+        payees.set_link("named", None, Some("Elsewhere"), "import");
+        payees.set_link("cleared", None, None, "manual");
+        payees.set_link("cafe", Some("Cafe"), None, "manual");
+        let (service, assignments) = payee_service(vec![], activities, &payees);
+        let sets = |pattern: &str, payee: &str| NewCategorizationRule {
+            pattern: pattern.into(),
+            taxonomy_id: None,
+            category_id: None,
+            payee_id: Some(payee.into()),
+            ..base_new_rule()
+        };
+        let drafts = vec![
+            sets("online order", "Shop"),
+            sets("order", "Cafe"),
+            sets("cafe", "Cafe"),
+            sets("nothing like it", "Shop"),
+            NewCategorizationRule {
+                pattern: "online".into(),
+                ..base_new_rule()
+            },
+        ];
+        let accounts = ["acct1".to_string()];
+
+        let mut one_by_one = Vec::new();
+        for draft in &drafts {
+            let mut preview = service
+                .preview_rule(&accounts, draft.clone())
+                .await
+                .unwrap();
+            preview.examples.clear();
+            one_by_one.push(preview);
+        }
+        let reads = payees.link_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let batch = service
+            .preview_rule_counts(&accounts, drafts.clone())
+            .await
+            .unwrap();
+        assert_eq!(batch, one_by_one);
+        assert_eq!(
+            payees.link_reads.load(std::sync::atomic::Ordering::SeqCst) - reads,
+            1
+        );
+        let counts: Vec<_> = batch
+            .iter()
+            .map(|p| (p.match_count, p.other_payee_count, p.without_payee_count))
+            .collect();
+        assert_eq!(
+            counts,
+            [(5, 0, 2), (5, 1, 2), (1, 0, 0), (0, 0, 0), (5, 0, 0)]
+        );
+        assert_eq!(payees.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(assignments.writes.lock().unwrap().is_empty());
+
+        // One invalid rule fails them all; so do too many.
+        let mut with_bad = drafts.clone();
+        with_bad.push(NewCategorizationRule {
+            pattern: "(".into(),
+            match_type: RuleMatchType::Regex,
+            ..base_new_rule()
+        });
+        assert!(service
+            .preview_rule_counts(&accounts, with_bad)
+            .await
+            .is_err());
+        let too_many = vec![drafts[0].clone(); MAX_RULE_PREVIEW_BATCH + 1];
+        assert!(service
+            .preview_rule_counts(&accounts, too_many)
+            .await
+            .is_err());
+        assert!(service
+            .preview_rule_counts(&[], drafts)
+            .await
+            .unwrap()
+            .iter()
+            .all(|p| *p == RulePreview::default()));
     }
 
     /// Both modes resolve rows without a payee, and drop one a rule set that

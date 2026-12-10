@@ -504,6 +504,29 @@ pub async fn preview_categorization_rule(
         .map_err(|e| format!("Failed to preview rule: {}", e))
 }
 
+/// What each of these rules not yet saved would match, from one read of the
+/// spending transactions. Counts only.
+#[tauri::command]
+pub async fn preview_categorization_rule_counts(
+    rules: Vec<NewCategorizationRule>,
+    state: ProfileAccess,
+) -> Result<Vec<RulePreview>, String> {
+    let context = state.context()?;
+    let settings = context
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !settings.enabled {
+        return Ok(vec![RulePreview::default(); rules.len()]);
+    }
+    context
+        .categorization_rules_service()
+        .preview_rule_counts(&settings.account_ids, rules)
+        .await
+        .map_err(|e| format!("Failed to preview rules: {}", e))
+}
+
 #[tauri::command]
 pub async fn list_rule_presets(state: ProfileAccess) -> Result<Vec<RulePresetSummary>, String> {
     let context = state.context()?;

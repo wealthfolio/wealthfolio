@@ -457,6 +457,29 @@ async fn preview_categorization_rule(
     ))
 }
 
+#[derive(Deserialize)]
+struct PreviewRulesBody {
+    rules: Vec<NewCategorizationRule>,
+}
+
+/// What each of these rules not yet saved would match, from one read of the
+/// spending transactions. Counts only.
+async fn preview_categorization_rule_counts(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<PreviewRulesBody>,
+) -> ApiResult<Json<Vec<RulePreview>>> {
+    let settings = state.spending_settings_service.get().await?;
+    if !settings.enabled {
+        return Ok(Json(vec![RulePreview::default(); body.rules.len()]));
+    }
+    Ok(Json(
+        state
+            .categorization_rules_service
+            .preview_rule_counts(&settings.account_ids, body.rules)
+            .await?,
+    ))
+}
+
 async fn list_rule_presets(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<wealthfolio_spending::categorization_rules::RulePresetSummary>>> {
@@ -1202,6 +1225,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/spending/rules/upsert", post(upsert_categorization_rule))
         .route("/spending/rules/rerun", post(rerun_categorization_rules))
         .route("/spending/rules/preview", post(preview_categorization_rule))
+        .route(
+            "/spending/rules/preview/counts",
+            post(preview_categorization_rule_counts),
+        )
         .route(
             "/spending/rules/rerun/detailed",
             post(rerun_categorization_rules_detailed),
