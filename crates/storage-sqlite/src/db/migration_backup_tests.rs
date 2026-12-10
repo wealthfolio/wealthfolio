@@ -167,14 +167,14 @@ fn a_later_batch_gets_its_own_backup() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20260902000001');")
+        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20261129000002');")
         .unwrap();
     upgrade(&root, &access, &owner).unwrap();
     let earlier = listed(&root, &access).remove(0).filename;
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20260902000001';")
+        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20261129000002';")
         .unwrap();
     upgrade(&root, &access, &owner).unwrap();
     assert_eq!(pending(&access), 0);
@@ -231,7 +231,7 @@ fn an_unreadable_batch_backup_is_replaced_before_retrying() {
         access
             .connect_rusqlite()
             .unwrap()
-            .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+            .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
             .unwrap();
         assert!(upgrade(&root, &access, &owner).is_err());
         let damaged = listed(&root, &access).remove(0).filename;
@@ -256,7 +256,7 @@ fn reuse_follows_the_resolved_database_and_its_key() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
         .unwrap();
     assert!(upgrade(&root, &access, &owner).is_err());
     let original = listed(&root, &access).remove(0).filename;
