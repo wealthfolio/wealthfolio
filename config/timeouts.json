@@ -190,7 +190,7 @@
         "get_loan_payments",
         "link_loan_payment",
         "get_alternative_holdings",
-        "parse_csv",
+        "parse_statement",
         "interpret_statement",
         "export_data_file",
         "write_pending_export_text_file",

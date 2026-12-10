@@ -92,7 +92,7 @@ export * from "../shared/accounts";
 
 // Activity Commands
 export * from "../shared/activities";
-export { interpretStatement, parseCsv } from "./activities";
+export { interpretStatement, parseStatement } from "./activities";
 
 // Portfolio Commands
 export * from "../shared/portfolio";

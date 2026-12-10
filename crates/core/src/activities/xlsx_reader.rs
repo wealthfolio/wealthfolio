@@ -183,7 +183,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
-    use crate::activities::{parse_csv, ParseConfig};
+    use crate::activities::{parse_statement, ParseConfig};
 
     /// Style indexes in `STYLES`: 0 general, 1 date, 2 date and time, 3 time, 4 duration.
     const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -276,7 +276,7 @@ mod tests {
             &["PPF statement", "Date", "Description", "Amount"],
         );
 
-        let result = parse_csv(
+        let result = parse_statement(
             &content,
             &ParseConfig {
                 skip_top_rows: Some(1),
@@ -348,7 +348,7 @@ mod tests {
                 thousands_separator: thousands.map(str::to_string),
                 ..Default::default()
             };
-            let result = parse_csv(&content, &config).unwrap();
+            let result = parse_statement(&content, &config).unwrap();
             assert_eq!(
                 result.rows,
                 vec![vec!["1234,5", "1234,5"]],
@@ -365,7 +365,7 @@ mod tests {
                 thousands_separator: thousands.map(str::to_string),
                 ..Default::default()
             };
-            let result = parse_csv(&content, &config).unwrap();
+            let result = parse_statement(&content, &config).unwrap();
             assert_eq!(
                 result.rows,
                 vec![vec!["1234.5", "1234,5"]],
@@ -469,7 +469,7 @@ mod tests {
         let csv = b"Date,Amount,Amount\n2025-01-15,1,2".to_vec();
 
         for content in [workbook, csv] {
-            let result = parse_csv(&content, &ParseConfig::default()).unwrap();
+            let result = parse_statement(&content, &ParseConfig::default()).unwrap();
             assert_eq!(result.headers, vec!["Date", "Amount (1)", "Amount"]);
             assert_eq!(result.rows, vec![vec!["2025-01-15", "1", "2"]]);
             assert!(result.errors.is_empty());
@@ -481,7 +481,7 @@ mod tests {
         let content = workbook(&[("Sheet1", "")], &[]);
 
         assert!(matches!(
-            parse_csv(&content, &ParseConfig::default()),
+            parse_statement(&content, &ParseConfig::default()),
             Err(Error::Validation(ValidationError::InvalidInput(_)))
         ));
     }
@@ -498,7 +498,7 @@ mod tests {
 
         for content in [other_zip, old_xls] {
             assert!(matches!(
-                parse_csv(&content, &ParseConfig::default()),
+                parse_statement(&content, &ParseConfig::default()),
                 Err(Error::Validation(ValidationError::SpreadsheetUnreadable))
             ));
         }
@@ -576,7 +576,7 @@ mod tests {
             &[],
         );
 
-        let parsed = parse_csv(&content, &ParseConfig::default()).unwrap();
+        let parsed = parse_statement(&content, &ParseConfig::default()).unwrap();
         assert_eq!(parsed.detected_importers, vec!["wealthsimple"]);
 
         // Comma decimals chosen for another file must not change the export's
@@ -689,7 +689,7 @@ mod tests {
         .concat();
         let content = workbook(&[("Transactions", &rows)], &[]);
 
-        let parsed = parse_csv(&content, &ParseConfig::default()).unwrap();
+        let parsed = parse_statement(&content, &ParseConfig::default()).unwrap();
         assert_eq!(parsed.headers[0], "Date");
         assert_eq!(parsed.detected_importers, vec!["schwab"]);
 

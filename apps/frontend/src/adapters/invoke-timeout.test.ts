@@ -10,7 +10,7 @@ it.each([
   ["get_historical_valuations", 300_000],
   ["calculate_performance_history", 300_000],
   ["run_retirement_monte_carlo", 300_000],
-  ["parse_csv", 300_000],
+  ["parse_statement", 300_000],
   ["preview_import_assets", 600_000],
   ["check_activities_import", 600_000],
   ["check_holdings_import", 600_000],

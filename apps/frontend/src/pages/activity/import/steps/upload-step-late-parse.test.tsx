@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAccountImportMapping, listImportTemplates, parseCsv } from "@/adapters";
+import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
 import { BackendError } from "@/lib/backend-error";
 import type { Account, ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportProvider, useImportContext } from "../context";
@@ -33,7 +33,7 @@ const { accounts, accountQuery } = vi.hoisted(() => {
 });
 
 vi.mock("@/adapters", () => ({
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
@@ -76,7 +76,7 @@ let pending: {
   release: () => void;
   reject: (error: Error) => void;
 }[] = [];
-async function deferredParseCsv(file: File, config: ParseConfig) {
+async function deferredParseStatement(file: File, config: ParseConfig) {
   const lines = (await file.text()).trim().split("\n").slice(config.skipTopRows);
   await new Promise<void>((release, reject) =>
     pending.push({ name: file.name, config, release, reject }),
@@ -149,8 +149,8 @@ describe("UploadStep with an earlier parse that finishes last", () => {
   beforeEach(() => {
     pending = [];
     accountQuery.accounts = accounts;
-    vi.mocked(parseCsv).mockReset();
-    vi.mocked(parseCsv).mockImplementation(deferredParseCsv);
+    vi.mocked(parseStatement).mockReset();
+    vi.mocked(parseStatement).mockImplementation(deferredParseStatement);
     vi.mocked(listImportTemplates).mockResolvedValue([]);
     vi.mocked(getAccountImportMapping).mockRejectedValue(new Error("no saved mapping"));
   });

@@ -13,7 +13,7 @@ use wealthfolio_core::activities::{
     ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem, ImportMappingData,
     ImportTemplateData, InternalTransferPairRequest, InternalTransferPairResponse,
     InterpretStatementRequest, InterpretedStatement, LinkTransferPairsResult, NewActivity,
-    ParseConfig, ParsedCsvResult, TransferMatchCandidate, TransferMatchCandidateRequest,
+    ParseConfig, ParsedStatement, TransferMatchCandidate, TransferMatchCandidateRequest,
     TransferMatchReview, TransferPairLinkRequest,
 };
 use wealthfolio_core::utils::time_utils::{
@@ -482,10 +482,10 @@ async fn check_existing_duplicates(
     Ok(Json(CheckDuplicatesResponse { duplicates }))
 }
 
-async fn parse_csv_endpoint(
+async fn parse_statement_endpoint(
     axum::Extension(_state): axum::Extension<Arc<AppState>>,
     mut multipart: Multipart,
-) -> ApiResult<Json<ParsedCsvResult>> {
+) -> ApiResult<Json<ParsedStatement>> {
     let mut file_content: Option<Vec<u8>> = None;
     let mut config = ParseConfig::default();
 
@@ -524,11 +524,11 @@ async fn parse_csv_endpoint(
         crate::error::ApiError::BadRequest("Missing file in multipart request".to_string())
     })?;
 
-    let result = wealthfolio_core::activities::parse_csv(&content, &config)?;
+    let result = wealthfolio_core::activities::parse_statement(&content, &config)?;
     Ok(Json(result))
 }
 
-/// Multipart, as `parse_csv_endpoint`: the statement in `file`, and the
+/// Multipart, as `parse_statement_endpoint`: the statement in `file`, and the
 /// rest of the request as JSON in `request`.
 async fn interpret_statement_endpoint(
     mut multipart: Multipart,
@@ -623,7 +623,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route(
             "/activities/import/parse",
-            post(parse_csv_endpoint).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+            post(parse_statement_endpoint).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
         )
         .route(
             "/activities/import/interpret",

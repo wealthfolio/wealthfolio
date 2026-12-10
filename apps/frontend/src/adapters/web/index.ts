@@ -126,7 +126,7 @@ export {
   reviewActivitiesSplitEffects,
   reviewInternalTransferPairSplitEffects,
 } from "../shared/activities";
-export { interpretStatement, parseCsv } from "./activities";
+export { interpretStatement, parseStatement } from "./activities";
 
 // Goal Commands
 export {

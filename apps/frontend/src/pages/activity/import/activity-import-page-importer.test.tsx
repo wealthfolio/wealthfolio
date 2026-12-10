@@ -22,7 +22,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   getAccounts: vi.fn(),
   listImportTemplates: vi.fn(),
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
 }));
 
 const profile = getActivityImportProfileForAccountType(AccountType.SECURITIES);

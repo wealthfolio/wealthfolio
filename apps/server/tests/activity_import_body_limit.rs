@@ -65,7 +65,7 @@ async fn import_check_accepts_bodies_larger_than_the_default_limit() {
 }
 
 /// The web runtime uploads the statement as a multipart file, as it does for
-/// `parse_csv`, so a file over the default limit reaches the interpreter.
+/// `parse_statement`, so a file over the default limit reaches the interpreter.
 #[tokio::test]
 async fn interpret_statement_reads_a_multipart_statement() {
     let temp_dir = tempdir().unwrap();

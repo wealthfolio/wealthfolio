@@ -27,7 +27,7 @@ use super::activities_constants::{
     ACTIVITY_TYPE_WITHDRAWAL,
 };
 use super::activities_model::ActivityImport;
-use super::csv_parser::{parse_csv, ParseConfig};
+use super::csv_parser::{parse_statement, ParseConfig};
 use super::ofx_reader::{looks_like_ofx, read_ofx};
 use crate::errors::{Error, ValidationError};
 use crate::Result;
@@ -194,7 +194,7 @@ fn interpret_table(
         },
         None => request.parse_config.clone(),
     };
-    let parsed = parse_csv(content, &parse_config)?;
+    let parsed = parse_statement(content, &parse_config)?;
     let table = StatementInput::Table(StatementTable {
         headers: &parsed.headers,
         rows: &parsed.rows,
@@ -725,7 +725,7 @@ mod tests {
             error.to_string().contains("investment statement"),
             "{error}"
         );
-        let error = parse_csv(&content, &ParseConfig::default()).expect_err("refused");
+        let error = parse_statement(&content, &ParseConfig::default()).expect_err("refused");
         assert!(
             error.to_string().contains("investment statement"),
             "{error}"
@@ -736,7 +736,7 @@ mod tests {
     /// the interpreter returns, and says the file is OFX.
     #[test]
     fn parse_reports_an_ofx_statement_and_its_transactions() {
-        let parsed = parse_csv(
+        let parsed = parse_statement(
             &ofx_fixture("several-accounts.ofx"),
             &ParseConfig::default(),
         )
@@ -755,7 +755,8 @@ mod tests {
                 "4500000000001234"
             ]
         );
-        let csv = parse_csv(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
+        let csv =
+            parse_statement(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
         assert_eq!(csv.format, None);
         assert!(!serde_json::to_value(&csv)
             .expect("json")
@@ -847,7 +848,7 @@ mod tests {
 
     #[test]
     fn the_parse_reports_the_importers_it_detects() {
-        let parsed = parse_csv(
+        let parsed = parse_statement(
             &wealthsimple_fixture("activities-january.csv"),
             &ParseConfig::default(),
         )
@@ -856,7 +857,7 @@ mod tests {
         let value = serde_json::to_value(&parsed).expect("serializes");
         assert_eq!(value["detectedImporters"], json!(["wealthsimple"]));
 
-        let other = parse_csv(
+        let other = parse_statement(
             b"Date,Type,Amount\n2026-01-01,BUY,5\n",
             &ParseConfig::default(),
         )
@@ -883,7 +884,7 @@ mod tests {
     #[test]
     fn reads_a_schwab_history_under_its_title_line() {
         let content = schwab_fixture("history-2022.csv");
-        let parsed = parse_csv(&content, &ParseConfig::default()).expect("parses");
+        let parsed = parse_statement(&content, &ParseConfig::default()).expect("parses");
         assert_eq!(parsed.headers[0], "Date");
         assert_eq!(parsed.detected_importers, vec!["schwab".to_string()]);
         // The title is not a setting the next file should inherit.
@@ -912,12 +913,12 @@ mod tests {
             skip_top_rows: Some(1),
             ..ParseConfig::default()
         };
-        let parsed = parse_csv(&content, &config).expect("parses");
+        let parsed = parse_statement(&content, &config).expect("parses");
         assert_eq!(parsed.headers[0], "Date");
         assert_eq!(parsed.rows.len(), 4);
 
         // A title only Schwab's importer knows stays a row for other files.
-        let parsed = parse_csv(
+        let parsed = parse_statement(
             b"Statement for account 1\nDate,Type,Amount\n2026-01-01,BUY,5\n",
             &ParseConfig::default(),
         )
@@ -946,7 +947,7 @@ mod tests {
         bom.extend(text.into_bytes());
 
         for content in [cp1252, bom] {
-            let parsed = parse_csv(&content, &ParseConfig::default()).expect("parses");
+            let parsed = parse_statement(&content, &ParseConfig::default()).expect("parses");
             assert_eq!(parsed.detected_importers, vec!["schwab".to_string()]);
             let statement = interpret_schwab(&content);
             let buy = &statement.activities[0];
@@ -964,7 +965,8 @@ mod tests {
             ("positions.csv", "schwabPositions"),
             ("realized-lot-details.csv", "schwabRealizedGainLoss"),
         ] {
-            let parsed = parse_csv(&schwab_fixture(file), &ParseConfig::default()).expect(file);
+            let parsed =
+                parse_statement(&schwab_fixture(file), &ParseConfig::default()).expect(file);
             assert!(parsed.detected_importers.is_empty(), "{file}");
             let value = serde_json::to_value(&parsed).expect("serializes");
             assert_eq!(
@@ -973,7 +975,7 @@ mod tests {
                 "{file}"
             );
         }
-        let history = parse_csv(
+        let history = parse_statement(
             &schwab_fixture("history-current.csv"),
             &ParseConfig::default(),
         )
