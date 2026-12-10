@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -6,7 +6,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
 use wealthfolio_core::accounts::{
-    account_supports_purpose, account_types, AccountPurpose, AccountRepositoryTrait,
+    account_supports_purpose, account_types, Account, AccountPurpose, AccountRepositoryTrait,
 };
 use wealthfolio_core::activities::{
     application_order, running_cash_balances, shows_running_cash_balance, Activity,
@@ -47,7 +47,7 @@ use crate::payees::{
     SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
 };
 use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
-use crate::settings::SpendingSettingsService;
+use crate::settings::{SpendingSettings, SpendingSettingsService};
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
@@ -402,9 +402,12 @@ impl CashActivityService {
             }
             .into());
         }
+        // The settings and each account are read once for the batch.
+        let settings = self.spending_scope().await?;
+        let mut accounts: HashMap<String, Account> = HashMap::new();
         let mut account_ids = Vec::new();
         for id in activity_ids {
-            let activity = self.ensure_activity_in_spending_scope(id).await?;
+            let activity = self.scoped_activity(id, &settings, &mut accounts)?;
             if !account_ids.contains(&activity.account_id) {
                 account_ids.push(activity.account_id);
             }
@@ -1787,6 +1790,12 @@ impl CashActivityService {
     }
 
     async fn ensure_activity_in_spending_scope(&self, activity_id: &str) -> Result<Activity> {
+        let settings = self.spending_scope().await?;
+        self.scoped_activity(activity_id, &settings, &mut HashMap::new())
+    }
+
+    /// The Spending settings, when Spending is on.
+    async fn spending_scope(&self) -> Result<SpendingSettings> {
         let s = self.settings.get().await?;
         if !s.enabled {
             return Err(SpendingError::InvalidInput {
@@ -1794,7 +1803,17 @@ impl CashActivityService {
             }
             .into());
         }
+        Ok(s)
+    }
 
+    /// The activity, when it is a Spending transaction of an opted-in
+    /// account. Accounts already read are taken from `accounts`.
+    fn scoped_activity(
+        &self,
+        activity_id: &str,
+        s: &SpendingSettings,
+        accounts: &mut HashMap<String, Account>,
+    ) -> Result<Activity> {
         let activity = self
             .activity_repo
             .get_activity(activity_id)
@@ -1811,10 +1830,14 @@ impl CashActivityService {
             .into());
         }
 
-        let account = self
-            .account_repo
-            .get_by_id(&activity.account_id)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let account = match accounts.entry(activity.account_id.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                self.account_repo
+                    .get_by_id(&activity.account_id)
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+            ),
+        };
         if account.is_archived
             || !account_supports_purpose(&account.account_type, AccountPurpose::Spending)
         {
