@@ -42,9 +42,9 @@ use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
 use crate::payees::{
-    bank_text, normalize_payee, suggested_payee, validate_payee_name, ActivityPayees, ClearedPayee,
-    NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary, SuggestedPayee,
-    MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
+    bank_text, is_transfer_text, normalize_payee, suggested_payee, validate_payee_name,
+    ActivityPayees, ClearedPayee, NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
+    SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
 };
 use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
 use crate::settings::SpendingSettingsService;
@@ -250,6 +250,7 @@ impl CashActivityService {
                     total: decimal_to_f64(total.abs()),
                     missing_rates,
                     texts: group.texts(),
+                    transfer: group.texts.keys().all(|text| is_transfer_text(text)),
                     activity_ids: group
                         .rows
                         .iter()

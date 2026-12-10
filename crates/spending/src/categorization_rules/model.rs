@@ -290,6 +290,9 @@ pub struct RulePreview {
     /// Of those, the transactions that show a payee other than the one the
     /// rule sets. None for a rule that sets no payee.
     pub other_payee_count: usize,
+    /// Of those, the transactions without a payee that the rule would give
+    /// one. None for a rule that sets no payee.
+    pub without_payee_count: usize,
     /// The newest of them.
     pub examples: Vec<RulePreviewRow>,
 }

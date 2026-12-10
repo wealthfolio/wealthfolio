@@ -1258,6 +1258,7 @@
     "mergeTitle": "Combinar {{name}}",
     "mergeInto": "Combinar en",
     "mergeDescription": "Las transacciones y reglas de {{name}} mostrarán el beneficiario que elijas, que conserva su nombre y logotipo. {{name}} dejará de aparecer en la lista. Esta acción no se puede deshacer.",
+    "mergeRules": "Estas reglas se aplicarán también a las transacciones del beneficiario que elijas:",
     "merged": "{{name}} se combinó en {{target}}",
     "deleteTitle": "¿Eliminar {{name}}?",
     "deleteTransactions": "Sus transacciones se conservan, sin beneficiario.",
@@ -1277,10 +1278,11 @@
     "matchingEmpty": "Ninguna regla asigna aún este beneficiario.",
     "matchingTexts": "Las transacciones nuevas reciben este beneficiario cuando su texto bancario es uno de estos.",
     "matchingNoTexts": "Ningún texto bancario encuentra aún este beneficiario. Una regla puede asignarlo a transacciones nuevas.",
-    "ruleOffer_one": "El texto bancario de {{count}} transacción no se repite, así que una nueva parecida no recibirá este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
-    "ruleOffer_many": "Los textos bancarios de {{count}} transacciones no se repiten, así que las nuevas parecidas no recibirán este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
-    "ruleOffer_other": "Los textos bancarios de {{count}} transacciones no se repiten, así que las nuevas parecidas no recibirán este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
-    "ruleOfferDismiss": "Ahora no",
+    "suggestedRule_one": "El texto bancario de {{count}} transacción no se repite, así que una nueva parecida no recibirá este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
+    "suggestedRule_many": "Los textos bancarios de {{count}} transacciones no se repiten, así que las nuevas parecidas no recibirán este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
+    "suggestedRule_other": "Los textos bancarios de {{count}} transacciones no se repiten, así que las nuevas parecidas no recibirán este beneficiario. ¿Asignar los textos que contengan «{{pattern}}»?",
+    "suggestedRuleRepeating": "Una regla también encuentra transacciones nuevas cuyo texto bancario cambia, por ejemplo por un nuevo número de referencia. ¿Asignar los textos que contengan «{{pattern}}»?",
+    "suggestedRuleDismiss": "Ahora no",
     "moreTexts_one": "{{count}} texto más",
     "moreTexts_many": "{{count}} textos más",
     "moreTexts_other": "{{count}} textos más",
@@ -1421,11 +1423,12 @@
     "moreTexts_other": "+{{count}} más",
     "showTransactions": "Mostrar transacciones de {{name}}",
     "transactionsFailed": "No se pudieron cargar las transacciones.",
-    "createRules": "Crear reglas…"
+    "createRules": "Crear reglas…",
+    "acceptUnknown": "Puede que algunos beneficiarios ya se hayan añadido. Vuelve a añadirlos para terminar."
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "Crear reglas",
-    "description": "Los textos bancarios de estos beneficiarios cambian a menudo. Una regla asigna el beneficiario a las nuevas transacciones cuyo texto contiene sus palabras.",
+    "description": "Una regla asigna el beneficiario a las transacciones cuyo texto bancario contiene sus palabras, también a las nuevas. Una regla que también cambiaría otras transacciones aparece sin marcar.",
     "rule": "El texto contiene «{{pattern}}»: asigna el beneficiario",
     "include": "Crear una regla para {{name}}",
     "create_one": "Crear {{count}} regla",
@@ -1433,7 +1436,10 @@
     "create_other": "Crear {{count}} reglas",
     "created_one": "{{count}} regla creada.",
     "created_many": "{{count}} reglas creadas.",
-    "created_other": "{{count}} reglas creadas."
+    "created_other": "{{count}} reglas creadas.",
+    "withoutPayee_one": "También asigna el beneficiario a {{count}} transacción sin beneficiario.",
+    "withoutPayee_many": "También asigna el beneficiario a {{count}} transacciones sin beneficiario.",
+    "withoutPayee_other": "También asigna el beneficiario a {{count}} transacciones sin beneficiario."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transacción · {{average}} de media",

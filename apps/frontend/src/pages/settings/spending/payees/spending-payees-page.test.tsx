@@ -153,7 +153,12 @@ beforeEach(() => {
   mocks.suggestions = [];
   mocks.lookalikes = [];
   mocks.rules = [];
-  mocks.previewRule.mockResolvedValue({ matchCount: 0, otherPayeeCount: 0, examples: [] });
+  mocks.previewRule.mockResolvedValue({
+    matchCount: 0,
+    otherPayeeCount: 0,
+    withoutPayeeCount: 0,
+    examples: [],
+  });
   for (const fn of [
     mocks.createPayee,
     mocks.updatePayee,
@@ -278,7 +283,7 @@ it("says when no bank text finds a payee", async () => {
   ).toBeInTheDocument();
 });
 
-it("offers a rule for the texts history misses, and fills it in", async () => {
+it("suggests a rule for the texts history misses, and fills it in", async () => {
   mocks.matching.mockResolvedValue({
     texts: [],
     unmatchedCount: 4,
@@ -292,7 +297,12 @@ it("offers a rule for the texts history misses, and fills it in", async () => {
     "The bank texts of 4 transactions don't repeat, so new ones like them won't get this payee. Match texts containing “CORNER”?",
   );
   expect(within(offer.parentElement!).getByText("CORNER SHOP 0042")).toBeInTheDocument();
-  mocks.previewRule.mockResolvedValue({ matchCount: 6, otherPayeeCount: 0, examples: [] });
+  mocks.previewRule.mockResolvedValue({
+    matchCount: 6,
+    otherPayeeCount: 0,
+    withoutPayeeCount: 0,
+    examples: [],
+  });
   await user.click(within(offer.parentElement!).getByRole("button", { name: "Add rule" }));
   const form = within(await screen.findByRole("dialog", { name: "Add rule" }));
   expect(form.getByLabelText("Pattern")).toHaveValue("CORNER");
@@ -308,7 +318,24 @@ it("offers a rule for the texts history misses, and fills it in", async () => {
   });
 });
 
-it("hides the rule offer when asked", async () => {
+it("suggests a rule for texts that repeat, for the new ones that may not", async () => {
+  mocks.matching.mockResolvedValue({
+    texts: [],
+    unmatchedCount: 0,
+    suggestedPattern: "CORNER",
+    unmatchedExamples: [],
+  });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(
+    await sheet.findByText(
+      "A rule also finds new transactions whose bank text changes, such as one with a new reference number. Match texts containing “CORNER”?",
+    ),
+  ).toBeInTheDocument();
+});
+
+it("hides the suggested rule when asked", async () => {
   mocks.matching.mockResolvedValue({
     texts: [],
     unmatchedCount: 4,
@@ -323,7 +350,7 @@ it("hides the rule offer when asked", async () => {
   expect(sheet.queryByText(/Match texts containing/)).not.toBeInTheDocument();
 });
 
-it("offers no rule while one already sets the payee", async () => {
+it("suggests no rule while one already sets the payee", async () => {
   mocks.matching.mockResolvedValue({
     texts: [],
     unmatchedCount: 4,
@@ -506,6 +533,17 @@ it("keeps the sheet open when a save fails", async () => {
 });
 
 it("offers to merge instead of taking another payee's name", async () => {
+  mocks.rules = [
+    {
+      id: "r-1",
+      name: "Corner rule",
+      pattern: "CORNER",
+      matchType: "contains",
+      priority: 0,
+      isGlobal: true,
+      payeeId: "p-2",
+    } as CategorizationRule,
+  ];
   const { user } = renderPage();
   await user.click(await screen.findByRole("button", { name: /Corner Cafe/ }));
   const name = await screen.findByLabelText("Name");
@@ -517,6 +555,11 @@ it("offers to merge instead of taking another payee's name", async () => {
   await user.click(screen.getByRole("button", { name: "Merge with it" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("Merge Corner Cafe")).toBeInTheDocument();
+  // Its rules then also set or match the payee it is merged into.
+  expect(
+    await dialog.findByText("These rules will then also apply to the chosen payee's transactions:"),
+  ).toBeInTheDocument();
+  expect(dialog.getByRole("listitem")).toHaveTextContent("Corner rule");
   await user.click(dialog.getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   expect(mocks.mergePayee).toHaveBeenCalledExactlyOnceWith("p-2", "p-1");
@@ -620,6 +663,7 @@ const suggestion = (index: number): PayeeSuggestion => ({
   total: 100 - index,
   missingRates: false,
   texts: [`SHOP ${index} #1`, `SHOP ${index} #2`],
+  transfer: false,
   activityIds: [`s${index}-1`, `s${index}-2`],
 });
 

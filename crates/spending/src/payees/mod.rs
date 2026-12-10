@@ -31,7 +31,8 @@ pub use resolution::{
 };
 pub use service::PayeeService;
 pub use suggestions::{
-    bank_text, suggested_payee, suggested_payee_name, SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS,
+    bank_text, is_transfer_text, suggested_payee, suggested_payee_name, SuggestedPayee,
+    MIN_SUGGESTED_TRANSACTIONS,
 };
 pub use traits::PayeeRepositoryTrait;
 

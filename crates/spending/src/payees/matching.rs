@@ -26,17 +26,17 @@ pub struct PayeeMatching {
     /// The payee's transactions whose text finds no payee or another one, so
     /// a new transaction with the same text would not get this payee.
     pub unmatched_count: usize,
-    /// Words of the payee's name to offer as a "contains" rule, when the
-    /// payee's texts keep changing: every one of those transactions' texts
-    /// has it, and no other payee's does.
+    /// Words of the payee's name, as its bank texts spell them, to suggest as
+    /// a "contains" rule: every text that misses has them, or every text of
+    /// the payee while few miss. Those no other payee's text has come first.
     pub suggested_pattern: Option<String>,
-    /// A few of those transactions' texts, newest first, each once: what the
-    /// offered rule is for.
+    /// A few of the texts that miss, newest first, each once: what the
+    /// suggested rule is for.
     pub unmatched_examples: Vec<String>,
 }
 
-/// So few texts that miss may be chance, and a rule would not pay off.
-const MIN_UNMATCHED_FOR_RULE: usize = 3;
+/// So few texts may be chance, and a rule would not pay off.
+const MIN_TEXTS_FOR_RULE: usize = 3;
 /// A shorter word, such as `the` or `co`, is in too many texts.
 const MIN_PATTERN_CHARS: usize = 4;
 /// Texts shown with the offer.
@@ -60,6 +60,7 @@ impl PayeeMatching {
         }
         let mut found: HashMap<String, Found> = HashMap::new();
         let mut unmatched: Vec<&PayeeHistoryLink> = Vec::new();
+        let mut mine: Vec<&str> = Vec::new();
         let mut others: Vec<&str> = Vec::new();
         for link in links {
             let payee = link
@@ -67,9 +68,11 @@ impl PayeeMatching {
                 .as_deref()
                 .and_then(|id| directory.canonical_id(id));
             if payee != Some(payee_id) {
-                others.push(&link.text);
+                // A note's tail is the user's words, not the bank's.
+                others.push(link.text.split(" · ").next().unwrap_or_default());
                 continue;
             }
+            mine.push(&link.text);
             let resolved = if link.imported {
                 history.payee_for(&link.text)
             } else {
@@ -106,9 +109,15 @@ impl PayeeMatching {
         });
         unmatched.sort_by_key(|link| std::cmp::Reverse(link.updated_at));
         let unmatched_texts: Vec<&str> = unmatched.iter().map(|link| link.text.as_str()).collect();
+        // Texts that repeat find the payee now, but a new one with a reference
+        // number in it would not.
+        let for_rule = match unmatched_texts.len() >= MIN_TEXTS_FOR_RULE {
+            true => &unmatched_texts,
+            false => &mine,
+        };
         let suggested_pattern = directory
             .get(payee_id)
-            .and_then(|payee| suggested_pattern(&payee.name, &unmatched_texts, &others));
+            .and_then(|payee| suggested_pattern(&payee.name, for_rule, &others));
         let mut unmatched_examples: Vec<String> = Vec::new();
         for text in &unmatched_texts {
             let text = text.trim();
@@ -128,34 +137,81 @@ impl PayeeMatching {
     }
 }
 
-/// The longest run of words of the payee's name that every text that misses
-/// has, as a "contains" rule reads it, and that no other payee's text has.
-fn suggested_pattern(name: &str, unmatched: &[&str], others: &[&str]) -> Option<String> {
-    if unmatched.len() < MIN_UNMATCHED_FOR_RULE {
+/// The longest run of words of the payee's name that every one of these
+/// texts has, as a "contains" rule reads it, spelled as the texts spell it, so
+/// `Joe's` is `JOE'S` where the texts say so. A run no other payee's text has
+/// comes first; one they share is still suggested, and its rule's preview
+/// shows the other payee's rows it would match.
+fn suggested_pattern(name: &str, texts: &[&str], others: &[&str]) -> Option<String> {
+    if texts.len() < MIN_TEXTS_FOR_RULE {
         return None;
     }
     let upper =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| text.to_uppercase()).collect() };
-    let (unmatched, others) = (upper(unmatched), upper(others));
+    let (raw, others) = (upper(texts), upper(others));
+    let compared: Vec<String> = texts
+        .iter()
+        .map(|text| normalize_payee_name(text).to_uppercase())
+        .collect();
     let normalized = normalize_payee_name(name).to_uppercase();
     let words: Vec<&str> = normalized.split(' ').collect();
-    (0..words.len())
-        .flat_map(|start| (start + 1..=words.len()).map(move |end| (start, end)))
-        .map(|(start, end)| &words[start..end])
-        .filter(|run| {
-            run.iter()
-                .all(|word| word.chars().all(char::is_alphanumeric))
-        })
-        .map(|run| run.join(" "))
-        .filter(|phrase| {
-            phrase.chars().filter(|c| c.is_alphanumeric()).count() >= MIN_PATTERN_CHARS
-                && unmatched.iter().all(|text| text.contains(phrase.as_str()))
-                && !others.iter().any(|text| text.contains(phrase.as_str()))
-        })
-        .fold(None, |longest: Option<String>, phrase| match longest {
-            Some(longest) if longest.chars().count() >= phrase.chars().count() => Some(longest),
-            _ => Some(phrase),
-        })
+    let mut best: Option<(bool, usize, String)> = None;
+    for (start, end) in
+        (0..words.len()).flat_map(|start| (start + 1..=words.len()).map(move |end| (start, end)))
+    {
+        let run = &words[start..end];
+        if !run
+            .iter()
+            .all(|word| word.chars().all(char::is_alphanumeric))
+        {
+            continue;
+        }
+        let phrase = run.join(" ");
+        let chars = phrase.chars().filter(|c| c.is_alphanumeric()).count();
+        if chars < MIN_PATTERN_CHARS || !compared.iter().all(|text| text.contains(&phrase)) {
+            continue;
+        }
+        // Each text must spell it alike, or the rule would miss some.
+        let Some(pattern) = spelled_as(&raw[0], &phrase) else {
+            continue;
+        };
+        if !raw.iter().all(|text| text.contains(&pattern)) {
+            continue;
+        }
+        let alone = !others.iter().any(|text| text.contains(&pattern));
+        let length = phrase.chars().count();
+        if best.as_ref().is_none_or(|(best_alone, best_length, _)| {
+            (alone, length) > (*best_alone, *best_length)
+        }) {
+            best = Some((alone, length, pattern));
+        }
+    }
+    best.map(|(_, _, pattern)| pattern)
+}
+
+/// The part of `text` that compares as `phrase`, from its first letter or
+/// digit to its last: `JOE'S` for `JOES`.
+fn spelled_as(text: &str, phrase: &str) -> Option<String> {
+    let starts = text
+        .char_indices()
+        .filter(|(_, c)| c.is_alphanumeric())
+        .map(|(index, _)| index);
+    for start in starts {
+        let rest = &text[start..];
+        // Apostrophes and doubled spaces only make it a little longer.
+        let ends = rest
+            .char_indices()
+            .filter(|(_, c)| c.is_alphanumeric())
+            .map(|(index, c)| index + c.len_utf8())
+            .take_while(|end| *end <= phrase.len() * 3);
+        for end in ends {
+            let candidate = &rest[..end];
+            if normalize_payee_name(candidate).to_uppercase() == phrase {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -271,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn offers_a_word_of_the_name_every_missed_text_has_and_no_other_payee_has() {
+    fn suggests_a_word_of_the_name_every_missed_text_has() {
         let payees = directory(&["amazon", "shop"], &[]);
         let missed = |count: u32| -> Vec<PayeeHistoryLink> {
             (1..=count)
@@ -292,9 +348,9 @@ mod tests {
         let mut shared = missed(3);
         shared.push(link("AMAZON PRIME VIDEO", "shop", false, true, 9));
         assert_eq!(
-            pattern(&shared),
-            None,
-            "a rule would take another payee's rows"
+            pattern(&shared).as_deref(),
+            Some("AMAZON"),
+            "still suggested: its preview shows the other payee's rows"
         );
 
         let mut elsewhere = missed(3);
@@ -302,8 +358,55 @@ mod tests {
         assert_eq!(pattern(&elsewhere), None, "not every missed text has it");
     }
 
+    /// Texts that repeat find the payee now, but a new one with a reference
+    /// number would not, so a payee with few texts that miss gets a rule
+    /// every one of its texts matches.
     #[test]
-    fn offers_the_longest_run_of_the_names_words_rather_than_one_word() {
+    fn suggests_a_rule_for_texts_that_repeat_too() {
+        let payees = directory(&["cafe"], &[]);
+        let links: Vec<PayeeHistoryLink> = (1..=3)
+            .map(|day| link("CORNER CAFE", "cafe", true, false, day))
+            .collect();
+        let found = matching("cafe", &links, &payees);
+        assert_eq!(found.unmatched_count, 0);
+        assert_eq!(found.suggested_pattern.as_deref(), Some("CAFE"));
+
+        let two: Vec<PayeeHistoryLink> = links.into_iter().take(2).collect();
+        assert_eq!(matching("cafe", &two, &payees).suggested_pattern, None);
+    }
+
+    /// A rule reads the text as the bank wrote it, so the words are spelled
+    /// as the texts spell them; a word they spell in two ways is left out.
+    #[test]
+    fn spells_the_words_as_the_texts_do() {
+        let name = "Joe's Pizza";
+        let payees = directory(&[name], &[]);
+        let texts = |texts: &[&str]| -> Vec<PayeeHistoryLink> {
+            texts
+                .iter()
+                .zip(1..)
+                .map(|(text, day)| link(text, name, false, true, day))
+                .collect()
+        };
+        let pattern = |links: &[PayeeHistoryLink]| matching(name, links, &payees).suggested_pattern;
+        let apostrophe = texts(&["JOE'S PIZZA #1", "JOE'S PIZZA #2", "Joe's Pizza 3"]);
+        assert_eq!(pattern(&apostrophe).as_deref(), Some("JOE'S PIZZA"));
+        let mixed = texts(&["JOE'S PIZZA #1", "JOES PIZZA #2", "JOE'S PIZZA #3"]);
+        assert_eq!(pattern(&mixed).as_deref(), Some("PIZZA"));
+        let one_word = directory(&["Joe's"], &[]);
+        let joes: Vec<PayeeHistoryLink> = (1..=3)
+            .map(|day| link(&format!("JOE'S #{day}"), "Joe's", false, true, day))
+            .collect();
+        assert_eq!(
+            matching("Joe's", &joes, &one_word)
+                .suggested_pattern
+                .as_deref(),
+            Some("JOE'S")
+        );
+    }
+
+    #[test]
+    fn suggests_the_longest_run_of_the_names_words_rather_than_one_word() {
         let name = "Whole Foods Market";
         let payees = directory(&[name, "sprouts"], &[]);
         let mut links: Vec<PayeeHistoryLink> = (1..=3)
@@ -322,6 +425,28 @@ mod tests {
         assert_eq!(
             matching(name, &links, &payees).suggested_pattern.as_deref(),
             Some("WHOLE FOODS MARKET")
+        );
+    }
+
+    #[test]
+    fn another_payees_note_does_not_share_a_word() {
+        let name = "Cafe Bean";
+        let payees = directory(&[name, "shop"], &[]);
+        let mut links: Vec<PayeeHistoryLink> = (1..=3)
+            .map(|day| link(&format!("CAFE ROASTED BEAN {day}"), name, false, true, day))
+            .collect();
+        // Only its note says CAFE: CAFE is not shared, and comes first.
+        links.push(link(
+            "CORNER SHOP · coffee at the cafe",
+            "shop",
+            false,
+            true,
+            9,
+        ));
+
+        assert_eq!(
+            matching(name, &links, &payees).suggested_pattern.as_deref(),
+            Some("CAFE")
         );
     }
 }

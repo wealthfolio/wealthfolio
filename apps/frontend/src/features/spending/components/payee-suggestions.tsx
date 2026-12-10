@@ -24,6 +24,7 @@ import {
 import { Card } from "@wealthfolio/ui/components/ui/card";
 
 import { activityTexts } from "@/lib/activity-utils";
+import { backendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
@@ -36,10 +37,14 @@ import { payeeNamed, payeeUndoToast, sameName } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
-import { findPayeeRuleOffers, useOpenPayeeRuleOffers } from "./payee-rule-offers";
 import { SelectionCheckbox } from "./selection-checkbox";
+import { findSuggestedPayeeRules, useOpenSuggestedPayeeRules } from "./suggested-payee-rules";
 
-/** The suggestions ticked when the review opens: those with the most money. */
+/**
+ * The suggestions ticked when the review opens: those with the most money,
+ * leaving out those whose texts say money was moved, which may name one of
+ * the user's own accounts.
+ */
 export const PRESELECTED_SUGGESTIONS = 20;
 /**
  * Transactions per undo request, which keeps one within the web server's body
@@ -215,12 +220,18 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
   const { data: payees = [] } = usePayees();
   const payeeIndex = usePayeeIndex();
   const { data: brands = [] } = usePayeeBrands();
-  const openRuleOffers = useOpenPayeeRuleOffers();
+  const openSuggestedRules = useOpenSuggestedPayeeRules();
   // Only the user's renames: the list can refresh while the review is open.
   const [names, setNames] = useState(() => new Map<string, string>());
   const nameOf = ({ key, name }: PayeeSuggestion) => names.get(key) ?? name;
   const [selected, setSelected] = useState(
-    () => new Set(suggestions.slice(0, PRESELECTED_SUGGESTIONS).map(({ key }) => key)),
+    () =>
+      new Set(
+        suggestions
+          .filter(({ transfer }) => !transfer)
+          .slice(0, PRESELECTED_SUGGESTIONS)
+          .map(({ key }) => key),
+      ),
   );
   const chosen = suggestions.filter(({ key }) => selected.has(key));
   const count = chosen.reduce((sum, { transactionCount }) => sum + transactionCount, 0);
@@ -242,27 +253,33 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
       const applied = await acceptPayeeSuggestions(
         chosen.map((suggestion) => ({ key: suggestion.key, name: nameOf(suggestion).trim() })),
       );
-      // The rules offered after: the payees stay set if they cannot be read.
-      const offers = openRuleOffers
-        ? await findPayeeRuleOffers(applied.map(({ payeeId }) => payeeId)).catch(() => [])
+      // The rules suggested after: the payees stay set if they cannot be read.
+      const rules = openSuggestedRules
+        ? await findSuggestedPayeeRules(applied.map(({ payeeId }) => payeeId)).catch(() => [])
         : [];
-      return { applied, offers };
+      return { applied, rules };
     },
-    onSuccess: ({ applied, offers }) => {
+    onSuccess: ({ applied, rules }) => {
       const set = applied.reduce((sum, { activityIds }) => sum + activityIds.length, 0);
       toast.success(t("spending:payees.setCount", { count: set }), {
         ...payeeUndoToast(t, () => void undo(applied)),
-        ...(openRuleOffers &&
-          offers.length > 0 && {
+        ...(openSuggestedRules &&
+          rules.length > 0 && {
             cancel: {
               label: t("spending:payeeSuggestions.createRules"),
-              onClick: () => openRuleOffers(offers),
+              onClick: () => openSuggestedRules(rules),
             },
           }),
       });
       onClose();
     },
-    onError: () => toast.error(t("spending:payees.setFailed")),
+    // Each suggestion is written on its own: after a timeout some may be.
+    onError: (error) =>
+      toast.error(
+        backendError(error)?.outcomeUnknown
+          ? t("spending:payeeSuggestions.acceptUnknown")
+          : t("spending:payees.setFailed"),
+      ),
     // Also after a failure: the suggestions written before it stay.
     onSettled: () => invalidateSpendingCaches(queryClient),
   });

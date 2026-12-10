@@ -74,6 +74,8 @@ export interface RulePreview {
   matchCount: number;
   /** Of those, the ones that show another payee than the one the rule sets. */
   otherPayeeCount: number;
+  /** Of those, the ones without a payee that the rule would give its payee. */
+  withoutPayeeCount: number;
   /** The newest of them. */
   examples: RulePreviewRow[];
 }

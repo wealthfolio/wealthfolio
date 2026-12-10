@@ -69,17 +69,32 @@ pub async fn merge_category(
 ///
 /// Errors are logged, never propagated — the originating command (e.g. saving
 /// settings) succeeds independently of the background categorize.
-fn spawn_auto_categorize(context: Arc<ServiceContext>, account_ids: Vec<String>) {
+///
+/// After a rule change, a run already waiting covers this one too, so many
+/// rules created at once run the rules once more, not once each.
+fn spawn_auto_categorize(
+    context: Arc<ServiceContext>,
+    account_ids: Vec<String>,
+    after_rule_change: bool,
+) {
     if account_ids.is_empty() {
         return;
     }
     tauri::async_runtime::spawn(async move {
         // Keep the context alive so database maintenance can see this job.
-        match context
-            .categorization_rules_service()
-            .rerun_detailed(&account_ids, /* only_uncategorized */ true)
-            .await
-        {
+        let rules = context.categorization_rules_service();
+        let result = match after_rule_change {
+            true => rules
+                .rerun_after_rule_change(&account_ids)
+                .await
+                .map(Option::unwrap_or_default),
+            false => {
+                rules
+                    .rerun_detailed(&account_ids, /* only_uncategorized */ true)
+                    .await
+            }
+        };
+        match result {
             // What was written, not what matched: most matches change nothing.
             Ok(summary) if summary.decisions.changed > 0 || summary.payees_changed > 0 => {
                 info!(
@@ -111,7 +126,7 @@ async fn spawn_auto_categorize_for_opted_in_accounts(state: &Arc<ServiceContext>
     if !settings.enabled {
         return;
     }
-    spawn_auto_categorize(Arc::clone(state), settings.account_ids);
+    spawn_auto_categorize(Arc::clone(state), settings.account_ids, true);
 }
 
 async fn spending_enabled(state: &Arc<ServiceContext>) -> Result<bool, String> {
@@ -164,7 +179,7 @@ pub async fn update_spending_settings(
     } else {
         Vec::new()
     };
-    spawn_auto_categorize(Arc::clone(&context), to_categorize);
+    spawn_auto_categorize(Arc::clone(&context), to_categorize, false);
     Ok(after)
 }
 
@@ -419,7 +434,10 @@ pub async fn delete_categorization_rule(id: String, state: ProfileAccess) -> Res
         .categorization_rules_service()
         .delete(&id)
         .await
-        .map_err(|e| format!("Failed to delete rule: {}", e))
+        .map_err(|e| format!("Failed to delete rule: {}", e))?;
+    // The payees the rule set go, or another rule's take their place.
+    spawn_auto_categorize_for_opted_in_accounts(&context).await;
+    Ok(())
 }
 
 #[tauri::command]

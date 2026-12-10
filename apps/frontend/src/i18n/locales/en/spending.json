@@ -1196,6 +1196,7 @@
     "mergeTitle": "Merge {{name}}",
     "mergeInto": "Merge into",
     "mergeDescription": "The transactions and rules of {{name}} will show the payee you choose, which keeps its name and logo. {{name}} will no longer be listed. This can't be undone.",
+    "mergeRules": "These rules will then also apply to the chosen payee's transactions:",
     "merged": "{{name}} merged into {{target}}",
     "deleteTitle": "Delete {{name}}?",
     "deleteTransactions": "Its transactions stay, without a payee.",
@@ -1214,9 +1215,10 @@
     "matchingEmpty": "No rule sets this payee yet.",
     "matchingTexts": "New transactions get this payee when their bank text is one of these.",
     "matchingNoTexts": "No bank text finds this payee yet. A rule can match new transactions.",
-    "ruleOffer_one": "The bank text of {{count}} transaction doesn't repeat, so a new one like it won't get this payee. Match texts containing “{{pattern}}”?",
-    "ruleOffer_other": "The bank texts of {{count}} transactions don't repeat, so new ones like them won't get this payee. Match texts containing “{{pattern}}”?",
-    "ruleOfferDismiss": "Not now",
+    "suggestedRule_one": "The bank text of {{count}} transaction doesn't repeat, so a new one like it won't get this payee. Match texts containing “{{pattern}}”?",
+    "suggestedRule_other": "The bank texts of {{count}} transactions don't repeat, so new ones like them won't get this payee. Match texts containing “{{pattern}}”?",
+    "suggestedRuleRepeating": "A rule also finds new transactions whose bank text changes, such as one with a new reference number. Match texts containing “{{pattern}}”?",
+    "suggestedRuleDismiss": "Not now",
     "moreTexts_one": "{{count}} more text",
     "moreTexts_other": "{{count}} more texts",
     "matchingDescription": "Transactions whose text matches get this payee. A payee you chose yourself is never replaced.",
@@ -1340,17 +1342,20 @@
     "moreTexts_other": "+{{count}} more",
     "showTransactions": "Show transactions for {{name}}",
     "transactionsFailed": "Couldn't load the transactions.",
-    "createRules": "Create rules…"
+    "createRules": "Create rules…",
+    "acceptUnknown": "Some payees may already be added. Add again to finish."
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "Create rules",
-    "description": "These payees' bank texts keep changing. A rule sets the payee on new transactions whose text contains its words.",
+    "description": "A rule sets the payee on transactions whose bank text contains its words, new ones included. A rule that would also change other transactions starts unticked.",
     "rule": "Text contains “{{pattern}}”: sets the payee",
     "include": "Create a rule for {{name}}",
     "create_one": "Create {{count}} rule",
     "create_other": "Create {{count}} rules",
     "created_one": "{{count}} rule created.",
-    "created_other": "{{count}} rules created."
+    "created_other": "{{count}} rules created.",
+    "withoutPayee_one": "It also sets the payee on {{count}} transaction without one.",
+    "withoutPayee_other": "It also sets the payee on {{count}} transactions without one."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} transaction · {{average}} on average",
