@@ -1,7 +1,12 @@
 // Addon Commands
 import type { AddonUpdateCheckResult } from "@wealthfolio/addon-sdk";
 import type { AddonStoreListing } from "@/lib/types";
-import type { ExtractedAddon, InstalledAddon, AddonManifest } from "../types";
+import type {
+  AddonManifest,
+  AddonRedirectFlowStatus,
+  ExtractedAddon,
+  InstalledAddon,
+} from "../types";
 
 import { tauriInvoke } from "./core";
 import { toBase64 } from "./files";
@@ -185,3 +190,19 @@ export const registerDevAddonManifest = async (manifest: AddonManifest): Promise
 export const unregisterDevAddonManifest = async (addonId: string): Promise<void> => {
   return tauriInvoke<void>("unregister_dev_addon_manifest", { addonId });
 };
+
+// Sign-in redirects reach the desktop app as deep links, which the addon host
+// receives without a server relay (see `listenAddonRedirect`).
+const webOnlyRedirect = () =>
+  Promise.reject(new Error("Sign-in redirect relays are only used by the web build"));
+
+export const registerAddonRedirectFlow = (_addonId: string, _state: string): Promise<string> =>
+  webOnlyRedirect();
+
+export const pollAddonRedirectFlow = (_flowId: string): Promise<AddonRedirectFlowStatus> =>
+  webOnlyRedirect();
+
+export const releaseAddonRedirectFlow = (_flowId: string): Promise<void> => webOnlyRedirect();
+
+export const postAddonRedirectCallback = (_addonId: string, _query: string): Promise<boolean> =>
+  webOnlyRedirect();

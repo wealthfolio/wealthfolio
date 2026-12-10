@@ -211,6 +211,10 @@ export {
   getAddonStorageItem,
   setAddonStorageItem,
   deleteAddonStorageItem,
+  registerAddonRedirectFlow,
+  pollAddonRedirectFlow,
+  releaseAddonRedirectFlow,
+  postAddonRedirectCallback,
 } from "./addons";
 
 // Agent Access Commands (embedded MCP server; PATs are web-only stubs)

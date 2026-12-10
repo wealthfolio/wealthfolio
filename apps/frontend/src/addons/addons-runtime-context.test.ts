@@ -1,9 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const web = vi.hoisted(() => ({
+  isWeb: false,
+  register: vi.fn<(addonId: string, state: string) => Promise<string>>(),
+  poll: vi.fn<(flowId: string) => Promise<unknown>>(),
+  release: vi.fn<(flowId: string) => Promise<void>>(),
+}));
+
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   getHoldings: vi.fn(),
+  get isWeb() {
+    return web.isWeb;
+  },
+  get isTauri() {
+    return !web.isWeb;
+  },
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+  registerAddonRedirectFlow: web.register,
+  pollAddonRedirectFlow: web.poll,
+  releaseAddonRedirectFlow: web.release,
 }));
 
 vi.mock("@/features/profiles/session", async (importOriginal) => ({
@@ -15,7 +31,11 @@ import { getHoldings, openUrlInBrowser } from "@/adapters";
 import { HoldingType } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
-import { deliverAddonRedirectCallback, mountAddonRedirectListener } from "./addon-redirect-flow";
+import {
+  deliverAddonRedirectCallback,
+  mountAddonRedirectListener,
+  pollAddonRedirectRelaysNow,
+} from "./addon-redirect-flow";
 import {
   getAddonExternalUrlConfirmation,
   mountAddonExternalUrlConfirmationDialog,
@@ -572,7 +592,7 @@ describe("addon redirect flows", () => {
     unmountListener = mountAddonRedirectListener(false);
     await expect(
       api.navigation.startRedirectFlow({ url: "https://auth.provider.example/", state: STATE }),
-    ).rejects.toThrow("Sign-in redirects are available only in the desktop app");
+    ).rejects.toThrow("Sign-in redirects are not available in the mobile app");
     expect(getAddonExternalUrlConfirmation()).toBeNull();
     expect(openUrlInBrowser).not.toHaveBeenCalled();
   });
@@ -645,5 +665,120 @@ describe("addon redirect flows", () => {
     );
 
     await expect(second).resolves.toEqual({ code: CODE, state: NEWER_STATE });
+  });
+});
+
+describe("addon redirect flows on the web build", () => {
+  const permissions = [
+    {
+      category: "external-links",
+      purpose: "Sign in at the provider",
+      functions: [{ name: "startRedirectFlow", isDeclared: true, isDetected: false }],
+    },
+  ];
+  const options = { addonName: "Bank Sync", approvedNetworkHosts: ["auth.provider.example"] };
+  const STATE = "state-0123456789abcdef";
+  const CODE = "very-secret-code";
+
+  let unmountDialog: () => void;
+  let unmountListener: () => void;
+  let finishRegistration: (flowId: string) => void;
+  let failRegistration: (error: Error) => void;
+
+  beforeEach(() => {
+    web.isWeb = true;
+    web.register.mockImplementation(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          finishRegistration = resolve;
+          failRegistration = reject;
+        }),
+    );
+    web.poll.mockResolvedValue({ status: "pending" });
+    web.release.mockResolvedValue(undefined);
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+    unmountListener = mountAddonRedirectListener();
+  });
+
+  afterEach(async () => {
+    unmountListener();
+    unmountDialog();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    web.isWeb = false;
+    vi.mocked(openUrlInBrowser).mockReset().mockResolvedValue(undefined);
+    web.register.mockReset();
+    web.poll.mockReset();
+    web.release.mockReset();
+  });
+
+  it("gives the addon a callback page on this instance", async () => {
+    vi.stubGlobal("window", { location: { origin: "https://wealthfolio.example" } });
+    const api = createAddonHostAPI("bank-addon", []);
+
+    try {
+      await expect(api.navigation.getRedirectUri()).resolves.toBe(
+        "https://wealthfolio.example/addon-callback/bank-addon",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("registers the relay while the user reads, enables confirming once it is ready, then polls it", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    expect(web.register).toHaveBeenCalledExactlyOnceWith("bank-addon", STATE);
+    expect(getAddonExternalUrlConfirmation()?.preparing).toBe(true);
+    // Confirming is ignored until the server holds the flow.
+    settleAddonExternalUrlConfirmation(true);
+    expect(getAddonExternalUrlConfirmation()).not.toBeNull();
+
+    finishRegistration("flow-1");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()?.preparing).toBeUndefined());
+    web.poll.mockResolvedValueOnce({ status: "completed", result: { code: CODE, state: STATE } });
+    settleAddonExternalUrlConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(1));
+    pollAddonRedirectRelaysNow();
+
+    await expect(flow).resolves.toEqual({ code: CODE, state: STATE });
+    expect(web.poll).toHaveBeenCalledWith("flow-1");
+    expect(web.release).not.toHaveBeenCalled();
+  });
+
+  it("releases the relay and opens nothing when the user declines", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+    const rejected = expect(flow).rejects.toThrow("The user declined to open the external URL");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    settleAddonExternalUrlConfirmation(false);
+    await rejected;
+    finishRegistration("flow-1");
+
+    await vi.waitFor(() => expect(web.release).toHaveBeenCalledExactlyOnceWith("flow-1"));
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("closes the dialog and opens nothing when the relay cannot register", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+    const rejected = expect(flow).rejects.toThrow("Sign-in results cannot be received right now");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    failRegistration(new Error(`HTTP 500 for ${STATE}`));
+
+    await rejected;
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+    expect(web.release).not.toHaveBeenCalled();
   });
 });

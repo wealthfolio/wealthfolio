@@ -1,6 +1,7 @@
 mod addon_traits;
 pub mod models;
 pub mod network;
+pub mod redirect_flows;
 pub mod service;
 pub mod storage_repository;
 

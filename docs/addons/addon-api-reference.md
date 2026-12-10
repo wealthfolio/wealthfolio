@@ -226,15 +226,18 @@ resolves.
 #### `getRedirectUri(): Promise<string>`
 
 Returns the address a sign-in provider must send the user back to for
-`startRedirectFlow`: `wealthfolio://addon/<addon-id>/callback`, with your
-manifest `id`. It needs no permission.
+`startRedirectFlow`, with your manifest `id`. It needs no permission.
+
+- Desktop app: `wealthfolio://addon/<addon-id>/callback`.
+- Web build: `https://<your-instance>/addon-callback/<addon-id>`, on the origin
+  the user opened Wealthfolio from. Each instance has its own address.
 
 #### `startRedirectFlow(options: { url: string; state: string }): Promise<RedirectFlowResult>`
 
 Open a provider sign-in page and wait for the provider's redirect back to your
-addon, so the user no longer copies the return address by hand. This is
-available in the desktop app only: on web and mobile the call is refused with
-"Sign-in redirects are available only in the desktop app".
+addon, so the user no longer copies the return address by hand. This works in
+the desktop app and on the web build. The mobile app refuses the call with
+"Sign-in redirects are not available in the mobile app".
 
 It requires `startRedirectFlow` in the `external-links` permission. Declaring
 `openExternal` alone does not allow it.
@@ -248,24 +251,37 @@ It requires `startRedirectFlow` in the `external-links` permission. Declaring
 The user confirms in the same dialog as `openExternal`, which also says that the
 result comes back to your addon. Before the page opens, Wealthfolio remembers
 your addon, the profile session that started the flow and the expected `state`.
-The provider, or a relay page you host, must then open `getRedirectUri()` with
-the `state` and either `code` or `error` in the query string:
+On the web build, the instance registers the flow while the dialog is shown, and
+its confirm button becomes available once that is done. The provider, or a relay
+page you host, must then open `getRedirectUri()` with the `state` and either
+`code` or `error` in the query string:
 
 ```text
-wealthfolio://addon/<addon-id>/callback?code=…&state=…
-wealthfolio://addon/<addon-id>/callback?error=access_denied&error_description=…&state=…
+<redirect-uri>?code=…&state=…
+<redirect-uri>?error=access_denied&error_description=…&state=…
 ```
 
-Many providers accept only HTTPS redirect addresses. Register a page you host as
-the provider's redirect, and have it forward its query string unchanged to the
-address above.
+Wealthfolio delivers the callback to your addon only if its route is exactly the
+one `getRedirectUri()` returns, with a query string, the query string or address
+is at most 4096 characters long, no delivered parameter is repeated, and its
+`state` matches. Each flow is delivered once. A callback that does not match is
+dropped silently, and the flow keeps waiting. Callback addresses and codes are
+never logged, never shown in errors, and never broadcast to other addons.
 
-Wealthfolio delivers the callback to your addon only if the route is exactly
-`wealthfolio://addon/<your-addon-id>/callback`, with a query string and no
-fragment, the address is at most 4096 characters long, and its `state` matches.
-Each flow is delivered once. A callback that does not match is dropped silently,
-and the flow keeps waiting. Callback addresses and codes are never logged, never
-shown in errors, and never broadcast to other addons.
+**Desktop app.** Many providers accept only HTTPS redirect addresses. Register a
+page you host as the provider's redirect, and have it forward its query string
+unchanged to the `wealthfolio://` address, without a fragment.
+
+**Web build.** The provider sends the user back to the instance in a new browser
+tab. That page removes the query string from the address bar, hands the callback
+to the tab where your addon waits, and tells the user to go back to it.
+Wealthfolio checks that the callback comes from the same signed-in browser, that
+the profile session is still the one that started the flow, and that the `state`
+matches. The provider must answer in the query string: a `form_post` response is
+not supported. The address must be reachable from the user's browser, and each
+user must register their own instance's address with the provider, or with your
+relay page if it forwards there. A provider that requires HTTPS cannot redirect
+to an instance served over plain HTTP.
 
 The promise resolves with the parsed callback:
 
@@ -288,12 +304,16 @@ Wealthfolio takes no part in it.
 
 Only one flow waits per addon. A new call replaces the previous one once the
 user confirms it: the previous promise rejects, and its callback is no longer
-accepted. A flow also ends, and its promise rejects, when no callback arrives
-within 10 minutes, when your addon stops or reloads, and when the profile locks,
-signs out or the user opens the profile screens. A callback that arrives after a
-protected profile expired from inactivity also ends the flow instead of reaching
-your addon, even if the window stayed open. As for `openExternal`, calls made
-while your addon is loading or stopping are refused.
+accepted. On the web build, the instance holds one flow per addon for each
+signed-in browser: the previous flow already stops waiting when the new call
+shows its dialog, even if the user then declines, and a flow your addon starts
+in another tab of the same browser replaces it too. A flow also ends, and its
+promise rejects, when no callback arrives within 10 minutes, when your addon
+stops or reloads, and when the profile locks, signs out or the user opens the
+profile screens. A callback that arrives after a protected profile expired from
+inactivity also ends the flow instead of reaching your addon, even if the window
+stayed open. As for `openExternal`, calls made while your addon is loading or
+stopping are refused.
 
 ```json
 {
@@ -332,6 +352,19 @@ Keep a fallback such as pasting the return address by hand: the promise rejects
 when the permission is missing, the URL or state is refused, the user declines,
 the dialog cannot be shown, or the flow ends as described above. Older hosts
 without this method reject the call as an unknown method.
+
+##### Moving a web addon to `startRedirectFlow`
+
+Some addons already receive the provider on their own route of a web instance,
+such as `https://<your-instance>/addons/<addon-id>?code=…&state=…`, and read the
+query string from their route location. That keeps working unchanged.
+
+On the web build, call `startRedirectFlow` only when the address registered with
+the provider, or the one your relay page forwards to, is `getRedirectUri()`.
+Otherwise the provider still sends the user to your own route in the new tab,
+which finishes the sign-in there, while the tab that called `startRedirectFlow`
+waits 10 minutes for a callback that never comes. Until the user registers the
+new address, keep your own route and its copy-and-paste fallback.
 
 ---
 

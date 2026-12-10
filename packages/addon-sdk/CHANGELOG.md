@@ -18,14 +18,17 @@ and this project adheres to
   stopping are refused.
 - `ctx.api.navigation.startRedirectFlow({ url, state })` opens a provider
   sign-in page and resolves with the `code`, `state`, `error` and
-  `errorDescription` of the provider's redirect back to
-  `wealthfolio://addon/<addon-id>/callback`, which
-  `ctx.api.navigation.getRedirectUri()` returns. Desktop app only. It needs
-  `startRedirectFlow` in the `external-links` permission, applies the
-  `openExternal` checks and confirmation, and delivers only a callback with the
-  exact route and the same `state`, once, to the addon that started the flow. A
-  new call replaces the waiting flow; a flow also ends after 10 minutes, when
-  the addon stops or reloads, and when the profile locks.
+  `errorDescription` of the provider's redirect back to the address
+  `ctx.api.navigation.getRedirectUri()` returns:
+  `wealthfolio://addon/<addon-id>/callback` in the desktop app,
+  `https://<instance>/addon-callback/<addon-id>` on the web build, where the
+  provider answers in the query string and the user registers that address with
+  it. Not available in the mobile app. It needs `startRedirectFlow` in the
+  `external-links` permission, applies the `openExternal` checks and
+  confirmation, and delivers only a callback with the exact route and the same
+  `state`, once, to the addon that started the flow. A new call replaces the
+  waiting flow; a flow also ends after 10 minutes, when the addon stops or
+  reloads, and when the profile locks.
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or

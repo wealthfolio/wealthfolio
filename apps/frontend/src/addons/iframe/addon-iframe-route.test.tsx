@@ -75,6 +75,28 @@ describe("AddonIframeRoute self-healing", () => {
     expect(viewport?.contains(frameContainer)).toBe(true);
   });
 
+  it("hands the addon route its query string unchanged", async () => {
+    // Self-hosted web instances already receive sign-in providers on
+    // `/addons/<id>?code=…&state=…`, which addons read from the route location.
+    stableLocation.search = "?code=provider-code&state=state-0123456789abcdef";
+    try {
+      render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
+
+      await waitFor(() =>
+        expect(manager.updateRoute).toHaveBeenCalledWith(
+          "test-addon",
+          "test",
+          expect.objectContaining({
+            pathname: "/addons/test",
+            search: "?code=provider-code&state=state-0123456789abcdef",
+          }),
+        ),
+      );
+    } finally {
+      stableLocation.search = "";
+    }
+  });
+
   it("activates once and renders the route on mount", async () => {
     render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
 

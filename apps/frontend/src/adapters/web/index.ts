@@ -535,6 +535,10 @@ export {
   updateAddonNetworkApprovals,
   registerDevAddonManifest,
   unregisterDevAddonManifest,
+  registerAddonRedirectFlow,
+  pollAddonRedirectFlow,
+  releaseAddonRedirectFlow,
+  postAddonRedirectCallback,
 } from "./addons";
 
 // FIRE Planner (desktop-only — stubs throw at runtime)

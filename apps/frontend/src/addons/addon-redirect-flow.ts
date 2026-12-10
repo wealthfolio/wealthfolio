@@ -9,12 +9,27 @@
 // as on profile lock, sign-out or the profile screens. A callback that does not
 // match a waiting flow is dropped without a trace.
 //
+// The desktop app receives callbacks as `wealthfolio://` deep links. The web
+// build receives them in a new browser tab, which cannot reach this one: that
+// tab posts the callback to the server, where this window registered a relay
+// for the flow before the page opened, and this window polls the relay. The
+// relay ends with the flow, whichever way the flow ends.
+//
 // Callbacks carry an authorization code: neither the callback URL, the code
 // nor the state ever appears in an error message or a log line.
 
-import { isTauri } from "@/adapters";
+import {
+  isTauri,
+  isWeb,
+  pollAddonRedirectFlow,
+  registerAddonRedirectFlow,
+  releaseAddonRedirectFlow,
+} from "@/adapters";
 
 export const ADDON_REDIRECT_FLOW_TIMEOUT_MS = 10 * 60 * 1000;
+export const ADDON_REDIRECT_POLL_INTERVAL_MS = 2000;
+/** Web page the provider sends the user back to, followed by the addon id. */
+export const ADDON_CALLBACK_PAGE_PATH = "/addon-callback";
 const MAX_CALLBACK_LENGTH = 4096;
 const STATE_PATTERN = /^[A-Za-z0-9._~-]{16,512}$/;
 // Exact route only: the addon id rules of `validate_addon_id`, no fragment.
@@ -29,6 +44,20 @@ export interface AddonRedirectResult {
   errorDescription?: string;
 }
 
+/** Server relay of a web flow, registered before the provider page opens. */
+export interface AddonRedirectRelay {
+  /** Settles once the server holds the flow; rejects if it could not. */
+  readonly ready: Promise<void>;
+}
+
+interface Relay extends AddonRedirectRelay {
+  flowId: Promise<string>;
+  timer?: ReturnType<typeof setTimeout>;
+  polling: boolean;
+  /** The server forgot the flow, or will be told to. */
+  released: boolean;
+}
+
 interface PendingFlow {
   addonId: string;
   state: string;
@@ -37,13 +66,17 @@ interface PendingFlow {
   resolve: (result: AddonRedirectResult) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  relay?: Relay;
 }
 
-// "unsupported" on web and mobile, which receive no `wealthfolio://` deep links.
+// "unsupported" on mobile, which receives neither deep links nor web callbacks.
 let listener: "unmounted" | "mounted" | "unsupported" = "unmounted";
 const flows = new Map<string, PendingFlow>();
 
 export function getAddonRedirectUri(addonId: string): string {
+  if (isWeb) {
+    return `${window.location.origin}${ADDON_CALLBACK_PAGE_PATH}/${addonId}`;
+  }
   return `wealthfolio://addon/${addonId}/callback`;
 }
 
@@ -57,12 +90,49 @@ export function normalizeAddonRedirectState(state: unknown): string {
 
 /** Throws unless a callback can be received now, before asking the user. */
 export function assertAddonRedirectFlowsAvailable() {
-  if (!isTauri || listener === "unsupported") {
-    throw new Error("Sign-in redirects are available only in the desktop app");
+  if ((!isTauri && !isWeb) || listener === "unsupported") {
+    throw new Error("Sign-in redirects are not available in the mobile app");
   }
   if (listener !== "mounted") {
     throw new Error("Sign-in results cannot be received right now");
   }
+}
+
+/**
+ * On the web build, registers the server relay of a flow. Called before the
+ * user confirms, so the page can open straight from the confirming click;
+ * hand the relay to `startAddonRedirectFlow`, or to `releaseAddonRedirectRelay`
+ * if the flow does not start. Undefined in the desktop app.
+ */
+export function reserveAddonRedirectRelay(
+  addonId: string,
+  state: string,
+): AddonRedirectRelay | undefined {
+  if (!isWeb) {
+    return undefined;
+  }
+  const flowId = registerAddonRedirectFlow(addonId, state);
+  // The server's error stays out of the message the addon receives.
+  const ready = flowId.then(
+    () => undefined,
+    () => {
+      throw new Error("Sign-in results cannot be received right now");
+    },
+  );
+  void ready.catch(() => undefined);
+  const relay: Relay = { flowId, ready, polling: false, released: false };
+  return relay;
+}
+
+/** Tells the server to forget a relay. Safe to call more than once. */
+export function releaseAddonRedirectRelay(relay: AddonRedirectRelay | undefined) {
+  const current = relay as Relay | undefined;
+  if (!current || current.released) {
+    return;
+  }
+  current.released = true;
+  clearTimeout(current.timer);
+  void current.flowId.then(releaseAddonRedirectFlow).catch(() => undefined);
 }
 
 function endFlow(addonId: string, error: Error, only?: Promise<AddonRedirectResult>) {
@@ -72,19 +142,127 @@ function endFlow(addonId: string, error: Error, only?: Promise<AddonRedirectResu
   }
   flows.delete(addonId);
   clearTimeout(flow.timer);
+  releaseAddonRedirectRelay(flow.relay);
   flow.reject(error);
+}
+
+function isWaiting(flow: PendingFlow) {
+  return flows.get(flow.addonId) === flow;
+}
+
+function schedulePoll(flow: PendingFlow, delay = ADDON_REDIRECT_POLL_INTERVAL_MS) {
+  const relay = flow.relay;
+  if (!relay || relay.released || !isWaiting(flow)) {
+    return;
+  }
+  clearTimeout(relay.timer);
+  relay.timer = setTimeout(() => void pollRelay(flow), delay);
+}
+
+// The server answers 404 once it no longer holds the flow: it expired, or
+// another tab of the same browser session replaced it. Other client errors,
+// such as a locked profile, will not improve either. Network errors, timeouts
+// and server errors are retried until the flow times out.
+function isFinalPollError(error: unknown) {
+  const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
+  return (
+    typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429
+  );
+}
+
+async function pollRelay(flow: PendingFlow) {
+  const relay = flow.relay;
+  if (!relay || relay.released || relay.polling || !isWaiting(flow)) {
+    return;
+  }
+  relay.polling = true;
+  let status: Awaited<ReturnType<typeof pollAddonRedirectFlow>>;
+  try {
+    status = await pollAddonRedirectFlow(await relay.flowId);
+  } catch (error) {
+    relay.polling = false;
+    // A relay that was never registered has nothing to poll.
+    const unregistered = await relay.ready.then(
+      () => false,
+      () => true,
+    );
+    if (unregistered || isFinalPollError(error)) {
+      relay.released = true;
+      endFlow(flow.addonId, new Error("The sign-in is no longer waiting"), flow.result);
+    } else {
+      schedulePoll(flow);
+    }
+    return;
+  }
+  relay.polling = false;
+  if (!isWaiting(flow)) {
+    return;
+  }
+  if (status.status !== "completed") {
+    schedulePoll(flow);
+    return;
+  }
+  // The server handed the result out and forgot the flow.
+  relay.released = true;
+  const { code, state, error, errorDescription } = status.result;
+  // The server already compared the state; keep the local check as on desktop.
+  if (typeof state !== "string" || !constantTimeEqual(state, flow.state)) {
+    endFlow(flow.addonId, new Error("The sign-in is no longer waiting"), flow.result);
+    return;
+  }
+  settleFlow(flow, {
+    state,
+    ...(typeof code === "string" && { code }),
+    ...(typeof error === "string" && { error }),
+    ...(typeof errorDescription === "string" && { errorDescription }),
+  });
+}
+
+/**
+ * Polls every web relay now, as when the tab becomes visible again: browsers
+ * slow down timers in background tabs, where this one waits while the user
+ * signs in.
+ */
+export function pollAddonRedirectRelaysNow() {
+  for (const flow of flows.values()) {
+    if (flow.relay && !flow.relay.polling) {
+      clearTimeout(flow.relay.timer);
+      void pollRelay(flow);
+    }
+  }
+}
+
+// Consume before delivering, so the flow cannot settle twice.
+function settleFlow(flow: PendingFlow, result: AddonRedirectResult) {
+  flows.delete(flow.addonId);
+  clearTimeout(flow.timer);
+  if (flow.relay) {
+    clearTimeout(flow.relay.timer);
+  }
+  flow.resolve(result);
 }
 
 /**
  * Register the flow of an addon before its provider page opens, replacing the
  * one it may have left waiting. The returned promise settles exactly once.
+ * On the web build, pass the relay reserved for it, which the flow then polls
+ * and releases when it ends.
  */
 export function startAddonRedirectFlow(
   addonId: string,
   state: string,
   scopeId: string,
+  relay?: AddonRedirectRelay,
 ): Promise<AddonRedirectResult> {
-  assertAddonRedirectFlowsAvailable();
+  if (isWeb && !relay) {
+    throw new Error("Sign-in results cannot be received right now");
+  }
+  try {
+    assertAddonRedirectFlowsAvailable();
+  } catch (error) {
+    releaseAddonRedirectRelay(relay);
+    throw error;
+  }
   // The replaced flow's state is no longer accepted, so a late callback for it
   // is dropped rather than delivered to the new call.
   endFlow(addonId, new Error("Another sign-in replaced this one"));
@@ -98,7 +276,18 @@ export function startAddonRedirectFlow(
     () => endFlow(addonId, new Error("The sign-in did not complete in time")),
     ADDON_REDIRECT_FLOW_TIMEOUT_MS,
   );
-  flows.set(addonId, { addonId, state, scopeId, result, resolve, reject, timer });
+  const flow: PendingFlow = {
+    addonId,
+    state,
+    scopeId,
+    result,
+    resolve,
+    reject,
+    timer,
+    ...(relay && { relay: relay as Relay }),
+  };
+  flows.set(addonId, flow);
+  schedulePoll(flow);
   return result;
 }
 
@@ -170,13 +359,10 @@ export function deliverAddonRedirectCallback(
     cancelAddonRedirectFlow(flow.addonId);
     return;
   }
-  // Consume before delivering, so the flow cannot settle twice.
-  flows.delete(flow.addonId);
-  clearTimeout(flow.timer);
   const code = callback.params.get("code");
   const error = callback.params.get("error");
   const errorDescription = callback.params.get("error_description");
-  flow.resolve({
+  settleFlow(flow, {
     state,
     ...(code !== null && { code }),
     ...(error !== null && { error }),
@@ -186,8 +372,8 @@ export function deliverAddonRedirectCallback(
 
 /**
  * Lets flows start while the listener is mounted, or marks them unsupported on
- * web and mobile. The returned cleanup refuses new flows again and cancels the
- * waiting ones.
+ * mobile. The returned cleanup refuses new flows again and cancels the waiting
+ * ones.
  */
 export function mountAddonRedirectListener(supported = true): () => void {
   listener = supported ? "mounted" : "unsupported";
