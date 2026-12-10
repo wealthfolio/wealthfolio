@@ -1080,6 +1080,8 @@ async fn initialize_profile_state(
         event_bus.clone(),
         fx_service.clone(),
         alternative_asset_service.clone(),
+        payee_service.clone(),
+        subscription_service.clone(),
     ));
     let agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
         ai_environment.clone();

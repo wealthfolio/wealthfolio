@@ -81,6 +81,8 @@ pub struct ServerAiEnvironment {
     event_bus: EventBus,
     fx_service: Arc<dyn FxServiceTrait + Send + Sync>,
     alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait + Send + Sync>,
+    payee_service: Arc<wealthfolio_spending::payees::PayeeService>,
+    subscription_service: Arc<wealthfolio_spending::recurring::SubscriptionService>,
 }
 
 impl ServerAiEnvironment {
@@ -121,6 +123,8 @@ impl ServerAiEnvironment {
         event_bus: EventBus,
         fx_service: Arc<dyn FxServiceTrait + Send + Sync>,
         alternative_asset_service: Arc<dyn AlternativeAssetServiceTrait + Send + Sync>,
+        payee_service: Arc<wealthfolio_spending::payees::PayeeService>,
+        subscription_service: Arc<wealthfolio_spending::recurring::SubscriptionService>,
     ) -> Self {
         Self {
             base_currency,
@@ -157,6 +161,8 @@ impl ServerAiEnvironment {
             event_bus,
             fx_service,
             alternative_asset_service,
+            payee_service,
+            subscription_service,
         }
     }
 }
@@ -264,6 +270,16 @@ impl AgentEnvironment for ServerAiEnvironment {
 
     fn custom_provider_service(&self) -> Option<Arc<CustomProviderService>> {
         Some(self.custom_provider_service.clone())
+    }
+
+    fn payee_service(&self) -> Option<Arc<wealthfolio_spending::payees::PayeeService>> {
+        Some(self.payee_service.clone())
+    }
+
+    fn subscription_service(
+        &self,
+    ) -> Option<Arc<wealthfolio_spending::recurring::SubscriptionService>> {
+        Some(self.subscription_service.clone())
     }
 
     async fn request_portfolio_job(&self, mode: MarketSyncMode) -> wealthfolio_core::Result<()> {

@@ -701,20 +701,15 @@ pub async fn set_activity_payees(
     state: ProfileAccess,
 ) -> Result<(), String> {
     let context = state.context()?;
-    // A cleared payee leaves the category as the user left it.
-    let categorize = payee_id.is_some() && categorize.unwrap_or(true);
-    context
-        .cash_activity_service()
-        .set_payee(&activity_ids, payee_id)
-        .await
-        .map_err(|e| format!("Failed to set payee: {}", e))?;
-    if categorize {
-        context
-            .categorization_rules_service()
-            .categorize_by_payee(&activity_ids)
-            .await;
-    }
-    Ok(())
+    wealthfolio_spending::cash_activities::set_activity_payees(
+        context.cash_activity_service().as_ref(),
+        context.categorization_rules_service().as_ref(),
+        &activity_ids,
+        payee_id,
+        categorize.unwrap_or(true),
+    )
+    .await
+    .map_err(|e| format!("Failed to set payee: {}", e))
 }
 
 /// Sets a payee by hand on the transactions that still have none. Returns how

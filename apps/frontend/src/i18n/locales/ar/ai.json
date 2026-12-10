@@ -496,7 +496,7 @@
       "performanceLabel": "الأداء",
       "transactionsDescription": "عرض الأنشطة وصياغتها واستيرادها وتصنيفها",
       "spendingLabel": "الإنفاق",
-      "spendingDescription": "تقارير الإنفاق والميزانيات والمعاملات والأحداث",
+      "spendingDescription": "تقارير الإنفاق والميزانيات والمعاملات والأحداث والمستفيدون والدفعات المتكررة",
       "transactionsLabel": "المعاملات"
     },
     "dataAccessSubtitle": "البيانات التي يمكن للذكاء الاصطناعي الوصول إليها",

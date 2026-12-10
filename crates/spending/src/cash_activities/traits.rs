@@ -3,7 +3,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use super::model::{
-    CashActivity, CashActivitySearchRequest, CashActivitySearchResponse, SpendingContext,
+    AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivitySearchRequest,
+    CashActivitySearchResponse, PayeeSuggestion, PayeeUsage, SpendingContext,
 };
 use super::service::CashActivityService;
 use crate::payees::PayeeDirectory;
@@ -42,6 +43,35 @@ pub trait CashActivityServiceTrait: Send + Sync {
     /// The payees, for reading a rule's references as they are shown.
     async fn payee_directory(&self) -> Result<PayeeDirectory> {
         Ok(PayeeDirectory::default())
+    }
+
+    /// How each payee is used over all Spending transactions.
+    async fn payee_usage(&self, _base: &str, _timezone: &str) -> Result<Vec<PayeeUsage>> {
+        Err(anyhow::anyhow!("Payees unavailable"))
+    }
+
+    /// Sets the payee of these transactions by hand, or clears it by hand
+    /// when none is given.
+    async fn set_payee(&self, _activity_ids: &[String], _payee_id: Option<String>) -> Result<()> {
+        Err(anyhow::anyhow!("Payees unavailable"))
+    }
+
+    /// The payees proposed for transactions without one.
+    async fn payee_suggestions(
+        &self,
+        _base: &str,
+        _timezone: &str,
+    ) -> Result<Vec<PayeeSuggestion>> {
+        Err(anyhow::anyhow!("Payees unavailable"))
+    }
+
+    /// Creates the payees of the accepted suggestions and sets them on the
+    /// transactions of each that still have none.
+    async fn accept_payee_suggestions(
+        &self,
+        _accepted: Vec<AcceptedPayeeSuggestion>,
+    ) -> Result<Vec<AppliedPayeeSuggestion>> {
+        Err(anyhow::anyhow!("Payees unavailable"))
     }
 
     async fn set_event_reviewed(
@@ -104,6 +134,25 @@ impl CashActivityServiceTrait for CashActivityService {
         CashActivityService::payee_directory(self).await
     }
 
+    async fn payee_usage(&self, base: &str, timezone: &str) -> Result<Vec<PayeeUsage>> {
+        CashActivityService::payee_usage(self, base, timezone).await
+    }
+
+    async fn set_payee(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()> {
+        CashActivityService::set_payee(self, activity_ids, payee_id).await
+    }
+
+    async fn payee_suggestions(&self, base: &str, timezone: &str) -> Result<Vec<PayeeSuggestion>> {
+        CashActivityService::payee_suggestions(self, base, timezone).await
+    }
+
+    async fn accept_payee_suggestions(
+        &self,
+        accepted: Vec<AcceptedPayeeSuggestion>,
+    ) -> Result<Vec<AppliedPayeeSuggestion>> {
+        CashActivityService::accept_payee_suggestions(self, accepted).await
+    }
+
     async fn set_event_reviewed(
         &self,
         activity_id: &str,
@@ -154,4 +203,23 @@ impl CashActivityServiceTrait for CashActivityService {
     async fn spending_account_ids(&self) -> Result<Vec<String>> {
         CashActivityService::spending_account_ids(self).await
     }
+}
+
+/// Sets the payee of transactions by hand, or clears it by hand when none is
+/// given, as the app's payee picker does. Setting one also lets the payee's
+/// rules fill the rows' categories when `categorize` allows it; clearing
+/// leaves the category as the user left it.
+pub async fn set_activity_payees(
+    cash: &dyn CashActivityServiceTrait,
+    rules: &dyn crate::categorization_rules::CategorizationRulesServiceTrait,
+    activity_ids: &[String],
+    payee_id: Option<String>,
+    categorize: bool,
+) -> Result<()> {
+    let categorize = payee_id.is_some() && categorize;
+    cash.set_payee(activity_ids, payee_id).await?;
+    if categorize {
+        rules.categorize_by_payee(activity_ids).await;
+    }
+    Ok(())
 }

@@ -543,7 +543,7 @@
       "transactionsLabel": "Transaktionen",
       "transactionsDescription": "Aktivitäten anzeigen, entwerfen, importieren und kategorisieren",
       "spendingLabel": "Ausgaben",
-      "spendingDescription": "Ausgabenberichte, Budgets, Transaktionen und Ereignisse",
+      "spendingDescription": "Ausgabenberichte, Budgets, Transaktionen, Ereignisse, Empfänger und wiederkehrende Zahlungen",
       "performanceLabel": "Performance",
       "performanceDescription": "Renditen und Performance-Kennzahlen",
       "incomeLabel": "Erträge",

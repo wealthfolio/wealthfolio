@@ -1762,6 +1762,32 @@ pub struct MockEnvironment {
     pub taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
     pub cash_activity_service: Arc<dyn CashActivityServiceTrait>,
     pub categorization_rules_service: Arc<dyn CategorizationRulesServiceTrait>,
+    /// None leaves the insight unmocked.
+    pub spending_insight_service:
+        Option<Arc<dyn wealthfolio_spending::insight::InsightServiceTrait>>,
+}
+
+/// Mock insight: `filtered` answers a call filtered by payee, `all` one that
+/// is not.
+pub struct MockInsightService {
+    pub all: wealthfolio_spending::insight::SpendingInsight,
+    pub filtered: wealthfolio_spending::insight::SpendingInsight,
+}
+
+#[async_trait]
+impl wealthfolio_spending::insight::InsightServiceTrait for MockInsightService {
+    async fn compute(
+        &self,
+        req: wealthfolio_spending::insight::SpendingInsightRequest,
+        _: &str,
+        _: &str,
+    ) -> anyhow::Result<wealthfolio_spending::insight::SpendingInsight> {
+        Ok(if req.payee_ids.is_some() {
+            self.filtered.clone()
+        } else {
+            self.all.clone()
+        })
+    }
 }
 
 /// Mock cash-activity service for testing. Seed `items` to control both
@@ -1771,6 +1797,7 @@ pub struct MockCashActivityService {
     pub items: Vec<wealthfolio_spending::cash_activities::CashActivity>,
     pub payees: wealthfolio_spending::payees::PayeeDirectory,
     pub context: wealthfolio_spending::cash_activities::SpendingContext,
+    pub usage: Vec<wealthfolio_spending::cash_activities::PayeeUsage>,
 }
 
 #[async_trait]
@@ -1779,6 +1806,14 @@ impl CashActivityServiceTrait for MockCashActivityService {
         &self,
     ) -> anyhow::Result<wealthfolio_spending::payees::PayeeDirectory> {
         Ok(self.payees.clone())
+    }
+
+    async fn payee_usage(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> anyhow::Result<Vec<wealthfolio_spending::cash_activities::PayeeUsage>> {
+        Ok(self.usage.clone())
     }
 
     async fn set_event_reviewed(
@@ -1939,6 +1974,7 @@ impl MockEnvironment {
             taxonomy_service: Arc::new(MockTaxonomyService::default()),
             cash_activity_service: Arc::new(MockCashActivityService::default()),
             categorization_rules_service: Arc::new(MockCategorizationRulesService::default()),
+            spending_insight_service: None,
         }
     }
 
@@ -1964,7 +2000,9 @@ impl AgentEnvironment for MockEnvironment {
     fn spending_insight_service(
         &self,
     ) -> Arc<dyn wealthfolio_spending::insight::InsightServiceTrait> {
-        unimplemented!("Spending service not mocked for assistant tests and evals")
+        self.spending_insight_service
+            .clone()
+            .expect("Spending insight not mocked for this test or eval")
     }
     fn base_currency(&self) -> String {
         self.base_currency.clone()

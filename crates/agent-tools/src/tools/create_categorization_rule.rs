@@ -49,6 +49,10 @@ pub struct CreateCategorizationRuleArgs {
     /// Payee the rule sets, in place of a category.
     #[serde(default)]
     pub payee_id: Option<String>,
+    /// Name of the payee the rule sets, in place of `payeeId`, for one that
+    /// may not exist yet. An existing payee with that name is used as is.
+    #[serde(default)]
+    pub payee_name: Option<String>,
     /// Payee the rule matches, in place of `pattern`.
     #[serde(default)]
     pub match_payee_id: Option<String>,
@@ -72,6 +76,10 @@ pub struct CreateCategorizationRuleOutput {
     pub payee_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_payee_name: Option<String>,
+    /// A payee the rule sets that doesn't exist yet. Saving the draft
+    /// creates it first, then the rule with its ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_payee_name: Option<String>,
     pub account_name: Option<String>,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,7 +101,8 @@ const CREATE_CATEGORIZATION_RULE_DESCRIPTION: &str =
      list returned by `list_categorization_context`. When the hint names one of its \
      `payees`, pass that payee as `matchPayeeId` instead of a pattern: it matches \
      every transaction that has that payee, or a payee merged into it. To make a text set a payee, pass `pattern` with \
-     `payeeId` and no category: a rule sets a payee or a category, not both. If \
+     `payeeId`, or `payeeName` when no such payee exists yet (it is created when the \
+     rule is saved), and no category: a rule sets a payee or a category, not both. If \
      the user scopes the hint to an \
      account, pass that account's ID as `accountId`.";
 
@@ -113,11 +122,30 @@ impl CreateCategorizationRule {
             let id = id.as_deref().map(str::trim).filter(|id| !id.is_empty());
             id.map(str::to_string)
         };
-        let payee_id = nonblank(&args.payee_id);
+        let mut payee_id = nonblank(&args.payee_id);
         let match_payee_id = nonblank(&args.match_payee_id);
+        let mut new_payee_name = None;
+        if let Some(name) = nonblank(&args.payee_name) {
+            if payee_id.is_some() {
+                return Err(AgentToolError::InvalidInput(
+                    "Give payeeId or payeeName, not both".to_string(),
+                ));
+            }
+            let name = wealthfolio_spending::payees::validate_payee_name(&name)
+                .map_err(|err| AgentToolError::InvalidInput(err.to_string()))?;
+            let directory = env
+                .cash_activity_service()
+                .payee_directory()
+                .await
+                .map_err(|_| AgentToolError::ExecutionFailed("Unable to resolve payees".into()))?;
+            match directory.find_by_name(&name) {
+                Some(payee) => payee_id = Some(payee.id.clone()),
+                None => new_payee_name = Some(name),
+            }
+        }
         let payee_name = match &payee_id {
             Some(id) => Some(super::commit_categorization_rule::payee_name(env, id).await?),
-            None => None,
+            None => new_payee_name.clone(),
         };
         let match_payee_name = match &match_payee_id {
             Some(id) => Some(super::commit_categorization_rule::payee_name(env, id).await?),
@@ -137,7 +165,7 @@ impl CreateCategorizationRule {
                 "pattern must be {MAX_REGEX_PATTERN_LEN} characters or fewer"
             )));
         }
-        let has_category = payee_id.is_none()
+        let has_category = (payee_id.is_none() && new_payee_name.is_none())
             || !args.category_key.trim().is_empty()
             || !args.taxonomy_id.trim().is_empty();
         if has_category && args.category_key.trim().is_empty() {
@@ -212,7 +240,7 @@ impl CreateCategorizationRule {
         };
         validate_rule_payees(
             match_type,
-            payee_id.as_deref(),
+            payee_id.as_deref().or(new_payee_name.as_deref()),
             match_payee_id.as_deref(),
             category.map(|(id, _)| id.as_str()),
         )
@@ -295,7 +323,10 @@ impl CreateCategorizationRule {
             preset_version: None,
         };
         // Refused now rather than when the user saves the draft.
-        super::commit_categorization_rule::validate_draft(&new_rule)?;
+        super::commit_categorization_rule::validate_draft_with(
+            &new_rule,
+            new_payee_name.as_deref(),
+        )?;
 
         Ok(CreateCategorizationRuleOutput {
             draft_status: "draft".to_string(),
@@ -304,6 +335,7 @@ impl CreateCategorizationRule {
             category_path,
             payee_name,
             match_payee_name,
+            new_payee_name,
             account_name,
             message,
             submitted: None,
@@ -346,6 +378,10 @@ impl AgentTool for CreateCategorizationRule {
                 "payeeId": {
                     "type": "string",
                     "description": "Set this payee, from the payees in list_categorization_context, on what the pattern matches. Not together with a category."
+                },
+                "payeeName": {
+                    "type": "string",
+                    "description": "Set the payee with this name on what the pattern matches, in place of payeeId, when the user names a payee that may not exist yet. An existing payee with that name is used; otherwise it is created when the rule is saved. Not together with a category."
                 },
                 "categoryKey": {
                     "type": "string",

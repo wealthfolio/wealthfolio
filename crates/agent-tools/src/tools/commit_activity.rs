@@ -154,7 +154,7 @@ fn draft_to_new_activity(draft: &ActivityDraft) -> Result<NewActivity, AgentTool
     }
 
     Ok(NewActivity {
-        payee: None,
+        payee: draft.payee.clone(),
         description: None,
         id: None,
         account_id,
@@ -388,6 +388,7 @@ fn activity_draft_schema() -> serde_json::Value {
             "accountName": { "type": "string" },
             "subtype": { "type": "string" },
             "notes": { "type": "string" },
+            "payee": { "type": "string" },
             "priceSource": { "type": "string" },
             "pricingMode": { "type": "string" },
             "isCustomAsset": { "type": "boolean" },
@@ -425,6 +426,7 @@ mod tests {
             account_name: Some("Brokerage".to_string()),
             subtype: None,
             notes: Some("from agent".to_string()),
+            payee: None,
             price_source: "user".to_string(),
             pricing_mode: "MARKET".to_string(),
             is_custom_asset: false,

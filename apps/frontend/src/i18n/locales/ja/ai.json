@@ -525,7 +525,7 @@
       "transactionsLabel": "取引",
       "transactionsDescription": "取引の表示、下書き作成、インポート、分類",
       "spendingLabel": "支出",
-      "spendingDescription": "支出レポート、予算、取引、イベント",
+      "spendingDescription": "支出レポート、予算、取引、イベント、支払先、定期的な支払い",
       "performanceLabel": "パフォーマンス",
       "performanceDescription": "リターンとパフォーマンス指標",
       "incomeLabel": "収入",
