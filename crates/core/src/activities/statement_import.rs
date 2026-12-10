@@ -661,9 +661,9 @@ mod tests {
                 "fxRate": null,
                 "currency": "USD",
                 "accountId": "000123456789",
-                "description": null,
+                "description": "ACME PAYROLL - Salary & bonus",
                 "payee": null,
-                "comment": "ACME PAYROLL - Salary & bonus",
+                "comment": null,
                 "isExternal": null,
                 "sourceRecordId": "ofx:bank:021000021:000123456789:202601050001"
             })
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(activities[1]["activityType"], "BUY");
         assert_eq!(activities[1]["amount"], "1205.00");
         assert_eq!(activities[1]["accountId"], "WK0000001CAD");
-        assert_eq!(activities[1]["comment"], "Vanguard S&P 500 Index ETF");
+        assert_eq!(activities[1]["description"], "Vanguard S&P 500 Index ETF");
         assert_eq!(activities[2]["activityType"], "TRANSFER_OUT");
         assert_eq!(activities[2]["subtype"], "FxExchange");
         assert_eq!(activities[2]["isExternal"], false);
@@ -969,7 +969,7 @@ mod tests {
             let statement = interpret_schwab(&content);
             let buy = &statement.activities[0];
             assert_eq!(buy.activity_type.as_deref(), Some("BUY"));
-            assert_eq!(buy.comment.as_deref(), Some("SOCIÉTÉ SAMPLE…"));
+            assert_eq!(buy.description.as_deref(), Some("SOCIÉTÉ SAMPLE…"));
             assert_eq!(buy.amount, Some(Decimal::new(150000, 2)));
         }
     }

@@ -89,7 +89,7 @@ fn reads_the_credit_card_export_with_the_card_import_types() {
                 row.kind.clone(),
                 row.subtype.as_deref(),
                 row.amount.as_deref(),
-                row.comment.as_deref(),
+                row.description.as_deref(),
             )
         })
         .collect();
@@ -242,7 +242,7 @@ fn reads_every_row_of_a_statement_including_the_last() {
 }
 
 #[test]
-fn reads_a_trade_with_its_effective_date_and_the_security_name_as_comment() {
+fn reads_a_trade_with_its_effective_date_and_the_security_name_as_description() {
     let result = interpret(JANUARY);
     let buy = &result.rows[1];
     assert_eq!(
@@ -261,7 +261,7 @@ fn reads_a_trade_with_its_effective_date_and_the_security_name_as_comment() {
             fee: Some("0".into()),
             currency: Some("CAD".into()),
             account: Some("WK0000001CAD".into()),
-            comment: Some("Vanguard S&P 500 Index ETF".into()),
+            description: Some("Vanguard S&P 500 Index ETF".into()),
             ..StatementRow::default()
         }
     );
@@ -293,8 +293,8 @@ fn reads_eft_rows_from_the_sign_of_the_amount() {
     assert_eq!(deposit.amount.as_deref(), Some("1500.00"));
     assert_eq!(deposit.subtype, None);
     assert_eq!(deposit.is_external, None);
-    // Cash rows have no security, so no name and no comment.
-    assert_eq!(deposit.comment, None);
+    // Cash rows have no security, so no name and no description.
+    assert_eq!(deposit.description, None);
     assert_eq!(deposit.symbol, None);
     let withdrawal = &result.rows[11];
     assert_eq!(withdrawal.kind, Some(ActivityKind::Withdrawal));

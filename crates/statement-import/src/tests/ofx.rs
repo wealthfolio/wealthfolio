@@ -271,7 +271,7 @@ fn corrections_are_returned_with_a_diagnostic_not_applied() {
 }
 
 #[test]
-fn rows_carry_account_currency_and_comment() {
+fn rows_carry_account_currency_and_description() {
     let result = interpret(vec![
         bank(
             "1001",
@@ -296,9 +296,12 @@ fn rows_carry_account_currency_and_comment() {
         card("4111", vec![trn("DEBIT", "-1", "4")]),
     ]);
     let rows = &result.rows;
-    assert_eq!(rows[0].comment.as_deref(), Some("ACME PAYROLL - Salary"));
-    assert_eq!(rows[1].comment.as_deref(), Some("Coffee"));
-    assert_eq!(rows[2].comment.as_deref(), Some("Memo only"));
+    assert_eq!(
+        rows[0].description.as_deref(),
+        Some("ACME PAYROLL - Salary")
+    );
+    assert_eq!(rows[1].description.as_deref(), Some("Coffee"));
+    assert_eq!(rows[2].description.as_deref(), Some("Memo only"));
     assert_eq!(rows[0].currency.as_deref(), Some("USD"));
     assert_eq!(rows[1].currency.as_deref(), Some("EUR"));
     assert_eq!(rows[3].currency.as_deref(), Some("USD"));
