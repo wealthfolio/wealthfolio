@@ -7217,6 +7217,95 @@ mod tests {
         }
     }
 
+    /// Linking legs as a transfer pauses an active recurring payment that a
+    /// leg paid, so it stops counting and being late. One already cancelled,
+    /// and one whose payment is not linked, keep their status, as does one
+    /// whose leg is only edited into an unpaired transfer.
+    #[tokio::test]
+    async fn linking_a_transfer_pauses_the_recurring_payment_its_leg_paid() {
+        use crate::schema::spending_subscriptions;
+        for path in ["single", "bulk", "match", "link"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            let (out_type, in_type) = match path {
+                "link" => ("TRANSFER_OUT", "TRANSFER_IN"),
+                _ => ("WITHDRAWAL", "DEPOSIT"),
+            };
+            insert_transfer_activity(&mut conn, "out", "acc-a", out_type, None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", in_type, None, None);
+            insert_transfer_activity(&mut conn, "gym", "acc-a", "WITHDRAWAL", None, None);
+            for (id, status) in [
+                ("sub-cafe", "active"),
+                ("sub-old", "cancelled"),
+                ("sub-gym", "active"),
+            ] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_subscriptions (id,payee_id,direction,currency,cadence,anchor_date,expected_amount,status,created_at,updated_at) VALUES ('{id}','payee-cafe','outflow','USD','monthly','2024-01-15','100','{status}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("subscription");
+            }
+            insert_payee_link(&mut conn, "out", None);
+            for (activity_id, subscription_id) in [("in", "sub-old"), ("gym", "sub-gym")] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_activity_payees (activity_id,payee_id,source,subscription_id,created_at,updated_at) VALUES ('{activity_id}','payee-cafe','manual','{subscription_id}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("payee link");
+            }
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            match path {
+                "single" => {
+                    for update in updates {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    repo.bulk_mutate_activities(Vec::new(), updates, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                "match" => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                }
+                _ => {
+                    repo.link_transfer_activities("out".to_string(), "in".to_string())
+                        .await
+                        .expect("link");
+                }
+            }
+
+            let statuses: HashMap<String, String> = spending_subscriptions::table
+                .select((spending_subscriptions::id, spending_subscriptions::status))
+                .load::<(String, String)>(&mut conn)
+                .expect("subscriptions")
+                .into_iter()
+                .collect();
+            let cafe = if matches!(path, "single" | "bulk") {
+                "active"
+            } else {
+                "paused"
+            };
+            assert_eq!(statuses["sub-cafe"], cafe, "{path}");
+            assert_eq!(statuses["sub-old"], "cancelled", "{path}");
+            assert_eq!(statuses["sub-gym"], "active", "{path}");
+        }
+    }
+
     #[tokio::test]
     async fn link_transfer_activities_repairs_a_pair_already_linked_to_each_other() {
         let (pool, writer, _dir) = setup_db();
