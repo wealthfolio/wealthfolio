@@ -1186,6 +1186,69 @@ mod tests {
         assert_eq!(all.iter().filter(|r| r.id == rule_id).count(), 1);
     }
 
+    /// An add-on saves its rules through `upsert`. Once the user changed such a
+    /// rule to match a payee, the add-on saving it again must not undo that.
+    #[tokio::test]
+    async fn upsert_leaves_a_rule_the_user_changed_to_match_a_payee() {
+        use crate::spending::payees::PayeeRepository;
+        use wealthfolio_spending::payees::{NewPayee, PayeeRepositoryTrait};
+
+        let (repo, _dir) = setup_repo();
+        let payee = PayeeRepository::new(repo.pool.clone(), repo.writer.clone())
+            .find_or_create(NewPayee {
+                name: "Coffee Club".to_string(),
+                icon: None,
+                color: None,
+            })
+            .await
+            .expect("create payee");
+        let rule_id = "addon:test-addon:coffee".to_string();
+        let text_rule = NewCategorizationRule {
+            id: Some(rule_id.clone()),
+            name: "Coffee".to_string(),
+            pattern: "COFFEE".to_string(),
+            match_type: RuleMatchType::Contains,
+            taxonomy_id: None,
+            category_id: None,
+            activity_type: Some("WITHDRAWAL".to_string()),
+            amount_op: None,
+            amount_value: None,
+            amount_value2: None,
+            priority: 0,
+            is_global: true,
+            account_id: None,
+            payee_id: None,
+            match_payee_id: None,
+            preset_id: None,
+            preset_rule_key: None,
+            preset_version: None,
+        };
+        let stored = repo
+            .create(NewCategorizationRule {
+                pattern: String::new(),
+                match_type: RuleMatchType::Payee,
+                match_payee_id: Some(payee.id.clone()),
+                ..text_rule.clone()
+            })
+            .await
+            .expect("create payee rule");
+
+        let err = repo
+            .upsert(text_rule)
+            .await
+            .expect_err("an add-on cannot replace a payee rule");
+
+        // The guard's own message: without the guard, the table's CHECK would
+        // still refuse the write, with another error.
+        assert!(
+            err.to_string()
+                .contains("Edit a rule that matches a payee in Wealthfolio"),
+            "unexpected error: {err}"
+        );
+        let after = repo.get(&rule_id).await.expect("get").expect("rule kept");
+        assert_eq!(after, stored);
+    }
+
     #[test]
     fn preset_rule_deletion_outbox_helper_uses_composite_subject_id() {
         let deletion = PresetRuleDeletionDB {
