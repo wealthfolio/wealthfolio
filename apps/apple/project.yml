@@ -1,0 +1,103 @@
+# XcodeGen spec for the native Wealthfolio apps. Generate the project with
+#   cd apps/apple && xcodegen generate
+# after scripts/build-xcframework.sh and scripts/generate-string-catalog.py
+# (see README.md). The generated .xcodeproj is not committed.
+name: Wealthfolio
+options:
+  bundleIdPrefix: com.teymz.wealthfolio
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    # Swift 5 mode with complete concurrency checking reported as warnings:
+    # this code has not been compiled yet (see README). Move to Swift 6 once
+    # it builds cleanly.
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "3.13.1"
+    CURRENT_PROJECT_VERSION: "1"
+    # Set your team locally (Signing & Capabilities) or pass
+    # DEVELOPMENT_TEAM=XXXXXXXXXX to xcodebuild.
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    SWIFT_EMIT_LOC_STRINGS: NO
+
+packages:
+  WealthfolioKit:
+    path: WealthfolioKit
+
+targetTemplates:
+  WealthfolioApp:
+    type: application
+    sources:
+      - path: App
+    dependencies:
+      - package: WealthfolioKit
+        product: WealthfolioKit
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Wealthfolio
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
+
+targets:
+  Wealthfolio-iOS:
+    templates: [WealthfolioApp]
+    platform: iOS
+    settings:
+      base:
+        PRODUCT_NAME: Wealthfolio
+        # Placeholder identifier for the native app; the shipped Tauri iOS app
+        # uses com.teymz.wealthfolio. Decide before any release.
+        PRODUCT_BUNDLE_IDENTIFIER: com.teymz.wealthfolio.native
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+    entitlements:
+      path: App/Supporting/Wealthfolio-iOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.teymz.wealthfolio
+
+  # Builds the same shell for the Mac. Not a release target yet.
+  Wealthfolio-macOS:
+    templates: [WealthfolioApp]
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_NAME: Wealthfolio
+        PRODUCT_BUNDLE_IDENTIFIER: com.teymz.wealthfolio.native.mac
+        ENABLE_HARDENED_RUNTIME: YES
+    entitlements:
+      path: App/Supporting/Wealthfolio-macOS.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.application-groups:
+          - group.com.teymz.wealthfolio
+
+schemes:
+  Wealthfolio-iOS:
+    build:
+      targets:
+        Wealthfolio-iOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+  Wealthfolio-macOS:
+    build:
+      targets:
+        Wealthfolio-macOS: all
+    run:
+      config: Debug
