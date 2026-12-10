@@ -225,6 +225,40 @@ fn an_unreadable_batch_backup_is_replaced_before_retrying() {
 }
 
 #[test]
+fn reuse_follows_the_resolved_database_and_its_key() {
+    let (root, access, owner) = older_database(true);
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .unwrap();
+    assert!(upgrade(&root, &access, &owner).is_err());
+    let original = listed(&root, &access).remove(0).filename;
+    // Another spelling of the same file reuses its backup.
+    let alias = DbAccess::new(
+        root.path().join(".").join("app.db").to_str().unwrap(),
+        access.key().cloned(),
+    );
+    let error = upgrade(&root, &alias, &owner).unwrap_err().to_string();
+    assert!(error.contains(&original), "{error}");
+    assert_eq!(listed(&root, &access).len(), 1);
+    // A plaintext file under the encrypted database's backup name is skipped.
+    let (_plain_root, plain, _plain_owner) = older_database(false);
+    plain
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    fs::copy(plain.path(), root.path().join("backups").join(&original)).unwrap();
+    let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+    assert!(!error.contains(&original), "{error}");
+    assert_eq!(
+        fs::read_dir(root.path().join("backups")).unwrap().count(),
+        2
+    );
+}
+
+#[test]
 fn backup_preflight_copy_and_verification_failures_prevent_migrations() {
     let (root, access, owner) = older_database(false);
     let error = space::with_available(0, || upgrade(&root, &access, &owner))
