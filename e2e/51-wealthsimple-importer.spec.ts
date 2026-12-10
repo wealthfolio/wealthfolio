@@ -4,7 +4,8 @@ import { BASE_URL, completeOnboardingIfNeeded } from "./helpers";
 
 // The Wealthsimple activities export is read by its built-in importer: the
 // wizard picks it on its own, asks only which account each of the file's
-// accounts is, and imports the rows once. Made-up values, real header.
+// accounts is, and imports the rows once. It reads the credit card export
+// too. Made-up values, real headers.
 
 const REFERENCE = "WK0000009CAD";
 
@@ -16,12 +17,22 @@ const EXPORT = [
   `2026-01-31,23:59:59,,${REFERENCE},Main,TFSA,Interest,-,Interest,,,,,CAD,2.15,,,2.15`,
 ].join("\n");
 
-async function openImporter(page: Page, accountId: string) {
+const CARD = "Wealthsimple credit card";
+
+const CARD_EXPORT = [
+  "transaction_date,account_name,transaction_type,status,merchant,amount,currency,notes,category,tags",
+  `2026-02-03,${CARD},Purchase,Completed,Corner Grocer,-42.18,CAD,,Groceries,`,
+  `2026-02-05,${CARD},Refund,Completed,Hardware Depot,15.00,CAD,,Home and auto,`,
+  `2026-02-10,${CARD},Payment,Completed,,250.00,CAD,,Uncategorized,`,
+  `2026-02-14,${CARD},Purchase,Pending,Harbour Hotel,-180.00,CAD,,Hotels,`,
+].join("\n");
+
+async function openImporter(page: Page, accountId: string, file = EXPORT) {
   await page.goto(`${BASE_URL}/import?account=${accountId}`, { waitUntil: "domcontentloaded" });
   await page.locator('input[type="file"]').setInputFiles({
     name: "activities-export.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from(EXPORT),
+    buffer: Buffer.from(file),
   });
   const configureMapping = page.getByRole("button", { name: /Configure Mapping/i });
   await expect(configureMapping).toBeEnabled({ timeout: 10_000 });
@@ -29,8 +40,8 @@ async function openImporter(page: Page, accountId: string) {
   await expect(page.getByText("Read by the Wealthsimple importer")).toBeVisible();
 }
 
-async function assignAccount(page: Page, accountName: string) {
-  const row = page.getByRole("listitem").filter({ hasText: REFERENCE });
+async function assignAccount(page: Page, accountName: string, reference = REFERENCE) {
+  const row = page.getByRole("listitem").filter({ hasText: reference });
   await row.getByRole("combobox").click();
   await page.getByPlaceholder("Search accounts...").fill(accountName);
   await page
@@ -107,4 +118,35 @@ test("the Wealthsimple importer reads its export once and links the conversion",
   await reviewActivities.click();
   await expect(page.getByText(/duplicate/i).first()).toBeVisible({ timeout: 30_000 });
   expect(await storedActivities(page, account.id)).toHaveLength(4);
+});
+
+test("the Wealthsimple importer reads the credit card export with the card's types", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await completeOnboardingIfNeeded(page);
+  const account = await createAccount(page, {
+    name: uniqueName("Wealthsimple card"),
+    currency: "CAD",
+    accountType: "CREDIT_CARD",
+  });
+
+  await openImporter(page, account.id, CARD_EXPORT);
+  await assignAccount(page, account.name, CARD);
+  await page.getByRole("button", { name: /Review Transactions/i }).click();
+  const continueToImport = page.getByRole("button", { name: /Continue to Import/i });
+  await expect(continueToImport).toBeEnabled({ timeout: 30_000 });
+  await continueToImport.click();
+  // The pending charge stays out until it is completed.
+  const importButton = page.getByRole("button", { name: /Import 3 Activit/i });
+  await expect(importButton).toBeEnabled({ timeout: 10_000 });
+  await importButton.click();
+  await expect(page.getByText("Import Complete")).toBeVisible({ timeout: 60_000 });
+
+  const stored = await storedActivities(page, account.id);
+  expect(stored.map((activity) => activity.activityType).sort()).toEqual([
+    "CREDIT",
+    "TRANSFER_IN",
+    "WITHDRAWAL",
+  ]);
 });

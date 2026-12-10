@@ -24893,6 +24893,7 @@ pub(crate) mod tests {
                 Some("WK0000001CAD") => Some("tfsa".to_string()),
                 Some("WK0000002CAD") => Some("rrsp".to_string()),
                 Some("WK0000003CAD") => Some("crypto".to_string()),
+                Some("Wealthsimple credit card") => Some("card".to_string()),
                 other => panic!("unmapped account {other:?}"),
             }
         }
@@ -24997,6 +24998,11 @@ pub(crate) mod tests {
             account_service.add_account(create_test_account("tfsa", "CAD"));
             account_service.add_account(create_test_account("rrsp", "CAD"));
             account_service.add_account(create_test_account("crypto", "CAD"));
+            account_service.add_account(Account {
+                account_type: crate::accounts::account_types::CREDIT_CARD.to_string(),
+                tracking_mode: crate::accounts::TrackingMode::Transactions,
+                ..create_test_account("card", "CAD")
+            });
             let asset_service = Arc::new(MockAssetService::new());
             for (id, symbol, mic, currency) in [
                 ("asset-vfv", "VFV", "XTSE", "CAD"),
@@ -25094,6 +25100,43 @@ pub(crate) mod tests {
                 "{timezone}: only February's rows are new"
             );
             assert_eq!(harness.stored().len(), 21, "{timezone}");
+        }
+
+        /// The credit card export: purchases, a refund and a payment import
+        /// into the card account, and importing the file again adds nothing.
+        /// The pending charge stays out, so it isn't sent.
+        #[tokio::test]
+        async fn credit_card_rows_import_once() {
+            let card = rearranged(&fixture("credit-card.csv"), |rows| {
+                rows.iter()
+                    .filter(|row| !row.contains("Pending"))
+                    .map(|row| row.to_string())
+                    .collect()
+            });
+            let harness = harness();
+            let first = harness.import(interpret(&card, "America/Toronto")).await;
+            // Two equal purchases at one shop on one day share the duplicate
+            // key, so review shows the second as a duplicate of the first.
+            assert_eq!((first.imported, first.duplicates), (4, 1), "{first:?}");
+            let mut types: Vec<_> = harness
+                .stored()
+                .into_iter()
+                .map(|activity| (activity.account_id, activity.activity_type))
+                .collect();
+            types.sort();
+            assert_eq!(
+                types,
+                [
+                    ("card", "CREDIT"),
+                    ("card", "TRANSFER_IN"),
+                    ("card", "WITHDRAWAL"),
+                    ("card", "WITHDRAWAL"),
+                ]
+                .map(|(account, kind)| (account.to_string(), kind.to_string()))
+            );
+
+            let again = harness.import(interpret(&card, "America/Toronto")).await;
+            assert_eq!((again.imported, again.duplicates), (0, 5), "{again:?}");
         }
 
         #[tokio::test]

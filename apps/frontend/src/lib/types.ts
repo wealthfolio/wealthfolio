@@ -731,7 +731,7 @@ export type StatementDiagnostic =
   | {
       kind: "skipped";
       sourceRow: number;
-      reason: "mappedToSkip" | "skippedByUser" | "cancelsOut" | "combinedIntoSplit";
+      reason: "mappedToSkip" | "skippedByUser" | "cancelsOut" | "combinedIntoSplit" | "pending";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
   | { kind: "unsupportedInput" }

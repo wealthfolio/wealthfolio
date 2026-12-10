@@ -15,6 +15,7 @@ const JANUARY: &str = include_str!("fixtures/activities-january.csv");
 const OVERLAP: &str = include_str!("fixtures/activities-overlap.csv");
 const FX: &str = include_str!("fixtures/fx-conversions.csv");
 const EDGE_CASES: &str = include_str!("fixtures/edge-cases.csv");
+const CREDIT_CARD: &str = include_str!("fixtures/credit-card.csv");
 
 fn table(csv: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let mut lines = csv.lines().filter(|line| !line.trim().is_empty());
@@ -62,12 +63,125 @@ fn export(rows: &[&str]) -> String {
 
 #[test]
 fn detects_the_activities_export_by_its_header() {
-    for fixture in [JANUARY, OVERLAP, FX, EDGE_CASES] {
+    for fixture in [JANUARY, OVERLAP, FX, EDGE_CASES, CREDIT_CARD] {
         assert_eq!(detect(fixture), vec![ID]);
     }
     // Header case and surrounding spaces don't matter.
     let upper = JANUARY.replacen("effective_date,", " EFFECTIVE_DATE ,", 1);
     assert_eq!(detect(&upper), vec![ID]);
+}
+
+/// A day without a time; core places it at midnight in the user's timezone.
+fn day(y: i32, m: u32, d: u32) -> Option<StatementDate> {
+    at(y, m, d, 0, 0, 0)
+}
+
+#[test]
+fn reads_the_credit_card_export_with_the_card_import_types() {
+    let result = interpret(CREDIT_CARD);
+    let read: Vec<_> = result
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.source_row,
+                row.date,
+                row.kind.clone(),
+                row.subtype.as_deref(),
+                row.amount.as_deref(),
+                row.comment.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (
+                0,
+                day(2026, 2, 3),
+                Some(ActivityKind::Withdrawal),
+                None,
+                Some("42.18"),
+                Some("Corner Grocer")
+            ),
+            (
+                1,
+                day(2026, 2, 3),
+                Some(ActivityKind::Withdrawal),
+                None,
+                Some("42.18"),
+                Some("Corner Grocer")
+            ),
+            (
+                2,
+                day(2026, 2, 5),
+                Some(ActivityKind::Credit),
+                Some("REFUND"),
+                Some("15.00"),
+                Some("Hardware Depot")
+            ),
+            (
+                3,
+                day(2026, 2, 10),
+                Some(ActivityKind::TransferIn),
+                None,
+                Some("250.00"),
+                None
+            ),
+            (
+                4,
+                day(2026, 2, 12),
+                Some(ActivityKind::Withdrawal),
+                None,
+                Some("6.50"),
+                Some("Night Train Cafe")
+            ),
+        ]
+    );
+    for row in &result.rows {
+        assert_eq!(row.account.as_deref(), Some("Wealthsimple credit card"));
+        assert_eq!(row.currency.as_deref(), Some("CAD"));
+        assert_eq!(
+            (&row.symbol, &row.quantity, row.is_external),
+            (&None, &None, None)
+        );
+    }
+    // The pending hotel charge can still change; the next export has it.
+    assert_eq!(
+        result.diagnostics,
+        vec![Diagnostic::Skipped {
+            source_row: 5,
+            reason: SkipReason::Pending
+        }]
+    );
+}
+
+#[test]
+fn reads_a_card_row_against_its_type_by_its_sign() {
+    let header = CREDIT_CARD.lines().next().expect("header");
+    let result = interpret(&[
+        header,
+        "2026-03-01,Wealthsimple credit card,Purchase,Completed,Shoe Shop,20.00,CAD,,Clothing,",
+        "2026-03-02,Wealthsimple credit card,Refund,Completed,Shoe Shop,-20.00,CAD,,Clothing,",
+        "2026-03-03,Wealthsimple credit card,Payment,Completed,,-250.00,CAD,,Uncategorized,",
+        "2026-03-04,Wealthsimple credit card,Cash advance,Completed,,-60.00,CAD,,Uncategorized,",
+    ].join("\n"));
+    assert_eq!(
+        kinds(&result),
+        vec![
+            Some(ActivityKind::Credit),
+            Some(ActivityKind::Withdrawal),
+            Some(ActivityKind::TransferOut),
+            None,
+        ]
+    );
+    assert_eq!(
+        result.diagnostics,
+        vec![Diagnostic::UnknownType {
+            source_row: 3,
+            raw: "Cash advance".to_string()
+        }]
+    );
 }
 
 #[test]
