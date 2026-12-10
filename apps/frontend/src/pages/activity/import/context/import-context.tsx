@@ -125,6 +125,11 @@ export interface DraftActivity {
    * aren't applied, so the draft stays a review error until it is skipped.
    */
   correctionOf?: string;
+  /**
+   * The type the file states for a row the importer left without one, such
+   * as an action it doesn't import; review names it.
+   */
+  typeInFile?: string;
 
   isin?: string;
 

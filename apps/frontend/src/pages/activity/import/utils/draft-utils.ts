@@ -208,15 +208,19 @@ export function validateDraft(
 } {
   const errors: Record<string, string[]> = {};
   const warnings: Record<string, string[]> = {};
-  const localKeys = new Map<string, string>();
+  const localKeys = new Map<string, { key: string; params?: Record<string, string> }>();
   const localMessage = (
     key: `activity:validation.${keyof typeof englishActivity.validation}`,
+    params?: Record<string, string>,
   ): string => {
     const name = key.slice(
       "activity:validation.".length,
     ) as keyof typeof englishActivity.validation;
-    const message = englishActivity.validation[name];
-    localKeys.set(message, key);
+    const message = englishActivity.validation[name].replace(
+      /\{\{(\w+)\}\}/g,
+      (_, param: string) => params?.[param] ?? "",
+    );
+    localKeys.set(message, { key, params });
     return message;
   };
 
@@ -235,7 +239,13 @@ export function validateDraft(
   }
 
   if (!draft.activityType) {
-    errors.activityType = [localMessage("activity:validation.activity_type_is_required")];
+    errors.activityType = [
+      draft.typeInFile
+        ? localMessage("activity:validation.type_in_file_not_imported", {
+            type: draft.typeInFile,
+          })
+        : localMessage("activity:validation.activity_type_is_required"),
+    ];
   } else if (!IMPORTABLE_ACTIVITY_TYPES.has(draft.activityType.toUpperCase() as ActivityType)) {
     errors.activityType = [localMessage("activity:validation.map_type")];
   }
@@ -436,7 +446,7 @@ export function validateDraft(
     Object.entries(errors).map(([field, messages]) => [
       field,
       messages.map((originalMessage) => ({
-        key: localKeys.get(originalMessage)!,
+        ...localKeys.get(originalMessage)!,
         originalMessage,
       })),
     ]),

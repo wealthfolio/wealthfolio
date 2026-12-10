@@ -1540,6 +1540,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必须大于 0。",
     "amount_is_required_for_credit_activities": "请输入金额。",
     "activity_type_is_required": "请选择活动类型",
+    "type_in_file_not_imported": "文件中的类型为“{{type}}”，不会按原样导入。请为此行选择类型，或跳过此行。",
     "date_not_recognized": "无法识别日期",
     "map_type": "请先映射 CSV 活动类型再继续",
     "credit_card_types": "信用卡导入仅支持消费、还款、转出、退款、费用及利息",

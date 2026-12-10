@@ -1807,6 +1807,7 @@
     "amount_split_ratio_must_be_greater_than_0": "يجب أن تكون نسبة التجزئة أكبر من 0.",
     "amount_is_required_for_credit_activities": "يرجى إدخال مبلغ.",
     "activity_type_is_required": "يرجى اختيار نوع النشاط",
+    "type_in_file_not_imported": "يذكر الملف النوع \"{{type}}\"، ولا يُستورد كما هو. اختر نوعًا لهذا الصف أو تخطَّه.",
     "date_not_recognized": "تعذر التعرف على التاريخ",
     "map_type": "اربط نوع النشاط في CSV قبل المتابعة",
     "credit_card_types": "يدعم استيراد بطاقات الائتمان المشتريات والمدفوعات والتحويلات الصادرة والمبالغ المستردة والرسوم والفوائد فقط",

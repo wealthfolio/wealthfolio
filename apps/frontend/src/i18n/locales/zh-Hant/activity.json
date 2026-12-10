@@ -1559,6 +1559,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必須大於 0。",
     "amount_is_required_for_credit_activities": "請輸入金額。",
     "activity_type_is_required": "請選擇活動類型",
+    "type_in_file_not_imported": "檔案中的類型為「{{type}}」，不會按原樣匯入。請為此列選擇類型，或略過此列。",
     "date_not_recognized": "無法辨識日期",
     "map_type": "請先對應 CSV 活動類型再繼續",
     "credit_card_types": "信用卡匯入僅支援消費、還款、轉出、退款、費用及利息",

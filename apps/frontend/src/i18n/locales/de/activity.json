@@ -1559,6 +1559,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Das Split-Verhältnis muss größer als 0 sein.",
     "amount_is_required_for_credit_activities": "Bitte geben Sie einen Betrag ein.",
     "activity_type_is_required": "Bitte wählen Sie einen Aktivitätstyp",
+    "type_in_file_not_imported": "Die Datei nennt „{{type}}“, und das wird nicht so übernommen. Wählen Sie einen Typ für diese Zeile oder überspringen Sie sie.",
     "date_not_recognized": "Datum nicht erkannt",
     "map_type": "Ordnen Sie zuerst den CSV-Aktivitätstyp zu",
     "credit_card_types": "Kreditkartenimporte unterstützen nur Belastungen, Zahlungen, ausgehende Überweisungen, Erstattungen, Gebühren und Zinsen",
