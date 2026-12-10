@@ -221,17 +221,20 @@ struct DecimalField: View {
     }
 
     var body: some View {
-        TextField(title, text: $text)
-            #if os(iOS)
-            .keyboardType(.decimalPad)
-            #endif
-            .multilineTextAlignment(.trailing)
-            .onAppear {
-                if let value { text = value.formatted(.number.grouping(.never)) }
-            }
-            .onChange(of: text) { _, newText in
-                let trimmed = newText.trimmingCharacters(in: .whitespaces)
-                value = trimmed.isEmpty ? nil : Decimal(string: trimmed, locale: .current)
-            }
+        // A filled TextField hides its title, so label the row.
+        LabeledContent(title) {
+            TextField(title, text: $text)
+                #if os(iOS)
+                .keyboardType(.decimalPad)
+                #endif
+                .multilineTextAlignment(.trailing)
+        }
+        .onAppear {
+            if let value { text = value.formatted(.number.grouping(.never)) }
+        }
+        .onChange(of: text) { _, newText in
+            let trimmed = newText.trimmingCharacters(in: .whitespaces)
+            value = trimmed.isEmpty ? nil : Decimal(string: trimmed, locale: .current)
+        }
     }
 }
