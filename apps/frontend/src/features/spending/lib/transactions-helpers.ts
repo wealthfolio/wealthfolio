@@ -129,12 +129,15 @@ export function secondaryTexts(
   return texts.filter(Boolean).join(" · ") || null;
 }
 
-/** A transfer between the user's own accounts has no payee to show or set. */
+/**
+ * A transfer between the user's own accounts has no payee to show or set,
+ * also one into savings.
+ */
 export function hasPayee(
   activity: Pick<CashActivity, "activityType" | "activityTypeOverride" | "sourceGroupId"> &
-    Partial<Pick<CashActivity, "cashFlowBucket" | "transferLinkStatus">>,
+    Partial<Pick<CashActivity, "transferLinkStatus">>,
 ): boolean {
-  return activity.cashFlowBucket !== "neutral" || getTransferLinkStatus(activity) !== "linked";
+  return getTransferLinkStatus(activity) !== "linked";
 }
 
 export function getTransactionDisplay(

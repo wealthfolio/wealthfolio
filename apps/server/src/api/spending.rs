@@ -631,17 +631,18 @@ async fn set_unresolved_payees(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<UnresolvedPayeesBody>,
 ) -> ApiResult<Json<usize>> {
-    let count = state
+    let set = state
         .cash_activity_service
         .set_unresolved_payees(&body.activity_ids, body.payee_id)
         .await?;
-    if count > 0 {
+    // Only those it set: the others keep their payee and category.
+    if !set.is_empty() {
         state
             .categorization_rules_service
-            .categorize_by_payee(&body.activity_ids)
+            .categorize_by_payee(&set)
             .await;
     }
-    Ok(Json(count))
+    Ok(Json(set.len()))
 }
 
 /// The transactions similar to this one that have no payee yet.

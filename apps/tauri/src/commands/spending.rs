@@ -703,18 +703,19 @@ pub async fn set_unresolved_payees(
     state: ProfileAccess,
 ) -> Result<usize, String> {
     let context = state.context()?;
-    let count = context
+    let set = context
         .cash_activity_service()
         .set_unresolved_payees(&activity_ids, payee_id)
         .await
         .map_err(|e| format!("Failed to set payee: {}", e))?;
-    if count > 0 {
+    // Only those it set: the others keep their payee and category.
+    if !set.is_empty() {
         context
             .categorization_rules_service()
-            .categorize_by_payee(&activity_ids)
+            .categorize_by_payee(&set)
             .await;
     }
-    Ok(count)
+    Ok(set.len())
 }
 
 /// The transactions similar to this one that have no payee yet.
