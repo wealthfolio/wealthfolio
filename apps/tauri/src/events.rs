@@ -62,6 +62,18 @@ pub struct PortfolioRequestPayload {
     pub force_full: bool,
 }
 
+impl From<wealthfolio_core::portfolio::coordinator::PortfolioJobRequest>
+    for PortfolioRequestPayload
+{
+    fn from(request: wealthfolio_core::portfolio::coordinator::PortfolioJobRequest) -> Self {
+        Self {
+            account_ids: request.account_ids,
+            market_sync_mode: request.market_sync,
+            force_full: request.force_full,
+        }
+    }
+}
+
 impl PortfolioRequestPayload {
     /// Creates a new builder for PortfolioRequestPayload.
     pub fn builder() -> PortfolioRequestPayloadBuilder {

@@ -11,14 +11,15 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use wealthfolio_connect::{acquire_broker_sync_guard, BrokerSyncServiceTrait, TokenLifecycleState};
 use wealthfolio_core::{
-    assets::AssetServiceTrait, events::DomainEvent, goals::GoalServiceTrait, secrets::SecretStore,
+    assets::AssetServiceTrait,
+    events::{plan_asset_enrichment, plan_portfolio_job, DomainEvent},
+    goals::GoalServiceTrait,
+    secrets::SecretStore,
 };
 
-use super::planner::{
-    plan_asset_classification_change, plan_asset_enrichment, plan_broker_sync,
-    plan_categorization_job, plan_portfolio_job,
-};
+use super::planner::{plan_asset_classification_change, plan_broker_sync, plan_categorization_job};
 use crate::api::connect::ConnectTokenSource;
+use crate::api::shared::PortfolioJobConfig;
 use crate::events::EventBus;
 
 /// Debounce window for collecting events before processing.
@@ -203,7 +204,7 @@ async fn process_event_batch(events: &[DomainEvent], deps: Arc<QueueWorkerDeps>)
     }
 
     // 2. Plan and trigger portfolio job
-    if let Some(config) = plan_portfolio_job(events) {
+    if let Some(config) = plan_portfolio_job(events).map(PortfolioJobConfig::from) {
         let prices_changed = events
             .iter()
             .any(|event| matches!(event, DomainEvent::PriceHistoryChanged));

@@ -10,15 +10,12 @@ use std::time::{Duration, Instant};
 use log::{debug, info, warn};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
-use wealthfolio_core::events::DomainEvent;
+use wealthfolio_core::events::{plan_asset_enrichment, plan_portfolio_job, DomainEvent};
 use wealthfolio_core::health::HealthServiceTrait;
 
 #[cfg(feature = "connect-sync")]
 use super::planner::plan_broker_sync;
-use super::planner::{
-    plan_asset_classification_change, plan_asset_enrichment, plan_categorization_job,
-    plan_portfolio_job,
-};
+use super::planner::{plan_asset_classification_change, plan_categorization_job};
 #[cfg(feature = "connect-sync")]
 use crate::commands::brokers_sync::perform_broker_sync;
 use crate::context::ServiceContext;
@@ -208,7 +205,7 @@ async fn process_event_batch(
 
     // 2. Plan and run portfolio job directly (not via event emission)
     // This ensures the is_processing guard properly tracks completion
-    if let Some(payload) = plan_portfolio_job(events) {
+    if let Some(payload) = plan_portfolio_job(events).map(PortfolioRequestPayload::from) {
         let prices_changed = events
             .iter()
             .any(|event| matches!(event, DomainEvent::PriceHistoryChanged));

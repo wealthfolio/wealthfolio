@@ -243,6 +243,16 @@ impl JobObserver for ServerJobObserver {
     }
 }
 
+impl From<PortfolioJobRequest> for PortfolioJobConfig {
+    fn from(request: PortfolioJobRequest) -> Self {
+        Self {
+            account_ids: request.account_ids,
+            market_sync_mode: request.market_sync,
+            force_full: request.force_full,
+        }
+    }
+}
+
 impl PortfolioJobConfig {
     /// The coordinator request this config describes.
     pub fn into_request(self) -> PortfolioJobRequest {

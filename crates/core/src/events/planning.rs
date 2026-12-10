@@ -1,9 +1,7 @@
 //! What a batch of domain events asks the host to do.
 //!
-//! The desktop and server apps each keep a copy of these rules in their
-//! `domain_events/planner.rs`; this is the shared version, taken from the
-//! server's copy (which also ignores empty ids). New hosts (the native bridge)
-//! use it; moving the two existing apps onto it is a separate change.
+//! Shared by every host's domain-event worker (desktop, server and the
+//! native bridge), so a batch of events schedules the same work everywhere.
 
 use std::collections::HashSet;
 
@@ -174,6 +172,106 @@ mod tests {
         let plan = plan_portfolio_job(&[DomainEvent::PriceHistoryChanged]).expect("job");
         assert_eq!(plan.account_ids, None);
         assert!(matches!(plan.market_sync, MarketSyncMode::None));
+    }
+
+    #[test]
+    fn no_events_or_no_recalc_events_is_not_a_job() {
+        assert!(plan_portfolio_job(&[]).is_none());
+        assert!(
+            plan_portfolio_job(&[DomainEvent::asset_classifications_changed(
+                ids(&["asset-1"]),
+                ids(&["asset_classes"]),
+            )])
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn split_changes_recalculate_every_account() {
+        let plan = plan_portfolio_job(&[
+            DomainEvent::activities_changed(ids(&["edited"]), ids(&["VGT"]), ids(&["USD"]), None),
+            DomainEvent::asset_split_activities_changed(ids(&["VGT"]), None),
+        ])
+        .expect("job");
+        assert_eq!(plan.account_ids, None);
+    }
+
+    #[test]
+    fn account_currency_changes_do_not_invent_fx_asset_ids() {
+        let plan = plan_portfolio_job(&[DomainEvent::AccountsChanged {
+            account_ids: ids(&["acc1"]),
+            currency_changes: vec![crate::events::CurrencyChange {
+                account_id: "acc1".to_string(),
+                old_currency: Some("EUR".to_string()),
+                new_currency: "GBP".to_string(),
+            }],
+        }])
+        .expect("job");
+        assert!(matches!(
+            plan.market_sync,
+            MarketSyncMode::Incremental { asset_ids: None }
+        ));
+    }
+
+    #[test]
+    fn only_holdings_to_transactions_tracking_changes_recalculate() {
+        let change = |old_mode, new_mode| DomainEvent::TrackingModeChanged {
+            account_id: "acc1".to_string(),
+            old_mode,
+            new_mode,
+            is_connected: true,
+        };
+        let plan =
+            plan_portfolio_job(&[change(TrackingMode::Holdings, TrackingMode::Transactions)])
+                .expect("job");
+        assert_eq!(plan.account_ids, Some(ids(&["acc1"])));
+        assert!(
+            plan_portfolio_job(&[change(TrackingMode::Transactions, TrackingMode::Holdings)])
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn asset_updates_sync_their_assets() {
+        let plan =
+            plan_portfolio_job(&[DomainEvent::assets_updated(ids(&["asset-1"]))]).expect("job");
+        assert_eq!(plan.account_ids, None);
+        assert!(matches!(
+            plan.market_sync,
+            MarketSyncMode::Incremental { asset_ids: Some(ref assets) } if *assets == ids(&["asset-1"])
+        ));
+    }
+
+    #[test]
+    fn device_sync_pulls_recalculate_every_account_with_a_full_sync() {
+        let plan = plan_portfolio_job(&[DomainEvent::device_sync_pull_complete()]).expect("job");
+        assert_eq!(plan.account_ids, None);
+        assert!(matches!(
+            plan.market_sync,
+            MarketSyncMode::Incremental { asset_ids: None }
+        ));
+    }
+
+    #[test]
+    fn price_changes_keep_other_work_syncing() {
+        let plan = plan_portfolio_job(&[
+            DomainEvent::PriceHistoryChanged,
+            DomainEvent::activities_changed(ids(&["acc1"]), vec![], vec![], None),
+        ])
+        .expect("job");
+        assert_eq!(plan.account_ids, None);
+        assert!(plan.market_sync.requires_sync());
+    }
+
+    #[test]
+    fn enrichment_merges_and_deduplicates_created_assets() {
+        assert_eq!(
+            plan_asset_enrichment(&[
+                DomainEvent::assets_created(ids(&["AAPL", "MSFT"])),
+                DomainEvent::assets_created(ids(&["GOOG", "AAPL"])),
+            ]),
+            ids(&["AAPL", "GOOG", "MSFT"])
+        );
     }
 
     #[test]
