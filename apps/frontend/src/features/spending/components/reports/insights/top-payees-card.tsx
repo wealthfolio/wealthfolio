@@ -5,6 +5,8 @@ import { Link } from "react-router-dom";
 import { AnimatedToggleGroup, PrivacyAmount } from "@wealthfolio/ui";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 
+import { cn } from "@/lib/utils";
+
 import { NO_PAYEE_FILTER } from "../../../lib/payee";
 import type { ReportsRange } from "../../../lib/reports-period";
 import { formatZonedDateKey } from "../../../lib/timezone";
@@ -150,13 +152,17 @@ function PayeeList({
                   {/* A payee with more refunds than spending has no bar. */}
                   <span className="bg-foreground/5 h-1.5 min-w-0 flex-1 overflow-hidden rounded-full">
                     <span
-                      className="bg-foreground/60 block h-full rounded-full"
+                      className={cn(
+                        "block h-full rounded-full",
+                        flow === "income" ? "bg-success/65" : "bg-chart-1",
+                      )}
                       style={{
                         width: `${largest > 0 ? Math.max(0, amount / largest) * 100 : 0}%`,
                       }}
                     />
                   </span>
-                  <span className="text-muted-foreground text-2xs shrink-0 tabular-nums">
+                  {/* A width of its own, so the bars end in one line. */}
+                  <span className="text-muted-foreground text-2xs min-w-24 shrink-0 text-end tabular-nums">
                     {t("spending:payees.transactionCount", { count })}
                   </span>
                 </span>
