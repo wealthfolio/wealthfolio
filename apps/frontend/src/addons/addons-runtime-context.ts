@@ -9,7 +9,10 @@ import type {
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
 import { normalizeAddonExternalUrl } from "./addon-external-url";
-import { requestAddonExternalUrlConfirmation } from "./addon-external-url-confirm";
+import {
+  assertAddonExternalUrlConfirmationAvailable,
+  requestAddonExternalUrlConfirmation,
+} from "./addon-external-url-confirm";
 import {
   assertAddonRedirectFlowsAvailable,
   cancelAddonRedirectFlow,
@@ -728,6 +731,9 @@ export function createAddonHostAPI(
         // the dialog, which enables its confirm button only once the relay is
         // ready: the page then opens straight from that click, as popup
         // blockers require, with nothing left to await.
+        // Checked first: registering replaces this addon's waiting flow on the
+        // server, so a request the dialog would refuse must not register.
+        assertAddonExternalUrlConfirmationAvailable();
         const relay = reserveAddonRedirectRelay(addonId, expectedState);
         let confirmed: boolean;
         try {

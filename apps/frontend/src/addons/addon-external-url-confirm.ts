@@ -55,17 +55,26 @@ function setPending(next: PendingConfirmation | null) {
   }
 }
 
+/**
+ * Throws the error a request made now would reject with, so a caller can
+ * check before starting the work its `ready` stands for.
+ */
+export function assertAddonExternalUrlConfirmationAvailable() {
+  if (!dialogMounted) {
+    throw new Error("External URLs cannot be confirmed right now");
+  }
+  if (pending) {
+    throw new Error("Another external URL is already waiting for confirmation");
+  }
+}
+
 /** Resolves to true when the user agrees to open the page. */
 export function requestAddonExternalUrlConfirmation(
   request: AddonExternalUrlConfirmRequest,
 ): Promise<boolean> {
-  if (!dialogMounted) {
-    return Promise.reject(new Error("External URLs cannot be confirmed right now"));
-  }
-  if (pending) {
-    return Promise.reject(new Error("Another external URL is already waiting for confirmation"));
-  }
   return new Promise<boolean>((resolve, reject) => {
+    // Throwing here rejects the request.
+    assertAddonExternalUrlConfirmationAvailable();
     const current: PendingConfirmation = {
       ...request,
       resolve,

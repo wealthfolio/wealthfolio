@@ -439,6 +439,22 @@ describe("addon redirect flows on the web build", () => {
     expect(relay.poll).not.toHaveBeenCalled();
   });
 
+  it("ends the waiting flow as soon as a new relay is reserved, even with a poll answer on its way", async () => {
+    const previous = track(...(await startWebFlow()));
+    let answerPoll!: (status: ReturnType<typeof completed>) => void;
+    relay.poll.mockReturnValueOnce(new Promise((resolve) => (answerPoll = resolve)));
+    pollAddonRedirectRelaysNow();
+    await tick();
+
+    const reserved = reserveAddonRedirectRelay(ADDON, STATE);
+    answerPoll(completed({ code: CODE, state: STATE }));
+    await tick();
+
+    expect(previous.error?.message).toBe("Another sign-in replaced this one");
+    expect(relay.release).toHaveBeenCalledExactlyOnceWith("flow-1");
+    releaseAddonRedirectRelay(reserved);
+  });
+
   it("releases the relay when it times out", async () => {
     const outcome = track(...(await startWebFlow()));
 

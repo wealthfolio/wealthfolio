@@ -9,8 +9,12 @@
 //! Flows live in memory only. Each belongs to one authenticated web session
 //! (its owner), one addon and one profile session, and expects one OAuth
 //! `state`. An owner keeps one flow per addon: a new one replaces it. A flow
-//! accepts one callback, hands its result out once, and expires after
-//! [`ADDON_REDIRECT_FLOW_TIMEOUT`], checked whenever it is read.
+//! accepts one callback, hands its result out once, and expires
+//! [`ADDON_REDIRECT_FLOW_TIMEOUT`] after it was last used, checked whenever it
+//! is read. The waiting tab keeps its flow alive by polling it, and ends it on
+//! its own 10-minute timeout, which starts only once the user confirms; a
+//! callback gets a full period to be collected, even in a background tab whose
+//! polls the browser slows down. A flow whose tab went away expires.
 //!
 //! Callbacks carry an authorization code: neither the query string, the code
 //! nor the state ever appears in an error, a log line or a `Debug` output.
@@ -72,13 +76,14 @@ struct Flow {
     addon_id: String,
     state: String,
     scope_id: Uuid,
-    created: Instant,
+    /// When the flow started, was last polled while waiting, or got its callback.
+    touched: Instant,
     callback: Option<AddonRedirectCallback>,
 }
 
 impl Flow {
     fn expired(&self) -> bool {
-        self.created.elapsed() >= ADDON_REDIRECT_FLOW_TIMEOUT
+        self.touched.elapsed() >= ADDON_REDIRECT_FLOW_TIMEOUT
     }
 }
 
@@ -145,7 +150,7 @@ impl AddonRedirectFlows {
                 addon_id: addon_id.into(),
                 state: state.into(),
                 scope_id,
-                created: Instant::now(),
+                touched: Instant::now(),
                 callback: None,
             },
         );
@@ -153,8 +158,8 @@ impl AddonRedirectFlows {
     }
 
     /// Returns the callback once it arrived, then forgets the flow; `None`
-    /// while it still waits. Only the owner and profile session that started
-    /// the flow can read it.
+    /// while it still waits, which keeps the flow alive. Only the owner and
+    /// profile session that started the flow can read it.
     pub fn poll(
         &self,
         owner: &str,
@@ -163,7 +168,7 @@ impl AddonRedirectFlows {
     ) -> AddonRedirectResult<Option<AddonRedirectCallback>> {
         let mut flows = self.0.lock().map_err(|_| AddonRedirectError::Unavailable)?;
         let Some(flow) = flows
-            .get(&id)
+            .get_mut(&id)
             .filter(|flow| flow.owner == owner && flow.scope_id == scope_id)
         else {
             return Err(AddonRedirectError::NotFound);
@@ -173,6 +178,7 @@ impl AddonRedirectFlows {
             return Err(AddonRedirectError::NotFound);
         }
         if flow.callback.is_none() {
+            flow.touched = Instant::now();
             return Ok(None);
         }
         Ok(flows.remove(&id).and_then(|flow| flow.callback))
@@ -221,6 +227,7 @@ impl AddonRedirectFlows {
             return Err(AddonRedirectError::NotFound);
         }
         flow.callback = Some(callback);
+        flow.touched = Instant::now();
         Ok(())
     }
 }
@@ -238,7 +245,7 @@ mod tests {
     fn age(flows: &AddonRedirectFlows, id: Uuid, by: Duration) {
         let mut map = flows.0.lock().unwrap();
         let flow = map.get_mut(&id).unwrap();
-        flow.created = Instant::now() - by;
+        flow.touched = Instant::now() - by;
     }
 
     #[test]
@@ -364,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn flows_expire_after_ten_minutes_even_with_a_result() {
+    fn flows_expire_ten_minutes_after_their_last_use_even_with_a_result() {
         let flows = AddonRedirectFlows::default();
         let scope = Uuid::new_v4();
         let waiting = flows.start("browser", "bank-sync", STATE, scope).unwrap();
@@ -387,6 +394,24 @@ mod tests {
             flows.poll("browser", scope, done),
             Err(AddonRedirectError::NotFound)
         );
+    }
+
+    #[test]
+    fn polling_keeps_a_flow_alive_and_a_callback_gets_a_full_period_to_be_collected() {
+        let flows = AddonRedirectFlows::default();
+        let scope = Uuid::new_v4();
+        let id = flows.start("browser", "bank-sync", STATE, scope).unwrap();
+        let almost = ADDON_REDIRECT_FLOW_TIMEOUT - Duration::from_secs(5);
+        // The user read the dialog for most of the period before confirming.
+        age(&flows, id, almost);
+        assert_eq!(flows.poll("browser", scope, id), Ok(None));
+        age(&flows, id, almost);
+        flows
+            .complete("browser", "bank-sync", &query(STATE), |_| true)
+            .unwrap();
+        // The next poll comes late, as from a background tab.
+        age(&flows, id, almost);
+        assert!(flows.poll("browser", scope, id).unwrap().is_some());
     }
 
     #[test]

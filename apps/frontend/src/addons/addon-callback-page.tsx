@@ -71,12 +71,12 @@ export function AddonCallbackPage() {
             <h1 className="text-lg font-semibold">
               {status === "delivered"
                 ? t("common:addon_callback_done_title")
-                : t("common:addon_callback_expired_title")}
+                : t("common:addon_callback_refused_title")}
             </h1>
             <p className="text-muted-foreground text-sm">
               {status === "delivered"
                 ? t("common:addon_callback_done_desc")
-                : t("common:addon_callback_expired_desc")}
+                : t("common:addon_callback_refused_desc")}
             </p>
           </>
         )}

@@ -58,18 +58,18 @@ describe("AddonCallbackPage", () => {
   it("shows the same refusal whatever the reason, without the callback", async () => {
     post.mockResolvedValueOnce(false);
     await renderPage(`/addon-callback/bank-addon?code=${CODE}&state=${STATE}`);
-    expect(await screen.findByText("common:addon_callback_expired_title")).toBeTruthy();
+    expect(await screen.findByText("common:addon_callback_refused_title")).toBeTruthy();
 
     post.mockRejectedValueOnce(new Error(`network error for ${STATE}`));
     document.body.innerHTML = "";
     await renderPage(`/addon-callback/bank-addon?code=${CODE}&state=${STATE}`);
-    expect(await screen.findByText("common:addon_callback_expired_title")).toBeTruthy();
+    expect(await screen.findByText("common:addon_callback_refused_title")).toBeTruthy();
     expect(document.body.textContent).not.toContain(STATE);
   });
 
   it("posts nothing without a query string or a valid addon id", async () => {
     await renderPage("/addon-callback/bank-addon");
-    expect(await screen.findByText("common:addon_callback_expired_title")).toBeTruthy();
+    expect(await screen.findByText("common:addon_callback_refused_title")).toBeTruthy();
 
     document.body.innerHTML = "";
     const { isAddonCallbackPage } = await import("./addon-callback-page");
