@@ -209,6 +209,44 @@ it("offers Undo again when the rules are closed without creating one", async () 
   );
 });
 
+it("checks the rules again when they are reopened, with the app's cache", async () => {
+  mocks.accept.mockResolvedValue([{ payeeId: "p-cafe", created: true, activityIds: ["a1"] }]);
+  const user = userEvent.setup();
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: 5 * 60 * 1000, gcTime: 30 * 60 * 1000 } },
+  });
+  render(
+    <PayeeSuggestionsDialog suggestions={[suggestion("cafe", "Corner Cafe")]} onClose={vi.fn()} />,
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>
+          <SuggestedPayeeRulesProvider>{children}</SuggestedPayeeRulesProvider>
+        </QueryClientProvider>
+      ),
+    },
+  );
+  await user.click(screen.getByRole("button", { name: "Add to 2 transactions" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  mocks.success.mock.lastCall![1].cancel.onClick();
+  let dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  const name = { name: "Create a rule for Corner Cafe" };
+  await waitFor(() => expect(within(dialog).getByRole("checkbox", name)).toBeChecked());
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(2));
+
+  // A transaction without a payee arrives that the rule would also match.
+  mocks.preview.mockResolvedValue([
+    { matchCount: 5, otherPayeeCount: 0, withoutPayeeCount: 1, examples: [] },
+  ]);
+  mocks.success.mock.lastCall![1].cancel.onClick();
+  dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  expect(
+    await within(dialog).findByText("It also sets the payee on 1 transaction without one."),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("checkbox", name)).not.toBeChecked();
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+});
+
 it("offers no Undo after a rule request that failed, as it may have saved", async () => {
   mocks.accept.mockResolvedValue([{ payeeId: "p-cafe", created: true, activityIds: ["a1"] }]);
   mocks.create.mockRejectedValue(new Error("timed out"));
