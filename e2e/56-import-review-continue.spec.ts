@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { createAccount, uniqueName } from "./api";
 import { BASE_URL, loginIfNeeded } from "./helpers";
 
@@ -70,6 +70,9 @@ test("stays on review while a checked row has an error", async ({ page }) => {
   await expect(continueToImport).toBeEnabled();
 
   await continueToImport.click();
+  // Advancing replaces this button at once; Confirm's own button only shows
+  // after the step's exit animation.
+  await expect(continueToImport).toBeEnabled();
   await expect(page.getByText("1 row needs fixing")).toBeVisible();
   await expect(page.getByRole("button", { name: /Import \d+ Activit/i })).toHaveCount(0);
   expect(checks).toBe(1);
