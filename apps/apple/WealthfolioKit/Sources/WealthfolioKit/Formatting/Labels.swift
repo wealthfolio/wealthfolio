@@ -36,6 +36,25 @@ public enum Labels {
         }
     }
 
+    /// A net worth breakdown row, as `getNetWorthCategoryLabel` names it:
+    /// built-in categories are translated, anything else keeps its own name.
+    public static func netWorthCategory(_ category: String, fallback: String) -> String {
+        let suffix: String? = switch category {
+        case "cash": "cash"
+        case "investments": "investments"
+        case "properties": "properties"
+        case "vehicles": "vehicles"
+        case "collectibles": "collectibles"
+        case "preciousMetals": "precious_metals"
+        case "otherAssets": "other_assets"
+        default: nil
+        }
+        guard let suffix else { return fallback }
+        let key = "holdings:group_\(suffix)"
+        let value = L10n.t(key)
+        return value == key ? fallback : value
+    }
+
     /// Period selector labels, as the web selector shows them.
     public static func period(_ period: ChartPeriod) -> String {
         switch period {

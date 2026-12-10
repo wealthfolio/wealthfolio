@@ -95,5 +95,6 @@
   "portfolio": "Portfolio",
   "scope": "Scope",
   "load_more": "Load more",
-  "search_activities": "Search activities"
+  "search_activities": "Search activities",
+  "not_in_native_message": "Open Wealthfolio on your computer or the web to use this for now."
 }

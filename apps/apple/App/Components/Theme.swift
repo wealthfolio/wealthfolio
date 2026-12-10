@@ -157,6 +157,9 @@ struct SectionTitle: View {
 struct ChipPicker<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
+    /// A pill that hugs its labels on a grey track (the page switcher in a
+    /// header) instead of chips that share the full width.
+    var compact = false
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var thumb
 
@@ -173,9 +176,9 @@ struct ChipPicker<Value: Hashable>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(selected ? Theme.foreground : Theme.mutedForeground)
-                        .padding(.vertical, 7)
-                        .padding(.horizontal, 4)
-                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, compact ? 6 : 7)
+                        .padding(.horizontal, compact ? 12 : 4)
+                        .frame(maxWidth: compact ? nil : .infinity)
                         .background {
                             if selected {
                                 Capsule()
@@ -195,6 +198,10 @@ struct ChipPicker<Value: Hashable>: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
+        }
+        .padding(compact ? 3 : 0)
+        .background {
+            if compact { Capsule().fill(Theme.secondary) }
         }
         .sensoryFeedback(.selection, trigger: selection)
     }

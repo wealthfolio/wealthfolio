@@ -2,15 +2,61 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-/// Total value, period gain and return, value history, accounts.
+enum DashboardPage: Hashable {
+    case investments, netWorth, spending
+}
+
+/// The web phone dashboard: Investments, Net Worth and Spending side by side,
+/// switched by swiping or by the pill in the header.
 struct DashboardView: View {
+    @Environment(AppModel.self) private var app
+    @State private var page: DashboardPage = .investments
+    @State private var netWorth = NetWorthModel()
+
+    var body: some View {
+        PagedView(selection: $page) {
+            InvestmentsDashboard().tag(DashboardPage.investments)
+            NetWorthDashboard(model: netWorth).tag(DashboardPage.netWorth)
+            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), systemImage: "cart")
+                .tag(DashboardPage.spending)
+        }
+        .navigationTitle(L10n.t("dashboard:title"))
+        .toolbarTitleDisplayMode(.inline)
+        // Net Worth loads with the dashboard, not when its page first shows:
+        // a page that swaps its spinner for content mid-swipe stops the swipe
+        // short of its page.
+        .task(id: TaskKey(version: app.dataVersion, period: netWorth.period)) {
+            guard let core = app.core else { return }
+            await netWorth.load(core: core)
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ChipPicker(
+                    options: [
+                        (value: DashboardPage.investments, label: L10n.t("dashboard:tabs.investments")),
+                        (value: DashboardPage.netWorth, label: L10n.t("dashboard:tabs.net_worth")),
+                        (value: DashboardPage.spending, label: L10n.t("dashboard:tabs.spending")),
+                    ],
+                    selection: $page,
+                    compact: true
+                )
+            }
+        }
+    }
+}
+
+private struct TaskKey: Equatable {
+    let version: Int
+    let period: ChartPeriod
+}
+
+/// Total value, period gain and return, value history, accounts.
+struct InvestmentsDashboard: View {
     @Environment(AppModel.self) private var app
     @State private var model = DashboardModel()
 
     var body: some View {
         content
-            .navigationTitle(L10n.t("dashboard:title"))
-            .toolbarTitleDisplayMode(.inline)
             .background(PageBackground())
             .refreshable { await app.refresh() }
             .task(id: TaskKey(version: app.dataVersion, period: model.period)) {
@@ -46,7 +92,7 @@ struct DashboardView: View {
                     }
                     .padding(.top, 12)
                     .padding(.bottom, 40)
-                    .background(wash(negative: snapshot.valuation.totalValue < 0))
+                    .background(ChartWash(negative: snapshot.valuation.totalValue < 0))
 
                     accounts(snapshot)
                         .padding(.horizontal, Theme.pageInset)
@@ -54,20 +100,6 @@ struct DashboardView: View {
                 }
             }
         }
-    }
-
-    private func wash(negative: Bool) -> some View {
-        let color = negative ? Theme.loss : Theme.gain
-        return LinearGradient(
-            stops: [
-                .init(color: color.opacity(0), location: 0),
-                .init(color: color.opacity(0.1), location: 0.45),
-                .init(color: color.opacity(0.12), location: 0.75),
-                .init(color: color.opacity(0), location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
     }
 
     private func header(_ snapshot: DashboardSnapshot) -> some View {
