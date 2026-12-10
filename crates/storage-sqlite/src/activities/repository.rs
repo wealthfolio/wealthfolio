@@ -8402,6 +8402,10 @@ mod tests {
             stored,
             created.iter().map(|a| a.id.clone()).collect::<Vec<_>>()
         );
+        assert_eq!(
+            sync_outbox_count(&mut conn) - outbox_before,
+            created.len() as i64
+        );
     }
 
     #[tokio::test]
