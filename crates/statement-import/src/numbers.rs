@@ -356,11 +356,15 @@ pub(crate) fn parse_unsigned(
     decimal_separator: &str,
     thousands_separator: &str,
 ) -> Option<String> {
-    let candidate = parse_signed(value, decimal_separator, thousands_separator)?;
-    Some(match candidate.strip_prefix('-') {
+    parse_signed(value, decimal_separator, thousands_separator).map(without_sign)
+}
+
+/// A [`parse_signed`] result without its sign, as [`parse_unsigned`] reads it.
+pub(crate) fn without_sign(candidate: String) -> String {
+    match candidate.strip_prefix('-') {
         Some(stripped) => stripped.to_string(),
         None => candidate,
-    })
+    }
 }
 
 #[cfg(test)]

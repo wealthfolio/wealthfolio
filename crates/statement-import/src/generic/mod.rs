@@ -502,11 +502,7 @@ fn interpret_table(
             .and_then(symbols::split_instrument_prefixed_symbol)
             .map_or((None, None), |(symbol, kind)| (Some(symbol), kind));
 
-        let quantity = numbers::parse_unsigned(
-            raw_quantity,
-            decimal_for(fields::QUANTITY),
-            thousands_separator,
-        );
+        let quantity = signed_quantity.clone().map(numbers::without_sign);
         let unit_price = numbers::parse_unsigned(
             raw_unit_price,
             decimal_for(fields::UNIT_PRICE),
@@ -546,8 +542,7 @@ fn interpret_table(
             .or_else(|| prefix_instrument_type.map(str::to_string))
             .or_else(|| meta.and_then(|m| m.instrument_type.clone()));
 
-        let mut amount =
-            numbers::parse_unsigned(raw_amount, decimal_for(fields::AMOUNT), thousands_separator);
+        let mut amount = signed_amount.clone().map(numbers::without_sign);
         let currency = raw_currency.map(js::trim).filter(|c| !c.is_empty());
         let fee = numbers::parse_unsigned(raw_fee, decimal_for(fields::FEE), thousands_separator);
         let mut tax =
