@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -83,8 +83,13 @@ function suggestedRule(
   };
 }
 
+/** What to do when the review closes without creating a rule. */
+interface SuggestedPayeeRulesOptions {
+  onSkip?: () => void;
+}
+
 const SuggestedPayeeRulesContext = createContext<
-  ((suggestions: SuggestedPayeeRule[]) => void) | null
+  ((suggestions: SuggestedPayeeRule[], options?: SuggestedPayeeRulesOptions) => void) | null
 >(null);
 
 /** Opens the review of suggested rules; null outside the provider. */
@@ -97,12 +102,23 @@ export function useOpenSuggestedPayeeRules() {
  * payee suggestions it follows are gone once they are accepted.
  */
 export function SuggestedPayeeRulesProvider({ children }: { children: ReactNode }) {
-  const [suggestions, setSuggestions] = useState<SuggestedPayeeRule[] | null>(null);
+  const [review, setReview] = useState<{
+    suggestions: SuggestedPayeeRule[];
+    options?: SuggestedPayeeRulesOptions;
+  } | null>(null);
+  const open = (suggestions: SuggestedPayeeRule[], options?: SuggestedPayeeRulesOptions) =>
+    setReview({ suggestions, options });
   return (
-    <SuggestedPayeeRulesContext.Provider value={setSuggestions}>
+    <SuggestedPayeeRulesContext.Provider value={open}>
       {children}
-      {suggestions && (
-        <SuggestedPayeeRulesDialog suggestions={suggestions} onClose={() => setSuggestions(null)} />
+      {review && (
+        <SuggestedPayeeRulesDialog
+          suggestions={review.suggestions}
+          onClose={(created) => {
+            setReview(null);
+            if (!created) review.options?.onSkip?.();
+          }}
+        />
       )}
     </SuggestedPayeeRulesContext.Provider>
   );
@@ -112,14 +128,15 @@ export function SuggestedPayeeRulesProvider({ children }: { children: ReactNode 
  * One row per suggested rule: the rule and what it would match. A row starts
  * ticked only when none of its matches shows another payee or has none yet,
  * so not when its preview failed. Nothing is created before the user
- * confirms.
+ * confirms. `onClose` says whether any rule was created, also when a later
+ * one failed.
  */
 export function SuggestedPayeeRulesDialog({
   suggestions,
   onClose,
 }: {
   suggestions: SuggestedPayeeRule[];
-  onClose: () => void;
+  onClose: (created: boolean) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -148,14 +165,19 @@ export function SuggestedPayeeRulesDialog({
     );
   };
   const chosen = rows.filter((_, index) => ticked(index));
+  const created = useRef(false);
+  const close = () => onClose(created.current);
 
   const create = useMutation({
     mutationFn: async () => {
-      for (const { rule } of chosen) await createCategorizationRule(rule);
+      for (const { rule } of chosen) {
+        await createCategorizationRule(rule);
+        created.current = true;
+      }
     },
     onSuccess: () => {
       toast.success(t("spending:suggestedPayeeRules.created", { count: chosen.length }));
-      onClose();
+      close();
     },
     onError: () => toast.error(t("common:notifications.failed_to_create_rule")),
     // Also after a failure: the rules created before it stay.
@@ -163,7 +185,7 @@ export function SuggestedPayeeRulesDialog({
   });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !create.isPending && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !create.isPending && close()}>
       <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-xl">
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("spending:suggestedPayeeRules.title")}</DialogTitle>
@@ -227,7 +249,7 @@ export function SuggestedPayeeRulesDialog({
           })}
         </ul>
         <DialogFooter className="shrink-0">
-          <Button variant="outline" disabled={create.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={create.isPending} onClick={close}>
             {t("common:cancel")}
           </Button>
           <Button

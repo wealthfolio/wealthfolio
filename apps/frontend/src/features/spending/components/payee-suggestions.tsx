@@ -261,16 +261,20 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
     },
     onSuccess: ({ applied, rules }) => {
       const set = applied.reduce((sum, { activityIds }) => sum + activityIds.length, 0);
-      toast.success(t("spending:payees.setCount", { count: set }), {
-        ...payeeUndoToast(t, () => void undo(applied)),
-        ...(openSuggestedRules &&
-          rules.length > 0 && {
-            cancel: {
-              label: t("spending:payeeSuggestions.createRules"),
-              onClick: () => openSuggestedRules(rules),
-            },
-          }),
-      });
+      // Opening the rules closes this message; it comes back, with Undo, when
+      // no rule is created. Rules created would set the payees again.
+      const done = () =>
+        toast.success(t("spending:payees.setCount", { count: set }), {
+          ...payeeUndoToast(t, () => void undo(applied)),
+          ...(openSuggestedRules &&
+            rules.length > 0 && {
+              cancel: {
+                label: t("spending:payeeSuggestions.createRules"),
+                onClick: () => openSuggestedRules(rules, { onSkip: done }),
+              },
+            }),
+        });
+      done();
       onClose();
     },
     // Each suggestion is written on its own: after a timeout some may be.
