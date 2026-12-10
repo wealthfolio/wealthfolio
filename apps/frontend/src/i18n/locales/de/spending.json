@@ -1196,7 +1196,7 @@
     "mergeTitle": "{{name}} zusammenführen",
     "mergeInto": "Zusammenführen mit",
     "mergeDescription": "Die Transaktionen und Regeln von {{name}} zeigen dann den gewählten Empfänger, der Name und Logo behält. {{name}} wird nicht mehr aufgelistet. Dies kann nicht rückgängig gemacht werden.",
-    "mergeRules": "Diese Regeln gelten dann auch für die Transaktionen des gewählten Empfängers:",
+    "mergeRules": "Diese Regeln beziehen sich dann auf den gewählten Empfänger:",
     "merged": "{{name}} mit {{target}} zusammengeführt",
     "deleteTitle": "{{name}} löschen?",
     "deleteTransactions": "Die Transaktionen bleiben erhalten, aber ohne Empfänger.",

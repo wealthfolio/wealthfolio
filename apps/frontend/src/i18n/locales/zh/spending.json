@@ -1185,7 +1185,7 @@
     "mergeTitle": "合并 {{name}}",
     "mergeInto": "合并到",
     "mergeDescription": "{{name}} 的交易和规则将显示您选择的收款方，该收款方会保留自己的名称和徽标。{{name}} 将不再显示在列表中。此操作无法撤销。",
-    "mergeRules": "这些规则也将应用于所选收款方的交易：",
+    "mergeRules": "这些规则随后将指向所选收款方：",
     "merged": "已将 {{name}} 合并到 {{target}}",
     "deleteTitle": "删除 {{name}}？",
     "deleteTransactions": "其交易会保留，但不再有收款方。",

@@ -1196,7 +1196,7 @@
     "mergeTitle": "合併 {{name}}",
     "mergeInto": "合併到",
     "mergeDescription": "{{name}} 的交易和規則將顯示您選擇的收款方，該收款方會保留自己的名稱和標誌。{{name}} 將不再顯示在清單中。此操作無法復原。",
-    "mergeRules": "這些規則也將套用到所選收款方的交易：",
+    "mergeRules": "這些規則隨後將指向所選收款方：",
     "merged": "已將 {{name}} 合併到 {{target}}",
     "deleteTitle": "刪除 {{name}}？",
     "deleteTransactions": "其交易會保留，但不再有收款方。",

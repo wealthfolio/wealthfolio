@@ -1258,7 +1258,7 @@
     "mergeTitle": "Mesclar {{name}}",
     "mergeInto": "Mesclar em",
     "mergeDescription": "As transações e regras de {{name}} mostrarão o beneficiário escolhido, que mantém o próprio nome e logotipo. {{name}} não aparecerá mais na lista. Esta ação não pode ser desfeita.",
-    "mergeRules": "Essas regras passarão a valer também para as transações do beneficiário escolhido:",
+    "mergeRules": "Essas regras passarão a se referir ao beneficiário escolhido:",
     "merged": "{{name}} foi mesclado em {{target}}",
     "deleteTitle": "Excluir {{name}}?",
     "deleteTransactions": "As transações continuam, sem beneficiário.",
