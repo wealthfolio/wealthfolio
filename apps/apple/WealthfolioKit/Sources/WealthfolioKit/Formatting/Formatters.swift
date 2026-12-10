@@ -51,6 +51,20 @@ public struct ValueFormatter: Sendable {
 
     /// `fraction` is 0.05 for 5%. Percentages are not hidden in privacy mode,
     /// as on the web.
+    /// A signed amount without its currency, as the web shows gains beside
+    /// a total that names it.
+    public func signedNumber(_ value: Decimal?) -> String {
+        guard let value else { return "–" }
+        if hidesAmounts { return Self.maskedAmount }
+        return value.formatted(
+            .number
+                .precision(.fractionLength(2))
+                .rounded(rule: Self.rounding)
+                .sign(strategy: .always(includingZero: false))
+                .locale(locale)
+        )
+    }
+
     public func percent(_ fraction: Decimal?, signed: Bool = true) -> String {
         guard let fraction else { return "–" }
         let style = Decimal.FormatStyle.Percent(locale: locale)

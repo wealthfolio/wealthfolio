@@ -96,5 +96,7 @@
   "scope": "Scope",
   "load_more": "Load more",
   "search_activities": "Search activities",
-  "not_in_native_message": "Open Wealthfolio on your computer or the web to use this for now."
+  "not_in_native_message": "Open Wealthfolio on your computer or the web to use this for now.",
+  "holding_share": "{{quantity}} share",
+  "holding_shares": "{{quantity}} shares"
 }

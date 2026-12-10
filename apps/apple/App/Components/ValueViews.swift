@@ -28,11 +28,13 @@ struct GainText: View {
     let amount: Decimal?
     let percent: Decimal?
     let currency: String
+    /// Off where the total beside it already names the currency.
+    var showsCurrency = true
 
     var body: some View {
         HStack(spacing: 8) {
             if amount != nil || percent == nil {
-                Text(app.formatter.signedAmount(amount, currency: currency))
+                Text(showsCurrency ? app.formatter.signedAmount(amount, currency: currency) : app.formatter.signedNumber(amount))
             }
             if amount != nil, percent != nil {
                 Rectangle()

@@ -7,17 +7,22 @@ import WealthfolioKit
 struct ChartPoint: Identifiable, Equatable {
     let day: CalendarDay
     let value: Decimal
+    /// Money put in to date, where the series has it (valuation history).
+    var netContribution: Decimal?
     var id: Date { day.date }
 }
 
 /// Line + area chart with scrubbing: drag to read a day's value, with a
-/// selection haptic on each new day. As on the web, the line takes the gain
+/// selection haptic on each new day; on a Mac, hover shows the desktop's
+/// tooltip with the day's value and net deposit. As on the web, the line takes the gain
 /// color above zero and the loss color below it, over a fading wash, with no
 /// axes unless asked for.
 struct ValueChart: View {
     @Environment(AppModel.self) private var app
     let points: [ChartPoint]
     let format: (Decimal) -> String
+    /// The tooltip's amounts on a Mac; `format` when not given.
+    var tooltipFormat: ((Decimal) -> String)?
     var showsAxis = false
 
     @State private var selectedDate: Date?
@@ -57,6 +62,7 @@ struct ValueChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if !os(macOS)
             HStack {
                 if let selected {
                     Text(app.hidesAmounts ? "" : format(selected.value)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -66,6 +72,7 @@ struct ValueChart: View {
             }
             .frame(height: 18)
             .padding(.horizontal, showsAxis ? 0 : Theme.pageInset)
+            #endif
             chart
         }
     }
@@ -107,9 +114,37 @@ struct ValueChart: View {
                 )
                 .symbolSize(40)
                 .foregroundStyle(value < 0 ? Theme.loss : Theme.gain)
+                #if os(macOS)
+                .annotation(
+                    position: .top,
+                    spacing: 16,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                ) {
+                    ChartTooltip(point: point, format: tooltipFormat ?? format)
+                }
+                #endif
             }
         }
+        #if os(macOS)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            let origin = proxy.plotFrame.map { geometry[$0].origin } ?? .zero
+                            selectedDate = proxy.value(atX: location.x - origin.x, as: Date.self)
+                        case .ended:
+                            selectedDate = nil
+                        }
+                    }
+            }
+        }
+        #else
         .chartXSelection(value: $selectedDate)
+        #endif
         // Points are calendar days at UTC midnight: label them in UTC.
         .environment(\.timeZone, TimeZone(identifier: "UTC") ?? .gmt)
         .chartXAxis(.hidden)
@@ -134,6 +169,61 @@ struct ValueChart: View {
         .accessibilityChartDescriptor(self)
     }
 }
+
+#if os(macOS)
+/// The desktop chart's tooltip: the day, then its total value and net
+/// deposit, each after a swatch of its line.
+private struct ChartTooltip: View {
+    @Environment(AppModel.self) private var app
+    let point: ChartPoint
+    let format: (Decimal) -> String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(point.day.formatted())
+                .foregroundStyle(Theme.mutedForeground)
+            row(L10n.t("common:component.total_value_label"), point.value, dashed: false)
+            if let netContribution = point.netContribution {
+                row(L10n.t("common:component.net_deposit_label"), netContribution, dashed: true)
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Theme.card)
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        }
+        .fixedSize()
+    }
+
+    private func row(_ label: String, _ value: Decimal, dashed: Bool) -> some View {
+        HStack(spacing: 6) {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 1))
+                path.addLine(to: CGPoint(x: 12, y: 1))
+            }
+            .stroke(
+                dashed ? Theme.mutedForeground : Theme.gain,
+                style: StrokeStyle(lineWidth: 2, dash: dashed ? [3, 2] : [])
+            )
+            .frame(width: 12, height: 2)
+            Text(verbatim: label)
+                .foregroundStyle(Theme.mutedForeground)
+            Spacer(minLength: 8)
+            Text(verbatim: app.hidesAmounts ? ValueFormatter.maskedAmount : format(value))
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .foregroundStyle(Theme.foreground)
+        }
+    }
+}
+#endif
 
 extension ValueChart: AXChartDescriptorRepresentable {
     func makeChartDescriptor() -> AXChartDescriptor {
@@ -162,7 +252,7 @@ extension Array where Element == ValuationPoint {
     var chartPoints: [ChartPoint] {
         compactMap { point in
             guard point.valueStatus == .complete, let day = CalendarDay(point.date) else { return nil }
-            return ChartPoint(day: day, value: point.totalValue)
+            return ChartPoint(day: day, value: point.totalValue, netContribution: point.netContribution)
         }
     }
 }
