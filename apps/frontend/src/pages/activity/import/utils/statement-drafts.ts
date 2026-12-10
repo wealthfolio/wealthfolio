@@ -145,6 +145,8 @@ function toDraft(
       ? "expense-reversal"
       : undefined,
     accountId,
+    description: orUndefined(activity.description),
+    payee: orUndefined(activity.payee),
     comment: orUndefined(activity.comment),
     sourceRecordId: orUndefined(activity.sourceRecordId),
     correctionOf,

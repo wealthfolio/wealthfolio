@@ -83,7 +83,9 @@ async function fakeInterpretStatement(
         fxRate: null,
         currency: cell(row, "currency"),
         accountId: cell(row, "account"),
-        comment: cell(row, "comment"),
+        description: cell(row, "description"),
+        payee: cell(row, "payee"),
+        comment: cell(row, "notes"),
         isExternal: null,
       };
     }),
@@ -285,8 +287,21 @@ describe("useChatImportSession", () => {
       activityType: "activity_type",
     });
 
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    // As picking the importer in the wizard does; no mapping of its own is saved.
+    expect(adapterMocks.linkAccountTemplate).toHaveBeenCalledWith(
+      "acct-1",
+      "system_wealthsimple",
+      "CSV_ACTIVITY",
+    );
+    expect(adapterMocks.saveAccountImportMapping).not.toHaveBeenCalled();
+  });
+
   it("keeps a row matched to a stored activity in the check and the import", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [
         ["2024-01-15", "NEWCO", "2", "10", "Buy"],
@@ -326,14 +341,6 @@ describe("useChatImportSession", () => {
     await act(async () => {
       await result.current.confirm();
     });
-
-    // As picking the importer in the wizard does; no mapping of its own is saved.
-    expect(adapterMocks.linkAccountTemplate).toHaveBeenCalledWith(
-      "acct-1",
-      "system_wealthsimple",
-      "CSV_ACTIVITY",
-    );
-    expect(adapterMocks.saveAccountImportMapping).not.toHaveBeenCalled();
 
     const checked = adapterMocks.checkActivitiesImport.mock.calls.at(-1)?.[0].activities;
     expect(checked.map((row: { lineNumber?: number }) => row.lineNumber)).toEqual([1, 2]);

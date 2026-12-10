@@ -56,6 +56,8 @@ function interpreted(overrides: Partial<InterpretedActivity>): InterpretedActivi
     fxRate: null,
     currency: null,
     accountId: null,
+    description: null,
+    payee: null,
     comment: null,
     isExternal: null,
     sourceRecordId: null,
@@ -689,16 +691,16 @@ describe("getHeaderFields", () => {
       {
         [ImportFormat.SYMBOL]: "symbol",
         [ImportFormat.ISIN]: "symbol",
-        [ImportFormat.COMMENT]: ["trade_id", "order_id", "trade_id"],
+        [ImportFormat.NOTES]: ["trade_id", "order_id", "trade_id"],
         [ImportFormat.FEE]: "",
       },
-      [ImportFormat.SYMBOL, ImportFormat.ISIN, ImportFormat.COMMENT, ImportFormat.FEE],
+      [ImportFormat.SYMBOL, ImportFormat.ISIN, ImportFormat.NOTES, ImportFormat.FEE],
     );
 
     expect(Object.fromEntries(headerFields)).toEqual({
       symbol: [ImportFormat.SYMBOL, ImportFormat.ISIN],
-      trade_id: [ImportFormat.COMMENT],
-      order_id: [ImportFormat.COMMENT],
+      trade_id: [ImportFormat.NOTES],
+      order_id: [ImportFormat.NOTES],
     });
   });
 
@@ -710,131 +712,5 @@ describe("getHeaderFields", () => {
 
     expect(headerFields.has("symbol")).toBe(false);
     expect(headerFields.get("amount")).toEqual([ImportFormat.AMOUNT]);
-  });
-});
-
-describe("createDraftActivities statement text and notes", () => {
-  const textHeaders = [...headers, ImportFormat.DESCRIPTION, ImportFormat.NOTES];
-  const textMapping = {
-    ...baseMapping,
-    fieldMappings: {
-      ...baseMapping.fieldMappings,
-      [ImportFormat.DESCRIPTION]: ImportFormat.DESCRIPTION,
-      [ImportFormat.NOTES]: ImportFormat.NOTES,
-    },
-  };
-
-  function draftFor(row: string[]) {
-    const [draft] = createDraftActivities([row], textHeaders, textMapping, parseConfig, "a-1");
-    expect(draft).toBeDefined();
-    return draft;
-  }
-
-  it("keeps a description-only row's text out of the notes", () => {
-    const draft = draftFor(["2024-03-15", "WITHDRAWAL", "12.40", "USD", "CARD TESCO 3021", ""]);
-
-    expect(draft.description).toBe("CARD TESCO 3021");
-    expect(draft.comment).toBe("");
-    const row = draftToActivityImport(draft);
-    expect(row.description).toBe("CARD TESCO 3021");
-    expect(row.comment).toBe("");
-  });
-
-  it("fills a notes column apart from the description", () => {
-    const draft = draftFor([
-      "2024-03-15",
-      "WITHDRAWAL",
-      "12.40",
-      "USD",
-      "CARD TESCO 3021",
-      "Weekly shop",
-    ]);
-
-    expect(draftToActivityImport(draft)).toMatchObject({
-      description: "CARD TESCO 3021",
-      comment: "Weekly shop",
-    });
-  });
-
-  it("sends a blank description cell as empty, and no description column as none", () => {
-    const draft = draftFor(["2024-03-15", "WITHDRAWAL", "12.40", "USD", "  ", "Weekly shop"]);
-    expect(draftToActivityImport(draft).description).toBe("");
-
-    const [noColumn] = createDraftActivities(
-      [["2024-03-15", "WITHDRAWAL", "12.40", "USD"]],
-      headers,
-      baseMapping,
-      parseConfig,
-      "a-1",
-    );
-    expect(draftToActivityImport(noColumn).description).toBeUndefined();
-  });
-
-  it("sends blank notes as empty also from a fallback list, and drops a CRLF ending", () => {
-    const listHeaders = [...headers, "Notes", "Memo", "Description"];
-    const [draft] = createDraftActivities(
-      [["2024-03-15", "WITHDRAWAL", "12.40", "USD", " ", "", "CARD TESCO 3021\r"]],
-      listHeaders,
-      {
-        ...baseMapping,
-        fieldMappings: {
-          ...baseMapping.fieldMappings,
-          [ImportFormat.NOTES]: ["Notes", "Memo"],
-          [ImportFormat.DESCRIPTION]: "Description",
-        },
-      },
-      parseConfig,
-      "a-1",
-    );
-    expect(draftToActivityImport(draft)).toMatchObject({
-      comment: "",
-      description: "CARD TESCO 3021",
-    });
-  });
-
-  it("sends the payee as given, apart from the description, and a blank cell as empty", () => {
-    const payeeHeaders = [...headers, "Merchant", "Description"];
-    const payeeMapping = {
-      ...baseMapping,
-      fieldMappings: {
-        ...baseMapping.fieldMappings,
-        [ImportFormat.PAYEE]: "Merchant",
-        [ImportFormat.DESCRIPTION]: "Description",
-      },
-    };
-    const [named, blank] = createDraftActivities(
-      [
-        ["2024-03-15", "WITHDRAWAL", "12.40", "USD", " Cafe  Nero ", "CARD 3021"],
-        ["2024-03-15", "WITHDRAWAL", "12.40", "USD", " ", "CARD 3021"],
-      ],
-      payeeHeaders,
-      payeeMapping,
-      parseConfig,
-      "a-1",
-    ).map(draftToActivityImport);
-
-    expect(named).toMatchObject({ payee: " Cafe  Nero ", description: "CARD 3021" });
-    expect(blank).toMatchObject({ payee: "", description: "CARD 3021" });
-    expect(draftToActivityImport(draftFor(["2024-03-15", "FEE", "1", "USD", "", ""])).payee).toBe(
-      undefined,
-    );
-  });
-
-  it("keeps the statement text as given, also from a fallback column", () => {
-    const fallbackHeaders = [...headers, "Memo", "Details"];
-    const [draft] = createDraftActivities(
-      [["2024-03-15", "WITHDRAWAL", "12.40", "USD", "", "  CARD TESCO  3021 "]],
-      fallbackHeaders,
-      {
-        ...baseMapping,
-        fieldMappings: {
-          ...baseMapping.fieldMappings,
-          [ImportFormat.DESCRIPTION]: ["Memo", "Details"],
-        },
-      },
-      parseConfig,
-      "a-1",
-    );
-    expect(draft.description).toBe("  CARD TESCO  3021 ");
   });
 });

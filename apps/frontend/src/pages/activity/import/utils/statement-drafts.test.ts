@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import en from "@/i18n/locales/en/activity.json";
 
 import type { InterpretedActivity } from "@/lib/types";
-import { validateDraft } from "./draft-utils";
+import { draftToActivityImport, validateDraft } from "./draft-utils";
 import { formatDraftErrors } from "./draft-validation-messages";
 import {
   buildInterpretStatementRequest,
@@ -35,6 +35,8 @@ function activity(overrides: Partial<InterpretedActivity>): InterpretedActivity 
     fxRate: null,
     currency: null,
     accountId: null,
+    description: null,
+    payee: null,
     comment: null,
     isExternal: null,
     sourceRecordId: null,
@@ -64,6 +66,24 @@ const draftFor = (row: Partial<InterpretedActivity>, overrides?: Partial<Stateme
   )[0];
 
 describe("draftsFromStatement", () => {
+  it("keeps the statement text, the payee and the notes apart, blank ones as empty", () => {
+    const named = draftToActivityImport(
+      draftFor({ description: " CARD 3021 ", payee: "Cafe Nero", comment: "Weekly shop" }),
+    );
+    expect(named).toMatchObject({
+      description: " CARD 3021 ",
+      payee: "Cafe Nero",
+      comment: "Weekly shop",
+    });
+
+    const blank = draftToActivityImport(draftFor({ description: "", payee: "", comment: "" }));
+    expect(blank).toMatchObject({ description: "", payee: "", comment: "" });
+
+    const none = draftToActivityImport(draftFor({}));
+    expect(none.description).toBeUndefined();
+    expect(none.payee).toBeUndefined();
+  });
+
   it("keeps the source row and turns nulls into missing fields", () => {
     const draft = draftFor({});
     expect(draft.rowIndex).toBe(0);

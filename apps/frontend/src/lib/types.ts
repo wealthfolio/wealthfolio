@@ -762,6 +762,10 @@ export interface InterpretedActivity {
   currency: string | null;
   /** The statement's account reference, as written. */
   accountId: string | null;
+  /** The statement's text, as the file gives it; "" when its column is blank. */
+  description: string | null;
+  /** The payee's name, as the file gives it; "" when its column is blank. */
+  payee: string | null;
   comment: string | null;
   isExternal: boolean | null;
   /** The file's own id for the row, scoped to its account; null when it has none. */

@@ -39,7 +39,15 @@ pub mod fields {
     pub const CURRENCY: &str = "currency";
     pub const FEE: &str = "fee";
     pub const TAX: &str = "tax";
-    pub const COMMENT: &str = "comment";
+    /// The statement's text.
+    pub const DESCRIPTION: &str = "description";
+    /// The payee's name.
+    pub const PAYEE: &str = "payee";
+    /// The user's notes.
+    pub const NOTES: &str = "notes";
+    /// The field templates saved for the statement's text before notes had a
+    /// field of their own; it fills the description when none is mapped.
+    pub const LEGACY_COMMENT: &str = "comment";
     pub const FX_RATE: &str = "fxRate";
     pub const SUBTYPE: &str = "subtype";
     pub const INSTRUMENT_TYPE: &str = "instrumentType";
@@ -173,6 +181,25 @@ impl<'a> Columns<'a> {
 
     fn value<'r>(&self, row: &'r [String], field: &str) -> Option<&'r str> {
         self.value_for(row, self.mapping(field)?)
+    }
+
+    /// The statement's text or the payee's name as the file gives it: the
+    /// first nonblank cell of its columns, untrimmed. A mapped column with a
+    /// blank cell gives "", which the import tells apart from no column: its
+    /// key once hashed no text.
+    fn source_text(&self, row: &[String], mapping: &FieldMapping) -> String {
+        let headers: &[String] = match mapping {
+            FieldMapping::Single(header) => std::slice::from_ref(header),
+            FieldMapping::Fallback(headers) => headers,
+        };
+        headers
+            .iter()
+            .filter_map(|header| row.get(*self.index.get(header.as_str())?))
+            .find(|cell| !js::trim(cell).is_empty())
+            // A CRLF file can leave its "\r" on the last column: a line
+            // ending, not part of the text.
+            .map(|cell| cell.strip_suffix('\r').unwrap_or(cell).to_string())
+            .unwrap_or_default()
     }
 
     fn value_for<'r>(&self, row: &'r [String], mapping: &FieldMapping) -> Option<&'r str> {
@@ -401,6 +428,9 @@ fn interpret_table(
     };
 
     let ignores_asset_fields = config.ignore_asset_fields;
+    let description_mapping = columns
+        .mapping(fields::DESCRIPTION)
+        .or_else(|| columns.mapping(fields::LEGACY_COMMENT));
     // Reserve exactly the rows that become activities instead of growing by
     // doubling, which can leave nearly half the vector unused.
     let mut interpretation = Interpretation {
@@ -443,7 +473,16 @@ fn interpret_table(
         let raw_currency = value(fields::CURRENCY);
         let raw_fee = value(fields::FEE);
         let raw_tax = value(fields::TAX);
-        let raw_comment = value(fields::COMMENT);
+        let description = description_mapping.map(|mapping| columns.source_text(row, mapping));
+        let payee = columns
+            .mapping(fields::PAYEE)
+            .map(|mapping| columns.source_text(row, mapping));
+        // A mapped notes column gives "" when blank, also as a fallback list,
+        // so the import tells it apart from no column (its old key hashed no
+        // text).
+        let comment = columns
+            .mapping(fields::NOTES)
+            .map(|_| value(fields::NOTES).map(js::trim).unwrap_or("").to_string());
         let raw_account = value(fields::ACCOUNT);
         let raw_fx_rate = value(fields::FX_RATE);
         let raw_subtype = value(fields::SUBTYPE);
@@ -552,7 +591,6 @@ fn interpret_table(
         let fee = numbers::parse_unsigned(raw_fee, decimal_for(fields::FEE), thousands_separator);
         let mut tax =
             numbers::parse_unsigned(raw_tax, decimal_for(fields::TAX), thousands_separator);
-        let comment = raw_comment.map(|c| js::trim(c).to_string());
         let fx_rate = numbers::parse_unsigned(
             raw_fx_rate,
             decimal_for(fields::FX_RATE),
@@ -665,6 +703,8 @@ fn interpret_table(
                 .map(js::trim)
                 .filter(|a| !a.is_empty())
                 .map(str::to_string),
+            description,
+            payee,
             comment,
             is_external,
             source_record_id: None,
