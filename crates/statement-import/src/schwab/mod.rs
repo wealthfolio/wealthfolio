@@ -299,8 +299,12 @@ fn other_export(table: &StatementTable<'_>) -> Option<&'static str> {
         Some(BANK)
     } else if title.starts_with("positions for") || has("Qty (Quantity)") {
         Some(POSITIONS)
-    } else if title.starts_with("realized gain/loss") {
-        // Its columns are a generic lot report's; only the title is Schwab's.
+    } else if title.starts_with("realized gain/loss")
+        && title.contains(" for ")
+        && title.contains(" as of ")
+    {
+        // Its columns are a generic lot report's; only Schwab's title, which
+        // names the account and the time, is Schwab's.
         Some(REALIZED_GAIN_LOSS)
     } else {
         None
@@ -417,12 +421,15 @@ fn hold_cancelled_trades(
     interpretation: &mut Interpretation,
     cancels: &[(usize, ActivityKind)],
 ) {
+    // The file's own cells: a bond's price is converted on the trade but not
+    // on its cancellation.
     let facts = |row: &StatementRow| {
+        let cells = &table.rows[row.source_row];
         (
-            row.symbol.clone(),
-            row.quantity.clone(),
-            row.unit_price.clone(),
-            row.amount.clone(),
+            js::upper(columns.text(cells, "Symbol")),
+            columns.unsigned(cells, "Quantity"),
+            columns.unsigned(cells, "Price"),
+            columns.unsigned(cells, "Amount"),
         )
     };
     let mut held = Vec::new();
@@ -570,25 +577,35 @@ fn interpret_row(
         _ => columns.unsigned(row, "Amount"),
     };
     let fee = columns.unsigned(row, "Fees & Comm");
-    if matches!(kind, Some(ActivityKind::Buy | ActivityKind::Sell))
-        && security.as_ref().is_some_and(Security::is_bond)
-    {
-        if let Some(per_dollar) = per_dollar_of_face(
+    // A CUSIP names stocks and funds too, so a row is typed a bond only on
+    // evidence: a trade priced per $100 of face value, or bond interest.
+    let cusip = security.as_ref().is_some_and(Security::named_by_cusip);
+    let mut fixed_income = cusip && normalize_label(action) == "BONDINTEREST";
+    if cusip && matches!(kind, Some(ActivityKind::Buy | ActivityKind::Sell)) {
+        match quoted_price_unit(
             quantity.as_deref(),
             unit_price.as_deref(),
             amount.as_deref(),
             fee.as_deref(),
         ) {
-            unit_price = Some(per_dollar);
+            Some(PriceUnit::PerHundred) => {
+                unit_price = unit_price.as_deref().map(divide_by_hundred);
+                fixed_income = true;
+            }
+            Some(PriceUnit::PerUnit) => {}
+            // Neither unit gives the amount, such as with accrued interest:
+            // review asks for the price.
+            None => unit_price = None,
         }
     }
 
     let date_text = columns.text(row, "Date").to_string();
     let date = posted_date(&date_text);
-    let instrument_type = security
-        .as_ref()
-        .and_then(Security::instrument_type)
-        .map(str::to_string);
+    let instrument_type = match &security {
+        Some(_) if fixed_income => Some(BOND.to_string()),
+        Some(security) => security.instrument_type().map(str::to_string),
+        None => None,
+    };
     let statement_row = StatementRow {
         source_row,
         date_text,
@@ -642,8 +659,8 @@ enum SecurityKind {
     Option {
         adjusted: bool,
     },
-    /// Named by its CUSIP.
-    Bond,
+    /// Named by its CUSIP: a bond, or a stock or fund without a ticker.
+    Cusip,
 }
 
 /// `XYZ 11/20/2026 15.00 C`
@@ -672,7 +689,7 @@ impl Security {
             });
         }
         let kind = if is_cusip(symbol) {
-            SecurityKind::Bond
+            SecurityKind::Cusip
         } else {
             SecurityKind::Listed
         };
@@ -690,15 +707,16 @@ impl Security {
         self.kind == SecurityKind::Option { adjusted: true }
     }
 
-    fn is_bond(&self) -> bool {
-        self.kind == SecurityKind::Bond
+    fn named_by_cusip(&self) -> bool {
+        self.kind == SecurityKind::Cusip
     }
 
     fn instrument_type(&self) -> Option<&'static str> {
         match self.kind {
             SecurityKind::Listed => None,
             SecurityKind::Option { .. } => Some(OPTION),
-            SecurityKind::Bond => Some(BOND),
+            // A CUSIP alone doesn't say what the security is.
+            SecurityKind::Cusip => None,
         }
     }
 }
@@ -763,27 +781,34 @@ fn is_cusip(symbol: &str) -> bool {
     bytes[8].is_ascii_digit() && u32::from(bytes[8] - b'0') == check
 }
 
-/// A bond's price per $1 of face value, when the row shows Schwab quoted it
-/// per $100: quantity × price / 100 is the amount, within the fee and 1% for
-/// accrued interest, and quantity × price is not.
-fn per_dollar_of_face(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PriceUnit {
+    /// Per unit: quantity × price is the amount.
+    PerUnit,
+    /// Per $100 of face value: quantity × price / 100 is the amount.
+    PerHundred,
+}
+
+/// How a CUSIP trade's price is quoted, read from its amount within the fee
+/// and 1%; `None` when neither unit gives the amount, or the row lacks one
+/// of the numbers.
+fn quoted_price_unit(
     quantity: Option<&str>,
     price: Option<&str>,
     amount: Option<&str>,
     fee: Option<&str>,
-) -> Option<String> {
+) -> Option<PriceUnit> {
     let number = |value: Option<&str>| value.and_then(js::number);
-    let (quantity_value, price_value, amount_value) =
-        (number(quantity)?, number(price)?, number(amount)?);
-    let tolerance = number(fee).unwrap_or(0.0) + amount_value * 0.01;
-    let per_hundred = quantity_value * price_value / 100.0;
-    let per_dollar = quantity_value * price_value;
-    if (per_hundred - amount_value).abs() > tolerance
-        || (per_dollar - amount_value).abs() <= tolerance
-    {
-        return None;
+    let (quantity, price, amount) = (number(quantity)?, number(price)?, number(amount)?);
+    let tolerance = number(fee).unwrap_or(0.0) + amount * 0.01;
+    let matches = |total: f64| (total - amount).abs() <= tolerance;
+    if matches(quantity * price) {
+        Some(PriceUnit::PerUnit)
+    } else if matches(quantity * price / 100.0) {
+        Some(PriceUnit::PerHundred)
+    } else {
+        None
     }
-    Some(divide_by_hundred(price?))
 }
 
 /// Moves a plain decimal's point two places left, digit for digit.

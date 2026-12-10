@@ -609,6 +609,32 @@ fn prices_a_bond_per_dollar_of_face_value() {
     let result = interpret(&per_unit);
     let bill = row(&result, &per_unit, "Buy", "US TREASURY BILL 12/01/26");
     assert_eq!(bill.unit_price.as_deref(), Some("0.988"));
+    // Priced per unit, a CUSIP could be a stock: the type is left to review.
+    assert_eq!(bill.instrument_type, None);
+
+    // Neither unit gives the amount, as with accrued interest: no price.
+    let accrued = CURRENT.replace(
+        "\"$98.80\",\"\",\"-$4,940.00\"",
+        "\"$98.80\",\"\",\"-$5,040.00\"",
+    );
+    let result = interpret(&accrued);
+    let bill = row(&result, &accrued, "Buy", "US TREASURY BILL 12/01/26");
+    assert_eq!(bill.kind, Some(ActivityKind::Buy));
+    assert_eq!(bill.unit_price, None);
+}
+
+#[test]
+fn a_cusip_alone_does_not_make_a_bond() {
+    // A stock without a ticker, named by its CUSIP, moved in from elsewhere.
+    let csv = [
+        HEADER,
+        r#""03/05/2026","Security Transfer","000000AA7","TINYCO INC","50","","","""#,
+    ]
+    .join("\n");
+    let result = interpret(&csv);
+    assert_eq!(result.rows[0].kind, Some(ActivityKind::TransferIn));
+    assert_eq!(result.rows[0].symbol.as_deref(), Some("000000AA7"));
+    assert_eq!(result.rows[0].instrument_type, None);
 }
 
 #[test]
@@ -778,6 +804,23 @@ fn a_cancellation_holds_one_matching_trade_and_no_other() {
 }
 
 #[test]
+fn a_cancelled_bond_trade_waits_with_its_cancellation() {
+    // The trade's price is converted per $1 of face; the cancellation's isn't.
+    let csv = [
+        HEADER,
+        r#""09/03/2026","Cancel Buy","912797QQ3","US TREASURY BILL 12/01/26","5,000","$98.80","","$4,940.00""#,
+        r#""09/01/2026","Buy","912797QQ3","US TREASURY BILL 12/01/26","5,000","$98.80","","-$4,940.00""#,
+    ]
+    .join("\n");
+    let kinds: Vec<_> = interpret(&csv)
+        .rows
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+    assert_eq!(kinds, [None, None]);
+}
+
+#[test]
 fn negative_income_waits_in_review() {
     let csv = [
         HEADER,
@@ -822,6 +865,9 @@ fn a_lot_report_from_elsewhere_is_not_named_as_schwabs() {
     let report =
         "Symbol,Name,Closed Date,Opened Date,Quantity\nAAA,AAA CORP,01/02/2026,01/01/2025,1\n";
     assert_eq!(with_table(report, builtin::unsupported), None);
+    // A plain title is anyone's; Schwab's names the account and the time.
+    let titled = format!("Realized Gain/Loss\n{report}");
+    assert_eq!(with_table(&titled, builtin::unsupported), None);
 }
 
 /// Every CSV under `SCHWAB_SAMPLES`, such as the public samples gathered for
