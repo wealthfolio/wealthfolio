@@ -942,12 +942,19 @@ export function UploadStep() {
     const templateId = detectedImporter ? templateForImporter(detectedImporter) : undefined;
     return templates.find((t) => t.id === templateId);
   }, [detectedImporter, templates]);
+  // A pending link waits only for a file it can apply to: a link to another
+  // importer doesn't hold back the one that recognizes this file.
+  const pendingLinkedImporter = importerForTemplate(pendingLinkedTemplateId);
+  const pendingLinkApplies =
+    pendingLinkedTemplateId !== null &&
+    (pendingLinkedImporter === undefined ||
+      state.detectedImporters.includes(pendingLinkedImporter));
   useEffect(() => {
     if (
       !detectedImporterTemplate ||
       state.selectedTemplateId ||
       state.suppressLinkedTemplate ||
-      pendingLinkedTemplateId ||
+      pendingLinkApplies ||
       (state.accountId && linkLookedUpFor !== state.accountId)
     ) {
       return;
@@ -963,7 +970,7 @@ export function UploadStep() {
     detectedImporterTemplate,
     dispatch,
     linkLookedUpFor,
-    pendingLinkedTemplateId,
+    pendingLinkApplies,
     state.accountId,
     state.selectedTemplateId,
     state.suppressLinkedTemplate,

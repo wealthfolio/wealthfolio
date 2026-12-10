@@ -788,6 +788,22 @@ fn a_cancellation_holds_one_matching_trade_and_no_other() {
     // another security import.
     assert_eq!(kinds, [None, None, Some(Buy), Some(Buy), Some(Buy)]);
 
+    // A later identical buy isn't the one cancelled, however near; nor does
+    // $20 differ from $20.00.
+    let later = [
+        HEADER,
+        r#""10/04/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+        r#""10/03/2026","Cancel Buy","SMPL","SAMPLE CORP","5","$20","","$100""#,
+        r#""10/01/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
+    ]
+    .join("\n");
+    let kinds: Vec<_> = interpret(&later)
+        .rows
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+    assert_eq!(kinds, [Some(Buy), None, None]);
+
     // A cancellation that repeats no trade in the file holds nothing else.
     let alone = [
         HEADER,
@@ -858,6 +874,9 @@ fn reads_a_workbook_date_cell() {
     ]
     .join("\n");
     assert_eq!(interpret(&csv).rows[0].date, local(2026, 4, 1));
+    // A date cell stored as ISO text keeps its time.
+    let iso = csv.replace("2026-04-01", "2026-04-01T00:00:00");
+    assert_eq!(interpret(&iso).rows[0].date, local(2026, 4, 1));
 }
 
 #[test]
