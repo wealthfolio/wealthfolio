@@ -524,7 +524,12 @@ async fn parse_statement_endpoint(
         crate::error::ApiError::BadRequest("Missing file in multipart request".to_string())
     })?;
 
-    let result = wealthfolio_core::activities::parse_statement(&content, &config)?;
+    // Parsing a large file would hold an async worker and stall other requests.
+    let result = tokio::task::spawn_blocking(move || {
+        wealthfolio_core::activities::parse_statement(&content, &config)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("Statement parse task failed: {}", e))??;
     Ok(Json(result))
 }
 
@@ -563,7 +568,11 @@ async fn interpret_statement_endpoint(
         content.ok_or_else(|| bad_request("Missing file in multipart request".to_string()))?;
     let request =
         request.ok_or_else(|| bad_request("Missing request in multipart request".to_string()))?;
-    let result = wealthfolio_core::activities::interpret_statement(&content, request)?;
+    let result = tokio::task::spawn_blocking(move || {
+        wealthfolio_core::activities::interpret_statement(&content, request)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("Statement interpret task failed: {}", e))??;
     Ok(Json(result))
 }
 
