@@ -210,6 +210,52 @@ pub struct ValuationPoint {
     pub value_status: ValuationStatus,
 }
 
+// ── Net worth ───────────────────────────────────────────────────────────────
+
+/// One row of the net worth breakdown. `category` is the core's key
+/// (`investments`, `cash`, `properties`, ...); `name` its fallback label.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NetWorthLine {
+    pub category: String,
+    pub name: String,
+    pub value: Decimal,
+}
+
+/// `get_net_worth` as of today, in the base currency.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NetWorthSummary {
+    pub date: String,
+    pub currency: String,
+    pub net_worth: Decimal,
+    pub total_assets: Decimal,
+    pub total_liabilities: Decimal,
+    pub assets: Vec<NetWorthLine>,
+    pub liabilities: Vec<NetWorthLine>,
+    /// Charts and totals read as incomplete where this is not `Complete`.
+    pub value_status: ValuationStatus,
+    pub stale_asset_count: u32,
+}
+
+/// One day of net worth history, in the base currency.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NetWorthPoint {
+    pub date: String,
+    pub net_worth: Decimal,
+    pub total_assets: Decimal,
+    pub total_liabilities: Decimal,
+    pub value_status: ValuationStatus,
+}
+
+/// Net worth over a period with its change, on the web's baseline rules.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NetWorthHistory {
+    pub points: Vec<NetWorthPoint>,
+    pub change: Decimal,
+    /// None when the first value is too small to divide by, or when the
+    /// period starts or ends below zero (the web shows no ratio then).
+    pub change_percent: Option<Decimal>,
+}
+
 // ── Performance ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

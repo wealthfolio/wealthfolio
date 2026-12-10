@@ -46,6 +46,7 @@ desktop command it mirrors.
 | Settings | `get_settings`, `update_settings` (recalculates on base currency or timezone change), `period_range` |
 | Accounts | `list_accounts`, `list_portfolio_accounts`, `get_account`, `create_account`, `update_account`, `delete_account` |
 | Portfolio | `get_current_valuation`, `get_valuation_history`, `get_performance`, `get_account_performances`, `get_holdings`, `get_holding`, `get_price_history`, `refresh_portfolio` |
+| Net worth | `get_net_worth`, `get_net_worth_history` (with the period's change, on the web tab's rules) |
 | Activities | `search_activities`, `get_activity`, `create_activity`, `update_activity`, `delete_activity`, `search_symbols` |
 | Market data | `get_market_data_providers` |
 

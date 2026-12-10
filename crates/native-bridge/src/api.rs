@@ -26,6 +26,7 @@ use wealthfolio_core::{
     },
     portfolio::coordinator::{PortfolioJobRequest, RetryPolicy},
     portfolio::holdings::HoldingsServiceTrait,
+    portfolio::net_worth::{BreakdownItem, NetWorthServiceTrait},
     portfolio::valuation::{CurrentAccountValuationService, ValuationServiceTrait},
     portfolios::{AccountScope, PortfolioServiceTrait, ResolvedAccountScope},
     quotes::MarketSyncMode,
@@ -81,6 +82,12 @@ fn parse_date(value: Option<&str>, label: &str) -> BridgeResult<Option<NaiveDate
         })
         .transpose()
 }
+
+/// The start the web's interval selector gives the ALL period.
+const ALL_TIME_START: NaiveDate = match NaiveDate::from_ymd_opt(1970, 1, 1) {
+    Some(date) => date,
+    None => NaiveDate::MIN,
+};
 
 fn parse_range(range: &DateRange) -> BridgeResult<(Option<NaiveDate>, Option<NaiveDate>)> {
     Ok((
@@ -569,6 +576,72 @@ impl WealthfolioCore {
                     value_status: row.value_status,
                 })
                 .collect())
+        })
+        .await
+    }
+
+    // ── Net worth (`commands/alternative_assets.rs`) ───────────────────────
+
+    /// `get_net_worth` as of today in the settings timezone.
+    pub async fn get_net_worth(&self) -> BridgeResult<NetWorthSummary> {
+        self.run(move |context| async move {
+            let today = user_today(parse_user_timezone_or_default(&context.timezone()));
+            let response = context.net_worth_service.get_net_worth(today).await?;
+            let lines = |items: Vec<BreakdownItem>| {
+                items
+                    .into_iter()
+                    .map(|item| NetWorthLine {
+                        category: item.category,
+                        name: item.name,
+                        value: item.value,
+                    })
+                    .collect()
+            };
+            Ok(NetWorthSummary {
+                date: response.date.to_string(),
+                currency: response.currency,
+                net_worth: response.net_worth,
+                total_assets: response.assets.total,
+                total_liabilities: response.liabilities.total,
+                assets: lines(response.assets.breakdown),
+                liabilities: lines(response.liabilities.breakdown),
+                value_status: response.value_status,
+                stale_asset_count: u32::try_from(response.stale_assets.len()).unwrap_or(u32::MAX),
+            })
+        })
+        .await
+    }
+
+    /// `get_net_worth_history` over a range, with the period's change. A range
+    /// without a start is all time, which the web asks for from 1970-01-01.
+    pub async fn get_net_worth_history(&self, range: DateRange) -> BridgeResult<NetWorthHistory> {
+        self.run(move |context| async move {
+            let (start, end) = parse_range(&range)?;
+            let end = match end {
+                Some(end) => end,
+                None => user_today(parse_user_timezone_or_default(&context.timezone())),
+            };
+            let start = start.unwrap_or(ALL_TIME_START);
+            let history = context
+                .net_worth_service
+                .get_net_worth_history(start, end)
+                .await?;
+            let series: Vec<_> = history.iter().map(|point| point.net_worth).collect();
+            let (change, change_percent) = presentation::net_worth_change(&series);
+            Ok(NetWorthHistory {
+                points: history
+                    .into_iter()
+                    .map(|point| NetWorthPoint {
+                        date: point.date.to_string(),
+                        net_worth: point.net_worth,
+                        total_assets: point.total_assets,
+                        total_liabilities: point.total_liabilities,
+                        value_status: point.value_status,
+                    })
+                    .collect(),
+                change,
+                change_percent,
+            })
         })
         .await
     }

@@ -20,6 +20,7 @@ use wealthfolio_core::{
     portfolio::{
         coordinator::{CoordinatorDeps, FactSources, PortfolioCoordinator, WindowCadence},
         holdings::{HoldingsService, HoldingsValuationService},
+        net_worth::NetWorthService,
         performance::PerformanceService,
         projection::ProjectionStoreTrait,
         snapshot::SnapshotService,
@@ -34,7 +35,7 @@ use wealthfolio_core::{
 use wealthfolio_storage_sqlite::{
     accounts::AccountRepository,
     activities::ActivityRepository,
-    assets::AssetRepository,
+    assets::{AlternativeAssetRepository, AssetRepository},
     custom_provider::CustomProviderSqliteRepository,
     db::{self, write_actor, WriteHandle, WriterTask},
     fx::FxRepository,
@@ -76,6 +77,7 @@ pub(crate) struct CoreContext {
     pub performance_service: Arc<PerformanceService>,
     pub portfolio_service: Arc<PortfolioService>,
     pub portfolio_coordinator: Arc<PortfolioCoordinator>,
+    pub net_worth_service: Arc<NetWorthService>,
 }
 
 impl CoreContext {
@@ -324,6 +326,23 @@ async fn build(
         });
     }
 
+    let alternative_asset_repository = Arc::new(AlternativeAssetRepository::new(
+        pool.clone(),
+        writer.clone(),
+    ));
+    let net_worth_service = Arc::new(
+        NetWorthService::new(
+            base_currency.clone(),
+            account_repository.clone(),
+            asset_repository.clone(),
+            snapshot_service.clone(),
+            quote_service.clone(),
+            valuation_repository.clone(),
+            fx_service.clone(),
+        )
+        .with_loan_payments(alternative_asset_repository, timezone.clone()),
+    );
+
     let performance_service = Arc::new(PerformanceService::new(
         base_currency.clone(),
         timezone.clone(),
@@ -374,6 +393,7 @@ async fn build(
             performance_service,
             portfolio_service,
             portfolio_coordinator,
+            net_worth_service,
         }),
         events,
     ))
