@@ -428,18 +428,19 @@ impl WealthfolioCore {
             Ok(Value::Null) => Ok(Args(Map::new())),
             _ => Err(text_error("invalid args for command")),
         };
-        let result = match args {
-            Ok(args) => self
+        let result = match (args, self.context()) {
+            (Ok(args), Ok(context)) => self
                 .handle
                 .spawn(dispatch(
-                    self.context.clone(),
-                    self.portfolio_jobs(),
+                    context.clone(),
+                    self.portfolio_jobs(context),
                     command,
                     args,
                 ))
                 .await
                 .unwrap_or_else(|_| Err(text_error("internal_error"))),
-            Err(error) => Err(error),
+            (Err(error), _) => Err(error),
+            (_, Err(_)) => Err(text_error("internal_error")),
         };
         match result {
             Ok(value) => json!({ "ok": value }).to_string(),

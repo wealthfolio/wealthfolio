@@ -8,7 +8,8 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use wealthfolio_core::{
@@ -66,16 +67,23 @@ pub struct CoreConfig {
     pub market_data_enabled: bool,
 }
 
+/// How long the app waits for the database to close before it exits anyway,
+/// as desktop's `EXIT_WAIT`.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+const RELEASE_POLL: Duration = Duration::from_millis(20);
+
 #[derive(uniffi::Object)]
 pub struct WealthfolioCore {
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
     pub(crate) handle: tokio::runtime::Handle,
-    pub(crate) context: Arc<CoreContext>,
+    /// The open services; `None` once the core was released for exit.
+    context: RwLock<Option<Arc<CoreContext>>>,
     listener: Arc<ListenerSlot>,
     market_data_enabled: bool,
     writer: WriteHandle,
     writer_task: Mutex<Option<WriterTask>>,
-    _owner: Arc<DatabaseOwner>,
+    /// Every pooled connection holds a clone until its SQLite handle closes.
+    pub(crate) owner: Arc<DatabaseOwner>,
     /// Holds the installation lock for as long as the core is open.
     _profiles: Arc<wealthfolio_core::profiles::ProfileRegistry>,
 }
@@ -265,14 +273,23 @@ impl WealthfolioCore {
         Ok(Arc::new(Self {
             runtime: Mutex::new(Some(runtime)),
             handle,
-            context: opened.context,
+            context: RwLock::new(Some(opened.context)),
             listener,
             market_data_enabled: config.market_data_enabled,
             writer: opened.writer,
             writer_task: Mutex::new(Some(opened.writer_task)),
-            _owner: opened.owner,
+            owner: opened.owner,
             _profiles: profile.registry,
         }))
+    }
+
+    /// The open services, or `Cancelled` once the core was released for exit.
+    pub(crate) fn context(&self) -> BridgeResult<Arc<CoreContext>> {
+        self.context
+            .read()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or(BridgeError::Cancelled)
     }
 
     /// Runs `job` on the core's runtime and awaits it from any executor.
@@ -282,13 +299,14 @@ impl WealthfolioCore {
         F: FnOnce(Arc<CoreContext>) -> Fut,
         Fut: Future<Output = BridgeResult<T>> + Send + 'static,
     {
-        self.handle.spawn(job(self.context.clone())).await?
+        let context = self.context()?;
+        self.handle.spawn(job(context)).await?
     }
 
-    pub(crate) fn portfolio_jobs(&self) -> PortfolioJobs {
+    pub(crate) fn portfolio_jobs(&self, context: Arc<CoreContext>) -> PortfolioJobs {
         PortfolioJobs {
             handle: self.handle.clone(),
-            context: self.context.clone(),
+            context,
             listener: self.listener.clone(),
             market_data_enabled: self.market_data_enabled,
         }
@@ -298,11 +316,14 @@ impl WealthfolioCore {
     /// start, as desktop's `emit_portfolio_trigger_recalculate` does: stored
     /// valuations were computed under the old setting.
     fn spawn_recalculation(&self, market_sync: MarketSyncMode) {
-        self.portfolio_jobs().spawn(PortfolioJobRequest {
-            account_ids: None,
-            market_sync,
-            force_full: true,
-        });
+        // A released core has nothing left to recalculate.
+        if let Ok(context) = self.context() {
+            self.portfolio_jobs(context).spawn(PortfolioJobRequest {
+                account_ids: None,
+                market_sync,
+                force_full: true,
+            });
+        }
     }
 }
 
@@ -352,24 +373,50 @@ impl WealthfolioCore {
         self.listener.set(listener);
     }
 
-    /// Stops the database writer. Further writes fail; call before release
-    /// when the app is terminating.
-    pub async fn close(&self) {
+    /// Closes the database before the app exits, as desktop's
+    /// `release_for_exit` does (#1890): a pool still open when the process
+    /// exits races SQLCipher's exit-time cleanup and can crash it. Stops the
+    /// writer, ends background work and waits until every pooled connection
+    /// is closed, for at most `EXIT_WAIT`; later calls fail with `Cancelled`.
+    ///
+    /// Blocking: call it on the app's termination notification, never from
+    /// inside the core's runtime. The waits use plain channels and sleeps so
+    /// busy runtime workers cannot stall them.
+    pub fn release_for_exit(&self) {
+        let deadline = Instant::now() + EXIT_WAIT;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        drop(self.context.write().ok().and_then(|mut slot| slot.take()));
+        let Some(runtime) = self.runtime.lock().ok().and_then(|mut slot| slot.take()) else {
+            return;
+        };
+
         let task = self
             .writer_task
             .lock()
             .ok()
             .and_then(|mut slot| slot.take());
         let writer = self.writer.clone();
-        let _ = self
-            .handle
-            .spawn(async move {
-                writer.shutdown().await;
-                if let Some(task) = task {
-                    task.join().await;
-                }
-            })
-            .await;
+        let (stopped, wait) = std::sync::mpsc::sync_channel(1);
+        runtime.spawn(async move {
+            writer.shutdown().await;
+            if let Some(task) = task {
+                task.join().await;
+            }
+            let _ = stopped.send(());
+        });
+        if wait.recv_timeout(remaining()).is_err() {
+            log::warn!("The database writer did not stop before exit");
+        }
+
+        // Drops every task and the services it holds; waits for blocking
+        // engine work until the deadline.
+        runtime.shutdown_timeout(remaining());
+        while Arc::strong_count(&self.owner) > 1 && !remaining().is_zero() {
+            std::thread::sleep(RELEASE_POLL);
+        }
+        if Arc::strong_count(&self.owner) > 1 {
+            log::warn!("Exiting before every database connection was closed");
+        }
     }
 
     // ── Settings (`commands/settings.rs`) ───────────────────────────────────
@@ -430,7 +477,12 @@ impl WealthfolioCore {
 
     /// The dates a chart period covers, ending today in the settings timezone.
     pub fn period_range(&self, period: ChartPeriod) -> DateRange {
-        let today = user_today(parse_user_timezone_or_default(&self.context.timezone()));
+        // A released core falls back to the default timezone.
+        let timezone = self
+            .context()
+            .map(|context| context.timezone())
+            .unwrap_or_default();
+        let today = user_today(parse_user_timezone_or_default(&timezone));
         presentation::period_range(period, today)
     }
 
@@ -866,7 +918,8 @@ impl WealthfolioCore {
         sync_market_data: bool,
         force_full: bool,
     ) -> BridgeResult<PortfolioJobSummary> {
-        let observer = ListenerObserver::new(self.listener.clone(), &self.context);
+        let context = self.context()?;
+        let observer = ListenerObserver::new(self.listener.clone(), &context);
         let market_sync = if sync_market_data && self.market_data_enabled {
             MarketSyncMode::Incremental { asset_ids: None }
         } else {

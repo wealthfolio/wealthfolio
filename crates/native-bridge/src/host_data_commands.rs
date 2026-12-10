@@ -1388,7 +1388,8 @@ mod tests {
         let answer = host.invoke("get_accounts", Value::Null);
         let expected = serde_json::to_value(
             host.core
-                .context
+                .context()
+                .expect("core is open")
                 .account_service
                 .get_non_archived_accounts()
                 .expect("accounts load"),

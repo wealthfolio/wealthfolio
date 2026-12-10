@@ -112,7 +112,8 @@ fn fresh_database_needs_onboarding_and_settings_round_trip() {
     fixture.set_up_usd();
     let after = fixture.block_on(core.get_settings()).expect("settings");
     let direct = core
-        .context
+        .context()
+        .expect("core is open")
         .settings_service
         .get_settings()
         .expect("service");
@@ -121,8 +122,8 @@ fn fresh_database_needs_onboarding_and_settings_round_trip() {
     assert_eq!(after.base_currency, direct.base_currency);
     assert_eq!(after.timezone, direct.timezone);
     // The live values the services read were updated with the setting.
-    assert_eq!(core.context.base_currency(), "USD");
-    assert_eq!(core.context.timezone(), "UTC");
+    assert_eq!(core.context().expect("core is open").base_currency(), "USD");
+    assert_eq!(core.context().expect("core is open").timezone(), "UTC");
 }
 
 #[test]
@@ -134,7 +135,8 @@ fn accounts_match_the_account_service() {
 
     let listed = fixture.block_on(core.list_accounts(false)).expect("list");
     let direct = core
-        .context
+        .context()
+        .expect("core is open")
         .account_service
         .get_non_archived_accounts()
         .expect("service");
@@ -210,7 +212,8 @@ fn activities_page_matches_the_activity_service_and_edits_apply() {
         }))
         .expect("search");
     let direct = core
-        .context
+        .context()
+        .expect("core is open")
         .activity_service
         .search_activities(0, 50, None, None, None, None, None, None, None, None, None)
         .expect("service");
@@ -331,7 +334,12 @@ fn a_portfolio_update_refreshes_stored_goal_progress() {
     let fixture = Fixture::new();
     fixture.set_up_usd();
     let account = fixture.account("Savings");
-    let goals = fixture.core.context.goal_service.clone();
+    let goals = fixture
+        .core
+        .context()
+        .expect("core is open")
+        .goal_service
+        .clone();
     let goal = fixture
         .block_on(goals.create_goal(NewGoal {
             id: None,
@@ -407,7 +415,7 @@ fn portfolio_reads_match_the_services_after_a_recalculation() {
     let job = fixture.refresh();
     assert!(job.failed_account_ids.is_empty(), "{job:?}");
     let core = &fixture.core;
-    let context = core.context.clone();
+    let context = core.context().expect("core is open");
 
     // Current valuation: cash only, so the total is the deposits.
     let current = fixture
@@ -792,9 +800,43 @@ fn a_manual_security_purchase_becomes_a_holding() {
         .block_on(core.get_price_history(asset_id))
         .expect("prices");
     let direct = core
-        .context
+        .context()
+        .expect("core is open")
         .quote_service
         .get_historical_quotes(&single.asset_id.clone().expect("id"))
         .expect("service");
     assert_eq!(prices.len(), direct.len());
+}
+
+#[test]
+fn releasing_for_exit_closes_every_database_connection() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    let account = fixture.account("Brokerage");
+    fixture.deposit(&account.id, "2024-01-02", 1000);
+    fixture.refresh();
+    // A base currency change leaves a full recalculation running.
+    fixture
+        .block_on(fixture.core.update_settings(SettingsPatch {
+            base_currency: Some("EUR".into()),
+            ..SettingsPatch::default()
+        }))
+        .expect("settings saved");
+    let core = &fixture.core;
+    assert!(
+        Arc::strong_count(&core.owner) > 1,
+        "the pool holds open connections before the release"
+    );
+
+    core.release_for_exit();
+
+    assert_eq!(Arc::strong_count(&core.owner), 1, "every connection closed");
+    assert!(matches!(
+        fixture.block_on(core.get_settings()),
+        Err(BridgeError::Cancelled)
+    ));
+    assert!(matches!(
+        fixture.block_on(core.refresh_portfolio(false, false)),
+        Err(BridgeError::Cancelled)
+    ));
 }
