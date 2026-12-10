@@ -337,8 +337,9 @@ export interface ActivityCreate {
    * In accounts that use Spending, Wealthfolio uses it to find or create the
    * transaction's payee, unless a rule that sets a payee matches. Linked
    * transfers and other transactions outside spending, income and saving get
-   * none, and a payee the user set or cleared by hand stays. Once it or
-   * `description` is non-blank, `comment` no longer tells two otherwise
+   * none, and a payee the user set or cleared by hand stays. This runs in the
+   * background after the write returns, so the payee may not show yet. Once
+   * it or `description` is non-blank, `comment` no longer tells two otherwise
    * identical activities apart: see `description`.
    */
   payee?: string | null;
@@ -519,12 +520,14 @@ export interface ActivityImport {
   /**
    * The other party's name as the source gives it, such as a bank's payee or
    * merchant column, up to 200 characters. Set it only when the source has it
-   * on its own, apart from the description. Duplicate detection keys on it
-   * together with `description`, so send it in every import or in none.
-   * In accounts that use Spending, Wealthfolio uses it to find or create the
-   * transaction's payee, unless a rule that sets a payee matches. Linked
+   * on its own, apart from the description. Without a `sourceRecordId`,
+   * duplicate detection keys on it together with `description`; older rows
+   * can still be matched by it either way, so send it in every import or in
+   * none. In accounts that use Spending, Wealthfolio uses it to find or create
+   * the transaction's payee, unless a rule that sets a payee matches. Linked
    * transfers and other transactions outside spending, income and saving get
-   * none, and a payee the user set or cleared by hand stays.
+   * none, and a payee the user set or cleared by hand stays. This runs in the
+   * background after the import returns, so the payee may not show yet.
    */
   payee?: string;
   /**
