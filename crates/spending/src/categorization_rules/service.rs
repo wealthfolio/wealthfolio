@@ -479,7 +479,13 @@ impl CategorizationRulesService {
         if account_ids.is_empty() {
             return Ok(RulePreview::default());
         }
-        let run = self.load_run(account_ids, false).await?;
+        let names_payee = draft.payee_id.is_some() || draft.match_payee_id.is_some();
+        let mut run = self.load_run(account_ids, false).await?;
+        // Without the payees, a rule that names one would seem to change
+        // nothing it should warn about: the preview fails instead.
+        if names_payee && run.payees.is_none() {
+            run.payees = Some(self.read_payees(&run).await?);
+        }
         let rule = [draft_rule(draft)];
         let no_payees = PayeeDirectory::default();
         let directory = run
@@ -583,16 +589,20 @@ impl CategorizationRulesService {
     }
 
     async fn load_payees(&self, run: &RuleRun) -> Option<ActivityPayees> {
+        self.read_payees(run)
+            .await
+            .map_err(|err| log::error!("Could not read payees, running rules without them: {err}"))
+            .ok()
+    }
+
+    async fn read_payees(&self, run: &RuleRun) -> Result<ActivityPayees> {
         let ids: Vec<String> = run
             .activities
             .iter()
             .chain(&run.history)
             .map(|a| a.activity.id.clone())
             .collect();
-        ActivityPayees::load(self.payees.as_ref(), &ids)
-            .await
-            .map_err(|err| log::error!("Could not read payees, running rules without them: {err}"))
-            .ok()
+        ActivityPayees::load(self.payees.as_ref(), &ids).await
     }
 
     /// Finds the payees of the rows that accept one. Rows that are neither
@@ -2946,7 +2956,10 @@ mod tests {
             ..base_new_rule()
         };
         let accounts = ["acct1".to_string()];
-        let preview = service.preview_rule(&accounts, sets_shop).await.unwrap();
+        let preview = service
+            .preview_rule(&accounts, sets_shop.clone())
+            .await
+            .unwrap();
         assert_eq!((preview.match_count, preview.without_payee_count), (5, 2));
 
         let category_rule = NewCategorizationRule {
@@ -2954,10 +2967,17 @@ mod tests {
             ..base_new_rule()
         };
         let preview = service
-            .preview_rule(&accounts, category_rule)
+            .preview_rule(&accounts, category_rule.clone())
             .await
             .unwrap();
         assert_eq!(preview.without_payee_count, 0);
+
+        // Without the payees, a rule that sets one cannot say what it does.
+        payees
+            .fail_reads
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(service.preview_rule(&accounts, sets_shop).await.is_err());
+        assert!(service.preview_rule(&accounts, category_rule).await.is_ok());
     }
 
     /// A preview reads every row of the accounts as a run does, counts those
