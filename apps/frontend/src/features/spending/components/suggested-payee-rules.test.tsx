@@ -192,6 +192,32 @@ it("offers Undo again when the rules are closed without creating one", async () 
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
+it("offers no Undo after a rule request that failed, as it may have saved", async () => {
+  mocks.accept.mockResolvedValue([{ payeeId: "p-cafe", created: true, activityIds: ["a1"] }]);
+  mocks.create.mockRejectedValue(new Error("timed out"));
+  const user = userEvent.setup();
+  render(
+    <PayeeSuggestionsDialog suggestions={[suggestion("cafe", "Corner Cafe")]} onClose={vi.fn()} />,
+    { wrapper },
+  );
+  await user.click(screen.getByRole("button", { name: "Add to 2 transactions" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  mocks.success.mock.lastCall![1].cancel.onClick();
+
+  const dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  const cafe = await within(dialog).findByRole("checkbox", {
+    name: "Create a rule for Corner Cafe",
+  });
+  await waitFor(() => expect(cafe).toBeChecked());
+  await user.click(within(dialog).getByRole("button", { name: "Create 1 rule" }));
+  await waitFor(() => expect(mocks.error).toHaveBeenCalledOnce());
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Create rules" })).not.toBeInTheDocument(),
+  );
+  expect(mocks.success).toHaveBeenCalledOnce();
+});
+
 it("says nothing about rules when no accepted payee has a suggested rule", async () => {
   mocks.accept.mockResolvedValue([{ payeeId: "p-gym", created: true, activityIds: ["a1"] }]);
   const user = userEvent.setup();
