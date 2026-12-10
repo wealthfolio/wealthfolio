@@ -3,6 +3,7 @@
 use super::{DbAccess, DbEncryptionKey};
 use anyhow::{ensure, Context};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
@@ -80,22 +81,30 @@ fn path_with_id(root: &str, reason: SnapshotReason, id: String) -> anyhow::Resul
 }
 
 // A before-migration snapshot's id starts with the newest migration of its
-// batch, so a retry of that batch can find it. The name keeps the format that
-// earlier releases list and restore.
-fn migration_marker(batch: &str) -> anyhow::Result<String> {
+// batch and a tag of the database path, so a retry of that batch on that
+// database can find it. The name keeps the format that earlier releases list
+// and restore.
+fn migration_id_prefix(access: &DbAccess, batch: &str) -> anyhow::Result<String> {
     ensure!(
-        !batch.is_empty() && batch.len() < 32 && batch.bytes().all(|b| b.is_ascii_digit()),
+        !batch.is_empty() && batch.len() <= 16 && batch.bytes().all(|b| b.is_ascii_digit()),
         "Unexpected migration version"
     );
-    Ok(format!(
-        "_{}_{batch}",
-        SnapshotReason::BeforeMigration.label()
-    ))
+    let database = Sha256::digest(access.path().as_bytes());
+    Ok(format!("{batch}{}", hex::encode(&database[..4])))
 }
 
-/// The oldest before-migration snapshot taken for this pending batch, if any.
-pub fn find_before_migration(root: &str, batch: &str) -> anyhow::Result<Option<PathBuf>> {
-    let marker = migration_marker(batch)?;
+/// The oldest before-migration snapshot of this database's pending batch that
+/// still opens with its key, if any.
+pub fn find_before_migration(
+    access: &DbAccess,
+    root: &str,
+    batch: &str,
+) -> anyhow::Result<Option<PathBuf>> {
+    let marker = format!(
+        "_{}_{}",
+        SnapshotReason::BeforeMigration.label(),
+        migration_id_prefix(access, batch)?
+    );
     let directory = Path::new(root).join("backups");
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -106,11 +115,27 @@ pub fn find_before_migration(root: &str, batch: &str) -> anyhow::Result<Option<P
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_current_filename(&name) && name.contains(&marker) && entry.file_type()?.is_file() {
+        if super::is_valid_backup_filename(&name)
+            && name.contains(&marker)
+            && entry.file_type()?.is_file()
+        {
             names.push(name);
         }
     }
-    Ok(names.into_iter().min().map(|name| directory.join(name)))
+    names.sort();
+    for name in names {
+        let path = directory.join(name);
+        let readable = path
+            .to_str()
+            .is_some_and(|path| super::probe(path, access.key().cloned()).is_ok());
+        if readable {
+            // Publication may have failed at this sync; finish it before relying on it.
+            #[cfg(unix)]
+            fs::File::open(&directory)?.sync_all()?;
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 pub fn create_before_migration(
@@ -118,8 +143,8 @@ pub fn create_before_migration(
     root: &str,
     batch: &str,
 ) -> anyhow::Result<PathBuf> {
-    migration_marker(batch)?;
-    let mut id = format!("{batch}{}", uuid::Uuid::new_v4().simple());
+    let mut id = migration_id_prefix(access, batch)?;
+    id.push_str(&uuid::Uuid::new_v4().simple().to_string());
     id.truncate(32);
     publish(
         access,

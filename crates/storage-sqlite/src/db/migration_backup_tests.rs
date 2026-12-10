@@ -188,6 +188,41 @@ fn a_later_batch_gets_its_own_backup() {
 }
 
 #[test]
+fn another_database_sharing_the_backup_root_gets_its_own_backup() {
+    // Desktop keeps backups in app data even when DATABASE_URL points elsewhere.
+    let (root, first, first_owner) = older_database(false);
+    let (_other_root, second, second_owner) = older_database(false);
+    upgrade(&root, &first, &first_owner).unwrap();
+    upgrade(&root, &second, &second_owner).unwrap();
+    assert_eq!(listed(&root, &first).len(), 2);
+}
+
+#[test]
+fn an_unreadable_batch_backup_is_replaced_before_retrying() {
+    let (root, access, owner) = older_database(false);
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .unwrap();
+    assert!(upgrade(&root, &access, &owner).is_err());
+    let damaged = listed(&root, &access).remove(0).filename;
+    let damaged_path = root.path().join("backups").join(&damaged);
+    fs::write(&damaged_path, b"damaged snapshot").unwrap();
+    let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+    assert!(!error.contains(&damaged), "{error}");
+    let fresh = listed(&root, &access)
+        .into_iter()
+        .find(|entry| entry.filename != damaged)
+        .unwrap();
+    assert!(error.contains(&fresh.filename), "{error}");
+    assert_eq!(
+        pending(&snapshot_access(&root, &access, &fresh.filename)),
+        1
+    );
+}
+
+#[test]
 fn backup_preflight_copy_and_verification_failures_prevent_migrations() {
     let (root, access, owner) = older_database(false);
     let error = space::with_available(0, || upgrade(&root, &access, &owner))

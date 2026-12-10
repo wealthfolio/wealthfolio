@@ -225,7 +225,7 @@ impl DbAccess {
             .map(|migration| migration.name().version().to_string())
             .unwrap_or_default();
         let reused = if existing {
-            snapshots::find_before_migration(backup_root, &batch)
+            snapshots::find_before_migration(self, backup_root, &batch)
                 .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?
         } else {
             None
