@@ -40,6 +40,11 @@ targetTemplates:
       - path: ../frontend/public/ticker-logos
         type: folder
         buildPhase: resources
+      # The add-on host page (scripts/build-addon-host.sh); see docs/addons.md.
+      - path: build/AddonHost
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       - package: WealthfolioKit
         product: WealthfolioKit
