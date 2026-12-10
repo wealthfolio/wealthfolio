@@ -58,20 +58,33 @@ beforeEach(() => {
   );
 });
 
-it("keeps the last check when rows are skipped or imported anyway", async () => {
+it("keeps the last check when rows are imported anyway", async () => {
   const context = await checkedDrafts();
   expect(isCurrent(context())).toBe(true);
 
-  act(() => context().dispatch(bulkSkipDrafts([0])));
   act(() => context().dispatch(bulkForceImportDrafts([1])));
 
-  expect(context().state.draftActivities.map((d) => d.status)).toEqual(["skipped", "valid"]);
+  expect(context().state.draftActivities[1].forceImport).toBe(true);
   expect(isCurrent(context())).toBe(true);
+});
+
+// Skipping can leave a row marked as a duplicate of the row just skipped.
+it("asks for a new check after rows are skipped", async () => {
+  const context = await checkedDrafts();
+
+  act(() => context().dispatch(bulkSkipDrafts([0])));
+
+  expect(context().state.draftActivities.map((d) => d.status)).toEqual(["skipped", "valid"]);
+  expect(isCurrent(context())).toBe(false);
 });
 
 it("asks for a new check after rows are unskipped", async () => {
   const context = await checkedDrafts();
   act(() => context().dispatch(bulkSkipDrafts([0, 1])));
+  await act(async () => {
+    await context().validateDrafts(context().state.draftActivities);
+  });
+  expect(isCurrent(context())).toBe(true);
 
   act(() => context().dispatch(bulkUnskipDrafts([0, 1])));
 
