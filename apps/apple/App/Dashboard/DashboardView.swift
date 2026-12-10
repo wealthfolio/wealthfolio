@@ -17,7 +17,7 @@ struct DashboardView: View {
         PagedView(selection: $page) {
             InvestmentsDashboard().tag(DashboardPage.investments)
             NetWorthDashboard(model: netWorth).tag(DashboardPage.netWorth)
-            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), systemImage: "cart")
+            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), image: "ph-hand-coins")
                 .tag(DashboardPage.spending)
         }
         .navigationTitle(L10n.t("dashboard:title"))
@@ -31,14 +31,13 @@ struct DashboardView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                ChipPicker(
+                PageSwitcher(
                     options: [
-                        (value: DashboardPage.investments, label: L10n.t("dashboard:tabs.investments")),
-                        (value: DashboardPage.netWorth, label: L10n.t("dashboard:tabs.net_worth")),
-                        (value: DashboardPage.spending, label: L10n.t("dashboard:tabs.spending")),
+                        (DashboardPage.investments, L10n.t("dashboard:tabs.investments"), "ph-trend-up"),
+                        (DashboardPage.netWorth, L10n.t("dashboard:tabs.net_worth"), "ph-wallet"),
+                        (DashboardPage.spending, L10n.t("dashboard:tabs.spending"), "ph-hand-coins"),
                     ],
-                    selection: $page,
-                    compact: true
+                    selection: $page
                 )
             }
         }

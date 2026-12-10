@@ -26,41 +26,73 @@ enum AppTab: Hashable {
 }
 
 /// The web phone app's tab bar: Dashboard, Insights, Holdings, Activities and
-/// More. On a phone the bar shows icons only; each keeps its name for
-/// VoiceOver, and the iPad sidebar shows the names.
+/// More, with its Phosphor icons. On a phone the bar shows icons only, each
+/// keeping its name for VoiceOver, and More opens a drawer; the iPad sidebar
+/// shows the names and lists More's destinations.
 struct MainTabView: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: AppTab = .dashboard
+    @State private var showsMore = false
+    /// What the More tab shows after a pick from the drawer.
+    @State private var moreDestination: MoreDestination?
+
+    /// On a phone, More opens the drawer instead of a tab of its own.
+    private var tabSelection: Binding<AppTab> {
+        Binding {
+            selection
+        } set: { tab in
+            if tab == .more, sizeClass == .compact {
+                showsMore = true
+            } else {
+                selection = tab
+            }
+        }
+    }
 
     var body: some View {
         // Standard TabView: Liquid Glass tab bar on iOS 26, sidebar-adaptable on iPad and Mac.
-        TabView(selection: $selection) {
+        TabView(selection: tabSelection) {
             Tab(value: AppTab.dashboard) {
                 NavigationStack { DashboardView() }
             } label: {
-                TabLabel(L10n.t("common:dashboard"), systemImage: "chart.pie")
+                TabLabel(L10n.t("common:dashboard"), image: "ph-dashboard")
             }
             Tab(value: AppTab.insights) {
                 NavigationStack { InsightsView() }
             } label: {
-                TabLabel(L10n.t("common:insights"), systemImage: "chart.bar.xaxis")
+                TabLabel(L10n.t("common:insights"), image: "ph-insights")
             }
             Tab(value: AppTab.holdings) {
                 NavigationStack { HoldingsView() }
             } label: {
-                TabLabel(L10n.t("common:holdings"), systemImage: "square.stack.3d.up")
+                TabLabel(L10n.t("common:holdings"), image: "ph-holdings")
             }
             Tab(value: AppTab.activities) {
                 NavigationStack { ActivitiesView() }
             } label: {
-                TabLabel(L10n.t("common:activities"), systemImage: "arrow.left.arrow.right")
+                TabLabel(L10n.t("common:activities"), image: "ph-activities")
             }
             Tab(value: AppTab.more) {
-                NavigationStack { MoreView() }
+                NavigationStack {
+                    if sizeClass == .compact, let moreDestination {
+                        moreDestination.screen
+                    } else {
+                        MoreView()
+                    }
+                }
+                .id(moreDestination)
             } label: {
-                TabLabel(L10n.t("common:layout.more"), systemImage: "circle.grid.2x2")
+                TabLabel(L10n.t("common:layout.more"), image: "ph-more")
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .sheet(isPresented: $showsMore) {
+            MoreDrawer(current: selection == .more ? moreDestination : nil) { destination in
+                moreDestination = destination
+                selection = .more
+                showsMore = false
+            }
+        }
     }
 }
 
@@ -68,19 +100,19 @@ struct MainTabView: View {
 private struct TabLabel: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
-    let systemImage: String
+    let image: String
 
-    init(_ title: String, systemImage: String) {
+    init(_ title: String, image: String) {
         self.title = title
-        self.systemImage = systemImage
+        self.image = image
     }
 
     var body: some View {
         if sizeClass == .compact {
-            Image(systemName: systemImage)
+            Image(image)
                 .accessibilityLabel(Text(verbatim: title))
         } else {
-            Label(title, systemImage: systemImage)
+            Label(title, image: image)
         }
     }
 }
@@ -95,64 +127,140 @@ struct InsightsView: View {
 
     var body: some View {
         PagedView(selection: $page) {
-            NotInNativeView(title: L10n.t("insights:insights.tab_overview"), systemImage: "chart.pie")
+            NotInNativeView(title: L10n.t("insights:insights.tab_overview"), image: "ph-chart-pie")
                 .tag(InsightsPage.overview)
             PerformanceView().tag(InsightsPage.performance)
-            NotInNativeView(title: L10n.t("insights:insights.tab_income"), systemImage: "banknote")
+            NotInNativeView(title: L10n.t("insights:insights.tab_income"), image: "ph-hand-coins")
                 .tag(InsightsPage.income)
-            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), systemImage: "cart")
+            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), image: "ph-wallet")
                 .tag(InsightsPage.spending)
         }
         .navigationTitle(L10n.t("common:insights"))
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                ChipPicker(
+                PageSwitcher(
                     options: [
-                        (value: InsightsPage.overview, label: L10n.t("insights:insights.tab_overview")),
-                        (value: InsightsPage.performance, label: L10n.t("insights:insights.tab_performance")),
-                        (value: InsightsPage.income, label: L10n.t("insights:insights.tab_income")),
-                        (value: InsightsPage.spending, label: L10n.t("dashboard:tabs.spending")),
+                        (InsightsPage.overview, L10n.t("insights:insights.tab_overview"), "ph-chart-pie"),
+                        (InsightsPage.performance, L10n.t("insights:insights.tab_performance"), "ph-trend-up"),
+                        (InsightsPage.income, L10n.t("insights:insights.tab_income"), "ph-hand-coins"),
+                        (InsightsPage.spending, L10n.t("dashboard:tabs.spending"), "ph-wallet"),
                     ],
-                    selection: $page,
-                    compact: true
+                    selection: $page
                 )
             }
         }
     }
 }
 
-/// The web phone app's More menu: the destinations without a tab.
-struct MoreView: View {
+/// The destinations without a tab, in the web phone app's More menu.
+enum MoreDestination: CaseIterable, Identifiable {
+    case goals, assistant, connect, settings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .goals: L10n.t("common:goals")
+        case .assistant: L10n.t("common:assistant")
+        case .connect: L10n.t("common:connect")
+        case .settings: L10n.t("common:settings")
+        }
+    }
+
+    var image: String {
+        switch self {
+        case .goals: "ph-goals"
+        case .assistant: "ph-assistant"
+        case .connect: "ph-connect"
+        case .settings: "ph-settings"
+        }
+    }
+
+    @MainActor @ViewBuilder
+    var screen: some View {
+        switch self {
+        case .settings:
+            SettingsView()
+        case .goals, .assistant, .connect:
+            NotInNativeView(title: title, image: image)
+                .navigationTitle(title)
+        }
+    }
+}
+
+/// The web phone app's More drawer: a card from the bottom edge with a big
+/// title, a round close button and one row per destination.
+private struct MoreDrawer: View {
+    let current: MoreDestination?
+    let select: (MoreDestination) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var height: CGFloat = 440
+
     var body: some View {
-        List {
-            Section {
-                NavigationLink {
-                    NotInNativeView(title: L10n.t("common:goals"), systemImage: "target")
-                        .navigationTitle(L10n.t("common:goals"))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(L10n.t("common:layout.more"))
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Button {
+                    dismiss()
                 } label: {
-                    Label(L10n.t("common:goals"), systemImage: "target")
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Theme.secondary))
                 }
-                NavigationLink {
-                    NotInNativeView(title: L10n.t("common:assistant"), systemImage: "sparkles")
-                        .navigationTitle(L10n.t("common:assistant"))
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("common:layout.close_more_menu"))
+            }
+            .padding(.top, 28)
+            .padding(.bottom, 8)
+
+            ForEach(MoreDestination.allCases) { destination in
+                Button {
+                    select(destination)
                 } label: {
-                    Label(L10n.t("common:assistant"), systemImage: "sparkles")
+                    HStack(spacing: 16) {
+                        Image(destination.image)
+                            .resizable()
+                            .frame(width: 28, height: 28)
+                        Text(verbatim: destination.title)
+                            .font(.title3.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.forward")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.mutedForeground.opacity(0.5))
+                    }
+                    .frame(height: 64)
+                    .contentShape(Rectangle())
                 }
-                NavigationLink {
-                    NotInNativeView(title: L10n.t("common:connect"), systemImage: "link")
-                        .navigationTitle(L10n.t("common:connect"))
-                } label: {
-                    Label(L10n.t("common:connect"), systemImage: "link")
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(destination == current ? .isSelected : [])
+                if destination != MoreDestination.allCases.last {
+                    Divider().overlay(Theme.border)
                 }
             }
-            Section {
-                NavigationLink { AccountsView() } label: {
-                    Label(L10n.t("native:accounts"), systemImage: "building.columns")
-                }
-                NavigationLink { SettingsView() } label: {
-                    Label(L10n.t("common:settings"), systemImage: "gearshape")
-                }
+        }
+        .foregroundStyle(Theme.foreground)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.card)
+        .presentationCornerRadius(32)
+    }
+}
+
+/// More's destinations as a list, for the iPad and Mac sidebar.
+struct MoreView: View {
+    var body: some View {
+        List(MoreDestination.allCases) { destination in
+            NavigationLink {
+                destination.screen
+            } label: {
+                Label(destination.title, image: destination.image)
             }
         }
         .tint(Theme.foreground)

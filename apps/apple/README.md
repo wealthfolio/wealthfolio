@@ -30,6 +30,7 @@ apps/apple/
     build-xcframework.sh      Rust → XCFramework and Swift bindings (macOS)
     generate-swift-bindings.sh  bindings only (any host)
     generate-string-catalog.py  web locales → Localizable.xcstrings
+    generate-icons.py         web's Phosphor icons → Assets.xcassets/Phosphor (committed)
 ```
 
 ## Build and run on a Mac
