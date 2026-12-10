@@ -76,6 +76,11 @@ public final class AppModel {
         }
     }
 
+    /// Closes the open profile's database as the app terminates. Blocking.
+    public func releaseForExit() {
+        session?.releaseForExit()
+    }
+
     /// Opens the chosen profile, asking for its password first when it has one.
     public func choose(_ profile: ProfileInfo) async {
         if profile.lockEnabled {

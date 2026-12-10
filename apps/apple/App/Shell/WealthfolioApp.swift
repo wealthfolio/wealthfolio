@@ -1,12 +1,33 @@
 import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 @main
 struct WealthfolioApp: App {
-    @State private var app = AppModel()
+    @State private var app: AppModel
     @State private var addons = AddonHost()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let app = AppModel()
+        _app = State(initialValue: app)
+        // Registered here, not on a view: on Mac the app can quit with no
+        // window open. Posted on the main thread, so the database is closed
+        // before the process exits.
+        #if os(macOS)
+        let terminating = NSApplication.willTerminateNotification
+        #else
+        let terminating = UIApplication.willTerminateNotification
+        #endif
+        _ = NotificationCenter.default.addObserver(forName: terminating, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { app.releaseForExit() }
+        }
+    }
 
     var body: some Scene {
         WindowGroup {

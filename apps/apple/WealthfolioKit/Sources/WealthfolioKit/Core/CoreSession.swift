@@ -67,6 +67,13 @@ public final class CoreSession: Sendable {
         core.setEventListener(listener: CoreEventRelay(continuation: continuation))
     }
 
+    /// Closes the database before the process exits, waiting at most a few
+    /// seconds; the core answers `Cancelled` afterwards. An encrypted pool
+    /// still open at exit can crash the app, as it did on desktop (#1890).
+    public func releaseForExit() {
+        core.releaseForExit()
+    }
+
     /// Opens a profile's database (creating and migrating it on first launch)
     /// off the main thread. With no `profileId` the only profile opens, as on
     /// desktop; otherwise `BridgeError.Profile` says what is needed.
