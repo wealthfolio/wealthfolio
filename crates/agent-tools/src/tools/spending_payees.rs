@@ -126,7 +126,7 @@ fn payee_rows(
                 spent: usage.spent,
                 income: usage.income,
                 last_date: (usage.transaction_count > 0).then_some(usage.last_date),
-                imported_names: usage.imported_names.into_iter().take(3).collect(),
+                imported_names: usage.imported_names,
                 missing_rates: usage.missing_rates,
             }
         })
@@ -140,6 +140,10 @@ fn payee_rows(
             })
         })
         .collect();
+    // The query searches every imported name; the reply shows the top three.
+    for row in &mut rows {
+        row.imported_names.truncate(3);
+    }
     rows.sort_by(|a, b| {
         let order = match sort {
             "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
@@ -939,6 +943,18 @@ mod tests {
         assert!(payee_rows(&directory(), Vec::new(), Some("cost"), "name")
             .iter()
             .any(|row| row.id == "p-costco"));
+    }
+
+    #[test]
+    fn query_matches_an_imported_name_past_the_three_shown() {
+        let mut amazon = usage("p-amazon", 5, 50.0, "2026-11-02T00:00:00Z");
+        amazon.imported_names = ["AMZN MKTP US", "AMAZON.COM", "AMZN DIGITAL", "AMAZON PRIME"]
+            .map(String::from)
+            .to_vec();
+        let rows = payee_rows(&directory(), vec![amazon], Some("prime"), "spent");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "p-amazon");
+        assert_eq!(rows[0].imported_names.len(), 3);
     }
 
     #[test]
