@@ -25,6 +25,7 @@ import { useCategorizationRuleMutations } from "../hooks/use-categorization-rule
 import { useCreatePayee } from "../hooks/use-payees";
 import { useRuleFormOptions } from "../hooks/use-rule-form-options";
 import { invalidateSpendingCaches } from "../lib/invalidation";
+import { OFFER_TOAST_CLASS } from "../lib/toast";
 import type { CashActivity } from "../types/cash-activity";
 import type { PayeeSummary } from "../types/payee";
 import { RuleEditModal } from "./rule-edit-modal";
@@ -96,6 +97,7 @@ export function useTransactionFollowUps() {
         toast(t("spending:followUp.category", { name: payee.name }), {
           id: CATEGORY_OFFER,
           duration: OFFER_DURATION,
+          className: OFFER_TOAST_CLASS,
           action: {
             label: t("spending:followUp.createRule"),
             onClick: () => setRule({ payee, category }),
@@ -130,6 +132,7 @@ export function useTransactionFollowUps() {
         toast(t("spending:followUp.payee", { count: activities.length }), {
           id: PAYEE_OFFER,
           duration: OFFER_DURATION,
+          className: OFFER_TOAST_CLASS,
           action: {
             label: t("spending:followUp.review"),
             onClick: () => setOffer({ payee, activities }),
