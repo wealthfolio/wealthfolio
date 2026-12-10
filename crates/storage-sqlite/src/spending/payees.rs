@@ -406,9 +406,21 @@ impl PayeeRepositoryTrait for PayeeRepository {
         let payee = self
             .writer
             .exec_tx(move |tx| {
-                let directory = load_directory(tx.conn())?;
-                if let Some(existing) = directory.find_by_name(&new_payee.name) {
-                    return Ok(existing.clone());
+                // Only a payee with the name, shown or merged, can be found,
+                // so a new name, the usual case, skips reading every payee.
+                let named = spending_payees::table
+                    .filter(
+                        spending_payees::normalized_name.eq(normalize_payee_name(&new_payee.name)),
+                    )
+                    .select(spending_payees::id)
+                    .first::<String>(tx.conn())
+                    .optional()
+                    .map_err(StorageError::from)?;
+                if named.is_some() {
+                    let directory = load_directory(tx.conn())?;
+                    if let Some(existing) = directory.find_by_name(&new_payee.name) {
+                        return Ok(existing.clone());
+                    }
                 }
                 create_payee(tx, new_payee)
             })
