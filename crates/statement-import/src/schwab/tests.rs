@@ -897,74 +897,76 @@ fn reads_the_public_samples() {
     let Ok(root) = std::env::var("SCHWAB_SAMPLES") else {
         return;
     };
-    let mut histories = 0;
+    // The CSVs in the folder and in its subfolders.
+    let mut paths = Vec::new();
     for entry in std::fs::read_dir(&root).expect("samples directory") {
-        let folder = entry.expect("entry").path();
-        let Ok(files) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for file in files {
-            let path = file.expect("entry").path();
-            if path.extension().and_then(|e| e.to_str()) != Some("csv") {
-                continue;
-            }
-            let bytes = std::fs::read(&path).expect("sample");
-            let content: String = match String::from_utf8(bytes.clone()) {
-                Ok(text) => text.trim_start_matches('\u{feff}').to_string(),
-                // Windows-1252: these samples hold only Latin-1 letters and
-                // the ellipsis, which the test reads as a space.
-                Err(_) => bytes
-                    .iter()
-                    .map(|&b| if b == 0x85 { ' ' } else { char::from(b) })
-                    .collect(),
-            };
-            if content.trim().is_empty() {
-                continue;
-            }
-            let (headers, rows) = table(&content);
-            let input = StatementInput::Table(StatementTable {
-                headers: &headers,
-                rows: &rows,
-            });
-            if !SchwabImporter.detect(&input) {
-                continue;
-            }
-            histories += 1;
-            let result = SchwabImporter.interpret(&input);
-            let skipped = result
-                .diagnostics
-                .iter()
-                .filter(|d| matches!(d, Diagnostic::Skipped { .. }))
-                .count();
-            assert_eq!(
-                result.rows.len() + skipped,
-                rows.len(),
-                "{}",
-                path.display()
-            );
-            let review = result.rows.iter().filter(|row| row.kind.is_none()).count();
-            let actions: std::collections::BTreeSet<&str> = result
-                .diagnostics
-                .iter()
-                .filter_map(|d| match d {
-                    Diagnostic::UnknownType { raw, .. } => Some(raw.as_str()),
-                    _ => None,
-                })
-                .collect();
-            let undated = result.rows.iter().filter(|row| row.date.is_none()).count();
-            println!(
-                "{}: {} rows, {} in review {:?}, {} skipped, {} undated",
-                path.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default(),
-                result.rows.len(),
-                review,
-                actions,
-                skipped,
-                undated
-            );
-            assert_eq!(undated, 0, "{}", path.display());
+        let path = entry.expect("entry").path();
+        match std::fs::read_dir(&path) {
+            Ok(files) => paths.extend(files.map(|file| file.expect("entry").path())),
+            Err(_) => paths.push(path),
         }
+    }
+    let mut histories = 0;
+    for path in paths {
+        if path.extension().and_then(|e| e.to_str()) != Some("csv") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("sample");
+        let content: String = match String::from_utf8(bytes.clone()) {
+            Ok(text) => text.trim_start_matches('\u{feff}').to_string(),
+            // Windows-1252: these samples hold only Latin-1 letters and
+            // the ellipsis, which the test reads as a space.
+            Err(_) => bytes
+                .iter()
+                .map(|&b| if b == 0x85 { ' ' } else { char::from(b) })
+                .collect(),
+        };
+        if content.trim().is_empty() {
+            continue;
+        }
+        let (headers, rows) = table(&content);
+        let input = StatementInput::Table(StatementTable {
+            headers: &headers,
+            rows: &rows,
+        });
+        if !SchwabImporter.detect(&input) {
+            continue;
+        }
+        histories += 1;
+        let result = SchwabImporter.interpret(&input);
+        let skipped = result
+            .diagnostics
+            .iter()
+            .filter(|d| matches!(d, Diagnostic::Skipped { .. }))
+            .count();
+        assert_eq!(
+            result.rows.len() + skipped,
+            rows.len(),
+            "{}",
+            path.display()
+        );
+        let review = result.rows.iter().filter(|row| row.kind.is_none()).count();
+        let actions: std::collections::BTreeSet<&str> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                Diagnostic::UnknownType { raw, .. } => Some(raw.as_str()),
+                _ => None,
+            })
+            .collect();
+        let undated = result.rows.iter().filter(|row| row.date.is_none()).count();
+        println!(
+            "{}: {} rows, {} in review {:?}, {} skipped, {} undated",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default(),
+            result.rows.len(),
+            review,
+            actions,
+            skipped,
+            undated
+        );
+        assert_eq!(undated, 0, "{}", path.display());
     }
     assert!(histories > 0, "no brokerage history under {root}");
 }
