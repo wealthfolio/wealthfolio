@@ -36,6 +36,8 @@ targetTemplates:
     type: application
     sources:
       - path: App
+      # The published app's Icon Composer icon (Liquid Glass), used in place.
+      - path: ../tauri/icons/AppIcon.icon
       # The web app's bundled ticker logos, read in place (see TickerLogo.swift).
       - path: ../frontend/public/ticker-logos
         type: folder
