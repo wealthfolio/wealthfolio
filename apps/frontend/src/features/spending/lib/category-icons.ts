@@ -5,9 +5,12 @@
  * `taxonomy_categories.icon`. This indirection keeps the stored data stable
  * while the UI can choose the concrete icon implementation centrally.
  */
-import { Icons, type Icon as PhosphorIcon } from "@wealthfolio/ui";
+import { Icons, type Icon } from "@wealthfolio/ui";
+import { Eye, Tag } from "lucide-react";
 
-const ICON_MAP: Record<string, PhosphorIcon> = {
+// Every icon here is Lucide, so categories share one style. `Icons.Eye` and
+// `Icons.Tag` are Phosphor, so those two come from lucide-react directly.
+const ICON_MAP: Record<string, Icon> = {
   AlertCircle: Icons.AlertCircle,
   Award: Icons.Award,
   Baby: Icons.Baby,
@@ -24,7 +27,7 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
   Calendar: Icons.Calendar,
   Camera: Icons.Camera,
   Candy: Icons.Candy,
-  Car: Icons.VehicleDuotone,
+  Car: Icons.Car,
   Carrot: Icons.Carrot,
   Cat: Icons.Cat,
   Church: Icons.Church,
@@ -40,9 +43,10 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
   Drama: Icons.Drama,
   Droplet: Icons.Droplet,
   Dumbbell: Icons.Dumbbell,
-  Eye: Icons.Eye,
+  Eye,
   FileText: Icons.FileText,
   Film: Icons.Film,
+  Folder: Icons.Folder,
   Footprints: Icons.Footprints,
   Fuel: Icons.Fuel,
   Gamepad2: Icons.Gamepad2,
@@ -55,7 +59,7 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
   HandHeart: Icons.HandHeart,
   Headphones: Icons.Headphones,
   Heart: Icons.Heart,
-  Home: Icons.House,
+  Home: Icons.Home,
   Hospital: Icons.Hospital,
   IceCreamCone: Icons.IceCreamCone,
   KeyRound: Icons.KeyRound,
@@ -88,11 +92,12 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
   Smartphone: Icons.Smartphone,
   Smile: Icons.Smile,
   Sofa: Icons.Sofa,
+  Sparkles: Icons.SparklesOutline,
   SprayCan: Icons.SprayCan,
   Sprout: Icons.Sprout,
   Stethoscope: Icons.Stethoscope,
   Syringe: Icons.Syringe,
-  Tag: Icons.Tag,
+  Tag,
   Target: Icons.Target,
   Tent: Icons.Tent,
   Ticket: Icons.Ticket,
@@ -104,6 +109,7 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
   Umbrella: Icons.Umbrella,
   User: Icons.User,
   UtensilsCrossed: Icons.UtensilsCrossed,
+  Wallet: Icons.Wallet,
   WashingMachine: Icons.WashingMachine,
   Wifi: Icons.Wifi,
   Wine: Icons.Wine,
@@ -111,9 +117,9 @@ const ICON_MAP: Record<string, PhosphorIcon> = {
 };
 
 /** Resolve a stored Lucide-style icon name to an app icon component (Tag fallback). */
-export function resolveCategoryIcon(name: string | null | undefined): PhosphorIcon {
+export function resolveCategoryIcon(name: string | null | undefined): Icon {
   if (name && ICON_MAP[name]) return ICON_MAP[name];
-  return Icons.Tag;
+  return Tag;
 }
 
 /** All known category icon name keys (the same names the seeds use). */
