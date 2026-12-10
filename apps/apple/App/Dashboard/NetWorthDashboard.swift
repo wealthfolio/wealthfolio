@@ -24,7 +24,8 @@ struct NetWorthDashboard: View {
                         VStack(spacing: 12) {
                             ValueChart(
                                 points: snapshot.history.points.chartPoints,
-                                format: { app.formatter.compactAmount($0, currency: snapshot.summary.currency) }
+                                format: { app.formatter.compactAmount($0, currency: snapshot.summary.currency) },
+                                color: Theme.netWorth
                             )
                             .frame(height: 240)
                             PeriodPicker(period: $model.period)
@@ -52,7 +53,7 @@ struct NetWorthDashboard: View {
                         .padding(.horizontal, Theme.pageInset)
                         .padding(.bottom, 24)
                     }
-                    .dashboardWash(negative: snapshot.summary.netWorth < 0, minHeight: height - headerHeight)
+                    .dashboardWash(Theme.netWorth, minHeight: height - headerHeight)
                 }
             }
         }

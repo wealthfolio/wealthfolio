@@ -24,6 +24,9 @@ struct ValueChart: View {
     /// The tooltip's amounts on a Mac; `format` when not given.
     var tooltipFormat: ((Decimal) -> String)?
     var showsAxis = false
+    /// One colour for the line, fill and marker, as the web's Net Worth
+    /// chart has; nil for gain above zero and loss below.
+    var color: Color?
 
     @State private var selectedDate: Date?
 
@@ -44,6 +47,9 @@ struct ValueChart: View {
 
     /// Top-to-bottom: gain above zero, loss below.
     private var lineStyle: LinearGradient {
+        if let color {
+            return LinearGradient(colors: [color], startPoint: .top, endPoint: .bottom)
+        }
         let range = domain
         let zero = range.upperBound <= 0 ? 0 : range.lowerBound >= 0 ? 1 : range.upperBound / (range.upperBound - range.lowerBound)
         return LinearGradient(
@@ -58,7 +64,7 @@ struct ValueChart: View {
         )
     }
 
-    private var fillColor: Color { (values.last ?? 0) < 0 ? Theme.loss : Theme.gain }
+    private var fillColor: Color { color ?? ((values.last ?? 0) < 0 ? Theme.loss : Theme.gain) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -113,7 +119,7 @@ struct ValueChart: View {
                     y: .value("Value", value)
                 )
                 .symbolSize(40)
-                .foregroundStyle(value < 0 ? Theme.loss : Theme.gain)
+                .foregroundStyle(color ?? (value < 0 ? Theme.loss : Theme.gain))
                 #if os(macOS)
                 .annotation(
                     position: .top,

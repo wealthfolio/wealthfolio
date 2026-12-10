@@ -113,7 +113,7 @@ struct InvestmentsDashboard: View {
                     .padding(.horizontal, Theme.pageInset)
                     .padding(.bottom, 24)
             }
-            .dashboardWash(negative: snapshot.valuation.totalValue < 0, minHeight: washHeight)
+            .dashboardWash(snapshot.valuation.totalValue < 0 ? Theme.loss : Theme.gain, minHeight: washHeight)
         }
     }
 
@@ -146,7 +146,7 @@ struct InvestmentsDashboard: View {
                 .padding(.bottom, 32)
             }
             .padding(.top, 12)
-            .dashboardWash(negative: snapshot.valuation.totalValue < 0, minHeight: washHeight)
+            .dashboardWash(snapshot.valuation.totalValue < 0 ? Theme.loss : Theme.gain, minHeight: washHeight)
         }
     }
 

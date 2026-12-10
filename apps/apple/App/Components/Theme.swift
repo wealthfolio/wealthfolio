@@ -20,6 +20,9 @@ enum Theme {
     static let primaryForeground = Color(light: 0xFFFFFF, dark: 0x0B0B0B)
     static let gain = Color(light: 0x357941, dark: 0x86C09C)
     static let loss = Color(light: 0xB3261E, dark: 0xF08A7E)
+    /// The net-worth line and wash: the web Classic theme's `--net-worth`
+    /// gold, neither gain nor loss.
+    static let netWorth = Color(light: 0xAD8301, dark: 0xD0A215)
     static let warning = Color(light: 0x8A5A12, dark: 0xE8B262)
     /// Statuses and errors. Gain and loss share these hues today but are kept
     /// apart, as on the web, so a red-up gain setting can swap only them.
