@@ -2,7 +2,8 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-/// An amount that respects privacy mode.
+/// An amount that respects privacy mode. A new value rolls its digits into
+/// place, as the web's NumberFlow does.
 struct AmountText: View {
     @Environment(AppModel.self) private var app
     let value: Decimal?
@@ -14,7 +15,8 @@ struct AmountText: View {
         let text = signed ? formatter.signedAmount(value, currency: currency) : formatter.amount(value, currency: currency)
         Text(text)
             .monospacedDigit()
-            .contentTransition(.numericText())
+            .contentTransition(.numericText(value: value.map { NSDecimalNumber(decimal: $0).doubleValue } ?? 0))
+            .animation(.snappy, value: text)
             .accessibilityLabel(app.hidesAmounts ? L10n.t("native:hidden_amount") : text)
     }
 }
@@ -45,6 +47,9 @@ struct GainText: View {
         .lineLimit(1)
         .fixedSize(horizontal: false, vertical: true)
         .monospacedDigit()
+        .contentTransition(.numericText(value: (amount ?? percent).map { NSDecimalNumber(decimal: $0).doubleValue } ?? 0))
+        .animation(.snappy, value: amount)
+        .animation(.snappy, value: percent)
         .foregroundStyle(GainText.color(for: amount ?? percent))
     }
 
