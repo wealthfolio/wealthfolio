@@ -150,10 +150,10 @@ impl PayeeRepositoryTrait for MemoryPayees {
         &self,
         activity_ids: &[String],
         payee_id: String,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         self.check(&self.fail_writes)?;
         let directory = self.snapshot();
-        let mut count = 0;
+        let mut set = Vec::new();
         for activity_id in activity_ids {
             let current = self.links.lock().unwrap().get(activity_id).cloned();
             if !accepts_automatic_payee(current.as_ref(), &directory, false) {
@@ -166,9 +166,9 @@ impl PayeeRepositoryTrait for MemoryPayees {
                 name.as_deref(),
                 PAYEE_SOURCE_MANUAL,
             );
-            count += 1;
+            set.push(activity_id.clone());
         }
-        Ok(count)
+        Ok(set)
     }
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()> {
         self.check(&self.fail_writes)?;

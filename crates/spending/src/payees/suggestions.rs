@@ -139,16 +139,30 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
     // user's or the app's words, not the merchant's, once a merchant was
     // named before them. A bracket before the merchant, as the phone number
     // in `SQ *(555) PIZZA`, is left out on its own.
-    let text = text.split(" · ").next().unwrap_or_default();
-    if let Some(at) = text.find(['(', '[']) {
-        if let Some(payee) = suggested_payee(&text[..at]) {
-            return Some(payee);
+    let mut rest = text.split(" · ").next().unwrap_or_default();
+    let mut kept = String::new();
+    while let Some(at) = rest.find(['(', '[']) {
+        kept.push_str(&rest[..at]);
+        if names_something(&rest[..at]) {
+            if let Some(payee) = payee_named(&kept) {
+                return Some(payee);
+            }
         }
-        let end = text[at..]
-            .find([')', ']'])
-            .map_or(text.len(), |close| at + close + 1);
-        return suggested_payee(&format!("{} {}", &text[..at], &text[end..]));
+        kept.push(' ');
+        rest = after_bracket(&rest[at..]);
     }
+    kept.push_str(rest);
+    payee_named(&kept)
+}
+
+/// What follows the bracketed part this text starts with: nothing when it is
+/// never closed.
+fn after_bracket(text: &str) -> &str {
+    text.find([')', ']']).map_or("", |close| &text[close + 1..])
+}
+
+/// [`suggested_payee`] for a text without a note or brackets.
+fn payee_named(text: &str) -> Option<SuggestedPayee> {
     let text = text.to_lowercase();
     let raw: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c == '*' || c == '#')
@@ -231,6 +245,15 @@ pub fn suggested_payee(text: &str) -> Option<SuggestedPayee> {
 /// `TRANSFERRED TO SAVINGS` or `E-TRANSFER ROSS SMITH` do: what it names may
 /// be one of the user's own accounts.
 pub fn is_transfer_text(text: &str) -> bool {
+    // Brackets hold the bank's or the app's details, as `[card 4021]`.
+    let mut rest = text;
+    let mut text = String::new();
+    while let Some(at) = rest.find(['(', '[']) {
+        text.push_str(&rest[..at]);
+        text.push(' ');
+        rest = after_bracket(&rest[at..]);
+    }
+    text.push_str(rest);
     let text = text.to_lowercase();
     text.split(|c: char| c.is_whitespace() || c == '*' || c == '#')
         .map(clean)
@@ -406,6 +429,9 @@ mod tests {
         ] {
             assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
         }
+        // However many there are, one at a time.
+        let many = format!("{}BEAN CAFE", "[ref 1] ".repeat(50_000));
+        assert_eq!(suggested_payee_name(&many).as_deref(), Some("Bean Cafe"));
     }
 
     #[test]
@@ -580,6 +606,7 @@ mod tests {
             "Online Transfer to CHK ...0042",
             "INTERAC E-TRANSFER 123456 ROSS SMITH",
             "POS XFER *JOHN",
+            "[card 4021] TRANSFERRED TO SAVINGS",
         ] {
             assert!(is_transfer_text(text), "{text:?}");
         }

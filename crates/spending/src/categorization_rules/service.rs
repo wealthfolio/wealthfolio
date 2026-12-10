@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::PoisonError;
 
 use crate::cash_activities::model::{CashFlowBucket, TransferLinkStatus};
 use crate::cash_activities::{CashActivity, CashActivityServiceTrait};
@@ -39,10 +39,10 @@ pub struct CategorizationRulesService {
     /// Serializes reruns against each other. Current manual/split protection
     /// is enforced independently inside the shared assignment writer.
     rerun_lock: Arc<Mutex<()>>,
-    /// Whether a run after a rule change is waiting for `rerun_lock`. It reads
-    /// the rules once it has the lock, so it covers the changes made while it
-    /// waits.
-    rule_change_run_waiting: AtomicBool,
+    /// The accounts of the run after a rule change that is waiting for
+    /// `rerun_lock`, if one is. It reads the rules once it has the lock, so it
+    /// covers the changes made while it waits, over all their accounts.
+    rule_change_run_waiting: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 /// What a payee pass writes.
@@ -154,7 +154,7 @@ impl CategorizationRulesService {
             assignment_service,
             payees,
             rerun_lock: Arc::new(Mutex::new(())),
-            rule_change_run_waiting: AtomicBool::new(false),
+            rule_change_run_waiting: std::sync::Mutex::new(None),
         }
     }
 
@@ -355,19 +355,39 @@ impl CategorizationRulesService {
 
     /// The run after rules were created, edited or deleted, over these
     /// accounts, as [`Self::rerun_detailed`] with only uncategorized rows. None
-    /// when such a run is already waiting: that one sees this change too, so
-    /// creating many rules at once runs the rules once more, not once each.
+    /// when such a run is already waiting: that one sees this change too, and
+    /// takes these accounts, so creating many rules at once runs the rules once
+    /// more, not once each.
     pub async fn rerun_after_rule_change(
         &self,
         account_ids: &[String],
     ) -> Result<Option<super::model::CategorizationRunSummary>> {
-        if account_ids.is_empty() || self.rule_change_run_waiting.swap(true, Ordering::SeqCst) {
+        if account_ids.is_empty() {
             return Ok(None);
+        }
+        {
+            let mut waiting = self.waiting_rule_change_run();
+            if let Some(waiting) = waiting.as_mut() {
+                for id in account_ids {
+                    if !waiting.contains(id) {
+                        waiting.push(id.clone());
+                    }
+                }
+                return Ok(None);
+            }
+            *waiting = Some(account_ids.to_vec());
         }
         let _guard = self.rerun_lock.lock().await;
         // Changes from here on wait for a run of their own.
-        self.rule_change_run_waiting.store(false, Ordering::SeqCst);
-        self.rerun_locked(account_ids, true).await.map(Some)
+        let account_ids = self.waiting_rule_change_run().take().unwrap_or_default();
+        self.rerun_locked(&account_ids, true).await.map(Some)
+    }
+
+    fn waiting_rule_change_run(&self) -> std::sync::MutexGuard<'_, Option<Vec<String>>> {
+        // Nothing panics while it is held.
+        self.rule_change_run_waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn rerun_locked(
@@ -2097,7 +2117,10 @@ mod tests {
             rules: Mutex::new(vec![rule]),
         });
         let activity_repo = Arc::new(MockActivityRepo {
-            activities: vec![mk_activity("act1", "acct1", "AMAZON ORDER #123")],
+            activities: vec![
+                mk_activity("act1", "acct1", "AMAZON ORDER #123"),
+                mk_activity("act2", "acct2", "AMAZON ORDER #456"),
+            ],
             assignments: vec![],
         });
         let assignment_service = Arc::new(ActivityTaxonomyAssignmentService::new(Arc::new(
@@ -2118,16 +2141,20 @@ mod tests {
             let (svc, accounts) = (svc.clone(), accounts.clone());
             async move { svc.rerun_after_rule_change(&accounts).await }
         });
-        while !svc.rule_change_run_waiting.load(Ordering::SeqCst) {
+        while svc.waiting_rule_change_run().is_none() {
             tokio::task::yield_now().await;
         }
         for _ in 0..3 {
             let skipped = svc.rerun_after_rule_change(&accounts).await.unwrap();
             assert!(skipped.is_none(), "the waiting run covers this change");
         }
+        // An account opted in meanwhile joins the waiting run.
+        let both = vec!["acct1".to_string(), "acct2".to_string()];
+        let skipped = svc.rerun_after_rule_change(&both).await.unwrap();
+        assert!(skipped.is_none(), "the waiting run covers this change");
         drop(running);
         let ran = waiting.await.unwrap().unwrap();
-        assert_eq!(ran.map(|summary| summary.matched), Some(1));
+        assert_eq!(ran.map(|summary| summary.matched), Some(2));
 
         let after = svc.rerun_after_rule_change(&accounts).await.unwrap();
         assert!(after.is_some(), "a change after the run started runs again");

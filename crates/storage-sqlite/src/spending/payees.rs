@@ -623,15 +623,15 @@ impl PayeeRepositoryTrait for PayeeRepository {
         &self,
         activity_ids: &[String],
         payee_id: String,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         let activity_ids = activity_ids.to_vec();
-        let count = self
+        let set = self
             .writer
             .exec_tx(move |tx| {
                 let directory = load_directory(tx.conn())?;
                 let payee_id = require_payee(&directory, &payee_id)?;
                 let now = chrono::Utc::now().to_rfc3339();
-                let mut count = 0;
+                let mut set = Vec::new();
                 for activity_id in activity_ids {
                     let existing = find_link(tx.conn(), &activity_id)?;
                     let current = existing.clone().map(ActivityPayee::from);
@@ -641,13 +641,13 @@ impl PayeeRepositoryTrait for PayeeRepository {
                         continue;
                     }
                     let payee_id = Some(payee_id.clone());
-                    save_link(tx, &by_hand(existing, activity_id, payee_id, &now))?;
-                    count += 1;
+                    save_link(tx, &by_hand(existing, activity_id.clone(), payee_id, &now))?;
+                    set.push(activity_id);
                 }
-                Ok(count)
+                Ok(set)
             })
             .await?;
-        Ok(count)
+        Ok(set)
     }
 
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()> {

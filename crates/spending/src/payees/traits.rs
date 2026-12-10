@@ -33,12 +33,12 @@ pub trait PayeeRepositoryTrait: Send + Sync {
     /// imported name is kept.
     async fn set_manual(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()>;
     /// [`Self::set_manual`] for the rows that are still unresolved when it
-    /// writes. Returns how many it set.
+    /// writes. Returns the ones it set.
     async fn set_manual_if_unresolved(
         &self,
         activity_ids: &[String],
         payee_id: String,
-    ) -> Result<usize>;
+    ) -> Result<Vec<String>>;
     /// Makes the rows unresolved again, so the next pass can assign a payee.
     async fn resume_automatic(&self, activity_ids: &[String]) -> Result<()>;
     /// Puts back what the rows held before the user cleared their payee: the
