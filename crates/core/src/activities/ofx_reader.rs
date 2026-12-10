@@ -28,9 +28,21 @@ pub fn looks_like_ofx(content: &[u8]) -> bool {
     let head = decode(&content[..content.len().min(SNIFF_BYTES)]).to_ascii_uppercase();
     let start = head.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
     start.starts_with("OFXHEADER")
-        || start.starts_with("<OFX>")
+        || opens_ofx_root(start)
         || start.starts_with("<?OFX")
-        || (start.starts_with("<?XML") && (head.contains("<?OFX") || head.contains("<OFX>")))
+        || (start.starts_with("<?XML")
+            && (head.contains("<?OFX")
+                || head
+                    .match_indices("<OFX")
+                    .any(|(at, _)| opens_ofx_root(&head[at..]))))
+}
+
+/// Whether the text opens with the `<OFX` root tag, closed or followed by
+/// whitespace, as the reader takes it (`<OFX>`, `<OFX >`).
+fn opens_ofx_root(text: &str) -> bool {
+    text.strip_prefix("<OFX")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|next| next == '>' || next.is_ascii_whitespace())
 }
 
 /// Reads the bank and credit card statements of an OFX file.
