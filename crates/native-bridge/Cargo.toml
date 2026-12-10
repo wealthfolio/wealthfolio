@@ -33,6 +33,9 @@ log = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 keyring-core = "1.0.0"

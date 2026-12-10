@@ -5,8 +5,8 @@
 //! services the first native screens use. The desktop and server apps each
 //! keep their own copy of that construction inside their app crates; see the
 //! crate README for the proposed extraction that would let all three share it.
-//! Not built here (deferred with their screens): AI, spending, goals, limits,
-//! health, broker/device sync, addons, exports.
+//! Not built here (deferred with their screens): AI, spending, limits,
+//! health, broker/device sync, exports.
 
 use std::sync::{Arc, RwLock};
 
@@ -14,12 +14,15 @@ use tokio::sync::mpsc;
 use wealthfolio_core::{
     accounts::AccountService,
     activities::{rebuild_pending_final_cash_accounts, run_final_cash_migration, ActivityService},
-    assets::{AssetClassificationService, AssetService},
+    addons::{AddonService, AddonStorageRepositoryTrait},
+    assets::{AlternativeAssetService, AssetClassificationService, AssetService},
     events::{DomainEvent, DomainEventSink},
     fx::{FxService, FxServiceTrait},
+    goals::{GoalService, GoalServiceTrait, GoalValuationServices},
     portfolio::{
         coordinator::{CoordinatorDeps, FactSources, PortfolioCoordinator, WindowCadence},
         holdings::{HoldingsService, HoldingsValuationService},
+        income::IncomeService,
         net_worth::NetWorthService,
         performance::PerformanceService,
         projection::ProjectionStoreTrait,
@@ -35,10 +38,12 @@ use wealthfolio_core::{
 use wealthfolio_storage_sqlite::{
     accounts::AccountRepository,
     activities::ActivityRepository,
+    addons::AddonStorageRepository,
     assets::{AlternativeAssetRepository, AssetRepository},
     custom_provider::CustomProviderSqliteRepository,
     db::{self, write_actor, WriteHandle, WriterTask},
     fx::FxRepository,
+    goals::GoalRepository,
     lots::LotsRepository,
     market_data::{MarketDataRepository, QuoteSyncStateRepository},
     portfolio::{
@@ -78,6 +83,14 @@ pub(crate) struct CoreContext {
     pub portfolio_service: Arc<PortfolioService>,
     pub portfolio_coordinator: Arc<PortfolioCoordinator>,
     pub net_worth_service: Arc<NetWorthService>,
+    pub taxonomy_service: Arc<TaxonomyService>,
+    pub income_service: Arc<IncomeService>,
+    pub alternative_asset_service: Arc<AlternativeAssetService>,
+    pub goal_service: Arc<dyn GoalServiceTrait>,
+    pub domain_event_sink: Arc<dyn DomainEventSink>,
+    pub addon_service: Arc<AddonService>,
+    pub secret_store: Arc<dyn SecretStore>,
+    pub rating_instance_id: String,
 }
 
 impl CoreContext {
@@ -151,7 +164,7 @@ pub(crate) async fn open(
     let (writer, writer_task) =
         write_actor::spawn_writer_with_outbox_observer(pool.as_ref().clone(), Arc::new(|| {}))?;
 
-    match build(pool, writer.clone(), secret_store).await {
+    match build(pool, writer.clone(), secret_store, data_dir).await {
         Ok((context, events)) => Ok(OpenedContext {
             context,
             events,
@@ -173,6 +186,7 @@ async fn build(
     pool: Arc<db::DbPool>,
     writer: WriteHandle,
     secret_store: Arc<dyn SecretStore>,
+    data_dir: &str,
 ) -> Result<Built, Box<dyn std::error::Error + Send + Sync>> {
     let settings_repository = Arc::new(SettingsRepository::new(pool.clone(), writer.clone()));
     let account_repository = Arc::new(AccountRepository::new(pool.clone(), writer.clone()));
@@ -199,6 +213,9 @@ async fn build(
     let settings = settings_service.get_settings()?;
     let base_currency = Arc::new(RwLock::new(settings.base_currency.clone()));
     let timezone = Arc::new(RwLock::new(settings.timezone.clone()));
+    let rating_instance_id = settings_service
+        .get_setting_value("instance_id")?
+        .ok_or_else(|| std::io::Error::other("Missing internal instance ID"))?;
 
     let custom_provider_repository = Arc::new(CustomProviderSqliteRepository::new(
         pool.clone(),
@@ -267,6 +284,13 @@ async fn build(
         asset_service.as_ref(),
     )
     .await?;
+
+    let income_service = Arc::new(IncomeService::new_with_timezone(
+        fx_service.clone(),
+        activity_repository.clone(),
+        base_currency.clone(),
+        timezone.clone(),
+    ));
 
     let snapshot_service = Arc::new(
         SnapshotService::new(
@@ -340,7 +364,17 @@ async fn build(
             valuation_repository.clone(),
             fx_service.clone(),
         )
-        .with_loan_payments(alternative_asset_repository, timezone.clone()),
+        .with_loan_payments(alternative_asset_repository.clone(), timezone.clone()),
+    );
+    let alternative_asset_service = Arc::new(
+        AlternativeAssetService::new(
+            alternative_asset_repository,
+            asset_repository.clone(),
+            quote_service.clone(),
+        )
+        .with_timezone(timezone.clone())
+        .with_event_sink(domain_event_sink.clone())
+        .with_fx_registration(fx_service.clone(), base_currency.clone()),
     );
 
     let performance_service = Arc::new(PerformanceService::new(
@@ -364,8 +398,31 @@ async fn build(
         .with_projection_store(projection_store),
     );
 
+    // Durable per-addon key-value storage, as on desktop. Add-on packages live
+    // under `<data_dir>/addons`, the same layout as the desktop app data dir.
+    let addon_storage_repository: Arc<dyn AddonStorageRepositoryTrait> =
+        Arc::new(AddonStorageRepository::new(pool.clone(), writer.clone()));
+    let addon_service = Arc::new(AddonService::new(
+        data_dir,
+        rating_instance_id.as_str(),
+        addon_storage_repository,
+    ));
+
     // Same retention as the desktop app; the outbox only matters once device
     // sync exists here, but the writer records it regardless.
+    let goal_repo = Arc::new(GoalRepository::new(pool.clone(), writer.clone()));
+    let goal_service = Arc::new(
+        GoalService::new(goal_repo, account_service.clone())
+            .with_timezone(timezone.clone())
+            .with_valuation_services(GoalValuationServices {
+                snapshots: snapshot_service.clone(),
+                assets: asset_service.clone(),
+                quotes: quote_service.clone(),
+                fx: fx_service.clone(),
+                base_currency: base_currency.clone(),
+            }),
+    );
+
     let now = chrono::Utc::now();
     if let Err(err) = app_sync_repository
         .prune_sync_outbox(
@@ -394,6 +451,14 @@ async fn build(
             portfolio_service,
             portfolio_coordinator,
             net_worth_service,
+            taxonomy_service,
+            income_service,
+            alternative_asset_service,
+            goal_service,
+            domain_event_sink,
+            addon_service,
+            secret_store,
+            rating_instance_id,
         }),
         events,
     ))

@@ -12,6 +12,8 @@ mod api;
 mod context;
 mod error;
 mod events;
+mod host_commands;
+mod host_data_commands;
 mod presentation;
 mod secrets;
 mod types;

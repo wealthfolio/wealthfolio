@@ -262,20 +262,44 @@ impl WealthfolioCore {
         self.handle.spawn(job(self.context.clone())).await?
     }
 
+    pub(crate) fn portfolio_jobs(&self) -> PortfolioJobs {
+        PortfolioJobs {
+            handle: self.handle.clone(),
+            context: self.context.clone(),
+            listener: self.listener.clone(),
+            market_data_enabled: self.market_data_enabled,
+        }
+    }
+
     fn spawn_recalculation(&self, market_sync: MarketSyncMode) {
+        self.portfolio_jobs().spawn(PortfolioJobRequest {
+            account_ids: None,
+            market_sync,
+            force_full: false,
+        });
+    }
+}
+
+/// Starts background portfolio jobs for this core, reporting progress to the
+/// Swift listener. The add-on host commands start theirs through it too.
+#[derive(Clone)]
+pub(crate) struct PortfolioJobs {
+    handle: tokio::runtime::Handle,
+    context: Arc<CoreContext>,
+    listener: Arc<ListenerSlot>,
+    pub(crate) market_data_enabled: bool,
+}
+
+impl PortfolioJobs {
+    /// Runs `request` in the background; with market data disabled it
+    /// calculates without syncing quotes.
+    pub(crate) fn spawn(&self, mut request: PortfolioJobRequest) {
+        if !self.market_data_enabled {
+            request.market_sync = MarketSyncMode::None;
+        }
         let context = self.context.clone();
         let observer = ListenerObserver(self.listener.clone());
-        let market_sync = if self.market_data_enabled {
-            market_sync
-        } else {
-            MarketSyncMode::None
-        };
         self.handle.spawn(async move {
-            let request = PortfolioJobRequest {
-                account_ids: None,
-                market_sync,
-                force_full: false,
-            };
             if let Err(error) = context
                 .portfolio_coordinator
                 .run_job_with_retry(request, &observer, RetryPolicy::default())
