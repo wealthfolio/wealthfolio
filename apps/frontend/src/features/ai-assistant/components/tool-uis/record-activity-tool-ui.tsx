@@ -990,6 +990,10 @@ function DraftForm({
       ) : (
         <CardContent>
           <ValidationHints validation={validation} />
+          {/* The form has no payee field; the drafted payee is saved as shown. */}
+          {draft.payee && (
+            <ReviewField className="mb-4" label={t("ai:createRule.payee")} value={draft.payee} />
+          )}
           <FormComponent
             accounts={accountOptions}
             defaultValues={defaultValues}

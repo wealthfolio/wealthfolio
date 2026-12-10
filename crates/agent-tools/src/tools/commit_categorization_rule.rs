@@ -463,6 +463,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_payee_name_takes_the_place_of_a_payee_id() {
+        let mut rule: NewCategorizationRule = serde_json::from_value(serde_json::json!({
+            "id": "rule-1", "name": "Coffee", "pattern": "CAFE", "matchType": "contains",
+            "taxonomyId": null, "categoryId": null, "activityType": null,
+            "amountOp": null, "amountValue": null, "amountValue2": null,
+            "priority": 0, "isGlobal": true, "accountId": null,
+            "presetId": null, "presetRuleKey": null, "presetVersion": null
+        }))
+        .unwrap();
+        // A payee alone is enough for a rule; a blank name isn't one.
+        validate_draft_with(&rule, Some("Corner Cafe")).unwrap();
+        assert!(validate_draft_with(&rule, Some("  ")).is_err());
+        rule.payee_id = Some("p-cafe".to_string());
+        let error = validate_draft_with(&rule, Some("Corner Cafe"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not both"), "{error}");
+    }
+
+    #[test]
     fn rejects_empty_and_oversized_patterns() {
         let mut rule: NewCategorizationRule = serde_json::from_value(serde_json::json!({
             "id": "rule-1", "name": "Coffee", "pattern": "CAFE", "matchType": "contains",
