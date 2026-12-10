@@ -114,9 +114,11 @@ struct PageSwitcherItem<Value: Hashable>: ToolbarContent {
     }
 }
 
-/// The wash behind a dashboard chart: the gain colour, or the loss colour
-/// when the figure is negative, fading out at both ends.
-struct ChartWash: View {
+/// The dashboards' wash, as on the web (`dashboard-content.tsx`,
+/// `net-worth-content.tsx`): the chart and everything under it share one
+/// gradient of the gain colour (the loss colour when the figure is negative),
+/// clear at the chart's top, 15% halfway down and 30% at the foot.
+struct DashboardWash: View {
     let negative: Bool
 
     var body: some View {
@@ -124,13 +126,21 @@ struct ChartWash: View {
         LinearGradient(
             stops: [
                 .init(color: color.opacity(0), location: 0),
-                .init(color: color.opacity(0.1), location: 0.45),
-                .init(color: color.opacity(0.12), location: 0.75),
-                .init(color: color.opacity(0), location: 1),
+                .init(color: color.opacity(0.15), location: 0.5),
+                .init(color: color.opacity(0.3), location: 1),
             ],
             startPoint: .top,
             endPoint: .bottom
         )
+    }
+}
+
+extension View {
+    /// Puts the chart and what follows it on the dashboard wash, at least
+    /// `minHeight` tall so the wash reaches the foot of a short page.
+    func dashboardWash(negative: Bool, minHeight: CGFloat) -> some View {
+        frame(maxWidth: .infinity, minHeight: max(0, minHeight), alignment: .top)
+            .background(DashboardWash(negative: negative))
     }
 }
 

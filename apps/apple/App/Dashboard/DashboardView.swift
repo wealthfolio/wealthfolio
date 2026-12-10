@@ -53,16 +53,20 @@ private struct TaskKey: Equatable {
 struct InvestmentsDashboard: View {
     @Environment(AppModel.self) private var app
     @State private var model = DashboardModel()
-    @State private var width: CGFloat = 0
+    @State private var size: CGSize = .zero
+    @State private var headerHeight: CGFloat = 0
 
     /// The web switches to two columns once its content area, inside its
     /// 40-point margins, fits 53rem.
-    private var isWide: Bool { width >= 848 + 80 }
+    private var isWide: Bool { size.width >= 848 + 80 }
+
+    /// The wash runs from the chart to at least the foot of the page.
+    private var washHeight: CGFloat { size.height - headerHeight }
 
     var body: some View {
         content
             .background(PageBackground())
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .refreshable { await app.refresh() }
             .task(id: TaskKey(version: app.dataVersion, period: model.period)) {
                 guard let core = app.core else { return }
@@ -93,34 +97,36 @@ struct InvestmentsDashboard: View {
             header(snapshot)
                 .padding(.horizontal, Theme.pageInset)
                 .padding(.top, 8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
-            // The wash under the chart is the dashboard's signature:
-            // the gain color, or the loss color when the total is negative.
-            VStack(spacing: 12) {
-                chart(snapshot)
-                    .frame(height: 240)
-                PeriodPicker(period: period)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 12) {
+                    chart(snapshot)
+                        .frame(height: 240)
+                    PeriodPicker(period: period)
+                        .padding(.horizontal, Theme.pageInset)
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+
+                accounts(snapshot)
                     .padding(.horizontal, Theme.pageInset)
+                    .padding(.bottom, 24)
             }
-            .padding(.top, 12)
-            .padding(.bottom, 40)
-            .background(ChartWash(negative: snapshot.valuation.totalValue < 0))
-
-            accounts(snapshot)
-                .padding(.horizontal, Theme.pageInset)
-                .padding(.bottom, 24)
+            .dashboardWash(negative: snapshot.valuation.totalValue < 0, minHeight: washHeight)
         }
     }
 
     /// The desktop layout: a wider chart, the period chips centred under it,
     /// then accounts beside holdings, all over a wash rising from the foot.
     private func wide(_ snapshot: DashboardSnapshot, period: Binding<ChartPeriod>) -> some View {
-        let columns = width - 80 - 48
+        let columns = size.width - 80 - 48
         let side = max(384, columns / 3)
         return VStack(alignment: .leading, spacing: 0) {
             header(snapshot)
                 .padding(.horizontal, 32)
                 .padding(.top, 8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
             VStack(spacing: 0) {
                 chart(snapshot)
@@ -140,9 +146,8 @@ struct InvestmentsDashboard: View {
                 .padding(.bottom, 32)
             }
             .padding(.top, 12)
-            .background(RisingWash(negative: snapshot.valuation.totalValue < 0))
+            .dashboardWash(negative: snapshot.valuation.totalValue < 0, minHeight: washHeight)
         }
-        .frame(minHeight: 0, alignment: .top)
     }
 
     private func chart(_ snapshot: DashboardSnapshot) -> some View {
@@ -206,24 +211,5 @@ struct InvestmentsDashboard: View {
             guard let core = app.core else { return }
             await model.load(core: core)
         }
-    }
-}
-
-/// The desktop dashboard's wash: the gain colour (or the loss colour when the
-/// total is negative) strongest at the foot, fading out halfway up.
-private struct RisingWash: View {
-    let negative: Bool
-
-    var body: some View {
-        let color = negative ? Theme.loss : Theme.gain
-        LinearGradient(
-            stops: [
-                .init(color: color.opacity(0), location: 0),
-                .init(color: color.opacity(0.1), location: 0.5),
-                .init(color: color.opacity(0.2), location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
     }
 }

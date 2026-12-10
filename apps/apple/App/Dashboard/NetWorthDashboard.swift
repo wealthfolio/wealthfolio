@@ -7,6 +7,8 @@ import WealthfolioKit
 struct NetWorthDashboard: View {
     @Environment(AppModel.self) private var app
     let model: NetWorthModel
+    @State private var height: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
 
     var body: some View {
         @Bindable var model = model
@@ -16,41 +18,45 @@ struct NetWorthDashboard: View {
                     header(snapshot)
                         .padding(.horizontal, Theme.pageInset)
                         .padding(.top, 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
-                    VStack(spacing: 12) {
-                        ValueChart(
-                            points: snapshot.history.points.chartPoints,
-                            format: { app.formatter.compactAmount($0, currency: snapshot.summary.currency) }
-                        )
-                        .frame(height: 240)
-                        PeriodPicker(period: $model.period)
-                            .padding(.horizontal, Theme.pageInset)
-                    }
-                    .padding(.top, 12)
-                    .padding(.bottom, 40)
-                    .background(ChartWash(negative: snapshot.summary.netWorth < 0))
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(spacing: 12) {
+                            ValueChart(
+                                points: snapshot.history.points.chartPoints,
+                                format: { app.formatter.compactAmount($0, currency: snapshot.summary.currency) }
+                            )
+                            .frame(height: 240)
+                            PeriodPicker(period: $model.period)
+                                .padding(.horizontal, Theme.pageInset)
+                        }
+                        .padding(.top, 12)
+                        .padding(.bottom, 40)
 
-                    VStack(spacing: 12) {
-                        section(
-                            title: L10n.t("holdings:assets"),
-                            total: snapshot.summary.totalAssets,
-                            lines: snapshot.summary.assets,
-                            currency: snapshot.summary.currency
-                        )
-                        if !snapshot.summary.liabilities.isEmpty {
+                        VStack(spacing: 12) {
                             section(
-                                title: L10n.t("holdings:liabilities"),
-                                total: snapshot.summary.totalLiabilities,
-                                lines: snapshot.summary.liabilities,
+                                title: L10n.t("holdings:assets"),
+                                total: snapshot.summary.totalAssets,
+                                lines: snapshot.summary.assets,
                                 currency: snapshot.summary.currency
                             )
+                            if !snapshot.summary.liabilities.isEmpty {
+                                section(
+                                    title: L10n.t("holdings:liabilities"),
+                                    total: snapshot.summary.totalLiabilities,
+                                    lines: snapshot.summary.liabilities,
+                                    currency: snapshot.summary.currency
+                                )
+                            }
                         }
+                        .padding(.horizontal, Theme.pageInset)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, Theme.pageInset)
-                    .padding(.bottom, 24)
+                    .dashboardWash(negative: snapshot.summary.netWorth < 0, minHeight: height - headerHeight)
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .background(PageBackground())
         .refreshable { await app.refresh() }
     }
