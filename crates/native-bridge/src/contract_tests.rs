@@ -34,6 +34,7 @@ impl Fixture {
                 app_identifier: "com.teymz.wealthfolio.test".into(),
                 profile_id: None,
                 password: None,
+                folder_database: false,
                 market_data_enabled: false,
             },
             Arc::new(MemorySecretStore::default()),
@@ -616,6 +617,7 @@ fn config(
         app_identifier: "com.teymz.wealthfolio.test".into(),
         profile_id,
         password: password.map(str::to_owned),
+        folder_database: false,
         market_data_enabled: false,
     }
 }
@@ -693,6 +695,40 @@ fn profiles_open_as_desktop_startup_opens_them() {
         .join(&locked)
         .join("app.db")
         .exists());
+}
+
+#[test]
+fn a_copied_folder_opens_its_own_database() {
+    let original = tempfile::tempdir().expect("temp dir");
+    let copy = tempfile::tempdir().expect("temp dir");
+    let store: Arc<dyn wealthfolio_core::secrets::SecretStore> =
+        Arc::new(MemorySecretStore::default());
+    // Desktop's registry stores the default profile's database as an
+    // absolute path; copying profiles.json copies that path.
+    std::fs::write(original.path().join("app.db"), b"").expect("database file");
+    drop(
+        wealthfolio_core::profiles::ProfileRegistry::open(
+            original.path().into(),
+            original.path().join("app.db"),
+            store.clone(),
+        )
+        .expect("registry opens"),
+    );
+    std::fs::copy(
+        original.path().join("profiles.json"),
+        copy.path().join("profiles.json"),
+    )
+    .expect("profiles.json copied");
+    let copy_dir = copy.path().to_string_lossy().into_owned();
+
+    let opened =
+        crate::profiles::open(&copy_dir, store.clone(), None, None, true).expect("copy opens");
+    assert_eq!(opened.paths.database, copy.path().join("app.db"));
+    drop(opened);
+
+    // Without the option the stored path wins, as on desktop.
+    let opened = crate::profiles::open(&copy_dir, store, None, None, false).expect("copy opens");
+    assert_eq!(opened.paths.database, original.path().join("app.db"));
 }
 
 #[test]

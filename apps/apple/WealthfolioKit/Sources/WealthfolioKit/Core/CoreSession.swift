@@ -11,16 +11,23 @@ public enum DataLocation {
         Bundle.main.bundleIdentifier ?? "com.teymz.wealthfolio.native"
     }
 
-    public static func directory(fileManager: FileManager = .default) throws -> URL {
+    /// Debug runs on a database copy: `-WealthfolioDataDirectory <path>`.
+    static var copiedFolder: String? {
         #if DEBUG
-        // Debug runs on a database copy: `-WealthfolioDataDirectory <path>`.
         if let path = UserDefaults.standard.string(forKey: "WealthfolioDataDirectory"),
            !path.isEmpty {
+            return path
+        }
+        #endif
+        return nil
+    }
+
+    public static func directory(fileManager: FileManager = .default) throws -> URL {
+        if let path = copiedFolder {
             let directory = URL(filePath: path, directoryHint: .isDirectory)
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             return directory
         }
-        #endif
         let directory = try fileManager.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -74,6 +81,8 @@ public final class CoreSession: Sendable {
             appIdentifier: DataLocation.appIdentifier,
             profileId: profileId,
             password: password,
+            // A copy's profiles.json may still name the original database.
+            folderDatabase: DataLocation.copiedFolder != nil,
             marketDataEnabled: marketDataEnabled
         )
         let core = try await Task.detached(priority: .userInitiated) {

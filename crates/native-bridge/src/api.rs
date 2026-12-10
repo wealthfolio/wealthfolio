@@ -56,6 +56,10 @@ pub struct CoreConfig {
     /// The password or recovery code of a locked profile.
     #[uniffi(default = None)]
     pub password: Option<String>,
+    /// `data_dir` is a copy: the default profile opens `<data_dir>/app.db`,
+    /// not the absolute path `profiles.json` stores (debug runs on a copy).
+    #[uniffi(default = false)]
+    pub folder_database: bool,
     /// When false the core never syncs quotes or enriches assets over the
     /// network and calculates with saved prices only (previews, tests).
     #[uniffi(default = true)]
@@ -246,6 +250,7 @@ impl WealthfolioCore {
             secret_store,
             config.profile_id.as_deref(),
             config.password.as_deref(),
+            config.folder_database,
         )?;
         let opened = runtime
             .block_on(context::open(&profile.paths, profile.secret_store))

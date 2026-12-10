@@ -45,15 +45,22 @@ pub(crate) struct OpenedProfile {
 
 /// Opens the registry under `data_dir`, as the desktop app lays it out: the
 /// pre-profile database at `<data_dir>/app.db` becomes the default profile.
-fn open_registry(data_dir: &str, secrets: Arc<dyn SecretStore>) -> BridgeResult<ProfileRegistry> {
+///
+/// `profiles.json` stores that database as an absolute path. With
+/// `folder_database` (a copied folder) the default profile opens
+/// `<data_dir>/app.db` instead, so a copy never reaches the original's file.
+fn open_registry(
+    data_dir: &str,
+    secrets: Arc<dyn SecretStore>,
+    folder_database: bool,
+) -> BridgeResult<ProfileRegistry> {
     let root = PathBuf::from(data_dir);
     let legacy = root.join("app.db");
     let registry = ProfileRegistry::open(root, legacy.clone(), secrets)?;
     // Mobile sandboxes can move while preserving profiles.json.
-    #[cfg(target_os = "ios")]
-    let registry = registry.with_legacy_database_path(legacy);
-    #[cfg(not(target_os = "ios"))]
-    let _ = legacy;
+    if folder_database || cfg!(target_os = "ios") {
+        return Ok(registry.with_legacy_database_path(legacy));
+    }
     Ok(registry)
 }
 
@@ -61,7 +68,7 @@ pub(crate) fn list(
     data_dir: &str,
     secrets: Arc<dyn SecretStore>,
 ) -> BridgeResult<Vec<ProfileInfo>> {
-    Ok(open_registry(data_dir, secrets)?
+    Ok(open_registry(data_dir, secrets, false)?
         .list()?
         .into_iter()
         .map(ProfileInfo::from)
@@ -73,8 +80,9 @@ pub(crate) fn open(
     secrets: Arc<dyn SecretStore>,
     profile_id: Option<&str>,
     password: Option<&str>,
+    folder_database: bool,
 ) -> BridgeResult<OpenedProfile> {
-    let registry = open_registry(data_dir, secrets)?;
+    let registry = open_registry(data_dir, secrets, folder_database)?;
     let id = match profile_id {
         Some(id) => Uuid::parse_str(id).map_err(|_| ProfileError::NotFound)?,
         None => match registry.list()?.as_slice() {

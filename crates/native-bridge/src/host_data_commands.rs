@@ -1340,6 +1340,7 @@ mod tests {
                     app_identifier: "com.teymz.wealthfolio.test".into(),
                     profile_id: None,
                     password: None,
+                    folder_database: false,
                     market_data_enabled: false,
                 },
                 Arc::new(MemorySecretStore::default()),
