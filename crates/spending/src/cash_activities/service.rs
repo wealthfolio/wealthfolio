@@ -159,12 +159,12 @@ impl CashActivityService {
     }
 
     /// Sets the payee by hand on those of these transactions that still have
-    /// none, whatever happened since they were offered, and returns how many.
+    /// none, whatever happened since they were offered, and returns them.
     pub async fn set_unresolved_payees(
         &self,
         activity_ids: &[String],
         payee_id: String,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         self.ensure_payee_batch(activity_ids).await?;
         self.payees
             .set_manual_if_unresolved(activity_ids, payee_id)

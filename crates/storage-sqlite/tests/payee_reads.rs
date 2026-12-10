@@ -939,12 +939,13 @@ async fn similar_rows_without_a_payee_are_set_unless_settled_meanwhile() {
         .await
         .unwrap();
     fixture.execute("UPDATE activities SET notes = 'Other' WHERE id = 'note-only'");
-    let count = fixture
+    let set = fixture
         .cash
         .set_unresolved_payees(&listed, "old-cafe".into())
         .await
         .unwrap();
-    assert_eq!(count, 2);
+    // Only the rows it set, which are the ones to categorize after.
+    assert_eq!(set, strings(&["named", "note-only"]));
     let links = fixture.payees.links_for_activities(&listed).await.unwrap();
     for (id, payee, imported) in [
         ("similar", "bakery", None),
