@@ -13,6 +13,7 @@ import {
 
 import { useCategorizationRules } from "../hooks/use-categorization-rules";
 import { usePayeeMutations } from "../hooks/use-payees";
+import { rulesOfPayee } from "../lib/payee";
 import type { Payee } from "../types/payee";
 
 interface PayeeDeleteDialogProps {
@@ -25,11 +26,7 @@ export function PayeeDeleteDialog({ payee, onClose, onDeleted }: PayeeDeleteDial
   const { t } = useTranslation();
   const { remove } = usePayeeMutations();
   const { data: rules = [] } = useCategorizationRules();
-  const ids = new Set([payee.id, ...payee.mergedIds]);
-  const affectedRules = rules.filter(
-    (rule) =>
-      (rule.payeeId && ids.has(rule.payeeId)) || (rule.matchPayeeId && ids.has(rule.matchPayeeId)),
-  );
+  const affectedRules = rulesOfPayee(rules, payee);
 
   const confirm = async () => {
     try {

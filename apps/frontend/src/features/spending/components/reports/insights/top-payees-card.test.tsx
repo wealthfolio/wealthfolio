@@ -114,6 +114,7 @@ const suggestion: PayeeSuggestion = {
   total: 12,
   missingRates: false,
   texts: ["CAFE 1"],
+  transfer: false,
 };
 
 it("offers the suggested payees below the list", () => {

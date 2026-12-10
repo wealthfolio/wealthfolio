@@ -1196,6 +1196,7 @@
     "mergeTitle": "{{name}} zusammenführen",
     "mergeInto": "Zusammenführen mit",
     "mergeDescription": "Die Transaktionen und Regeln von {{name}} zeigen dann den gewählten Empfänger, der Name und Logo behält. {{name}} wird nicht mehr aufgelistet. Dies kann nicht rückgängig gemacht werden.",
+    "mergeRules": "Diese Regeln gelten dann auch für die Transaktionen des gewählten Empfängers:",
     "merged": "{{name}} mit {{target}} zusammengeführt",
     "deleteTitle": "{{name}} löschen?",
     "deleteTransactions": "Die Transaktionen bleiben erhalten, aber ohne Empfänger.",
@@ -1214,9 +1215,10 @@
     "matchingEmpty": "Noch keine Regel setzt diesen Empfänger.",
     "matchingTexts": "Neue Transaktionen erhalten diesen Empfänger, wenn ihr Banktext einer dieser ist.",
     "matchingNoTexts": "Noch kein Banktext findet diesen Empfänger. Eine Regel kann neue Transaktionen zuordnen.",
-    "ruleOffer_one": "Der Banktext von {{count}} Transaktion wiederholt sich nicht, daher erhält eine ähnliche neue diesen Empfänger nicht. Texte zuordnen, die „{{pattern}}“ enthalten?",
-    "ruleOffer_other": "Die Banktexte von {{count}} Transaktionen wiederholen sich nicht, daher erhalten ähnliche neue diesen Empfänger nicht. Texte zuordnen, die „{{pattern}}“ enthalten?",
-    "ruleOfferDismiss": "Nicht jetzt",
+    "suggestedRule_one": "Der Banktext von {{count}} Transaktion wiederholt sich nicht, daher erhält eine ähnliche neue diesen Empfänger nicht. Texte zuordnen, die „{{pattern}}“ enthalten?",
+    "suggestedRule_other": "Die Banktexte von {{count}} Transaktionen wiederholen sich nicht, daher erhalten ähnliche neue diesen Empfänger nicht. Texte zuordnen, die „{{pattern}}“ enthalten?",
+    "suggestedRuleRepeating": "Eine Regel findet auch neue Transaktionen, deren Banktext sich ändert, etwa durch eine neue Referenznummer. Texte zuordnen, die „{{pattern}}“ enthalten?",
+    "suggestedRuleDismiss": "Nicht jetzt",
     "moreTexts_one": "{{count}} weiterer Text",
     "moreTexts_other": "{{count}} weitere Texte",
     "matchingDescription": "Transaktionen, deren Text passt, erhalten diesen Empfänger. Ein selbst gewählter Empfänger wird nie ersetzt.",
@@ -1340,17 +1342,20 @@
     "moreTexts_other": "+{{count}} weitere",
     "showTransactions": "Transaktionen für {{name}} anzeigen",
     "transactionsFailed": "Die Transaktionen konnten nicht geladen werden.",
-    "createRules": "Regeln erstellen…"
+    "createRules": "Regeln erstellen…",
+    "acceptUnknown": "Einige Empfänger wurden eventuell schon hinzugefügt. Fügen Sie sie erneut hinzu, um abzuschließen."
   },
-  "payeeRuleOffers": {
+  "suggestedPayeeRules": {
     "title": "Regeln erstellen",
-    "description": "Die Banktexte dieser Empfänger ändern sich laufend. Eine Regel setzt den Empfänger bei neuen Transaktionen, deren Text ihre Wörter enthält.",
+    "description": "Eine Regel setzt den Empfänger bei Transaktionen, deren Banktext ihre Wörter enthält, auch bei neuen. Eine Regel, die auch andere Transaktionen ändern würde, ist zunächst nicht ausgewählt.",
     "rule": "Text enthält „{{pattern}}“: setzt den Empfänger",
     "include": "Regel für {{name}} erstellen",
     "create_one": "{{count}} Regel erstellen",
     "create_other": "{{count}} Regeln erstellen",
     "created_one": "{{count}} Regel erstellt.",
-    "created_other": "{{count}} Regeln erstellt."
+    "created_other": "{{count}} Regeln erstellt.",
+    "withoutPayee_one": "Sie setzt den Empfänger auch bei {{count}} Transaktion ohne Empfänger.",
+    "withoutPayee_other": "Sie setzt den Empfänger auch bei {{count}} Transaktionen ohne Empfänger."
   },
   "payeeInsight": {
     "transactionsAverage_one": "{{count}} Transaktion · durchschnittlich {{average}}",

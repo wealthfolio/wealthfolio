@@ -13,7 +13,9 @@ import {
   Label,
 } from "@wealthfolio/ui";
 
+import { useCategorizationRules } from "../hooks/use-categorization-rules";
 import { usePayeeIndex, usePayeeMutations } from "../hooks/use-payees";
+import { rulesOfPayee } from "../lib/payee";
 import type { Payee, PayeeValue } from "../types/payee";
 import { PayeeField } from "./payee-picker";
 
@@ -33,6 +35,10 @@ export function PayeeMergeDialog({ payee, targetId, onClose, onMerged }: PayeeMe
   const { merge } = usePayeeMutations();
   const [value, setValue] = useState<PayeeValue | null>(targetId ? { id: targetId } : null);
   const target = value && "id" in value ? index?.get(value.id) : undefined;
+  // A "payee is" rule of the payee merged away then also categorizes the
+  // other payee's transactions.
+  const { data: rules = [] } = useCategorizationRules();
+  const movedRules = rulesOfPayee(rules, payee);
 
   const confirm = async () => {
     if (!target) return;
@@ -52,8 +58,20 @@ export function PayeeMergeDialog({ payee, targetId, onClose, onMerged }: PayeeMe
           <AlertDialogTitle>
             {t("spending:payees.mergeTitle", { name: payee.name })}
           </AlertDialogTitle>
-          <AlertDialogDescription>
-            {t("spending:payees.mergeDescription", { name: payee.name })}
+          <AlertDialogDescription render={<div className="space-y-2" />}>
+            <p>{t("spending:payees.mergeDescription", { name: payee.name })}</p>
+            {movedRules.length > 0 && (
+              <>
+                <p>{t("spending:payees.mergeRules")}</p>
+                <ul className="list-disc ps-5">
+                  {movedRules.map((rule) => (
+                    <li key={rule.id} dir="auto">
+                      {rule.name}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-2">

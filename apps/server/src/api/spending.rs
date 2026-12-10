@@ -105,23 +105,31 @@ async fn update_spending_settings(
     } else {
         Vec::new()
     };
-    spawn_auto_categorize(&state, to_categorize);
+    spawn_auto_categorize(&state, to_categorize, false);
     Ok(Json(after))
 }
 
 /// Fire-and-forget auto-categorize for direct (user-initiated) triggers.
 /// See the Tauri counterpart in `apps/tauri/src/commands/spending.rs` for the
 /// design rationale.
-fn spawn_auto_categorize(state: &AppState, account_ids: Vec<String>) {
+fn spawn_auto_categorize(state: &AppState, account_ids: Vec<String>, after_rule_change: bool) {
     if account_ids.is_empty() {
         return;
     }
     let rules_service = state.categorization_rules_service.clone();
     tokio::spawn(async move {
-        match rules_service
-            .rerun_detailed(&account_ids, /* only_uncategorized */ true)
-            .await
-        {
+        let result = match after_rule_change {
+            true => rules_service
+                .rerun_after_rule_change(&account_ids)
+                .await
+                .map(Option::unwrap_or_default),
+            false => {
+                rules_service
+                    .rerun_detailed(&account_ids, /* only_uncategorized */ true)
+                    .await
+            }
+        };
+        match result {
             // What was written, not what matched: most matches change nothing.
             Ok(summary) if summary.decisions.changed > 0 || summary.payees_changed > 0 => {
                 tracing::info!(
@@ -150,7 +158,7 @@ async fn spawn_auto_categorize_for_opted_in_accounts(state: &Arc<AppState>) {
     if !settings.enabled {
         return;
     }
-    spawn_auto_categorize(state, settings.account_ids);
+    spawn_auto_categorize(state, settings.account_ids, true);
 }
 
 async fn spending_enabled(state: &Arc<AppState>) -> ApiResult<bool> {
@@ -388,6 +396,8 @@ async fn delete_categorization_rule(
     Path(id): Path<String>,
 ) -> ApiResult<()> {
     state.categorization_rules_service.delete(&id).await?;
+    // The payees the rule set go, or another rule's take their place.
+    spawn_auto_categorize_for_opted_in_accounts(&state).await;
     Ok(())
 }
 
