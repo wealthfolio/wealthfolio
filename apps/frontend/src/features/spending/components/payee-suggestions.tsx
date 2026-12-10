@@ -354,9 +354,10 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
                         !included && "opacity-50",
                       )}
                     >
+                      {/* On a phone the name needs the room. */}
                       <PayeeAvatar
                         payee={existing ?? { name, brandLogo: brand?.logo }}
-                        className="size-8"
+                        className="size-8 max-sm:hidden"
                       />
                       <div className="min-w-0 flex-1">
                         {/* Reads as the name until it is pointed at or focused. */}
