@@ -275,6 +275,9 @@ export function ConfirmStep() {
     },
     onError: (error) => {
       setImportError(error);
+      // Something changed since the check (such as a deleted account): back
+      // on Review, Continue must check again to show which rows it affects.
+      dispatch({ type: "MARK_VALIDATED", payload: null });
     },
   });
 
