@@ -687,6 +687,55 @@
   }
 }
 
+/* A toast that offers a next step (spending's undo and follow-up offers): the
+   message on one row and its buttons on their own row at the end, so a long
+   message or label never squeezes the other. Neutral and opaque, as the
+   buttons carry the action; only a success icon stays green. Placed after the
+   per-type colors above so it replaces them. */
+[data-sonner-toast].toast-offer {
+  --normal-bg: var(--toast-bg);
+  --normal-text: var(--toast-fg);
+  --normal-border: var(--toast-border);
+  flex-wrap: wrap;
+  row-gap: 0.625rem;
+}
+[data-sonner-toast].toast-offer [data-icon] {
+  color: var(--success);
+}
+[data-sonner-toast].toast-offer [data-content] {
+  flex-basis: calc(100% - 2rem);
+}
+/* The buttons sit in the utilities layer with the phone toaster's link-style
+   !important classes, so these more specific rules replace them. */
+@layer utilities {
+  [data-sonner-toast].toast-offer [data-button] {
+    height: 1.75rem !important;
+    padding: 0 0.75rem !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--button-radius) !important;
+    font-size: 0.75rem !important;
+    font-weight: 500 !important;
+    text-decoration: none !important;
+    background: var(--primary) !important;
+    color: var(--primary-foreground) !important;
+  }
+  [data-sonner-toast].toast-offer [data-cancel] {
+    background: transparent !important;
+    border-color: var(--button-outline-border) !important;
+    color: var(--foreground) !important;
+  }
+  [data-sonner-toast].toast-offer [data-button]:hover {
+    opacity: 0.9;
+  }
+  [data-sonner-toast].toast-offer [data-cancel]:hover {
+    background: var(--button-outline-hover-bg) !important;
+    opacity: 1;
+  }
+  [data-sonner-toast].toast-offer [data-button] + [data-button] {
+    margin-inline-start: 0.5rem !important;
+  }
+}
+
 /* Keep the native camera visible while the scanner controls remain usable. */
 html:has(body.qr-scan-active),
 body.qr-scan-active {

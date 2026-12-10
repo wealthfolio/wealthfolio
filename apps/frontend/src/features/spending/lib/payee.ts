@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import type { Payee, PayeeSummary, PayeeValue } from "../types/payee";
 import type { CategorizationRule } from "../types/rule";
+import { OFFER_TOAST_CLASS } from "./toast";
 
 /** In a payee filter, the transactions without a payee. */
 export const NO_PAYEE_FILTER = "__none__";
@@ -88,6 +89,7 @@ const UNDO_DURATION = 12_000;
 export function payeeUndoToast(t: TFunction, undo: () => void) {
   return {
     duration: UNDO_DURATION,
+    className: OFFER_TOAST_CLASS,
     action: { label: t("spending:payeeSuggestions.undo"), onClick: undo },
   };
 }
