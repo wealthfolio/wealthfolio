@@ -124,6 +124,10 @@ function PayeeList({
 }: PayeeListProps) {
   const { t } = useTranslation();
   const largest = Math.max(...top.map((row) => row.amount), 0);
+  const countLabel = (count: number) => t("spending:payees.transactionCount", { count });
+  // Each row stacks every count of the list in one cell and shows its own, so
+  // all counts take the widest one's width and the bars end in one line.
+  const countLabels = [...new Set(top.map((row) => countLabel(row.count)))];
   return (
     <section aria-label={title} className="mt-4">
       {showTitle && (
@@ -161,9 +165,19 @@ function PayeeList({
                       }}
                     />
                   </span>
-                  {/* A width of its own, so the bars end in one line. */}
-                  <span className="text-muted-foreground text-2xs min-w-24 shrink-0 text-end tabular-nums">
-                    {t("spending:payees.transactionCount", { count })}
+                  <span className="text-muted-foreground text-2xs grid shrink-0 text-end tabular-nums">
+                    {countLabels.map((label) => {
+                      const other = label !== countLabel(count);
+                      return (
+                        <span
+                          key={label}
+                          aria-hidden={other || undefined}
+                          className={cn("col-start-1 row-start-1", other && "invisible")}
+                        >
+                          {label}
+                        </span>
+                      );
+                    })}
                   </span>
                 </span>
               </span>
