@@ -44,9 +44,18 @@ use crate::types::*;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CoreConfig {
-    /// Directory that holds `app.db` (an App Group container on Apple
-    /// platforms, so a future widget can read it).
+    /// The app's data folder, laid out as the desktop app's: `profiles.json`,
+    /// the pre-profile `app.db` and `profiles/<id>/`.
     pub data_dir: String,
+    /// The app's bundle identifier. Picks the keychain namespace as the
+    /// desktop app does: only `com.teymz.wealthfolio` uses the shipped names.
+    pub app_identifier: String,
+    /// The profile to open; `None` opens the only profile when there is one.
+    #[uniffi(default = None)]
+    pub profile_id: Option<String>,
+    /// The password or recovery code of a locked profile.
+    #[uniffi(default = None)]
+    pub password: Option<String>,
     /// When false the core never syncs quotes or enriches assets over the
     /// network and calculates with saved prices only (previews, tests).
     #[uniffi(default = true)]
@@ -63,6 +72,8 @@ pub struct WealthfolioCore {
     writer: WriteHandle,
     writer_task: Mutex<Option<WriterTask>>,
     _owner: Arc<DatabaseOwner>,
+    /// Holds the installation lock for as long as the core is open.
+    _profiles: Arc<wealthfolio_core::profiles::ProfileRegistry>,
 }
 
 impl Drop for WealthfolioCore {
@@ -230,8 +241,14 @@ impl WealthfolioCore {
             .build()
             .map_err(BridgeError::setup)?;
         let handle = runtime.handle().clone();
+        let profile = crate::profiles::open(
+            &config.data_dir,
+            secret_store,
+            config.profile_id.as_deref(),
+            config.password.as_deref(),
+        )?;
         let opened = runtime
-            .block_on(context::open(&config.data_dir, secret_store))
+            .block_on(context::open(&profile.paths, profile.secret_store))
             .map_err(BridgeError::setup)?;
         let listener = Arc::new(ListenerSlot::default());
         runtime.spawn(events::run_event_worker(
@@ -249,6 +266,7 @@ impl WealthfolioCore {
             writer: opened.writer,
             writer_task: Mutex::new(Some(opened.writer_task)),
             _owner: opened.owner,
+            _profiles: profile.registry,
         }))
     }
 
@@ -317,7 +335,7 @@ impl WealthfolioCore {
     /// builds the services. Blocking: call it off the main thread.
     #[uniffi::constructor]
     pub fn open(config: CoreConfig) -> BridgeResult<Arc<Self>> {
-        let store = crate::secrets::platform_secret_store().map_err(BridgeError::setup)?;
+        let store = crate::secrets::platform_secret_store(&config.app_identifier);
         Self::open_with_secret_store(config, store)
     }
 

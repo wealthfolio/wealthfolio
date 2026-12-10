@@ -13,6 +13,11 @@ pub enum BridgeError {
     /// Any other core failure, with the core's stable public error code.
     #[error("{message}")]
     Core { code: String, message: String },
+    /// The profile cannot open yet: `PROFILE_LOCKED` (password needed),
+    /// `PROFILE_PASSWORD_INVALID`, `PROFILE_COOLDOWN`, `PROFILE_CHOICE_REQUIRED`,
+    /// or another `PROFILE_*` code from the core's profile registry.
+    #[error("{message}")]
+    Profile { code: String, message: String },
     /// The bridge could not open its database or build its services.
     #[error("{message}")]
     Setup { message: String },
@@ -33,6 +38,20 @@ impl From<CoreError> for BridgeError {
                 code: error.public_error().error_code,
                 message: error.to_string(),
             },
+        }
+    }
+}
+
+impl From<wealthfolio_core::profiles::ProfileError> for BridgeError {
+    fn from(error: wealthfolio_core::profiles::ProfileError) -> Self {
+        // The core's texts are "CODE: message".
+        let text = error.to_string();
+        let (code, message) = text
+            .split_once(": ")
+            .unwrap_or(("PROFILE_UNAVAILABLE", &text));
+        Self::Profile {
+            code: code.to_string(),
+            message: message.to_string(),
         }
     }
 }

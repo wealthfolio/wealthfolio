@@ -30,6 +30,7 @@ use wealthfolio_core::{
         valuation::ValuationService,
     },
     portfolios::PortfolioService,
+    profiles::ProfilePaths,
     quotes::{QuoteService, QuoteServiceTrait},
     secrets::SecretStore,
     settings::{SettingsService, SettingsServiceTrait},
@@ -130,17 +131,17 @@ pub(crate) struct OpenedContext {
     pub owner: Arc<db::DatabaseOwner>,
 }
 
-/// Opens (creating and migrating when needed) the database at
-/// `<data_dir>/app.db` and builds the services over it. Must run inside the
+/// Opens (creating and migrating when needed) a profile's database the way
+/// the desktop app does, and builds the services over it. Must run inside the
 /// bridge's Tokio runtime.
 pub(crate) async fn open(
-    data_dir: &str,
+    paths: &ProfilePaths,
     secret_store: Arc<dyn SecretStore>,
 ) -> Result<OpenedContext, Box<dyn std::error::Error + Send + Sync>> {
-    let db_path = std::path::Path::new(data_dir)
-        .join("app.db")
-        .to_string_lossy()
-        .into_owned();
+    let db_path = paths.database.to_string_lossy().into_owned();
+    let root = paths.root.to_string_lossy().into_owned();
+    let data_dir = root.as_str();
+    std::fs::create_dir_all(data_dir)?;
     let owner = Arc::new(db::DatabaseOwner::acquire(&db_path)?);
     db::purge_scratch_dir(
         std::path::Path::new(&db_path),

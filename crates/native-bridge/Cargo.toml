@@ -26,6 +26,7 @@ bindgen = ["uniffi/cli"]
 uniffi = { version = "0.33", features = ["tokio"] }
 wealthfolio-core = { workspace = true }
 wealthfolio-storage-sqlite = { workspace = true }
+wealthfolio-keyring-store = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
@@ -36,17 +37,6 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
-
-[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
-keyring-core = "1.0.0"
-
-[target.'cfg(target_os = "macos")'.dependencies.apple-native-keyring-store]
-version = "1.0.2"
-features = ["keychain"]
-
-[target.'cfg(target_os = "ios")'.dependencies.apple-native-keyring-store]
-version = "1.0.2"
-features = ["protected"]
 
 [dev-dependencies]
 tempfile = "3"

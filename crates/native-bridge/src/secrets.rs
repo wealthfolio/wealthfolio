@@ -1,116 +1,13 @@
-//! Keychain-backed `SecretStore` for the native Apple apps.
-//!
-//! Reuses the credential-store crates the Tauri app already ships on Apple
-//! platforms (`keyring-core` + `apple-native-keyring-store`): the login
-//! keychain on macOS, the data-protection keychain on iOS. Service names use
-//! the core's `format_service_id` (`wealthfolio_` prefix), so every existing
-//! secret key constant (`DATABASE_KEY_SECRET`, provider API keys, …) keeps its
-//! persisted name. Secret values are never logged; failures log only a kind.
+//! The native apps' secret store is the desktop app's keychain store
+//! (`wealthfolio-keyring-store`) under the app's bundle identifier, so both
+//! apps read and write the same keychain entries under the same names.
 
 use std::sync::Arc;
 
 use wealthfolio_core::secrets::SecretStore;
 
-#[cfg(any(target_os = "ios", target_os = "macos"))]
-pub(crate) use apple::KeychainSecretStore;
-
-/// The secret store for this platform, or an error where none is implemented.
-pub(crate) fn platform_secret_store() -> Result<Arc<dyn SecretStore>, String> {
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
-    {
-        Ok(Arc::new(KeychainSecretStore))
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
-    {
-        Err("The native bridge has a secret store only on Apple platforms".to_string())
-    }
-}
-
-#[cfg(any(target_os = "ios", target_os = "macos"))]
-mod apple {
-    use std::sync::{Arc, OnceLock};
-
-    use keyring_core::api::CredentialStore;
-    use keyring_core::Entry;
-    use wealthfolio_core::errors::Error;
-    use wealthfolio_core::secrets::{format_service_id, SecretStore, SERVICE_PREFIX};
-    use wealthfolio_core::Result;
-
-    /// Same account name the desktop store uses for every entry.
-    const USERNAME: &str = "default";
-
-    #[derive(Debug, Default)]
-    pub(crate) struct KeychainSecretStore;
-
-    fn native_store() -> Result<&'static Arc<CredentialStore>> {
-        static STORE: OnceLock<Arc<CredentialStore>> = OnceLock::new();
-        if let Some(store) = STORE.get() {
-            return Ok(store);
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "ios")]
-        let store = apple_native_keyring_store::protected::Store::new();
-        let store: Arc<CredentialStore> = store.map_err(|err| native_error("initialize", err))?;
-        Ok(STORE.get_or_init(|| store))
-    }
-
-    fn entry_for(service: &str) -> Result<Entry> {
-        native_store()?
-            .build(&format_service_id(service), USERNAME, None)
-            .map_err(|err| native_error("build", err))
-    }
-
-    fn native_error(operation: &'static str, error: keyring_core::Error) -> Error {
-        let kind = match &error {
-            keyring_core::Error::TooLong(..) => "too_long",
-            keyring_core::Error::NoStorageAccess(_) => "no_storage_access",
-            keyring_core::Error::PlatformFailure(_) => "platform_failure",
-            keyring_core::Error::NoEntry => "no_entry",
-            _ => "other",
-        };
-        log::error!("Keychain {operation} failed: kind={kind}");
-        match error {
-            keyring_core::Error::TooLong(..) => Error::SecretTooLarge,
-            keyring_core::Error::NoStorageAccess(_) => Error::SecretStoreUnavailable,
-            _ => Error::Secret(format!("Keychain {operation} failed")),
-        }
-    }
-
-    impl SecretStore for KeychainSecretStore {
-        fn list_secrets(&self) -> Result<Vec<String>> {
-            let entries = native_store()?
-                .search(&std::collections::HashMap::new())
-                .map_err(|err| native_error("list", err))?;
-            Ok(entries
-                .into_iter()
-                .filter_map(|entry| entry.get_specifiers())
-                .filter(|(_, user)| user == USERNAME)
-                .filter_map(|(service, _)| service.strip_prefix(SERVICE_PREFIX).map(str::to_owned))
-                .collect())
-        }
-
-        fn set_secret(&self, service: &str, secret: &str) -> Result<()> {
-            entry_for(service)?
-                .set_password(secret)
-                .map_err(|err| native_error("set", err))
-        }
-
-        fn get_secret(&self, service: &str) -> Result<Option<String>> {
-            match entry_for(service)?.get_password() {
-                Ok(value) => Ok(Some(value)),
-                Err(keyring_core::Error::NoEntry) => Ok(None),
-                Err(err) => Err(native_error("get", err)),
-            }
-        }
-
-        fn delete_secret(&self, service: &str) -> Result<()> {
-            match entry_for(service)?.delete_credential() {
-                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(err) => Err(native_error("delete", err)),
-            }
-        }
-    }
+pub(crate) fn platform_secret_store(app_identifier: &str) -> Arc<dyn SecretStore> {
+    wealthfolio_keyring_store::shared_secret_store(app_identifier)
 }
 
 #[cfg(test)]

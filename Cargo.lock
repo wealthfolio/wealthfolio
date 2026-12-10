@@ -9338,12 +9338,10 @@ dependencies = [
 name = "wealthfolio-native-bridge"
 version = "3.13.1"
 dependencies = [
- "apple-native-keyring-store",
  "async-trait",
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
- "keyring-core",
  "log",
  "rust_decimal",
  "serde",
@@ -9354,6 +9352,7 @@ dependencies = [
  "uniffi",
  "uuid",
  "wealthfolio-core",
+ "wealthfolio-keyring-store",
  "wealthfolio-storage-sqlite",
 ]
 

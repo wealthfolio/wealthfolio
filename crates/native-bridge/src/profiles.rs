@@ -1,0 +1,97 @@
+//! Opens the desktop app's profile registry (`profiles.json` and each
+//! profile's database) in place, and picks the profile to open as desktop
+//! startup does: the only profile opens by itself unless it is locked;
+//! otherwise the app names the profile, with its password when it has one.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use uuid::Uuid;
+use wealthfolio_core::profiles::{ProfileError, ProfilePaths, ProfileRegistry, ProfileSummary};
+use wealthfolio_core::secrets::SecretStore;
+
+use crate::error::{BridgeError, BridgeResult};
+
+/// Returned when several profiles exist and none was named.
+pub(crate) const PROFILE_CHOICE_REQUIRED: &str = "PROFILE_CHOICE_REQUIRED";
+
+/// A profile the app can offer to open. Carries no financial data.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ProfileInfo {
+    pub id: String,
+    pub name: String,
+    pub avatar_id: String,
+    pub lock_enabled: bool,
+}
+
+impl From<ProfileSummary> for ProfileInfo {
+    fn from(summary: ProfileSummary) -> Self {
+        Self {
+            id: summary.id.to_string(),
+            name: summary.name,
+            avatar_id: summary.avatar_id,
+            lock_enabled: summary.lock_enabled,
+        }
+    }
+}
+
+/// An unlocked profile. The registry stays open for the session: it holds the
+/// installation lock, so the desktop app cannot open the same data meanwhile.
+pub(crate) struct OpenedProfile {
+    pub registry: Arc<ProfileRegistry>,
+    pub paths: ProfilePaths,
+    pub secret_store: Arc<dyn SecretStore>,
+}
+
+/// Opens the registry under `data_dir`, as the desktop app lays it out: the
+/// pre-profile database at `<data_dir>/app.db` becomes the default profile.
+fn open_registry(data_dir: &str, secrets: Arc<dyn SecretStore>) -> BridgeResult<ProfileRegistry> {
+    let root = PathBuf::from(data_dir);
+    let legacy = root.join("app.db");
+    let registry = ProfileRegistry::open(root, legacy.clone(), secrets)?;
+    // Mobile sandboxes can move while preserving profiles.json.
+    #[cfg(target_os = "ios")]
+    let registry = registry.with_legacy_database_path(legacy);
+    #[cfg(not(target_os = "ios"))]
+    let _ = legacy;
+    Ok(registry)
+}
+
+pub(crate) fn list(
+    data_dir: &str,
+    secrets: Arc<dyn SecretStore>,
+) -> BridgeResult<Vec<ProfileInfo>> {
+    Ok(open_registry(data_dir, secrets)?
+        .list()?
+        .into_iter()
+        .map(ProfileInfo::from)
+        .collect())
+}
+
+pub(crate) fn open(
+    data_dir: &str,
+    secrets: Arc<dyn SecretStore>,
+    profile_id: Option<&str>,
+    password: Option<&str>,
+) -> BridgeResult<OpenedProfile> {
+    let registry = open_registry(data_dir, secrets)?;
+    let id = match profile_id {
+        Some(id) => Uuid::parse_str(id).map_err(|_| ProfileError::NotFound)?,
+        None => match registry.list()?.as_slice() {
+            [only] => only.id,
+            _ => {
+                return Err(BridgeError::Profile {
+                    code: PROFILE_CHOICE_REQUIRED.to_string(),
+                    message: "Choose a profile to open.".to_string(),
+                })
+            }
+        },
+    };
+    registry.verify(id, password)?;
+    let profile = registry.profile(id)?;
+    Ok(OpenedProfile {
+        paths: registry.paths(&profile),
+        secret_store: registry.secret_store(&profile),
+        registry: Arc::new(registry),
+    })
+}

@@ -1337,6 +1337,9 @@ mod tests {
             let core = WealthfolioCore::open_with_secret_store(
                 CoreConfig {
                     data_dir: dir.path().to_string_lossy().into_owned(),
+                    app_identifier: "com.teymz.wealthfolio.test".into(),
+                    profile_id: None,
+                    password: None,
                     market_data_enabled: false,
                 },
                 Arc::new(MemorySecretStore::default()),

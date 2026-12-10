@@ -30,6 +30,9 @@ impl Fixture {
         let core = WealthfolioCore::open_with_secret_store(
             CoreConfig {
                 data_dir: dir.path().to_string_lossy().into_owned(),
+                app_identifier: "com.teymz.wealthfolio.test".into(),
+                profile_id: None,
+                password: None,
                 market_data_enabled: false,
             },
             Arc::new(MemorySecretStore::default()),
@@ -506,17 +509,93 @@ fn period_range_ends_today_in_the_settings_timezone() {
     );
 }
 
+fn config(
+    data_dir: &std::path::Path,
+    profile_id: Option<String>,
+    password: Option<&str>,
+) -> CoreConfig {
+    CoreConfig {
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        app_identifier: "com.teymz.wealthfolio.test".into(),
+        profile_id,
+        password: password.map(str::to_owned),
+        market_data_enabled: false,
+    }
+}
+
+fn profile_code<T>(result: crate::error::BridgeResult<T>) -> String {
+    match result {
+        Err(BridgeError::Profile { code, .. }) => code,
+        Err(other) => panic!("expected a profile error, got {other:?}"),
+        Ok(_) => panic!("expected a profile error, but the core opened"),
+    }
+}
+
 #[test]
-fn a_second_core_cannot_open_the_same_database() {
+fn a_second_core_cannot_open_the_same_profiles() {
     let fixture = Fixture::new();
     let second = WealthfolioCore::open_with_secret_store(
-        CoreConfig {
-            data_dir: fixture._dir.path().to_string_lossy().into_owned(),
-            market_data_enabled: false,
-        },
+        config(fixture._dir.path(), None, None),
         Arc::new(MemorySecretStore::default()),
     );
-    assert!(matches!(second, Err(BridgeError::Setup { .. })));
+    // The first core holds the installation lock, as the desktop app does.
+    assert_eq!(profile_code(second), "PROFILE_UNAVAILABLE");
+}
+
+#[test]
+fn profiles_open_as_desktop_startup_opens_them() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store: Arc<dyn wealthfolio_core::secrets::SecretStore> =
+        Arc::new(MemorySecretStore::default());
+    let locked = {
+        let registry = wealthfolio_core::profiles::ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("app.db"),
+            store.clone(),
+        )
+        .expect("registry opens");
+        registry
+            .create_with_password(
+                "Locked",
+                "abstract-architect-animated",
+                Some("correct horse"),
+            )
+            .expect("locked profile created")
+            .0
+            .id
+            .to_string()
+    };
+    let open = |profile: Option<String>, password: Option<&str>| {
+        WealthfolioCore::open_with_secret_store(
+            config(dir.path(), profile, password),
+            store.clone(),
+        )
+    };
+
+    let data_dir = dir.path().to_string_lossy().into_owned();
+    let listed = crate::profiles::list(&data_dir, store.clone()).expect("profiles listed");
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().any(|p| p.id == locked && p.lock_enabled));
+
+    assert_eq!(profile_code(open(None, None)), "PROFILE_CHOICE_REQUIRED");
+    assert_eq!(
+        profile_code(open(Some(locked.clone()), None)),
+        "PROFILE_LOCKED"
+    );
+    assert_eq!(
+        profile_code(open(Some(locked.clone()), Some("wrong"))),
+        "PROFILE_PASSWORD_INVALID"
+    );
+    let core = open(Some(locked.clone()), Some("correct horse")).expect("password unlocks");
+    drop(core);
+
+    // The unlocked profile's database is its own, under profiles/<id>/.
+    assert!(dir
+        .path()
+        .join("profiles")
+        .join(&locked)
+        .join("app.db")
+        .exists());
 }
 
 #[test]

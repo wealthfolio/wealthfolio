@@ -6,23 +6,22 @@ typed bindings with async methods. No JSON crosses the boundary.
 
 ## What it does
 
-- **Database.** Opens `<data_dir>/app.db` with the same steps the desktop app
-  takes: it holds the `DatabaseOwner` lock, bootstraps the file, runs the
-  `storage-sqlite` migrations with a pre-migration backup, and spawns the write
-  actor. The app passes an App Group container as `data_dir`, so a future
-  widget can open the same file.
+- **Profiles and database.** Opens the desktop app's profile registry in
+  `data_dir` (`src/profiles.rs`): the only profile opens by itself unless it
+  is locked, as at desktop startup; otherwise the app names the profile and
+  its password. The profile's database then opens with the desktop app's
+  steps, shared through `storage-sqlite`: the `DatabaseOwner` lock, the
+  encryption marker (`creation_policy`), `KeychainKeyProvider`, migrations
+  with a pre-migration backup (`migrate_and_create_pool`), and the write
+  actor.
 - **Services.** Builds the core service graph in `src/context.rs`. It follows
   `apps/tauri/src/context/providers.rs::build_context` step for step, but
   builds only the services the first native screens use.
 - **Runtime.** Owns one multi-threaded Tokio runtime. Every exported async
   method runs on it, whichever executor awaits it.
-- **Secrets.** `src/secrets.rs` is a Keychain `SecretStore`. It uses the
-  credential-store crates the Tauri app already ships on Apple platforms: the
-  login keychain on macOS and the data-protection keychain on iOS. Service
-  names come from the core's `format_service_id`, so existing key constants
-  keep their persisted names. The bridge never encrypts a new database. It
-  opens an existing encrypted one only if the key is already in the keychain
-  under `DATABASE_KEY_SECRET`.
+- **Secrets.** The desktop app's keychain store, `wealthfolio-keyring-store`,
+  under the app's bundle identifier: the login keychain on macOS and the
+  data-protection keychain on iOS, with the same entry names.
 - **Events.** Domain events are debounced into batches. New assets are
   enriched, then the batch runs as a portfolio job planned by
   `wealthfolio_core::events::plan_portfolio_job`. Swift receives job progress
@@ -77,22 +76,25 @@ This crate adds a third host next to `apps/tauri` and `apps/server`.
 
 **Unchanged**
 
-- Desktop and server behavior. Neither app is modified.
 - Persistence and migrations. The bridge runs the existing migrations; there
   is no schema change.
 - Provider settings and network calls. The bridge reaches market data
   providers the same way and on the same triggers as desktop. Network access
   can be disabled per core (`market_data_enabled: false`).
-- Secret storage. Secrets stay in the platform keychain. Nothing is written
-  in plaintext.
+- Secret storage. Secrets stay in the platform keychain, through the same
+  store as desktop. Nothing is written in plaintext.
 - Ownership of business logic. All logic stays in the core.
 
-**Added in `crates/core`**
+**Shared with the desktop and server apps, instead of copied**
 
-- `events::plan_portfolio_job` and `events::plan_asset_enrichment`. This is
-  the server's copy of the planner. The two app copies have already drifted:
-  only the server ignores empty ids.
-- The desktop and server apps do not use it yet.
+- `crates/core`: `events::plan_portfolio_job` and `plan_asset_enrichment`,
+  used by all three hosts' event workers. Desktop now also ignores empty ids
+  and passes ids sorted, as the server already did.
+- `crates/storage-sqlite`: `KeychainKeyProvider`, the encryption marker
+  (`encryption_marker`, `creation_policy`, `record_encryption_state`) and
+  `migrate_and_create_pool`, moved from `apps/tauri` unchanged.
+- `crates/keyring-store`: the desktop app's keychain store, moved from
+  `apps/tauri/src/secret_store` unchanged, with its tests and CI job.
 
 **Duplicated, to extract later**
 
@@ -115,5 +117,6 @@ behavior-preserving PR.
 
 **Not built here (deferred with their screens)**
 
-AI, spending, goals, limits, health, broker and device sync, addons, exports,
-and profiles. The native app uses a single database and no profile registry.
+AI, spending, limits, health, broker and device sync, exports, and profile
+management (create, rename, delete, change password). The bridge opens
+existing profiles; managing them stays on desktop for now.
