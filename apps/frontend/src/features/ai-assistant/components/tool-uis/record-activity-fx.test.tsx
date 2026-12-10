@@ -85,3 +85,43 @@ describe.each(["FEE", "TAX"])("editing an AI %s draft", (activityType) => {
     },
   );
 });
+
+describe("an AI draft with a payee", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    adapter.createActivity.mockResolvedValue({ id: "created-withdrawal" });
+  });
+
+  it("shows the payee in review and edit, and saves it", async () => {
+    const result = {
+      draft: {
+        activityType: "WITHDRAWAL",
+        activityDate: "2026-04-01",
+        accountId: "usd-account",
+        amount: 12,
+        currency: "USD",
+        payee: "Corner Cafe",
+        priceSource: "none",
+        quoteMode: "MARKET",
+        isCustomAsset: false,
+      },
+      validation: { isValid: true, missingFields: [], errors: [] },
+      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+      availableSubtypes: [],
+    };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>{toolUi.render?.({ result })}</ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Corner Cafe")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByText("Corner Cafe")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /update/i }));
+    await waitFor(() => expect(adapter.createActivity).toHaveBeenCalledTimes(1));
+    expect(adapter.createActivity.mock.calls[0][0]).toMatchObject({ payee: "Corner Cafe" });
+  });
+});

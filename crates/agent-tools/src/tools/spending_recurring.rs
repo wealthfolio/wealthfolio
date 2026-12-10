@@ -7,6 +7,7 @@ use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 use crate::tools::spending_payees::spending_available;
 use crate::tools::spending_reads::{context, execution_error, timezone};
 use chrono::{Datelike, NaiveDate, Utc};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -159,13 +160,71 @@ struct ChangeArgs {
 
 /// A reviewed decision about a proposal, or a change of a saved one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum RecurringChange {
     Decide(NewSubscription),
     Update {
         subscription_id: String,
         patch: UpdateSubscription,
+        /// The status and price the change was reviewed against.
+        current_status: SubscriptionStatus,
+        current_amount: Decimal,
     },
+}
+
+/// The request a reviewed change came from, to review it again.
+fn change_args(change: &RecurringChange) -> Result<ChangeArgs, AgentToolError> {
+    Ok(match change {
+        RecurringChange::Decide(decision) => ChangeArgs {
+            payee_id: Some(decision.payee_id.clone()),
+            direction: Some(decision.direction),
+            currency: Some(decision.currency.clone()),
+            decision: Some(
+                match decision.status {
+                    SubscriptionStatus::Active => "confirm",
+                    SubscriptionStatus::Dismissed => "dismiss",
+                    _ => return Err(invalid("Invalid recurring payment change")),
+                }
+                .to_string(),
+            ),
+            subscription_id: None,
+            status: None,
+            accept_new_amount: false,
+        },
+        RecurringChange::Update {
+            subscription_id,
+            patch,
+            ..
+        } => ChangeArgs {
+            payee_id: None,
+            direction: None,
+            currency: None,
+            decision: None,
+            subscription_id: Some(subscription_id.clone()),
+            status: patch.status,
+            accept_new_amount: patch.expected_amount.is_some(),
+        },
+    })
+}
+
+/// Refuses a change that isn't what reviewing it now gives: the payment
+/// changed since the review, or the change was edited after it.
+fn recheck(
+    overview: &SubscriptionsOverview,
+    change: &RecurringChange,
+) -> Result<(), AgentToolError> {
+    let stale =
+        || invalid("This recurring payment changed since the review; prepare the change again");
+    let (current, _) = review_change(overview, change_args(change)?).map_err(|_| stale())?;
+    let as_json = |change: &RecurringChange| serde_json::to_value(change).ok();
+    if as_json(&current) != as_json(change) || as_json(change).is_none() {
+        return Err(stale());
+    }
+    Ok(())
 }
 
 fn review_change(
@@ -215,6 +274,8 @@ fn review_change(
                     expected_amount,
                     ..UpdateSubscription::default()
                 },
+                current_status: view.subscription.status,
+                current_amount: view.subscription.expected_amount,
             },
             summary,
         ));
@@ -329,7 +390,7 @@ impl AgentTool for CommitRecurringPaymentChange {
         "commit_recurring_payment_change"
     }
     fn description(&self) -> &'static str {
-        "MUTATES data. Apply the change from prepare_recurring_payment_change, copied unchanged, as the app's Recurring page does. A decision saved meanwhile, also on another device, takes this one's status."
+        "MUTATES data. Apply the change from prepare_recurring_payment_change, copied unchanged, as the app's Recurring page does. Refused when the payment changed since the review; prepare again then."
     }
     fn input_schema(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"properties":{"change":{"type":"object",
@@ -359,6 +420,8 @@ impl AgentTool for CommitRecurringPaymentChange {
         if !spending_available(&context(env.as_ref()).await?) {
             return Err(invalid("Spending is off or has no accounts"));
         }
+        let (_, current) = overview(env.as_ref()).await?;
+        recheck(&current, &change)?;
         let service = subscription_service(env.as_ref())?;
         let saved = match change {
             RecurringChange::Decide(decision) => {
@@ -367,6 +430,7 @@ impl AgentTool for CommitRecurringPaymentChange {
             RecurringChange::Update {
                 subscription_id,
                 patch,
+                ..
             } => service
                 .update(&subscription_id, patch, &timezone(env.as_ref())?)
                 .await
@@ -381,7 +445,6 @@ impl AgentTool for CommitRecurringPaymentChange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rust_decimal::Decimal;
     use wealthfolio_spending::payees::PayeeSummary;
     use wealthfolio_spending::recurring::{
         Cadence, PriceChange, SeriesPayment, Subscription, SubscriptionProposal,
@@ -525,7 +588,7 @@ mod tests {
             args(json!({"subscriptionId":"s-1","acceptNewAmount":true})),
         )
         .unwrap();
-        let RecurringChange::Update { patch, .. } = change else {
+        let RecurringChange::Update { patch, .. } = &change else {
             panic!("expected an update");
         };
         assert_eq!(patch.expected_amount, Some(Decimal::new(1799, 2)));
@@ -536,11 +599,51 @@ mod tests {
         )
         .is_err());
         // The change round-trips through the commit's input.
-        let json = serde_json::to_value(RecurringChange::Update {
-            subscription_id: "s-1".into(),
-            patch,
-        })
-        .unwrap();
-        assert!(serde_json::from_value::<RecurringChange>(json).is_ok());
+        let json = serde_json::to_value(&change).unwrap();
+        let back = serde_json::from_value::<RecurringChange>(json).unwrap();
+        recheck(&overview_with_proposal(), &back).unwrap();
+    }
+
+    fn reviewed(json: Value) -> Value {
+        let (change, _) = review_change(&overview_with_proposal(), args(json)).unwrap();
+        serde_json::to_value(change).unwrap()
+    }
+
+    fn rechecked(overview: &SubscriptionsOverview, change: Value) -> bool {
+        serde_json::from_value::<RecurringChange>(change)
+            .map_err(|_| ())
+            .and_then(|change| recheck(overview, &change).map_err(|_| ()))
+            .is_ok()
+    }
+
+    #[test]
+    fn a_commit_refuses_a_payment_changed_since_the_review() {
+        let pause = reviewed(json!({"subscriptionId":"s-1","status":"paused"}));
+        assert!(rechecked(&overview_with_proposal(), pause.clone()));
+
+        let mut cancelled = overview_with_proposal();
+        cancelled.subscriptions[0].subscription.status = SubscriptionStatus::Cancelled;
+        assert!(!rechecked(&cancelled, pause));
+
+        let price = reviewed(json!({"subscriptionId":"s-1","acceptNewAmount":true}));
+        let mut repriced = overview_with_proposal();
+        repriced.subscriptions[0].subscription.expected_amount = Decimal::new(1999, 2);
+        assert!(!rechecked(&repriced, price));
+
+        let confirm = reviewed(json!({"payeeId":"p-gym","decision":"confirm"}));
+        let mut decided = overview_with_proposal();
+        decided.proposals.clear();
+        assert!(!rechecked(&decided, confirm));
+    }
+
+    #[test]
+    fn a_commit_refuses_a_change_edited_after_the_review() {
+        let mut pause = reviewed(json!({"subscriptionId":"s-1","status":"paused"}));
+        pause["update"]["patch"]["cadence"] = json!("yearly");
+        assert!(!rechecked(&overview_with_proposal(), pause));
+
+        let mut confirm = reviewed(json!({"payeeId":"p-gym","decision":"confirm"}));
+        confirm["decide"]["activityIds"] = json!(["a-gym", "a-other"]);
+        assert!(!rechecked(&overview_with_proposal(), confirm));
     }
 }
