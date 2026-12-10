@@ -123,8 +123,9 @@ pub(super) fn decide(columns: &Columns, rows: &[Vec<String>]) -> HashMap<usize, 
 /// withdrawal from one and a deposit into another at the same second: the
 /// same amount, or across currencies the amount at the stated FX rate. When
 /// the withdrawals and deposits that match each other are as many on each
-/// side, every one is one side of such a move, whichever pairs with which;
-/// core's linker pairs them. More of one side means one of them came from or
+/// side, every one is one side of such a move, whichever pairs with which.
+/// Core's linker pairs those in one currency; a move across currencies stays
+/// internal but unlinked. More of one side means one of them came from or
 /// went elsewhere, so none is read as internal.
 fn pair_internal_transfers(facts: &[Fact<'_>], decisions: &mut HashMap<usize, Decision>) {
     let movements: Vec<usize> = (0..facts.len())

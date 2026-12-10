@@ -1063,10 +1063,10 @@
       "mismatchTitle": "Questo file non è un'esportazione {{name}}",
       "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
       "offerTitle": "Sembra un'esportazione {{name}}",
-      "offerDescription": "L'importatore integrato la legge così com'è, inclusi tipi, trasferimenti e conversioni di valuta.",
+      "offerDescription": "L'importatore integrato interpreta per te tipi, trasferimenti, frazionamenti e conversioni di valuta.",
       "offerAction": "Usa l'importatore {{name}}",
       "readByTitle": "Letto dall'importatore {{name}}",
-      "readByDescription": "Date, tipi, importi e simboli vengono letti dall'esportazione così come sono. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
+      "readByDescription": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
       "accountsTitle": "Conti nel file"
     },
     "mapping": {
