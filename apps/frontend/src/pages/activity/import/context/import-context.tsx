@@ -325,7 +325,7 @@ export type ImportAction =
   | { type: "PREV_STEP" }
   | { type: "SET_IS_VALIDATING"; payload: boolean }
   | { type: "SET_VALIDATION_ERROR"; payload: ImportValidationError | null }
-  | { type: "MARK_VALIDATED"; payload: number }
+  | { type: "MARK_VALIDATED"; payload: number | null }
   | {
       type: "START_ASSET_PREVIEW";
       payload: { revision: number; retry: boolean; progress: AssetPreviewProgress };
