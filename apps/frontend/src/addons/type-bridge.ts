@@ -13,7 +13,6 @@ import type {
   ActivityCreate,
   ActivityDetails,
   ActivityImport,
-  ActivitySearchResponse,
   ActivityUpdate,
   Asset,
   CheckHoldingsImportResult,
@@ -30,12 +29,10 @@ import type {
   ImportActivitiesResult,
   ImportHoldingsCsvResult,
   ImportMappingData,
-  IncomeSummary,
   InternalTransferPairRequest,
   InternalTransferPairResponse,
   MarketDataProviderInfo,
   NewContributionLimit,
-  PerformanceResult,
   Quote,
   SnapshotInfo,
   SymbolSearchResult,
@@ -186,7 +183,7 @@ function toSDKAllocationDrift(report: DriftReport): SDKAllocationDrift {
  */
 export interface InternalHostAPI {
   // Core data access
-  getHoldings(accountId: string): Promise<Holding[]>;
+  getHoldings: SDKHostAPI["portfolio"]["getHoldings"];
   getActivities(accountId?: string): Promise<ActivityDetails[]>;
   getAccounts(): Promise<Account[]>;
   getAlternativeHoldings(): Promise<AlternativeAssetHolding[]>;
@@ -275,25 +272,11 @@ export interface InternalHostAPI {
   // Portfolio
   updatePortfolio(): Promise<void>;
   recalculatePortfolio(): Promise<void>;
-  getIncomeSummary(accountId?: string): Promise<IncomeSummary[]>;
-  getHistoricalValuations(
-    accountId?: string,
-    startDate?: string,
-    endDate?: string,
-  ): Promise<AccountValuation[]>;
+  getIncomeSummary: SDKHostAPI["portfolio"]["getIncomeSummary"];
+  getHistoricalValuations: SDKHostAPI["portfolio"]["getHistoricalValuations"];
   getLatestValuations(accountIds: string[]): Promise<AccountValuation[]>;
-  calculatePerformanceHistory(
-    itemType: "account" | "symbol",
-    itemId: string,
-    startDate?: string,
-    endDate?: string,
-  ): Promise<PerformanceResult>;
-  calculatePerformanceSummary(args: {
-    itemType: "account" | "symbol";
-    itemId: string;
-    startDate?: string | null;
-    endDate?: string | null;
-  }): Promise<PerformanceResult>;
+  calculatePerformanceHistory: SDKHostAPI["performance"]["calculateHistory"];
+  calculatePerformanceSummary: SDKHostAPI["performance"]["calculateSummary"];
   calculateAccountsSimplePerformance(accountIds: string[]): Promise<SimplePerformanceResult[]>;
   getHolding(accountId: string, assetId: string): Promise<Holding | null>;
 
@@ -307,13 +290,7 @@ export interface InternalHostAPI {
   updateAccount(account: unknown): Promise<Account>;
 
   // Activity management
-  searchActivities(
-    page: number,
-    pageSize: number,
-    filters: { accountIds?: string | string[]; activityTypes?: string | string[]; symbol?: string },
-    searchKeyword: string,
-    sort?: { id: string; desc?: boolean },
-  ): Promise<ActivitySearchResponse>;
+  searchActivities: SDKHostAPI["activities"]["search"];
   createActivity(activity: ActivityCreate): Promise<Activity>;
   updateActivity(activity: ActivityUpdate): Promise<Activity>;
   saveActivities(request: ActivityBulkMutationRequest): Promise<ActivityBulkMutationResult>;

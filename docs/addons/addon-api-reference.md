@@ -539,8 +539,10 @@ const activities = await ctx.api.activities.getAll("account-123");
 Searches activities with pagination, filters, and one optional sort.
 
 - `page`: Zero-based page index. Use `0` for the first page.
-- `filters`: Accepts a string or array for `accountIds` and `activityTypes`.
-  Empty values are ignored.
+- `filters`: Use `accountIds`, `activityTypes`, `instrumentTypes`, or
+  `activityIds` with a string or array. Empty values are ignored. Use `dateFrom`
+  and `dateTo` in `YYYY-MM-DD` format, and `needsReview` to filter by review
+  status.
 - `searchKeyword`: Free-form keyword search; pass an empty string when unused.
 - `sort`: Defaults to `{ id: "date", desc: true }` when omitted.
 
@@ -552,6 +554,8 @@ const { data, meta } = await ctx.api.activities.search(
     accountIds: "account-1",
     activityTypes: ["BUY", "DIVIDEND"],
     symbol: "AAPL",
+    dateFrom: "2026-01-01",
+    dateTo: "2026-01-31",
   },
   "",
   { id: "date", desc: true },
@@ -1014,6 +1018,42 @@ to see these APIs in action.
 
 ---
 
+## Portfolio account scopes
+
+Import `AccountScope` from `@wealthfolio/addon-sdk` to select the accounts for a
+portfolio or performance query.
+
+If your add-on uses these scoped calls, set `minWealthfolioVersion` in its
+manifest to the first Wealthfolio release that includes them. Wealthfolio 3.13.1
+ignores the scope on `getIncomeSummary` and returns income across accounts.
+
+| Scope                                | Accounts                        |
+| ------------------------------------ | ------------------------------- |
+| `{ type: "all" }`                    | All eligible accounts           |
+| `{ type: "account", accountId }`     | One account                     |
+| `{ type: "portfolio", portfolioId }` | Accounts in a saved portfolio   |
+| `{ type: "accounts", accountIds }`   | An explicit list of account IDs |
+
+An explicit account list must contain at least one ID. An empty list rejects
+with error code `invalid_input` on desktop and web.
+
+```typescript
+import type { AccountScope } from "@wealthfolio/addon-sdk";
+
+const scope: AccountScope = { type: "portfolio", portfolioId: "portfolio-123" };
+const holdings = await ctx.api.portfolio.getHoldings(scope);
+const income = await ctx.api.portfolio.getIncomeSummary(scope);
+const valuations = await ctx.api.portfolio.getHistoricalValuations(
+  scope,
+  "2026-01-01",
+);
+```
+
+`getHoldings` and `getHistoricalValuations` still accept a string account ID.
+`getHoldings("TOTAL")` is the legacy alias for `{ type: "all" }`. Omitting the
+scope in `getIncomeSummary` or `getHistoricalValuations` uses the existing
+default across accounts.
+
 ## Performance API
 
 Calculate portfolio and account performance metrics with historical analysis.
@@ -1035,14 +1075,16 @@ chose to see.
 
 ### Methods
 
-#### `calculateHistory(itemType: 'account' | 'symbol', itemId: string, startDate?: string, endDate?: string): Promise<PerformanceResult>`
+#### `calculateHistory(itemType, itemIdOrScope, startDate?, endDate?): Promise<PerformanceResult>`
 
-Calculates detailed performance history for charts and analysis.
+Calculates detailed performance history for charts and analysis. Pass an account
+or symbol ID as the second argument. With `itemType: "account"`, you can pass an
+`AccountScope` in the same position.
 
 ```typescript
 const history = await ctx.api.performance.calculateHistory(
   "account",
-  "account-123",
+  { type: "all" },
   "2024-01-01",
   "2024-12-31",
 );
@@ -1053,9 +1095,11 @@ console.log(
 );
 ```
 
-#### `calculateSummary(args: { itemType: 'account' | 'symbol'; itemId: string; startDate?: string | null; endDate?: string | null; }): Promise<PerformanceResult>`
+#### `calculateSummary(query: PerformanceQuery): Promise<PerformanceResult>`
 
-Calculates comprehensive performance summary with key metrics.
+Calculates a performance summary with key metrics. Pass `scope` with
+`itemType: "account"` for an account scope, or `itemId` for a specific account
+or symbol.
 
 ```typescript
 const summary = await ctx.api.performance.calculateSummary({
