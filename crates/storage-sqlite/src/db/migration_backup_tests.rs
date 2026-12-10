@@ -132,7 +132,7 @@ fn one_verified_snapshot_preserves_original_schema_and_committed_wal_data() {
 }
 
 #[test]
-fn failure_and_retry_retain_each_attempt_without_overwriting_the_original() {
+fn failed_batch_retries_reuse_the_original_backup() {
     let (root, access, owner) = older_database(false);
     access
         .connect_rusqlite()
@@ -146,18 +146,45 @@ fn failure_and_retry_retain_each_attempt_without_overwriting_the_original() {
     assert!(error.contains(original.path()), "{error}");
     let original_bytes = fs::read(original.path()).unwrap();
     assert_eq!(pending(&original), 2);
-    assert!(upgrade(&root, &access, &owner).is_err());
+    for _ in 0..2 {
+        let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+        assert!(error.contains(original.path()), "{error}");
+    }
+    let all = listed(&root, &access);
+    assert_eq!(all.len(), 1, "retries must not write another backup");
+    assert_eq!(all[0].filename, first.filename);
+    assert_eq!(fs::read(original.path()).unwrap(), original_bytes);
+}
+
+#[test]
+fn a_later_batch_gets_its_own_backup() {
+    let (root, access, owner) = older_database(false);
+    // An earlier release knew only the first pending migration.
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20260902000001');")
+        .unwrap();
+    upgrade(&root, &access, &owner).unwrap();
+    let earlier = listed(&root, &access).remove(0).filename;
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20260902000001';")
+        .unwrap();
+    upgrade(&root, &access, &owner).unwrap();
+    assert_eq!(pending(&access), 0);
     let all = listed(&root, &access);
     assert_eq!(all.len(), 2);
-    let retry = all
-        .iter()
-        .find(|entry| entry.filename != first.filename)
-        .unwrap();
+    let later = all.iter().find(|entry| entry.filename != earlier).unwrap();
+    assert!(matches!(
+        later.reason,
+        snapshots::SnapshotReason::BeforeMigration
+    ));
     assert_eq!(
-        pending(&snapshot_access(&root, &access, &retry.filename)),
+        pending(&snapshot_access(&root, &access, &later.filename)),
         1
     );
-    assert_eq!(fs::read(original.path()).unwrap(), original_bytes);
 }
 
 #[test]
