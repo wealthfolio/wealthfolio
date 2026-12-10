@@ -38,7 +38,12 @@ let package = Package(
         .target(
             name: "WealthfolioKit",
             dependencies: ["WealthfolioBridge"],
-            path: "Sources/WealthfolioKit"
+            path: "Sources/WealthfolioKit",
+            swiftSettings: [
+                // Not compiled yet: strict concurrency as warnings until it is.
+                .swiftLanguageMode(.v5),
+                .enableUpcomingFeature("StrictConcurrency"),
+            ]
         ),
         .testTarget(
             name: "WealthfolioKitTests",

@@ -98,6 +98,15 @@ public struct CalendarDay: Hashable, Comparable, Sendable {
         return date.formatted(format)
     }
 
+    /// Noon of this day in `timeZone`, for date pickers that show that zone.
+    public func noon(in timeZone: TimeZone) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var parts = Self.utc.dateComponents([.year, .month, .day], from: date)
+        parts.hour = 12
+        return calendar.date(from: parts) ?? date
+    }
+
     public static func < (lhs: CalendarDay, rhs: CalendarDay) -> Bool { lhs.date < rhs.date }
 }
 

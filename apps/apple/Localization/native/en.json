@@ -84,5 +84,16 @@
   "total_return": "Total Return",
   "day_change": "Day Change",
   "weight": "Weight",
-  "net_contribution": "Net Contribution"
+  "net_contribution": "Net Contribution",
+  "all": "All",
+  "no_data": "No data available",
+  "securities": "Securities",
+  "cash": "Cash",
+  "accounts": "Accounts",
+  "show_archived": "Show archived",
+  "recent_activities": "Recent Activities",
+  "portfolio": "Portfolio",
+  "scope": "Scope",
+  "load_more": "Load more",
+  "search_activities": "Search activities"
 }

@@ -127,7 +127,8 @@ public final class ActivityFormModel {
         existingId = existing?.id
         accountId = existing?.accountId ?? defaultAccount?.id ?? ""
         kind = existing.flatMap { ActivityKind(rawValue: $0.activityType) } ?? .buy
-        date = existing.flatMap { CalendarDay(instant: $0.date, in: timeZone)?.date } ?? Date()
+        // The picker shows the settings timezone; noon keeps the day stable.
+        date = existing.flatMap { CalendarDay(instant: $0.date, in: timeZone)?.noon(in: timeZone) } ?? Date()
         if let existing, kind.needsAsset, !existing.assetId.isEmpty {
             asset = AssetSelection(assetId: existing.assetId, symbol: existing.assetSymbol)
             assetLabel = existing.assetSymbol

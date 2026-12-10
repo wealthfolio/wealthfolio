@@ -40,11 +40,18 @@ public final class AccountsModel {
     }
 
     /// Accounts grouped by their `group` (ungrouped last), names sorted.
-    public var groups: [(title: String?, accounts: [AccountRecord])] {
+    public var groups: [AccountGroup] {
         let accounts = state.value ?? []
         let grouped = Dictionary(grouping: accounts) { $0.group?.isEmpty == false ? $0.group : nil }
         return grouped
-            .map { (title: $0.key, accounts: $0.value.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) }
+            .map { entry in
+                AccountGroup(
+                    title: entry.key,
+                    accounts: entry.value.sorted {
+                        $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    }
+                )
+            }
             .sorted { lhs, rhs in
                 switch (lhs.title, rhs.title) {
                 case (nil, _): false
@@ -53,6 +60,12 @@ public final class AccountsModel {
                 }
             }
     }
+}
+
+public struct AccountGroup: Identifiable, Sendable {
+    public let title: String?
+    public let accounts: [AccountRecord]
+    public var id: String { title ?? "" }
 }
 
 public struct AccountDetailSnapshot: Sendable {
