@@ -321,6 +321,13 @@ pub struct AccountPerformance {
     pub report: PerformanceReport,
 }
 
+/// One dashboard account group's performance; `account_ids` as asked.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct GroupPerformance {
+    pub account_ids: Vec<String>,
+    pub report: PerformanceReport,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ChartPeriod {
     OneDay,

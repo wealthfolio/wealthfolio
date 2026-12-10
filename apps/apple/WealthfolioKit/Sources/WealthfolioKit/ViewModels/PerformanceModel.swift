@@ -21,7 +21,7 @@ public final class PerformanceModel {
     public func load(core: any WealthfolioCoreProtocol) async {
         if state.value == nil { state = .loading }
         do {
-            accounts = try await core.listPortfolioAccounts()
+            accounts = try await core.listPortfolioAccounts(includeHidden: false)
             if let accountId, !accounts.contains(where: { $0.id == accountId }) {
                 self.accountId = nil
             }

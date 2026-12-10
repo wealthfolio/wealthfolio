@@ -432,10 +432,20 @@ fn portfolio_reads_match_the_services_after_a_recalculation() {
 
     // The per-account batch answers for the one account.
     let per_account = fixture
-        .block_on(core.get_account_performances(vec![account.id.clone()], range))
+        .block_on(core.get_account_performances(vec![account.id.clone()], range.clone()))
         .expect("account performances");
     assert_eq!(per_account.len(), 1);
     assert_eq!(per_account[0].account_id, account.id);
+
+    // A group scope is the same summary as the whole portfolio here, which
+    // has only this account.
+    let groups = fixture
+        .block_on(core.get_group_performances(vec![vec![account.id.clone()]], range))
+        .expect("group performances");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].account_ids, vec![account.id.clone()]);
+    assert_eq!(groups[0].report.end_value, report.end_value);
+    assert_eq!(groups[0].report.gain, report.gain);
 }
 
 #[derive(Default)]

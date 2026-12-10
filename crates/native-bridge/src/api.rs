@@ -694,20 +694,47 @@ impl WealthfolioCore {
         account_ids: Vec<String>,
         range: DateRange,
     ) -> BridgeResult<Vec<AccountPerformance>> {
+        let scopes = unique_account_ids(account_ids)
+            .into_iter()
+            .map(|id| vec![id])
+            .collect();
+        Ok(self
+            .get_group_performances(scopes, range)
+            .await?
+            .into_iter()
+            .filter_map(|group| {
+                let [account_id] = <[String; 1]>::try_from(group.account_ids).ok()?;
+                Some(AccountPerformance {
+                    account_id,
+                    report: group.report,
+                })
+            })
+            .collect())
+    }
+
+    /// `get_performance_summaries` with one scope per group of accounts, as
+    /// the dashboard asks for its account groups. Groups whose summary failed
+    /// are left out.
+    pub async fn get_group_performances(
+        &self,
+        groups: Vec<Vec<String>>,
+        range: DateRange,
+    ) -> BridgeResult<Vec<GroupPerformance>> {
         self.run(move |context| async move {
             let (start, end) = parse_range(&range)?;
             let chosen = chosen_method(&context)?;
-            let account_ids = unique_account_ids(account_ids);
+            let groups: Vec<Vec<String>> = groups.into_iter().map(unique_account_ids).collect();
+            let all_ids = unique_account_ids(groups.iter().flatten().cloned());
             let accounts_by_id: HashMap<_, _> = context
                 .account_service
-                .get_accounts_by_ids(&account_ids)?
+                .get_accounts_by_ids(&all_ids)?
                 .into_iter()
                 .map(|account| (account.id.clone(), account))
                 .collect();
-            let scopes = account_ids
+            let scopes = groups
                 .iter()
-                .map(|id| PerformanceSummaryBatchScope {
-                    account_ids: vec![id.clone()],
+                .map(|account_ids| PerformanceSummaryBatchScope {
+                    account_ids: account_ids.clone(),
                 })
                 .collect();
             let batch = calculate_performance_summary_batch_for_accounts(
@@ -720,13 +747,13 @@ impl WealthfolioCore {
                 PerformanceSummaryProfile::Dashboard,
             )
             .await;
-            Ok(account_ids
+            Ok(groups
                 .into_iter()
-                .filter_map(|id| {
-                    let key = performance_summary_scope_key(std::slice::from_ref(&id));
-                    batch.results.get(&key).map(|result| AccountPerformance {
+                .filter_map(|account_ids| {
+                    let key = performance_summary_scope_key(&account_ids);
+                    batch.results.get(&key).map(|result| GroupPerformance {
                         report: presentation::performance_report(result, chosen),
-                        account_id: id,
+                        account_ids,
                     })
                 })
                 .collect())
@@ -1007,11 +1034,19 @@ impl WealthfolioCore {
     }
 
     /// Accounts the portfolio screens include (performance-eligible types).
-    pub async fn list_portfolio_accounts(&self) -> BridgeResult<Vec<AccountRecord>> {
-        self.run(|context| async move {
-            Ok(context
-                .account_service
-                .get_active_non_archived_accounts()?
+    /// `include_hidden` adds hidden accounts, whose value still counts toward
+    /// their dashboard group.
+    pub async fn list_portfolio_accounts(
+        &self,
+        include_hidden: bool,
+    ) -> BridgeResult<Vec<AccountRecord>> {
+        self.run(move |context| async move {
+            let accounts = if include_hidden {
+                context.account_service.get_non_archived_accounts()?
+            } else {
+                context.account_service.get_active_non_archived_accounts()?
+            };
+            Ok(accounts
                 .into_iter()
                 .filter(|account| {
                     account_supports_portfolio_scope(account, AccountPurpose::Performance)
