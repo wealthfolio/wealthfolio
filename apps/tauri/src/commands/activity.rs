@@ -463,15 +463,20 @@ pub async fn interpret_statement(
     importer: Option<String>,
     timezone: Option<String>,
 ) -> Result<InterpretedStatement, String> {
-    wealthfolio_core::activities::interpret_statement(
-        &content,
-        InterpretStatementRequest {
-            parse_config,
-            mapping,
-            importer,
-            timezone,
-        },
-    )
+    // Parsing a large file would hold an async worker and stall other commands.
+    tauri::async_runtime::spawn_blocking(move || {
+        wealthfolio_core::activities::interpret_statement(
+            &content,
+            InterpretStatementRequest {
+                parse_config,
+                mapping,
+                importer,
+                timezone,
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Statement interpret task failed: {e}"))?
     .map_err(|e| e.to_string())
 }
 
@@ -487,11 +492,14 @@ pub async fn parse_statement(
         content.len(),
         config
     );
-    context
-        .activity_service()
-        .parse_statement(&content, &config)
-        .map_err(|e| {
-            debug!("CSV parse error: {}", e);
-            String::from(e)
-        })
+    let activity_service = context.activity_service();
+    tauri::async_runtime::spawn_blocking(move || {
+        activity_service.parse_statement(&content, &config)
+    })
+    .await
+    .map_err(|e| format!("Statement parse task failed: {e}"))?
+    .map_err(|e| {
+        debug!("CSV parse error: {}", e);
+        String::from(e)
+    })
 }

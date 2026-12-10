@@ -1174,6 +1174,21 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        // Reading the attachment parses the whole file up to three times; keep
+        // that off the async workers.
+        let tool = Self {
+            env: self.env.clone(),
+            base_currency: self.base_currency.clone(),
+            attachments: self.attachments.clone(),
+        };
+        tokio::task::spawn_blocking(move || tool.infer_mapping(args))
+            .await
+            .map_err(|e| AiError::ToolExecutionFailed(format!("CSV import task failed: {e}")))?
+    }
+}
+
+impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
+    fn infer_mapping(&self, args: ImportCsvArgs) -> Result<ImportCsvMappingOutput, AiError> {
         let attachment = find_csv_attachment(&self.attachments, &args.attachment_name)?;
         let csv_content = attachment.data.as_bytes();
         debug!(
