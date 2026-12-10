@@ -402,6 +402,9 @@ impl CashActivityService {
             }
             .into());
         }
+        if activity_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         // The settings and each account are read once for the batch.
         let settings = self.spending_scope().await?;
         let mut accounts: HashMap<String, Account> = HashMap::new();
@@ -2302,13 +2305,14 @@ mod tests {
     struct MockSettingsRepo {
         account_ids: Option<Vec<String>>,
         excluded_category_ids: Vec<String>,
+        disabled: bool,
     }
 
     #[async_trait]
     impl SpendingSettingsRepositoryTrait for MockSettingsRepo {
         async fn get_setting(&self, key: &str) -> Result<Option<String>> {
             match key {
-                SETTING_KEY_ENABLED => Ok(Some("true".to_string())),
+                SETTING_KEY_ENABLED => Ok(Some((!self.disabled).to_string())),
                 SETTING_KEY_ACCOUNT_IDS => Ok(Some(serde_json::to_string(
                     self.account_ids
                         .as_deref()
@@ -3145,6 +3149,20 @@ mod tests {
         async fn ensure_fx_pairs(&self, _: Vec<(String, String)>) -> wealthfolio_core::Result<()> {
             Ok(())
         }
+    }
+
+    /// An empty batch reads nothing, so it passes also with Spending off; a
+    /// transaction is then refused.
+    #[tokio::test]
+    async fn an_empty_payee_batch_needs_no_spending() {
+        let (mut cash, _, _) = make_service(activity("WITHDRAWAL"));
+        cash.settings = Arc::new(SpendingSettingsService::new(Arc::new(MockSettingsRepo {
+            disabled: true,
+            ..Default::default()
+        })));
+        assert!(cash.payee_accounts(&[]).await.unwrap().is_empty());
+        let refused = cash.payee_accounts(&["activity-1".to_string()]).await;
+        assert!(refused.unwrap_err().to_string().contains("disabled"));
     }
 
     fn make_service(

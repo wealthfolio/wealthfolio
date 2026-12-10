@@ -911,7 +911,7 @@ function FoundPayments({ proposals }: { proposals: SubscriptionProposal[] }) {
     <div className="bg-muted/40 flex items-center justify-between gap-3 rounded-xl px-4 py-3">
       <p className="flex min-w-0 items-center gap-2 text-sm">
         <Icons.Sparkles className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="line-clamp-2 min-w-0">
+        <span className="min-w-0 max-sm:line-clamp-2 sm:truncate">
           {t("spending:recurring.spotted", {
             count: proposals.length,
             names: names.length > 3 ? `${shown}, …` : shown,

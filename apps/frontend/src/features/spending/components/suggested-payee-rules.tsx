@@ -114,9 +114,9 @@ export function SuggestedPayeeRulesProvider({ children }: { children: ReactNode 
       {review && (
         <SuggestedPayeeRulesDialog
           suggestions={review.suggestions}
-          onClose={(created) => {
+          onClose={(mayHaveCreated) => {
             setReview(null);
-            if (!created) review.options?.onSkip?.();
+            if (!mayHaveCreated) review.options?.onSkip?.();
           }}
         />
       )}
@@ -128,15 +128,15 @@ export function SuggestedPayeeRulesProvider({ children }: { children: ReactNode 
  * One row per suggested rule: the rule and what it would match. A row starts
  * ticked only when none of its matches shows another payee or has none yet,
  * so not when its preview failed. Nothing is created before the user
- * confirms. `onClose` says whether any rule was created, also when a later
- * one failed.
+ * confirms. `onClose` says whether a rule may have been created: one sent
+ * counts, as a request that fails or times out may still have saved it.
  */
 export function SuggestedPayeeRulesDialog({
   suggestions,
   onClose,
 }: {
   suggestions: SuggestedPayeeRule[];
-  onClose: (created: boolean) => void;
+  onClose: (mayHaveCreated: boolean) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -165,14 +165,14 @@ export function SuggestedPayeeRulesDialog({
     );
   };
   const chosen = rows.filter((_, index) => ticked(index));
-  const created = useRef(false);
-  const close = () => onClose(created.current);
+  const sent = useRef(false);
+  const close = () => onClose(sent.current);
 
   const create = useMutation({
     mutationFn: async () => {
       for (const { rule } of chosen) {
+        sent.current = true;
         await createCategorizationRule(rule);
-        created.current = true;
       }
     },
     onSuccess: () => {
