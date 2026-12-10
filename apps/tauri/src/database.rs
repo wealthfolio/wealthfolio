@@ -33,7 +33,7 @@ use wealthfolio_storage_sqlite::sync::ProfileSyncState;
 
 use crate::context::{initialize_context, ServiceContext};
 #[cfg(test)]
-use crate::secret_store::shared_secret_store;
+use wealthfolio_keyring_store::shared_secret_store;
 
 use wealthfolio_core::profiles::ProfilePaths;
 

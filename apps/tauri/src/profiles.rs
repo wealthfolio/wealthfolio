@@ -1,7 +1,5 @@
 //! Native profile ownership. IPC arguments capture a runtime before execution.
-use crate::{
-    context::ServiceContext, database::DatabaseRuntime, secret_store::shared_secret_store,
-};
+use crate::{context::ServiceContext, database::DatabaseRuntime};
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -10,6 +8,7 @@ use std::sync::{
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 use wealthfolio_core::profiles::{ProfileError, ProfileRegistry, ProfileSession, ProfileSummary};
+use wealthfolio_keyring_store::shared_secret_store;
 use wealthfolio_storage_sqlite::sync::ProfileSyncState;
 use zeroize::Zeroizing;
 

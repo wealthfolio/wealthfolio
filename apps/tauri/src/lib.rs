@@ -15,7 +15,6 @@ mod profile_lifecycle;
 mod profile_startup;
 mod profiles;
 mod scheduler;
-mod secret_store;
 mod services;
 
 #[cfg(desktop)]

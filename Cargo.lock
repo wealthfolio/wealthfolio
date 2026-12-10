@@ -9108,9 +9108,7 @@ dependencies = [
 name = "wealthfolio-app"
 version = "3.13.1"
 dependencies = [
- "android-native-keyring-store",
  "anyhow",
- "apple-native-keyring-store",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -9118,12 +9116,9 @@ dependencies = [
  "chrono",
  "dotenvy",
  "futures",
- "keyring",
- "keyring-core",
  "log",
  "objc2-app-kit",
  "objc2-foundation",
- "regex",
  "reqwest",
  "rmcp",
  "rust_decimal",
@@ -9152,15 +9147,14 @@ dependencies = [
  "wealthfolio-connect",
  "wealthfolio-core",
  "wealthfolio-device-sync",
+ "wealthfolio-keyring-store",
  "wealthfolio-market-data",
  "wealthfolio-mcp",
  "wealthfolio-spending",
  "wealthfolio-storage-sqlite",
  "webkit2gtk",
- "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
- "zbus-secret-service-keyring-store",
  "zeroize",
 ]
 
@@ -9270,6 +9264,26 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "webpki-root-certs",
+]
+
+[[package]]
+name = "wealthfolio-keyring-store"
+version = "3.13.1"
+dependencies = [
+ "android-native-keyring-store",
+ "apple-native-keyring-store",
+ "keyring",
+ "keyring-core",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "wealthfolio-core",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
 ]
 
 [[package]]

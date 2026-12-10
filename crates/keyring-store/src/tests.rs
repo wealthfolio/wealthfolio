@@ -80,7 +80,7 @@ fn windows_platform_diagnostics_accept_only_fixed_symbols_or_numeric_codes() {
 }
 
 fn production_store() -> KeyringSecretStore {
-    KeyringSecretStore::new(crate::data_dir::PRODUCTION_APP_IDENTIFIER)
+    KeyringSecretStore::new(crate::PRODUCTION_APP_IDENTIFIER)
 }
 
 #[test]

@@ -38,7 +38,7 @@ Missing or locked native credential services return errors, with no plaintext or
 in-memory fallback. Linux requires a session D-Bus and an available Secret
 Service provider.
 
-Sources: [native store](../../apps/tauri/src/secret_store.rs),
+Sources: [native store](../../crates/keyring-store/src/lib.rs),
 [shared contract](../../crates/core/src/secrets/mod.rs).
 
 ### Android lifecycle and backup

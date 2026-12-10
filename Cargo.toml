@@ -93,6 +93,7 @@ wealthfolio-http = { path = "crates/http" }
 wealthfolio-market-data = { path = "crates/market-data" }
 wealthfolio-core = { path = "crates/core" }
 wealthfolio-connect = { path = "crates/connect" }
+wealthfolio-keyring-store = { path = "crates/keyring-store" }
 wealthfolio-storage-sqlite = { path = "crates/storage-sqlite" }
 wealthfolio-device-sync = { path = "crates/device-sync" }
 wealthfolio-ai = { path = "crates/ai" }

@@ -1,0 +1,42 @@
+[package]
+name = "wealthfolio-keyring-store"
+version.workspace = true
+edition.workspace = true
+description = "OS credential store behind the core SecretStore trait, shared by the desktop and native apps"
+
+[dependencies]
+wealthfolio-core = { workspace = true }
+keyring-core = "1.0.0"
+log = { workspace = true }
+# Windows chunk search patterns (chunking.rs).
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
+
+[target.'cfg(target_os = "ios")'.dependencies.apple-native-keyring-store]
+version = "1.0.2"
+features = ["protected"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false, features = ["search"] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "1.0.0"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+# Compatibility fixture only: verify credentials written by our previous backend.
+legacy-keyring = { package = "keyring", version = "=2.3.3" }
+
+[lints]
+workspace = true

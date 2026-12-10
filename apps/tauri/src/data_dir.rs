@@ -1,7 +1,7 @@
 use std::{ffi::OsString, path::PathBuf};
 
 /// Persisted production identity; retain its database and credential compatibility.
-pub const PRODUCTION_APP_IDENTIFIER: &str = "com.teymz.wealthfolio";
+pub use wealthfolio_keyring_store::PRODUCTION_APP_IDENTIFIER;
 
 /// Resolve both the profile registry root and the legacy database at the native
 /// boundary. Non-production identities never adopt DATABASE_URL from the shell.

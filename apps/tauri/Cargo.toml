@@ -44,8 +44,7 @@ rust_decimal = { workspace = true }
 async-trait = { workspace = true }
 
 # Additional dependencies
-keyring-core = "1.0.0"
-regex = "1"
+wealthfolio-keyring-store = { workspace = true }
 dotenvy = "0.15.7"
 base64 = "0.22"
 
@@ -92,29 +91,9 @@ tauri-plugin-mobile-share = "0.1.2"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSString", "block2"] }
 block2 = "0.6"
 
-apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
-
-[target.'cfg(target_os = "ios")'.dependencies.apple-native-keyring-store]
-version = "1.0.2"
-features = ["protected"]
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = { version = "1.1.0", default-features = false, features = ["search"] }
-
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-android-native-keyring-store = "1.0.0"
-
 [target.'cfg(target_os = "linux")'.dependencies]
 # The WebKitGTK version Tauri uses, for the Edit menu (see menu.rs).
 webkit2gtk = "3.0"
-
-[target.'cfg(not(target_os = "android"))'.dev-dependencies]
-# Compatibility fixture only: verify credentials written by our previous backend.
-legacy-keyring = { package = "keyring", version = "=2.3.3" }
-
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
 version = "0.3"

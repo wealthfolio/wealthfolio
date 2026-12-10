@@ -1,3 +1,9 @@
+//! The OS credential store behind the core [`SecretStore`] trait: the login
+//! keychain on macOS, the data-protection keychain on iOS, Credential Manager
+//! on Windows, the Secret Service on Linux and the Android Keystore. Shared by
+//! the desktop app and the native Apple app so both read and write the same
+//! entries.
+
 use std::sync::{Arc, OnceLock};
 
 use keyring_core::api::CredentialStore;
@@ -12,6 +18,10 @@ use wealthfolio_core::{
 
 const USERNAME: &str = "default";
 
+/// The shipped application identity. Its entries keep the historical
+/// `SERVICE_PREFIX` names; every other identity gets its own namespace.
+pub const PRODUCTION_APP_IDENTIFIER: &str = "com.teymz.wealthfolio";
+
 #[cfg(any(target_os = "windows", test))]
 mod chunking;
 
@@ -25,7 +35,7 @@ impl KeyringSecretStore {
         Self {
             // Preserve shipped production names. Other application identities must
             // not start with SERVICE_PREFIX: legacy cleanup inventories that prefix.
-            service_prefix: if identifier == crate::data_dir::PRODUCTION_APP_IDENTIFIER {
+            service_prefix: if identifier == PRODUCTION_APP_IDENTIFIER {
                 SERVICE_PREFIX.to_owned()
             } else {
                 format!("{identifier}:")

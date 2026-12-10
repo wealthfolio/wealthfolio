@@ -115,7 +115,7 @@ Details in `apps/frontend/src/i18n/README.md`.
   boundaries. Do not introduce new storage or transmission of financial data
   outside the requested scope.
 - Access secrets through `SecretStore` in `crates/core/src/secrets/mod.rs`.
-  Tauri uses native credential storage (`apps/tauri/src/secret_store.rs`); the
+  Tauri uses native credential storage (`crates/keyring-store`); the
   web server uses a file-backed store with configured encryption
   (`apps/server/src/secrets/mod.rs`, `apps/server/src/config.rs`). Preserve
   these protections; do not add plaintext persistence or browser localStorage
