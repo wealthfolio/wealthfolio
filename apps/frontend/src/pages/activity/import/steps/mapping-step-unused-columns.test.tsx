@@ -153,21 +153,4 @@ describe("CSV columns the mapping step leaves out", () => {
       /^exchange, segment, series, auction, and order_execution_time$/,
     );
   });
-
-  it("counts all but the last of same-named columns as left out, as the import reads only it", async () => {
-    renderCsv(
-      ["date", "activityType", "symbol", "quantity", "unitPrice", "symbol"],
-      [["2026-10-01", "BUY", "AAA", "1", "100", "BBB"]],
-      {
-        [ImportFormat.DATE]: "date",
-        [ImportFormat.ACTIVITY_TYPE]: "activityType",
-        [ImportFormat.SYMBOL]: "symbol",
-        [ImportFormat.QUANTITY]: "quantity",
-        [ImportFormat.UNIT_PRICE]: "unitPrice",
-      },
-    );
-
-    const { list } = await findNotice("1 of 6 columns not imported");
-    expect(list).toHaveTextContent(/^symbol$/);
-  });
 });

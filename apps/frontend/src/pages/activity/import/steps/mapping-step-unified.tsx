@@ -254,16 +254,14 @@ export function MappingStepUnified() {
   ).length;
   const totalFields = importProfile.visibleMappingFields.length;
 
-  // CSV columns the import leaves out: those no field lists, fallback columns included. Of
-  // columns sharing a name, the import reads only the last, so the others count as left out.
+  // CSV columns the import leaves out: those no field lists, fallback columns included.
+  // Parsed headers are unique, so a name identifies one column.
   const unusedHeaders = useMemo(() => {
     const headerFields = getHeaderFields(
       localMapping.fieldMappings,
       importProfile.visibleMappingFields,
     );
-    return headers.filter(
-      (header, index) => !headerFields.has(header) || headers.lastIndexOf(header) !== index,
-    );
+    return headers.filter((header) => !headerFields.has(header));
   }, [headers, importProfile.visibleMappingFields, localMapping.fieldMappings]);
 
   // Symbols validation — skip rows where symbol is not required
