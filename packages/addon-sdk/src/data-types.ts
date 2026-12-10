@@ -325,19 +325,21 @@ export interface ActivityCreate {
   /**
    * The statement's text for the activity, such as a bank's transaction
    * description. Any creator may set it; `comment` is the user's own note.
-   * Both can be edited later. With it or `payee` set, `comment` no longer
-   * tells two otherwise identical activities apart, and the second is refused
-   * as a duplicate: if only `comment` tells yours apart, leave both out.
+   * Both can be edited later. Once it or `payee` is non-blank, `comment` no
+   * longer tells two otherwise identical activities apart, and the second is
+   * refused as a duplicate: if only `comment` tells yours apart, leave both
+   * out.
    */
   description?: string | null;
   /**
    * The other party's name as the source gives it, up to 200 characters. Set
    * it only when the source has it on its own, apart from the description.
    * In accounts that use Spending, Wealthfolio uses it to find or create the
-   * transaction's payee, unless a payee rule matches. Linked transfers and
-   * other transactions outside spending, income and saving get none, and a payee the user set or cleared by hand
-   * stays. With it or `description` set, `comment` no longer tells two
-   * otherwise identical activities apart: see `description`.
+   * transaction's payee, unless a rule that sets a payee matches. Linked
+   * transfers and other transactions outside spending, income and saving get
+   * none, and a payee the user set or cleared by hand stays. Once it or
+   * `description` is non-blank, `comment` no longer tells two otherwise
+   * identical activities apart: see `description`.
    */
   payee?: string | null;
   fxRate?: string | number | null;
@@ -520,9 +522,9 @@ export interface ActivityImport {
    * on its own, apart from the description. Duplicate detection keys on it
    * together with `description`, so send it in every import or in none.
    * In accounts that use Spending, Wealthfolio uses it to find or create the
-   * transaction's payee, unless a payee rule matches. Linked transfers and
-   * other transactions outside spending, income and saving get none, and a payee the user set or cleared by hand
-   * stays.
+   * transaction's payee, unless a rule that sets a payee matches. Linked
+   * transfers and other transactions outside spending, income and saving get
+   * none, and a payee the user set or cleared by hand stays.
    */
   payee?: string;
   /**
