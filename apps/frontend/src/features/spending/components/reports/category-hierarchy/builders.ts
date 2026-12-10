@@ -152,8 +152,6 @@ export function buildTree({
         children: [],
       });
     }
-    node.spent = Math.max(0, node.spent);
-    node.priorSpent = Math.max(0, node.priorSpent);
   }
 
   const compare =
