@@ -9,42 +9,55 @@ struct HoldingsView: View {
     var body: some View {
         @Bindable var model = model
         LoadStateView(state: model.state, retry: reload) { list in
-            List {
-                if let valuation = model.valuation {
-                    Section {
-                        LabeledContent(L10n.t("dashboard:total_value")) {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    if let valuation = model.valuation {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Eyebrow(L10n.t("dashboard:total_value"))
                             AmountText(value: valuation.totalValue, currency: valuation.baseCurrency)
-                                .font(.headline)
+                                .font(.system(size: 28, weight: .bold))
+                                .tracking(-0.5)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
+                        .card()
+                    }
+                    ChipPicker(
+                        options: [
+                            (value: HoldingsModel.Filter.all, label: L10n.t("native:all")),
+                            (value: HoldingsModel.Filter.securities, label: L10n.t("native:securities")),
+                            (value: HoldingsModel.Filter.cash, label: L10n.t("native:cash")),
+                        ],
+                        selection: $model.filter
+                    )
+                    .padding(.vertical, 8)
+                    if !list.incompleteAccountIds.isEmpty {
+                        Label(L10n.t("native:incomplete_accounts"), systemImage: "hourglass")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.warning)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if model.visibleHoldings.isEmpty {
+                        ContentUnavailableView(L10n.t("native:no_holdings_title"), systemImage: "tray")
+                            .card()
+                    } else {
+                        ForEach(model.visibleHoldings, id: \.id) { holding in
+                            NavigationLink {
+                                HoldingDetailView(holding: holding)
+                            } label: {
+                                HoldingRow(holding: holding)
+                                    .card(padding: 14)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
-                if !list.incompleteAccountIds.isEmpty {
-                    Label(L10n.t("native:incomplete_accounts"), systemImage: "hourglass")
-                        .foregroundStyle(.orange)
-                }
-                Section {
-                    Picker(L10n.t("native:tab.holdings"), selection: $model.filter) {
-                        Text(L10n.t("native:all")).tag(HoldingsModel.Filter.all)
-                        Text(L10n.t("native:securities")).tag(HoldingsModel.Filter.securities)
-                        Text(L10n.t("native:cash")).tag(HoldingsModel.Filter.cash)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowSeparator(.hidden)
-                }
-                if model.visibleHoldings.isEmpty {
-                    ContentUnavailableView(L10n.t("native:no_holdings_title"), systemImage: "tray")
-                } else {
-                    ForEach(model.visibleHoldings, id: \.id) { holding in
-                        NavigationLink {
-                            HoldingDetailView(holding: holding)
-                        } label: {
-                            HoldingRow(holding: holding)
-                        }
-                    }
-                }
+                .padding(.horizontal, Theme.pageInset)
+                .padding(.bottom, 24)
             }
             .searchable(text: $model.searchText, prompt: L10n.t("common:search"))
         }
+        .background(PageBackground())
         .navigationTitle(L10n.t("native:tab.holdings"))
         .toolbar { ToolbarItem(placement: .primaryAction) { PrivacyToggle() } }
         .refreshable { await app.refresh() }
@@ -67,25 +80,71 @@ private struct HoldingRow: View {
     let holding: HoldingRecord
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: holding.symbol ?? holding.localCurrency).font(.headline)
-                if let name = holding.name {
-                    Text(verbatim: name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+        HStack(alignment: .center, spacing: 12) {
+            HoldingAvatar(holding: holding)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: holding.symbol ?? holding.localCurrency)
+                    .font(.headline)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                Text(verbatim: holding.name ?? holding.localCurrency)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .lineLimit(1)
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 3) {
                 AmountText(value: holding.marketValue.base, currency: holding.baseCurrency)
-                HStack(spacing: 6) {
-                    GainText(amount: nil, percent: holding.totalGainPct, currency: holding.baseCurrency)
+                    .font(.headline)
+                    .foregroundStyle(Theme.foreground)
+                if holding.holdingType == .cash {
                     if let weight = holding.weight {
-                        Text(app.formatter.percent(weight, signed: false))
-                            .foregroundStyle(.secondary)
+                        Text("\(L10n.t("native:weight")) \(app.formatter.percent(weight, signed: false))")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.mutedForeground)
                     }
+                } else {
+                    GainText(amount: holding.totalGain?.base, percent: holding.totalGainPct, currency: holding.baseCurrency)
+                        .font(.footnote)
                 }
-                .font(.caption)
             }
+            .layoutPriority(1)
         }
+    }
+}
+
+/// A round mark for a holding: the currency sign on charcoal for cash, the
+/// symbol's first letter on grey for a security.
+struct HoldingAvatar: View {
+    let holding: HoldingRecord
+
+    var body: some View {
+        let isCash = holding.holdingType == .cash
+        Text(verbatim: isCash ? currencySymbol : initial)
+            .font(.system(size: isCash ? 15 : 16, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .foregroundStyle(isCash ? Color.white : Theme.foreground)
+            .frame(width: 40, height: 40)
+            .background(isCash ? Color(light: 0x4A4A4A, dark: 0x3A3A3E) : Theme.secondary, in: Circle())
+            .accessibilityHidden(true)
+    }
+
+    private var initial: String {
+        String((holding.symbol ?? holding.localCurrency).prefix(1)).uppercased()
+    }
+
+    private var currencySymbol: String {
+        let symbol = Locale.current.currencySymbol(for: holding.localCurrency)
+        return symbol.count <= 3 ? symbol : String(holding.localCurrency.prefix(1))
+    }
+}
+
+private extension Locale {
+    func currencySymbol(for code: String) -> String {
+        var components = Locale.Components(locale: self)
+        components.currency = Locale.Currency(code)
+        return Locale(components: components).currencySymbol ?? code
     }
 }
