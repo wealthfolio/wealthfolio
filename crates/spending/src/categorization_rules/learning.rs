@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::cash_activities::CashActivity;
 use crate::payees::ActivityPayees;
 
-/// At least this many choices must agree, and be more than half of them.
+/// At least this many choices must agree, and be at least three in four of
+/// them, so a payee used for several things is left for the user to choose.
 const MIN_AGREEING: usize = 2;
 
 /// The categories chosen by hand for each payee. The choices for spending,
@@ -49,10 +50,10 @@ impl<'a> CategoryVotes<'a> {
     pub fn category_for(&self, payee_id: &str, taxonomy_id: &str) -> Option<&'a str> {
         let votes = self.by_payee.get(&(payee_id, taxonomy_id))?;
         let total: usize = votes.values().sum();
-        // More than half is never a tie.
+        // Three in four is never a tie.
         votes
             .iter()
-            .find(|(_, count)| **count >= MIN_AGREEING && **count * 2 > total)
+            .find(|(_, count)| **count >= MIN_AGREEING && **count * 4 >= total * 3)
             .map(|(category_id, _)| *category_id)
     }
 }
@@ -123,12 +124,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn two_choices_that_are_most_of_them_decide() {
+    async fn two_choices_that_are_three_in_four_of_them_decide() {
         assert_eq!(learned(&["food"]).await, None);
         assert_eq!(learned(&["food", "food"]).await.as_deref(), Some("food"));
         assert_eq!(learned(&["food", "fun"]).await, None);
+        // Most, but not three in four: a payee used for two things.
+        assert_eq!(learned(&["food", "fun", "food"]).await, None);
+        assert_eq!(learned(&["food", "fun", "food", "food", "fun"]).await, None);
         assert_eq!(
-            learned(&["food", "fun", "food"]).await.as_deref(),
+            learned(&["food", "fun", "food", "food"]).await.as_deref(),
             Some("food")
         );
         assert_eq!(learned(&["food", "fun", "food", "fun"]).await, None);
