@@ -125,9 +125,20 @@ pub fn find_before_migration(
     names.sort();
     for name in names {
         let path = directory.join(name);
-        let readable = path
-            .to_str()
-            .is_some_and(|path| super::probe(path, access.key().cloned()).is_ok());
+        // A pre-migration copy has migration history; an empty file opens
+        // as an empty database but has none.
+        let readable = path.to_str().is_some_and(|path| {
+            super::probe(path, access.key().cloned())
+                .and_then(|backup| backup.connect_rusqlite())
+                .is_ok_and(|conn| {
+                    conn.query_row(
+                        "SELECT count(*) FROM __diesel_schema_migrations",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .is_ok_and(|applied| applied > 0)
+                })
+        });
         if readable {
             // Publication may have failed at this sync; finish it before relying on it.
             #[cfg(unix)]

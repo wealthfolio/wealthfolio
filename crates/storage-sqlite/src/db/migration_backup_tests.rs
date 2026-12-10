@@ -199,27 +199,29 @@ fn another_database_sharing_the_backup_root_gets_its_own_backup() {
 
 #[test]
 fn an_unreadable_batch_backup_is_replaced_before_retrying() {
-    let (root, access, owner) = older_database(false);
-    access
-        .connect_rusqlite()
-        .unwrap()
-        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
-        .unwrap();
-    assert!(upgrade(&root, &access, &owner).is_err());
-    let damaged = listed(&root, &access).remove(0).filename;
-    let damaged_path = root.path().join("backups").join(&damaged);
-    fs::write(&damaged_path, b"damaged snapshot").unwrap();
-    let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
-    assert!(!error.contains(&damaged), "{error}");
-    let fresh = listed(&root, &access)
-        .into_iter()
-        .find(|entry| entry.filename != damaged)
-        .unwrap();
-    assert!(error.contains(&fresh.filename), "{error}");
-    assert_eq!(
-        pending(&snapshot_access(&root, &access, &fresh.filename)),
-        1
-    );
+    // SQLite opens an empty file as an empty database.
+    for damage in [&b"damaged snapshot"[..], b""] {
+        let (root, access, owner) = older_database(false);
+        access
+            .connect_rusqlite()
+            .unwrap()
+            .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+            .unwrap();
+        assert!(upgrade(&root, &access, &owner).is_err());
+        let damaged = listed(&root, &access).remove(0).filename;
+        fs::write(root.path().join("backups").join(&damaged), damage).unwrap();
+        let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+        assert!(!error.contains(&damaged), "{error}");
+        let fresh = listed(&root, &access)
+            .into_iter()
+            .find(|entry| entry.filename != damaged)
+            .unwrap();
+        assert!(error.contains(&fresh.filename), "{error}");
+        assert_eq!(
+            pending(&snapshot_access(&root, &access, &fresh.filename)),
+            1
+        );
+    }
 }
 
 #[test]
