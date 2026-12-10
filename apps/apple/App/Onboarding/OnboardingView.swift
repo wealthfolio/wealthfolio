@@ -14,23 +14,35 @@ struct OnboardingView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(L10n.t("native:welcome_message"))
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L10n.t("native:welcome_title"))
+                            .font(.largeTitle.weight(.bold))
+                            .tracking(-0.8)
+                            .foregroundStyle(Theme.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(L10n.t("native:welcome_message"))
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    .padding(.top, 24)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
                 }
                 Section {
                     CurrencyPicker(title: L10n.t("native:base_currency"), selection: $currency)
                     TimezonePicker(selection: $timezone)
                 }
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                    Section { Text(errorMessage).foregroundStyle(Theme.destructive) }
                 }
             }
-            .navigationTitle(L10n.t("native:welcome_title"))
+            .signaturePage()
             .safeAreaInset(edge: .bottom) {
                 Button {
                     Task { await save() }
                 } label: {
                     Text(L10n.t("native:get_started"))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.primaryForeground)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
@@ -113,6 +125,7 @@ private struct TimezoneList: View {
             }
         }
         .searchable(text: $query)
+        .signaturePage()
         .navigationTitle(L10n.t("native:timezone"))
     }
 }

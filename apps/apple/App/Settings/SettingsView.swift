@@ -33,7 +33,7 @@ struct SettingsView: View {
                 }
             }
             if let errorMessage {
-                Section { Text(errorMessage).foregroundStyle(.red) }
+                Section { Text(errorMessage).foregroundStyle(Theme.destructive) }
             }
             Section {
                 NavigationLink(L10n.t("native:accounts")) { AccountsView() }
@@ -46,6 +46,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .signaturePage()
         .navigationTitle(L10n.t("settings:title"))
     }
 
@@ -83,13 +84,13 @@ struct MarketDataView: View {
                         Spacer()
                         Text(L10n.t(provider.enabled ? "native:provider_enabled" : "native:provider_disabled"))
                             .font(.caption)
-                            .foregroundStyle(provider.enabled ? .green : .secondary)
+                            .foregroundStyle(provider.enabled ? Theme.success : Theme.mutedForeground)
                     }
                     HStack(spacing: 12) {
                         Text("\(L10n.t("native:provider_assets")): \(provider.assetCount)")
                         if provider.errorCount > 0 {
                             Text("\(L10n.t("native:provider_errors")): \(provider.errorCount)")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Theme.warning)
                         }
                     }
                     .font(.caption)
@@ -102,6 +103,7 @@ struct MarketDataView: View {
                 }
             }
         }
+        .signaturePage()
         .navigationTitle(L10n.t("native:market_data"))
         .task(id: app.dataVersion) {
             guard let core = app.core else { return }
@@ -124,6 +126,7 @@ struct AboutView: View {
             Link("wealthfolio.app", destination: URL(string: "https://wealthfolio.app")!)
             Link("GitHub", destination: URL(string: "https://github.com/wealthfolio/wealthfolio")!)
         }
+        .signaturePage()
         .navigationTitle(L10n.t("native:about"))
     }
 }

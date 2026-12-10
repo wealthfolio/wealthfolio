@@ -34,6 +34,7 @@ struct AccountsView: View {
                 Toggle(L10n.t("native:show_archived"), isOn: $model.showsArchived)
             }
         }
+        .signaturePage()
         .navigationTitle(L10n.t("native:accounts"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -110,7 +111,8 @@ struct AccountDetailView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         AmountText(value: snapshot.valuation.totalValue, currency: snapshot.valuation.baseCurrency)
-                            .font(.largeTitle.bold())
+                            .font(.system(size: 34, weight: .regular))
+                            .tracking(-0.5)
                         GainText(
                             amount: snapshot.performance.gain,
                             percent: snapshot.performance.presentedReturn?.value,
@@ -150,9 +152,10 @@ struct AccountDetailView: View {
                 }
 
                 if let deleteError {
-                    Section { Text(deleteError).foregroundStyle(.red) }
+                    Section { Text(deleteError).foregroundStyle(Theme.destructive) }
                 }
             }
+            .signaturePage()
             .navigationTitle(snapshot.account.name)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -269,9 +272,10 @@ struct AccountFormView: View {
                 Toggle(L10n.t("native:archived"), isOn: $model.isArchived)
             }
             if let message = model.errorMessage {
-                Section { Text(message).foregroundStyle(.red) }
+                Section { Text(message).foregroundStyle(Theme.destructive) }
             }
         }
+        .signaturePage()
         .navigationTitle(model.isEditing ? L10n.t("native:edit") : L10n.t("native:add_account"))
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

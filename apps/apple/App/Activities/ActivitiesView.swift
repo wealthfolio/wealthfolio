@@ -18,7 +18,7 @@ struct ActivitiesView: View {
         @Bindable var model = model
         List {
             if let message = model.errorMessage {
-                Text(message).foregroundStyle(.red)
+                Text(message).foregroundStyle(Theme.destructive)
             }
             if model.activities.isEmpty, !model.isLoading {
                 ContentUnavailableView(L10n.t("native:no_activities_title"), systemImage: "list.bullet.rectangle")
@@ -49,6 +49,7 @@ struct ActivitiesView: View {
             }
         }
         .searchable(text: $model.keyword, prompt: L10n.t("native:search_activities"))
+        .signaturePage()
         .navigationTitle(L10n.t("native:tab.activities"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -179,9 +180,10 @@ struct ActivityFormView: View {
             }
 
             if let message = model.errorMessage {
-                Section { Text(message).foregroundStyle(.red) }
+                Section { Text(message).foregroundStyle(Theme.destructive) }
             }
         }
+        .signaturePage()
         .navigationTitle(model.isEditing ? L10n.t("native:edit") : L10n.t("native:add_activity"))
         .task(id: model.symbolQuery) {
             try? await Task.sleep(for: .milliseconds(350))
