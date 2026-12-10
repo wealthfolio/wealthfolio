@@ -395,9 +395,16 @@ function applyBackendValidation(
   validated: ActivityImport[],
   accountTypeById: Map<string, string>,
 ): DraftActivity[] {
+  // The first result per line, as `find` would pick, without a scan per draft.
+  const validatedByLine = new Map<ActivityImport["lineNumber"], ActivityImport>();
+  for (const result of validated) {
+    if (!validatedByLine.has(result.lineNumber)) {
+      validatedByLine.set(result.lineNumber, result);
+    }
+  }
   return drafts.map((draft) => {
     const localValidation = validateDraft(draft, accountTypeById);
-    const backendResult = validated.find((v) => v.lineNumber === draft.rowIndex + 1);
+    const backendResult = validatedByLine.get(draft.rowIndex + 1);
     if (!backendResult) {
       return {
         ...draft,
