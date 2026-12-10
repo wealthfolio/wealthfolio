@@ -1,4 +1,5 @@
-//! The Wealthsimple activities export (the "custom statement" CSV).
+//! The Wealthsimple activities export (the "custom statement" CSV), and the
+//! credit card export (see `card`).
 //!
 //! The export has one row per activity, for one or more accounts:
 //!
@@ -60,6 +61,7 @@ use crate::{
     StatementRow, StatementTable,
 };
 
+mod card;
 mod groups;
 #[cfg(test)]
 mod tests;
@@ -192,13 +194,20 @@ impl StatementImporter for WealthsimpleImporter {
 
     fn detect(&self, input: &StatementInput<'_>) -> bool {
         match input {
-            StatementInput::Table(table) => Columns::new(table).is_some(),
+            StatementInput::Table(table) => {
+                Columns::new(table).is_some() || card::Columns::new(table).is_some()
+            }
         }
     }
 
     fn interpret(&self, input: &StatementInput<'_>) -> Interpretation {
         match input {
-            StatementInput::Table(table) => interpret_table(table),
+            StatementInput::Table(table) => match card::Columns::new(table) {
+                Some(columns) if Columns::new(table).is_none() => {
+                    card::interpret_table(table, &columns)
+                }
+                _ => interpret_table(table),
+            },
         }
     }
 }

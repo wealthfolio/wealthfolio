@@ -195,4 +195,6 @@ pub enum SkipReason {
     CancelsOut,
     /// The row is one side of a split that another row of its day states.
     CombinedIntoSplit,
+    /// The transaction isn't completed yet: its amount and date can change.
+    Pending,
 }
