@@ -11,6 +11,7 @@ import { isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
 import { chargeLineDefaults, chargeLinesMetadata } from "@/lib/activity-charges";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import type { ActivityDetails } from "@/lib/types";
+import { currentMinute } from "@/lib/utils";
 import { BuyForm, type BuyFormValues } from "../components/forms/buy-form";
 import { SellForm, type SellFormValues } from "../components/forms/sell-form";
 import { DepositForm, type DepositFormValues } from "../components/forms/deposit-form";
@@ -102,7 +103,7 @@ function getBaseDefaults(
 ) {
   return {
     accountId: activity?.accountId ?? (accounts.length === 1 ? accounts[0].value : ""),
-    activityDate: activity?.date ? new Date(activity.date) : new Date(),
+    activityDate: activity?.date ? new Date(activity.date) : currentMinute(),
     comment: activity?.comment ?? null,
   };
 }
@@ -481,7 +482,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
             ? (activity?.accountId ?? "")
             : (activity?.counterpartAccountId ?? "")
           : "",
-        activityDate: activity?.date ? new Date(activity.date) : new Date(),
+        activityDate: activity?.date ? new Date(activity.date) : currentMinute(),
         transferMode,
         amount: absNum(activity?.amount),
         sourceAmount,

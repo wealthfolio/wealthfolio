@@ -28,7 +28,7 @@ import {
 } from "@/lib/activity-utils";
 import { buildOccSymbol, isValidOptionExpiration, parseOccSymbol } from "@/lib/occ-symbol";
 import { generateId } from "@/lib/id";
-import { normalizeCurrency } from "@/lib/utils";
+import { currentMinute, normalizeCurrency } from "@/lib/utils";
 import type { ActivityCreate, ActivityDetails, ActivityUpdate } from "@/lib/types";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo, useRef, useState } from "react";
@@ -454,7 +454,7 @@ export function MobileActivityForm({
       ...(activity?.activityType === ActivityType.SELL &&
         !isOptionActivity &&
         activity.assetId && { existingAssetId: activity.assetId }),
-      activityDate: activity?.date ? new Date(activity.date) : new Date(),
+      activityDate: activity?.date ? new Date(activity.date) : currentMinute(),
       currency: activity?.currency ?? "",
       quoteMode:
         activity?.assetQuoteMode === QuoteMode.MANUAL ? QuoteMode.MANUAL : QuoteMode.MARKET,
@@ -504,7 +504,7 @@ export function MobileActivityForm({
 
     const nextDefaultValues = activity?.date
       ? defaultValues
-      : { ...defaultValues, activityDate: new Date() };
+      : { ...defaultValues, activityDate: currentMinute() };
 
     amountWasEdited.current = storedAmountIsCustom;
     incomeAmountTypedLast.current = "gross";

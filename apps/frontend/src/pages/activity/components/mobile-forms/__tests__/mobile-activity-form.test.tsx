@@ -7,7 +7,7 @@ import { render as renderWithFormatting, screen, waitFor } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { Activity, type ReactElement, type ReactNode, type RefObject } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AccountSelectOption } from "../../forms/fields";
 import { MobileActivityForm } from "../mobile-activity-form";
 
@@ -452,6 +452,34 @@ describe("a trade total typed on a phone screen left for another tab", () => {
     await waitFor(() =>
       expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ activityType: ActivityType.BUY, amount: 60 }),
+      ),
+    );
+  });
+});
+
+describe("a new activity's date on a phone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The time field shows hours and minutes only.
+  it("starts at the current minute, without seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 27, 14, 35, 42, 123));
+    noopMutation.mutateAsync.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    render(<MobileActivityForm accounts={accounts} open onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    await user.click(
+      await screen.findByRole("button", { name: "Enter a trade with its own total" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Add Activity" }));
+
+    await waitFor(() =>
+      expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ activityDate: new Date(2026, 10, 27, 14, 35, 0, 0) }),
       ),
     );
   });

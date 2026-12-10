@@ -513,6 +513,19 @@ export function parseLocalDateTime(value: string): Date {
 }
 
 /**
+ * The current time without seconds or milliseconds, for a new activity's date:
+ * the date picker edits only hours and minutes, so anything finer would be
+ * saved without the user seeing or choosing it.
+ */
+export function currentMinute(): Date {
+  // Truncate the epoch time rather than calling setSeconds(0, 0): in the
+  // repeated hour after a DST change, a local-time setter can move the date
+  // back an hour. Every time zone offset is a whole number of minutes.
+  const now = Date.now();
+  return new Date(now - (now % 60_000));
+}
+
+/**
  * Converts an unknown value to a string suitable for numeric cell display.
  * @param value The value to convert
  * @returns A string representation of the number, or empty string if invalid

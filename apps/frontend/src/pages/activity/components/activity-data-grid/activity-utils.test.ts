@@ -1,6 +1,6 @@
 import { ACTIVITY_SUBTYPES, ActivityStatus, ActivityType } from "@/lib/constants";
 import type { Account } from "@/lib/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyTransactionUpdate,
   buildSavePayload,
@@ -497,6 +497,18 @@ describe("activity-utils", () => {
       expect(draft.unitPrice).toBeNull();
       expect(draft.amount).toBeNull();
       expect(draft.fee).toBeNull();
+    });
+
+    it("should date a new row at the current minute, without seconds", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 10, 27, 14, 35, 42, 123));
+        const draft = createDraftTransaction([createMockAccount()], "USD");
+
+        expect(new Date(draft.date)).toEqual(new Date(2026, 10, 27, 14, 35, 0, 0));
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
