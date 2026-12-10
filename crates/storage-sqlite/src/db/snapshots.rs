@@ -89,12 +89,15 @@ fn migration_id_prefix(access: &DbAccess, batch: &str) -> anyhow::Result<String>
         !batch.is_empty() && batch.len() <= 16 && batch.bytes().all(|b| b.is_ascii_digit()),
         "Unexpected migration version"
     );
-    let database = Sha256::digest(access.path().as_bytes());
+    // The resolved path: one spelling can name different files, and the same
+    // file can be named in several ways.
+    let database = fs::canonicalize(access.path())?;
+    let database = Sha256::digest(database.as_os_str().as_encoded_bytes());
     Ok(format!("{batch}{}", hex::encode(&database[..4])))
 }
 
 /// The oldest before-migration snapshot of this database's pending batch that
-/// still opens with its key, if any.
+/// opens with this database's key, if any.
 pub fn find_before_migration(
     access: &DbAccess,
     root: &str,
@@ -128,8 +131,8 @@ pub fn find_before_migration(
         // A pre-migration copy has migration history; an empty file opens
         // as an empty database but has none.
         let readable = path.to_str().is_some_and(|path| {
-            super::probe(path, access.key().cloned())
-                .and_then(|backup| backup.connect_rusqlite())
+            DbAccess::new(path, access.key().cloned())
+                .connect_rusqlite()
                 .is_ok_and(|conn| {
                     conn.query_row(
                         "SELECT count(*) FROM __diesel_schema_migrations",
