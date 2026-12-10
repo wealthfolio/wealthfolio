@@ -17,7 +17,7 @@ const fixture = (name: string) => readFileSync(path.join(FIXTURES, name));
 interface StoredActivity {
   activityType: string;
   amount: string | null;
-  comment: string | null;
+  description: string | null;
 }
 
 async function storedActivities(page: Page, accountId: string) {
@@ -27,10 +27,10 @@ async function storedActivities(page: Page, accountId: string) {
     accountIdFilter: [accountId],
   });
   return data
-    .map(({ activityType, amount, comment }) => ({
+    .map(({ activityType, amount, description }) => ({
       activityType,
       amount: Number(amount),
-      comment,
+      description,
     }))
     .sort((a, b) => a.amount - b.amount);
 }
@@ -89,12 +89,12 @@ test("a bank statement imports once, and an overlapping statement adds only new 
   await importReviewed(page, 3);
 
   expect(await storedActivities(page, account.id)).toEqual([
-    { activityType: "INTEREST", amount: 0.84, comment: "Interest paid" },
-    { activityType: "WITHDRAWAL", amount: 42.17, comment: "Corner Grocery" },
+    { activityType: "INTEREST", amount: 0.84, description: "Interest paid" },
+    { activityType: "WITHDRAWAL", amount: 42.17, description: "Corner Grocery" },
     {
       activityType: "DEPOSIT",
       amount: 2500,
-      comment: "ACME PAYROLL - Salary & bonus",
+      description: "ACME PAYROLL - Salary & bonus",
     },
   ]);
 
@@ -187,14 +187,14 @@ test("a statement of several accounts stops at account assignment; a correction 
   await importReviewed(page, 4);
 
   expect(await storedActivities(page, chequing.id)).toEqual([
-    { activityType: "WITHDRAWAL", amount: 60, comment: "Hydro Utility" },
+    { activityType: "WITHDRAWAL", amount: 60, description: "Hydro Utility" },
   ]);
   expect(await storedActivities(page, savings.id)).toEqual([
-    { activityType: "INTEREST", amount: 1.25, comment: "Interest" },
+    { activityType: "INTEREST", amount: 1.25, description: "Interest" },
   ]);
   expect(await storedActivities(page, card.id)).toEqual([
-    { activityType: "WITHDRAWAL", amount: 23.4, comment: "Bookshop" },
-    { activityType: "TRANSFER_IN", amount: 200, comment: "PAYMENT THANK YOU" },
+    { activityType: "WITHDRAWAL", amount: 23.4, description: "Bookshop" },
+    { activityType: "TRANSFER_IN", amount: 200, description: "PAYMENT THANK YOU" },
   ]);
 });
 
