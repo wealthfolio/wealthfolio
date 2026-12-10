@@ -126,6 +126,8 @@ public final class ActivityFormModel {
     public init(existing: ActivityRecord?, defaultAccount: AccountRecord?, timeZone: TimeZone) {
         existingId = existing?.id
         accountId = existing?.accountId ?? defaultAccount?.id ?? ""
+        // New activities start as a buy. The list opens the form only for the
+        // types above, so an existing activity keeps its own.
         let kind = existing.flatMap { ActivityKind(rawValue: $0.activityType) } ?? .buy
         self.kind = kind
         // The picker shows the settings timezone; noon keeps the day stable.

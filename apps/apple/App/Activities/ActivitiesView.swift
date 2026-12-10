@@ -32,6 +32,9 @@ struct ActivitiesView: View {
                     ActivityRow(activity: activity, timeZone: app.timeZone)
                 }
                 .foregroundStyle(.primary)
+                // The form would save other types (transfers, splits…) as a
+                // different type; they are edited on desktop.
+                .disabled(ActivityKind(rawValue: activity.activityType) == nil)
                 .swipeActions {
                     Button(role: .destructive) {
                         pendingDelete = activity

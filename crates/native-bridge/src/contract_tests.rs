@@ -278,6 +278,53 @@ fn activities_page_matches_the_activity_service_and_edits_apply() {
 }
 
 #[test]
+fn an_edit_keeps_the_values_the_form_leaves_empty() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    let account = fixture.account("Cash");
+    let input = |amount: i64, tax: Option<Decimal>, fx_rate: Option<Decimal>| ActivityInput {
+        account_id: account.id.clone(),
+        activity_type: "DEPOSIT".into(),
+        subtype: None,
+        activity_date: "2025-01-02".into(),
+        asset: None,
+        quantity: None,
+        unit_price: None,
+        amount: Some(d(amount)),
+        fee: None,
+        tax,
+        currency: "EUR".into(),
+        fx_rate,
+        notes: None,
+    };
+    let fx_rate = Decimal::new(11, 1);
+    let id = fixture
+        .block_on(
+            fixture
+                .core
+                .create_activity(input(1_000, Some(d(2)), Some(fx_rate))),
+        )
+        .expect("deposit created");
+
+    // The native form has no tax or FX rate fields, so it sends them empty;
+    // as on the web, an empty field keeps the stored value.
+    fixture
+        .block_on(
+            fixture
+                .core
+                .update_activity(id.clone(), input(1_250, None, None)),
+        )
+        .expect("update");
+    let edited = fixture
+        .block_on(fixture.core.get_activity(id))
+        .expect("get")
+        .expect("exists");
+    assert_eq!(edited.amount, Some(d(1_250)));
+    assert_eq!(edited.tax, Some(d(2)));
+    assert_eq!(edited.fx_rate, Some(fx_rate));
+}
+
+#[test]
 fn an_activity_without_an_account_is_rejected_by_the_core() {
     let fixture = Fixture::new();
     fixture.set_up_usd();

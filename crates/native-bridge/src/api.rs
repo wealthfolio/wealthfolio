@@ -974,7 +974,9 @@ impl WealthfolioCore {
         .await
     }
 
-    /// `update_activity`: every form field replaces the stored value.
+    /// `update_activity`: a number the form sends replaces the stored value
+    /// and an empty one keeps it, as the web form's `toDecimalPayload` does.
+    /// Notes are replaced as typed, so clearing them clears them.
     pub async fn update_activity(
         &self,
         activity_id: String,
@@ -990,16 +992,16 @@ impl WealthfolioCore {
                 activity_type: input.activity_type,
                 subtype: input.subtype,
                 activity_date: input.activity_date,
-                quantity: Some(input.quantity),
-                unit_price: Some(input.unit_price),
+                quantity: input.quantity.map(Some),
+                unit_price: input.unit_price.map(Some),
                 currency: input.currency,
-                fee: Some(input.fee),
-                tax: Some(input.tax),
-                amount: Some(input.amount),
+                fee: input.fee.map(Some),
+                tax: input.tax.map(Some),
+                amount: input.amount.map(Some),
                 status: None,
                 needs_review: None,
                 notes: Some(input.notes),
-                fx_rate: Some(input.fx_rate),
+                fx_rate: input.fx_rate.map(Some),
                 metadata: None,
             };
             Ok(context.activity_service.update_activity(activity).await?.id)
