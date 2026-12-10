@@ -67,6 +67,11 @@ ICONS = {
     "ph-hourglass": ("ph", "Hourglass"),
     "ph-tray": ("ph", "Tray"),
     "ph-info": ("ph", "Info"),
+    # Desktop layout: sidebar toggle, account groups, holdings filter.
+    "ph-sidebar": ("ph", "SidebarSimple"),
+    "ph-caret-down": ("ph", "CaretDown", "bold"),
+    "ph-funnel": ("ph", "FunnelSimple"),
+    "ph-stack": ("ph", "Stack"),
     # Pointing forward: mirrored in right-to-left languages.
     "ph-caret-right": ("ph", "CaretRight", "bold"),
     "ph-arrow-right": ("ph", "ArrowRight", "bold"),

@@ -1,7 +1,7 @@
 import SwiftUI
 import WealthfolioKit
 
-/// Launch → (first run) onboarding → tabs.
+/// Launch → (first run) onboarding → tabs, or the desktop sidebar on a Mac.
 struct RootView: View {
     @Environment(AppModel.self) private var app
 
@@ -16,7 +16,11 @@ struct RootView: View {
         case .onboarding:
             OnboardingView()
         case .ready:
+            #if os(macOS)
+            DesktopShell()
+            #else
             MainTabView()
+            #endif
         }
     }
 }
@@ -166,17 +170,15 @@ struct InsightsView: View {
         .navigationTitle(L10n.t("common:insights"))
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                PageSwitcher(
-                    options: [
-                        (InsightsPage.overview, L10n.t("insights:insights.tab_overview"), "ph-chart-pie"),
-                        (InsightsPage.performance, L10n.t("insights:insights.tab_performance"), "ph-trend-up"),
-                        (InsightsPage.income, L10n.t("insights:insights.tab_income"), "ph-hand-coins"),
-                        (InsightsPage.spending, L10n.t("dashboard:tabs.spending"), "ph-wallet"),
-                    ],
-                    selection: $page
-                )
-            }
+            PageSwitcherItem(
+                options: [
+                    (InsightsPage.overview, L10n.t("insights:insights.tab_overview"), "ph-chart-pie"),
+                    (InsightsPage.performance, L10n.t("insights:insights.tab_performance"), "ph-trend-up"),
+                    (InsightsPage.income, L10n.t("insights:insights.tab_income"), "ph-hand-coins"),
+                    (InsightsPage.spending, L10n.t("dashboard:tabs.spending"), "ph-wallet"),
+                ],
+                selection: $page
+            )
         }
     }
 }

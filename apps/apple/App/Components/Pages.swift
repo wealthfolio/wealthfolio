@@ -8,20 +8,34 @@ struct PagedView<Selection: Hashable, Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        #if os(iOS)
         TabView(selection: $selection) { content() }
-            #if os(iOS)
             .tabViewStyle(.page(indexDisplayMode: .never))
-            #endif
             .background(PageBackground())
+        #else
+        // A Mac has no page style, and a TabView puts its own bar in the
+        // toolbar: show the selected page, which the pill switches.
+        Group(subviews: content()) { pages in
+            ForEach(pages) { page in
+                if page.containerValues.tag(for: Selection.self) == selection {
+                    page
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PageBackground())
+        #endif
     }
 }
 
 /// The web phone app's page pill: the current page shows its icon and name,
-/// the others their icon only, on a grey track. Every page keeps its name for
+/// the others their icon only, on a grey track. `labelled` gives every page
+/// its name, as the desktop app's toggle does. Every page keeps its name for
 /// VoiceOver.
 struct PageSwitcher<Value: Hashable>: View {
     let options: [(value: Value, label: String, icon: String)]
     @Binding var selection: Value
+    var labelled = false
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var thumb
 
@@ -36,17 +50,19 @@ struct PageSwitcher<Value: Hashable>: View {
                         Image(option.icon)
                             .resizable()
                             .frame(width: 16, height: 16)
-                        if selected {
+                        if selected || labelled {
                             Text(verbatim: option.label)
-                                .font(.footnote.weight(.semibold))
+                                .font(labelled ? .system(size: 13, weight: .medium) : .footnote.weight(.semibold))
                                 .lineLimit(1)
                                 .fixedSize()
                                 .transition(.opacity)
                         }
                     }
-                    .foregroundStyle(selected ? Theme.foreground : Theme.mutedForeground)
+                    .foregroundStyle(
+                        selected ? Theme.foreground : labelled ? Theme.foreground.opacity(0.75) : Theme.mutedForeground
+                    )
                     .padding(.vertical, 7)
-                    .padding(.horizontal, selected ? 12 : 9)
+                    .padding(.horizontal, labelled ? 14 : selected ? 12 : 9)
                     .background {
                         if selected {
                             Capsule()
@@ -57,7 +73,11 @@ struct PageSwitcher<Value: Hashable>: View {
                                         lineWidth: 1
                                     )
                                 }
-                                .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.1), radius: 3, y: 2)
+                                .shadow(
+                                    color: .black.opacity(colorScheme == .dark ? 0.5 : labelled ? 0.06 : 0.1),
+                                    radius: labelled ? 1.5 : 3,
+                                    y: labelled ? 1 : 2
+                                )
                                 .matchedGeometryEffect(id: "thumb", in: thumb)
                         }
                     }
@@ -68,9 +88,29 @@ struct PageSwitcher<Value: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(3)
+        .padding(labelled ? 2 : 3)
         .background(Capsule().fill(Theme.secondary))
         .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// The page pill in the toolbar: centred on a phone, leading on a Mac as the
+/// desktop app's header places it, without the toolbar's glass.
+struct PageSwitcherItem<Value: Hashable>: ToolbarContent {
+    let options: [(value: Value, label: String, icon: String)]
+    @Binding var selection: Value
+
+    var body: some ToolbarContent {
+        #if os(macOS)
+        ToolbarItem(placement: .navigation) {
+            PageSwitcher(options: options, selection: $selection, labelled: true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        #else
+        ToolbarItem(placement: .principal) {
+            PageSwitcher(options: options, selection: $selection)
+        }
+        #endif
     }
 }
 
