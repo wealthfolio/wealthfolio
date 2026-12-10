@@ -133,7 +133,8 @@ export function IconPicker({ value, onChange, accent, compact = false }: IconPic
                     focusIcon(index + step);
                   }}
                   onClick={() => {
-                    onChange(isActive ? null : name);
+                    // Choosing the selected icon keeps it; "Clear icon" removes it.
+                    if (!isActive) onChange(name);
                     setOpen(false);
                   }}
                   className={cn(

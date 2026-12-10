@@ -40,6 +40,19 @@ it("moves focus with the arrow keys without changing the selection", async () =>
   expect(onChange).toHaveBeenCalledWith(CATEGORY_ICON_NAMES[home + 1]);
 });
 
+it("keeps the selected icon when it is chosen again", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(<IconPicker value="Car" onChange={onChange} />);
+  await user.click(screen.getByRole("button", { name: "Car" }));
+
+  await user.tab();
+  expect(icon("Car")).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
 it("swaps left and right in RTL", async () => {
   const user = userEvent.setup();
   render(
