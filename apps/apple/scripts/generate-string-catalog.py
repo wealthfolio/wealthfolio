@@ -44,6 +44,7 @@ DEFAULT_NAMESPACES = [
     "insights",
     "settings",
     "onboarding",
+    "ui",
 ]
 PLURAL_CATEGORIES = ("zero", "one", "two", "few", "many", "other")
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")

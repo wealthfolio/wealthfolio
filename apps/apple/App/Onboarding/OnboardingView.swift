@@ -64,28 +64,6 @@ struct OnboardingView: View {
     }
 }
 
-struct CurrencyPicker: View {
-    let title: String
-    @Binding var selection: String
-
-    private var codes: [String] {
-        Array(Set(Locale.commonISOCurrencyCodes + [selection])).sorted()
-    }
-
-    var body: some View {
-        Picker(title, selection: $selection) {
-            ForEach(codes, id: \.self) { code in
-                Text(verbatim: label(for: code)).tag(code)
-            }
-        }
-    }
-
-    private func label(for code: String) -> String {
-        let name = Locale.current.localizedString(forCurrencyCode: code)
-        return name.map { "\(code) – \($0)" } ?? code
-    }
-}
-
 struct TimezonePicker: View {
     @Binding var selection: String
 
