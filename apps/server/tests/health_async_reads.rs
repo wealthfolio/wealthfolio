@@ -161,7 +161,7 @@ async fn fresh_health_reads_history_off_the_async_worker_and_populates_its_cache
     let status = state
         .health_service
         .run_full_checks(
-            "USD",
+            &|| ("USD".into(), Some("UTC".into())),
             state.account_service.clone(),
             state.holdings_service.clone(),
             state.quote_service.clone(),
@@ -171,7 +171,6 @@ async fn fresh_health_reads_history_off_the_async_worker_and_populates_its_cache
             state.snapshot_service.clone(),
             state.activity_service.clone(),
             state.lots_repository.clone(),
-            Some("UTC"),
             None,
         )
         .await

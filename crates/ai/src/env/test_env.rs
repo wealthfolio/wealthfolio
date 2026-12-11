@@ -2148,7 +2148,7 @@ impl HealthServiceTrait for MockHealthService {
 
     async fn run_full_checks(
         &self,
-        _base_currency: &str,
+        _read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         _account_service: Arc<dyn wealthfolio_core::accounts::AccountServiceTrait>,
         _holdings_service: Arc<dyn HoldingsServiceTrait>,
         _quote_service: Arc<dyn QuoteServiceTrait>,
@@ -2158,7 +2158,6 @@ impl HealthServiceTrait for MockHealthService {
         _snapshot_service: Arc<dyn wealthfolio_core::portfolio::snapshot::SnapshotServiceTrait>,
         _activity_service: Arc<dyn ActivityServiceTrait>,
         _lot_repository: Arc<dyn wealthfolio_core::lots::LotRepositoryTrait>,
-        _configured_timezone: Option<&str>,
         _client_timezone: Option<&str>,
     ) -> CoreResult<HealthStatus> {
         Ok(HealthStatus::healthy())
