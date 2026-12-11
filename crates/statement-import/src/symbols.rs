@@ -213,7 +213,7 @@ fn is_ticker_symbol(symbol: &str) -> bool {
         || is_cusip(&upper)
 }
 
-/// `/^(?=.{1,100}$)(CASH:[A-Z]{3}|[A-Z0-9_]+([.-][A-Z0-9_]+){0,2})$/`
+/// `/^(?=.{1,100}$)(CASH:[A-Z]{3}|[A-Z0-9_]+([.-][A-Z0-9_]+){0,2}(=[A-Z])?)$/`
 fn is_plain_ticker(upper: &str) -> bool {
     if upper.is_empty() || upper.len() > 100 {
         return false;
@@ -229,18 +229,23 @@ fn is_plain_ticker(upper: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
     };
+    // A trailing `=` and letter is a Yahoo future or FX pair (GC=F, EURUSD=X).
+    let body = match upper.as_bytes() {
+        [.., b'=', last] if last.is_ascii_uppercase() => &upper[..upper.len() - 2],
+        _ => upper,
+    };
     let mut separators = 0;
     let mut start = 0;
-    for (i, b) in upper.bytes().enumerate() {
+    for (i, b) in body.bytes().enumerate() {
         if b == b'.' || b == b'-' {
-            if !word(&upper[start..i]) {
+            if !word(&body[start..i]) {
                 return false;
             }
             separators += 1;
             start = i + 1;
         }
     }
-    separators <= 2 && word(&upper[start..])
+    separators <= 2 && word(&body[start..])
 }
 
 /// `/^[A-Z0-9]{8}\d$/`
@@ -503,6 +508,13 @@ mod tests {
         assert!(is_ticker_symbol("-MU270115C600"));
         assert!(is_ticker_symbol("037833100"));
         assert!(!is_ticker_symbol("Vanguard Total World"));
+        for symbol in ["GC=F", "CL=F", "EURUSD=X", "BRL=X"] {
+            assert!(is_ticker_symbol(symbol), "{symbol}");
+            assert_eq!(isin_fallback_symbol(symbol, Some("US0378331005")), None);
+        }
+        for symbol in ["=SUM(A1)", "A=B=C", "GC=", "=F"] {
+            assert!(!is_ticker_symbol(symbol), "{symbol}");
+        }
         assert_eq!(
             isin_fallback_symbol("Vanguard FTSE All-World", Some("ie00bk5bqt80")),
             Some("IE00BK5BQT80".to_string())
