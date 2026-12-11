@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FormattingProvider } from "@wealthfolio/ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,11 @@ import { RiskFreeRateRow } from "./risk-free-rate-row";
 
 const updateSettings = vi.fn();
 let saved: string | undefined;
+let settingsSaving = false;
+
+vi.mock("@/hooks/use-settings-mutation", () => ({
+  useIsSavingSettings: () => settingsSaving,
+}));
 
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({
@@ -46,6 +51,7 @@ const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
 describe("RiskFreeRateRow", () => {
   beforeEach(() => {
     saved = undefined;
+    settingsSaving = false;
     // Saving updates the settings the row reads, as the app's mutation does.
     updateSettings
       .mockReset()
@@ -137,6 +143,41 @@ describe("RiskFreeRateRow", () => {
     expect(outside).not.toHaveBeenCalledWith("Escape");
     expect(updateSettings).not.toHaveBeenCalled();
     expect(row()).toHaveTextContent("6.5% yearly · INR");
+  });
+
+  it("leaves an input method's Escape to it", async () => {
+    saved = "6.5";
+    renderRow();
+    await edit();
+    const input = screen.getByLabelText(LABEL);
+
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+
+    expect(screen.getByLabelText(LABEL)).toBeInTheDocument();
+  });
+
+  it("waits for a save still on its way from an editor closed with its sheet", async () => {
+    saved = "6.5";
+    settingsSaving = true;
+    const { rerender } = renderRow();
+    await edit();
+    const input = screen.getByLabelText(LABEL);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(input).toHaveAttribute("readonly");
+    await userEvent.type(input, "{Enter}");
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    // That save chose none: the choice follows it until one is made here.
+    saved = undefined;
+    settingsSaving = false;
+    rerender(<RiskFreeRateRow />);
+    expect(screen.getByRole("radio", { name: /^None/ })).toBeChecked();
+    await userEvent.click(screen.getByRole("radio", { name: /^Fixed yearly rate/ }));
+    await userEvent.type(screen.getByLabelText(LABEL), "4");
+    await save();
+    expect(updateSettings).toHaveBeenCalledWith({ riskFreeRatePercent: "4" });
   });
 
   it("saves a negative rate, and a pasted one, as written without trailing zeros", async () => {

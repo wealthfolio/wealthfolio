@@ -7,7 +7,7 @@ import i18n from "i18next";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryKeys } from "@/lib/query-keys";
-import { useSettingsMutation } from "./use-settings-mutation";
+import { useIsSavingSettings, useSettingsMutation } from "./use-settings-mutation";
 
 vi.mock("@/adapters", () => ({
   logger: { error: vi.fn() },
@@ -207,6 +207,38 @@ describe("useSettingsMutation", () => {
 
     await waitFor(() => expect(result.current.history.data).toBe("read at 6.5%"));
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("says a save is on its way to whoever asks, until it settles", async () => {
+    let finish!: () => void;
+    vi.mocked(updateSettings).mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve({ riskFreeRatePercent: "4", onboardingCompleted: true } as Settings);
+      }),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({ saving: useIsSavingSettings(), mutation: useSettingsMutation(vi.fn(), vi.fn()) }),
+      { wrapper },
+    );
+    expect(result.current.saving).toBe(false);
+
+    let mutation!: Promise<Settings>;
+    act(() => {
+      mutation = result.current.mutation.mutateAsync({ riskFreeRatePercent: "4" });
+    });
+    await waitFor(() => expect(result.current.saving).toBe(true));
+    await act(async () => {
+      finish();
+      await mutation;
+    });
+
+    await waitFor(() => expect(result.current.saving).toBe(false));
   });
 
   it("leaves spending caches alone for an unrelated setting", async () => {

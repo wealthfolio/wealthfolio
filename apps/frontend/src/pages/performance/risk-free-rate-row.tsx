@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useIsSavingSettings } from "@/hooks/use-settings-mutation";
 import { useSettingsContext } from "@/lib/settings-provider";
 import {
   Button,
   Input,
+  isKeyboardEventComposing,
   Label,
   normalizeLocalizedDigits,
   parseLocalizedDecimalString,
@@ -127,7 +129,9 @@ function RiskFreeRateEditor({
   const { settings, updateSettings } = useSettingsContext();
   const { locale } = useLocalizationSettings();
   const saved = settings?.riskFreeRatePercent ?? "";
-  const [source, setSource] = useState<RiskFreeSource>(saved ? "fixed" : "none");
+  // The choice follows the rate saved until one is made here.
+  const [chosenSource, setChosenSource] = useState<RiskFreeSource | null>(null);
+  const source = chosenSource ?? (saved ? "fixed" : "none");
   const rate = useNumericDraft(saved ? Number(saved) : undefined, {
     onEnter: () => void save(),
   });
@@ -135,6 +139,10 @@ function RiskFreeRateEditor({
   const [saving, setSaving] = useState(false);
   // A second Save while one is on its way is ignored, even within one event.
   const savingRef = useRef(false);
+  // A save still on its way when the sheet closed went with that editor: this
+  // one waits for it, so the rate chosen last is the one kept.
+  const settingsSaving = useIsSavingSettings();
+  const locked = saving || settingsSaving;
   const groupRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
@@ -149,7 +157,7 @@ function RiskFreeRateEditor({
   }, []);
 
   async function save() {
-    if (savingRef.current) return;
+    if (savingRef.current || settingsSaving) return;
     // The text shown, read exactly; an empty rate removes it.
     const percent = source === "fixed" ? ratePercentFromText(rate.inputProps.value, locale) : "";
     if (percent === undefined) {
@@ -175,9 +183,10 @@ function RiskFreeRateEditor({
     onClose();
   }
 
-  // Escape closes the editor, not the sheet it is in; it waits for a save.
+  // Escape closes the editor, not the sheet it is in; it waits for a save,
+  // and leaves an input method's own Escape to it.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || isKeyboardEventComposing(event.nativeEvent)) return;
     event.stopPropagation();
     if (!saving) onClose();
   };
@@ -203,11 +212,11 @@ function RiskFreeRateEditor({
         ref={groupRef}
         value={source}
         onValueChange={(value) => {
-          setSource(value as RiskFreeSource);
+          setChosenSource(value as RiskFreeSource);
           setInvalid(false);
         }}
         aria-labelledby={titleId}
-        disabled={saving}
+        disabled={locked}
         className="gap-2.5"
       >
         {SOURCES.map((option) => (
@@ -232,8 +241,8 @@ function RiskFreeRateEditor({
               value={rate.inputProps.value}
               // Read-only, not disabled, while it saves, so it keeps focus;
               // Enter and Escape wait for the save.
-              readOnly={saving}
-              onKeyDown={saving ? undefined : rate.inputProps.onKeyDown}
+              readOnly={locked}
+              onKeyDown={locked ? undefined : rate.inputProps.onKeyDown}
               onChange={(event) => {
                 rate.inputProps.onChange(event);
                 setInvalid(false);
@@ -263,7 +272,7 @@ function RiskFreeRateEditor({
         <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving}>
           {t("common:cancel")}
         </Button>
-        <Button type="button" size="sm" onClick={() => void save()} disabled={saving}>
+        <Button type="button" size="sm" onClick={() => void save()} disabled={locked}>
           {t("common:save")}
         </Button>
       </div>

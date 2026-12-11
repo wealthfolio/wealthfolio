@@ -4,7 +4,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import { invalidatePerformanceCaches } from "@/lib/performance-cache";
 import { invalidateSpendingCaches } from "@/features/spending/lib/invalidation";
 import { Settings } from "@/lib/types";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 // Appearance changes show the moment they apply, so saving them needs no confirmation.
@@ -19,6 +19,13 @@ const appearanceKeys = new Set([
   "defaultReturnMetric",
 ]);
 
+const UPDATE_SETTINGS_KEY = [QueryKeys.SETTINGS, "update"];
+
+/** True while any settings save is pending, from wherever it was started. */
+export function useIsSavingSettings() {
+  return useIsMutating({ mutationKey: UPDATE_SETTINGS_KEY }) > 0;
+}
+
 export function useSettingsMutation(
   setSettings: React.Dispatch<React.SetStateAction<Settings | null>>,
   applySettingsToDocument: (newSettings: Settings) => void | Promise<void>,
@@ -26,6 +33,7 @@ export function useSettingsMutation(
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
   return useMutation({
+    mutationKey: UPDATE_SETTINGS_KEY,
     mutationFn: updateSettings,
     onSuccess: async (updatedSettings, variables) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
