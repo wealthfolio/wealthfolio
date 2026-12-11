@@ -5,6 +5,7 @@ import { useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DraftActivity } from "../context";
+import { CASH_TRANSACTION_IMPORT_PROFILE } from "../utils/activity-import-profile";
 import { validateDraft } from "../utils/draft-utils";
 import { ImportReviewList, ImportReviewPhoneFilter } from "./import-review-list";
 import {
@@ -21,7 +22,30 @@ vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
 }));
 vi.mock("@/components/ticker-avatar", () => ({ TickerAvatar: () => null }));
-vi.mock("@/components/ticker-search", () => ({ default: () => null }));
+// Stands in for the symbol search: one result without a currency, and Clear.
+vi.mock("@/components/ticker-search", () => ({
+  default: ({
+    onSelectResult,
+    onClear,
+  }: {
+    onSelectResult: (symbol: string, result?: unknown) => void;
+    onClear?: () => void;
+  }) => (
+    <>
+      <button
+        type="button"
+        onClick={() => onSelectResult("XYZ", { symbol: "XYZ", exchange: "", score: 0 })}
+      >
+        Pick XYZ
+      </button>
+      {onClear && (
+        <button type="button" onClick={onClear}>
+          Clear symbol
+        </button>
+      )}
+    </>
+  ),
+}));
 // jsdom has no layout; render every card.
 vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-virtual")>()),
@@ -47,6 +71,8 @@ beforeAll(() => {
     unobserve = vi.fn();
     disconnect = vi.fn();
   } as unknown as typeof ResizeObserver;
+  // The currency picker scrolls its chosen item into view.
+  Element.prototype.scrollIntoView ??= vi.fn();
 });
 
 function makeDraft(
@@ -223,6 +249,81 @@ describe("ImportReviewList", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: i18n.t("common:save") }));
     const [, updates] = onDraftUpdate.mock.calls[0] as [number, { activityDate: Date }];
     expect(updates.activityDate.toISOString()).toBe("2025-03-06T12:00:00.000Z");
+  });
+
+  it("edits the payee and the statement text, as the grid does", async () => {
+    const onDraftUpdate = vi.fn();
+    const draft = makeDraft(9, {
+      activityType: "WITHDRAWAL",
+      symbol: undefined,
+      quantity: undefined,
+      unitPrice: undefined,
+      amount: "40",
+      payee: "Cafe",
+      description: "CARD 1234 CAFE",
+    });
+    render(
+      <Harness
+        drafts={[draft]}
+        onDraftUpdate={onDraftUpdate}
+        importProfile={CASH_TRANSACTION_IMPORT_PROFILE}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(i18n.t("activity:table.cash")));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(i18n.t("activity:import.columns.payee")), {
+      target: { value: "Corner Cafe" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(i18n.t("activity:import.columns.description")), {
+      target: { value: "Coffee" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: i18n.t("common:save") }));
+
+    expect(onDraftUpdate).toHaveBeenCalledWith(9, { payee: "Corner Cafe", description: "Coffee" });
+  });
+
+  it("keeps a currency changed in the sheet when a symbol without one is picked", async () => {
+    const onDraftUpdate = vi.fn();
+    render(<Harness onDraftUpdate={onDraftUpdate} onBulkSkip={vi.fn()} />);
+
+    fireEvent.click(screen.getByText("VTI"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByLabelText(i18n.t("activity:import.columns.currency")));
+    fireEvent.click(await screen.findByRole("option", { name: /CAD/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pick XYZ" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: i18n.t("common:save") }));
+
+    expect(onDraftUpdate).toHaveBeenCalledWith(
+      9,
+      expect.objectContaining({ symbol: "XYZ", currency: "CAD", currencySource: "manual" }),
+    );
+  });
+
+  it("drops the resolved asset when the symbol is cleared", async () => {
+    const onDraftUpdate = vi.fn();
+    const draft = makeDraft(
+      9,
+      {
+        activityType: "INTEREST",
+        symbol: "VTI",
+        quantity: undefined,
+        unitPrice: undefined,
+        amount: "5",
+      },
+      { assetId: "asset-vti" },
+    );
+    render(<Harness drafts={[draft]} onDraftUpdate={onDraftUpdate} />);
+
+    fireEvent.click(screen.getByText("VTI"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear symbol" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: i18n.t("common:save") }));
+
+    const [, updates] = onDraftUpdate.mock.calls[0] as [number, Record<string, unknown>];
+    // Set to undefined, not left out, so the draft update drops the old asset
+    expect(updates).toEqual({ symbol: "", assetId: undefined });
+    expect(Object.keys(updates)).toContain("assetId");
   });
 
   it("leaves out the edited row from the editor", async () => {

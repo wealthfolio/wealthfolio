@@ -88,7 +88,9 @@ export function TemplatePicker({
                   className="flex items-center gap-2"
                 >
                   {scopeIcon(template, iconClassName)}
-                  <span className="flex-1">{template.name}</span>
+                  <span className="flex-1">
+                    <bdi>{template.name}</bdi>
+                  </span>
                   <Icons.Check
                     data-slot="command-item-check"
                     className={cn(
@@ -125,7 +127,9 @@ export function TemplatePicker({
           {selected ? (
             <span className="flex min-w-0 items-center gap-2">
               {scopeIcon(selected, "h-4 w-4")}
-              <span className="truncate">{selected.name}</span>
+              <span dir="auto" className="truncate rtl:text-right">
+                {selected.name}
+              </span>
             </span>
           ) : (
             <span className="text-muted-foreground truncate">{resolvedPlaceholder}</span>

@@ -34,7 +34,9 @@ export function PhoneAccountField({ account, className, ...props }: PhoneAccount
       {account ? (
         <span className="flex min-w-0 items-center gap-2">
           <AccountTypeIconTile accountType={account.accountType} />
-          <span className="truncate">{account.name}</span>
+          <span dir="auto" className="truncate rtl:text-right">
+            {account.name}
+          </span>
         </span>
       ) : (
         <span className="text-muted-foreground truncate">
@@ -116,7 +118,10 @@ export function PhoneAccountPicker({
                           accountType={account.accountType}
                           className="size-8 rounded-lg [&_svg]:size-4"
                         />
-                        <span className="text-foreground min-w-0 flex-1 truncate">
+                        <span
+                          dir="auto"
+                          className="text-foreground min-w-0 flex-1 truncate rtl:text-right"
+                        >
                           {account.name}
                         </span>
                         <span className="text-muted-foreground shrink-0 text-sm">

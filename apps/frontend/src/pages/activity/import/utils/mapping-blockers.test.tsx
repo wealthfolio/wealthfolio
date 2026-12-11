@@ -215,6 +215,9 @@ describe("what keeps the mapping step from going on", () => {
   it.each(cases)("names $name, as the wizard's Next button judges it", async (testCase) => {
     const { canProceed, blockers } = await check(testCase);
     expect(blockers).toEqual({ ...none, ...testCase.expected });
-    expect(canProceed).toBe(!hasMappingBlockers(blockers));
+    // Every blocker holds Next back: the wizard goes on only when a case expects none
+    const shouldProceed = Object.keys(testCase.expected).length === 0;
+    expect(canProceed).toBe(shouldProceed);
+    expect(hasMappingBlockers(blockers)).toBe(!shouldProceed);
   });
 });

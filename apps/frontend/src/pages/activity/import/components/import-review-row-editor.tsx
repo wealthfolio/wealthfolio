@@ -221,6 +221,8 @@ const EDITOR_FIELDS = [
   "currency",
   "fxRate",
   "isExternal",
+  "payee",
+  "description",
   "comment",
 ] as const;
 
@@ -257,6 +259,8 @@ type TextField =
   | "symbol"
   | "exchangeMic"
   | "currency"
+  | "payee"
+  | "description"
   | "comment";
 
 export interface ImportReviewRowEditorProps {
@@ -492,7 +496,9 @@ function DraftEditorFields({
 
   const handleSymbolSelect = (symbol: string, result?: SymbolSearchResult) => {
     if (result) {
-      onEdit(buildSymbolSelectionUpdates(draft, result, fallbackCurrency));
+      // Built on the staged edits, so a currency changed in the sheet isn't put back
+      const staged = { ...draft, ...edits } as DraftActivity;
+      onEdit(buildSymbolSelectionUpdates(staged, result, fallbackCurrency));
     } else {
       onEdit({ symbol: symbol.trim().toUpperCase() });
     }
@@ -512,7 +518,10 @@ function DraftEditorFields({
   const dateMessages = messagesFor("activityDate");
   const symbolMessages = messagesFor("symbol");
   const currencyMessages = messagesFor("currency");
+  const payeeMessages = messagesFor("payee");
+  const descriptionMessages = messagesFor("description");
   const commentMessages = messagesFor("comment");
+  const showsText = shows("payee") || shows("description") || shows("comment");
 
   return (
     <>
@@ -556,7 +565,9 @@ function DraftEditorFields({
                   selectedExchangeMic={textOf("exchangeMic") || undefined}
                   defaultCurrency={textOf("currency") || fallbackCurrency}
                   onSelectResult={handleSymbolSelect}
-                  onClear={symbolClearable ? () => onEdit({ symbol: "" }) : undefined}
+                  onClear={
+                    symbolClearable ? () => onEdit({ symbol: "", assetId: undefined }) : undefined
+                  }
                   aria-label={t("activity:import.columns.symbol")}
                   className="ms-auto h-auto w-auto min-w-0 flex-1 justify-end border-0 bg-transparent px-0 text-base shadow-none dark:bg-transparent"
                 />
@@ -599,7 +610,7 @@ function DraftEditorFields({
         )}
       </FormRowGroup>
 
-      {((shows("isExternal") && supportsPerformanceBoundary(activityType)) || shows("comment")) && (
+      {((shows("isExternal") && supportsPerformanceBoundary(activityType)) || showsText) && (
         <FormRowGroup>
           {shows("isExternal") && supportsPerformanceBoundary(activityType) && (
             <label className="flex min-h-14 items-center gap-3 px-4">
@@ -610,6 +621,33 @@ function DraftEditorFields({
                 onCheckedChange={(checked) => onEdit({ isExternal: checked })}
               />
             </label>
+          )}
+          {shows("payee") && (
+            <div className="px-4 py-3">
+              <label className="flex flex-col gap-2">
+                <FormRowLabel>{t("activity:import.columns.payee")}</FormRowLabel>
+                <Input
+                  dir="auto"
+                  value={textOf("payee")}
+                  onChange={(event) => onEdit({ payee: event.target.value })}
+                />
+              </label>
+              <FieldMessages {...payeeMessages} />
+            </div>
+          )}
+          {shows("description") && (
+            <div className="px-4 py-3">
+              <label className="flex flex-col gap-2">
+                <FormRowLabel>{t("activity:import.columns.description")}</FormRowLabel>
+                <Textarea
+                  dir="auto"
+                  value={textOf("description")}
+                  onChange={(event) => onEdit({ description: event.target.value })}
+                  rows={2}
+                />
+              </label>
+              <FieldMessages {...descriptionMessages} />
+            </div>
           )}
           {shows("comment") && (
             <div className="px-4 py-3">

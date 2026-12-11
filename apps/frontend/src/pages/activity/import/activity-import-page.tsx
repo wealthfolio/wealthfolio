@@ -6,7 +6,7 @@ import type { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { AlertFeedback, Page, PageContent, PageHeader } from "@wealthfolio/ui";
+import { AlertFeedback, Page, PageContent, PageHeader, useNumberFormatting } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -213,6 +213,7 @@ function ImportWizardContent() {
   const navigate = useNavigate();
   const goBack = useBackNavigation();
   const { t } = useTranslation();
+  const { formatDecimal } = useNumberFormatting();
   const { isMobile } = usePlatform();
   // Phones get their own layout: one page scroll, a thin progress bar and the
   // actions in a bar kept above the tab bar.
@@ -538,10 +539,19 @@ function ImportWizardContent() {
       }
 
       if (state.step === "review" && !isHoldingsMode) {
+        // Say why nothing happened, and show the rows that hold it up.
+        const showBlockedRows = () => {
+          toast({
+            title: t("activity:import.review.continueBlockedTitle"),
+            description: t("activity:import.review.continueBlockedDescription"),
+            variant: "destructive",
+          });
+          setReviewFocus((current) => ({ nonce: (current?.nonce ?? 0) + 1 }));
+        };
         // Unchanged since the last check: its results still stand.
         if (state.lastValidatedRevision === state.draftRevision) {
-          if (state.draftActivities.some((d) => d.status === "error")) return;
-          dispatch(nextStep());
+          if (state.draftActivities.some((d) => d.status === "error")) showBlockedRows();
+          else dispatch(nextStep());
           return;
         }
         setIsNextLoading(true);
@@ -549,13 +559,7 @@ function ImportWizardContent() {
           const result = await validateDrafts(state.draftActivities);
           if (!result.ok) return;
           if (result.hasErrors) {
-            // Say why nothing happened, and show the rows that hold it up.
-            toast({
-              title: t("activity:import.review.continueBlockedTitle"),
-              description: t("activity:import.review.continueBlockedDescription"),
-              variant: "destructive",
-            });
-            setReviewFocus((current) => ({ nonce: (current?.nonce ?? 0) + 1 }));
+            showBlockedRows();
             return;
           }
         } finally {
@@ -662,7 +666,7 @@ function ImportWizardContent() {
     state.step === "review" && !isHoldingsMode && state.draftActivities.length > 0
       ? reviewCounts.toFix > 0
         ? t("activity:import.phone.readyAndToFix", {
-            ready: reviewCounts.ready.toLocaleString(),
+            ready: formatDecimal(reviewCounts.ready),
             count: reviewCounts.toFix,
           })
         : t("activity:import.phone.ready", { count: reviewCounts.ready })
