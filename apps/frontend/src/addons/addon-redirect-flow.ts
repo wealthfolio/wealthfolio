@@ -28,6 +28,8 @@ import {
 
 export const ADDON_REDIRECT_FLOW_TIMEOUT_MS = 10 * 60 * 1000;
 export const ADDON_REDIRECT_POLL_INTERVAL_MS = 2000;
+/** Well within the server's 10 minutes, which a relay waiting on the dialog would outlast. */
+export const ADDON_REDIRECT_KEEP_ALIVE_MS = 5 * 60 * 1000;
 /** Web page the provider sends the user back to, followed by the addon id. */
 export const ADDON_CALLBACK_PAGE_PATH = "/addon-callback";
 const MAX_CALLBACK_LENGTH = 4096;
@@ -52,6 +54,7 @@ export interface AddonRedirectRelay {
 
 interface Relay extends AddonRedirectRelay {
   flowId: Promise<string>;
+  /** Keeps the relay alive until its flow starts, then schedules its polls. */
   timer?: ReturnType<typeof setTimeout>;
   polling: boolean;
   /** The server forgot the flow, or will be told to. */
@@ -72,6 +75,8 @@ interface PendingFlow {
 // "unsupported" on mobile, which receives neither deep links nor web callbacks.
 let listener: "unmounted" | "mounted" | "unsupported" = "unmounted";
 const flows = new Map<string, PendingFlow>();
+// Last registration of each addon still on its way to the server.
+const registrations = new Map<string, Promise<string>>();
 
 export function getAddonRedirectUri(addonId: string): string {
   if (isWeb) {
@@ -115,7 +120,19 @@ export function reserveAddonRedirectRelay(
   // even if the user then declines: end it here too, so a poll answer still
   // on its way cannot deliver to it.
   endFlow(addonId, new Error("Another sign-in replaced this one"));
-  const flowId = registerAddonRedirectFlow(addonId, state);
+  // Sent once the previous registration of this addon is answered, so an
+  // older one, declined while on its way, cannot reach the server last and
+  // replace this one.
+  const register = () => registerAddonRedirectFlow(addonId, state);
+  const previous = registrations.get(addonId);
+  const flowId = previous ? previous.then(register, register) : register();
+  registrations.set(addonId, flowId);
+  const forget = () => {
+    if (registrations.get(addonId) === flowId) {
+      registrations.delete(addonId);
+    }
+  };
+  void flowId.then(forget, forget);
   // The server's error stays out of the message the addon receives.
   const ready = flowId.then(
     () => undefined,
@@ -125,7 +142,21 @@ export function reserveAddonRedirectRelay(
   );
   void ready.catch(() => undefined);
   const relay: Relay = { flowId, ready, polling: false, released: false };
+  keepRelayAlive(relay);
   return relay;
+}
+
+// The server forgets a flow nobody polls for 10 minutes, and polling starts
+// only once the user confirms: poll now and then while the dialog stays open.
+// Starting the flow or releasing the relay replaces or clears this timer.
+function keepRelayAlive(relay: Relay) {
+  relay.timer = setTimeout(() => {
+    if (relay.released) {
+      return;
+    }
+    void relay.flowId.then(pollAddonRedirectFlow).catch(() => undefined);
+    keepRelayAlive(relay);
+  }, ADDON_REDIRECT_KEEP_ALIVE_MS);
 }
 
 /** Tells the server to forget a relay. Safe to call more than once. */
