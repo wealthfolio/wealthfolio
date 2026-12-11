@@ -605,6 +605,7 @@
   "tax_create_category": "Create category",
   "tax_save_changes": "Save changes",
   "tax_delete_category": "Delete category",
+  "tax_delete_has_children": "Move or delete its subcategories first.",
   "tax_error_loading": "Error loading taxonomy",
   "tax_no_categories_available": "No categories available",
   "tax_select_category_aria": "Select a category",

@@ -646,6 +646,7 @@
   "tax_create_category": "カテゴリを作成",
   "tax_save_changes": "変更を保存",
   "tax_delete_category": "カテゴリを削除",
+  "tax_delete_has_children": "先にサブカテゴリを移動または削除してください。",
   "tax_error_loading": "分類体系の読み込みに失敗しました",
   "tax_no_categories_available": "利用できるカテゴリがありません",
   "tax_select_category_aria": "カテゴリを選択",
