@@ -1589,3 +1589,179 @@ async fn linking_its_payments_as_transfers_pauses_a_recurring_payment() {
         assert_eq!(overview.totals[0].count, 1, "only the other one counts");
     }
 }
+
+/// Linking a card autopay pauses only the recurring payment its legs paid.
+/// The bank that is its payee also takes a monthly fee on the same days and
+/// pays a salary into the account the card is paid from: both keep counting,
+/// whether the link takes every autopay leg or only the newest.
+#[tokio::test]
+async fn linking_an_autopay_leaves_the_other_recurring_payments_of_its_payee_alone() {
+    let all = ["2025-12", "2026-01", "2026-02", "2026-03"];
+    for linked in [&all[..], &all[3..]] {
+        let fixture = Fixture::new().await;
+        fixture.payee("bank");
+        let pay_bank = |months: &[&str]| {
+            for month in months {
+                let day = format!("{month}-05");
+                fixture.pay("checking", "WITHDRAWAL", "bank", &day, "10");
+                fixture.pay("checking", "WITHDRAWAL", "bank", &day, "3");
+                fixture.pay("checking", "DEPOSIT", "bank", &day, "2000");
+            }
+        };
+        pay_bank(&all[..3]);
+        let overview = fixture.overview_on("2026-03-01").await;
+        assert_eq!(overview.proposals.len(), 3, "{:?}", overview.proposals);
+        for found in &overview.proposals {
+            let mut decided = decision(found, SubscriptionStatus::Active);
+            decided.activity_ids = found
+                .payments
+                .iter()
+                .map(|payment| payment.activity_id.clone())
+                .collect();
+            fixture.service.decide(decided).await.unwrap();
+        }
+        // Paid after they were confirmed: they count by their payee alone.
+        pay_bank(&all[3..]);
+
+        for month in linked {
+            let day = format!("{month}-05");
+            let out = format!("bank-WITHDRAWAL-{day}-10");
+            let card = fixture.pay("savings", "TRANSFER_IN", "bank", &day, "10");
+            fixture.execute(&format!(
+                "UPDATE activities SET activity_type = 'TRANSFER_OUT' WHERE id = '{out}'"
+            ));
+            fixture
+                .activities
+                .link_transfer_activities(out, card)
+                .await
+                .unwrap();
+        }
+
+        let overview = fixture.overview_on("2026-03-20").await;
+        let mut statuses: Vec<_> = overview
+            .subscriptions
+            .iter()
+            .map(|view| {
+                let subscription = &view.subscription;
+                (
+                    subscription.direction,
+                    subscription.expected_amount,
+                    subscription.status,
+                )
+            })
+            .collect();
+        statuses.sort_by_key(|(_, expected, _)| *expected);
+        assert_eq!(
+            statuses,
+            [
+                (
+                    PaymentDirection::Outflow,
+                    amount("3"),
+                    SubscriptionStatus::Active
+                ),
+                (
+                    PaymentDirection::Outflow,
+                    amount("10"),
+                    SubscriptionStatus::Paused
+                ),
+                (
+                    PaymentDirection::Inflow,
+                    amount("2000"),
+                    SubscriptionStatus::Active
+                ),
+            ],
+            "{linked:?}"
+        );
+    }
+}
+
+/// A bank charge whose amount varies, due a day after the autopay, would
+/// also take the autopay's amount. The recurring view gives the payment to
+/// the autopay, so linking it pauses only the autopay, whether the leg was
+/// kept with it or counts by its amount.
+#[tokio::test]
+async fn linking_an_autopay_leaves_a_varying_charge_of_its_payee_alone() {
+    let all = ["2025-12", "2026-01", "2026-02", "2026-03"];
+    for linked in [&all[..], &all[3..]] {
+        let fixture = Fixture::new().await;
+        fixture.payee("bank");
+        let autopay = |months: &[&str]| -> Vec<String> {
+            months
+                .iter()
+                .map(|month| {
+                    let day = format!("{month}-05");
+                    fixture.pay("checking", "WITHDRAWAL", "bank", &day, "10")
+                })
+                .collect()
+        };
+        let charges: Vec<String> = all[..3]
+            .iter()
+            .zip(["4", "7", "5"])
+            .map(|(month, amount)| {
+                let day = format!("{month}-06");
+                fixture.pay("checking", "WITHDRAWAL", "bank", &day, amount)
+            })
+            .collect();
+        let paid = autopay(&all[..3]);
+        let new = |anchor: &str, expected: &str, varies: bool, activity_ids: Vec<String>| {
+            NewSubscription {
+                payee_id: "bank".into(),
+                direction: PaymentDirection::Outflow,
+                currency: "EUR".into(),
+                cadence: Cadence::Monthly,
+                anchor_date: anchor.parse().unwrap(),
+                expected_amount: amount(expected),
+                status: SubscriptionStatus::Active,
+                activity_ids,
+                varies,
+            }
+        };
+        let fixed = fixture
+            .service
+            .decide(new("2025-12-05", "10", false, paid))
+            .await
+            .unwrap()
+            .id;
+        let varying = fixture
+            .service
+            .decide(new("2025-12-06", "5", true, charges))
+            .await
+            .unwrap()
+            .id;
+        // Paid after they were confirmed: it counts by its amount alone.
+        autopay(&all[3..]);
+
+        for month in linked {
+            let day = format!("{month}-05");
+            let out = format!("bank-WITHDRAWAL-{day}-10");
+            let card = fixture.pay("savings", "TRANSFER_IN", "bank-2", &day, "10");
+            fixture.execute(&format!(
+                "UPDATE activities SET activity_type = 'TRANSFER_OUT' WHERE id = '{out}'"
+            ));
+            fixture
+                .activities
+                .link_transfer_activities(out, card)
+                .await
+                .unwrap();
+        }
+
+        let overview = fixture.overview_on("2026-03-20").await;
+        let status = |id: &str| {
+            overview
+                .subscriptions
+                .iter()
+                .find(|view| view.subscription.id == id)
+                .map(|view| view.subscription.status)
+        };
+        assert_eq!(
+            status(&fixed),
+            Some(SubscriptionStatus::Paused),
+            "{linked:?}"
+        );
+        assert_eq!(
+            status(&varying),
+            Some(SubscriptionStatus::Active),
+            "{linked:?}"
+        );
+    }
+}

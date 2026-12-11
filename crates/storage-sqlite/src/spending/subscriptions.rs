@@ -12,15 +12,20 @@ use diesel::sqlite::SqliteConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::activities::ActivityDB;
 use crate::db::{get_connection, write_actor::DbWriteTx, DbPool, WriteHandle};
 use crate::errors::StorageError;
-use crate::schema::{activities, spending_activity_payees, spending_subscriptions};
+use crate::schema::{activities, app_settings, spending_activity_payees, spending_subscriptions};
 use crate::spending::payees::{
     find_link, load_directory, require_payee, save_link, ActivityPayeeDB,
 };
-use wealthfolio_core::activities::ACTIVITY_TYPE_TRANSFER_IN;
+use rust_decimal::Decimal;
+use wealthfolio_core::activities::{Activity, ACTIVITY_TYPE_TRANSFER_IN};
 use wealthfolio_core::errors::ValidationError;
+use wealthfolio_core::portfolio::economic_events::ActivityEconomicsResolver;
+use wealthfolio_core::settings::SETTING_TIMEZONE;
 use wealthfolio_core::sync::SyncEntity;
+use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_default};
 use wealthfolio_spending::recurring::{
     resolve_subscriptions, Cadence, NewSubscription, PaymentDirection, Subscription,
     SubscriptionRepositoryTrait, SubscriptionStatus, UpdateSubscription,
@@ -123,48 +128,94 @@ fn save_changed(
     Ok(())
 }
 
-/// Pauses the active subscriptions a transaction paid before it was linked
-/// as a transfer: the one it was kept with, and those of its payee in its
-/// direction and currency, which counted it by its payee. Without it they
-/// would count, and be late, for a payment that was a transfer. The user can
-/// resume them; paused, cancelled and dismissed ones are left as they are.
+/// Pauses the active subscription a transaction paid before it was linked as
+/// a transfer: the one it was kept with or, if it was kept with none, those of
+/// its payee in its direction and currency that it pays by its expected amount
+/// and date, as the recurring view's members do. One whose amount varies only
+/// when no other is paid by the amount. Without it they would count, and be
+/// late, for a payment that was a transfer. Another recurring payment of the
+/// same payee, such as a fee or a salary, is left alone. The user can resume
+/// them; paused, cancelled and dismissed ones are left as they are.
 pub(crate) fn pause_paid_by_transfer_tx(
     tx: &mut DbWriteTx<'_>,
     link: &ActivityPayeeDB,
 ) -> wealthfolio_core::Result<()> {
-    let active = spending_subscriptions::table
-        .filter(spending_subscriptions::status.eq(SubscriptionStatus::Active.as_str()))
+    let active = SubscriptionStatus::Active.as_str();
+    // Whatever their status, as the recurring view gives a payment to one.
+    let saved = spending_subscriptions::table
         .select(SubscriptionDB::as_select())
         .load::<SubscriptionDB>(tx.conn())
         .map_err(StorageError::from)?;
-    if active.is_empty() {
+    if !saved.iter().any(|row| row.status == active) {
         return Ok(());
     }
-    let (activity_type, currency) = activities::table
-        .find(&link.activity_id)
-        .select((activities::activity_type, activities::currency))
-        .first::<(String, String)>(tx.conn())
-        .map_err(StorageError::from)?;
-    let direction = match activity_type.as_str() {
-        ACTIVITY_TYPE_TRANSFER_IN => PaymentDirection::Inflow,
-        _ => PaymentDirection::Outflow,
-    };
-    let payees = match link.payee_id {
-        Some(_) => Some(load_directory(tx.conn())?),
-        None => None,
-    };
-    let shown = |id: &str| payees.as_ref()?.canonical_id(id).map(str::to_string);
-    let paid_payee = link.payee_id.as_deref().and_then(shown);
-    let now = Utc::now().to_rfc3339();
-    for mut row in active {
-        let kept = link.subscription_id.as_deref() == Some(row.id.as_str());
-        let by_payee = paid_payee.is_some()
-            && shown(&row.payee_id) == paid_payee
-            && row.direction == direction.as_str()
-            && row.currency == currency;
-        if !kept && !by_payee {
-            continue;
+    // A payment kept with a saved subscription is that one's alone.
+    let pinned = link
+        .subscription_id
+        .as_deref()
+        .filter(|id| saved.iter().any(|row| row.id == *id));
+    let mut paid_by_amount: Vec<(&str, bool)> = Vec::new();
+    if let (None, Some(payee_id)) = (pinned, link.payee_id.as_deref()) {
+        let payees = load_directory(tx.conn())?;
+        let paid_payee = payees.canonical_id(payee_id);
+        let activity: Activity = activities::table
+            .find(&link.activity_id)
+            .select(ActivityDB::as_select())
+            .first::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?
+            .into();
+        let direction = match activity.activity_type.as_str() {
+            ACTIVITY_TYPE_TRANSFER_IN => PaymentDirection::Inflow,
+            _ => PaymentDirection::Outflow,
+        };
+        // The day and amount the recurring view counts the payment by.
+        let timezone = app_settings::table
+            .find(SETTING_TIMEZONE)
+            .select(app_settings::setting_value)
+            .first::<String>(tx.conn())
+            .optional()
+            .map_err(StorageError::from)?
+            .unwrap_or_default();
+        let date = activity_date_in_tz(
+            activity.activity_date,
+            parse_user_timezone_or_default(&timezone),
+        );
+        let amount = ActivityEconomicsResolver::resolve_cash_with_account_context(
+            &activity,
+            Decimal::ONE,
+            false,
+        )
+        .signed_cash_effect
+        .unwrap_or_default();
+        for row in &saved {
+            let same_series = paid_payee.is_some()
+                && payees.canonical_id(&row.payee_id) == paid_payee
+                && row.direction == direction.as_str()
+                && row.currency == activity.currency;
+            if !same_series {
+                continue;
+            }
+            if let Some(subscription) = SubscriptionDB::read(row.clone()) {
+                if subscription.fits(date, amount) {
+                    paid_by_amount.push((row.id.as_str(), subscription.varies));
+                }
+            }
         }
+        // One whose amount varies takes what the others leave.
+        if paid_by_amount.iter().any(|(_, varies)| !varies) {
+            paid_by_amount.retain(|(_, varies)| !varies);
+        }
+    }
+    let paused: Vec<SubscriptionDB> = saved
+        .iter()
+        .filter(|row| row.status == active)
+        .filter(|row| {
+            pinned == Some(row.id.as_str()) || paid_by_amount.iter().any(|(id, _)| *id == row.id)
+        })
+        .cloned()
+        .collect();
+    let now = Utc::now().to_rfc3339();
+    for mut row in paused {
         row.status = SubscriptionStatus::Paused.as_str().to_string();
         row.updated_at = now.clone();
         diesel::update(spending_subscriptions::table.find(&row.id))
