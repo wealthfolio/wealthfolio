@@ -698,5 +698,13 @@
       "over": "超出预算",
       "cashflow_negative": "支出高于收入"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "在本机运行的本地 AI 模型",
+    "groq": "快速推理云 API",
+    "google": "Google 生成式 AI 模型",
+    "anthropic": "Anthropic 的 Claude AI 模型",
+    "openai": "OpenAI 的 ChatGPT 和 GPT 模型",
+    "openrouter": "通过 OpenRouter 访问多种 AI 模型"
   }
 }

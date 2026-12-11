@@ -1,12 +1,21 @@
 import type { TFunction } from "i18next";
 import english from "@/i18n/locales/en/settings.json";
+import englishAi from "@/i18n/locales/en/ai.json";
 
 const descriptions: Record<string, string> = english.market_data_page.providerDescriptions;
+const aiDescriptions: Record<string, string> = englishAi.providerDescriptions;
 const coverage: Record<string, string> = english.market_data_page.coverageLabels;
 
 export function getProviderDescription(t: TFunction, id: string, description: string): string {
   return descriptions[id] === description
     ? t(`settings:market_data_page.providerDescriptions.${id}`, { defaultValue: description })
+    : description;
+}
+
+/** An AI provider's bundled description in the user's language. */
+export function getAiProviderDescription(t: TFunction, id: string, description: string): string {
+  return aiDescriptions[id] === description
+    ? t(`ai:providerDescriptions.${id}`, { defaultValue: description })
     : description;
 }
 

@@ -716,5 +716,13 @@
       "over": "Über Budget",
       "cashflow_negative": "Ausgaben über Einnahmen"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "Lokale KI-Modelle auf diesem Computer",
+    "groq": "Cloud-API mit schneller Inferenz",
+    "google": "Generative KI-Modelle von Google",
+    "anthropic": "Claude-KI-Modelle von Anthropic",
+    "openai": "ChatGPT- und GPT-Modelle von OpenAI",
+    "openrouter": "Zugriff auf mehrere KI-Modelle über OpenRouter"
   }
 }

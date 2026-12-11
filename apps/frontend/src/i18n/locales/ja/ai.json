@@ -698,5 +698,13 @@
       "over": "予算超過",
       "cashflow_negative": "支出が収入を上回る"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "このコンピューターで動作するローカルAIモデル",
+    "groq": "高速推論のクラウドAPI",
+    "google": "Googleの生成AIモデル",
+    "anthropic": "AnthropicのClaude AIモデル",
+    "openai": "OpenAIのChatGPTおよびGPTモデル",
+    "openrouter": "OpenRouter経由で複数のAIモデルを利用"
   }
 }

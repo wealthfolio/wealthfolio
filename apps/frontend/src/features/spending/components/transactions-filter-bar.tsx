@@ -362,6 +362,7 @@ export function TransactionsFilterBar({
     <div className="-mx-1 flex flex-wrap items-center gap-2 px-1 pb-1">
       <FacetedSearchInput
         value={searchInput}
+        placeholder={t("common:search_placeholder")}
         onChange={onSearchInputChange}
         className="w-40 lg:w-60"
       />

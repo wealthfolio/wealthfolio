@@ -892,5 +892,13 @@
       "over": "تجاوز الميزانية",
       "cashflow_negative": "الإنفاق أعلى من الدخل"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "نماذج ذكاء اصطناعي محلية على هذا الجهاز",
+    "groq": "واجهة برمجة سحابية للاستدلال السريع",
+    "google": "نماذج الذكاء الاصطناعي التوليدي من Google",
+    "anthropic": "نماذج Claude للذكاء الاصطناعي من Anthropic",
+    "openai": "نماذج ChatGPT وGPT من OpenAI",
+    "openrouter": "الوصول إلى نماذج ذكاء اصطناعي متعددة عبر OpenRouter"
   }
 }
