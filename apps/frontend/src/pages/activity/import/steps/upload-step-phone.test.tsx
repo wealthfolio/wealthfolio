@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
 import type { Account, ParseConfig } from "@/lib/types";
-import { ImportProvider, useImportContext } from "../context";
+import { ImportProvider, setParseConfig, useImportContext } from "../context";
 import { UploadStep } from "./upload-step";
 
 const { accounts } = vi.hoisted(() => {
@@ -48,8 +48,16 @@ async function fakeParseStatement(file: File, config: ParseConfig) {
 }
 
 function AccountProbe() {
-  const { state } = useImportContext();
-  return <output data-testid="account-id">{state.accountId}</output>;
+  const { state, dispatch } = useImportContext();
+  return (
+    <>
+      <output data-testid="account-id">{state.accountId}</output>
+      {/* What a template with its own date format does to the parse settings */}
+      <button type="button" onClick={() => dispatch(setParseConfig({ dateFormat: "YYYY/DD/MM" }))}>
+        Apply template format
+      </button>
+    </>
+  );
 }
 
 function renderUploadStep(initialAccountId?: string) {
@@ -111,5 +119,15 @@ describe("UploadStep on a phone", () => {
     expect(within(rows[0]).getByText("AAA")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByText("trades.csv")).toBeInTheDocument();
+  });
+
+  it("shows a custom date format set after Upload opened in Parse Settings", async () => {
+    renderUploadStep("broker");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply template format" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Parse Settings/ }));
+    const sheet = await screen.findByRole("dialog");
+
+    expect(within(sheet).getByRole("textbox", { name: "Date format" })).toHaveValue("YYYY/DD/MM");
   });
 });

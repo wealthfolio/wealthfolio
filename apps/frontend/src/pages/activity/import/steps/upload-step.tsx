@@ -695,6 +695,63 @@ const PHONE_DELIMITER_VALUES = ["auto", ",", ";", "\t"] as const;
 const PHONE_DECIMAL_VALUES = ["auto", ".", ","] as const;
 
 /**
+ * The phone sheet's date format rows. They mount with the sheet, so a format a
+ * template set since the last opening shows in the custom field.
+ */
+function PhoneDateFormatRows({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (config: Partial<ParseConfig>) => void;
+}) {
+  const { t } = useTranslation();
+  const dateFormatOptions = useDateFormatSelectOptions();
+  const dateFormat = useDateFormatChoice(value, onChange);
+
+  return (
+    <>
+      <Label htmlFor="phone-dateFormat" className="sr-only">
+        {t("activity:import.parseSettings.dateFormat")}
+      </Label>
+      <Select
+        items={dateFormatOptions}
+        value={dateFormat.selectValue}
+        onValueChange={(value) => {
+          if (typeof value === "string") dateFormat.choose(value);
+        }}
+      >
+        <SelectTrigger id="phone-dateFormat" className={formRowClassName}>
+          <FormRowLabel>{t("activity:import.parseSettings.dateFormat")}</FormRowLabel>
+          <SelectValue
+            className={formRowValueClassName}
+            placeholder={t("activity:import.parseSettings.selectDateFormat")}
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {dateFormatOptions.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {dateFormat.showCustom && (
+        <div className={cn(formRowClassName, "py-1.5")}>
+          <Input
+            aria-label={t("activity:import.parseSettings.dateFormat")}
+            placeholder={t("activity:import.parseSettings.customDatePlaceholder")}
+            value={dateFormat.customValue}
+            onChange={(e) => dateFormat.type(e.target.value)}
+            className="font-mono"
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * Parse Settings on a phone: one row with the settings' summary, opening a
  * sheet of full-width rows; its lists open as screens of that sheet.
  */
@@ -710,8 +767,6 @@ function PhoneParseSettings({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const title = t("activity:import.parseSettings.title");
-  const dateFormatOptions = useDateFormatSelectOptions();
-  const dateFormat = useDateFormatChoice(config.dateFormat, onConfigChange);
 
   const delimiterLabels: Record<(typeof PHONE_DELIMITER_VALUES)[number], string> = {
     auto: t("activity:import.parseSettings.delimiterAuto"),
@@ -835,42 +890,7 @@ function PhoneParseSettings({
                 ))}
               </SelectContent>
             </Select>
-            <Label htmlFor="phone-dateFormat" className="sr-only">
-              {t("activity:import.parseSettings.dateFormat")}
-            </Label>
-            <Select
-              items={dateFormatOptions}
-              value={dateFormat.selectValue}
-              onValueChange={(value) => {
-                if (typeof value === "string") dateFormat.choose(value);
-              }}
-            >
-              <SelectTrigger id="phone-dateFormat" className={formRowClassName}>
-                <FormRowLabel>{t("activity:import.parseSettings.dateFormat")}</FormRowLabel>
-                <SelectValue
-                  className={formRowValueClassName}
-                  placeholder={t("activity:import.parseSettings.selectDateFormat")}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {dateFormatOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {dateFormat.showCustom && (
-              <div className={cn(formRowClassName, "py-1.5")}>
-                <Input
-                  aria-label={t("activity:import.parseSettings.dateFormat")}
-                  placeholder={t("activity:import.parseSettings.customDatePlaceholder")}
-                  value={dateFormat.customValue}
-                  onChange={(e) => dateFormat.type(e.target.value)}
-                  className="font-mono"
-                />
-              </div>
-            )}
+            <PhoneDateFormatRows value={config.dateFormat} onChange={onConfigChange} />
             <Label htmlFor="phone-decimalSeparator" className="sr-only">
               {t("activity:import.parseSettings.decimalSeparator")}
             </Label>
@@ -1600,7 +1620,10 @@ export function UploadStep() {
               trigger={
                 <button type="button" className={formRowClassName}>
                   <FormRowLabel>{t("activity:field_account")}</FormRowLabel>
-                  <FormRowValue className={cn(!selectedAccount && "text-muted-foreground")}>
+                  <FormRowValue
+                    dir="auto"
+                    className={cn(!selectedAccount && "text-muted-foreground")}
+                  >
                     {selectedAccount?.name ?? t("activity:select_account_placeholder")}
                   </FormRowValue>
                   <Icons.ChevronRight
