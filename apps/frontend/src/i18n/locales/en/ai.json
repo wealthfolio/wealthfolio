@@ -319,7 +319,7 @@
     "retryCreate": "Retry create",
     "createRule": "Create rule",
     "notCreated": "Rule was not created. Retry will use a fresh draft id.",
-    "chatNotUpdated": "Rule created, but this chat could not be updated. Refresh rules before retrying from this draft."
+    "chatNotUpdated": "Rule created, but this chat could not be updated."
   },
   "goals": {
     "fetched_one": "Fetched {{count}} goal",
@@ -530,6 +530,10 @@
     "fetching": "Fetching valuation history...",
     "cancelled": "Request was cancelled.",
     "noHistory": "No valuation history available."
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "Saved, but this chat couldn't be updated.",
+    "retry": "Try again"
   },
   "toolError": {
     "title": "Error",

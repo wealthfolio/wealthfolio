@@ -338,7 +338,7 @@
     "retryCreate": "Réessayer la création",
     "createRule": "Créer la règle",
     "notCreated": "La règle n'a pas été créée. Une nouvelle tentative utilisera un nouvel identifiant de brouillon.",
-    "chatNotUpdated": "Règle créée, mais ce chat n'a pas pu être mis à jour. Actualisez les règles avant de réessayer à partir de ce brouillon."
+    "chatNotUpdated": "Règle créée, mais ce chat n'a pas pu être mis à jour."
   },
   "goals": {
     "fetched_one": "{{count}} objectif récupéré",
@@ -568,6 +568,10 @@
     "fetching": "Récupération de l'historique de valorisation...",
     "cancelled": "La demande a été annulée.",
     "noHistory": "Aucun historique de valorisation disponible."
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "Enregistré, mais cette conversation n'a pas pu être mise à jour.",
+    "retry": "Réessayer"
   },
   "toolError": {
     "title": "Erreur",

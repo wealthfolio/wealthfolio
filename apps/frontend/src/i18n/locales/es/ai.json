@@ -338,7 +338,7 @@
     "retryCreate": "Reintentar creación",
     "createRule": "Crear regla",
     "notCreated": "La regla no se creó. El reintento usará un nuevo id de borrador.",
-    "chatNotUpdated": "Regla creada, pero no se pudo actualizar este chat. Actualiza las reglas antes de reintentar desde este borrador."
+    "chatNotUpdated": "Regla creada, pero no se pudo actualizar este chat."
   },
   "goals": {
     "fetched_one": "Se obtuvo {{count}} objetivo",
@@ -568,6 +568,10 @@
     "fetching": "Obteniendo el historial de valoración...",
     "cancelled": "La solicitud se canceló.",
     "noHistory": "No hay historial de valoración disponible."
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "Guardado, pero no se pudo actualizar este chat.",
+    "retry": "Reintentar"
   },
   "toolError": {
     "title": "Error",

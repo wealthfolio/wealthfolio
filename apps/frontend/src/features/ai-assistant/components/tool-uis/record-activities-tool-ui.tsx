@@ -1,4 +1,4 @@
-import { saveActivities, updateToolResult } from "@/adapters";
+import { saveActivities } from "@/adapters";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -28,7 +28,8 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
 import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type {
   RecordActivitiesArgs,
   RecordActivitiesOutput,
@@ -148,8 +149,7 @@ function RecordActivitiesToolUIContentImpl({
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const { isBalanceHidden } = useBalancePrivacy();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const parsed = useMemo(
     () => normalizeRecordActivitiesResult(result, baseCurrency),
     [baseCurrency, result],
@@ -190,7 +190,7 @@ function RecordActivitiesToolUIContentImpl({
     if (!row.validation.isValid) return false;
     return mergedStatuses.get(row.rowIndex)?.status !== "submitted";
   });
-  const canSubmit = pendingValidRows.length > 0 && !isSubmitting;
+  const canSubmit = pendingValidRows.length > 0 && !isSubmitting && !isStreaming;
 
   const totalRows = parsed?.validation.totalRows ?? rows.length;
   const validRows =
@@ -254,23 +254,13 @@ function RecordActivitiesToolUIContentImpl({
       }).length;
       const mergedStatusSummary = countStatuses(mergedRowStatuses);
 
-      if (threadId && toolCallId) {
-        try {
-          await updateToolResult({
-            threadId,
-            toolCallId,
-            resultPatch: {
-              submitted: remainingValidRows === 0,
-              createdCount: mergedStatusSummary.createdCount,
-              errorCount: mergedStatusSummary.errorCount,
-              rowStatuses: mergedRowStatuses,
-              submittedAt: new Date().toISOString(),
-            },
-          });
-        } catch (error) {
-          console.error("Failed to persist record_activities tool state:", error);
-        }
-      }
+      await mark({
+        submitted: remainingValidRows === 0,
+        createdCount: mergedStatusSummary.createdCount,
+        errorCount: mergedStatusSummary.errorCount,
+        rowStatuses: mergedRowStatuses,
+        submittedAt: new Date().toISOString(),
+      });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : t("ai:recordActivities.failedSave"));
     } finally {
@@ -441,6 +431,12 @@ function RecordActivitiesToolUIContentImpl({
             })}
           </div>
         )}
+
+        {markFailed ? (
+          <div className="px-6">
+            <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+          </div>
+        ) : null}
 
         <div className="flex items-center justify-end px-6 pt-1">
           <Button onClick={handleSubmit} disabled={!canSubmit}>

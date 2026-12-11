@@ -319,7 +319,7 @@
     "retryCreate": "Erstellung wiederholen",
     "createRule": "Regel erstellen",
     "notCreated": "Die Regel wurde nicht erstellt. Ein erneuter Versuch verwendet eine neue Entwurfs-ID.",
-    "chatNotUpdated": "Regel erstellt, dieser Chat konnte jedoch nicht aktualisiert werden. Aktualisieren Sie die Regeln, bevor Sie es aus diesem Entwurf erneut versuchen."
+    "chatNotUpdated": "Regel erstellt, dieser Chat konnte jedoch nicht aktualisiert werden."
   },
   "goals": {
     "fetched_one": "{{count}} Ziel abgerufen",
@@ -530,6 +530,10 @@
     "fetching": "Bewertungsverlauf wird abgerufen...",
     "cancelled": "Die Anfrage wurde abgebrochen.",
     "noHistory": "Kein Bewertungsverlauf verfügbar."
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "Gespeichert, aber dieser Chat konnte nicht aktualisiert werden.",
+    "retry": "Erneut versuchen"
   },
   "toolError": {
     "title": "Fehler",

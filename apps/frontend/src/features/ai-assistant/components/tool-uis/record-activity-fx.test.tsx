@@ -12,6 +12,7 @@ const adapter = vi.hoisted(() => ({
   updateToolResult: vi.fn(),
   logger: { error: vi.fn() },
 }));
+const runtime = vi.hoisted(() => ({ threadId: null as string | null }));
 const toolUi = vi.hoisted(() => ({
   render: undefined as ((props: { result: unknown }) => ReactNode) | undefined,
 }));
@@ -21,6 +22,8 @@ vi.mock("@assistant-ui/react", () => ({
     toolUi.render = config.render;
     return () => null;
   },
+  // Outside a streaming message.
+  useAuiState: () => false,
 }));
 vi.mock("@/hooks/use-settings", () => ({ useSettings: () => ({ data: { baseCurrency: "USD" } }) }));
 vi.mock("@/lib/settings-provider", () => ({
@@ -30,7 +33,7 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
 }));
 vi.mock("../../hooks/use-runtime-context", () => ({
-  useRuntimeContext: () => ({ currentThreadId: null }),
+  useRuntimeContext: () => ({ currentThreadId: runtime.threadId }),
 }));
 import "./record-activity-tool-ui";
 
@@ -123,5 +126,65 @@ describe("an AI draft with a payee", () => {
     await user.click(screen.getByRole("button", { name: /update/i }));
     await waitFor(() => expect(adapter.createActivity).toHaveBeenCalledTimes(1));
     expect(adapter.createActivity.mock.calls[0][0]).toMatchObject({ payee: "Corner Cafe" });
+  });
+});
+
+describe("an activity saved while the chat can't be updated", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    runtime.threadId = "thread";
+    adapter.createActivity.mockResolvedValue({ id: "created-deposit" });
+    adapter.updateToolResult.mockRejectedValueOnce(new Error("not stored"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it("says so and retries only the chat update", async () => {
+    const result = {
+      draft: {
+        activityType: "DEPOSIT",
+        activityDate: "2026-04-01",
+        accountId: "usd-account",
+        amount: 100,
+        currency: "USD",
+        priceSource: "none",
+        quoteMode: "MARKET",
+        isCustomAsset: false,
+      },
+      validation: { isValid: true, missingFields: [], errors: [] },
+      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+      availableSubtypes: [],
+    };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>
+            {toolUi.render?.({ result, toolCallId: "call" } as { result: unknown })}
+          </ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(
+      await screen.findByText("Saved, but this chat couldn't be updated."),
+    ).toBeInTheDocument();
+
+    adapter.updateToolResult.mockResolvedValue(undefined);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Saved, but this chat couldn't be updated."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(adapter.createActivity).toHaveBeenCalledTimes(1);
+    expect(adapter.updateToolResult).toHaveBeenCalledTimes(2);
+    expect(adapter.updateToolResult.mock.calls[1][0]).toEqual(
+      adapter.updateToolResult.mock.calls[0][0],
+    );
+    expect(adapter.updateToolResult.mock.calls[0][0]).toMatchObject({
+      threadId: "thread",
+      toolCallId: "call",
+      resultPatch: { submitted: true, createdActivityId: "created-deposit" },
+    });
   });
 });

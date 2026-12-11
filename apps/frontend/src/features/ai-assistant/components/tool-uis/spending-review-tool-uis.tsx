@@ -1,4 +1,3 @@
-import { updateToolResult } from "@/adapters";
 import { usePayeeMutations, useSetActivityPayees } from "@/features/spending/hooks/use-payees";
 import { useSubscriptionMutations } from "@/features/spending/hooks/use-subscriptions";
 import { useSubscriptionText } from "@/features/spending/hooks/use-subscription-text";
@@ -11,7 +10,8 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { ComponentType, ReactNode } from "react";
 import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import { ChatPayeeAvatar } from "./payees-recurring-tool-uis";
 import { SpendingCard, SpendingCardSkeleton, useSpendingAmount } from "./spending-card-shared";
 import { unwrapSpendingResult } from "./spending-result-utils";
@@ -33,15 +33,13 @@ type CardProps<T> = Omit<ToolCallMessagePartProps<ToolArgs, T>, "result"> & { re
 
 /** Saves a draft once, then records it in the chat. */
 function useApplyDraft(result: ReviewedDraft | undefined, toolCallId: string | undefined) {
-  const threadId = useRuntimeContext().currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const [applied, setApplied] = useState(false);
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  const [chatError, setChatError] = useState(false);
 
   const apply = async (save: () => Promise<unknown>) => {
     setSaveError(false);
-    setChatError(false);
     setPending(true);
     try {
       await save();
@@ -53,27 +51,13 @@ function useApplyDraft(result: ReviewedDraft | undefined, toolCallId: string | u
       setPending(false);
     }
     setApplied(true);
-    if (!threadId || !toolCallId) {
-      setChatError(true);
-      return;
-    }
-    try {
-      await updateToolResult({
-        threadId,
-        toolCallId,
-        resultPatch: { draftStatus: "applied", submittedAt: new Date().toISOString() },
-      });
-    } catch (error) {
-      setChatError(true);
-      console.error("Failed to update the Spending review tool result:", error);
-    }
+    await mark({ draftStatus: "applied", submittedAt: new Date().toISOString() });
   };
 
   return {
     apply,
-    pending,
-    saveError,
-    chatError,
+    /** The button's state, for the card's `action`. */
+    state: { pending, saveError, chatError: markFailed, retryMark, isRetrying, isStreaming },
     isApplied: applied || result?.draftStatus === "applied",
   };
 }
@@ -95,6 +79,9 @@ interface ReviewCardProps {
     pending: boolean;
     saveError: boolean;
     chatError: boolean;
+    retryMark: () => void;
+    isRetrying: boolean;
+    isStreaming: boolean;
     onClick: () => void;
   };
 }
@@ -135,7 +122,7 @@ function ReviewCard({
             className="ms-auto rounded-full"
             variant={action.destructive && !isApplied ? "destructive" : "default"}
             onClick={action.onClick}
-            disabled={isApplied || action.pending}
+            disabled={isApplied || action.pending || action.isStreaming}
           >
             {action.pending ? (
               <Spinner className="me-2 h-4 w-4" />
@@ -153,7 +140,11 @@ function ReviewCard({
           <p className="text-destructive text-xs">{t("ai:spendingReview.notSaved")}</p>
         ) : null}
         {action.chatError ? (
-          <p className="text-destructive text-xs">{t("ai:spendingReview.chatNotUpdated")}</p>
+          <ChatNotUpdated
+            message={t("ai:spendingReview.chatNotUpdated")}
+            onRetry={action.retryMark}
+            isRetrying={action.isRetrying}
+          />
         ) : null}
       </div>
     </SpendingCard>
@@ -291,9 +282,7 @@ export function PayeeChangeContentImpl({
         label: texts.label,
         doneLabel: texts.done,
         destructive: change.action === "delete",
-        pending: draft.pending,
-        saveError: draft.saveError,
-        chatError: draft.chatError,
+        ...draft.state,
         onClick: () => void draft.apply(save),
       }}
     >
@@ -396,9 +385,7 @@ export function TransactionPayeesContentImpl({
       action={{
         label: clears ? t("ai:spendingReview.clearButton") : t("ai:spendingReview.setButton"),
         doneLabel: clears ? t("ai:spendingReview.cleared") : t("ai:spendingReview.set"),
-        pending: draft.pending,
-        saveError: draft.saveError,
-        chatError: draft.chatError,
+        ...draft.state,
         onClick: () => void draft.apply(save),
       }}
     >
@@ -486,11 +473,7 @@ export function RecurringChangeContentImpl({
   /** An amount as the Recurring page shows it: income with a plus. */
   const signed = (value: number, currency: string, direction: PaymentDirection | undefined) =>
     `${direction === "inflow" ? "+" : ""}${text.money(value, currency)}`;
-  const action = {
-    pending: draft.pending,
-    saveError: draft.saveError,
-    chatError: draft.chatError,
-  };
+  const action = draft.state;
 
   if ("decide" in change) {
     const decision = change.decide;

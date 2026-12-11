@@ -17,7 +17,14 @@ const mocks = vi.hoisted(() => ({
   decide: vi.fn(),
   updateSubscription: vi.fn(),
 }));
+const message = vi.hoisted(() => ({ status: "complete" }));
 vi.mock("@/adapters", () => ({ updateToolResult: mocks.updateResult }));
+// The card's message, as assistant-ui reports it.
+vi.mock("@assistant-ui/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@assistant-ui/react")>()),
+  useAuiState: <T,>(selector: (state: unknown) => T) =>
+    selector({ optional: { message: { status: { type: message.status } } } }),
+}));
 vi.mock("@/features/spending/hooks/use-payees", () => ({
   usePayeeMutations: () => ({
     update: { mutateAsync: mocks.updatePayee, isPending: false },
@@ -71,6 +78,7 @@ const merge = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  message.status = "complete";
   for (const fn of Object.values(mocks)) fn.mockResolvedValue(undefined);
 });
 
@@ -150,6 +158,44 @@ describe("payee change card", () => {
     expect(await screen.findByRole("button", { name: "Try again" })).toBeEnabled();
     expect(screen.getByText("The change wasn't saved. Try again.")).toBeInTheDocument();
     expect(mocks.updateResult).not.toHaveBeenCalled();
+  });
+
+  it("retries only the chat update when the save worked but the chat wasn't updated", async () => {
+    mocks.updateResult.mockRejectedValueOnce(new Error("not stored"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(
+      <PayeeChangeContentImpl
+        {...props<ComponentProps<typeof PayeeChangeContentImpl>>("prepare_payee_change", merge)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Merge payee" }));
+    expect(
+      await screen.findByText("Saved, but this chat couldn't be updated."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merged" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Saved, but this chat couldn't be updated."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(mocks.mergePayee).toHaveBeenCalledTimes(1);
+    expect(mocks.updateResult).toHaveBeenCalledTimes(2);
+    expect(mocks.updateResult.mock.calls[1][0]).toEqual(mocks.updateResult.mock.calls[0][0]);
+  });
+
+  it("can't be saved while its message is still streaming", () => {
+    message.status = "running";
+    render(
+      <PayeeChangeContentImpl
+        {...props<ComponentProps<typeof PayeeChangeContentImpl>>("prepare_payee_change", merge)}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Merge payee" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mocks.mergePayee).not.toHaveBeenCalled();
   });
 });
 

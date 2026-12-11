@@ -26,6 +26,8 @@ import type { TFunction } from "i18next";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type {
   AssetClassificationAssignmentPreview,
   AssetClassificationResolvedAsset,
@@ -520,10 +522,13 @@ export function AssetClassificationToolUIContentImpl({
   const { t } = useTranslation();
   const runtime = useRuntimeContext();
   const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(
+    toolCallId,
+    updateToolResultWithRetry,
+  );
   const replaceAssetTaxonomyAssignments = useReplaceAssetTaxonomyAssignments();
   const [localApplied, setLocalApplied] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
-  const [persistError, setPersistError] = useState(false);
   const [localSelectedAssetId, setLocalSelectedAssetId] = useState<string | null>(null);
   const [editedProposedAssignments, setEditedProposedAssignments] = useState<
     AssetClassificationAssignmentPreview[] | null
@@ -574,7 +579,12 @@ export function AssetClassificationToolUIContentImpl({
   const isSubmitting = replaceAssetTaxonomyAssignments.isPending;
   const isValid = validationIssues.length === 0;
   const canConfirm =
-    Boolean(selectedAsset) && !isApplied && !isSubmitting && isValid && plan.hasChanges;
+    Boolean(selectedAsset) &&
+    !isApplied &&
+    !isSubmitting &&
+    !isStreaming &&
+    isValid &&
+    plan.hasChanges;
   const appliedAt = parsedResult.appliedAt
     ? formatting.formatDateTime(parsedResult.appliedAt)
     : null;
@@ -635,7 +645,6 @@ export function AssetClassificationToolUIContentImpl({
   const handleConfirm = async () => {
     if (!canConfirm || !selectedAsset) return;
     setApplyError(null);
-    setPersistError(false);
 
     try {
       await replaceAssetTaxonomyAssignments.mutateAsync({
@@ -660,31 +669,16 @@ export function AssetClassificationToolUIContentImpl({
 
     const appliedAt = new Date().toISOString();
     setLocalApplied(true);
-
-    if (!threadId || !toolCallId) {
-      setPersistError(true);
-      return;
-    }
-
-    try {
-      await updateToolResultWithRetry({
-        threadId,
-        toolCallId,
-        resultPatch: {
-          draftStatus: "applied",
-          appliedAt,
-          appliedChanges: plan.changes,
-          changes: plan.changes,
-          proposedAssignments,
-          unallocatedBasisPoints: unallocated,
-          selectedAssetId: selectedAsset.assetId,
-          selectedAsset,
-        },
-      });
-    } catch (error) {
-      setPersistError(true);
-      console.error("Failed to update asset classification tool result:", error);
-    }
+    await mark({
+      draftStatus: "applied",
+      appliedAt,
+      appliedChanges: plan.changes,
+      changes: plan.changes,
+      proposedAssignments,
+      unallocatedBasisPoints: unallocated,
+      selectedAssetId: selectedAsset.assetId,
+      selectedAsset,
+    });
   };
 
   return (
@@ -843,8 +837,12 @@ export function AssetClassificationToolUIContentImpl({
           </Alert>
         ) : null}
 
-        {persistError ? (
-          <p className="text-destructive text-xs">{t("ai:assetClassification.chatNotUpdated")}</p>
+        {markFailed ? (
+          <ChatNotUpdated
+            message={t("ai:assetClassification.chatNotUpdated")}
+            onRetry={() => void retryMark()}
+            isRetrying={isRetrying}
+          />
         ) : null}
 
         {isApplied ? (
