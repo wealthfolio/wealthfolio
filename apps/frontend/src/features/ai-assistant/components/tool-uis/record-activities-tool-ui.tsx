@@ -190,7 +190,9 @@ function RecordActivitiesToolUIContentImpl({
     if (!row.validation.isValid) return false;
     return mergedStatuses.get(row.rowIndex)?.status !== "submitted";
   });
-  const canSubmit = pendingValidRows.length > 0 && !isSubmitting && !isStreaming;
+  // A retried chat update carries the statuses it was sent with, so it never
+  // runs beside a save that would send newer ones.
+  const canSubmit = pendingValidRows.length > 0 && !isSubmitting && !isStreaming && !isRetrying;
 
   const totalRows = parsed?.validation.totalRows ?? rows.length;
   const validRows =
@@ -434,7 +436,10 @@ function RecordActivitiesToolUIContentImpl({
 
         {markFailed ? (
           <div className="px-6">
-            <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+            <ChatNotUpdated
+              onRetry={() => void retryMark()}
+              isRetrying={isRetrying || isSubmitting}
+            />
           </div>
         ) : null}
 

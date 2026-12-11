@@ -129,6 +129,22 @@ describe("an AI draft with a payee", () => {
   });
 });
 
+const depositResult = {
+  draft: {
+    activityType: "DEPOSIT",
+    activityDate: "2026-04-01",
+    accountId: "usd-account",
+    amount: 100,
+    currency: "USD",
+    priceSource: "none",
+    quoteMode: "MARKET",
+    isCustomAsset: false,
+  },
+  validation: { isValid: true, missingFields: [], errors: [] },
+  availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+  availableSubtypes: [],
+};
+
 describe("an activity saved while the chat can't be updated", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -139,26 +155,11 @@ describe("an activity saved while the chat can't be updated", () => {
   });
 
   it("says so and retries only the chat update", async () => {
-    const result = {
-      draft: {
-        activityType: "DEPOSIT",
-        activityDate: "2026-04-01",
-        accountId: "usd-account",
-        amount: 100,
-        currency: "USD",
-        priceSource: "none",
-        quoteMode: "MARKET",
-        isCustomAsset: false,
-      },
-      validation: { isValid: true, missingFields: [], errors: [] },
-      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
-      availableSubtypes: [],
-    };
     render(
       <MemoryRouter>
         <QueryClientProvider client={new QueryClient()}>
           <ActivitySplitReviewProvider>
-            {toolUi.render?.({ result, toolCallId: "call" } as { result: unknown })}
+            {toolUi.render?.({ result: depositResult, toolCallId: "call" } as { result: unknown })}
           </ActivitySplitReviewProvider>
         </QueryClientProvider>
       </MemoryRouter>,
@@ -186,5 +187,32 @@ describe("an activity saved while the chat can't be updated", () => {
       toolCallId: "call",
       resultPatch: { submitted: true, createdActivityId: "created-deposit" },
     });
+  });
+
+  it("can't be confirmed again while the chat is being updated", async () => {
+    let finishUpdate: () => void = () => undefined;
+    adapter.updateToolResult.mockReset();
+    adapter.updateToolResult.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUpdate = resolve;
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>
+            {toolUi.render?.({ result: depositResult, toolCallId: "call" } as { result: unknown })}
+          </ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(adapter.updateToolResult).toHaveBeenCalledTimes(1));
+    // The update is still pending; the card already shows the saved activity.
+    expect(screen.getByText("Activity Recorded")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    finishUpdate();
+    expect(adapter.createActivity).toHaveBeenCalledTimes(1);
   });
 });
