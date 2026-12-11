@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { useTranslation } from "react-i18next";
 
@@ -24,8 +24,9 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Link } from "react-router-dom";
 import { useSettingsContext } from "@/lib/settings-provider";
 
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
 import { useChatImportSession } from "../../hooks/use-chat-import-session";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type { ImportCsvArgs, ImportCsvMappingOutput } from "../../types";
 
 import { ChatReviewGrid } from "./chat-review-grid";
@@ -147,7 +148,7 @@ function LoadingCard() {
   );
 }
 
-function SuccessCard({ count }: { count: number }) {
+function SuccessCard({ count, children }: { count: number; children?: ReactNode }) {
   const { t } = useTranslation();
   return (
     <Card className="bg-muted/40 border-success/30">
@@ -165,6 +166,7 @@ function SuccessCard({ count }: { count: number }) {
           <Icons.ExternalLink className="me-2 h-4 w-4" />
           {t("ai:importCsv.viewActivities")}
         </Link>
+        {children}
       </CardContent>
     </Card>
   );
@@ -294,8 +296,7 @@ function ImportCsvToolUIContentImpl({
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
 
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
 
   // csvContent is the attached file's text, which the app adds to the live tool
   // call only. Persisted tool calls don't keep it, so keep an in-memory copy for
@@ -323,8 +324,7 @@ function ImportCsvToolUIContentImpl({
 
   const session = useChatImportSession({
     mapping: shouldInitSession ? mapping : null,
-    threadId,
-    toolCallId,
+    markToolResult: mark,
     submittedFromResult: mapping?.submitted ?? false,
     submittedCountFromResult: mapping?.importedCount,
   });
@@ -339,7 +339,13 @@ function ImportCsvToolUIContentImpl({
     return <ErrorCard message={normalizeError || t("ai:importCsv.noMapping")} />;
   }
   if (isSubmitted || session.submitted) {
-    return <SuccessCard count={session.importedCount || mapping.importedCount || 0} />;
+    return (
+      <SuccessCard count={session.importedCount || mapping.importedCount || 0}>
+        {markFailed ? (
+          <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+        ) : null}
+      </SuccessCard>
+    );
   }
   // Historical imports can keep tool metadata but lose session-only CSV content.
   // Without the CSV body we cannot rebuild the editable review grid.
@@ -425,7 +431,7 @@ function ImportCsvToolUIContentImpl({
             )}
             <Button
               onClick={session.confirm}
-              disabled={!session.canConfirm || session.isSubmitting}
+              disabled={!session.canConfirm || session.isSubmitting || isStreaming}
             >
               {session.isSubmitting ? (
                 <Spinner className="me-2 h-4 w-4" />
