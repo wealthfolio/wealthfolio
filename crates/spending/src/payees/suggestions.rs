@@ -244,9 +244,15 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
     {
         return None;
     }
+    // Whether the leading words end with a bank term, which a connector after
+    // a reference, as in `TRANSFERENCIA 0042 A ANA`, still joins.
+    let mut after_generic = start
+        .checked_sub(1)
+        .is_some_and(|before| GENERIC.contains(&clean(raw[before])));
     let mut raw = &raw[start..];
     if raw.len() > 1 && is_aggregator(&text, clean(raw[0])) {
         raw = &raw[1..];
+        after_generic = false;
     }
     // A brand whose name has digits or signs, such as `Microsoft 365` or
     // `Disney+`, is matched before the words are cleaned.
@@ -263,6 +269,12 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
             continue;
         }
         let word = clean(word);
+        let joined = words
+            .last()
+            .map_or(after_generic, |last| GENERIC.contains(last));
+        if CONNECTORS.contains(&word) && joined && words.iter().all(|w| GENERIC.contains(w)) {
+            continue;
+        }
         if !word.is_empty() && !NOISE.contains(&word) {
             words.push(word);
         }
@@ -718,6 +730,10 @@ mod tests {
             ("RECIBO GIMNASIO SOL", "Gimnasio Sol"),
             ("BIZUM ENVIADO A ANA RUIZ", "Ana Ruiz"),
             ("Transferencia Inmediata Enviada A Ana Ruiz", "Ana Ruiz"),
+            ("TRANSFERENCIA 123456 A ANA RUIZ", "Ana Ruiz"),
+            ("TRANSFERENCIA 0042 INMEDIATA A ANA RUIZ", "Ana Ruiz"),
+            ("MERCADONA 123 DE SEVILLA", "Mercadona"),
+            ("POS 1234 DE BIJENKORF", "De Bijenkorf"),
         ] {
             assert_eq!(
                 suggested_payee_name(text).as_deref(),
