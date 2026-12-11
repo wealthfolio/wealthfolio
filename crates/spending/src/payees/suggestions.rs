@@ -86,7 +86,6 @@ const GENERIC: &[&str] = &[
     "adeudo",
     "recibo",
     "bizum",
-    "biz",
     "favor",
     // Other European banks' transfers and direct debits.
     "virement",
@@ -114,7 +113,6 @@ const TRANSFER_WORDS: &[&str] = &[
     "transferencia",
     "traspaso",
     "bizum",
-    "biz",
     "virement",
     "überweisung",
     "ueberweisung",
@@ -731,8 +729,6 @@ mod tests {
             ("ADEUDO RECIBO AGUAS DEL VALLE", "Aguas Del Valle"),
             ("RECIBO GIMNASIO SOL", "Gimnasio Sol"),
             ("BIZUM ENVIADO A ANA RUIZ", "Ana Ruiz"),
-            // Bizum cut short, as a tester's Spanish bank texts show (PR #2788).
-            ("BIZ ENVIADO A ANA RUIZ", "Ana Ruiz"),
             ("Transferencia Inmediata Enviada A Ana Ruiz", "Ana Ruiz"),
             ("TRANSFERENCIA 123456 A ANA RUIZ", "Ana Ruiz"),
             ("TRANSFERENCIA 0042 INMEDIATA A ANA RUIZ", "Ana Ruiz"),
@@ -754,7 +750,6 @@ mod tests {
             "Transferencia Inmediata Enviada A Ana Ruiz",
             "TRASPASO A CUENTA AHORRO",
             "BIZUM ENVIADO A ANA RUIZ",
-            "BIZ ENVIADO A ANA RUIZ",
             "VIREMENT SEPA RECU MARIE DUPONT",
             "UEBERWEISUNG MAX MUSTER",
             "BONIFICO A MARIO ROSSI",
