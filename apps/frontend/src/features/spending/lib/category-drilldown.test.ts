@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  computeCategoryDrilldown,
-  DIRECT_ROW_ID,
-  type DrilldownBucket,
+    computeCategoryDrilldown,
+    DIRECT_ROW_ID,
+    type DrilldownBucket,
 } from "./category-drilldown";
 import { descendantCategoryIds, type RollupMeta } from "./category-rollup";
 
@@ -116,14 +116,14 @@ describe("computeCategoryDrilldown", () => {
     ]);
   });
 
-  it("clamps a refund-dominated category to zero and drops its negative rows", () => {
+  it("returns a negative total for a refund-dominated category and drops its negative rows from the mix", () => {
     const { spent, mix } = computeCategoryDrilldown({
       categoryId: "housing",
       buckets: [bucket("rent", 100), bucket("utilities", -400)],
       meta,
     });
 
-    expect(spent).toBe(0);
+    expect(spent).toBe(-300);
     expect(mix).toEqual([{ id: "rent", amount: 100, share: 100 }]);
   });
 

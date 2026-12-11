@@ -114,17 +114,18 @@ describe("buildTree refund handling", () => {
     expect(nodes.some((n) => n.id === "groceries")).toBe(true);
   });
 
-  it("drops a category whose only signal is a negative prior-period amount", () => {
-    // priorSpent is clamped at 0 — a prior-period refund with no current
-    // spend and no budget leaves nothing to show.
+  it("shows a category whose only signal is a negative prior-period amount", () => {
+    // priorSpent is no longer clamped, so a prior-period refund with no
+    // current spend still produces a row (useful for the delta column).
     const nodes = tree([], [row("groceries", -40)]);
-    expect(nodes).toHaveLength(0);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].priorSpent).toBe(-40);
   });
 });
 
 describe("formatDelta", () => {
   const fmt: Parameters<typeof formatDelta>[2] = {
-    formatPercent: (v, opts) => `${(((v as number) ?? 0) * 100).toFixed(opts?.digits ?? 0)}%`,
+    formatPercent: (v, opts) => `${((v ?? 0) * 100).toFixed(opts?.digits ?? 0)}%`,
   };
 
   it("returns — for no change", () => {
