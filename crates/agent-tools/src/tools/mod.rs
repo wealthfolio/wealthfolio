@@ -422,6 +422,34 @@ pub(crate) fn currency_code(code: &str) -> Option<String> {
     )
 }
 
+/// A short fingerprint of a reviewed change, returned by a prepare tool as
+/// `reviewId`. Its commit tool takes the change and this ID back and refuses a
+/// change that hashes otherwise, so what is saved is what was reviewed.
+/// `change` is a typed struct, whose fields serialize in a fixed order; a
+/// `Value`'s keys keep their input order under `preserve_order`. Not a secret:
+/// it binds the commit to the draft, it doesn't authenticate the caller.
+pub(crate) fn review_id<T: serde::Serialize>(change: &T) -> String {
+    use sha2::{Digest, Sha256};
+    let json = serde_json::to_vec(change).expect("a reviewed change is a plain struct");
+    hex::encode(&Sha256::digest(&json)[..8])
+}
+
+/// Refuses a commit without a `reviewId`, or whose change doesn't hash to
+/// the `reviewId` it came with.
+pub(crate) fn check_review_id(
+    change_review_id: String,
+    given: Option<&str>,
+) -> Result<(), crate::tool::AgentToolError> {
+    let refuse = |message: &str| Err(crate::tool::AgentToolError::InvalidInput(message.into()));
+    match given {
+        None => refuse("reviewId is required; pass the one the prepare tool returned with this change"),
+        Some(id) if id != change_review_id => refuse(
+            "This change differs from the one reviewed; prepare it again and commit the change and reviewId it returns",
+        ),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Nullable destructive choices must be explicit: missing is not an instruction
 /// to delete or clear, even when a client bypasses JSON Schema validation.
 pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
