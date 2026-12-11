@@ -3,10 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAccountImportMapping, listImportTemplates, parseCsv } from "@/adapters";
+import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
 import { ImportType } from "@/lib/types";
 import type { Account, ImportMappingData, ImportTemplateData, ParseConfig } from "@/lib/types";
-import { ImportProvider } from "../context";
+import { ImportProvider, useImportContext } from "../context";
 import { createDefaultActivityTemplate } from "../utils/default-activity-template";
 import { UploadStep } from "./upload-step";
 
@@ -29,7 +29,7 @@ const { accounts, platform } = vi.hoisted(() => {
 });
 
 vi.mock("@/adapters", () => ({
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
@@ -48,7 +48,7 @@ vi.mock("../components/csv-file-viewer", () => ({ CSVFileViewer: () => null }));
 
 // Models the unquoted comma, semicolon and tab fixtures: Rust detects "auto", normalizes
 // escaped tabs, and reports the delimiter used in `detectedConfig`.
-async function fakeParseCsv(file: File, config: ParseConfig) {
+async function fakeParseStatement(file: File, config: ParseConfig) {
   const lines = (await file.text()).trim().split("\n");
   const requested = config.delimiter ?? "auto";
   const delimiter =
@@ -78,12 +78,21 @@ const tabFile = () =>
     type: "text/csv",
   });
 
+// The statement accounts the wizard keeps from the last parse.
+function StatementAccountsProbe() {
+  const { state } = useImportContext();
+  return (
+    <output data-testid="statement-accounts">{JSON.stringify(state.statementAccounts)}</output>
+  );
+}
+
 function renderUploadStep() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(
     <QueryClientProvider client={queryClient}>
       <ImportProvider initialAccountId="account-1">
         <UploadStep />
+        <StatementAccountsProbe />
       </ImportProvider>
     </QueryClientProvider>,
   );
@@ -114,13 +123,13 @@ const savedMapping = (templateId?: string): ImportMappingData => ({
 });
 
 const delimiterParsedWith = (file: File) =>
-  vi.mocked(parseCsv).mock.calls.find(([parsed]) => parsed === file)?.[1].delimiter;
+  vi.mocked(parseStatement).mock.calls.find(([parsed]) => parsed === file)?.[1].delimiter;
 
 beforeEach(() => {
   Object.assign(platform, { isMobile: false, isAndroid: false, isTauri: false });
   vi.mocked(toast.error).mockClear();
-  vi.mocked(parseCsv).mockReset();
-  vi.mocked(parseCsv).mockImplementation(fakeParseCsv);
+  vi.mocked(parseStatement).mockReset();
+  vi.mocked(parseStatement).mockImplementation(fakeParseStatement);
   vi.mocked(listImportTemplates).mockResolvedValue([]);
   vi.mocked(getAccountImportMapping).mockResolvedValue(savedMapping());
 });
@@ -134,12 +143,12 @@ describe("UploadStep file picker", () => {
     const incompatible = new File(["not CSV"], "statement.pdf", { type: "application/pdf" });
     fireEvent.change(input, { target: { files: [incompatible] } });
     expect(toast.error).toHaveBeenCalledWith("CSV, Excel (.xlsx), OFX or QFX");
-    expect(parseCsv).not.toHaveBeenCalled();
+    expect(parseStatement).not.toHaveBeenCalled();
 
     const csv = new File([commaFile()], "statement.CSV", { type: "application/octet-stream" });
     fireEvent.change(input, { target: { files: [csv] } });
     await screen.findByText("2 rows");
-    expect(parseCsv).toHaveBeenCalledWith(csv, expect.anything());
+    expect(parseStatement).toHaveBeenCalledWith(csv, expect.anything());
   });
 
   it("passes an Excel workbook with a generic MIME type to the parser on Android", async () => {
@@ -149,7 +158,7 @@ describe("UploadStep file picker", () => {
     const workbook = new File(["PK"], "statement.XLSX", { type: "application/octet-stream" });
     fireEvent.change(input, { target: { files: [workbook] } });
     expect(toast.error).not.toHaveBeenCalled();
-    await waitFor(() => expect(parseCsv).toHaveBeenCalledWith(workbook, expect.anything()));
+    await waitFor(() => expect(parseStatement).toHaveBeenCalledWith(workbook, expect.anything()));
   });
 
   it("previews a workbook reported as Excel without an .xlsx name in the Android app", async () => {
@@ -161,7 +170,7 @@ describe("UploadStep file picker", () => {
     fireEvent.change(input, { target: { files: [workbook] } });
     await screen.findByText("2 rows");
     expect(toast.error).not.toHaveBeenCalled();
-    expect(parseCsv).toHaveBeenCalledWith(workbook, expect.anything());
+    expect(parseStatement).toHaveBeenCalledWith(workbook, expect.anything());
     // Its bytes aren't text, so only the parsed rows are offered.
     expect(screen.queryByRole("tab", { name: "Raw File" })).toBeNull();
   });
@@ -176,7 +185,7 @@ describe("UploadStep file picker", () => {
     fireEvent.change(input, { target: { files: [csv] } });
     await screen.findByText("2 rows");
     expect(toast.error).not.toHaveBeenCalled();
-    expect(parseCsv).toHaveBeenCalledWith(csv, expect.anything());
+    expect(parseStatement).toHaveBeenCalledWith(csv, expect.anything());
     expect(screen.getByRole("tab", { name: "Raw File" })).toBeInTheDocument();
   });
 
@@ -202,12 +211,12 @@ describe("UploadStep file picker", () => {
     const { input } = renderUploadStep();
     const ofx = new File(["OFXHEADER:100"], picked.name, { type: picked.type });
     fireEvent.change(input, { target: { files: [ofx] } });
-    await waitFor(() => expect(parseCsv).toHaveBeenCalledWith(ofx, expect.anything()));
+    await waitFor(() => expect(parseStatement).toHaveBeenCalledWith(ofx, expect.anything()));
     expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("says why a file can't be imported", async () => {
-    vi.mocked(parseCsv).mockRejectedValue(
+    vi.mocked(parseStatement).mockRejectedValue(
       new Error("This OFX file contains an investment statement."),
     );
     const { drop } = renderUploadStep();
@@ -218,13 +227,15 @@ describe("UploadStep file picker", () => {
   });
 
   it("shows an OFX statement without templates or parse settings", async () => {
-    vi.mocked(parseCsv).mockImplementation(async (_file, config) => ({
+    const statementAccounts = [{ reference: "000123456789", transactionCount: 1 }];
+    vi.mocked(parseStatement).mockImplementation(async (_file, config) => ({
       headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
       rows: [["000123456789", "20260105", "2500.00"]],
       detectedConfig: config,
       errors: [],
       rowCount: 1,
       format: "ofx",
+      statementAccounts,
     }));
     const { drop } = renderUploadStep();
     expect(screen.getByText("Select Format")).toBeInTheDocument();
@@ -232,9 +243,13 @@ describe("UploadStep file picker", () => {
     await screen.findByText("OFX statement");
     expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
     expect(screen.getByText("Statement Preview")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("statement-accounts").textContent ?? "")).toEqual(
+      statementAccounts,
+    );
   });
 
   it("keeps an OFX statement when a template's parse replaces the upload's", async () => {
+    const statementAccounts = [{ reference: "000123456789", transactionCount: 1 }];
     const ofxResult = (config: ParseConfig) => ({
       headers: ["ACCTID", "DTPOSTED", "TRNAMT"],
       rows: [["000123456789", "20260105", "2500.00"]],
@@ -242,6 +257,7 @@ describe("UploadStep file picker", () => {
       errors: [],
       rowCount: 1,
       format: "ofx" as const,
+      statementAccounts,
     });
     // The account's linked template loads only after the file is dropped.
     let loadTemplates: (templates: ImportTemplateData[]) => void = () => undefined;
@@ -253,7 +269,7 @@ describe("UploadStep file picker", () => {
     vi.mocked(getAccountImportMapping).mockResolvedValue(savedMapping("linked-template"));
     // The upload's own parse is still running when the template parses again.
     let finishUpload: () => void = () => undefined;
-    vi.mocked(parseCsv)
+    vi.mocked(parseStatement)
       .mockImplementationOnce(
         (_file, config) =>
           new Promise((resolve) => {
@@ -264,15 +280,18 @@ describe("UploadStep file picker", () => {
 
     const { drop } = renderUploadStep();
     drop(new File(["OFXHEADER:100"], "statement.ofx"));
-    await waitFor(() => expect(parseCsv).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(parseStatement).toHaveBeenCalledTimes(1));
     loadTemplates([
       { ...createDefaultActivityTemplate(), id: "linked-template", name: "Bank", scope: "USER" },
     ]);
-    await waitFor(() => expect(parseCsv).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(parseStatement).toHaveBeenCalledTimes(2));
     finishUpload();
 
     expect(await screen.findByText("OFX statement")).toBeInTheDocument();
     expect(screen.queryByText("Select Format")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("statement-accounts").textContent ?? "")).toEqual(
+      statementAccounts,
+    );
   });
 
   it("previews a dropped tab-separated file, whatever its name", async () => {

@@ -23,7 +23,7 @@ vi.mock("@/adapters", () => ({
   saveImportTemplate: vi.fn(),
   saveAccountImportMapping: vi.fn(),
   deleteImportTemplate: vi.fn(),
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
 }));
 vi.mock("@/components/account-selector", () => ({
   AccountSelector: () => <div data-testid="account-selector" />,

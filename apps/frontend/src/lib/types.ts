@@ -647,7 +647,7 @@ export interface ParseError {
 /**
  * Result of parsing a CSV file.
  */
-export interface ParsedCsvResult {
+export interface ParsedStatement {
   /** Headers extracted from the CSV */
   headers: string[];
   /** Data rows (each row is an array of string values) */
@@ -665,6 +665,25 @@ export interface ParsedCsvResult {
    * rows are then a read-only view of its records.
    */
   format?: StatementFormat;
+  /** Another export from a built-in importer's source, which it doesn't read. */
+  unsupportedStatement?: UnsupportedStatement;
+  /** A typed statement's accounts in file order; absent for a table. */
+  statementAccounts?: StatementAccount[];
+}
+
+/** A file from a built-in importer's source that the importer doesn't read. */
+export interface UnsupportedStatement {
+  /** The importer's id. */
+  importer: string;
+  /** What the file is, such as `schwabEquityAwards`. */
+  kind: string;
+}
+
+/** An account a typed statement holds transactions for. */
+export interface StatementAccount {
+  /** The account number as the statement writes it. */
+  reference: string;
+  transactionCount: number;
 }
 
 /** Typed statement formats the parse call can report. */
@@ -741,7 +760,13 @@ export type StatementDiagnostic =
   | {
       kind: "skipped";
       sourceRow: number;
-      reason: "mappedToSkip" | "skippedByUser" | "cancelsOut" | "combinedIntoSplit" | "pending";
+      reason:
+        | "mappedToSkip"
+        | "skippedByUser"
+        | "cancelsOut"
+        | "combinedIntoSplit"
+        | "pending"
+        | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
   | { kind: "unsupportedInput" }

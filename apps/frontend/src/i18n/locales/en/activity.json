@@ -1045,7 +1045,16 @@
       "offerAction": "Use the {{name}} importer",
       "readByTitle": "Read by the {{name}} importer",
       "readByDescription": "The importer turns each row into an activity, with its type, amount and date. Choose an account for each account in the file; you can check every row in review.",
-      "accountsTitle": "Accounts in the file"
+      "accountsTitle": "Accounts in the file",
+      "readByDescriptionOneAccount": "The importer turns each row into an activity, with its type, amount and date, in the account you chose. You can check every row in review.",
+      "unsupportedDescription": "The {{name}} importer reads only the brokerage account's transaction history. Export the account's History as CSV, or map this file's columns yourself.",
+      "unsupported": {
+        "schwabEquityAwards": "This is a Schwab Equity Awards export",
+        "schwabBank": "This is a Schwab Bank account export",
+        "schwabPositions": "This is a Schwab Positions export",
+        "schwabRealizedGainLoss": "This is a Schwab Realized Gain/Loss export",
+        "other": "This export isn't one the importer reads"
+      }
     },
     "mapping": {
       "fields": "Fields",
@@ -1058,6 +1067,9 @@
       "filePreview": "File Preview",
       "totalRows_one": "{{count}} total row",
       "totalRows_other": "{{count}} total rows",
+      "unusedColumns_one": "{{count}} of {{total}} columns not imported",
+      "unusedColumns_other": "{{count}} of {{total}} columns not imported",
+      "usedBy": "(used by {{fields}})",
       "noCsvTitle": "No CSV data available",
       "noCsvDescription": "Please go back and upload a valid file.",
       "accountAssignmentRequired": "Account assignment required",
@@ -1550,6 +1562,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Amount (split ratio) must be greater than 0",
     "amount_is_required_for_credit_activities": "Amount is required for credit activities",
     "activity_type_is_required": "Activity type is required",
+    "type_in_file_not_imported": "The file says \"{{type}}\", which isn't imported as it is. Choose a type for this row, or skip it.",
     "date_not_recognized": "Date not recognized",
     "map_type": "Map the CSV activity type before continuing",
     "credit_card_types": "Credit card imports only support charges, payments, transfers out, refunds, fees, and interest",

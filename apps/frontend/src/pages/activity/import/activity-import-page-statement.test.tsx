@@ -4,14 +4,14 @@ import { useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { getAccounts } from "@/adapters";
-import type { Account } from "@/lib/types";
+import type { Account, StatementAccount } from "@/lib/types";
 import { AccountType } from "@/lib/constants";
 import { useStepValidation } from "./activity-import-page";
 import {
   ImportProvider,
   setFile,
   setMapping,
-  setParsedData,
+  setParsedResult,
   setStatementFormat,
   setStep,
   useImportContext,
@@ -19,17 +19,13 @@ import {
 } from "./context";
 import { StatementAccountStep } from "./steps/statement-account-step";
 import { getActivityImportProfileForAccountType } from "./utils/activity-import-profile";
-import {
-  buildStatementMapping,
-  OFX_ACCOUNT_COLUMN,
-  statementAccounts,
-} from "./utils/statement-accounts";
+import { buildStatementMapping } from "./utils/statement-accounts";
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   getAccounts: vi.fn(),
   listImportTemplates: vi.fn(),
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
 }));
 vi.mock("@/components/account-selector", () => ({
   AccountSelector: ({
@@ -51,12 +47,17 @@ const accounts = [
   { id: "savings", name: "Savings", accountType: AccountType.CASH, isActive: true },
 ] as Account[];
 
-// The inspection table the parse returns for a statement of two accounts.
-const headers = [OFX_ACCOUNT_COLUMN, "DTPOSTED", "TRNAMT"];
+// The accounts the parse reports for a statement of two accounts. The preview
+// table leaves out the account column, so only the typed list can name them.
+const headers = ["DTPOSTED", "TRNAMT"];
 const rows = [
-  ["5550001", "20260105", "-60.00"],
-  ["5550001", "20260106", "-65.00"],
-  ["5550002", "20260131", "1.25"],
+  ["20260105", "-60.00"],
+  ["20260106", "-65.00"],
+  ["20260131", "1.25"],
+];
+const statementAccounts: StatementAccount[] = [
+  { reference: "5550001", transactionCount: 2 },
+  { reference: "5550002", transactionCount: 1 },
 ];
 
 interface HarnessProps {
@@ -72,10 +73,10 @@ function Harness({ step, accountMappings, isHoldingsMode = false }: HarnessProps
   useEffect(() => {
     dispatch(setFile(new File(["OFXHEADER:100"], "statement.ofx")));
     dispatch(setStatementFormat("ofx"));
-    dispatch(setParsedData(headers, rows));
+    dispatch(setParsedResult({ headers, rows, statementAccounts }));
     dispatch(
       setMapping({
-        ...buildStatementMapping(statementAccounts(headers, rows), "", accounts, null),
+        ...buildStatementMapping(statementAccounts, "", accounts, null),
         accountMappings,
       }),
     );
@@ -109,6 +110,8 @@ describe("an OFX statement in the import wizard", () => {
     renderHarness({ step: "mapping", accountMappings: { "5550001": "chequing" } });
     expect(await canProceed()).toBe(false);
     expect(screen.getAllByTestId("statement-account-row")).toHaveLength(2);
+    expect(screen.getByText("2 transactions")).toBeInTheDocument();
+    expect(screen.getByText("1 transaction")).toBeInTheDocument();
     expect(await screen.findByText("1 of 2 mapped")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Choose account"));

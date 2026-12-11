@@ -4,8 +4,8 @@ use chrono::NaiveDate;
 
 use crate::generic::{GenericMapper, GenericMapperConfig};
 use crate::ofx::{
-    inspection_table, OfxAccountKind, OfxDocument, OfxImporter, OfxStatement, OfxTransaction,
-    INSPECTION_HEADERS,
+    inspection_table, statement_accounts, OfxAccountKind, OfxDocument, OfxImporter, OfxStatement,
+    OfxTransaction, INSPECTION_HEADERS,
 };
 use crate::{
     ActivityKind, Diagnostic, Interpretation, StatementDate, StatementImporter, StatementInput,
@@ -306,6 +306,29 @@ fn rows_carry_account_currency_and_comment() {
     assert_eq!(rows[3].account.as_deref(), Some("4111"));
     let source_rows: Vec<usize> = rows.iter().map(|r| r.source_row).collect();
     assert_eq!(source_rows, vec![0, 1, 2, 3]);
+}
+
+#[test]
+fn statement_accounts_count_each_account_once_in_file_order() {
+    let document = OfxDocument {
+        statements: vec![
+            bank("1001", vec![trn("DEBIT", "-1", "A")]),
+            card(
+                " 4111 ",
+                vec![trn("DEBIT", "-2", "B"), trn("DEBIT", "-3", "C")],
+            ),
+            bank("   ", vec![trn("DEBIT", "-4", "D")]),
+            bank("2002", Vec::new()),
+            bank(
+                "1001",
+                vec![trn("CREDIT", "5", "E"), trn("CREDIT", "6", "F")],
+            ),
+        ],
+    };
+    assert_eq!(
+        statement_accounts(&document),
+        vec![("1001".to_string(), 3), ("4111".to_string(), 2)]
+    );
 }
 
 #[test]

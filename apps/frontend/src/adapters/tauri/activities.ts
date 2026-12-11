@@ -3,19 +3,19 @@ import type {
   InterpretedStatement,
   InterpretStatementRequest,
   ParseConfig,
-  ParsedCsvResult,
+  ParsedStatement,
 } from "@/lib/types";
 import { invoke, logger } from "./core";
 
 /**
  * Parse a CSV file with the given configuration.
- * Tauri implementation: reads file as ArrayBuffer and invokes parse_csv command.
+ * Tauri implementation: reads file as ArrayBuffer and invokes parse_statement command.
  */
-export const parseCsv = async (file: File, config: ParseConfig): Promise<ParsedCsvResult> => {
+export const parseStatement = async (file: File, config: ParseConfig): Promise<ParsedStatement> => {
   try {
     const buffer = await file.arrayBuffer();
     const content = Array.from(new Uint8Array(buffer));
-    return await invoke<ParsedCsvResult>("parse_csv", { content, config });
+    return await invoke<ParsedStatement>("parse_statement", { content, config });
   } catch (err) {
     logger.error("Error parsing CSV file:", err);
     throw err;

@@ -1,5 +1,5 @@
 import {
-  parseCsv,
+  parseStatement,
   listImportTemplates,
   getAccountImportMapping,
   linkAccountTemplate,
@@ -49,6 +49,7 @@ import {
   setMapping,
   setParseConfig,
   setParsedData,
+  setParsedResult,
   setSelectedTemplate,
   setStatementFormat,
   setSuppressLinkedTemplate,
@@ -677,11 +678,11 @@ export function UploadStep() {
       if (state.file) {
         const isLatestParse = startParse();
         try {
-          const result = await parseCsv(state.file, nextParseConfig);
+          const result = await parseStatement(state.file, nextParseConfig);
           if (isLatestParse()) {
             setParseError(null);
             dispatch(setStatementFormat(result.format ?? null));
-            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+            dispatch(setParsedResult(result));
             dispatch(
               setParseConfig(mergeDetectedParseConfig(nextParseConfig, result.detectedConfig)),
             );
@@ -768,12 +769,12 @@ export function UploadStep() {
     dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
     if (state.file) {
       const isLatestParse = startParse();
-      parseCsv(state.file, baselineParseConfig)
+      parseStatement(state.file, baselineParseConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
           dispatch(setStatementFormat(result.format ?? null));
-          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+          dispatch(setParsedResult(result));
           dispatch(
             setParseConfig(mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig)),
           );
@@ -818,12 +819,12 @@ export function UploadStep() {
         dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
         if (state.file) {
           const isLatestParse = startParse();
-          parseCsv(state.file, baselineParseConfig)
+          parseStatement(state.file, baselineParseConfig)
             .then((result) => {
               if (!isLatestParse()) return;
               setParseError(null);
               dispatch(setStatementFormat(result.format ?? null));
-              dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+              dispatch(setParsedResult(result));
               dispatch(
                 setParseConfig(
                   mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig),
@@ -941,12 +942,19 @@ export function UploadStep() {
     const templateId = detectedImporter ? templateForImporter(detectedImporter) : undefined;
     return templates.find((t) => t.id === templateId);
   }, [detectedImporter, templates]);
+  // A pending link waits only for a file it can apply to: a link to another
+  // importer doesn't hold back the one that recognizes this file.
+  const pendingLinkedImporter = importerForTemplate(pendingLinkedTemplateId);
+  const pendingLinkApplies =
+    pendingLinkedTemplateId !== null &&
+    (pendingLinkedImporter === undefined ||
+      state.detectedImporters.includes(pendingLinkedImporter));
   useEffect(() => {
     if (
       !detectedImporterTemplate ||
       state.selectedTemplateId ||
       state.suppressLinkedTemplate ||
-      pendingLinkedTemplateId ||
+      pendingLinkApplies ||
       (state.accountId && linkLookedUpFor !== state.accountId)
     ) {
       return;
@@ -962,7 +970,7 @@ export function UploadStep() {
     detectedImporterTemplate,
     dispatch,
     linkLookedUpFor,
-    pendingLinkedTemplateId,
+    pendingLinkApplies,
     state.accountId,
     state.selectedTemplateId,
     state.suppressLinkedTemplate,
@@ -991,12 +999,12 @@ export function UploadStep() {
     if (fileRef.current) {
       const newConfig = { ...parseConfigRef.current, ...updates };
       const isLatestParse = startParse();
-      parseCsv(fileRef.current, newConfig)
+      parseStatement(fileRef.current, newConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
           dispatch(setStatementFormat(result.format ?? null));
-          dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+          dispatch(setParsedResult(result));
         })
         .catch((error) => {
           if (!isLatestParse()) return;
@@ -1017,12 +1025,12 @@ export function UploadStep() {
   // `useMutation`'s own callbacks also run for superseded mutations, hence the ticket.
   const { mutate: parseFile, isPending } = useMutation({
     mutationFn: ({ file }: { file: File; isLatestParse: () => boolean }) =>
-      parseCsv(file, state.parseConfig),
+      parseStatement(file, state.parseConfig),
     onSuccess: (result, { isLatestParse }) => {
       if (!isLatestParse()) return;
       setParseError(null);
       dispatch(setStatementFormat(result.format ?? null));
-      dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+      dispatch(setParsedResult(result));
       dispatch(setParseConfig(mergeDetectedParseConfig(state.parseConfig, result.detectedConfig)));
     },
     onError: (error, { isLatestParse }) => {
@@ -1057,12 +1065,12 @@ export function UploadStep() {
       if (state.file) {
         const newConfig = { ...state.parseConfig, ...updates };
         const isLatestParse = startParse();
-        parseCsv(state.file, newConfig)
+        parseStatement(state.file, newConfig)
           .then((result) => {
             if (!isLatestParse()) return;
             setParseError(null);
             dispatch(setStatementFormat(result.format ?? null));
-            dispatch(setParsedData(result.headers, result.rows, result.detectedImporters));
+            dispatch(setParsedResult(result));
           })
           .catch((error) => {
             if (!isLatestParse()) return;
@@ -1086,6 +1094,11 @@ export function UploadStep() {
   const fileParsed = state.file !== null && state.headers.length > 0;
   const selectedImporter = importerForTemplate(effectiveSelectedTemplateId);
   const selectedImporterName = templates.find((t) => t.id === effectiveSelectedTemplateId)?.name;
+  const unsupported = fileParsed ? state.unsupportedStatement : null;
+  const unsupportedImporterName = unsupported
+    ? (templates.find((t) => t.id === templateForImporter(unsupported.importer))?.name ??
+      unsupported.importer)
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1213,7 +1226,19 @@ export function UploadStep() {
             onConfigChange={handleConfigChange}
             hasConfigErrors={hasParseErrors}
           />
+          {unsupported && (
+            <ImportAlert
+              variant="warning"
+              size="sm"
+              className="mb-0"
+              title={unsupportedStatementTitle(unsupported.kind, t)}
+              description={t("activity:import.importer.unsupportedDescription", {
+                name: unsupportedImporterName,
+              })}
+            />
+          )}
           {fileParsed &&
+            !unsupported &&
             selectedImporter &&
             !state.detectedImporters.includes(selectedImporter) && (
               <ImportAlert
@@ -1260,4 +1285,20 @@ export function UploadStep() {
       )}
     </div>
   );
+}
+
+/** Names a file from an importer's source that the importer doesn't read. */
+function unsupportedStatementTitle(kind: string, t: TFunction): string {
+  switch (kind) {
+    case "schwabEquityAwards":
+      return t("activity:import.importer.unsupported.schwabEquityAwards");
+    case "schwabBank":
+      return t("activity:import.importer.unsupported.schwabBank");
+    case "schwabPositions":
+      return t("activity:import.importer.unsupported.schwabPositions");
+    case "schwabRealizedGainLoss":
+      return t("activity:import.importer.unsupported.schwabRealizedGainLoss");
+    default:
+      return t("activity:import.importer.unsupported.other");
+  }
 }

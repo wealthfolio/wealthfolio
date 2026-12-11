@@ -3,7 +3,7 @@
 //! The AI tool is responsible for figuring out HOW to interpret the CSV
 //! (parse config, column → field mappings, value normalization, symbol
 //! name → ticker translation). It does NOT do parse/validate/dedup — those
-//! live in the backend pipeline (`parse_csv` → `check_activities_import` →
+//! live in the backend pipeline (`parse_statement` → `check_activities_import` →
 //! `import_activities`), which the chat tool UI drives directly.
 //!
 //! Flow:
@@ -13,7 +13,7 @@
 //! 2. If account has a saved template, short-circuit and return it
 //! 3. Otherwise, if one built-in importer recognizes the file, name it: it
 //!    reads the file, so no mapping is inferred
-//! 4. Otherwise run `parse_csv` to get headers + sample rows, auto-detect
+//! 4. Otherwise run `parse_statement` to get headers + sample rows, auto-detect
 //!    field mappings, merge with LLM-provided overrides
 //! 5. Return `(ParseConfig, ImportMappingData)` plus a small sample for UI
 
@@ -209,7 +209,7 @@ pub enum MappingConfidence {
 
 /// Output of the import_csv mapping tool.
 ///
-/// The chat tool UI uses this to drive the backend pipeline (parse_csv →
+/// The chat tool UI uses this to drive the backend pipeline (parse_statement →
 /// check_activities_import → import_activities). No drafts, no validation,
 /// no normalization happens here.
 ///
@@ -231,7 +231,7 @@ pub struct ImportCsvMappingOutput {
     /// AI's inferred account (None if ambiguous — chat UI will prompt).
     pub account_id: Option<String>,
 
-    /// Headers detected by parse_csv.
+    /// Headers detected by parse_statement.
     pub detected_headers: Vec<String>,
 
     /// Always empty; the UI parses the attached file itself.
@@ -997,7 +997,7 @@ impl<E: AiEnvironment> ImportCsvTool<E> {
             };
             self.env
                 .activity_service()
-                .parse_csv(content, &config)
+                .parse_statement(content, &config)
                 .ok()
                 .map(|parsed| mapped_header_hits(&parsed.headers, field_mappings))
         };
@@ -1043,7 +1043,7 @@ impl<E: AiEnvironment> ImportCsvTool<E> {
             };
             self.env
                 .activity_service()
-                .parse_csv(content, &config)
+                .parse_statement(content, &config)
                 .ok()
                 .map_or(0, |parsed| {
                     auto_detect_field_mapping_values(&parsed.headers, is_transaction_account).len()
@@ -1174,6 +1174,21 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        // Reading the attachment parses the whole file up to three times; keep
+        // that off the async workers.
+        let tool = Self {
+            env: self.env.clone(),
+            base_currency: self.base_currency.clone(),
+            attachments: self.attachments.clone(),
+        };
+        tokio::task::spawn_blocking(move || tool.infer_mapping(args))
+            .await
+            .map_err(|e| AiError::ToolExecutionFailed(format!("CSV import task failed: {e}")))?
+    }
+}
+
+impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
+    fn infer_mapping(&self, args: ImportCsvArgs) -> Result<ImportCsvMappingOutput, AiError> {
         let attachment = find_csv_attachment(&self.attachments, &args.attachment_name)?;
         let csv_content = attachment.data.as_bytes();
         debug!(
@@ -1263,7 +1278,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
             let parsed = self
                 .env
                 .activity_service()
-                .parse_csv(csv_content, &parse_config)
+                .parse_statement(csv_content, &parse_config)
                 .map_err(|e| AiError::ToolExecutionFailed(format!("CSV parse error: {}", e)))?;
             if let [importer] = parsed.detected_importers.as_slice() {
                 debug!("import_csv: read by the {} importer", importer);
@@ -1326,13 +1341,13 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
         let parsed_csv = self
             .env
             .activity_service()
-            .parse_csv(csv_content, &effective_parse_config)
+            .parse_statement(csv_content, &effective_parse_config)
             .map_err(|e| AiError::ToolExecutionFailed(format!("CSV parse error: {}", e)))?;
 
         let headers = parsed_csv.headers.clone();
         let total_rows = parsed_csv.rows.len();
         if total_rows == 0 {
-            debug!("import_csv: parse_csv returned 0 data rows");
+            debug!("import_csv: parse_statement returned 0 data rows");
         }
         let sample_rows = Vec::new();
 
@@ -2097,6 +2112,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_import_csv_reads_a_schwab_history_for_a_linked_account() {
+        // The retired Schwab template's settings skipped the title and the
+        // total line; the importer reads the export as written instead.
+        let link = ImportMappingData {
+            template_id: Some("system_schwab".to_string()),
+            name: "Charles Schwab".to_string(),
+            parse_config: Some(ParseConfig {
+                skip_top_rows: Some(1),
+                skip_bottom_rows: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let history = "\"Transactions  for account Individual ...123 as of 04/04/2026\"\n\
+            \"Date\",\"Action\",\"Symbol\",\"Description\",\"Quantity\",\"Price\",\"Fees & Comm\",\"Amount\"\n\
+            \"04/01/2026\",\"Buy\",\"SMPL\",\"SAMPLE CORP\",\"5\",\"$30.00\",\"\",\"-$150.00\"\n\
+            \"03/31/2026\",\"Qualified Dividend\",\"SMPL\",\"SAMPLE CORP\",\"\",\"\",\"\",\"$1.50\"\n\
+            \"Transactions Total\",\"\",\"\",\"\",\"\",\"\",\"\",\"-$148.50\"\n";
+        let result = call_for_account(importer_env(Some(link)), history, Default::default()).await;
+
+        assert_eq!(result.importer.as_deref(), Some("schwab"));
+        assert!(!result.used_saved_profile);
+        // Both activities and the total line, which the importer skips.
+        assert_eq!(result.total_rows, 3);
+        assert_eq!(result.parse_config.skip_top_rows, None);
+    }
+
+    #[tokio::test]
     async fn test_import_csv_keeps_another_saved_mapping_over_detection() {
         let mut field_mappings = HashMap::new();
         field_mappings.insert(
@@ -2386,10 +2429,12 @@ mod tests {
                 .await
                 .unwrap();
 
-            let grid =
-                wealthfolio_core::activities::parse_csv(data.as_bytes(), &result.parse_config)
-                    .unwrap();
-            let source = wealthfolio_core::activities::parse_csv(
+            let grid = wealthfolio_core::activities::parse_statement(
+                data.as_bytes(),
+                &result.parse_config,
+            )
+            .unwrap();
+            let source = wealthfolio_core::activities::parse_statement(
                 data.as_bytes(),
                 &ParseConfig {
                     skip_top_rows: Some(header_row),

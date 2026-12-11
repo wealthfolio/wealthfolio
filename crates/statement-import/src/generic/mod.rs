@@ -401,7 +401,12 @@ fn interpret_table(
     };
 
     let ignores_asset_fields = config.ignore_asset_fields;
-    let mut interpretation = Interpretation::default();
+    // Reserve exactly the rows that become activities instead of growing by
+    // doubling, which can leave nearly half the vector unused.
+    let mut interpretation = Interpretation {
+        rows: Vec::with_capacity(imported_rows.len()),
+        diagnostics: Vec::new(),
+    };
 
     for (row_index, row) in table.rows.iter().enumerate() {
         if skipped.contains(&row_index) {
@@ -502,11 +507,7 @@ fn interpret_table(
             .and_then(symbols::split_instrument_prefixed_symbol)
             .map_or((None, None), |(symbol, kind)| (Some(symbol), kind));
 
-        let quantity = numbers::parse_unsigned(
-            raw_quantity,
-            decimal_for(fields::QUANTITY),
-            thousands_separator,
-        );
+        let quantity = signed_quantity.map(numbers::without_sign);
         let unit_price = numbers::parse_unsigned(
             raw_unit_price,
             decimal_for(fields::UNIT_PRICE),
@@ -546,8 +547,7 @@ fn interpret_table(
             .or_else(|| prefix_instrument_type.map(str::to_string))
             .or_else(|| meta.and_then(|m| m.instrument_type.clone()));
 
-        let mut amount =
-            numbers::parse_unsigned(raw_amount, decimal_for(fields::AMOUNT), thousands_separator);
+        let mut amount = signed_amount.map(numbers::without_sign);
         let currency = raw_currency.map(js::trim).filter(|c| !c.is_empty());
         let fee = numbers::parse_unsigned(raw_fee, decimal_for(fields::FEE), thousands_separator);
         let mut tax =

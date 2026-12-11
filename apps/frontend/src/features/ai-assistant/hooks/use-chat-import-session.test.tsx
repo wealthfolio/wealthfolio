@@ -17,7 +17,7 @@ const adapterMocks = vi.hoisted(() => ({
   importActivities: vi.fn(),
   interpretStatement: vi.fn(),
   linkAccountTemplate: vi.fn(),
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   previewImportAssets: vi.fn(),
   saveAccountImportMapping: vi.fn(),
   updateToolResult: vi.fn(),
@@ -33,14 +33,14 @@ const spendingInvalidationMocks = vi.hoisted(() => ({
 
 /**
  * Stands in for the backend interpreter on the plain tables these tests use:
- * it reads the table the parseCsv mock last returned, takes each mapped
+ * it reads the table the parseStatement mock last returned, takes each mapped
  * column as written and matches type labels exactly.
  */
 async function fakeInterpretStatement(
   _file: File,
   { mapping: statementMapping }: InterpretStatementRequest,
 ) {
-  const parsed = (await adapterMocks.parseCsv.mock.results.at(-1)?.value) as
+  const parsed = (await adapterMocks.parseStatement.mock.results.at(-1)?.value) as
     | { headers: string[]; rows: string[][] }
     | undefined;
   const headers = parsed?.headers ?? [];
@@ -151,7 +151,7 @@ describe("useChatImportSession", () => {
         { wrapper: createWrapper() },
       );
       await waitFor(() => expect(result.current.error).toBe(zhAi.importSessionErrors.missingCsv));
-      expect(adapterMocks.parseCsv).not.toHaveBeenCalled();
+      expect(adapterMocks.parseStatement).not.toHaveBeenCalled();
       expect(adapterMocks.importActivities).not.toHaveBeenCalled();
       unmount();
     } finally {
@@ -162,7 +162,7 @@ describe("useChatImportSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     adapterMocks.interpretStatement.mockImplementation(fakeInterpretStatement);
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
       detectedConfig: {
@@ -235,7 +235,7 @@ describe("useChatImportSession", () => {
 
   it("reads the file with the importer the tool names and links its template", async () => {
     adapterMocks.linkAccountTemplate.mockResolvedValue(undefined);
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["effective_date", "account_id", "activity_type", "net_cash_amount"],
       rows: [["2026-01-02", "WK1", "MoneyMovement", "10"]],
       detectedConfig: { defaultCurrency: "CAD" },
@@ -299,7 +299,7 @@ describe("useChatImportSession", () => {
   });
 
   it("saves the repaired mapping used for a successful chat import", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
       detectedConfig: {
@@ -355,8 +355,8 @@ describe("useChatImportSession", () => {
       }),
     );
     // The tool's skipTopRows is used as given; the file is never reparsed without it.
-    expect(adapterMocks.parseCsv).toHaveBeenCalledTimes(1);
-    expect(adapterMocks.parseCsv).toHaveBeenCalledWith(
+    expect(adapterMocks.parseStatement).toHaveBeenCalledTimes(1);
+    expect(adapterMocks.parseStatement).toHaveBeenCalledWith(
       expect.any(File),
       expect.objectContaining({ skipTopRows: 1 }),
     );
@@ -405,8 +405,53 @@ describe("useChatImportSession", () => {
     expect(result.current.stats.valid).toBe(1);
   });
 
+  it("matches check results to drafts by line number around a skipped row", async () => {
+    const rows = [
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+      ["2024-01-16", "NEWCO", "3", "10", "Buy"],
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+    ];
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
+      rows,
+      detectedConfig: mapping.parseConfig,
+      errors: [],
+      rowCount: rows.length,
+    });
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce(
+      [3, 2, 1].map((lineNumber) => ({ lineNumber, isValid: true, warnings: {}, errors: {} })),
+    );
+
+    const { result } = renderHook(
+      () => useChatImportSession({ mapping: { ...mapping, totalRows: rows.length } }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.stats.valid).toBe(3));
+
+    act(() => {
+      result.current.skipRow(1);
+    });
+    // Out of line order, and line 2 left out because it is skipped.
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce([
+      { lineNumber: 3, isValid: true, warnings: {}, errors: {}, duplicateOfLineNumber: 1 },
+      { lineNumber: 1, isValid: true, warnings: {}, errors: {} },
+    ]);
+    await act(async () => {
+      await result.current.revalidate();
+    });
+
+    expect(result.current.drafts.map((draft) => draft.status)).toEqual([
+      "valid",
+      "skipped",
+      "duplicate",
+    ]);
+    expect(result.current.drafts[0]?.duplicateOfLineNumber).toBeUndefined();
+    expect(result.current.drafts[2]?.duplicateOfLineNumber).toBe(1);
+  });
+
   it("allows confirm when CSV rows carry valid per-row accounts", async () => {
-    adapterMocks.parseCsv.mockResolvedValueOnce({
+    adapterMocks.parseStatement.mockResolvedValueOnce({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy", "Test"]],
       detectedConfig: {
@@ -448,7 +493,7 @@ describe("useChatImportSession", () => {
   });
 
   it("rebuilds ambiguous CSV drafts with the transaction profile after selecting a card account", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
       detectedConfig: {
@@ -518,7 +563,7 @@ describe("useChatImportSession", () => {
   });
 
   it("keeps the tool's parse config when account selection changes the import profile", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
       detectedConfig: {
@@ -580,7 +625,7 @@ describe("useChatImportSession", () => {
     });
 
     await waitFor(() => expect(result.current.drafts[0]?.accountId).toBe("card-1"));
-    expect(adapterMocks.parseCsv).toHaveBeenLastCalledWith(
+    expect(adapterMocks.parseStatement).toHaveBeenLastCalledWith(
       expect.any(File),
       expect.objectContaining({ skipTopRows: 1 }),
     );
@@ -608,7 +653,7 @@ describe("useChatImportSession", () => {
 
     function workCalls() {
       return [
-        adapterMocks.parseCsv,
+        adapterMocks.parseStatement,
         adapterMocks.checkActivitiesImport,
         adapterMocks.previewImportAssets,
         adapterMocks.createAsset,
@@ -645,19 +690,19 @@ describe("useChatImportSession", () => {
       async (key) => {
         const currentMapping = key === "missingCsv" ? { ...mapping, csvContent: "" } : mapping;
         if (key === "emptyCsv") {
-          adapterMocks.parseCsv.mockResolvedValueOnce({
+          adapterMocks.parseStatement.mockResolvedValueOnce({
             headers: [],
             rows: [],
             detectedConfig: {},
           });
         } else if (key === "prepareFailed") {
-          adapterMocks.parseCsv.mockRejectedValueOnce({ code: "unexpected" });
+          adapterMocks.parseStatement.mockRejectedValueOnce({ code: "unexpected" });
         }
         const { result } = renderHook(() => useChatImportSession({ mapping: currentMapping }), {
           wrapper: createWrapper(),
         });
         await expectHeldError(result, enAi.importSessionErrors[key], zhAi.importSessionErrors[key]);
-        expect(adapterMocks.parseCsv).toHaveBeenCalledTimes(key === "missingCsv" ? 0 : 1);
+        expect(adapterMocks.parseStatement).toHaveBeenCalledTimes(key === "missingCsv" ? 0 : 1);
       },
     );
 
@@ -765,7 +810,8 @@ describe("useChatImportSession", () => {
           new Error("ai:importSessionErrors.nothing"),
           "ai:importSessionErrors.nothing",
         ]) {
-          if (phase === "initialization") adapterMocks.parseCsv.mockRejectedValueOnce(diagnostic);
+          if (phase === "initialization")
+            adapterMocks.parseStatement.mockRejectedValueOnce(diagnostic);
           const { result, unmount } = renderHook(() => useChatImportSession({ mapping }), {
             wrapper: createWrapper(),
           });

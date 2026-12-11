@@ -16,7 +16,7 @@ pub use wealthfolio_statement_import::generic::GenericMapperConfig;
 use wealthfolio_statement_import::generic::{GenericMapper, ParseSettings};
 use wealthfolio_statement_import::ofx::OfxImporter;
 use wealthfolio_statement_import::{
-    builtin, wealthsimple, ActivityKind, Diagnostic, Interpretation, StatementDate,
+    builtin, schwab, wealthsimple, ActivityKind, Diagnostic, Interpretation, StatementDate,
     StatementImporter, StatementInput, StatementRow, StatementTable,
 };
 
@@ -27,7 +27,7 @@ use super::activities_constants::{
     ACTIVITY_TYPE_WITHDRAWAL,
 };
 use super::activities_model::ActivityImport;
-use super::csv_parser::{parse_csv, ParseConfig};
+use super::csv_parser::{parse_statement, ParseConfig};
 use super::ofx_reader::{looks_like_ofx, read_ofx};
 use crate::errors::{Error, ValidationError};
 use crate::Result;
@@ -133,10 +133,16 @@ pub enum ValueDiagnostic {
 /// generic column mapping otherwise; the template's stored mapping is never
 /// applied. The template row stays only as this link key: deleting it would
 /// cascade to every account's link.
-const IMPORTER_TEMPLATES: [(&str, &str); 1] = [(wealthsimple::ID, WEALTHSIMPLE_TEMPLATE_ID)];
+const IMPORTER_TEMPLATES: [(&str, &str); 2] = [
+    (wealthsimple::ID, WEALTHSIMPLE_TEMPLATE_ID),
+    (schwab::ID, SCHWAB_TEMPLATE_ID),
+];
 
 /// The seeded Wealthsimple template, retired in favour of its importer.
 pub const WEALTHSIMPLE_TEMPLATE_ID: &str = "system_wealthsimple";
+
+/// The seeded Charles Schwab template, retired in favour of its importer.
+pub const SCHWAB_TEMPLATE_ID: &str = "system_schwab";
 
 /// The built-in importer bound to a template id, if any.
 pub fn importer_for_template(template_id: &str) -> Option<&'static str> {
@@ -188,7 +194,7 @@ fn interpret_table(
         },
         None => request.parse_config.clone(),
     };
-    let parsed = parse_csv(content, &parse_config)?;
+    let parsed = parse_statement(content, &parse_config)?;
     let table = StatementInput::Table(StatementTable {
         headers: &parsed.headers,
         rows: &parsed.rows,
@@ -719,7 +725,7 @@ mod tests {
             error.to_string().contains("investment statement"),
             "{error}"
         );
-        let error = parse_csv(&content, &ParseConfig::default()).expect_err("refused");
+        let error = parse_statement(&content, &ParseConfig::default()).expect_err("refused");
         assert!(
             error.to_string().contains("investment statement"),
             "{error}"
@@ -730,7 +736,7 @@ mod tests {
     /// the interpreter returns, and says the file is OFX.
     #[test]
     fn parse_reports_an_ofx_statement_and_its_transactions() {
-        let parsed = parse_csv(
+        let parsed = parse_statement(
             &ofx_fixture("several-accounts.ofx"),
             &ParseConfig::default(),
         )
@@ -749,13 +755,21 @@ mod tests {
                 "4500000000001234"
             ]
         );
-        let csv = parse_csv(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
+        assert_eq!(
+            serde_json::to_value(&parsed).expect("json")["statementAccounts"],
+            json!([
+                { "reference": "5550001", "transactionCount": 2 },
+                { "reference": "5550002", "transactionCount": 1 },
+                { "reference": "4500000000001234", "transactionCount": 2 }
+            ])
+        );
+        let csv =
+            parse_statement(b"Date,Amount\n2026-01-01,1\n", &ParseConfig::default()).expect("csv");
         assert_eq!(csv.format, None);
-        assert!(!serde_json::to_value(&csv)
-            .expect("json")
-            .as_object()
-            .expect("object")
-            .contains_key("format"));
+        let csv_json = serde_json::to_value(&csv).expect("json");
+        let csv_fields = csv_json.as_object().expect("object");
+        assert!(!csv_fields.contains_key("format"));
+        assert!(!csv_fields.contains_key("statementAccounts"));
     }
 
     #[test]
@@ -825,12 +839,13 @@ mod tests {
     }
 
     #[test]
-    fn binds_the_wealthsimple_importer_to_its_retired_template() {
+    fn binds_each_importer_to_its_retired_template() {
         assert_eq!(
             importer_for_template(WEALTHSIMPLE_TEMPLATE_ID),
             Some("wealthsimple")
         );
-        assert_eq!(importer_for_template("system_schwab"), None);
+        assert_eq!(importer_for_template(SCHWAB_TEMPLATE_ID), Some("schwab"));
+        assert_eq!(importer_for_template("system_td_webbroker"), None);
         assert_eq!(importer_for_template("acct_123"), None);
         // Every bound importer exists.
         for (importer, _) in IMPORTER_TEMPLATES {
@@ -840,7 +855,7 @@ mod tests {
 
     #[test]
     fn the_parse_reports_the_importers_it_detects() {
-        let parsed = parse_csv(
+        let parsed = parse_statement(
             &wealthsimple_fixture("activities-january.csv"),
             &ParseConfig::default(),
         )
@@ -849,12 +864,131 @@ mod tests {
         let value = serde_json::to_value(&parsed).expect("serializes");
         assert_eq!(value["detectedImporters"], json!(["wealthsimple"]));
 
-        let other = parse_csv(
+        let other = parse_statement(
             b"Date,Type,Amount\n2026-01-01,BUY,5\n",
             &ParseConfig::default(),
         )
         .expect("parses");
         assert!(other.detected_importers.is_empty());
+    }
+
+    fn schwab_fixture(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../statement-import/src/schwab/fixtures")
+            .join(name);
+        std::fs::read(path).expect("fixture exists")
+    }
+
+    fn interpret_schwab(content: &[u8]) -> InterpretedStatement {
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "importer": "schwab",
+            "timezone": "America/Toronto"
+        }))
+        .expect("request");
+        interpret_statement(content, request).expect("interprets")
+    }
+
+    #[test]
+    fn reads_a_schwab_history_under_its_title_line() {
+        let content = schwab_fixture("history-2022.csv");
+        let parsed = parse_statement(&content, &ParseConfig::default()).expect("parses");
+        assert_eq!(parsed.headers[0], "Date");
+        assert_eq!(parsed.detected_importers, vec!["schwab".to_string()]);
+        // The title is not a setting the next file should inherit.
+        assert_eq!(parsed.detected_config.skip_top_rows, Some(0));
+
+        let statement = interpret_schwab(&content);
+        let types: Vec<_> = statement
+            .activities
+            .iter()
+            .map(|row| row.activity_type.as_deref().unwrap_or_default())
+            .collect();
+        assert_eq!(types, ["BUY", "DIVIDEND", "INTEREST"]);
+        assert_eq!(statement.activities[0].date, "2022-04-01T04:00:00.000Z");
+        let value = serde_json::to_value(&statement).expect("serializes");
+        assert_eq!(
+            value["diagnostics"],
+            json!([{ "kind": "skipped", "sourceRow": 3, "reason": "summaryRow" }])
+        );
+    }
+
+    #[test]
+    fn keeps_the_users_own_header_settings_for_a_titled_file() {
+        // A saved mapping that already skips the title reads the same table.
+        let content = schwab_fixture("history-2022.csv");
+        let config = ParseConfig {
+            skip_top_rows: Some(1),
+            ..ParseConfig::default()
+        };
+        let parsed = parse_statement(&content, &config).expect("parses");
+        assert_eq!(parsed.headers[0], "Date");
+        assert_eq!(parsed.rows.len(), 4);
+
+        // A title only Schwab's importer knows stays a row for other files.
+        let parsed = parse_statement(
+            b"Statement for account 1\nDate,Type,Amount\n2026-01-01,BUY,5\n",
+            &ParseConfig::default(),
+        )
+        .expect("parses");
+        assert_eq!(parsed.headers[0], "Statement for account 1");
+    }
+
+    #[test]
+    fn decodes_a_schwab_history_saved_as_windows_1252_or_with_a_bom() {
+        let utf8 = schwab_fixture("history-2022.csv");
+        let text = String::from_utf8(utf8).expect("fixture is UTF-8");
+        let text = text.replace("SAMPLE CORP", "SOCIÉTÉ SAMPLE…");
+
+        // Windows-1252: É is 0xC9, … is 0x85.
+        let cp1252: Vec<u8> = text
+            .chars()
+            .map(|c| match c {
+                'É' => 0xC9,
+                '…' => 0x85,
+                c => u8::try_from(c).expect("ASCII"),
+            })
+            .collect();
+        // UTF-8 with a BOM; the fixture already ends its lines with CRLF.
+        assert!(text.contains("\r\n"));
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend(text.into_bytes());
+
+        for content in [cp1252, bom] {
+            let parsed = parse_statement(&content, &ParseConfig::default()).expect("parses");
+            assert_eq!(parsed.detected_importers, vec!["schwab".to_string()]);
+            let statement = interpret_schwab(&content);
+            let buy = &statement.activities[0];
+            assert_eq!(buy.activity_type.as_deref(), Some("BUY"));
+            assert_eq!(buy.comment.as_deref(), Some("SOCIÉTÉ SAMPLE…"));
+            assert_eq!(buy.amount, Some(Decimal::new(150000, 2)));
+        }
+    }
+
+    #[test]
+    fn names_a_schwab_export_its_importer_does_not_read() {
+        for (file, kind) in [
+            ("equity-awards.csv", "schwabEquityAwards"),
+            ("bank-checking.csv", "schwabBank"),
+            ("positions.csv", "schwabPositions"),
+            ("realized-lot-details.csv", "schwabRealizedGainLoss"),
+        ] {
+            let parsed =
+                parse_statement(&schwab_fixture(file), &ParseConfig::default()).expect(file);
+            assert!(parsed.detected_importers.is_empty(), "{file}");
+            let value = serde_json::to_value(&parsed).expect("serializes");
+            assert_eq!(
+                value["unsupportedStatement"],
+                json!({ "importer": "schwab", "kind": kind }),
+                "{file}"
+            );
+        }
+        let history = parse_statement(
+            &schwab_fixture("history-current.csv"),
+            &ParseConfig::default(),
+        )
+        .expect("parses");
+        let value = serde_json::to_value(&history).expect("serializes");
+        assert!(value.get("unsupportedStatement").is_none());
     }
 
     /// Rows the TypeScript converter produced for the same inputs, under two

@@ -218,7 +218,26 @@ impl DbAccess {
             return Ok(());
         }
 
-        let backup = if existing {
+        // A failed batch can leave its earlier migrations committed, so the
+        // newest pending version, not the first, identifies it across retries.
+        let batch = pending
+            .last()
+            .map(|migration| migration.name().version().to_string())
+            .unwrap_or_default();
+        let reused = if existing {
+            snapshots::find_before_migration(self, backup_root, &batch)
+                .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?
+        } else {
+            None
+        };
+        let backup = if let Some(path) = reused {
+            drop(conn);
+            info!(
+                "Reusing pre-migration backup for this batch at {}",
+                path.display()
+            );
+            Some(path)
+        } else if existing {
             // SQLCipher may return page_size as text; SQLite coerces it here.
             let (pages, page_size): (u32, u32) = conn
                 .query_row(
@@ -233,12 +252,8 @@ impl DbAccess {
             let directory = Path::new(backup_root).join("backups");
             fs::create_dir_all(&directory).map_err(backup_failed)?;
             space::require(&directory, bytes).map_err(backup_failed)?;
-            let path = snapshots::create(
-                self,
-                backup_root,
-                snapshots::SnapshotReason::BeforeMigration,
-            )
-            .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?;
+            let path = snapshots::create_before_migration(self, backup_root, &batch)
+                .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?;
             info!(
                 "Pre-migration backup retained at {} (protection: {})",
                 path.display(),

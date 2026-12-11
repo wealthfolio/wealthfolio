@@ -886,6 +886,13 @@
       "totalRows_other": "{{count}} صف إجمالًا",
       "totalRows_two": "إجمالي صفين",
       "totalRows_zero": "إجمالي {{count}} صفوف",
+      "unusedColumns_few": "لن تُستورد {{count}} أعمدة من أصل {{total}}",
+      "unusedColumns_many": "لن يُستورد {{count}} عمودًا من أصل {{total}}",
+      "unusedColumns_one": "لن يُستورد عمود واحد من أصل {{total}}",
+      "unusedColumns_other": "لن يُستورد {{count}} عمود من أصل {{total}}",
+      "unusedColumns_two": "لن يُستورد عمودان من أصل {{total}}",
+      "unusedColumns_zero": "لا توجد أعمدة غير مستوردة من أصل {{total}}",
+      "usedBy": "(يستخدمه {{fields}})",
       "transactionPreview": "معاينة المعاملات",
       "usingSelectedAccount": "استخدام الحساب المحدد",
       "usingSelectedForAll": "استخدام الحساب المحدد لجميع الصفوف",
@@ -1185,7 +1192,16 @@
       "offerAction": "استخدم مستورد {{name}}",
       "readByTitle": "يقرؤه مستورد {{name}}",
       "readByDescription": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه. اختر حسابًا لكل حساب في الملف، ويمكنك التحقق من كل صف في المراجعة.",
-      "accountsTitle": "الحسابات في الملف"
+      "accountsTitle": "الحسابات في الملف",
+      "readByDescriptionOneAccount": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه، ويضيفه إلى الحساب الذي اخترته. ويمكنك التحقق من كل صف في المراجعة.",
+      "unsupportedDescription": "لا يقرأ مستورد {{name}} إلا سجل معاملات حساب الوساطة. صدّر سجل الحساب (History) بصيغة CSV، أو طابق أعمدة هذا الملف بنفسك.",
+      "unsupported": {
+        "schwabEquityAwards": "هذا تصدير Equity Awards من Schwab",
+        "schwabBank": "هذا تصدير لحساب Schwab Bank",
+        "schwabPositions": "هذا تصدير المراكز من Schwab",
+        "schwabRealizedGainLoss": "هذا تصدير الأرباح/الخسائر المحققة من Schwab",
+        "other": "لا يقرأ المستورد هذا التصدير"
+      }
     },
     "toolbar": {
       "back": "رجوع",
@@ -1798,6 +1814,7 @@
     "amount_split_ratio_must_be_greater_than_0": "يجب أن تكون نسبة التجزئة أكبر من 0.",
     "amount_is_required_for_credit_activities": "يرجى إدخال مبلغ.",
     "activity_type_is_required": "يرجى اختيار نوع النشاط",
+    "type_in_file_not_imported": "يذكر الملف النوع \"{{type}}\"، ولا يُستورد كما هو. اختر نوعًا لهذا الصف أو تخطَّه.",
     "date_not_recognized": "تعذر التعرف على التاريخ",
     "map_type": "اربط نوع النشاط في CSV قبل المتابعة",
     "credit_card_types": "يدعم استيراد بطاقات الائتمان المشتريات والمدفوعات والتحويلات الصادرة والمبالغ المستردة والرسوم والفوائد فقط",

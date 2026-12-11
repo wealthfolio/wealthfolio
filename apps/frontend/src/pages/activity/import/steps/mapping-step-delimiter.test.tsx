@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { parseCsv } from "@/adapters";
+import { parseStatement } from "@/adapters";
 import type { ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportProvider, setFile, setMapping, setParsedData, useImportContext } from "../context";
 import {
@@ -32,7 +32,7 @@ vi.mock("@/adapters", () => ({
   getAccounts: vi.fn().mockResolvedValue([]),
   listImportTemplates: vi.fn().mockResolvedValue([autoTemplate]),
   // The parser reports the delimiter it detected in the semicolon file.
-  parseCsv: vi.fn((_file: File, config: ParseConfig) =>
+  parseStatement: vi.fn((_file: File, config: ParseConfig) =>
     Promise.resolve({
       headers: ["Date", "Symbol", "Quantity"],
       rows: [["2026-01-02", "AAA", "1"]],
@@ -82,7 +82,7 @@ function SeedMapping() {
 
 describe("MappingStepUnified template delimiter", () => {
   beforeEach(() => {
-    vi.mocked(parseCsv).mockClear();
+    vi.mocked(parseStatement).mockClear();
   });
 
   it.each([
@@ -104,7 +104,7 @@ describe("MappingStepUnified template delimiter", () => {
     await waitFor(() =>
       expect(screen.getByTestId("selected-template")).toHaveTextContent(template.id),
     );
-    expect(vi.mocked(parseCsv).mock.lastCall?.[1].delimiter).toBe("auto");
+    expect(vi.mocked(parseStatement).mock.lastCall?.[1].delimiter).toBe("auto");
     expect(screen.getByTestId("delimiter")).toHaveTextContent("auto");
   });
 });

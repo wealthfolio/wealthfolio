@@ -1074,7 +1074,16 @@
       "offerAction": "Usa l'importatore {{name}}",
       "readByTitle": "Letto dall'importatore {{name}}",
       "readByDescription": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
-      "accountsTitle": "Conti nel file"
+      "accountsTitle": "Conti nel file",
+      "readByDescriptionOneAccount": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data, nel conto scelto. Potrai controllare ogni riga nella revisione.",
+      "unsupportedDescription": "L'importatore {{name}} legge solo lo storico delle transazioni del conto titoli. Esporta lo storico (History) del conto in CSV, oppure associa tu le colonne di questo file.",
+      "unsupported": {
+        "schwabEquityAwards": "Questa è un'esportazione Equity Awards di Schwab",
+        "schwabBank": "Questa è un'esportazione di un conto Schwab Bank",
+        "schwabPositions": "Questa è un'esportazione delle posizioni Schwab",
+        "schwabRealizedGainLoss": "Questa è un'esportazione di utili/perdite realizzati Schwab",
+        "other": "L'importatore non legge questa esportazione"
+      }
     },
     "mapping": {
       "fields": "Campi",
@@ -1088,6 +1097,10 @@
       "totalRows_one": "{{count}} riga totale",
       "totalRows_many": "{{count}} righe totali",
       "totalRows_other": "{{count}} righe totali",
+      "unusedColumns_one": "{{count}} colonna su {{total}} non importata",
+      "unusedColumns_many": "{{count}} colonne su {{total}} non importate",
+      "unusedColumns_other": "{{count}} colonne su {{total}} non importate",
+      "usedBy": "(usata da {{fields}})",
       "noCsvTitle": "Nessun dato CSV disponibile",
       "noCsvDescription": "Torna indietro e carica un file valido.",
       "accountAssignmentRequired": "È richiesta l'assegnazione del conto",
@@ -1612,6 +1625,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Il rapporto di frazionamento deve essere maggiore di 0.",
     "amount_is_required_for_credit_activities": "Inserisci un importo.",
     "activity_type_is_required": "Seleziona un tipo di attività",
+    "type_in_file_not_imported": "Il file indica «{{type}}», che non viene importato così com’è. Scegli un tipo per questa riga oppure saltala.",
     "date_not_recognized": "Data non riconosciuta",
     "map_type": "Associa il tipo di attività CSV prima di continuare",
     "credit_card_types": "Le importazioni di carte supportano solo addebiti, pagamenti, trasferimenti in uscita, rimborsi, commissioni e interessi",

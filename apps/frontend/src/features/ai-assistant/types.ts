@@ -618,7 +618,7 @@ export interface ImportCsvSubmissionResult {
  * Output from the import_csv tool — mapping inference only.
  *
  * The chat tool UI uses this to drive the backend pipeline
- * (parse_csv → check_activities_import → import_activities). No drafts,
+ * (parse_statement → check_activities_import → import_activities). No drafts,
  * no validation, no normalization happens in the AI tool itself.
  *
  * Mirrors `crates/ai/src/tools/import_csv.rs::ImportCsvMappingOutput`.
@@ -634,7 +634,7 @@ export interface ImportCsvMappingOutput extends ImportCsvSubmissionResult {
   parseConfig: import("@/lib/types").ParseConfig;
   /** AI's inferred account (null if ambiguous — chat UI will prompt). */
   accountId?: string | null;
-  /** Headers detected by parse_csv. */
+  /** Headers detected by parse_statement. */
   detectedHeaders: string[];
   /** First few data rows (≤10) for UI preview. */
   sampleRows: string[][];

@@ -62,11 +62,7 @@ import {
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
-import {
-  buildStatementMapping,
-  statementAccounts,
-  statementAccountsResolved,
-} from "./utils/statement-accounts";
+import { buildStatementMapping, statementAccountsResolved } from "./utils/statement-accounts";
 import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./utils/draft-utils";
 import {
   findMappedActivityType,
@@ -158,7 +154,7 @@ export function useStepValidation(
         if (state.statementFormat) {
           // A typed statement maps nothing but its accounts.
           return statementAccountsResolved(
-            statementAccounts(headers, parsedRows),
+            state.statementAccounts,
             mapping.accountMappings,
             new Set((accounts ?? []).map((account) => account.id)),
           );
@@ -534,7 +530,7 @@ function ImportWizardContent() {
         dispatch(
           setMapping(
             buildStatementMapping(
-              statementAccounts(state.headers, state.parsedRows),
+              state.statementAccounts,
               state.accountId,
               accounts ?? [],
               state.mapping,
@@ -676,6 +672,12 @@ function ImportWizardContent() {
       }
 
       if (state.step === "review" && !isHoldingsMode) {
+        // Unchanged since the last check: its results still stand.
+        if (state.lastValidatedRevision === state.draftRevision) {
+          if (state.draftActivities.some((d) => d.status === "error")) return;
+          dispatch(nextStep());
+          return;
+        }
         setIsNextLoading(true);
         try {
           const result = await validateDrafts(state.draftActivities);
@@ -696,12 +698,14 @@ function ImportWizardContent() {
     state.mapping,
     state.accountId,
     state.parsedRows,
+    state.statementAccounts,
     state.skippedRowIndexes,
     state.selectedTemplateId,
     state.parseConfig,
     state.file,
     state.draftActivities,
     state.draftRevision,
+    state.lastValidatedRevision,
     accounts,
     isHoldingsMode,
     importProfile,

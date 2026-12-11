@@ -1045,7 +1045,16 @@
       "offerAction": "{{name}}-Importer verwenden",
       "readByTitle": "Gelesen vom {{name}}-Importer",
       "readByDescription": "Der Importer macht aus jeder Zeile eine Aktivität mit Typ, Betrag und Datum. Wählen Sie für jedes Konto in der Datei ein Konto aus; jede Zeile können Sie in der Überprüfung kontrollieren.",
-      "accountsTitle": "Konten in der Datei"
+      "accountsTitle": "Konten in der Datei",
+      "readByDescriptionOneAccount": "Der Importer macht aus jeder Zeile eine Aktivität mit Typ, Betrag und Datum im gewählten Konto. Jede Zeile können Sie in der Überprüfung kontrollieren.",
+      "unsupportedDescription": "Der {{name}}-Importer liest nur den Transaktionsverlauf des Depotkontos. Exportieren Sie den Verlauf (History) des Kontos als CSV, oder ordnen Sie die Spalten dieser Datei selbst zu.",
+      "unsupported": {
+        "schwabEquityAwards": "Dies ist ein Schwab-Equity-Awards-Export",
+        "schwabBank": "Dies ist ein Export eines Schwab-Bankkontos",
+        "schwabPositions": "Dies ist ein Schwab-Positionsexport",
+        "schwabRealizedGainLoss": "Dies ist ein Schwab-Export realisierter Gewinne/Verluste",
+        "other": "Diesen Export liest der Importer nicht"
+      }
     },
     "mapping": {
       "fields": "Felder",
@@ -1058,6 +1067,9 @@
       "filePreview": "Dateivorschau",
       "totalRows_one": "{{count}} Zeile insgesamt",
       "totalRows_other": "{{count}} Zeilen insgesamt",
+      "unusedColumns_one": "{{count}} von {{total}} Spalten wird nicht importiert",
+      "unusedColumns_other": "{{count}} von {{total}} Spalten werden nicht importiert",
+      "usedBy": "(verwendet von {{fields}})",
       "noCsvTitle": "Keine CSV-Daten verfügbar",
       "noCsvDescription": "Bitte gehen Sie zurück und laden Sie eine gültige Datei hoch.",
       "accountAssignmentRequired": "Kontozuweisung erforderlich",
@@ -1550,6 +1562,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Das Split-Verhältnis muss größer als 0 sein.",
     "amount_is_required_for_credit_activities": "Bitte geben Sie einen Betrag ein.",
     "activity_type_is_required": "Bitte wählen Sie einen Aktivitätstyp",
+    "type_in_file_not_imported": "Die Datei nennt „{{type}}“, und das wird nicht so übernommen. Wählen Sie einen Typ für diese Zeile oder überspringen Sie sie.",
     "date_not_recognized": "Datum nicht erkannt",
     "map_type": "Ordnen Sie zuerst den CSV-Aktivitätstyp zu",
     "credit_card_types": "Kreditkartenimporte unterstützen nur Belastungen, Zahlungen, ausgehende Überweisungen, Erstattungen, Gebühren und Zinsen",

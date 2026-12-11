@@ -25,11 +25,18 @@ static CURRENCY_SYMBOL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\p{Sc}$").expect("static pattern"));
 
 fn is_letter(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_alphabetic();
+    }
     let mut buffer = [0u8; 4];
     LETTER.is_match(c.encode_utf8(&mut buffer))
 }
 
 fn is_currency_symbol(c: char) -> bool {
+    // `$` is the only currency symbol in ASCII.
+    if c.is_ascii() {
+        return c == '$';
+    }
     let mut buffer = [0u8; 4];
     CURRENCY_SYMBOL.is_match(c.encode_utf8(&mut buffer))
 }
@@ -356,11 +363,15 @@ pub(crate) fn parse_unsigned(
     decimal_separator: &str,
     thousands_separator: &str,
 ) -> Option<String> {
-    let candidate = parse_signed(value, decimal_separator, thousands_separator)?;
-    Some(match candidate.strip_prefix('-') {
+    parse_signed(value, decimal_separator, thousands_separator).map(without_sign)
+}
+
+/// A [`parse_signed`] result without its sign, as [`parse_unsigned`] reads it.
+pub(crate) fn without_sign(candidate: String) -> String {
+    match candidate.strip_prefix('-') {
         Some(stripped) => stripped.to_string(),
         None => candidate,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -369,6 +380,21 @@ mod tests {
 
     fn parse(value: &str, decimal: &str, thousands: &str) -> Option<String> {
         parse_signed(Some(value), decimal, thousands)
+    }
+
+    #[test]
+    fn ascii_shortcuts_agree_with_the_unicode_classes() {
+        for byte in 0u8..=127 {
+            let c = char::from(byte);
+            let mut buffer = [0u8; 4];
+            let text = c.encode_utf8(&mut buffer);
+            assert_eq!(is_letter(c), LETTER.is_match(text), "{c:?}");
+            assert_eq!(
+                is_currency_symbol(c),
+                CURRENCY_SYMBOL.is_match(text),
+                "{c:?}"
+            );
+        }
     }
 
     #[test]

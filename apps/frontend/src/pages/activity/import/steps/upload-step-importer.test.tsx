@@ -6,7 +6,7 @@ import {
   getAccountImportMapping,
   linkAccountTemplate,
   listImportTemplates,
-  parseCsv,
+  parseStatement,
 } from "@/adapters";
 import type { Account, ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportType } from "@/lib/types";
@@ -32,7 +32,7 @@ const { accounts } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/adapters", () => ({
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
@@ -92,7 +92,14 @@ async function parse(file: File, config: ParseConfig) {
     detectedConfig: config,
     errors: [],
     rowCount: rows.length,
-    detectedImporters: headers.includes("effective_date") ? ["wealthsimple"] : [],
+    detectedImporters: headers.includes("effective_date")
+      ? ["wealthsimple"]
+      : headers.includes("Fees & Comm")
+        ? ["schwab"]
+        : [],
+    ...(headers.includes("AwardId")
+      ? { unsupportedStatement: { importer: "schwab", kind: "schwabEquityAwards" } }
+      : {}),
   };
 }
 
@@ -102,6 +109,24 @@ const exportFile = () =>
       "effective_date,account_id,activity_type,activity_sub_type,net_cash_amount\n2026-01-02,WK1,MoneyMovement,EFT,10\n",
     ],
     "activities-export.csv",
+    { type: "text/csv" },
+  );
+const schwabTemplate: ImportTemplateData = {
+  ...createDefaultActivityTemplate(),
+  id: "system_schwab",
+  name: "Charles Schwab",
+  scope: "SYSTEM",
+};
+const equityAwardsFile = () =>
+  new File(["Date,Action,Symbol,AwardId,Amount\n08/14/2026,Lapse,EMPL,,\n"], "awards.csv", {
+    type: "text/csv",
+  });
+const schwabFile = () =>
+  new File(
+    [
+      "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n02/02/2026,Buy,SMPL,SAMPLE,1,1,,-1\n",
+    ],
+    "Individual_Transactions.csv",
     { type: "text/csv" },
   );
 const otherFile = () =>
@@ -146,8 +171,8 @@ const selected = () => screen.getByTestId("selected-template").textContent;
 
 describe("UploadStep with a built-in importer", () => {
   beforeEach(() => {
-    vi.mocked(parseCsv).mockReset();
-    vi.mocked(parseCsv).mockImplementation(parse);
+    vi.mocked(parseStatement).mockReset();
+    vi.mocked(parseStatement).mockImplementation(parse);
     vi.mocked(linkAccountTemplate).mockClear();
     vi.mocked(listImportTemplates).mockResolvedValue([wealthsimpleTemplate, userTemplate]);
     vi.mocked(getAccountImportMapping).mockRejectedValue(new Error("no saved mapping"));
@@ -203,7 +228,7 @@ describe("UploadStep with a built-in importer", () => {
     // The automatic pick's re-parse is held until the user has chosen.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {
@@ -237,7 +262,7 @@ describe("UploadStep with a built-in importer", () => {
     // The user's pick re-parses; its parse is held until the link has arrived.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {
@@ -299,7 +324,7 @@ describe("UploadStep with a built-in importer", () => {
     // The first pick's parse finishes after the second's.
     let release: (() => void) | undefined;
     let calls = 0;
-    vi.mocked(parseCsv).mockImplementation((file, config) => {
+    vi.mocked(parseStatement).mockImplementation((file, config) => {
       calls += 1;
       if (calls === 2) {
         return new Promise((resolve) => {
@@ -384,4 +409,43 @@ describe("UploadStep with a built-in importer", () => {
 
     expect(await screen.findByText("This file isn't a Wealthsimple export")).toBeInTheDocument();
   });
+
+  it("names a Schwab export the importer doesn't read, and reads it with no importer", async () => {
+    vi.mocked(listImportTemplates).mockResolvedValue([schwabTemplate, userTemplate]);
+    vi.mocked(getAccountImportMapping).mockResolvedValue({
+      templateId: "system_schwab",
+    } as Awaited<ReturnType<typeof getAccountImportMapping>>);
+    const drop = renderUploadStep();
+    drop(equityAwardsFile());
+
+    expect(await screen.findByText("This is a Schwab Equity Awards export")).toBeInTheDocument();
+    expect(
+      screen.getByText(/The Charles Schwab importer reads only the brokerage account/),
+    ).toBeInTheDocument();
+    // The account's link to the importer doesn't apply to this file.
+    expect(selected()).toBe("");
+    expect(screen.queryByText(/isn't a Charles Schwab export/)).toBeNull();
+  });
+
+  it.each([
+    ["system_wealthsimple", schwabFile, "system_schwab"],
+    ["system_schwab", exportFile, "system_wealthsimple"],
+  ])(
+    "a link to %s doesn't hold back the importer that reads the file",
+    async (linked, file, expected) => {
+      vi.mocked(listImportTemplates).mockResolvedValue([
+        wealthsimpleTemplate,
+        schwabTemplate,
+        userTemplate,
+      ]);
+      vi.mocked(getAccountImportMapping).mockResolvedValue({
+        templateId: linked,
+      } as Awaited<ReturnType<typeof getAccountImportMapping>>);
+      const drop = renderUploadStep();
+      drop(file());
+
+      await waitFor(() => expect(selected()).toBe(expected));
+      expect(linkAccountTemplate).not.toHaveBeenCalled();
+    },
+  );
 });

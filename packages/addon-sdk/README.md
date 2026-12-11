@@ -881,7 +881,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 
 | Method                                     | Description                                 | Permission Required   |
 | ------------------------------------------ | ------------------------------------------- | --------------------- |
-| `portfolio.getHoldings(accountId)`         | Get portfolio holdings for an account       | `portfolio`           |
+| `portfolio.getHoldings(scope)`             | Get holdings by account scope or account ID | `portfolio`           |
 | `portfolio.getHolding(accountId, assetId)` | Get a specific holding                      | `portfolio`           |
 | `performance.calculateSummary(params)`     | Calculate performance metrics               | `performance`         |
 | `accounts.getAll()`                        | Get all account information                 | `accounts`            |

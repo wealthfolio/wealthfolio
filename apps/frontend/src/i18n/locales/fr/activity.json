@@ -1074,7 +1074,16 @@
       "offerAction": "Utiliser l'importateur {{name}}",
       "readByTitle": "Lu par l'importateur {{name}}",
       "readByDescription": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date. Choisissez un compte pour chaque compte du fichier ; vous pourrez vérifier chaque ligne lors de la revue.",
-      "accountsTitle": "Comptes du fichier"
+      "accountsTitle": "Comptes du fichier",
+      "readByDescriptionOneAccount": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date, dans le compte choisi. Vous pourrez vérifier chaque ligne lors de la revue.",
+      "unsupportedDescription": "L'importateur {{name}} lit uniquement l'historique des transactions du compte de courtage. Exportez l'historique (History) du compte en CSV, ou associez vous-même les colonnes de ce fichier.",
+      "unsupported": {
+        "schwabEquityAwards": "Ceci est un export Equity Awards de Schwab",
+        "schwabBank": "Ceci est un export d'un compte Schwab Bank",
+        "schwabPositions": "Ceci est un export des positions Schwab",
+        "schwabRealizedGainLoss": "Ceci est un export des gains/pertes réalisés Schwab",
+        "other": "L'importateur ne lit pas cet export"
+      }
     },
     "mapping": {
       "fields": "Champs",
@@ -1088,6 +1097,10 @@
       "totalRows_one": "{{count}} ligne au total",
       "totalRows_other": "{{count}} lignes au total",
       "totalRows_many": "{{count}} lignes au total",
+      "unusedColumns_one": "{{count}} colonne sur {{total}} non importée",
+      "unusedColumns_many": "{{count}} colonnes sur {{total}} non importées",
+      "unusedColumns_other": "{{count}} colonnes sur {{total}} non importées",
+      "usedBy": "(utilisée par {{fields}})",
       "noCsvTitle": "Aucune donnée CSV disponible",
       "noCsvDescription": "Veuillez revenir en arrière et téléverser un fichier valide.",
       "accountAssignmentRequired": "Affectation de compte requise",
@@ -1612,6 +1625,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Le ratio de fractionnement doit être supérieur à 0.",
     "amount_is_required_for_credit_activities": "Veuillez saisir un montant.",
     "activity_type_is_required": "Veuillez sélectionner un type d’activité",
+    "type_in_file_not_imported": "Le fichier indique « {{type}} », qui n'est pas importé tel quel. Choisissez un type pour cette ligne, ou ignorez-la.",
     "date_not_recognized": "Date non reconnue",
     "map_type": "Associez le type d’activité CSV avant de continuer",
     "credit_card_types": "Les imports de cartes de crédit acceptent uniquement les achats, paiements, virements sortants, remboursements, frais et intérêts",

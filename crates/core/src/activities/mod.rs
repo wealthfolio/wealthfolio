@@ -61,7 +61,7 @@ pub use cash_balances::{
 pub use charges::{ActivityCharge, ActivityChargeCategory, CHARGES_METADATA_KEY};
 pub use compiler::{ActivityCompiler, DefaultActivityCompiler};
 pub use conversion_pairs::{is_conversion_row, ConversionPair, ConversionPairResolution};
-pub use csv_parser::{parse_csv, ParseConfig, ParseError, ParsedCsvResult};
+pub use csv_parser::{parse_statement, ParseConfig, ParseError, ParsedStatement, StatementAccount};
 pub use idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, generate_manual_idempotency_key,
@@ -75,7 +75,7 @@ pub use ofx_reader::OfxRefusal;
 pub use statement_import::{
     importer_for_template, interpret_statement, GenericMapperConfig, InterpretDiagnostic,
     InterpretStatementRequest, InterpretedActivity, InterpretedStatement, ValueDiagnostic,
-    WEALTHSIMPLE_TEMPLATE_ID,
+    SCHWAB_TEMPLATE_ID, WEALTHSIMPLE_TEMPLATE_ID,
 };
 pub use transfer_pairs::{
     is_contribution_neutral_same_account_cash_fx_conversion, is_same_account_cash_fx_conversion,

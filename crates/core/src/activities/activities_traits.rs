@@ -639,11 +639,11 @@ pub trait ActivityServiceTrait: Send + Sync {
     ) -> Result<HashMap<String, String>>;
 
     /// Parses CSV content with the given configuration.
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &super::csv_parser::ParseConfig,
-    ) -> Result<super::csv_parser::ParsedCsvResult>;
+    ) -> Result<super::csv_parser::ParsedStatement>;
 
     /// Upserts multiple activities (insert or update on conflict).
     /// Used by broker sync to efficiently sync activities.

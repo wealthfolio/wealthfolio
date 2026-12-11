@@ -1036,7 +1036,16 @@
       "offerAction": "{{name}}インポーターを使う",
       "readByTitle": "{{name}}インポーターで読み込み",
       "readByDescription": "インポーターは各行を種類・金額・日付を持つアクティビティに変換します。ファイル内の各口座に対応する口座を選んでください。各行はレビューで確認できます。",
-      "accountsTitle": "ファイル内の口座"
+      "accountsTitle": "ファイル内の口座",
+      "readByDescriptionOneAccount": "インポーターは各行を種類・金額・日付を持つアクティビティに変換し、選んだ口座に取り込みます。各行はレビューで確認できます。",
+      "unsupportedDescription": "{{name}}インポーターが読み込めるのは証券口座の取引履歴だけです。口座の履歴（History）をCSVでエクスポートするか、このファイルの列を手動で割り当ててください。",
+      "unsupported": {
+        "schwabEquityAwards": "これはSchwabのEquity Awardsエクスポートです",
+        "schwabBank": "これはSchwab Bank口座のエクスポートです",
+        "schwabPositions": "これはSchwabのポジションのエクスポートです",
+        "schwabRealizedGainLoss": "これはSchwabの実現損益のエクスポートです",
+        "other": "このエクスポートはインポーターで読み込めません"
+      }
     },
     "mapping": {
       "fields": "フィールド",
@@ -1049,6 +1058,9 @@
       "filePreview": "ファイルプレビュー",
       "totalRows_one": "合計{{count}}行",
       "totalRows_other": "合計{{count}}行",
+      "unusedColumns_one": "{{total}}列中{{count}}列はインポートされません",
+      "unusedColumns_other": "{{total}}列中{{count}}列はインポートされません",
+      "usedBy": "({{fields}}で使用中)",
       "noCsvTitle": "CSVデータがありません",
       "noCsvDescription": "前に戻って有効なファイルをアップロードしてください。",
       "accountAssignmentRequired": "口座の割り当てが必要です",
@@ -1531,6 +1543,7 @@
     "amount_split_ratio_must_be_greater_than_0": "分割比率は0より大きい値である必要があります。",
     "amount_is_required_for_credit_activities": "金額を入力してください。",
     "activity_type_is_required": "取引種類を選択してください",
+    "type_in_file_not_imported": "ファイルの種類は「{{type}}」で、そのままではインポートされません。この行の種類を選ぶか、この行をスキップしてください。",
     "date_not_recognized": "日付を認識できません",
     "map_type": "続行する前にCSVの取引種類を対応付けてください",
     "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、手数料、利息のみ対応しています",

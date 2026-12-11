@@ -69,6 +69,7 @@ function toDraft(
   context: StatementDraftContext,
   headerIndex: Record<string, number>,
   correctionOf: string | undefined,
+  typeInFile: string | undefined,
 ): DraftActivity {
   const rawRow = context.parsedRows[activity.sourceRow] ?? [];
   const activityType = orUndefined(activity.activityType);
@@ -147,6 +148,7 @@ function toDraft(
     comment: orUndefined(activity.comment),
     sourceRecordId: orUndefined(activity.sourceRecordId),
     correctionOf,
+    typeInFile,
     isEdited: false,
   };
 
@@ -170,13 +172,22 @@ export function draftsFromStatement(
     headerIndex[header] = index;
   });
   const corrections = new Map<number, string>();
+  const typesInFile = new Map<number, string>();
   for (const diagnostic of statement.diagnostics) {
     if (diagnostic.kind === "correction") {
       corrections.set(diagnostic.sourceRow, diagnostic.correctedId);
+    } else if (diagnostic.kind === "unknownType" && diagnostic.raw.trim()) {
+      typesInFile.set(diagnostic.sourceRow, diagnostic.raw.trim());
     }
   }
   return statement.activities.map((activity) =>
-    toDraft(activity, context, headerIndex, corrections.get(activity.sourceRow)),
+    toDraft(
+      activity,
+      context,
+      headerIndex,
+      corrections.get(activity.sourceRow),
+      typesInFile.get(activity.sourceRow),
+    ),
   );
 }
 

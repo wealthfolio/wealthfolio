@@ -1,7 +1,10 @@
+import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
+import en from "@/i18n/locales/en/activity.json";
 
 import type { InterpretedActivity } from "@/lib/types";
 import { validateDraft } from "./draft-utils";
+import { formatDraftErrors } from "./draft-validation-messages";
 import {
   buildInterpretStatementRequest,
   draftsFromStatement,
@@ -144,6 +147,30 @@ describe("draftsFromStatement", () => {
     );
     // Review re-validates edited drafts; the correction is still not applied.
     expect(validateDraft({ ...correction, amount: "5" }).status).toBe("error");
+  });
+
+  it("names the file's type on a row the importer left without one", async () => {
+    const [held] = draftsFromStatement(
+      {
+        activities: [activity({ sourceRow: 0, activityType: null })],
+        diagnostics: [{ kind: "unknownType", sourceRow: 0, raw: "Cancel Buy" }],
+      },
+      context,
+    );
+    expect(held.status).toBe("error");
+    expect(held.typeInFile).toBe("Cancel Buy");
+    const i18n = createInstance();
+    await i18n.init({ lng: "en", resources: { en: { activity: en } } });
+    expect(
+      formatDraftErrors(i18n.t, held.errors.activityType, held.localErrorMessages?.activityType),
+    ).toEqual([
+      `The file says "Cancel Buy", which isn't imported as it is. Choose a type for this row, or skip it.`,
+    ]);
+    // Review re-validates edited drafts: the label stays until a type is chosen.
+    expect(validateDraft({ ...held, amount: "5" }).errors.activityType?.[0]).toContain(
+      "Cancel Buy",
+    );
+    expect(validateDraft({ ...held, activityType: "BUY" }).errors.activityType).toBeUndefined();
   });
 });
 

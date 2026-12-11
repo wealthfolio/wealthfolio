@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use wealthfolio_core::activities::{interpret_statement, parse_csv, ParseConfig};
+use wealthfolio_core::activities::{interpret_statement, parse_statement, ParseConfig};
 
 fn sample_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
@@ -54,7 +54,7 @@ fn reads_the_sample_files() {
     for path in files {
         let name = path.strip_prefix(&dir).unwrap().display().to_string();
         let content = std::fs::read(&path).unwrap();
-        let parsed = match parse_csv(&content, &ParseConfig::default()) {
+        let parsed = match parse_statement(&content, &ParseConfig::default()) {
             Ok(parsed) => parsed,
             Err(error) => {
                 println!("{name}: REFUSED: {error}");

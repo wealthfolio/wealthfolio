@@ -2446,12 +2446,17 @@ impl ActivityRepositoryTrait for ActivityRepository {
 
         self.writer
             .exec_tx(move |tx| -> Result<Vec<Activity>> {
-                diesel::insert_into(activities::table)
-                    .values(&activities_db_owned)
-                    .execute(tx.conn())
-                    .map_err(StorageError::from)?;
-
+                // One insert per row, as Diesel would run `.values(&vec)` on
+                // SQLite, but without the savepoint it wraps them in: under
+                // it each insert's statement journal is truncated by walking
+                // everything journaled so far, so large imports went
+                // quadratic. The writer's transaction already makes the batch
+                // all or nothing.
                 for activity_db in &activities_db_owned {
+                    diesel::insert_into(activities::table)
+                        .values(activity_db)
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
                     tx.insert(activity_db)?;
                 }
 
@@ -8352,6 +8357,55 @@ mod tests {
             idempotency_key: None,
             import_run_id: None,
         }
+    }
+
+    /// Rows go in one insert at a time, inside the writer's transaction only:
+    /// a row the database refuses must still undo the rows before it, and
+    /// their sync records.
+    #[tokio::test]
+    async fn create_activities_keeps_nothing_when_a_later_row_fails() {
+        use crate::schema::activities::dsl::activities;
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        insert_account(&mut get_connection(&pool).expect("conn"), "acc-floor");
+        let deposit = |key: &str| NewActivity {
+            amount: Some(Decimal::new(100, 0)),
+            idempotency_key: Some(key.to_string()),
+            ..qa_floor_new_activity("DEPOSIT")
+        };
+        let outbox_before = sync_outbox_count(&mut get_connection(&pool).expect("conn"));
+
+        repo.create_activities(vec![deposit("a"), deposit("b"), deposit("a")])
+            .await
+            .expect_err("a repeated idempotency key is refused");
+
+        let mut conn = get_connection(&pool).expect("conn");
+        let count: i64 = activities
+            .count()
+            .get_result(&mut conn)
+            .expect("count activities");
+        assert_eq!(count, 0);
+        assert_eq!(sync_outbox_count(&mut conn), outbox_before);
+        drop(conn);
+
+        let created = repo
+            .create_activities_returning(vec![deposit("a"), deposit("b")])
+            .await
+            .expect("distinct keys insert");
+        let mut conn = get_connection(&pool).expect("conn");
+        let stored: Vec<String> = activities
+            .select(crate::schema::activities::id)
+            .order(crate::schema::activities::idempotency_key)
+            .load(&mut conn)
+            .expect("load ids");
+        assert_eq!(
+            stored,
+            created.iter().map(|a| a.id.clone()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            sync_outbox_count(&mut conn) - outbox_before,
+            created.len() as i64
+        );
     }
 
     #[tokio::test]

@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use wealthfolio_core::{
     accounts::Account,
-    activities::{parse_csv, ParseConfig},
+    activities::{parse_statement, ParseConfig},
     assets::{Asset, AssetKind, InstrumentType, QuoteMode},
     taxonomies::{AssetTaxonomyAssignment, Category, Taxonomy, TaxonomyWithCategories},
 };
@@ -1093,8 +1093,9 @@ fn check_csv_import(
 
     let config: ParseConfig = serde_json::from_value(parse_config.clone())
         .map_err(|e| format!("unreadable parseConfig: {e}"))?;
-    let grid = parse_csv(csv.as_bytes(), &config).map_err(|e| format!("grid parse failed: {e}"))?;
-    let want = parse_csv(
+    let grid =
+        parse_statement(csv.as_bytes(), &config).map_err(|e| format!("grid parse failed: {e}"))?;
+    let want = parse_statement(
         source.data.as_bytes(),
         &ParseConfig {
             skip_top_rows: Some(expected.header_row),

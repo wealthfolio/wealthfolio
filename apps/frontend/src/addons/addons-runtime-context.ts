@@ -1,6 +1,8 @@
 import type {
+  AccountScope,
   AddonContext,
   Permission,
+  PerformanceQuery,
   RedirectFlowOptions,
   SidebarItemConfig,
 } from "@wealthfolio/addon-sdk";
@@ -16,6 +18,8 @@ import {
   startAddonRedirectFlow,
 } from "./addon-redirect-flow";
 import { profileScope } from "@/features/profiles/session";
+import { BackendError } from "@/lib/backend-error";
+import { LEGACY_PORTFOLIO_ACCOUNT_ID } from "@/lib/constants";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -491,6 +495,27 @@ interface AddonHostAPIOptions {
   approvedNetworkHosts?: readonly string[];
 }
 
+function checkedAccountScope<T extends AccountScope | undefined>(scope: T): T {
+  if (
+    scope?.type === "accounts" &&
+    (!Array.isArray(scope.accountIds) || !scope.accountIds.length)
+  ) {
+    throw new BackendError("invalid_input");
+  }
+  return scope;
+}
+
+function performanceItemId(
+  itemType: PerformanceQuery["itemType"],
+  itemId: string | undefined,
+  scope?: AccountScope,
+): string {
+  if (typeof itemId === "string") return itemId;
+  // Both runtimes require the field, but resolve scoped account queries from the scope.
+  if (itemType === "account" && scope) return "";
+  throw new Error("Performance item ID is required");
+}
+
 export function createAddonHostAPI(
   addonId: string,
   permissions?: Permission[],
@@ -499,7 +524,14 @@ export function createAddonHostAPI(
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
     {
-      getHoldings: (accountId: string) => getHoldings({ type: "account", accountId }),
+      getHoldings: async (scope) => {
+        if (scope === LEGACY_PORTFOLIO_ACCOUNT_ID) return getHoldings({ type: "all" });
+        return getHoldings(
+          typeof scope === "string"
+            ? { type: "account", accountId: scope }
+            : checkedAccountScope(scope),
+        );
+      },
       getActivities,
       getAccounts,
       getAlternativeHoldings,
@@ -555,16 +587,56 @@ export function createAddonHostAPI(
 
       updatePortfolio,
       recalculatePortfolio,
-      getIncomeSummary: () => getIncomeSummary(undefined),
-      getHistoricalValuations: (accountId?: string, startDate?: string, endDate?: string) =>
-        getHistoricalValuations(
-          accountId ? { type: "account", accountId } : { type: "all" },
+      getIncomeSummary: async (scope) => getIncomeSummary(checkedAccountScope(scope)),
+      getHistoricalValuations: async (scope, startDate, endDate) => {
+        const filter: AccountScope | undefined =
+          typeof scope === "string"
+            ? scope
+              ? { type: "account", accountId: scope }
+              : undefined
+            : scope;
+        return getHistoricalValuations(checkedAccountScope(filter), startDate, endDate);
+      },
+      getLatestValuations,
+      calculatePerformanceHistory: async (
+        itemType: PerformanceQuery["itemType"],
+        itemIdOrScope: string | AccountScope,
+        startDate?: string,
+        endDate?: string,
+        trackingMode?: Parameters<typeof calculatePerformanceHistory>[4],
+        filter?: AccountScope,
+      ) => {
+        if (typeof itemIdOrScope === "string") {
+          return calculatePerformanceHistory(
+            itemType,
+            itemIdOrScope,
+            startDate,
+            endDate,
+            trackingMode,
+            checkedAccountScope(filter),
+          );
+        }
+        return calculatePerformanceHistory(
+          itemType,
+          performanceItemId(itemType, undefined, itemIdOrScope),
           startDate,
           endDate,
-        ),
-      getLatestValuations,
-      calculatePerformanceHistory,
-      calculatePerformanceSummary,
+          trackingMode,
+          checkedAccountScope(itemIdOrScope),
+        );
+      },
+      calculatePerformanceSummary: async ({
+        scope,
+        filter,
+        ...query
+      }: PerformanceQuery & { filter?: AccountScope }) => {
+        const accountScope = typeof query.itemId === "string" ? filter : scope;
+        return calculatePerformanceSummary({
+          ...query,
+          itemId: performanceItemId(query.itemType, query.itemId, scope),
+          filter: checkedAccountScope(accountScope),
+        });
+      },
       calculateAccountsSimplePerformance,
       getHolding,
 

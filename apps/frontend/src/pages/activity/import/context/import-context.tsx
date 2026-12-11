@@ -18,7 +18,9 @@ import type {
   ImportMappingData,
   ImportTemplateScope,
   NewAsset,
+  StatementAccount,
   StatementFormat,
+  UnsupportedStatement,
 } from "@/lib/types";
 import {
   applyAssetResolution,
@@ -124,6 +126,11 @@ export interface DraftActivity {
    * aren't applied, so the draft stays a review error until it is skipped.
    */
   correctionOf?: string;
+  /**
+   * The type the file states for a row the importer left without one, such
+   * as an action it doesn't import; review names it.
+   */
+  typeInFile?: string;
 
   isin?: string;
 
@@ -191,6 +198,10 @@ export interface ImportState {
   skippedRowIndexes: number[];
   // Built-in importers that recognize the parsed file
   detectedImporters: string[];
+  // A built-in importer source's other export, which no importer reads
+  unsupportedStatement: UnsupportedStatement | null;
+  // A typed statement's accounts, as the parse reports them
+  statementAccounts: StatementAccount[];
   mapping: ImportMappingData | null;
   draftActivities: DraftActivity[];
   assetPreviewItems: ImportAssetPreviewItem[];
@@ -241,6 +252,8 @@ const INITIAL_STATE: ImportState = {
   parsedRows: [],
   skippedRowIndexes: [],
   detectedImporters: [],
+  unsupportedStatement: null,
+  statementAccounts: [],
   mapping: null,
   draftActivities: [],
   assetPreviewItems: [],
@@ -273,7 +286,13 @@ export type ImportAction =
   | { type: "SET_PARSE_CONFIG"; payload: Partial<ParseConfig> }
   | {
       type: "SET_PARSED_DATA";
-      payload: { headers: string[]; rows: string[][]; detectedImporters?: string[] };
+      payload: {
+        headers: string[];
+        rows: string[][];
+        detectedImporters?: string[];
+        unsupportedStatement?: UnsupportedStatement;
+        statementAccounts?: StatementAccount[];
+      };
     }
   | { type: "SET_SKIPPED_ROWS"; payload: number[] }
   | { type: "SET_MAPPING"; payload: ImportMappingData }
@@ -306,7 +325,7 @@ export type ImportAction =
   | { type: "PREV_STEP" }
   | { type: "SET_IS_VALIDATING"; payload: boolean }
   | { type: "SET_VALIDATION_ERROR"; payload: ImportValidationError | null }
-  | { type: "MARK_VALIDATED"; payload: number }
+  | { type: "MARK_VALIDATED"; payload: number | null }
   | {
       type: "START_ASSET_PREVIEW";
       payload: { revision: number; retry: boolean; progress: AssetPreviewProgress };
@@ -425,6 +444,8 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         // A new parse can renumber rows, so skips from the old rows no longer apply
         skippedRowIndexes: [],
         detectedImporters: action.payload.detectedImporters ?? [],
+        unsupportedStatement: action.payload.unsupportedStatement ?? null,
+        statementAccounts: action.payload.statementAccounts ?? [],
       };
 
     case "SET_SKIPPED_ROWS":
@@ -494,7 +515,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         draftActivities: state.draftActivities.map((draft) =>
           indexSet.has(draft.rowIndex) ? { ...draft, ...updates } : draft,
         ),
-        // draftRevision intentionally NOT incremented — skip/unskip doesn't invalidate validation
+        // Skipping or unskipping needs a new check, as for a single row:
+        // unskipped rows come back unchecked, and skipping a row can change
+        // which rows are duplicates of others. "Import anyway" keeps it.
+        ...(updates.status !== undefined ? { draftRevision: state.draftRevision + 1 } : {}),
       };
     }
 
@@ -787,8 +811,15 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
             return { ok: false, hasErrors: false };
           }
 
+          // The first result per line, as `find` would pick, without a scan per draft.
+          const validatedByLine = new Map<ActivityImport["lineNumber"], ActivityImport>();
+          for (const result of validated) {
+            if (!validatedByLine.has(result.lineNumber)) {
+              validatedByLine.set(result.lineNumber, result);
+            }
+          }
           updatedDrafts = drafts.map((draft) => {
-            const backendResult = validated.find((v) => v.lineNumber === draft.rowIndex + 1);
+            const backendResult = validatedByLine.get(draft.rowIndex + 1);
             if (!backendResult) {
               return {
                 ...draft,

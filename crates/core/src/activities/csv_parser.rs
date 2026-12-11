@@ -84,7 +84,7 @@ impl ParseConfig {
 /// Result of parsing a CSV file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ParsedCsvResult {
+pub struct ParsedStatement {
     /// Headers extracted from the CSV
     pub headers: Vec<String>,
     /// Data rows (each row is a vector of string values)
@@ -103,6 +103,33 @@ pub struct ParsedCsvResult {
     /// then show the transactions, one per row; they are not mapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Another export from a built-in importer's source, which that importer
+    /// doesn't read, so the app can say what the file is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported_statement: Option<UnsupportedStatement>,
+    /// An OFX or QFX statement's accounts in file order. Empty for a table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statement_accounts: Vec<StatementAccount>,
+}
+
+/// A file from a built-in importer's source that the importer doesn't read,
+/// such as Schwab's Equity Awards export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedStatement {
+    /// The importer's id.
+    pub importer: String,
+    /// A stable code for what the file is, such as `schwabEquityAwards`.
+    pub kind: String,
+}
+
+/// An account a statement holds transactions for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementAccount {
+    /// The account number as the statement writes it.
+    pub reference: String,
+    pub transaction_count: usize,
 }
 
 /// Error encountered during CSV parsing.
@@ -156,8 +183,8 @@ impl ParseError {
 /// * `config` - Parsing configuration options
 ///
 /// # Returns
-/// A `ParsedCsvResult` containing headers, rows, detected config, and any errors.
-pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
+/// A `ParsedStatement` containing headers, rows, detected config, and any errors.
+pub fn parse_statement(content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
     if xlsx_reader::is_spreadsheet(content) {
         return parse_spreadsheet(content, config);
     }
@@ -189,9 +216,9 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
     let (headers, rows) = parse_csv_content(&content_str, delimiter_byte, config, &mut errors)?;
 
     let row_count = rows.len();
-    let detected_importers = detect_importers(&headers, &rows);
+    let (detected_importers, unsupported_statement) = detect_importers(&headers, &rows);
 
-    Ok(ParsedCsvResult {
+    Ok(ParsedStatement {
         headers,
         rows,
         detected_config,
@@ -199,24 +226,37 @@ pub fn parse_csv(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult
         row_count,
         detected_importers,
         format: None,
+        unsupported_statement,
+        statement_accounts: Vec::new(),
     })
 }
 
 /// The built-in importers whose signature the parsed table carries, whether
-/// it came from a CSV or a workbook.
-fn detect_importers(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
-    wealthfolio_statement_import::builtin::detect(
-        &wealthfolio_statement_import::StatementInput::Table(
-            wealthfolio_statement_import::StatementTable { headers, rows },
-        ),
-    )
-    .into_iter()
-    .map(str::to_string)
-    .collect()
+/// it came from a CSV or a workbook, and the importer source's other export
+/// the table is, if any.
+fn detect_importers(
+    headers: &[String],
+    rows: &[Vec<String>],
+) -> (Vec<String>, Option<UnsupportedStatement>) {
+    let input = wealthfolio_statement_import::StatementInput::Table(
+        wealthfolio_statement_import::StatementTable { headers, rows },
+    );
+    let detected = wealthfolio_statement_import::builtin::detect(&input)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let unsupported =
+        wealthfolio_statement_import::builtin::unsupported(&input).map(|(importer, kind)| {
+            UnsupportedStatement {
+                importer: importer.to_string(),
+                kind: kind.to_string(),
+            }
+        });
+    (detected, unsupported)
 }
 
 /// Parses the first worksheet of an .xlsx file with the row settings of `config`.
-fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
+fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
     let mut errors = Vec::new();
     let records = xlsx_reader::read_xlsx_rows(content, spreadsheet_decimal_separator(config))?;
 
@@ -230,9 +270,9 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
 
     let (headers, rows) = shape_records(records, config, &mut errors)?;
     let row_count = rows.len();
-    let detected_importers = detect_importers(&headers, &rows);
+    let (detected_importers, unsupported_statement) = detect_importers(&headers, &rows);
 
-    Ok(ParsedCsvResult {
+    Ok(ParsedStatement {
         headers,
         rows,
         detected_config,
@@ -240,6 +280,8 @@ fn parse_spreadsheet(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvRe
         row_count,
         detected_importers,
         format: None,
+        unsupported_statement,
+        statement_accounts: Vec::new(),
     })
 }
 
@@ -261,10 +303,17 @@ fn spreadsheet_decimal_separator(config: &ParseConfig) -> char {
 
 /// An OFX statement's transactions as a table to show; import reads the
 /// statement itself (`interpret_statement`).
-fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
+fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
     let document = super::ofx_reader::read_ofx(content)?;
     let (headers, rows) = wealthfolio_statement_import::ofx::inspection_table(&document);
-    Ok(ParsedCsvResult {
+    let statement_accounts = wealthfolio_statement_import::ofx::statement_accounts(&document)
+        .into_iter()
+        .map(|(reference, transaction_count)| StatementAccount {
+            reference,
+            transaction_count,
+        })
+        .collect();
+    Ok(ParsedStatement {
         row_count: rows.len(),
         headers,
         rows,
@@ -272,6 +321,8 @@ fn parse_ofx(content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
         errors: Vec::new(),
         detected_importers: Vec::new(),
         format: Some(OFX_FORMAT.to_string()),
+        unsupported_statement: None,
+        statement_accounts,
     })
 }
 
@@ -429,11 +480,20 @@ fn shape_records(
     config: &ParseConfig,
     errors: &mut Vec<ParseError>,
 ) -> Result<(Vec<String>, Vec<Vec<String>>)> {
-    let skip_top = config.top_skip();
     let skip_bottom = config.bottom_skip();
     let skip_empty = config.skip_empty();
     let has_header = config.has_header();
     let header_index = config.header_index();
+    // A broker's title line above its header, such as Schwab's
+    // "Transactions for account ...", is dropped when the user kept the default
+    // header settings; a built-in importer recognizes it. Settings the user
+    // chose are applied as given.
+    let skip_top = match config.top_skip() {
+        0 if has_header && header_index == 0 => {
+            wealthfolio_statement_import::builtin::title_rows(&all_records)
+        }
+        skip => skip,
+    };
 
     // Skip top rows
     let start_index = skip_top;
@@ -458,7 +518,9 @@ fn shape_records(
         )));
     }
 
-    let working_records: Vec<Vec<String>> = all_records[start_index..end_index].to_vec();
+    let mut working_records = all_records;
+    working_records.truncate(end_index);
+    working_records.drain(..start_index);
 
     // Filter empty rows if configured
     let filtered_records: Vec<Vec<String>> = if skip_empty {
@@ -573,7 +635,7 @@ mod tests {
         let content = b"name,age,city\nAlice,30,NYC\nBob,25,LA";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age", "city"]);
         assert_eq!(result.rows.len(), 2);
@@ -587,7 +649,7 @@ mod tests {
         let content = b"name;age;city\nAlice;30;NYC\nBob;25;LA";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age", "city"]);
         assert_eq!(result.detected_config.delimiter, Some(";".to_string()));
@@ -601,7 +663,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age", "city"]);
     }
@@ -611,7 +673,7 @@ mod tests {
         let content = b"name\tage\tcity\nAlice\t30\tNYC";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age", "city"]);
         assert_eq!(result.detected_config.delimiter, Some("\t".to_string()));
@@ -625,7 +687,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age"]);
         assert_eq!(result.rows.len(), 1);
@@ -640,10 +702,25 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows.len(), 2);
         assert_eq!(result.rows[1], vec!["Bob", "25"]);
+    }
+
+    #[test]
+    fn test_skip_top_and_bottom_rows() {
+        let content = b"Some title\nname,age\nAlice,30\nBob,25\nTotal,55\nGenerated today";
+        let config = ParseConfig {
+            skip_top_rows: Some(1),
+            skip_bottom_rows: Some(2),
+            ..Default::default()
+        };
+
+        let result = parse_statement(content, &config).unwrap();
+
+        assert_eq!(result.headers, vec!["name", "age"]);
+        assert_eq!(result.rows, vec![vec!["Alice", "30"], vec!["Bob", "25"]]);
     }
 
     #[test]
@@ -654,7 +731,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["Column1", "Column2", "Column3"]);
         assert_eq!(result.rows.len(), 2);
@@ -665,7 +742,7 @@ mod tests {
         let content = b"name,age\nAlice,30\n\nBob,25";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows.len(), 2);
     }
@@ -678,7 +755,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows.len(), 3);
     }
@@ -689,7 +766,7 @@ mod tests {
         let content = b"\xEF\xBB\xBFname,age\nAlice,30";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.headers, vec!["name", "age"]);
     }
@@ -700,7 +777,7 @@ mod tests {
         let content = b"date,description,amount\n2026-01-02,Caf\xE9 M\xFCller,12.50\n2026-01-03,R\xE9sum\xE9 fee,3.00";
 
         assert_eq!(detect_encoding(content), encoding_rs::WINDOWS_1252);
-        let result = parse_csv(content, &ParseConfig::default()).unwrap();
+        let result = parse_statement(content, &ParseConfig::default()).unwrap();
         assert_eq!(result.rows[0], vec!["2026-01-02", "Café Müller", "12.50"]);
         assert!(result.errors.is_empty());
     }
@@ -711,7 +788,7 @@ mod tests {
         let (content, _, _) = encoding_rs::SHIFT_JIS.encode(text);
 
         assert_eq!(detect_encoding(&content), encoding_rs::SHIFT_JIS);
-        let result = parse_csv(&content, &ParseConfig::default()).unwrap();
+        let result = parse_statement(&content, &ParseConfig::default()).unwrap();
         assert_eq!(result.headers, vec!["日付", "摘要", "金額"]);
         assert_eq!(result.rows[0], vec!["2026/01/02", "東京電力", "1200"]);
         assert!(result.errors.is_empty());
@@ -722,7 +799,7 @@ mod tests {
         let content = b"name,description\nAlice,\"Hello, World\"\nBob,\"Line1\nLine2\"";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows[0], vec!["Alice", "Hello, World"]);
     }
@@ -732,7 +809,7 @@ mod tests {
         let content = b"a,b,c\n1,2\n3,4,5,6";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         // First row should be padded
         assert_eq!(result.rows[0], vec!["1", "2", ""]);
@@ -747,7 +824,7 @@ mod tests {
         let content = b"";
         let config = ParseConfig::default();
 
-        let result = parse_csv(content, &config);
+        let result = parse_statement(content, &config);
         assert!(result.is_err());
     }
 
@@ -759,7 +836,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = parse_csv(content, &config).unwrap();
+        let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows[0][1], "New York");
     }
@@ -767,7 +844,7 @@ mod tests {
     #[test]
     fn repeated_headers_keep_the_plain_name_on_the_last_copy() {
         let csv = "date,symbol,quantity,symbol\n2026-10-01,NOT A TICKER,1,AAPL\n";
-        let result = parse_csv(csv.as_bytes(), &ParseConfig::default()).unwrap();
+        let result = parse_statement(csv.as_bytes(), &ParseConfig::default()).unwrap();
         assert_eq!(
             result.headers,
             vec!["date", "symbol (1)", "quantity", "symbol"]

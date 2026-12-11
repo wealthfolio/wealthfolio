@@ -8,7 +8,7 @@ import {
   importActivities,
   linkAccountTemplate,
   logger,
-  parseCsv,
+  parseStatement,
   previewImportAssets,
   saveAccountImportMapping,
   updateToolResult,
@@ -21,7 +21,7 @@ import type {
   ImportMappingData,
   NewAsset,
   ParseConfig,
-  ParsedCsvResult,
+  ParsedStatement,
   StatementMapping,
 } from "@/lib/types";
 import type { DraftActivity, DraftActivityStatus } from "@/pages/activity/import/context";
@@ -243,7 +243,7 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
 
 /**
  * Wrap a string of CSV content as a File so it flows through the existing
- * `parseCsv` adapter (which expects a File to cover both tauri + web paths).
+ * `parseStatement` adapter (which expects a File to cover both tauri + web paths).
  */
 /** The parts of a chat import's mapping the statement interpreter reads. */
 function statementMapping(
@@ -395,9 +395,16 @@ function applyBackendValidation(
   validated: ActivityImport[],
   accountTypeById: Map<string, string>,
 ): DraftActivity[] {
+  // The first result per line, as `find` would pick, without a scan per draft.
+  const validatedByLine = new Map<ActivityImport["lineNumber"], ActivityImport>();
+  for (const result of validated) {
+    if (!validatedByLine.has(result.lineNumber)) {
+      validatedByLine.set(result.lineNumber, result);
+    }
+  }
   return drafts.map((draft) => {
     const localValidation = validateDraft(draft, accountTypeById);
-    const backendResult = validated.find((v) => v.lineNumber === draft.rowIndex + 1);
+    const backendResult = validatedByLine.get(draft.rowIndex + 1);
     if (!backendResult) {
       return {
         ...draft,
@@ -668,7 +675,7 @@ export function useChatImportSession({
         // The tool already moved skipTopRows to the row holding the mapped headers.
         const parseConfig = normalizeParseConfig(mapping.parseConfig);
         const csvFile = csvStringAsFile(mapping.csvContent);
-        const parsed: ParsedCsvResult = await parseCsv(csvFile, parseConfig);
+        const parsed: ParsedStatement = await parseStatement(csvFile, parseConfig);
         if (cancelled) return;
 
         const aiFieldMappings = (applied.fieldMappings ?? {}) as Record<string, unknown>;
@@ -946,7 +953,7 @@ export function useChatImportSession({
               sourceMapping.parseConfig ?? current.parseConfig,
             );
             const csvFile = csvStringAsFile(current.csvContent);
-            const parsed = await parseCsv(csvFile, parseConfig);
+            const parsed = await parseStatement(csvFile, parseConfig);
             const accountMappings = normalizeAccountMappings(
               sourceMapping.accountMappings ?? {},
               current.availableAccounts,

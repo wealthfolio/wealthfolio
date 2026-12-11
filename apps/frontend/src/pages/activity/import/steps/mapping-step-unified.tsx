@@ -3,7 +3,7 @@ import {
   getAccounts,
   deleteImportTemplate,
   listImportTemplates,
-  parseCsv,
+  parseStatement,
   saveImportTemplate,
 } from "@/adapters";
 import { FacetedFilter } from "@wealthfolio/ui";
@@ -23,7 +23,7 @@ import { MappingTable } from "../components/mapping-table";
 import {
   setMapping,
   setParseConfig,
-  setParsedData,
+  setParsedResult,
   setSelectedTemplate,
   setSkippedRows,
   setSuppressLinkedTemplate,
@@ -32,7 +32,7 @@ import {
 import { TemplatePicker } from "../components/template-picker";
 import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
-import { ACTIVITY_SKIP, isFieldMapped } from "../utils/draft-utils";
+import { ACTIVITY_SKIP, getHeaderFields, isFieldMapped } from "../utils/draft-utils";
 import {
   validateTickerSymbol,
   findMappedActivityType,
@@ -65,7 +65,7 @@ import { ImportType } from "@/lib/types";
 
 export function MappingStepUnified() {
   const { state, dispatch } = useImportContext();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { headers, parsedRows, mapping, accountId, skippedRowIndexes } = state;
   const queryClient = useQueryClient();
   const [templateName, setTemplateName] = useState(mapping?.name ?? "");
@@ -253,6 +253,16 @@ export function MappingStepUnified() {
       visibleFieldSet.has(field as ImportFormat) && isFieldMapped(headerName, headers),
   ).length;
   const totalFields = importProfile.visibleMappingFields.length;
+
+  // CSV columns the import leaves out: those no field lists, fallback columns included.
+  // Parsed headers are unique, so a name identifies one column.
+  const unusedHeaders = useMemo(() => {
+    const headerFields = getHeaderFields(
+      localMapping.fieldMappings,
+      importProfile.visibleMappingFields,
+    );
+    return headers.filter((header) => !headerFields.has(header));
+  }, [headers, importProfile.visibleMappingFields, localMapping.fieldMappings]);
 
   // Symbols validation — skip rows where symbol is not required
   const { distinctSymbols, invalidSymbols } = useMemo(() => {
@@ -770,11 +780,11 @@ export function MappingStepUnified() {
         dispatch(setSuppressLinkedTemplate(false));
 
         if (state.file) {
-          const parsed = await parseCsv(state.file, nextParseConfig);
+          const parsed = await parseStatement(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
           nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);
-          dispatch(setParsedData(parsed.headers, parsed.rows, parsed.detectedImporters));
+          dispatch(setParsedResult(parsed));
           dispatch(setParseConfig(nextParseConfig));
         }
 
@@ -932,6 +942,7 @@ export function MappingStepUnified() {
           templates.find((template) => template.id === state.selectedTemplateId)?.name ?? importer
         }
         recognized={state.detectedImporters.includes(importer)}
+        readsAccounts={Boolean(localMapping.fieldMappings[ImportFormat.ACCOUNT])}
         statementAccounts={distinctAccountRows.map(({ accountId, count, mappedAccount }) => ({
           reference: accountId,
           count,
@@ -1093,6 +1104,24 @@ export function MappingStepUnified() {
           size="sm"
           title={t("activity:import.mapping.allRowsSkipped")}
           description={t("activity:import.mapping.allRowsSkippedDescription")}
+          className="shrink-0"
+        />
+      )}
+
+      {unusedHeaders.length > 0 && (
+        <ImportAlert
+          variant="info"
+          size="sm"
+          title={t("activity:import.mapping.unusedColumns", {
+            count: unusedHeaders.length,
+            total: headers.length,
+          })}
+          // Each name keeps its own direction, so "Reference!" stays whole in Arabic
+          description={new Intl.ListFormat(i18n.language)
+            .formatToParts(unusedHeaders.map((header) => header || "-"))
+            .map((part, index) =>
+              part.type === "element" ? <bdi key={index}>{part.value}</bdi> : part.value,
+            )}
           className="shrink-0"
         />
       )}

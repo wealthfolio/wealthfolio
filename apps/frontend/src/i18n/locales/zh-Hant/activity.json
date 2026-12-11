@@ -1045,7 +1045,16 @@
       "offerAction": "使用 {{name}} 匯入工具",
       "readByTitle": "由 {{name}} 匯入工具讀取",
       "readByDescription": "匯入工具會將每一列轉為活動，包含類型、金額和日期。請為檔案中的每個帳戶選取對應帳戶；每一列都可以在審查時檢查。",
-      "accountsTitle": "檔案中的帳戶"
+      "accountsTitle": "檔案中的帳戶",
+      "readByDescriptionOneAccount": "匯入工具會將每一列轉為活動，包含類型、金額和日期，並匯入你選取的帳戶。每一列都可以在審查時檢查。",
+      "unsupportedDescription": "{{name}} 匯入器只讀取證券帳戶的交易歷史。請將該帳戶的歷史紀錄（History）匯出為 CSV，或自行對應此檔案的欄位。",
+      "unsupported": {
+        "schwabEquityAwards": "這是 Schwab 的 Equity Awards 匯出檔",
+        "schwabBank": "這是 Schwab Bank 帳戶的匯出檔",
+        "schwabPositions": "這是 Schwab 的持倉匯出檔",
+        "schwabRealizedGainLoss": "這是 Schwab 的已實現損益匯出檔",
+        "other": "匯入器無法讀取此匯出檔"
+      }
     },
     "mapping": {
       "fields": "欄位",
@@ -1058,6 +1067,9 @@
       "filePreview": "檔案預覽",
       "totalRows_one": "共 {{count}} 列",
       "totalRows_other": "共 {{count}} 列",
+      "unusedColumns_one": "{{total}} 個欄位中有 {{count}} 個不會匯入",
+      "unusedColumns_other": "{{total}} 個欄位中有 {{count}} 個不會匯入",
+      "usedBy": "（已用於 {{fields}}）",
       "noCsvTitle": "沒有可用的 CSV 資料",
       "noCsvDescription": "請返回並上傳一個有效的檔案。",
       "accountAssignmentRequired": "必須指定帳戶",
@@ -1550,6 +1562,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必須大於 0。",
     "amount_is_required_for_credit_activities": "請輸入金額。",
     "activity_type_is_required": "請選擇活動類型",
+    "type_in_file_not_imported": "檔案中的類型為「{{type}}」，不會按原樣匯入。請為此列選擇類型，或略過此列。",
     "date_not_recognized": "無法辨識日期",
     "map_type": "請先對應 CSV 活動類型再繼續",
     "credit_card_types": "信用卡匯入僅支援消費、還款、轉出、退款、費用及利息",

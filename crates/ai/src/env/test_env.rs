@@ -683,13 +683,13 @@ impl ActivityServiceTrait for MockActivityService {
         Ok(std::collections::HashMap::new())
     }
 
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &wealthfolio_core::activities::ParseConfig,
-    ) -> CoreResult<wealthfolio_core::activities::ParsedCsvResult> {
+    ) -> CoreResult<wealthfolio_core::activities::ParsedStatement> {
         // Delegate to the actual core parser for testing
-        wealthfolio_core::activities::parse_csv(content, config)
+        wealthfolio_core::activities::parse_statement(content, config)
     }
 
     async fn prepare_activities_for_save(

@@ -1036,7 +1036,16 @@
       "offerAction": "使用 {{name}} 导入器",
       "readByTitle": "由 {{name}} 导入器读取",
       "readByDescription": "导入器会将每一行转换为活动，包含类型、金额和日期。请为文件中的每个账户选择对应账户；每一行都可以在审核中检查。",
-      "accountsTitle": "文件中的账户"
+      "accountsTitle": "文件中的账户",
+      "readByDescriptionOneAccount": "导入器会将每一行转换为活动，包含类型、金额和日期，并导入你选择的账户。每一行都可以在审核中检查。",
+      "unsupportedDescription": "{{name}} 导入器只读取证券账户的交易历史。请将该账户的历史记录（History）导出为 CSV，或自行映射此文件的列。",
+      "unsupported": {
+        "schwabEquityAwards": "这是 Schwab 的 Equity Awards 导出文件",
+        "schwabBank": "这是 Schwab Bank 账户的导出文件",
+        "schwabPositions": "这是 Schwab 的持仓导出文件",
+        "schwabRealizedGainLoss": "这是 Schwab 的已实现盈亏导出文件",
+        "other": "导入器无法读取此导出文件"
+      }
     },
     "mapping": {
       "fields": "字段",
@@ -1049,6 +1058,9 @@
       "filePreview": "文件预览",
       "totalRows_one": "共 {{count}} 行",
       "totalRows_other": "共 {{count}} 行",
+      "unusedColumns_one": "{{total}} 列中有 {{count}} 列不会导入",
+      "unusedColumns_other": "{{total}} 列中有 {{count}} 列不会导入",
+      "usedBy": "（已用于 {{fields}}）",
       "noCsvTitle": "没有可用的 CSV 数据",
       "noCsvDescription": "请返回并上传一个有效的文件。",
       "accountAssignmentRequired": "需要分配账户",
@@ -1531,6 +1543,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必须大于 0。",
     "amount_is_required_for_credit_activities": "请输入金额。",
     "activity_type_is_required": "请选择活动类型",
+    "type_in_file_not_imported": "文件中的类型为“{{type}}”，不会按原样导入。请为此行选择类型，或跳过此行。",
     "date_not_recognized": "无法识别日期",
     "map_type": "请先映射 CSV 活动类型再继续",
     "credit_card_types": "信用卡导入仅支持消费、还款、转出、退款、费用及利息",

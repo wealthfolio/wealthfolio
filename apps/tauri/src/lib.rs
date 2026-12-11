@@ -345,7 +345,7 @@ pub fn run() {
             commands::activity::save_import_template,
             commands::activity::delete_import_template,
             commands::activity::check_existing_duplicates,
-            commands::activity::parse_csv,
+            commands::activity::parse_statement,
             commands::activity::interpret_statement,
             // Settings commands
             commands::settings::get_settings,

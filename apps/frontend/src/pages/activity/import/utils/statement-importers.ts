@@ -7,14 +7,22 @@ import { ImportFormat } from "@/lib/constants";
  */
 const IMPORTER_BY_TEMPLATE: Record<string, string> = {
   system_wealthsimple: "wealthsimple",
+  system_schwab: "schwab",
 };
 
-/** The columns the mapping step shows for an importer: account and type. */
+/**
+ * The columns the mapping step shows for an importer: account and type. An
+ * importer whose file names no account imports into the account chosen at
+ * upload.
+ */
 const IMPORTER_FIELD_MAPPINGS: Record<string, Record<string, string>> = {
   wealthsimple: {
     [ImportFormat.ACCOUNT]: "account_id",
     [ImportFormat.ACTIVITY_TYPE]: "activity_type",
     [ImportFormat.SUBTYPE]: "activity_sub_type",
+  },
+  schwab: {
+    [ImportFormat.ACTIVITY_TYPE]: "Action",
   },
 };
 

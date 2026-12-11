@@ -11,6 +11,7 @@ export const MAX_CONTRIBUTION_YEAR = 9999;
 // Wealthfolio Connect Portal URL - centralized configuration
 export const WEALTHFOLIO_CONNECT_PORTAL_URL = "https://connect.wealthfolio.app";
 
+export const LEGACY_PORTFOLIO_ACCOUNT_ID = "TOTAL";
 export const PORTFOLIO_SCOPE_ID = "portfolio:all";
 export const PORTFOLIO_ACCOUNT_TYPE = "PORTFOLIO";
 
