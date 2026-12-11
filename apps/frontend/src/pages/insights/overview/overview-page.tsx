@@ -165,18 +165,15 @@ export function OverviewPage({
     return undefined; // "all" → every account
   }, [accountFilter, portfolios]);
 
-  const typeFilteredHoldings = useMemo(
-    () => filterHoldingsByType(holdings ?? [], selectedTypes),
-    [holdings, selectedTypes],
-  );
-
+  // Investments and cash only. Type-filtered allocations leave alternative assets out too, so the
+  // filtered widgets and the Breakdown currency view all read these holdings.
   const portfolioHoldings = useMemo(
     () =>
-      typeFilteredHoldings.filter((h) => {
+      filterHoldingsByType(holdings ?? [], selectedTypes).filter((h) => {
         if (h.assetKind && isAlternativeAssetKind(h.assetKind)) return false;
         return true;
       }),
-    [typeFilteredHoldings],
+    [holdings, selectedTypes],
   );
 
   const nonCashHoldings = useMemo(
@@ -609,7 +606,7 @@ export function OverviewPage({
             ) : (
               <PortfolioExplorer
                 allocations={allocations}
-                holdings={typeFilteredHoldings}
+                holdings={holdingTypeFilter ? portfolioHoldings : (holdings ?? [])}
                 accounts={accounts}
                 accountIds={filteredAccountIds}
                 accountValuations={currentValuation?.accounts}
