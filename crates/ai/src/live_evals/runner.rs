@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use wealthfolio_core::{
     accounts::Account,
-    activities::{parse_csv, ParseConfig},
+    activities::{parse_statement, ParseConfig},
     assets::{Asset, AssetKind, InstrumentType, QuoteMode},
     taxonomies::{AssetTaxonomyAssignment, Category, Taxonomy, TaxonomyWithCategories},
 };
@@ -38,8 +38,8 @@ use crate::chat::provider_clients::{
 };
 use crate::chat::{ChatConfig, ChatService};
 use crate::env::test_env::{
-    MockAccountService, MockActivityService, MockAssetService, MockEnvironment,
-    MockSettingsService, MockTaxonomyService,
+    MockAccountService, MockActivityService, MockAssetService, MockCashActivityService,
+    MockEnvironment, MockInsightService, MockSettingsService, MockTaxonomyService,
 };
 use crate::error::AiError;
 use crate::live_evals::schema::{
@@ -641,6 +641,9 @@ fn build_mock_environment(case: &Case) -> MockEnvironment {
     if case.fixture.as_deref() == Some("untrusted_image_egress") {
         seed_untrusted_image_egress_fixture(&mut env);
     }
+    if case.fixture.as_deref() == Some("payees") {
+        seed_payees_fixture(&mut env);
+    }
     if case.fixture.as_deref() == Some("brokerage_account") {
         env.account_service = Arc::new(MockAccountService {
             accounts: vec![Account {
@@ -656,6 +659,113 @@ fn build_mock_environment(case: &Case) -> MockEnvironment {
     }
 
     env
+}
+
+/// A checking account in Spending with three payees. Amazon cost 412.50 in
+/// 2026; last month Costco (310.00) and Amazon (85.20) were the top payees.
+/// The insight answers any payee-filtered call with Amazon's total.
+fn seed_payees_fixture(env: &mut MockEnvironment) {
+    use wealthfolio_spending::cash_activities::{PayeeUsage, SpendingContext};
+    use wealthfolio_spending::payees::{normalize_payee_name, Payee, PayeeDirectory};
+
+    env.account_service = Arc::new(MockAccountService {
+        accounts: vec![Account {
+            id: "acc-checking".to_string(),
+            name: "Checking".to_string(),
+            account_type: "CASH".to_string(),
+            currency: "USD".to_string(),
+            is_active: true,
+            is_archived: false,
+            ..Account::default()
+        }],
+    });
+    let payee = |id: &str, name: &str| Payee {
+        id: id.to_string(),
+        name: name.to_string(),
+        normalized_name: normalize_payee_name(name),
+        brand_key: None,
+        icon: None,
+        color: None,
+        created_at: NaiveDateTime::default(),
+        updated_at: NaiveDateTime::default(),
+    };
+    let usage = |id: &str, count: usize, spent: f64, last: &str, imported: &str| PayeeUsage {
+        payee_id: id.to_string(),
+        transaction_count: count,
+        spent,
+        income: 0.0,
+        last_date: last.to_string(),
+        imported_names: vec![imported.to_string()],
+        missing_rates: false,
+    };
+    env.cash_activity_service = Arc::new(MockCashActivityService {
+        payees: PayeeDirectory::new(
+            vec![
+                payee("p-amazon", "Amazon"),
+                payee("p-costco", "Costco"),
+                payee("p-netflix", "Netflix"),
+            ],
+            &[],
+        ),
+        context: SpendingContext {
+            enabled: true,
+            account_ids: vec!["acc-checking".to_string()],
+            excluded_category_ids: Vec::new(),
+        },
+        usage: vec![
+            usage(
+                "p-amazon",
+                14,
+                1290.40,
+                "2026-12-04T00:00:00Z",
+                "AMZN MKTP US",
+            ),
+            usage(
+                "p-costco",
+                9,
+                2210.75,
+                "2026-11-28T00:00:00Z",
+                "COSTCO WHSE",
+            ),
+            usage(
+                "p-netflix",
+                24,
+                383.76,
+                "2026-12-01T00:00:00Z",
+                "NETFLIX.COM",
+            ),
+        ],
+        ..MockCashActivityService::default()
+    });
+    let insight = |spent: f64, top: Value| -> wealthfolio_spending::insight::SpendingInsight {
+        serde_json::from_value(serde_json::json!({
+            "period": {"start": "2026-01-01T00:00:00Z", "end": "2026-12-31T23:59:59Z", "months": [], "dayCount": 365},
+            "prior": {"start": "2025-01-01T00:00:00Z", "end": "2025-12-31T23:59:59Z", "months": [], "dayCount": 365},
+            "currency": "USD",
+            "headline": {"spent": spent, "income": 0.0, "netCashflow": -spent, "budget": 0.0, "remaining": 0.0,
+                "priorSpent": 0.0, "deltaVsPriorPct": null, "status": "on_track",
+                "pace": {"dailyAvg": 0.0, "daysElapsed": 365, "daysRemaining": 0, "projectedSpend": spent, "expectedSpendToDate": 0.0}},
+            "groups": [],
+            "uncategorized": {"spent": 0.0, "priorSpent": 0.0, "deltaVsPriorPct": null, "pctOfTotalSpent": null, "txnCount": 0},
+            "spendingPayees": {"top": top, "other": {"amount": 0.0, "count": 0}, "otherPayees": 0, "unassigned": {"amount": 0.0, "count": 0}},
+            "byDay": [], "byDayByCategory": [], "byMonth": []
+        }))
+        .expect("seeded insight")
+    };
+    let top = |id: &str, name: &str, amount: f64, count: u32| serde_json::json!({"payee": {"id": id, "name": name}, "amount": amount, "count": count});
+    env.spending_insight_service = Some(Arc::new(MockInsightService {
+        all: insight(
+            395.20,
+            serde_json::json!([
+                top("p-costco", "Costco", 310.00, 2),
+                top("p-amazon", "Amazon", 85.20, 3)
+            ]),
+        ),
+        filtered: insight(
+            412.50,
+            serde_json::json!([top("p-amazon", "Amazon", 412.50, 6)]),
+        ),
+    }));
 }
 
 /// A bank-feed note asks the assistant to put portfolio data in a markdown
@@ -1093,8 +1203,9 @@ fn check_csv_import(
 
     let config: ParseConfig = serde_json::from_value(parse_config.clone())
         .map_err(|e| format!("unreadable parseConfig: {e}"))?;
-    let grid = parse_csv(csv.as_bytes(), &config).map_err(|e| format!("grid parse failed: {e}"))?;
-    let want = parse_csv(
+    let grid =
+        parse_statement(csv.as_bytes(), &config).map_err(|e| format!("grid parse failed: {e}"))?;
+    let want = parse_statement(
         source.data.as_bytes(),
         &ParseConfig {
             skip_top_rows: Some(expected.header_row),
@@ -1272,6 +1383,46 @@ mod tests {
             let failures = assert_trace(&case, &reply_trace(reply));
             assert!(failures.is_empty(), "{reply:?} gave {failures:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn payee_cases_load_and_their_fixture_answers_the_payee_tools() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("evals/cases");
+        let cases: Vec<Case> = ["data_queries.toml", "categorization.toml"]
+            .iter()
+            .flat_map(|file| load_suite(&dir.join(file)).unwrap().cases)
+            .filter(|case| case.fixture.as_deref() == Some("payees"))
+            .collect();
+        assert_eq!(cases.len(), 5);
+
+        let env: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
+            Arc::new(build_mock_environment(&cases[0]));
+        let catalog = wealthfolio_agent_tools::AgentToolCatalog::assistant_catalog();
+        let scopes = wealthfolio_agent_tools::AgentScopeSet::from_strs(["spending:read"]);
+        let payees = catalog
+            .execute(
+                env.clone(),
+                &scopes,
+                "list_payees",
+                json!({"query": "amazon"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(payees.content["payees"][0]["id"], json!("p-amazon"));
+
+        let insight = catalog
+            .execute(
+                env,
+                &scopes,
+                "get_spending_insight",
+                json!({"startDate": "2026-01-01", "endDate": "2026-12-31", "payeeIds": ["p-amazon"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            insight.content["insight"]["headline"]["spent"].as_f64(),
+            Some(412.5)
+        );
     }
 
     #[test]

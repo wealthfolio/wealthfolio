@@ -121,24 +121,7 @@ impl IntoResponse for ApiError {
             }
         };
         let status = match &self {
-            ApiError::Core(e) => match e {
-                CoreError::SecretTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-                CoreError::SecretStoreUnavailable => StatusCode::SERVICE_UNAVAILABLE,
-                CoreError::ConstraintViolation(_)
-                | CoreError::Database(
-                    DatabaseError::UniqueViolation(_) | DatabaseError::ForeignKeyViolation(_),
-                ) => StatusCode::CONFLICT,
-                // A duplicate is an expected refusal, not a server fault.
-                CoreError::Activity(ActivityError::Duplicate { .. }) => StatusCode::CONFLICT,
-                CoreError::Database(DatabaseError::NotFound(_)) => StatusCode::NOT_FOUND,
-                // A rebuild in progress clears on its own, so the client can retry.
-                CoreError::HoldingsPending(_) => StatusCode::SERVICE_UNAVAILABLE,
-                // Missing valuation inputs stay until the account data changes.
-                CoreError::HoldingsUnavailable(_) => StatusCode::CONFLICT,
-                // Any other database error is a failure on the server, not in the request.
-                CoreError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
-                _ => StatusCode::BAD_REQUEST,
-            },
+            ApiError::Core(e) => core_status(e),
             ApiError::NotFound => StatusCode::NOT_FOUND,
             ApiError::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
             ApiError::BadRequest(_) | ApiError::Provider(_) => StatusCode::BAD_REQUEST,
@@ -169,7 +152,10 @@ impl IntoResponse for ApiError {
                         }
                     }
                 } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
+                    // A core error can arrive through anyhow, as the spending
+                    // repositories return their validation errors.
+                    e.downcast_ref::<CoreError>()
+                        .map_or(StatusCode::INTERNAL_SERVER_ERROR, core_status)
                 }
             }
         };
@@ -194,6 +180,27 @@ impl IntoResponse for ApiError {
             error,
         });
         (status, body).into_response()
+    }
+}
+
+fn core_status(error: &CoreError) -> StatusCode {
+    match error {
+        CoreError::SecretTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        CoreError::SecretStoreUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        CoreError::ConstraintViolation(_)
+        | CoreError::Database(
+            DatabaseError::UniqueViolation(_) | DatabaseError::ForeignKeyViolation(_),
+        ) => StatusCode::CONFLICT,
+        // A duplicate is an expected refusal, not a server fault.
+        CoreError::Activity(ActivityError::Duplicate { .. }) => StatusCode::CONFLICT,
+        CoreError::Database(DatabaseError::NotFound(_)) => StatusCode::NOT_FOUND,
+        // A rebuild in progress clears on its own, so the client can retry.
+        CoreError::HoldingsPending(_) => StatusCode::SERVICE_UNAVAILABLE,
+        // Missing valuation inputs stay until the account data changes.
+        CoreError::HoldingsUnavailable(_) => StatusCode::CONFLICT,
+        // Any other database error is a failure on the server, not in the request.
+        CoreError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -622,6 +629,31 @@ mod tests {
                 wealthfolio_core::errors::ValidationError::InvalidInput(message())
             )),
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    /// The spending repositories return core validation errors through anyhow.
+    #[test]
+    fn a_core_validation_error_through_anyhow_is_a_client_error() {
+        let invalid = anyhow::Error::new(CoreError::Validation(
+            wealthfolio_core::errors::ValidationError::InvalidInput("A payee needs a name".into()),
+        ));
+        assert_eq!(
+            ApiError::from(invalid).into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let fault = anyhow::Error::new(CoreError::Database(DatabaseError::Internal(
+            "detail".into(),
+        )));
+        assert_eq!(
+            ApiError::from(fault).into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            ApiError::from(anyhow::anyhow!("detail"))
+                .into_response()
+                .status(),
+            StatusCode::INTERNAL_SERVER_ERROR
         );
     }
 

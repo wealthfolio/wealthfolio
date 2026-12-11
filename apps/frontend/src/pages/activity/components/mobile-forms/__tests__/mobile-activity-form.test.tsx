@@ -714,6 +714,29 @@ describe("saved charges on a phone edit", () => {
     for (const leg of updates) expect(leg.fee).toBeUndefined();
   });
 
+  it.each([
+    ["drops a note that repeats the description", undefined, null],
+    ["keeps it on a grouped row", "pair", "CARD TESCO 3021"],
+  ])("%s when saving", async (_, sourceGroupId, comment) => {
+    noopMutation.mutateAsync.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    const text = "CARD TESCO 3021";
+    renderForm({
+      ...activity(ActivityType.DEPOSIT),
+      amount: "100",
+      comment: text,
+      description: text,
+      sourceGroupId,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Update Activity" }));
+    await waitFor(() =>
+      expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: "act_1", description: text, comment }),
+      ),
+    );
+  });
+
   it("opens a saved charge with its value", () => {
     renderForm({ ...activity(ActivityType.DEPOSIT), amount: "100", fee: "1.5", tax: "2" });
 

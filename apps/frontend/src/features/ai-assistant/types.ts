@@ -497,6 +497,8 @@ export interface RecordActivitiesDraft {
   accountName?: string;
   subtype?: string;
   notes?: string;
+  /** Who was paid, saved as the transaction's imported payee name. */
+  payee?: string;
   priceSource: string;
   pricingMode: string;
   isCustomAsset: boolean;
@@ -618,7 +620,7 @@ export interface ImportCsvSubmissionResult {
  * Output from the import_csv tool — mapping inference only.
  *
  * The chat tool UI uses this to drive the backend pipeline
- * (parse_csv → check_activities_import → import_activities). No drafts,
+ * (parse_statement → check_activities_import → import_activities). No drafts,
  * no validation, no normalization happens in the AI tool itself.
  *
  * Mirrors `crates/ai/src/tools/import_csv.rs::ImportCsvMappingOutput`.
@@ -634,7 +636,7 @@ export interface ImportCsvMappingOutput extends ImportCsvSubmissionResult {
   parseConfig: import("@/lib/types").ParseConfig;
   /** AI's inferred account (null if ambiguous — chat UI will prompt). */
   accountId?: string | null;
-  /** Headers detected by parse_csv. */
+  /** Headers detected by parse_statement. */
   detectedHeaders: string[];
   /** First few data rows (≤10) for UI preview. */
   sampleRows: string[][];
@@ -646,6 +648,8 @@ export interface ImportCsvMappingOutput extends ImportCsvSubmissionResult {
   availableAccounts: ImportCsvAccountOption[];
   /** True when the mapping came from a saved template (no LLM inference). */
   usedSavedProfile?: boolean;
+  /** The built-in importer that reads the file; the mapping then holds only the account. */
+  importer?: string;
 }
 
 // ============================================================================
@@ -715,6 +719,8 @@ export interface ProposeCategoryProposal {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -730,6 +736,8 @@ export interface ProposeCategoryUnproposed {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   reason: string;
 }
 
@@ -888,10 +896,12 @@ export interface PrepareAssetClassificationOutput {
 
 export interface CreateCategorizationRuleArgs {
   name?: string;
-  pattern: string;
+  pattern?: string;
   matchType?: "contains" | "starts_with" | "exact" | "regex";
-  taxonomyId: string;
-  categoryKey: string;
+  taxonomyId?: string;
+  categoryKey?: string;
+  payeeId?: string;
+  matchPayeeId?: string;
   activityType?: string;
   accountId?: string;
 }
@@ -900,7 +910,12 @@ export interface CreateCategorizationRuleOutput {
   draftStatus?: "draft" | "created";
   ruleId?: string | null;
   rule?: NewCategorizationRule;
+  /** Empty for a rule that only sets a payee. */
   categoryPath?: string;
+  payeeName?: string;
+  matchPayeeName?: string;
+  /** A payee the rule sets that doesn't exist yet: created before the rule. */
+  newPayeeName?: string;
   accountName?: string | null;
   message?: string;
   submitted?: boolean;

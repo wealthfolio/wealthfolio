@@ -2,7 +2,7 @@ use chrono::Utc;
 use log::{debug, info, warn};
 use std::sync::Arc;
 use std::time::Duration;
-use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_core::sync::{SyncEntity, SyncOperation, SNAPSHOT_SCHEMA_VERSION};
 
 use crate::{
     sync_entity_from_remote, ApiRetryClass, SyncPushEventRequest, SyncPushRequest, SyncState,
@@ -40,11 +40,13 @@ pub const DEVICE_SYNC_NOT_READY_BACKOFF_CAP_SECS: u64 = 60 * 60;
 pub const DEVICE_SYNC_OUTBOX_PRUNE_INTERVAL_SECS: u64 = 24 * 60 * 60;
 pub const DEVICE_SYNC_SENT_OUTBOX_RETENTION_DAYS: i64 = 7;
 pub const DEVICE_SYNC_DEAD_OUTBOX_RETENTION_DAYS: i64 = 30;
-const MAX_REMOTE_ENTITY_ID_LEN: usize = 256;
 /// Upper bound on the summed encrypted payload chars in one push request.
 /// The relay rejects batches over 8,000,000 chars with a 400 that dead-letters
 /// the whole batch; large rows (asset logos) can reach that within 500 events.
 const MAX_PUSH_BATCH_CHARS: usize = 7_000_000;
+/// Idle wait after the cloud answers that this app must update: as long as
+/// `replay_blocked`'s. A local edit still starts a cycle, which uploads it.
+const UPDATE_REQUIRED_RETRY_SECS: i64 = 6 * 60 * 60;
 
 /// Exponential backoff in seconds with cap.
 pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
@@ -56,11 +58,7 @@ pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
 }
 
 fn remote_entity_id_is_valid(_entity: &SyncEntity, entity_id: &str) -> bool {
-    !entity_id.is_empty()
-        && entity_id.len() <= MAX_REMOTE_ENTITY_ID_LEN
-        && entity_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+    wealthfolio_core::sync::is_sync_entity_id(entity_id)
 }
 
 fn sync_entity_name(entity: &SyncEntity) -> &'static str {
@@ -100,12 +98,17 @@ fn sync_entity_name(entity: &SyncEntity) -> &'static str {
         SyncEntity::SpendingPresetRuleDeletion => "spending_preset_rule_deletion",
         SyncEntity::SpendingEvent => "spending_event",
         SyncEntity::SpendingEventType => "spending_event_type",
+        SyncEntity::SpendingPayee => "spending_payee",
+        SyncEntity::SpendingActivityPayee => "spending_activity_payee",
+        SyncEntity::SpendingPayeeMerge => "spending_payee_merge",
+        SyncEntity::SpendingSubscription => "spending_subscription",
         SyncEntity::BudgetGroup => "budget_group",
         SyncEntity::BudgetGroupAssignment => "budget_group_assignment",
         SyncEntity::BudgetTarget => "budget_target",
         SyncEntity::BudgetRolloverSetting => "budget_rollover_setting",
         SyncEntity::AddonStorage => "addon_storage",
         SyncEntity::AssetLogo => "asset_logo",
+        SyncEntity::EntityImage => "entity_image",
     }
 }
 
@@ -540,10 +543,12 @@ where
         }
         push_batch_chars += encrypted_payload.len();
         max_retry_count = max_retry_count.max(event.retry_count);
+        // The version tells the cloud which apps can read this change.
         let event_type = format!(
-            "{}.{}.v1",
+            "{}.{}.v{}",
             sync_entity_name(&event.entity),
-            sync_operation_name(&event.op)
+            sync_operation_name(&event.op),
+            SNAPSHOT_SCHEMA_VERSION
         );
         push_event_ids.push(event.event_id.clone());
         if payload_key_version < current_key_version {
@@ -786,6 +791,25 @@ where
                                 "auth_error",
                                 "Authentication required".to_string(),
                                 Some(30),
+                            )
+                            .await;
+                    }
+                    // The next change is from a newer app. Wait at it, keeping the
+                    // cursor, rather than skip it; uploads above still went out.
+                    // Pages applied before it still get their follow-up work.
+                    if err.error_code.as_deref() == Some(crate::error::SYNC_UPDATE_REQUIRED) {
+                        if pulled_count > 0 {
+                            ports
+                                .on_pull_complete(pulled_count)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        return ctx
+                            .fail(
+                                "update_required",
+                                "Update this app to receive changes from your other devices"
+                                    .to_string(),
+                                Some(UPDATE_REQUIRED_RETRY_SECS),
                             )
                             .await;
                     }
@@ -1281,6 +1305,9 @@ mod tests {
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
+        pushed_event_types: Arc<Mutex<Vec<String>>>,
+        push_server_cursor: Option<i64>,
+        pull_error: Option<TransportError>,
         reconcile_response: crate::ReconcileReadyStateResponse,
         persisted_trust_states: Arc<Mutex<Vec<String>>>,
         cycle_outcomes: Arc<Mutex<Vec<String>>>,
@@ -1314,6 +1341,9 @@ mod tests {
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
+                pushed_event_types: Arc::new(Mutex::new(Vec::new())),
+                push_server_cursor: None,
+                pull_error: None,
                 reconcile_response: crate::ReconcileReadyStateResponse {
                     action: "NOOP".to_string(),
                     cursor: Some(0),
@@ -1544,13 +1574,17 @@ mod tests {
                     .map(|event| event.event_id.clone())
                     .collect(),
             );
+            self.pushed_event_types
+                .lock()
+                .await
+                .extend(request.events.iter().map(|event| event.event_type.clone()));
             if let Some(err) = &self.push_error {
                 return Err(err.clone());
             }
             Ok(crate::SyncPushResponse {
                 accepted: Vec::new(),
                 duplicate: Vec::new(),
-                server_cursor: self.cursor,
+                server_cursor: self.push_server_cursor.unwrap_or(self.cursor),
             })
         }
 
@@ -1562,16 +1596,16 @@ mod tests {
             _limit: Option<i64>,
         ) -> Result<crate::SyncPullResponse, TransportError> {
             self.pull_cursors.lock().await.push(from_cursor);
-            self.pull_responses
-                .lock()
-                .await
-                .pop_front()
-                .ok_or_else(|| TransportError {
-                    message: "missing pull response".to_string(),
-                    retry_class: ApiRetryClass::Permanent,
-                    error_code: None,
-                    details: None,
-                })
+            let next = self.pull_responses.lock().await.pop_front();
+            if let (None, Some(err)) = (&next, &self.pull_error) {
+                return Err(err.clone());
+            }
+            next.ok_or_else(|| TransportError {
+                message: "missing pull response".to_string(),
+                retry_class: ApiRetryClass::Permanent,
+                error_code: None,
+                details: None,
+            })
         }
 
         async fn get_reconcile_ready_state(
@@ -2120,7 +2154,7 @@ mod tests {
             "tab\tchar".to_string(),
             "emoji😀".to_string(),
         ];
-        rejected_ids.push("a".repeat(MAX_REMOTE_ENTITY_ID_LEN + 1));
+        rejected_ids.push("a".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN + 1));
 
         for entity_id in rejected_ids {
             assert!(
@@ -2235,7 +2269,7 @@ mod tests {
         payload_len: usize,
     ) -> wealthfolio_core::sync::SyncOutboxEvent {
         let mut event = outbox_event(event_id, "019cb093-06a8-7534-8677-546317b17957", 1);
-        event.entity = SyncEntity::AssetLogo;
+        event.entity = SyncEntity::EntityImage;
         event.payload = "x".repeat(payload_len);
         event
     }
@@ -2247,30 +2281,36 @@ mod tests {
         pending.retain(|event| !pushed.contains(&event.event_id));
     }
 
-    /// A max-size logo row (~205 KB base64) encrypts to exactly this many
-    /// base64 chars; pinned by `max_size_logo_event_fits_relay_per_event_cap`.
-    const MAX_LOGO_EVENT_CHARS: usize = 273_504;
+    /// A max-size image row (~205 KB base64) encrypts to exactly this many
+    /// base64 chars; pinned by `max_size_image_event_fits_relay_per_event_cap`.
+    const MAX_LOGO_EVENT_CHARS: usize = 274_188;
 
-    /// Worst-case `asset_logos` outbox row, serialized as the outbox does
-    /// (`AssetLogoDB`: snake_case column names, no renames), encrypted with
-    /// the real DEK path, must fit the relay per-event payload cap of 350,000
-    /// base64 chars (wealthfolio-cloud apps/api/src/schemas/sync.ts,
-    /// `payload: z.string().max(350000)`).
+    /// Worst-case `entity_images` outbox row (column names, no renames: a
+    /// goal cover with the longest id), encrypted with the real DEK path, must
+    /// fit the relay per-event payload cap of 350,000 base64 chars
+    /// (wealthfolio-cloud apps/api/src/schemas/sync.ts,
+    /// `payload: z.string().max(350000)`). The storage crate checks the same
+    /// cap with the real row type.
     #[test]
-    fn max_size_logo_event_fits_relay_per_event_cap() {
+    fn max_size_image_event_fits_relay_per_event_cap() {
         const RELAY_MAX_EVENT_PAYLOAD_CHARS: usize = 350_000;
-        // MAX_ASSET_LOGO_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
-        let data = "A".repeat(wealthfolio_core::assets::MAX_ASSET_LOGO_BYTES / 3 * 4);
+        // MAX_ENTITY_IMAGE_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
+        let data =
+            "A".repeat(wealthfolio_core::entity_images::MAX_ENTITY_IMAGE_BYTES.div_ceil(3) * 4);
         assert_eq!(data.len(), 204_800);
+        let entity_id = "g".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN - 11);
         let row = serde_json::json!({
-            "asset_id": "019cb093-06a8-7534-8677-546317b17957",
-            "mime_type": "image/png",
+            "id": format!("goal:{entity_id}:cover"),
+            "entity_type": "goal",
+            "entity_id": entity_id,
+            "role": "cover",
+            "mime_type": "image/jpeg",
             "data": data,
             "sha256": "0".repeat(64),
-            "width": 256,
-            "height": 256,
-            "created_at": "2026-09-02T21:56:26.440073123+00:00",
-            "updated_at": "2026-09-02T21:56:26.440073123+00:00",
+            "width": 1400,
+            "height": 580,
+            "created_at": "2026-11-29T21:56:26.440073123+00:00",
+            "updated_at": "2026-11-29T21:56:26.440073123+00:00",
         });
         let plaintext = serde_json::to_string(&row).expect("serialize row");
         let dek = crate::crypto::derive_dek(&crate::crypto::generate_root_key(), 1).expect("dek");
@@ -2667,6 +2707,112 @@ mod tests {
             retry_at <= latest_original_deadline,
             "download extended the upload retry deadline"
         );
+    }
+
+    #[tokio::test]
+    async fn uploads_carry_the_apps_sync_version() {
+        let ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(
+            ports.pushed_event_types.lock().await.as_slice(),
+            [format!("account.update.v{SNAPSHOT_SCHEMA_VERSION}")]
+        );
+    }
+
+    /// The cloud stops this device before a change from a newer app. The device
+    /// waits there: it keeps its cursor and its uploads, and asks again later.
+    #[tokio::test]
+    async fn update_required_keeps_the_cursor_and_still_uploads() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(8);
+        ports.push_server_cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert!(!result.needs_bootstrap);
+        assert_eq!(result.cursor, 5);
+        assert_eq!(
+            ports.push_batches.lock().await.as_slice(),
+            [vec!["evt-local".to_string()]]
+        );
+        assert_eq!(ports.pull_cursors.lock().await.as_slice(), [Some(5)]);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert!(ports.set_cursor_calls.lock().await.is_empty());
+        assert!(ports.applied_events.lock().await.is_empty());
+        assert_eq!(
+            ports.cycle_outcomes.lock().await.as_slice(),
+            ["update_required"]
+        );
+        let retry_at = ports
+            .last_cycle_retry_at
+            .lock()
+            .await
+            .clone()
+            .expect("retry time");
+        let retry_at = chrono::DateTime::parse_from_rfc3339(&retry_at).expect("valid retry time");
+        let wait = retry_at.with_timezone(&Utc) - Utc::now();
+        assert!(wait > chrono::Duration::hours(5) && wait <= chrono::Duration::hours(6));
+    }
+
+    /// The cloud ends a page before a newer app's change, then answers update
+    /// required: the page is applied and its follow-up work still runs.
+    #[tokio::test]
+    async fn update_required_after_a_page_still_finishes_that_page() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        let mut page = single_event_pull_response(
+            8,
+            pull_event(
+                "evt-remote",
+                "account",
+                "account.update.v1",
+                "account-remote",
+                8,
+                r#"{"id":"account-remote","name":"Checking"}"#,
+            ),
+        );
+        page.has_more = true;
+        ports.pull_responses.lock().await.push_back(page);
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 8);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(
+            ports.pull_cursors.lock().await.as_slice(),
+            [Some(5), Some(8)]
+        );
+        assert_eq!(ports.set_cursor_calls.lock().await.as_slice(), [8]);
+        assert_eq!(ports.applied_events.lock().await.len(), 1);
+        assert_eq!(ports.pull_complete_counts.lock().await.as_slice(), [1]);
     }
 
     #[tokio::test]

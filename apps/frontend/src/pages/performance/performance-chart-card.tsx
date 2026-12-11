@@ -70,6 +70,7 @@ import {
   type StripHelpItem,
 } from "./performance-view-model";
 import { ComparisonPicker } from "./comparison-picker";
+import { RatioInfo, ratioNoteKey, RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
 
 // Helper function to sort comparison items (accounts first, then symbols)
 export function sortComparisonItems(items: TrackedItem[]): TrackedItem[] {
@@ -148,6 +149,7 @@ function MetricTile({
   warningText,
   boldTerms,
   variant = "tile",
+  onOpenDetails,
   className,
 }: {
   label: string;
@@ -157,6 +159,8 @@ function MetricTile({
   warningText?: string | string[];
   boldTerms?: string[];
   variant?: keyof typeof METRIC_VARIANT_CLASSES;
+  /** Makes the whole tile open a details panel. */
+  onOpenDetails?: () => void;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -164,9 +168,36 @@ function MetricTile({
   const classes = METRIC_VARIANT_CLASSES[variant];
 
   return (
-    <div className={cn(classes.box, METRIC_TAP_AREA_CLASS, className)}>
+    <div
+      className={cn(
+        classes.box,
+        METRIC_TAP_AREA_CLASS,
+        onOpenDetails &&
+          "group has-[[data-tile-open]:focus-visible]:ring-ring relative has-[[data-tile-open]:focus-visible]:ring-2",
+        onOpenDetails && variant === "tile" && "hover:bg-muted/70",
+        className,
+      )}
+    >
       <div className={cn("flex max-w-full items-center gap-1", METRIC_TAP_AREA_CLASS)}>
-        <span className={classes.label}>{label}</span>
+        {onOpenDetails ? (
+          // Stretched over the tile with ::after, above the animated value, which
+          // isolates its own stacking context. The warning button, at z-20, stays
+          // above it and above the next tile's, which its tap area can reach.
+          <button
+            type="button"
+            data-tile-open=""
+            onClick={onOpenDetails}
+            aria-haspopup="dialog"
+            className={cn(
+              classes.label,
+              "cursor-pointer outline-none after:absolute after:inset-0 after:z-10 after:content-['']",
+            )}
+          >
+            {label}
+          </button>
+        ) : (
+          <span className={classes.label}>{label}</span>
+        )}
         {warningItems.length > 0 && (
           <Popover>
             <PopoverTrigger
@@ -176,7 +207,7 @@ function MetricTile({
                   size="icon-xs"
                   // Stays 16px on touch so the label row keeps its height; the variant's
                   // ::after, grown to 44px here, is the tap area.
-                  className="text-warning hover:text-warning z-10 size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
+                  className="text-warning hover:text-warning z-20 size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
                 />
               }
             >
@@ -197,6 +228,12 @@ function MetricTile({
               />
             </PopoverContent>
           </Popover>
+        )}
+        {onOpenDetails && (
+          <Icons.ChevronRight
+            aria-hidden
+            className="text-muted-foreground/60 group-hover:text-muted-foreground h-3 w-3 shrink-0 rtl:rotate-180"
+          />
         )}
       </div>
       <MetricValue value={value} tone={tone} className={classes.value} />
@@ -793,6 +830,15 @@ function ComparedSeriesTable({
             <th scope="col" className={cn(headClass, "hidden w-28 sm:table-cell")}>
               {t("performance:metric.max_drawdown_short")}
             </th>
+            <th scope="col" className={cn(headClass, "hidden w-20 md:table-cell")}>
+              <span className="inline-flex items-center gap-1">
+                {t("performance:risk.sharpe")}
+                <RatioInfo label={t("performance:risk.sharpe")}>
+                  <p>{t("performance:metric_info.sharpe")}</p>
+                  <p className="text-muted-foreground">{t("performance:risk.note")}</p>
+                </RatioInfo>
+              </span>
+            </th>
             <td aria-hidden className="w-11" />
           </tr>
         </thead>
@@ -804,6 +850,10 @@ function ComparedSeriesTable({
               ? (scrubValues.get(row.item.id) ?? null)
               : (rowReturn?.value ?? null);
             const muted = !row.isPlotted || row.isHidden;
+            const sharpeReasonKey =
+              row.result?.risk.sharpeRatio == null
+                ? ratioNoteKey(row.result?.risk.sharpeUnavailableReason)
+                : undefined;
             return (
               <tr
                 key={row.item.id}
@@ -876,6 +926,12 @@ function ComparedSeriesTable({
                     value={row.result ? riskValue(row.result, "drawdown") : null}
                     className="text-sm"
                   />
+                </td>
+                <td
+                  className={cn(cellClass, "hidden md:table-cell", muted && "opacity-60")}
+                  title={sharpeReasonKey && t(sharpeReasonKey)}
+                >
+                  <RiskRatioValue value={row.result?.risk.sharpeRatio} className="text-sm" />
                 </td>
                 <td className="px-1 py-1.5 text-end">
                   {row.isPlotted && !row.isActive && (
@@ -1432,6 +1488,8 @@ export function PerformanceChartCard({
     toggleItem,
   } = card;
 
+  const [isRiskOpen, setIsRiskOpen] = useState(false);
+  const openRisk = () => setIsRiskOpen(true);
   const selectedIds = useMemo(() => new Set(selectedItems.map((item) => item.id)), [selectedItems]);
   // Named after the highlighted item, so several cards can be told apart.
   const titleItem =
@@ -1579,12 +1637,14 @@ export function PerformanceChartCard({
                 infoText={t(volatilityInfo)}
                 warningText={selectedItemData?.volatilityWarnings}
                 boldTerms={selectedItemData?.warningTerms}
+                onOpenDetails={selectedItemData ? openRisk : undefined}
               />
               <MetricTile
                 variant="mini"
                 label={t("performance:metric.drawdown_short")}
                 value={selectedItemData?.maxDrawdown ?? null}
                 infoText={t(maxDrawdownInfo)}
+                onOpenDetails={selectedItemData ? openRisk : undefined}
               />
             </div>
           </div>
@@ -1628,11 +1688,13 @@ export function PerformanceChartCard({
               infoText={t(volatilityInfo)}
               warningText={selectedItemData?.volatilityWarnings}
               boldTerms={selectedItemData?.warningTerms}
+              onOpenDetails={selectedItemData ? openRisk : undefined}
             />
             <MetricTile
               label={t("performance:metric.max_drawdown_short")}
               value={selectedItemData?.maxDrawdown ?? null}
               infoText={t(maxDrawdownInfo)}
+              onOpenDetails={selectedItemData ? openRisk : undefined}
             />
             {selectedItemData?.periodPnl != null && (
               <AttributionDetailMetric
@@ -1696,6 +1758,23 @@ export function PerformanceChartCard({
           )}
         </div>
       </CardContent>
+      {selectedItemData && (
+        <RiskDetailSheet
+          open={isRiskOpen}
+          onOpenChange={setIsRiskOpen}
+          result={selectedItemData.result}
+          itemName={selectedItemData.name}
+          dateRangeLabel={measuredDateRange ?? displayDateRange}
+          lines={seriesRows.map((row) => ({
+            id: row.item.id,
+            name: performanceItemLabel(row.item, t),
+            color: row.isHidden ? undefined : row.color,
+            result: row.result,
+            isActive: row.isActive,
+          }))}
+          isMobile={isMobile}
+        />
+      )}
     </Card>
   );
 }

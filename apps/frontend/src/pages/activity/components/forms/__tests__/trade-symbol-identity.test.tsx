@@ -61,6 +61,7 @@ vi.mock("../fields", async () => {
     StockTradeIntentSelector: Empty,
     AdvancedOptionsSection: Group,
     FormSection: Group,
+    DescriptionInput: () => null,
     NotesInput: ({ name }: { name: string }) => {
       const { register } = useFormContext();
       return <textarea data-testid="notes" {...register(name)} />;

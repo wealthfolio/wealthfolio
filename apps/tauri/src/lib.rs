@@ -5,6 +5,7 @@ mod commands;
 mod context;
 mod data_dir;
 mod database;
+mod deep_links;
 mod domain_events;
 mod events;
 mod listeners;
@@ -251,15 +252,37 @@ pub fn run() {
                 let urls = event.urls();
                 log::debug!("Deep link received (count: {})", urls.len());
                 for url in urls {
-                    if url.as_str().starts_with("wealthfolio://auth/") {
-                        if let Some(profiles) =
-                            deep_link_handle.try_state::<profiles::NativeProfiles>()
-                        {
-                            let _ = profiles
-                                .registry
-                                .auth_flows
-                                .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                    match deep_links::route_deep_link(&url) {
+                        deep_links::DeepLinkRoute::Auth => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = profiles
+                                    .registry
+                                    .auth_flows
+                                    .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                            }
                         }
+                        // Addon callbacks carry an authorization code: only the
+                        // main window receives them, never the broadcast below.
+                        deep_links::DeepLinkRoute::Addon => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = deep_link_handle.emit_to(
+                                    profiles::NATIVE_OWNER,
+                                    deep_links::ADDON_REDIRECT_EVENT,
+                                    deep_links::addon_redirect_payload(
+                                        &url,
+                                        &profiles.registry.sessions,
+                                        profiles::NATIVE_OWNER,
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+                        deep_links::DeepLinkRoute::DroppedAddon => continue,
+                        deep_links::DeepLinkRoute::Other => {}
                     }
                     let _ = deep_link_handle.emit("deep-link-received", url.to_string());
                 }
@@ -324,7 +347,8 @@ pub fn run() {
             commands::activity::save_import_template,
             commands::activity::delete_import_template,
             commands::activity::check_existing_duplicates,
-            commands::activity::parse_csv,
+            commands::activity::parse_statement,
+            commands::activity::interpret_statement,
             // Settings commands
             commands::settings::get_settings,
             commands::settings::is_auto_update_check_enabled,
@@ -347,6 +371,7 @@ pub fn run() {
             commands::spending::replace_activity_splits,
             commands::spending::clear_activity_splits,
             commands::spending::bulk_assign_categories,
+            commands::spending::assign_uncategorized,
             commands::spending::list_categorization_rules,
             commands::spending::create_categorization_rule,
             commands::spending::update_categorization_rule,
@@ -354,9 +379,33 @@ pub fn run() {
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
             commands::spending::rerun_categorization_rules_detailed,
+            commands::spending::preview_categorization_rule,
+            commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,
             commands::spending::import_rule_preset,
             commands::spending::remove_rule_preset,
+            commands::spending::list_payees,
+            commands::spending::list_payee_brands,
+            commands::spending::create_payee,
+            commands::spending::update_payee,
+            commands::spending::merge_payee,
+            commands::spending::delete_payee,
+            commands::spending::get_payee_usage,
+            commands::spending::get_lookalike_payees,
+            commands::spending::get_payee_matching,
+            commands::spending::get_payees_matching,
+            commands::spending::get_subscriptions,
+            commands::spending::decide_subscription,
+            commands::spending::update_subscription,
+            commands::spending::merge_subscription_duplicates,
+            commands::spending::set_activity_payees,
+            commands::spending::set_unresolved_payees,
+            commands::spending::list_similar_activities,
+            commands::spending::resume_activity_payees,
+            commands::spending::restore_activity_payees,
+            commands::spending::get_payee_suggestions,
+            commands::spending::accept_payee_suggestions,
+            commands::spending::undo_payee_suggestions,
             commands::spending::list_event_types,
             commands::spending::create_event_type,
             commands::spending::update_event_type,
@@ -422,6 +471,7 @@ pub fn run() {
             commands::portfolio::recalculate_portfolio,
             commands::portfolio::calculate_performance_summary,
             commands::portfolio::calculate_performance_history,
+            commands::portfolio::get_realized_sales,
             commands::portfolio::get_performance_summaries,
             commands::portfolio::save_manual_holdings,
             commands::portfolio::import_holdings_csv,
@@ -475,11 +525,14 @@ pub fn run() {
             commands::asset::update_quote_mode,
             commands::asset::delete_asset,
             commands::asset::create_asset,
-            // Asset logo commands
-            commands::asset_logo::get_asset_logo,
-            commands::asset_logo::list_asset_logos,
-            commands::asset_logo::upsert_asset_logo,
-            commands::asset_logo::delete_asset_logo,
+            // Entity image commands
+            commands::entity_image::list_entity_images,
+            commands::entity_image::get_entity_image,
+            commands::entity_image::set_entity_image,
+            commands::entity_image::delete_entity_image,
+            // Institution commands
+            commands::institutions::get_institutions,
+            commands::institutions::create_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,
@@ -617,8 +670,6 @@ pub fn run() {
             commands::brokers_sync::broker_ingest_run,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_synced_accounts,
-            #[cfg(feature = "connect-sync")]
-            commands::brokers_sync::get_platforms,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_connections,
             #[cfg(feature = "connect-sync")]

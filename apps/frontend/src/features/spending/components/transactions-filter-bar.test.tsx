@@ -15,7 +15,7 @@ function net(
 
 function renderBar(
   nets: { selectedNet?: NetSummary; filteredNet?: NetSummary | null },
-  overrides: { isMobile?: boolean } = {},
+  overrides: { isMobile?: boolean; selectedFlows?: Set<string> } = {},
 ) {
   return render(
     <TransactionsFilterBar
@@ -35,6 +35,11 @@ function renderBar(
       onSubcategoriesChange={vi.fn()}
       selectedEvents={new Set()}
       onEventsChange={vi.fn()}
+      selectedPayees={new Set()}
+      onPayeesChange={vi.fn()}
+      selectedFlows={overrides.selectedFlows ?? new Set()}
+      onFlowsChange={vi.fn()}
+      payeeOptions={[]}
       amountRange={{ min: null, max: null }}
       onAmountRangeChange={vi.fn()}
       accountOptions={[]}
@@ -137,5 +142,14 @@ describe("TransactionsFilterBar net readouts", () => {
 
     expect(screen.getByText("Filtered net")).toBeInTheDocument();
     expect(screen.getByText("500.00")).toBeInTheDocument();
+  });
+});
+
+describe("TransactionsFilterBar cash flow", () => {
+  it("shows the cash flow filter only while a link set it", () => {
+    renderBar({});
+    expect(screen.queryByRole("button", { name: /Cash flow/ })).not.toBeInTheDocument();
+    renderBar({}, { selectedFlows: new Set(["income"]) });
+    expect(screen.getByRole("button", { name: /Cash flow/ })).toHaveTextContent("Income");
   });
 });

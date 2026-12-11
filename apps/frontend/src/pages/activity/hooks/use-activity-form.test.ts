@@ -410,6 +410,7 @@ describe("useActivityForm", () => {
       quantity: 10,
       unitPrice: 100,
       comment: "move shares",
+      description: "SHARES OUT",
       currency: "USD",
       fxRate: 1.35,
       subtype: null,
@@ -438,6 +439,10 @@ describe("useActivityForm", () => {
         }),
       ],
     });
+    // Only the leg the form opened on: the other keeps its own text.
+    const [{ updates }] = mutationMocks.saveMutateAsync.mock.calls[0];
+    expect(updates[0].description).toBe("SHARES OUT");
+    expect(updates[1]).not.toHaveProperty("description");
   });
 
   it("includes paired unlink intent in the reviewed external edit", async () => {
@@ -612,11 +617,16 @@ describe("useActivityForm conversions", () => {
       }),
     );
     await act(async () => {
-      await result.current.handleSubmit(conversion);
+      await result.current.handleSubmit({
+        ...conversion,
+        description: "FUND SWITCH",
+      } as unknown as ActivityFormValues);
     });
 
     const [request] = mutationMocks.saveMutateAsync.mock.calls[0];
     expect(request.creates).toBeUndefined();
+    const described = request.updates.filter((row: object) => "description" in row);
+    expect(described).toEqual([expect.objectContaining({ id: ownId, description: "FUND SWITCH" })]);
     expect(request.updates).toEqual([
       expect.objectContaining({ id: "row-out", subtype: "CONVERSION_OUT", quantity: 25 }),
       expect.objectContaining({ id: "row-in", subtype: "CONVERSION_IN", quantity: 40 }),

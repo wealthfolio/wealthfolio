@@ -6,6 +6,8 @@ import type z from "zod";
 import { invoke, logger, isTauri } from "./platform";
 
 type NewAccount = z.infer<typeof newAccountSchema>;
+/** `clearPendingReview` removes broker sync's review mark from the stored metadata. */
+type AccountUpdate = NewAccount & { clearPendingReview?: boolean };
 
 export const getAccounts = async (includeArchived?: boolean): Promise<Account[]> => {
   try {
@@ -25,7 +27,7 @@ export const createAccount = async (account: NewAccount): Promise<Account> => {
   }
 };
 
-export const updateAccount = async (account: NewAccount): Promise<Account> => {
+export const updateAccount = async (account: AccountUpdate): Promise<Account> => {
   try {
     // Platform-aware: desktop strips currency (immutable after creation)
     const payload = isTauri

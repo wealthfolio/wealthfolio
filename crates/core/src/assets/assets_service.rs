@@ -1074,6 +1074,7 @@ impl AssetService {
                 .instrument_exchange_mic
                 .or(meta.instrument_exchange_mic.clone()),
             instrument_type: Some(instrument_type),
+            broker_instrument_subtype: None,
             quote_ccy: canonical
                 .quote_ccy
                 .unwrap_or_else(|| context_currency.unwrap_or("USD").to_string()),
@@ -1578,6 +1579,16 @@ impl AssetService {
                 "Skipping enrichment for asset {} - quote mode is {:?}",
                 asset_id, existing_asset.quote_mode
             );
+            return Ok(AssetEnrichmentOutcome {
+                asset: existing_asset,
+                multiplier_changed: false,
+            });
+        }
+        // Option contracts are classified when created, and keep the broker's
+        // name and multiplier. A provider profile adds nothing for them, and
+        // every new contract would cost a request (a failed one once expired).
+        if existing_asset.instrument_type == Some(InstrumentType::Option) {
+            debug!("Skipping enrichment for option asset {}", asset_id);
             return Ok(AssetEnrichmentOutcome {
                 asset: existing_asset,
                 multiplier_changed: false,
@@ -2466,6 +2477,7 @@ impl AssetServiceTrait for AssetService {
             instrument_symbol: new_asset.instrument_symbol.clone(),
             instrument_exchange_mic: new_asset.instrument_exchange_mic.clone(),
             instrument_type: new_asset.instrument_type.clone(),
+            broker_instrument_subtype: None,
             quote_ccy: new_asset.quote_ccy.clone(),
             requested_quote_ccy: None,
             kind: new_asset.kind.clone(),
@@ -3022,12 +3034,10 @@ impl AssetServiceTrait for AssetService {
 
         // Pre-resolve specs without IDs by looking up via instrument_key
         let mut resolved_specs: Vec<AssetSpec> = Vec::with_capacity(unique_specs.len());
-        let mut preexisting_keys: HashSet<String> = HashSet::new();
         for mut spec in unique_specs {
             if spec.id.is_none() {
                 if let Some(key) = spec.instrument_key() {
                     if let Ok(Some(existing)) = self.asset_repository.find_by_instrument_key(&key) {
-                        preexisting_keys.insert(key);
                         spec.id = Some(existing.id);
                     }
                 }
@@ -3079,12 +3089,22 @@ impl AssetServiceTrait for AssetService {
             String,
             bool,
         );
-        let mut specs_for_create: Vec<(AssetSpec, String)> =
+        let mut specs_for_create: Vec<(AssetSpec, Option<String>)> =
             Vec::with_capacity(resolved_specs.len());
         let mut resolution_inputs_by_key: HashMap<String, CreateResolutionInput> = HashMap::new();
 
         for spec in &resolved_specs {
             let resolved_spec = spec.clone();
+            // A stored asset keeps its currency and is not created again, so
+            // there is nothing to resolve, or to ask a provider about.
+            if resolved_spec
+                .id
+                .as_ref()
+                .is_some_and(|id| existing_ids.contains(id))
+            {
+                specs_for_create.push((resolved_spec, None));
+                continue;
+            }
             let quote_mode = resolved_spec
                 .quote_mode
                 .unwrap_or_else(|| Self::default_quote_mode_for_kind(&resolved_spec.kind));
@@ -3120,7 +3140,7 @@ impl AssetServiceTrait for AssetService {
                     terminal_fallback.to_string(),
                     allow_provider_lookup,
                 ));
-            specs_for_create.push((resolved_spec, resolution_key));
+            specs_for_create.push((resolved_spec, Some(resolution_key)));
         }
 
         let resolved_quote_ccy_by_key: HashMap<String, String> =
@@ -3154,7 +3174,10 @@ impl AssetServiceTrait for AssetService {
                 .collect();
 
         for (spec, resolution_key) in &mut specs_for_create {
-            if let Some(resolved_quote_ccy) = resolved_quote_ccy_by_key.get(resolution_key) {
+            if let Some(resolved_quote_ccy) = resolution_key
+                .as_ref()
+                .and_then(|key| resolved_quote_ccy_by_key.get(key))
+            {
                 spec.quote_ccy = resolved_quote_ccy.clone();
             }
         }
@@ -3170,7 +3193,13 @@ impl AssetServiceTrait for AssetService {
             .map(|(spec, _)| self.new_asset_from_spec(spec))
             .collect();
 
-        self.asset_repository.create_batch(new_assets).await?;
+        let created_ids: Vec<String> = self
+            .asset_repository
+            .create_batch(new_assets)
+            .await?
+            .into_iter()
+            .map(|asset| asset.id)
+            .collect();
 
         // Reactivate any pre-existing assets that were deactivated
         for asset in self.asset_repository.list_by_asset_ids(&ids)? {
@@ -3202,34 +3231,9 @@ impl AssetServiceTrait for AssetService {
             }
         }
 
-        // Newly created (ID-based specs): all spec IDs minus pre-existing IDs
-        let mut created_ids: HashSet<String> = ids
-            .iter()
-            .filter(|id| !existing_ids.contains(*id))
-            .cloned()
-            .collect();
-
-        // Newly created (instrument-key specs with DB-generated UUIDs)
-        for spec in &resolved_specs {
-            if spec.id.is_none() {
-                if let Some(key) = spec.instrument_key() {
-                    if preexisting_keys.contains(&key) {
-                        continue;
-                    }
-                    if let Some(asset) = assets_map
-                        .values()
-                        .find(|a| a.instrument_key.as_deref() == Some(&key))
-                    {
-                        created_ids.insert(asset.id.clone());
-                    }
-                }
-            }
-        }
-
-        let created_ids: Vec<String> = created_ids.into_iter().collect();
-
         // 4. Auto-classify newly created assets (instrument_type + asset_class)
-        if !created_ids.is_empty() {
+        if let Some(taxonomy_service) = &self.taxonomy_service {
+            let classifier = AutoClassificationService::new(Arc::clone(taxonomy_service));
             let created_set: HashSet<&str> = created_ids.iter().map(|id| id.as_str()).collect();
             for (spec, _) in &specs_for_create {
                 let asset_id = spec.id.as_deref().or_else(|| {
@@ -3242,14 +3246,16 @@ impl AssetServiceTrait for AssetService {
                 });
                 if let Some(id) = asset_id {
                     if created_set.contains(id) {
-                        self.classify_new_asset(
-                            id,
-                            spec.instrument_type.as_ref(),
-                            None,
-                            None,
-                            &spec.kind,
-                        )
-                        .await;
+                        if let Some(subtype) = spec.broker_instrument_subtype.filter(|_| {
+                            spec.instrument_type == Some(InstrumentType::Equity)
+                                && spec.kind == AssetKind::Investment
+                        }) {
+                            classifier.classify_new_broker_instrument(id, subtype).await;
+                        } else {
+                            classifier
+                                .classify_from_spec(id, spec.instrument_type.as_ref(), &spec.kind)
+                                .await;
+                        }
                     }
                 }
             }
@@ -3631,6 +3637,92 @@ mod tests {
         }
     }
 
+    /// A stored asset keeps its currency, so ensuring it asks no provider,
+    /// even when the caller sends no currency of its own.
+    #[tokio::test]
+    async fn ensure_assets_asks_no_provider_about_a_stored_asset() {
+        use crate::activities::activities_service_tests::tests::MockActivityRepository;
+        let stored = Asset {
+            id: "aapl".into(),
+            is_active: true,
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some("AAPL".into()),
+            instrument_exchange_mic: Some("XNAS".into()),
+            instrument_key: Some("EQUITY:AAPL@XNAS".into()),
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "USD".into(),
+            ..Default::default()
+        };
+        let quotes = Arc::new(TestQuoteService {
+            reject_provider_calls: true,
+            ..Default::default()
+        });
+        let service = AssetService::new(
+            Arc::new(TestAssetRepository::with_assets(vec![stored])),
+            quotes.clone(),
+        )
+        .unwrap();
+        let spec = AssetSpec {
+            requested_quote_ccy: None,
+            ..AssetSpec::market_instrument(
+                "AAPL".into(),
+                "AAPL".into(),
+                Some("XNAS".into()),
+                InstrumentType::Equity,
+                "EUR".into(),
+            )
+        };
+
+        let result = service
+            .ensure_assets(vec![spec], &MockActivityRepository::default())
+            .await
+            .unwrap();
+
+        assert!(result.created_ids.is_empty());
+        assert_eq!(
+            result.input_to_asset_id.get("EQUITY:AAPL@XNAS"),
+            Some(&"aapl".to_string())
+        );
+        assert_eq!(result.assets["aapl"].quote_ccy, "USD");
+    }
+
+    /// Option contracts keep the broker's name and multiplier: enrichment asks
+    /// no provider for their profile, and marks them done.
+    #[tokio::test]
+    async fn enrichment_asks_no_provider_about_an_option_contract() {
+        let option = Asset {
+            id: "aapl-call".into(),
+            is_active: true,
+            name: Some("Apple Inc.".into()),
+            instrument_type: Some(InstrumentType::Option),
+            instrument_symbol: Some("AAPL260116C00200000".into()),
+            instrument_key: Some("OPTION:AAPL260116C00200000".into()),
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "USD".into(),
+            ..Default::default()
+        };
+        let quotes = Arc::new(TestQuoteService {
+            reject_provider_calls: true,
+            ..Default::default()
+        });
+        let service = AssetService::new(
+            Arc::new(TestAssetRepository::with_assets(vec![option])),
+            quotes.clone(),
+        )
+        .unwrap();
+
+        let (enriched, _, failed) = service
+            .enrich_assets(vec!["aapl-call".into()])
+            .await
+            .unwrap();
+
+        assert_eq!((enriched, failed), (1, 0));
+        assert!(quotes.profile_calls.lock().unwrap().is_empty());
+        assert!(quotes.enriched.lock().unwrap().contains("aapl-call"));
+        let asset = service.get_asset_by_id("aapl-call").unwrap();
+        assert_eq!(asset.name.as_deref(), Some("Apple Inc."));
+    }
+
     #[tokio::test]
     async fn bond_profile_failure_is_retryable_and_preserves_saved_metadata() {
         let asset = treasury_test_asset();
@@ -3750,6 +3842,7 @@ mod tests {
                 instrument_symbol: new_asset.instrument_symbol.clone(),
                 instrument_exchange_mic: new_asset.instrument_exchange_mic.clone(),
                 instrument_type: new_asset.instrument_type.clone(),
+                broker_instrument_subtype: None,
                 quote_ccy: new_asset.quote_ccy.clone(),
                 requested_quote_ccy: None,
                 kind: new_asset.kind.clone(),

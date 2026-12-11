@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use wealthfolio_connect::{
     default_cloud_api_url, ensure_profile_access_token, ensure_valid_access_token,
-    ConnectApiClient, TokenLifecycleConfig, TokenLifecycleState,
+    AccessTokenSource, ConnectApiClient, TokenLifecycleConfig, TokenLifecycleState,
 };
 use wealthfolio_core::{secrets::SecretStore, settings::SettingsServiceTrait};
 
@@ -191,13 +191,14 @@ impl ConnectService {
             .map_err(|err| err.to_string())
     }
 
-    /// Get an authenticated API client using the stored access token.
+    /// Get an authenticated API client that reads a valid access token for
+    /// each request.
     ///
     /// # Returns
     ///
     /// Returns `Ok(ConnectApiClient)` if a valid token is found and the client
     /// can be created, or `Err(String)` if no token is configured or an error occurs.
-    pub async fn get_api_client(&self) -> Result<ConnectApiClient, String> {
+    pub async fn get_api_client(self: &Arc<Self>) -> Result<ConnectApiClient, String> {
         if !is_connect_sync_enabled() {
             return Err("Connect sync feature is disabled in this build.".to_string());
         }
@@ -206,8 +207,20 @@ impl ConnectService {
             "Cloud API base URL is unavailable. Connect API operations are disabled.".to_string()
         })?;
 
-        let access_token = self.get_valid_access_token().await?;
+        // Report a missing or ended session before any request is made.
+        self.get_valid_access_token().await?;
 
-        ConnectApiClient::new(&cloud_api_base_url, &access_token).map_err(|e| e.to_string())
+        let token_source: Arc<dyn AccessTokenSource> = self.clone();
+        ConnectApiClient::with_token_source(&cloud_api_base_url, token_source)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[async_trait::async_trait]
+impl AccessTokenSource for ConnectService {
+    async fn access_token(&self) -> wealthfolio_core::errors::Result<String> {
+        self.get_valid_access_token()
+            .await
+            .map_err(wealthfolio_core::errors::Error::Unexpected)
     }
 }

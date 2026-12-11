@@ -1,0 +1,91 @@
+# Synced types and columns at sync version 8. Written by tests/sync_version_guard.rs; do not edit.
+type account
+type activity
+type activity_import_profile
+type activity_taxonomy_assignment
+type addon_storage
+type ai_message
+type ai_thread
+type ai_thread_tag
+type allocation_target
+type allocation_target_constraint
+type allocation_target_weight
+type app_preference
+type asset
+type asset_logo
+type asset_taxonomy_assignment
+type broker_activity_user_patch
+type budget_group
+type budget_group_assignment
+type budget_rollover_setting
+type budget_target
+type contribution_limit
+type contribution_limit_v2
+type custom_provider
+type custom_taxonomy
+type entity_image
+type goal
+type goal_plan
+type goals_allocation
+type import_run
+type import_template
+type platform
+type portfolio
+type portfolio_account
+type quote
+type snapshot
+type spending_activity_event
+type spending_activity_payee
+type spending_activity_split
+type spending_categorization_rule
+type spending_event
+type spending_event_type
+type spending_payee
+type spending_payee_merge
+type spending_preset_rule_deletion
+type spending_setting
+type spending_subscription
+table accounts: account_number, account_type, created_at, currency, group, id, is_active, is_archived, is_default, meta, name, platform_id, provider, provider_account_id, tracking_mode, updated_at
+table activities: account_id, activity_date, activity_type, activity_type_override, amount, asset_id, created_at, currency, description, fee, fx_rate, id, idempotency_key, import_run_id, is_user_modified, metadata, needs_review, notes, quantity, settlement_date, source_group_id, source_record_id, source_system, source_type, status, subtype, tax, unit_price, updated_at
+table activity_taxonomy_assignments: activity_id, category_id, created_at, id, source, taxonomy_id, updated_at, weight
+table addon_storage: addon_id, key, value
+table ai_messages: content_json, created_at, id, role, thread_id
+table ai_thread_tags: created_at, id, tag, thread_id
+table ai_threads: config_snapshot, created_at, id, is_pinned, title, updated_at
+table allocation_target_constraints: action, created_at, effect, id, metadata_json, reason, subject_id, subject_type, target_id, updated_at
+table allocation_target_weights: category_id, created_at, id, is_locked, is_required, target_bps, target_id, taxonomy_id, updated_at
+table allocation_targets: allow_sells, archived_at, band_type, created_at, drift_band_bps, id, max_turnover_bps, min_trade_amount, name, rebalance_goal, relative_factor_bps, scope_id, scope_type, taxonomy_id, trigger_type, updated_at, whole_shares_only
+table app_settings: setting_key, setting_value
+table asset_taxonomy_assignments: asset_id, category_id, created_at, id, source, taxonomy_id, updated_at, weight
+table assets: created_at, display_code, id, instrument_exchange_mic, instrument_symbol, instrument_type, is_active, kind, metadata, name, notes, provider_config, quote_ccy, quote_mode, updated_at
+table budget_group_assignments: category_id, created_at, group_id, id, is_system, taxonomy_id, updated_at
+table budget_groups: color, created_at, icon, id, is_system, key, name, sort_order, updated_at
+table budget_rollover_settings: category_id, created_at, enabled, group_id, id, start_month, starting_balance, target_type, taxonomy_id, updated_at
+table budget_targets: amount, category_id, created_at, group_id, id, period_key, target_type, taxonomy_id, updated_at
+table contribution_limits: account_ids, contribution_year, created_at, end_date, excluded_activity_ids, group_name, id, is_recurring, limit_amount, start_date, updated_at
+table entity_images: created_at, data, entity_id, entity_type, height, id, mime_type, role, sha256, updated_at, width
+table goal_plans: created_at, goal_id, plan_kind, planner_mode, settings_json, summary_json, updated_at, version
+table goals: cover_image_key, created_at, currency, description, goal_type, id, priority, projected_completion_date, projected_value_at_target_date, start_date, status_health, status_lifecycle, summary_current_value, summary_progress, summary_target_amount, target_amount, target_date, title, updated_at
+table goals_allocation: account_id, created_at, goal_id, id, share_percent, tax_bucket, updated_at
+table holdings_snapshots: account_id, base_currency, calculated_at, cash_balances, cash_total_account_currency, cash_total_base_currency, cost_basis, currency, id, net_contribution, net_contribution_base, positions, snapshot_date, source
+table import_account_templates: account_id, context_kind, created_at, id, source_system, template_id, updated_at
+table import_runs: account_id, applied_at, checkpoint_in, checkpoint_out, created_at, error, finished_at, id, mode, review_mode, run_type, source_system, started_at, status, summary, updated_at, warnings
+table import_templates: config, config_version, created_at, id, kind, name, scope, source_system, updated_at
+table market_data_custom_providers: code, config, created_at, description, enabled, id, name, priority, updated_at
+table platforms: external_id, id, kind, logo_url, name, url, website_url
+table portfolio_accounts: account_id, created_at, id, portfolio_id, sort_order
+table portfolios: created_at, description, id, name, sort_order, updated_at
+table quotes: adjclose, asset_id, close, created_at, currency, day, high, id, low, notes, open, source, timestamp, volume
+table snapshot_positions: asset_id, average_cost, contract_multiplier, cost_basis_account, cost_basis_base, created_at, currency, id, inception_date, is_alternative, last_updated, quantity, snapshot_id, total_cost_basis
+table spending_activity_events: activity_id, created_at, event_id, updated_at
+table spending_activity_payees: activity_id, created_at, imported_name, payee_id, source, subscription_id, updated_at
+table spending_activity_splits: activity_id, amount, category_id, created_at, id, note, sort_order, taxonomy_id, updated_at
+table spending_categorization_rules: account_id, activity_type, amount_op, amount_value, amount_value2, category_id, created_at, id, is_global, match_payee_id, match_type, name, pattern, payee_id, preset_id, preset_modified, preset_rule_key, preset_version, priority, taxonomy_id, updated_at
+table spending_event_types: color, created_at, id, key, name, updated_at
+table spending_events: created_at, description, end_date, event_type_id, id, name, start_date, updated_at
+table spending_payee_merges: created_at, source_id, target_id, updated_at
+table spending_payees: brand_key, color, created_at, icon, id, name, normalized_name, updated_at
+table spending_preset_rule_deletions: deleted_at, preset_id, preset_rule_key, rule_id
+table spending_subscriptions: anchor_date, cadence, created_at, currency, direction, expected_amount, id, payee_id, status, updated_at, varies
+table taxonomies: color, created_at, description, id, is_single_select, is_system, name, scope, sort_order, updated_at
+table taxonomy_categories: color, created_at, description, icon, id, key, name, parent_id, sort_order, taxonomy_id, updated_at

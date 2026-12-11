@@ -171,6 +171,9 @@ pub struct ImportRunSummary {
     pub errors: u32,
     pub removed: u32,
     pub assets_created: u32,
+    /// Set by core's CSV imports, which are stored through this model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub description_keys: bool,
 }
 
 impl ImportRun {
@@ -357,6 +360,7 @@ impl From<wealthfolio_core::activities::ImportRunSummary> for ImportRunSummary {
             errors: value.errors,
             removed: value.removed,
             assets_created: value.assets_created,
+            description_keys: value.description_keys,
         }
     }
 }
@@ -372,6 +376,7 @@ impl From<ImportRunSummary> for wealthfolio_core::activities::ImportRunSummary {
             errors: value.errors,
             removed: value.removed,
             assets_created: value.assets_created,
+            description_keys: value.description_keys,
         }
     }
 }

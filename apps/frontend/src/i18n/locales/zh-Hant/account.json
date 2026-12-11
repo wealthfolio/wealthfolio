@@ -88,14 +88,14 @@
   },
   "empty": {
     "no_activity_title": "尚無交易紀錄",
-    "no_activity_desc": "新增你的第一筆交易，或從 CSV 檔案匯入交易紀錄，即可開始使用。",
+    "no_activity_desc": "新增你的第一筆交易，或從 CSV 或 Excel 檔案匯入交易紀錄，即可開始使用。",
     "no_holdings_title": "尚無持有部位",
-    "no_holdings_manual_desc": "新增你目前的持有部位快照或從 CSV 檔案匯入，即可開始使用。",
+    "no_holdings_manual_desc": "新增你目前的持有部位快照或從 CSV 或 Excel 檔案匯入，即可開始使用。",
     "no_holdings_synced_desc": "持有部位將從你已連結的帳戶同步。",
-    "no_holdings_default_desc": "新增你的第一筆交易，或從 CSV 檔案快速匯入現有持有部位，即可開始使用。"
+    "no_holdings_default_desc": "新增你的第一筆交易，或從 CSV 或 Excel 檔案快速匯入現有持有部位，即可開始使用。"
   },
   "actions_add_transaction": "新增交易",
-  "actions_import_csv": "從 CSV 匯入",
+  "actions_import_csv": "從檔案匯入",
   "actions_add_holdings": "新增持有部位",
   "actions_update_holdings": "更新持有部位",
   "balance_label": "餘額",
@@ -148,7 +148,7 @@
   "action_group_manage": "管理",
   "action_group_transactions": "交易",
   "action_group_activity": "交易紀錄",
-  "action_import_csv": "匯入 CSV",
+  "action_import_csv": "從檔案匯入",
   "action_recalculate_history": "重新計算歷史",
   "action_record_transaction": "記錄交易",
   "action_transfer_holdings": "移轉持有部位",

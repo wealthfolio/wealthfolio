@@ -1000,3 +1000,70 @@ async fn manual_liability_correction_deletion_keeps_the_loan_and_its_principal()
         );
     }
 }
+
+#[tokio::test]
+async fn clearing_the_only_detail_of_an_asset_removes_it() {
+    let fx = fixture().await;
+    fx.assets
+        .create(NewAsset {
+            id: Some("painting".into()),
+            kind: AssetKind::Other,
+            name: Some("Painting".into()),
+            is_active: true,
+            quote_mode: QuoteMode::Manual,
+            quote_ccy: "CAD".into(),
+            metadata: Some(json!({ "description": "Oil on canvas" })),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    fx.service
+        .update_asset_details(UpdateAssetDetailsRequest {
+            asset_id: "painting".into(),
+            name: None,
+            notes: None,
+            metadata: Some([("description".to_string(), Some(String::new()))].into()),
+            loan: None,
+        })
+        .await
+        .unwrap();
+    let metadata = fx.assets.get_by_id("painting").unwrap().metadata;
+    assert!(
+        metadata
+            .as_ref()
+            .and_then(|m| m.get("description"))
+            .is_none(),
+        "description should be gone, got {metadata:?}"
+    );
+}
+
+#[tokio::test]
+async fn renaming_an_asset_without_details_leaves_its_metadata_alone() {
+    let fx = fixture().await;
+    fx.assets
+        .create(NewAsset {
+            id: Some("plain".into()),
+            kind: AssetKind::Other,
+            name: Some("Plain".into()),
+            is_active: true,
+            quote_mode: QuoteMode::Manual,
+            quote_ccy: "CAD".into(),
+            metadata: None,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    fx.service
+        .update_asset_details(UpdateAssetDetailsRequest {
+            asset_id: "plain".into(),
+            name: Some("Renamed".into()),
+            notes: None,
+            metadata: None,
+            loan: None,
+        })
+        .await
+        .unwrap();
+    let asset = fx.assets.get_by_id("plain").unwrap();
+    assert_eq!(asset.name.as_deref(), Some("Renamed"));
+    assert_eq!(asset.metadata, None);
+}

@@ -105,6 +105,10 @@ fn market_fetch_end_date(
     time_utils::market_calendar_date(now, exchange_mic, is_continuous_market(instrument_type))
 }
 
+/// Starts the sync error recorded when fetched quotes could not be saved, which
+/// tells it apart from provider fetch failures.
+pub(super) const STORAGE_ERROR_PREFIX: &str = "Storage error:";
+
 /// Determine the effective data provider for an asset.
 ///
 /// Priority: sync state `data_source` (if non-empty) → asset `preferred_provider` → Yahoo default.
@@ -1108,7 +1112,10 @@ where
                             error!("Failed to save quotes for {}: {:?}", asset.id, e);
                             if let Err(state_err) = self
                                 .sync_state_store
-                                .update_after_failure(&asset.id, &format!("Storage error: {}", e))
+                                .update_after_failure(
+                                    &asset.id,
+                                    &format!("{STORAGE_ERROR_PREFIX} {e}"),
+                                )
                                 .await
                             {
                                 warn!(
@@ -1120,7 +1127,7 @@ where
                                 asset_id,
                                 quotes_added: 0,
                                 status: SyncStatus::Failed,
-                                error: Some(format!("Storage error: {}", e)),
+                                error: Some(format!("{STORAGE_ERROR_PREFIX} {e}")),
                                 skip_reason: None,
                             }
                         }

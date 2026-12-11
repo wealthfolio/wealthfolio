@@ -21,6 +21,7 @@
   },
   "status": {
     "syncError": "동기화 오류",
+    "updateNeeded": "업데이트 필요",
     "syncPaused": "동기화 일시 중지됨",
     "synced": "동기화됨",
     "syncing": "동기화 중",
@@ -238,7 +239,8 @@
     "retryHint": {
       "transfer": "교체된 항목이 없습니다. 전송을 다시 시도할 수 있습니다.",
       "consent": "교체된 항목이 없습니다. 다시 시도하면 승인을 다시 요청합니다.",
-      "new_attempt": "교체된 항목이 없습니다. 처음부터 다시 시작하여 다른 기기의 최신 사본을 사용하세요."
+      "new_attempt": "교체된 항목이 없습니다. 처음부터 다시 시작하여 다른 기기의 최신 사본을 사용하세요.",
+      "schema_older": "교체된 항목이 없습니다. 다른 기기에서 Wealthfolio를 업데이트한 다음 이 기기의 페어링을 해제하고 다시 페어링하세요."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "기기 동기화에는 활성 구독이 필요합니다",
@@ -246,6 +248,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "제한 시간 내에 최신 사본이 준비되지 않았습니다",
       "SNAPSHOT_UNAVAILABLE": "다른 기기의 사본을 더 이상 사용할 수 없습니다",
       "SNAPSHOT_SCHEMA_NEWER": "설정을 완료하려면 앱을 업데이트하세요",
+      "SNAPSHOT_SCHEMA_OLDER": "이 기기에는 최신 사본이 필요합니다",
       "SNAPSHOT_INVALID": "전송된 데이터를 확인할 수 없습니다",
       "TRANSFER_FAILED": "전송이 완료되지 않았습니다",
       "BACKUP_FAILED": "백업이 완료되지 않았습니다",

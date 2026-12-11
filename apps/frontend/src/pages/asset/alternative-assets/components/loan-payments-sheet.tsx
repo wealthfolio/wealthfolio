@@ -7,6 +7,7 @@ import { Sheet, SheetDescription, SheetTitle } from "@wealthfolio/ui/components/
 import { linkLoanPayment, searchActivities } from "@/adapters";
 import type { PaymentAllocation } from "@/adapters/shared/alternative-assets";
 import { useAccounts } from "@/hooks/use-accounts";
+import { activityTexts } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { formatDateISO } from "@/lib/utils";
@@ -158,32 +159,36 @@ export function LoanPaymentsSheet({
                   })}
                 </p>
               ) : (
-                candidates.map((activity) => (
-                  <div
-                    key={activity.id}
-                    className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
-                  >
-                    <span className="min-w-0 truncate">
-                      {day(activityDay(activity, settings?.timezone))}
-                      {activity.comment ? ` · ${activity.comment}` : ""}
-                    </span>
-                    <span className="flex items-center gap-3">
-                      <span className="tabular-nums">
-                        {formatAmount(Math.abs(Number(activity.amount ?? 0)), currency)}
+                candidates.map((activity) => {
+                  const texts = activityTexts(activity.description, activity.comment);
+                  const text = texts.description ?? texts.note;
+                  return (
+                    <div
+                      key={activity.id}
+                      className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+                    >
+                      <span className="min-w-0 truncate">
+                        {day(activityDay(activity, settings?.timezone))}
+                        {text ? ` · ${text}` : ""}
                       </span>
-                      <Button
-                        size="xs"
-                        disabled={busy != null}
-                        onClick={() =>
-                          change(activity.id, { type: "link", loanId, appliesTo: dueDate })
-                        }
-                      >
-                        {busy === activity.id && <Spinner className="me-1 size-3" />}
-                        {t("asset:loanPayments.link")}
-                      </Button>
-                    </span>
-                  </div>
-                ))
+                      <span className="flex items-center gap-3">
+                        <span className="tabular-nums">
+                          {formatAmount(Math.abs(Number(activity.amount ?? 0)), currency)}
+                        </span>
+                        <Button
+                          size="xs"
+                          disabled={busy != null}
+                          onClick={() =>
+                            change(activity.id, { type: "link", loanId, appliesTo: dueDate })
+                          }
+                        >
+                          {busy === activity.id && <Spinner className="me-1 size-3" />}
+                          {t("asset:loanPayments.link")}
+                        </Button>
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </section>
           )}

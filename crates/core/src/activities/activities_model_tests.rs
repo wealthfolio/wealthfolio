@@ -67,6 +67,7 @@ mod tests {
 
     fn create_test_activity() -> Activity {
         Activity {
+            description: None,
             id: "test-id".to_string(),
             account_id: "account-1".to_string(),
             asset_id: Some("AAPL".to_string()),
@@ -306,6 +307,8 @@ mod tests {
 
     fn create_test_new_activity() -> NewActivity {
         NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "account-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -648,6 +651,7 @@ mod tests {
 
     fn create_test_activity_update() -> ActivityUpdate {
         ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-1".to_string(),
@@ -982,6 +986,8 @@ mod tests {
     #[test]
     fn test_new_activity_symbol_helpers() {
         let activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("a1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -1019,6 +1025,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_preserves_asset_resolution_inputs() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: Some("imp-1".to_string()),
             date: "2024-01-15".to_string(),
             symbol: "AZN".to_string(),
@@ -1073,6 +1081,8 @@ mod tests {
         // Regression: issue #927 — external transfer from CSV import was losing the
         // `is_external` flag because `From<ActivityImport>` hard-coded `metadata: None`.
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -1169,6 +1179,8 @@ mod tests {
     fn test_activity_import_to_new_activity_preserves_credit_boundary_metadata() {
         for (subtype, is_external) in [("REFUND", true), ("BONUS", false)] {
             let import = ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
                 symbol: String::new(),
@@ -1222,6 +1234,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_omits_metadata_when_not_external() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -1267,6 +1281,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_ignores_external_flag_for_non_transfers() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),

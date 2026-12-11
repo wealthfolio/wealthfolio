@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::budget::BudgetGroup;
+use crate::payees::PayeeSummary;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +17,11 @@ pub struct SpendingInsightRequest {
     pub compare_end_date: Option<String>,
     /// Defaults to the user's opted-in spending accounts.
     pub account_ids: Option<Vec<String>>,
+    /// Only transactions with any of these payees; `__none__` is those
+    /// without one. Budgets are not filtered, so they no longer compare with
+    /// what was spent.
+    #[serde(default)]
+    pub payee_ids: Option<Vec<String>>,
     /// Defaults to `Prior` (matched-size window immediately preceding).
     pub compare: Option<CompareMode>,
 }
@@ -181,6 +187,34 @@ pub struct CategoryBreakdownRow {
     pub count: u32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeTotal {
+    pub amount: f64,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeInsight {
+    pub payee: PayeeSummary,
+    #[serde(flatten)]
+    pub total: PayeeTotal,
+}
+
+/// The payees of one direction. The top payees, the rest of them and the
+/// transactions without a payee add up to the headline.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopPayees {
+    /// Highest amount first.
+    pub top: Vec<PayeeInsight>,
+    pub other: PayeeTotal,
+    /// How many payees `other` has.
+    pub other_payees: usize,
+    pub unassigned: PayeeTotal,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DayBucket {
@@ -245,6 +279,12 @@ pub struct SpendingInsight {
     pub income_breakdown: Vec<CategoryBreakdownRow>,
     #[serde(default)]
     pub savings_breakdown: Vec<CategoryBreakdownRow>,
+    /// Adds up to `headline.spent`.
+    #[serde(default)]
+    pub spending_payees: TopPayees,
+    /// Adds up to `headline.income`.
+    #[serde(default)]
+    pub income_payees: TopPayees,
     pub by_day: Vec<DayBucket>,
     pub by_day_by_category: Vec<DayCategoryBucket>,
     pub by_month: Vec<MonthBucket>,

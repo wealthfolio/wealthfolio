@@ -1,0 +1,7 @@
+transaction_date,account_name,transaction_type,status,merchant,amount,currency,notes,category,tags
+2026-02-03,Wealthsimple credit card,Purchase,Completed,Corner Grocer,-42.18,CAD,,Groceries,
+2026-02-03,Wealthsimple credit card,Purchase,Completed,Corner Grocer,-42.18,CAD,,Groceries,
+2026-02-05,Wealthsimple credit card,Refund,Completed,Hardware Depot,15.00,CAD,,Home and auto,
+2026-02-10,Wealthsimple credit card,Payment,Completed,,250.00,CAD,,Uncategorized,
+2026-02-12,Wealthsimple credit card,Purchase,Completed,Night Train Cafe,-6.50,CAD,,Coffee,
+2026-02-14,Wealthsimple credit card,Purchase,Pending,Harbour Hotel,-180.00,CAD,,Hotels,

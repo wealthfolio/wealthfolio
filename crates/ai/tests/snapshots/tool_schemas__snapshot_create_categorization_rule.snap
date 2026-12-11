@@ -15,6 +15,9 @@ expression: snapshot
       "categoryKey": {
         "type": "string"
       },
+      "matchPayeeId": {
+        "type": "string"
+      },
       "matchType": {
         "enum": [
           "contains",
@@ -30,15 +33,17 @@ expression: snapshot
       "pattern": {
         "type": "string"
       },
+      "payeeId": {
+        "type": "string"
+      },
+      "payeeName": {
+        "type": "string"
+      },
       "taxonomyId": {
         "type": "string"
       }
     },
-    "required": [
-      "pattern",
-      "taxonomyId",
-      "categoryKey"
-    ],
+    "required": [],
     "type": "object"
   }
 }

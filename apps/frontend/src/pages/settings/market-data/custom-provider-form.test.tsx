@@ -10,7 +10,12 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Asset } from "@/lib/types";
-import type { CustomProviderWithSources, NewCustomProvider } from "@/lib/types/custom-provider";
+import type {
+  CustomProviderWithSources,
+  NewCustomProvider,
+  TestSourceRequest,
+  TestSourceResult,
+} from "@/lib/types/custom-provider";
 import { CustomProviderForm } from "./custom-provider-form";
 
 const createProvider = vi.fn();
@@ -157,6 +162,42 @@ describe("CustomProviderForm", () => {
       }),
     ]);
   }, 10_000);
+
+  it("keeps the public-only policy for both preview requests", async () => {
+    const provider: CustomProviderWithSources = {
+      id: "fund",
+      name: "Fund",
+      description: "",
+      enabled: true,
+      priority: 50,
+      useAsFallback: false,
+      sources: [
+        {
+          id: "fund:latest",
+          providerId: "fund",
+          kind: "latest",
+          format: "json",
+          url: "https://funds.example.com/nav",
+          pricePath: "$.price",
+          publicOnly: true,
+        },
+      ],
+    };
+    testSource.mockImplementationOnce(
+      (_request: TestSourceRequest, callbacks: { onSuccess: (result: TestSourceResult) => void }) =>
+        callbacks.onSuccess({ success: true, rawResponse: '{"price":42}' }),
+    );
+    render(<CustomProviderForm open onOpenChange={vi.fn()} provider={provider} />);
+
+    setInputValue(screen.getByPlaceholderText("e.g. AAPL"), "AAPL");
+    fireEvent.click(screen.getByRole("button", { name: /^fetch$/i }));
+    fireEvent.click((await screen.findByText('"price"')).closest('[role="button"]')!);
+    await waitFor(() => expect(testSource).toHaveBeenCalledTimes(2));
+
+    for (const [request] of testSource.mock.calls) {
+      expect(request).toMatchObject({ publicOnly: true });
+    }
+  });
 
   it("shows body-only identity inputs and passes them to the source tester", async () => {
     const user = userEvent.setup();

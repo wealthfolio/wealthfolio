@@ -4,6 +4,7 @@ import { ImportFormat, ImportMappingData, type SymbolSearchResult } from "@/lib/
 import { quoteModeFromSearchResult } from "@/lib/asset-utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { saveAccountImportMapping, logger } from "@/adapters";
+import { LEGACY_COMMENT_IMPORT_FIELD } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { createDefaultActivityMapping } from "../utils/default-activity-template";
@@ -11,6 +12,7 @@ import { normalizeActivityLabel } from "../utils/activity-type-mapping";
 import {
   DEFAULT_ACTIVITY_IMPORT_PROFILE,
   isTransactionImportProfile,
+  isImportedPayeeHeader,
   sanitizeFieldMappingsForImportProfile,
   type ActivityImportProfile,
 } from "../utils/activity-import-profile";
@@ -215,11 +217,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "account_number",
     "acct",
   ],
-  [ImportFormat.COMMENT]: [
-    "comment",
-    "comments",
-    "note",
-    "notes",
+  [ImportFormat.DESCRIPTION]: [
     "description",
     "transaction description",
     "transactiondescription",
@@ -227,6 +225,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "remarks",
     "details",
   ],
+  [ImportFormat.NOTES]: ["notes", "note", "comment", "comments"],
   [ImportFormat.FX_RATE]: [
     "fxrate",
     "fx rate",
@@ -266,7 +265,7 @@ const TRANSACTION_COLUMN_ALIASES: Partial<Record<ImportFormat, string[]>> = {
     "paid out",
     "paid in",
   ],
-  [ImportFormat.COMMENT]: [
+  [ImportFormat.PAYEE]: [
     "merchant",
     "merchant name",
     "payee",
@@ -274,8 +273,8 @@ const TRANSACTION_COLUMN_ALIASES: Partial<Record<ImportFormat, string[]>> = {
     "vendor",
     "name",
     "transaction name",
-    "narrative",
   ],
+  [ImportFormat.DESCRIPTION]: ["narrative"],
 };
 
 /**
@@ -322,7 +321,7 @@ function headerIsBlockedForField(header: string, field: ImportFormat): boolean {
   return normalized.includes("market value") || compact.includes("marketvalue");
 }
 
-function headerMatchesCanonicalField(header: string, field: ImportFormat): boolean {
+function headerMatchesCanonicalField(header: string, field: string): boolean {
   return header.trim().toLowerCase() === field.toLowerCase();
 }
 
@@ -333,16 +332,43 @@ function headerMatchesCanonicalField(header: string, field: ImportFormat): boole
 export function initializeColumnMapping(
   headerRow: string[],
   profile: ActivityImportProfile = DEFAULT_ACTIVITY_IMPORT_PROFILE,
+  /** Fields and headers a saved mapping already holds; detection skips them. */
+  saved: { fields?: ReadonlySet<string>; headers?: ReadonlySet<string> } = {},
 ): Partial<Record<ImportFormat, string>> {
   const initialMapping: Partial<Record<ImportFormat, string>> = {};
-  const usedHeaders = new Set<string>();
+  const usedHeaders = new Set<string>(saved.headers);
 
-  const fields = profile.visibleMappingFields;
+  const fields = profile.visibleMappingFields.filter((field) => !saved.fields?.has(field));
+
+  // Wealthfolio's own export has both names of a payee: only the one the
+  // source gave is imported, so a renamed payee does not come back as one.
+  // In every profile: see sanitizeFieldMappingsForImportProfile.
+  if (!saved.fields?.has(ImportFormat.PAYEE)) {
+    const importedPayee = headerRow.find(
+      (header) => !usedHeaders.has(header) && isImportedPayeeHeader(header),
+    );
+    if (importedPayee) {
+      initialMapping[ImportFormat.PAYEE] = importedPayee;
+      usedHeaders.add(importedPayee);
+    }
+  }
 
   // Pass 1: Reserve canonical field names before considering any aliases.
+  // Not for the description and the payee: each takes the first of its
+  // headers in file order, as the comment field they replaced did, so the
+  // lookup for a file imported before has the text its duplicate keys hashed
+  // (a "Memo" column before "Description", a "Name" column before "Payee").
+  // The notes reserve "Comment", as that field did, and not "Notes": the
+  // lookup for those files finds them by the note the comment field took.
   for (const field of fields) {
+    if (field === ImportFormat.DESCRIPTION || field === ImportFormat.PAYEE) continue;
     const match = headerRow.find(
-      (header) => !usedHeaders.has(header) && headerMatchesCanonicalField(header, field),
+      (header) =>
+        !usedHeaders.has(header) &&
+        headerMatchesCanonicalField(
+          header,
+          field === ImportFormat.NOTES ? LEGACY_COMMENT_IMPORT_FIELD : field,
+        ),
     );
 
     if (match) {
@@ -369,9 +395,17 @@ export function initializeColumnMapping(
     }
   }
 
+  // A header that only contains a payee word ("Merchant Category", "Bank
+  // Name") names the payee only in a file without a description.
+  const isLoosePayeeMatch = (field: ImportFormat) =>
+    field === ImportFormat.PAYEE &&
+    Boolean(
+      initialMapping[ImportFormat.DESCRIPTION] || saved.fields?.has(ImportFormat.DESCRIPTION),
+    );
+
   // Pass 3: Word-boundary contains (catches "Trade Date (UTC)" → alias "trade date")
   for (const field of fields) {
-    if (initialMapping[field]) continue;
+    if (initialMapping[field] || isLoosePayeeMatch(field)) continue;
     const aliases = aliasesForField(field, profile);
 
     const match = headerRow.find((header) => {
@@ -396,7 +430,7 @@ export function initializeColumnMapping(
 
   // Pass 4: Substring contains for aliases ≥ 4 chars (catches "transactiondate_utc")
   for (const field of fields) {
-    if (initialMapping[field]) continue;
+    if (initialMapping[field] || isLoosePayeeMatch(field)) continue;
     const aliases = aliasesForField(field, profile);
 
     const match = headerRow.find((header) => {
@@ -418,6 +452,35 @@ export function initializeColumnMapping(
   return initialMapping;
 }
 
+/** Columns that together only Wealthfolio's own activity export has. */
+const OWN_EXPORT_HEADERS = ["accountId", "activityType", "comment", "description"];
+
+/**
+ * A mapping saved for the old comment field fills the description, but
+ * Wealthfolio's own export now has both texts: its "comment" column is the
+ * note. Read as the description, it would lose the real one and import every
+ * row again, as the keys would hash the note.
+ */
+function withOwnExportTexts(
+  headers: string[],
+  saved: Record<string, string | string[]> | undefined,
+): Record<string, string | string[]> | undefined {
+  const { [LEGACY_COMMENT_IMPORT_FIELD]: legacyComment, ...rest } = saved ?? {};
+  if (
+    legacyComment === undefined ||
+    rest[ImportFormat.DESCRIPTION] !== undefined ||
+    ![legacyComment].flat().includes("comment") ||
+    !OWN_EXPORT_HEADERS.every((header) => headers.includes(header))
+  ) {
+    return saved;
+  }
+  return {
+    ...rest,
+    [ImportFormat.DESCRIPTION]: "description",
+    [ImportFormat.NOTES]: rest[ImportFormat.NOTES] ?? "comment",
+  };
+}
+
 /**
  * Pure computation: auto-detect field mappings from headers, then merge with saved mappings.
  * Saved mappings take precedence; stale entries (pointing to missing headers) are filtered out.
@@ -427,8 +490,36 @@ export function computeFieldMappings(
   savedFieldMappings?: Record<string, string | string[]>,
   profile: ActivityImportProfile = DEFAULT_ACTIVITY_IMPORT_PROFILE,
 ): Record<string, string | string[]> {
-  const autoDetected = initializeColumnMapping(headers, profile);
   const headerSet = new Set(headers);
+
+  // Saved mappings that still point at headers in the file. They win, and
+  // detection skips the headers they claim: a saved comment mapping to
+  // "Comment" fills the description and must not also fill the notes.
+  const saved: Record<string, string | string[]> = {};
+  const claimedHeaders = new Set<string>();
+  for (const [field, header] of Object.entries(
+    sanitizeFieldMappingsForImportProfile(withOwnExportTexts(headers, savedFieldMappings), profile),
+  )) {
+    // Set to Ignore: kept so, and not detected again.
+    if (header === "") {
+      saved[field] = "";
+      continue;
+    }
+    if (!header) continue;
+    // Keep a fallback array if at least one of its headers exists in the CSV.
+    const present = Array.isArray(header)
+      ? header.some((h) => headerSet.has(h))
+      : headerSet.has(header);
+    if (!present) continue;
+    saved[field] = header;
+    [header].flat().forEach((h) => claimedHeaders.add(h));
+  }
+  const savedFields = new Set(Object.keys(saved));
+
+  const autoDetected = initializeColumnMapping(headers, profile, {
+    fields: savedFields,
+    headers: claimedHeaders,
+  });
 
   // Start with auto-detected (all values are defined)
   const result: Record<string, string | string[]> = {};
@@ -440,11 +531,13 @@ export function computeFieldMappings(
   const amountHeader = autoDetected[ImportFormat.AMOUNT];
   if (
     isTransactionImportProfile(profile) &&
+    !savedFields.has(ImportFormat.AMOUNT) &&
     (!amountHeader || !headerMatchesCanonicalField(amountHeader, ImportFormat.AMOUNT))
   ) {
     const amountAliases = aliasesForField(ImportFormat.AMOUNT, profile);
     const amountHeaders = headers.filter(
       (header) =>
+        !claimedHeaders.has(header) &&
         !headerIsBlockedForField(header, ImportFormat.AMOUNT) &&
         headerMatchesAliases(header, amountAliases),
     );
@@ -453,24 +546,7 @@ export function computeFieldMappings(
     }
   }
 
-  // Merge saved mappings on top (only entries pointing to headers that still exist)
-  if (savedFieldMappings) {
-    for (const [field, header] of Object.entries(
-      sanitizeFieldMappingsForImportProfile(savedFieldMappings, profile),
-    )) {
-      if (header === "") {
-        result[field] = "";
-      } else if (Array.isArray(header)) {
-        // Keep fallback array if at least one header exists in the CSV
-        if (header.some((h) => headerSet.has(h))) {
-          result[field] = header;
-        }
-      } else if (headerSet.has(header)) {
-        result[field] = header;
-      }
-    }
-  }
-
+  Object.assign(result, saved);
   return sanitizeFieldMappingsForImportProfile(result, profile);
 }
 

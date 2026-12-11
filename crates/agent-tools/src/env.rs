@@ -17,9 +17,13 @@ use wealthfolio_core::{
     health::{HealthServiceTrait, HealthStatus},
     limits::ContributionLimitServiceTrait,
     portfolio::{
-        allocation::AllocationServiceTrait, holdings::HoldingsServiceTrait,
-        income::IncomeServiceTrait, net_worth::NetWorthServiceTrait,
-        performance::PerformanceServiceTrait, snapshot::SnapshotServiceTrait,
+        allocation::AllocationServiceTrait,
+        allocation_targets::{AllocationTargetServiceTrait, DriftServiceTrait},
+        holdings::HoldingsServiceTrait,
+        income::IncomeServiceTrait,
+        net_worth::NetWorthServiceTrait,
+        performance::PerformanceServiceTrait,
+        snapshot::SnapshotServiceTrait,
         valuation::ValuationServiceTrait,
     },
     portfolios::PortfolioServiceTrait,
@@ -108,6 +112,13 @@ pub trait AgentEnvironment: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Hosts with a custom-provider service can configure public feeds through MCP.
+    fn custom_provider_service(
+        &self,
+    ) -> Option<Arc<wealthfolio_core::custom_provider::CustomProviderService>> {
+        None
+    }
+
     /// Queue a portfolio job that syncs market data with `mode`, then brings
     /// valuations up to date: the job the app's price refresh buttons start,
     /// with the host's one-at-a-time lock and retries. Returns once the job
@@ -120,6 +131,21 @@ pub trait AgentEnvironment: Send + Sync {
         Err(wealthfolio_core::Error::Unexpected(
             "Refreshing market data is not available in this environment".to_string(),
         ))
+    }
+
+    /// The payee catalog, for creating, renaming, merging and deleting
+    /// payees. The default has none, so the tools that need it report that
+    /// this environment cannot run them.
+    fn payee_service(&self) -> Option<Arc<wealthfolio_spending::payees::PayeeService>> {
+        None
+    }
+
+    /// Recurring payments: what is found, what the user saved, and their
+    /// decisions. The default has none, as for [`Self::payee_service`].
+    fn subscription_service(
+        &self,
+    ) -> Option<Arc<wealthfolio_spending::recurring::SubscriptionService>> {
+        None
     }
 
     /// The snapshot service, for reading and saving holdings snapshots. The
@@ -139,6 +165,18 @@ pub trait AgentEnvironment: Send + Sync {
     /// The alternative asset service, for creating alternative assets and
     /// liabilities. The default has none, as for [`Self::snapshot_service`].
     fn alternative_asset_service(&self) -> Option<Arc<dyn AlternativeAssetServiceTrait>> {
+        None
+    }
+
+    /// The allocation target service, for reading the user's targets. The
+    /// default has none, as for [`Self::snapshot_service`].
+    fn allocation_target_service(&self) -> Option<Arc<dyn AllocationTargetServiceTrait>> {
+        None
+    }
+
+    /// The drift service, for comparing holdings with an allocation target.
+    /// The default has none, as for [`Self::snapshot_service`].
+    fn drift_service(&self) -> Option<Arc<dyn DriftServiceTrait>> {
         None
     }
 

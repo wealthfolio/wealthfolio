@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 wealthfolio-http = { workspace = true }
 wealthfolio-core = { workspace = true }
+wealthfolio-spending = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

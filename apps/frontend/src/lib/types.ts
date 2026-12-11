@@ -179,6 +179,8 @@ export interface Activity {
 
   // Metadata
   notes?: string;
+  /** The source's statement text, which the user can edit; `notes` is their own note. */
+  description?: string | null;
   metadata?: Record<string, unknown>;
 
   /**
@@ -281,6 +283,8 @@ export interface ActivityDetails {
   currency: string;
   needsReview: boolean;
   comment?: string;
+  /** The source's statement text; `comment` is the user's note. */
+  description?: string | null;
   fxRate?: string | null;
   createdAt: Date;
   assetId: string;
@@ -383,6 +387,10 @@ export interface ActivityCreate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** The statement's text. */
+  description?: string | null;
+  /** The other party's name as the source gives it. */
+  payee?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -420,6 +428,8 @@ export interface ActivityUpdate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** Omit to keep the stored description; null or "" clears it. */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -465,6 +475,8 @@ export interface InternalTransferPairRequest {
    */
   fxRate?: string | number | null;
   notes?: string | null;
+  /** Set on both legs of a new pair; an edit changes `editedActivityId` only. */
+  description?: string | null;
   transferMode?: "cash";
 }
 
@@ -658,7 +670,7 @@ export interface ParseError {
 /**
  * Result of parsing a CSV file.
  */
-export interface ParsedCsvResult {
+export interface ParsedStatement {
   /** Headers extracted from the CSV */
   headers: string[];
   /** Data rows (each row is an array of string values) */
@@ -669,6 +681,129 @@ export interface ParsedCsvResult {
   errors: ParseError[];
   /** Total number of data rows (excluding headers and skipped rows) */
   rowCount: number;
+  /** Built-in importers (by id) that recognize the file. */
+  detectedImporters?: string[];
+  /**
+   * Set when the file is a typed statement rather than a CSV; the headers and
+   * rows are then a read-only view of its records.
+   */
+  format?: StatementFormat;
+  /** Another export from a built-in importer's source, which it doesn't read. */
+  unsupportedStatement?: UnsupportedStatement;
+  /** A typed statement's accounts in file order; absent for a table. */
+  statementAccounts?: StatementAccount[];
+}
+
+/** A file from a built-in importer's source that the importer doesn't read. */
+export interface UnsupportedStatement {
+  /** The importer's id. */
+  importer: string;
+  /** What the file is, such as `schwabEquityAwards`. */
+  kind: string;
+}
+
+/** An account a typed statement holds transactions for. */
+export interface StatementAccount {
+  /** The account number as the statement writes it. */
+  reference: string;
+  transactionCount: number;
+}
+
+/** Typed statement formats the parse call can report. */
+export type StatementFormat = "ofx";
+
+/** A template's mapping as the statement interpreter reads it. */
+export interface StatementMapping {
+  fieldMappings: Record<string, string | string[] | undefined>;
+  activityMappings: Record<string, string[] | undefined>;
+  symbolMappings: Record<string, string | undefined>;
+  symbolMappingMeta?: Record<
+    string,
+    | {
+        exchangeMic?: string;
+        symbolName?: string;
+        quoteCcy?: string;
+        instrumentType?: string;
+        quoteMode?: string;
+        providerId?: string;
+        providerSymbol?: string;
+      }
+    | undefined
+  >;
+  /** Rows the user left out in the mapping step. */
+  skippedRowIndexes?: readonly number[];
+  /** Transaction-only profiles leave the asset columns unread. */
+  ignoreAssetFields?: boolean;
+}
+
+/** How to read a statement file; the file itself is sent alongside. */
+export interface InterpretStatementRequest {
+  parseConfig: ParseConfig;
+  mapping: StatementMapping;
+  /** The user's IANA timezone; dates without a zone are placed in it. */
+  timezone?: string;
+  /** A built-in importer to read the file with, instead of the mapping. */
+  importer?: string;
+}
+
+/** One row as the statement interpreter read it. Numbers are decimal strings. */
+export interface InterpretedActivity {
+  sourceRow: number;
+  lineNumber: number | null;
+  /** An ISO 8601 UTC instant, or the date cell as written when unread. */
+  date: string;
+  activityType: string | null;
+  subtype: string | null;
+  symbol: string | null;
+  symbolName: string | null;
+  isin: string | null;
+  instrumentType: string | null;
+  exchangeMic: string | null;
+  quoteCcy: string | null;
+  quoteMode: string | null;
+  providerId: string | null;
+  providerSymbol: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  amount: string | null;
+  fee: string | null;
+  tax: string | null;
+  fxRate: string | null;
+  /** The row's currency; null when the file gives none. */
+  currency: string | null;
+  /** The statement's account reference, as written. */
+  accountId: string | null;
+  /** The statement's text, as the file gives it; "" when its column is blank. */
+  description: string | null;
+  /** The payee's name, as the file gives it; "" when its column is blank. */
+  payee: string | null;
+  comment: string | null;
+  isExternal: boolean | null;
+  /** The file's own id for the row, scoped to its account; null when it has none. */
+  sourceRecordId: string | null;
+}
+
+export type StatementDiagnostic =
+  | {
+      kind: "skipped";
+      sourceRow: number;
+      reason:
+        | "mappedToSkip"
+        | "skippedByUser"
+        | "cancelsOut"
+        | "combinedIntoSplit"
+        | "pending"
+        | "summaryRow";
+    }
+  | { kind: "unknownType"; sourceRow: number; raw: string }
+  | { kind: "unsupportedInput" }
+  | { kind: "invalidNumber"; sourceRow: number; field: string }
+  /** A record that corrects or deletes an earlier one; it is not applied. */
+  | { kind: "correction"; sourceRow: number; action: string; correctedId: string };
+
+export interface InterpretedStatement {
+  activities: InterpretedActivity[];
+  diagnostics: StatementDiagnostic[];
 }
 
 export interface SymbolSearchResult {
@@ -1008,17 +1143,28 @@ export interface Asset {
   updatedAt: string; // ISO date string
 }
 
-/** One row of the custom-logo index (no image bytes). */
-export interface AssetLogoSummary {
-  assetId: string;
+/** The kinds of record that can own an uploaded image. */
+export type EntityImageType = "asset" | "platform" | "account" | "goal" | "payee";
+/** `logo` is a square PNG (assets, platforms, accounts, payees); `cover` a wide JPEG (goals). */
+export type EntityImageRole = "logo" | "cover";
+
+/** Index entry for an uploaded image (no bytes). */
+export interface EntityImageSummary {
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
+  /** The asset's display code; assets only. */
   displayCode: string | null;
   sha256: string;
   updatedAt: string;
 }
 
-/** A custom logo override for an asset, including the PNG bytes as base64. */
-export interface AssetLogo {
-  assetId: string;
+/** An uploaded image with its bytes as base64. */
+export interface EntityImage {
+  id: string;
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
   mimeType: string;
   dataBase64: string;
   sha256: string;
@@ -1026,10 +1172,6 @@ export interface AssetLogo {
   height: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface UpsertAssetLogoInput {
-  dataBase64: string;
 }
 
 export interface Quote {
@@ -1582,6 +1724,15 @@ export interface PerformanceAttribution {
   residual: number;
 }
 
+/** Why a risk ratio is missing. */
+export type RiskRatioNote =
+  | "UNDER_A_YEAR"
+  | "INCOMPLETE_HISTORY"
+  | "NO_DRAWDOWN"
+  | "NO_VOLATILITY"
+  | "NO_LOSSES"
+  | "TOTAL_LOSS";
+
 export interface PerformanceRisk {
   volatility?: number | null;
   maxDrawdown?: number | null;
@@ -1589,6 +1740,18 @@ export interface PerformanceRisk {
   troughDate?: string | null;
   recoveryDate?: string | null;
   drawdownDurationDays?: number | null;
+  /** Yearly time-weighted return over the max drawdown; from one year of history. */
+  calmarRatio?: number | null;
+  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  sharpeRatio?: number | null;
+  /** Yearly time-weighted return over the volatility of the losses only. */
+  sortinoRatio?: number | null;
+  /** Why each ratio is missing, when the risk figures were computed. */
+  calmarUnavailableReason?: RiskRatioNote | null;
+  sharpeUnavailableReason?: RiskRatioNote | null;
+  sortinoUnavailableReason?: RiskRatioNote | null;
+  /** Number of returns the risk figures are computed from. */
+  periodCount?: number | null;
 }
 
 export interface PerformanceDataQuality {
@@ -1602,6 +1765,40 @@ export interface PerformanceSummaryScope {
 }
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
+
+export type RealizedSaleKind =
+  | "SELL"
+  | "BUY"
+  | "TRANSFER_IN"
+  | "OPTION_EXPIRY"
+  | "RETURN_OF_CAPITAL";
+
+/** One activity that closed lots, with the slices it closed added up. */
+export interface RealizedSale {
+  activityId: string;
+  accountId: string;
+  assetId: string;
+  symbol?: string | null;
+  assetName?: string | null;
+  kind: RealizedSaleKind;
+  date: string;
+  quantity: number;
+  /** In the scope's base currency; null when a slice has no known base amount. */
+  costBasis?: number | null;
+  proceeds?: number | null;
+  realizedGain?: number | null;
+  costBasisMethod: string;
+}
+
+export interface RealizedSales {
+  currency: string;
+  /** Newest first. */
+  sales: RealizedSale[];
+  /** Accounts in the scope whose lots come from holdings snapshots, not activities. */
+  holdingsAccountCount: number;
+  /** Accounts whose sales may be missing or out of date, as Holdings reports them. */
+  incompleteAccounts: IncompleteHoldingsAccount[];
+}
 
 export interface NewAsset {
   id?: string;
@@ -1715,8 +1912,8 @@ export type ExternalUpdateSource =
   | { kind: "flatpak" }
   | { kind: "packageManager" };
 
-// Platform/Broker type
-export interface Platform {
+// Institution/Broker type
+export interface Institution {
   id: string;
   name: string | null;
   url: string;

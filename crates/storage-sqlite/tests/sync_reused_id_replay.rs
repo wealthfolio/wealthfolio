@@ -540,6 +540,8 @@ fn preset_rule_inputs() -> Vec<NewCategorizationRule> {
         priority: 0,
         is_global: true,
         account_id: None,
+        payee_id: None,
+        match_payee_id: None,
         preset_id: Some("ca".to_string()),
         preset_rule_key: Some(key.to_string()),
         preset_version: Some("1".to_string()),

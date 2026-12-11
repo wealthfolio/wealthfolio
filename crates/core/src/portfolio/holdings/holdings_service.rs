@@ -39,8 +39,8 @@ use std::sync::{Arc, RwLock};
 
 use super::holdings_accounting::{apply_history, snapshot_cost, translate};
 use super::{
-    HoldingsRead, HoldingsScope, HoldingsValuationServiceTrait, IncompleteHoldingsAccount,
-    CALCULATION_REQUIRED,
+    realized_sales, HoldingsRead, HoldingsScope, HoldingsValuationServiceTrait,
+    IncompleteHoldingsAccount, RealizedSales, CALCULATION_REQUIRED,
 };
 
 #[async_trait]
@@ -159,6 +159,20 @@ pub trait HoldingsServiceTrait: Send + Sync {
         snapshot: &snapshot::AccountStateSnapshot,
         base_currency: &str,
     ) -> Result<Vec<Holding>>;
+
+    /// The sales of these accounts after `start_date` (when given) up to and
+    /// including `end_date` (today when absent), in the base currency.
+    async fn get_realized_sales(
+        &self,
+        _account_ids: &[String],
+        _base_currency: &str,
+        _start_date: Option<NaiveDate>,
+        _end_date: Option<NaiveDate>,
+    ) -> Result<RealizedSales> {
+        Err(CoreError::Unexpected(
+            "realized sales need the holdings read store".to_string(),
+        ))
+    }
 }
 
 #[derive(Clone)]
@@ -333,19 +347,7 @@ impl HoldingsService {
                 // A due or running calculation does not hide the account: its
                 // last calculated holdings are returned and it is reported as
                 // pending until the job's completion refreshes the read.
-                let pending =
-                    read.position_pending(id, read.day)
-                        .then(|| IncompleteHoldingsAccount {
-                            account_id: id.clone(),
-                            status: "pending",
-                            reason_code: if read.accounting_unready(id, read.day) {
-                                CALCULATION_REQUIRED
-                            } else if read.day_advance_pending(id, read.day) {
-                                "DAY_ADVANCE_PENDING"
-                            } else {
-                                "PROJECTION_PENDING"
-                            },
-                        });
+                let pending = read.pending_account(id, read.day);
                 match Self::prepare_read(
                     &read,
                     &converter,
@@ -400,7 +402,7 @@ impl HoldingsService {
                 }
             }
             scope.holdings = if aggregate {
-                merge_holdings(holdings, &scope_id)?
+                merge_holdings(holdings, &scope_id, include_closed)?
             } else {
                 holdings
             };
@@ -466,6 +468,9 @@ impl HoldingsService {
             }
             return Ok(Vec::new());
         };
+        // Only positions the read shows need their asset. A hidden closed
+        // position without one is skipped: the read loads the asset of every
+        // account's positions, so no open row exists to fold it into.
         if snapshot.positions.values().any(|position| {
             (include_closed || !position.quantity.is_zero())
                 && !read.assets.contains_key(&position.asset_id)
@@ -478,7 +483,9 @@ impl HoldingsService {
             snapshot,
             base_currency,
             lots_asset,
-            include_closed,
+            // An aggregate keeps the history of accounts that closed an asset
+            // (`merge_holdings`), even when it hides closed positions.
+            include_closed || aggregate,
             read,
             aggregate,
             converter,
@@ -804,9 +811,20 @@ fn is_cash_dust(amount: Decimal) -> bool {
 
 impl HoldingsService {}
 
-fn merge_holdings(all_holdings: Vec<Holding>, aggregated_account_id: &str) -> Result<Vec<Holding>> {
+const CLOSED_KEY_PREFIX: &str = "CLOSED-";
+
+/// Merges account rows into one row per asset and lifecycle.
+///
+/// When closed positions are hidden, an asset's closed row adds its realized
+/// gains and income to the asset's open row, so the open row reports lifetime
+/// returns across the accounts, as one account's reopened position does.
+fn merge_holdings(
+    all_holdings: Vec<Holding>,
+    aggregated_account_id: &str,
+    include_closed: bool,
+) -> Result<Vec<Holding>> {
     // Merge by key: securities/alternatives → lifecycle + asset id; cash → local_currency.
-    // Open and closed positions for the same asset must remain distinct, and
+    // Open and closed positions for the same asset stay distinct rows, and
     // open long/short positions across accounts may legitimately net to zero.
     let mut merged: HashMap<String, Holding> = HashMap::new();
     for holding in all_holdings {
@@ -819,7 +837,7 @@ fn merge_holdings(all_holdings: Vec<Holding>, aggregated_account_id: &str) -> Re
                     .map(|i| i.id.clone())
                     .unwrap_or_else(|| holding.id.clone());
                 if holding.is_closed {
-                    format!("CLOSED-{}", asset_id)
+                    format!("{CLOSED_KEY_PREFIX}{asset_id}")
                 } else {
                     asset_id
                 }
@@ -836,11 +854,7 @@ fn merge_holdings(all_holdings: Vec<Holding>, aggregated_account_id: &str) -> Re
                 add_monetary(&mut acc.market_value, &holding.market_value);
                 add_optional_monetary(&mut acc.cost_basis, &holding.cost_basis);
                 add_optional_monetary(&mut acc.unrealized_gain, &holding.unrealized_gain);
-                add_optional_monetary(&mut acc.realized_gain, &holding.realized_gain);
-                add_optional_monetary(&mut acc.total_gain, &holding.total_gain);
-                add_optional_monetary(&mut acc.income, &holding.income);
-                add_optional_monetary(&mut acc.total_return, &holding.total_return);
-                add_optional_monetary(&mut acc.return_basis, &holding.return_basis);
+                add_lifetime_returns(acc, &holding);
                 add_optional_monetary(&mut acc.day_change, &holding.day_change);
                 add_optional_monetary(&mut acc.prev_close_value, &holding.prev_close_value);
                 if let Some(date) = holding.open_date {
@@ -862,6 +876,19 @@ fn merge_holdings(all_holdings: Vec<Holding>, aggregated_account_id: &str) -> Re
                 h.account_id = aggregated_account_id.to_string();
                 h.source_account_ids = vec![original_account_id];
                 vac.insert(h);
+            }
+        }
+    }
+
+    if !include_closed {
+        let closed: Vec<(String, Holding)> =
+            merged.extract_if(|_, holding| holding.is_closed).collect();
+        for (key, closed) in closed {
+            if let Some(open) = key
+                .strip_prefix(CLOSED_KEY_PREFIX)
+                .and_then(|asset_id| merged.get_mut(asset_id))
+            {
+                add_lifetime_returns(open, &closed);
             }
         }
     }
@@ -1024,6 +1051,15 @@ fn add_optional_monetary(acc: &mut Option<MonetaryValue>, other: &Option<Monetar
         (Some(a), Some(b)) => add_monetary(a, b),
         _ => *acc = Some(MonetaryValue::unavailable()),
     }
+}
+
+/// Adds a row's lifetime return figures and the basis they are measured on.
+fn add_lifetime_returns(acc: &mut Holding, other: &Holding) {
+    add_optional_monetary(&mut acc.realized_gain, &other.realized_gain);
+    add_optional_monetary(&mut acc.total_gain, &other.total_gain);
+    add_optional_monetary(&mut acc.income, &other.income);
+    add_optional_monetary(&mut acc.total_return, &other.total_return);
+    add_optional_monetary(&mut acc.return_basis, &other.return_basis);
 }
 
 fn apply_factor_to_monetary_value(value: &mut MonetaryValue, factor: Decimal) {
@@ -1290,6 +1326,43 @@ impl HoldingsServiceTrait for HoldingsService {
     async fn get_holdings(&self, account_id: &str, base_currency: &str) -> Result<Vec<Holding>> {
         self.get_holdings_with_options(account_id, base_currency, false)
             .await
+    }
+
+    async fn get_realized_sales(
+        &self,
+        account_ids: &[String],
+        base_currency: &str,
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+    ) -> Result<RealizedSales> {
+        // As the performance reads reject it.
+        if let (Some(start), Some(end)) = (start_date, end_date) {
+            if start > end {
+                return Err(CoreError::Validation(
+                    crate::errors::ValidationError::InvalidInput(
+                        "Start date must be before end date".to_string(),
+                    ),
+                ));
+            }
+        }
+        let store = self
+            .projection_store
+            .clone()
+            .ok_or_else(|| CoreError::Repository("holdings read store is not configured".into()))?;
+        let day = self.today_in_user_timezone();
+        let ids = account_ids.to_vec();
+        let base = base_currency.to_string();
+        blocking(move || {
+            let read = store.holdings_read(&ids, day, None)?;
+            Ok(realized_sales(
+                &read,
+                &ids,
+                start_date,
+                end_date.unwrap_or(day).min(day),
+                &base,
+            ))
+        })
+        .await
     }
 
     async fn get_holdings_with_options(
@@ -2634,6 +2707,7 @@ mod tests {
     ) -> Activity {
         let now = Utc::now();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.map(str::to_string),
@@ -5882,6 +5956,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn realized_sales_reject_a_start_after_the_end_as_performance_does() {
+        let service = test_service(AccountStateSnapshot::default(), Vec::new(), HashMap::new());
+
+        let result = service
+            .get_realized_sales(
+                &["acc-1".to_string()],
+                "USD",
+                NaiveDate::from_ymd_opt(2026, 6, 2),
+                NaiveDate::from_ymd_opt(2026, 6, 1),
+            )
+            .await;
+
+        assert!(matches!(result, Err(CoreError::Validation(_))));
+    }
+
+    #[tokio::test]
     async fn short_holding_percentages_use_absolute_signed_basis() {
         let account_id = "acc-1";
         let asset_id = "AAPL";
@@ -6191,6 +6281,203 @@ mod tests {
         assert_eq!(open.source_account_ids.len(), 2);
         assert_eq!(closed.quantity, Decimal::ZERO);
         assert_eq!(closed.source_account_ids, vec![closed_account.to_string()]);
+    }
+
+    fn closed_test_position(account_id: &str, asset_id: &str) -> Position {
+        let mut position = test_position(account_id, asset_id);
+        position.quantity = Decimal::ZERO;
+        position.average_cost = Decimal::ZERO;
+        position.total_cost_basis = Decimal::ZERO;
+        position
+    }
+
+    fn test_snapshot(account_id: &str, positions: Vec<Position>) -> AccountStateSnapshot {
+        AccountStateSnapshot {
+            account_id: account_id.to_string(),
+            currency: "USD".to_string(),
+            positions: positions
+                .into_iter()
+                .map(|position| (position.asset_id.clone(), position))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    // Issue #2862: an account sold the asset and another bought it. The open
+    // row must keep the first account's history, as the asset page does.
+    #[tokio::test]
+    async fn multi_account_open_rows_keep_history_of_accounts_that_closed_the_asset() {
+        let asset_id = "AAPL";
+        let closed_only_asset_id = "MSFT";
+        let closed_account = "closed";
+        let open_account = "open";
+        let snapshots_by_account = HashMap::from([
+            (
+                closed_account.to_string(),
+                test_snapshot(
+                    closed_account,
+                    vec![
+                        closed_test_position(closed_account, asset_id),
+                        closed_test_position(closed_account, closed_only_asset_id),
+                    ],
+                ),
+            ),
+            (
+                open_account.to_string(),
+                test_snapshot(open_account, vec![test_position(open_account, asset_id)]),
+            ),
+        ]);
+        let lot_repository =
+            MockLotRepository::new(Vec::new()).with_disposals(vec![test_lot_disposal(
+                closed_account,
+                asset_id,
+                dec!(100),
+                dec!(100),
+                dec!(20),
+                dec!(20),
+            )]);
+        let income_service = MockHoldingIncomeService::new(HashMap::from([
+            (
+                closed_account.to_string(),
+                HashMap::from([(asset_id.to_string(), MonetaryValue::new(dec!(5), dec!(5)))]),
+            ),
+            (
+                open_account.to_string(),
+                HashMap::from([(asset_id.to_string(), MonetaryValue::new(dec!(3), dec!(3)))]),
+            ),
+        ]));
+        let service = test_service_with_snapshots(
+            Arc::new(MockSnapshotService {
+                snapshot: snapshots_by_account[open_account].clone(),
+                snapshots_by_account,
+            }),
+            vec![
+                test_asset(asset_id, asset_id, InstrumentType::Equity),
+                test_asset(
+                    closed_only_asset_id,
+                    closed_only_asset_id,
+                    InstrumentType::Equity,
+                ),
+            ],
+            HashMap::from([(asset_id.to_string(), dec!(105))]),
+        )
+        .with_lot_repository(Arc::new(lot_repository))
+        .with_income_service(Arc::new(income_service));
+        let accounts = [closed_account.to_string(), open_account.to_string()];
+        let money = |amount: Decimal| Some(MonetaryValue::new(amount, amount));
+
+        let holdings = service
+            .get_holdings_for_accounts(&accounts, "USD", "portfolio")
+            .await
+            .unwrap();
+
+        // The asset no account holds stays out of the open view.
+        assert_eq!(holdings.len(), 1);
+        let holding = &holdings[0];
+        assert!(!holding.is_closed);
+        assert_eq!(holding.quantity, dec!(1));
+        assert_eq!(holding.source_account_ids, vec![open_account.to_string()]);
+        assert_eq!(holding.cost_basis, money(dec!(100)));
+        assert_eq!(holding.unrealized_gain, money(dec!(5)));
+        assert_eq!(holding.realized_gain, money(dec!(20)));
+        assert_eq!(holding.income, money(dec!(8)));
+        assert_eq!(holding.total_gain, money(dec!(25)));
+        assert_eq!(holding.total_return, money(dec!(33)));
+        assert_eq!(holding.return_basis, money(dec!(200)));
+        assert_eq!(holding.realized_gain_pct, Some(dec!(0.2)));
+        assert_eq!(holding.total_gain_pct, Some(dec!(0.125)));
+        assert_eq!(holding.total_return_pct, Some(dec!(0.165)));
+        assert_eq!(holding.weight, Some(Decimal::ONE));
+
+        // With closed positions shown, each lifecycle keeps its own history.
+        let holdings = service
+            .get_holdings_for_accounts_with_options(&accounts, "USD", "portfolio", true)
+            .await
+            .unwrap();
+        assert_eq!(holdings.len(), 3);
+        let open = holdings.iter().find(|holding| !holding.is_closed).unwrap();
+        assert_eq!(open.realized_gain, money(Decimal::ZERO));
+        assert_eq!(open.income, money(dec!(3)));
+        let closed = holdings
+            .iter()
+            .find(|holding| {
+                holding.is_closed && holding.instrument.as_ref().unwrap().id == asset_id
+            })
+            .unwrap();
+        assert_eq!(closed.realized_gain, money(dec!(20)));
+        assert_eq!(closed.income, money(dec!(5)));
+    }
+
+    #[tokio::test]
+    async fn multi_account_open_view_keeps_an_open_asset_whose_id_looks_like_a_closed_key() {
+        let asset_id = format!("{CLOSED_KEY_PREFIX}HOUSE");
+        let accounts = ["first".to_string(), "second".to_string()];
+        let snapshots_by_account = HashMap::from([
+            (
+                accounts[0].clone(),
+                test_snapshot(&accounts[0], vec![test_position(&accounts[0], &asset_id)]),
+            ),
+            (accounts[1].clone(), test_snapshot(&accounts[1], Vec::new())),
+        ]);
+        let service = test_service_with_snapshots(
+            Arc::new(MockSnapshotService {
+                snapshot: snapshots_by_account[&accounts[0]].clone(),
+                snapshots_by_account,
+            }),
+            vec![test_asset(&asset_id, &asset_id, InstrumentType::Equity)],
+            HashMap::from([(asset_id.clone(), dec!(105))]),
+        );
+
+        let holdings = service
+            .get_holdings_for_accounts(&accounts, "USD", "portfolio")
+            .await
+            .unwrap();
+
+        assert_eq!(holdings.len(), 1);
+        assert!(!holdings[0].is_closed);
+        assert_eq!(holdings[0].instrument.as_ref().unwrap().id, asset_id);
+    }
+
+    #[tokio::test]
+    async fn multi_account_open_view_skips_hidden_closed_positions_without_an_asset() {
+        let asset_id = "AAPL";
+        let closed_account = "closed";
+        let open_account = "open";
+        let snapshots_by_account = HashMap::from([
+            (
+                closed_account.to_string(),
+                test_snapshot(
+                    closed_account,
+                    vec![closed_test_position(closed_account, "DELETED")],
+                ),
+            ),
+            (
+                open_account.to_string(),
+                test_snapshot(open_account, vec![test_position(open_account, asset_id)]),
+            ),
+        ]);
+        let service = test_service_with_snapshots(
+            Arc::new(MockSnapshotService {
+                snapshot: snapshots_by_account[open_account].clone(),
+                snapshots_by_account,
+            }),
+            vec![test_asset(asset_id, asset_id, InstrumentType::Equity)],
+            HashMap::from([(asset_id.to_string(), dec!(105))]),
+        );
+        let accounts = [closed_account.to_string(), open_account.to_string()];
+
+        let holdings = service
+            .get_holdings_for_accounts(&accounts, "USD", "portfolio")
+            .await
+            .unwrap();
+        assert_eq!(holdings.len(), 1);
+        assert_eq!(holdings[0].instrument.as_ref().unwrap().id, asset_id);
+
+        // Showing that closed position still needs its asset.
+        assert!(service
+            .get_holdings_for_accounts_with_options(&accounts, "USD", "portfolio", true)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

@@ -158,6 +158,23 @@ export const listenDeepLink = async <T>(handler: EventCallback<T>): Promise<Unli
   return adaptUnlisten(unlisten);
 };
 
+// Addon sign-in callbacks, sent by the deep link handler to this window only.
+/** `scopeId` is the native profile session when the callback arrived, null once it expired. */
+export interface AddonRedirectEvent {
+  url: string;
+  scopeId: string | null;
+}
+
+export const listenAddonRedirect = async (
+  handler: EventCallback<AddonRedirectEvent>,
+): Promise<UnlistenFn> => {
+  const unlisten = await listen<AddonRedirectEvent>(
+    "addon-redirect-received",
+    adaptCallback(handler),
+  );
+  return adaptUnlisten(unlisten);
+};
+
 export const listenGoalSummariesUpdated = async <T>(
   handler: EventCallback<T>,
 ): Promise<UnlistenFn> => {

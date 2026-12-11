@@ -117,6 +117,7 @@ function normalizeMappingResult(raw: RawResult, csvContent: string): NormalizeRe
           "available_accounts",
         ) ?? [],
       usedSavedProfile: pick<boolean>(obj, "usedSavedProfile", "used_saved_profile") ?? false,
+      importer: pick<string>(obj, "importer"),
       submitted: pick<boolean>(obj, "submitted"),
       importedCount: pick<number>(obj, "importedCount", "imported_count"),
       importRunId: pick<string>(obj, "importRunId", "import_run_id"),
