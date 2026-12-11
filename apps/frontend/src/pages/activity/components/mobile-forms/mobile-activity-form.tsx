@@ -561,8 +561,10 @@ export function MobileActivityForm({
       return;
     }
     // Escape (Android's Back) on the details step goes back to the type step, as
-    // the footer's Back does, instead of closing the sheet.
-    if (details?.reason === "escape-key" && currentStep > 1 && !shouldStartOnDetails) {
+    // the footer's Back does, instead of closing the sheet. Not while a save runs:
+    // its success resets the form, which would drop a type picked meanwhile.
+    const canStepBack = currentStep > 1 && !shouldStartOnDetails && !isLoading;
+    if (details?.reason === "escape-key" && canStepBack) {
       details.cancel();
       handleBack();
       return;
