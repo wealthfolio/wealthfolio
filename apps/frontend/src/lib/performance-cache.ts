@@ -5,6 +5,7 @@ import { QueryKeys } from "@/lib/query-keys";
 export function invalidatePerformanceCaches(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_SUMMARY] });
   queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_HISTORY] });
+  queryClient.invalidateQueries({ queryKey: [QueryKeys.REALIZED_SALES] });
   queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTS_SIMPLE_PERFORMANCE] });
   queryClient.invalidateQueries({ queryKey: [QueryKeys.HISTORY_VALUATION] });
   queryClient.invalidateQueries({ queryKey: [QueryKeys.latestValuations] });

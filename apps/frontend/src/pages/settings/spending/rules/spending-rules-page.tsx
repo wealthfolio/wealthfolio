@@ -1,4 +1,3 @@
-import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate } from "react-router-dom";
@@ -30,10 +29,6 @@ import {
   EmptyContent,
 } from "@wealthfolio/ui";
 import { cn } from "@/lib/utils";
-import { useAccounts } from "@/hooks/use-accounts";
-import { useNameComparator } from "@/hooks/use-name-comparator";
-import { useTaxonomy } from "@/hooks/use-taxonomies";
-import type { TaxonomyCategory } from "@/lib/types";
 
 import { RuleEditModal } from "@/features/spending/components/rule-edit-modal";
 import {
@@ -43,13 +38,9 @@ import {
 } from "@/features/spending/components/rule-item";
 import { PRESET_FLAGS } from "@/features/spending/components/rule-preset-constants";
 import { RulePresetPicker } from "@/features/spending/components/rule-preset-picker";
-import {
-  ruleAmountPayload,
-  type RuleFormAccountOption,
-  type RuleFormCategoryOption,
-  type RuleFormValues,
-} from "@/features/spending/components/rule-form";
-import { isSpendingAccountType } from "@/features/spending/lib/constants";
+import { ruleFromForm, type RuleFormValues } from "@/features/spending/components/rule-form";
+import { useRuleFormOptions } from "@/features/spending/hooks/use-rule-form-options";
+import { useCreatePayee, usePayeeIndex, usePayees } from "@/features/spending/hooks/use-payees";
 import {
   useCategorizationRuleMutations,
   useCategorizationRules,
@@ -61,26 +52,27 @@ import type { CategorizationRule } from "@/features/spending/types/rule";
 import { SettingsHeader } from "../../settings-header";
 import { SpendingBackLink } from "../components/spending-back-link";
 
-const SPENDING_TAXONOMY = "spending_categories";
-const INCOME_TAXONOMY = "income_sources";
-const SAVINGS_TAXONOMY = "savings_categories";
-
 export default function SpendingRulesPage() {
   const { t } = useTranslation();
-  const compareNames = useNameComparator();
-  const { isEnabled, isLoading: settingsLoading, accountIds } = useSpendingSettings();
-  const { accounts } = useAccounts({ filterActive: false });
+  const { isEnabled, isLoading: settingsLoading } = useSpendingSettings();
   const {
-    data: rules = [],
+    data: allRules = [],
     isLoading: rulesLoading,
     isError: rulesErrored,
     error: rulesError,
   } = useCategorizationRules();
   const { data: presets = [], isError: presetsErrored, error: presetsError } = useRulePresets();
-  const spending = useTaxonomy(SPENDING_TAXONOMY);
-  const income = useTaxonomy(INCOME_TAXONOMY);
-  const savings = useTaxonomy(SAVINGS_TAXONOMY);
+  const { categoryOptions, accountOptions, accountMeta, taxonomies } = useRuleFormOptions();
   const { create, update, remove, rerun } = useCategorizationRuleMutations();
+  const { isLoading: payeesLoading, isError: payeesErrored, error: payeesError } = usePayees();
+  const payees = usePayeeIndex();
+  // Rules that set a payee are listed on the payee's sheet. One whose payee
+  // is gone has no sheet, so it stays here to be deleted.
+  const rules = useMemo(
+    () => allRules.filter((rule) => !rule.payeeId || (payees && !payees.has(rule.payeeId))),
+    [allRules, payees],
+  );
+  const createPayee = useCreatePayee();
 
   const [visibleModal, setVisibleModal] = useState(false);
   const [selectedRule, setSelectedRule] = useState<CategorizationRule | undefined>();
@@ -89,43 +81,23 @@ export default function SpendingRulesPage() {
   const [presetFilter, setPresetFilter] = useState<string | null>(null);
   const [confirmRerunAllOpen, setConfirmRerunAllOpen] = useState(false);
 
-  const isLoading = rulesLoading || spending.isLoading || income.isLoading || savings.isLoading;
+  const isLoading =
+    rulesLoading || payeesLoading || taxonomies.some((taxonomy) => taxonomy.isLoading);
   const hasLoadError =
-    rulesErrored || presetsErrored || spending.isError || income.isError || savings.isError;
+    rulesErrored ||
+    presetsErrored ||
+    payeesErrored ||
+    taxonomies.some((taxonomy) => taxonomy.isError);
   const loadError =
     rulesError?.message ??
     presetsError?.message ??
-    spending.error?.message ??
-    income.error?.message ??
-    savings.error?.message ??
+    payeesError?.message ??
+    taxonomies.find((taxonomy) => taxonomy.error)?.error?.message ??
     t("settings:spending.rules.load_error");
 
-  const { categoryOptions, categoryMeta } = useMemo(() => {
-    const buildOptions = (taxonomyId: string, cats: TaxonomyCategory[]) => {
-      const byId = new Map(cats.map((c) => [c.id, c]));
-      return cats
-        .slice()
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((c) => {
-          const parent = c.parentId ? byId.get(c.parentId) : null;
-          return {
-            value: `${taxonomyId}:${c.id}`,
-            label: getCategoryLabel(t, taxonomyId, c.id, c.name),
-            taxonomyId,
-            categoryId: c.id,
-            color: c.color,
-            icon: c.icon ?? null,
-            parentName: parent ? getCategoryLabel(t, taxonomyId, parent.id, parent.name) : null,
-          } satisfies RuleFormCategoryOption;
-        });
-    };
-    const opts: RuleFormCategoryOption[] = [
-      ...buildOptions(SPENDING_TAXONOMY, spending.data?.categories ?? []),
-      ...buildOptions(INCOME_TAXONOMY, income.data?.categories ?? []),
-      ...buildOptions(SAVINGS_TAXONOMY, savings.data?.categories ?? []),
-    ];
+  const categoryMeta = useMemo(() => {
     const meta: Record<string, RuleCategoryMeta> = {};
-    opts.forEach((o) => {
+    categoryOptions.forEach((o) => {
       const entry = {
         name: o.label,
         color: o.color ?? null,
@@ -134,8 +106,8 @@ export default function SpendingRulesPage() {
       meta[o.value] = entry;
       meta[o.categoryId] ??= entry;
     });
-    return { categoryOptions: opts, categoryMeta: meta };
-  }, [spending.data?.categories, income.data?.categories, savings.data?.categories, t]);
+    return meta;
+  }, [categoryOptions]);
 
   const presetMeta = useMemo<Record<string, RulePresetMeta>>(() => {
     const meta: Record<string, RulePresetMeta> = {};
@@ -147,23 +119,6 @@ export default function SpendingRulesPage() {
     });
     return meta;
   }, [presets]);
-
-  const { accountOptions, accountMeta } = useMemo(() => {
-    // Only tracked spending accounts are offered: a rerun walks just those
-    // accounts, so a rule scoped anywhere else could never fire.
-    const tracked = new Set(accountIds);
-    const opts: RuleFormAccountOption[] = accounts
-      .filter((a) => isSpendingAccountType(a.accountType) && tracked.has(a.id))
-      .map((a) => ({ id: a.id, name: a.name }))
-      .sort((a, b) => compareNames(a.name, b.name));
-    // Names cover every account, not just the pickable ones, so a rule scoped to
-    // an account the user has since untracked still renders a real name.
-    const meta: Record<string, string> = {};
-    accounts.forEach((a) => {
-      meta[a.id] = a.name;
-    });
-    return { accountOptions: opts, accountMeta: meta };
-  }, [accounts, accountIds, compareNames]);
 
   if (!settingsLoading && !isEnabled) {
     return <Navigate to="/settings/spending" replace />;
@@ -184,44 +139,10 @@ export default function SpendingRulesPage() {
   };
 
   const handleSave = async (values: RuleFormValues) => {
-    const { amountOp, amountValue, amountValue2 } = ruleAmountPayload(values);
     try {
-      if (selectedRule) {
-        await update.mutateAsync({
-          id: selectedRule.id,
-          patch: {
-            name: values.name,
-            pattern: values.pattern,
-            matchType: values.matchType,
-            taxonomyId: values.taxonomyId || null,
-            categoryId: values.categoryId || null,
-            activityType: values.activityType || null,
-            amountOp,
-            amountValue,
-            amountValue2,
-            priority: values.priority,
-            // Always sent explicitly: null clears the column, an id sets it, and
-            // the backend rejects an isGlobal/accountId pair that disagrees.
-            isGlobal: values.accountId === null,
-            accountId: values.accountId,
-          },
-        });
-      } else {
-        await create.mutateAsync({
-          name: values.name,
-          pattern: values.pattern,
-          matchType: values.matchType,
-          taxonomyId: values.taxonomyId || null,
-          categoryId: values.categoryId || null,
-          activityType: values.activityType || null,
-          amountOp,
-          amountValue,
-          amountValue2,
-          priority: values.priority,
-          isGlobal: values.accountId === null,
-          accountId: values.accountId,
-        });
-      }
+      const rule = await ruleFromForm(values, createPayee.mutateAsync);
+      if (selectedRule) await update.mutateAsync({ id: selectedRule.id, patch: rule });
+      else await create.mutateAsync(rule);
       setVisibleModal(false);
     } catch {
       // The mutation reports the error; the modal stays open to try again.
@@ -241,9 +162,12 @@ export default function SpendingRulesPage() {
         if (!query) return true;
         const name = rule.name?.toLowerCase() ?? "";
         const pattern = rule.pattern?.toLowerCase() ?? "";
-        return name.includes(query) || pattern.includes(query);
+        const payeeName = rule.matchPayeeId
+          ? payees?.get(rule.matchPayeeId)?.name.toLowerCase()
+          : undefined;
+        return [name, pattern, payeeName].some((text) => text?.includes(query));
       });
-  }, [rules, searchQuery, presetFilter]);
+  }, [rules, searchQuery, presetFilter, payees]);
 
   const customRulesCount = useMemo(() => rules.filter((r) => !r.presetId).length, [rules]);
   const totalRulesCount = rules.length;
@@ -264,7 +188,7 @@ export default function SpendingRulesPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={rerun.isPending || rules.length === 0}
+                    disabled={rerun.isPending || allRules.length === 0}
                   />
                 }
               >
@@ -434,6 +358,7 @@ export default function SpendingRulesPage() {
                     categoryMeta={categoryMeta}
                     presetMeta={presetMeta}
                     accountMeta={accountMeta}
+                    payees={payees}
                     onEdit={handleEditRule}
                     onDelete={handleDeleteRule}
                   />
@@ -451,7 +376,7 @@ export default function SpendingRulesPage() {
         categoryOptions={categoryOptions}
         accountOptions={accountOptions}
         onSave={handleSave}
-        isLoading={create.isPending || update.isPending}
+        isLoading={create.isPending || update.isPending || createPayee.isPending}
       />
 
       <AlertDialog open={confirmRerunAllOpen} onOpenChange={setConfirmRerunAllOpen}>

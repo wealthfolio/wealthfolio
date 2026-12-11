@@ -26,6 +26,9 @@ pub(crate) const SNAPSHOT_UPLOAD_MAX_ATTEMPTS: usize = 5;
 const SNAPSHOT_UPLOAD_BASE_BACKOFF_MS: u64 = 250;
 const SNAPSHOT_UPLOAD_MAX_BACKOFF_MS: u64 = 8_000;
 const CLIENT_REQUEST_ID_HEADER: &str = "x-wf-client-request-id";
+/// The newest sync version this app reads; the cloud stops its downloads before
+/// any newer change.
+const SYNC_VERSION_HEADER: &str = "x-wf-sync-version";
 const SERVER_REQUEST_ID_HEADER: &str = "x-request-id";
 
 static SNAPSHOT_UPLOAD_IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -382,6 +385,10 @@ impl DeviceSyncClient {
             CLIENT_REQUEST_ID_HEADER,
             HeaderValue::from_str(&context.client_request_id)
                 .map_err(|_| DeviceSyncError::auth("Invalid client request ID format"))?,
+        );
+        headers.insert(
+            SYNC_VERSION_HEADER,
+            HeaderValue::from(wealthfolio_core::sync::SNAPSHOT_SCHEMA_VERSION),
         );
 
         if let Some(device_id) = device_id {
@@ -1628,6 +1635,27 @@ mod tests {
         });
 
         (format!("http://{}", addr), captured, handle)
+    }
+
+    #[test]
+    fn every_request_says_which_sync_version_it_reads() {
+        let client = DeviceSyncClient::new("http://localhost");
+        let context = CloudRequestContext::new("GET", "/api/v1/sync/events/pull", Some("device"));
+
+        let headers = client
+            .headers_with_device("token", Some("device"), &context)
+            .expect("headers");
+
+        assert_eq!(
+            headers
+                .get(SYNC_VERSION_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            Some(
+                wealthfolio_core::sync::SNAPSHOT_SCHEMA_VERSION
+                    .to_string()
+                    .as_str()
+            )
+        );
     }
 
     #[test]

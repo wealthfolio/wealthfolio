@@ -2,12 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TickerAvatar as SharedTickerAvatar } from "@wealthfolio/ui";
-import { getAssetLogo } from "@/adapters";
-import { assetLogoRegistry } from "@/lib/asset-logo-registry";
-import type { AssetLogoSummary } from "@/lib/types";
+import { getEntityImage } from "@/adapters";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
+import type { EntityImageSummary } from "@/lib/types";
 import { TickerAvatar } from "./ticker-avatar";
 
-vi.mock("@/adapters", () => ({ getAssetLogo: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/adapters", () => ({ getEntityImage: vi.fn().mockResolvedValue(null) }));
 
 /**
  * The avatar primitive probes `src` with `new Image()` and waits for load or
@@ -52,9 +52,11 @@ class FakeImage {
   }
 }
 
-function summary(assetId: string, displayCode: string): AssetLogoSummary {
+function summary(assetId: string, displayCode: string): EntityImageSummary {
   return {
-    assetId,
+    entityType: "asset",
+    entityId: assetId,
+    role: "logo",
     displayCode,
     sha256: `sha-${assetId}`,
     updatedAt: "2026-09-02T00:00:00Z",
@@ -64,7 +66,7 @@ function summary(assetId: string, displayCode: string): AssetLogoSummary {
 const dataUriFor = (assetId: string) => `data:image/png;base64,${assetId}`;
 
 function primeOverride(assetId: string, displayCode: string) {
-  assetLogoRegistry.prime(`sha-${assetId}`, dataUriFor(assetId));
+  entityImageRegistry.prime(`sha-${assetId}`, dataUriFor(assetId));
   return summary(assetId, displayCode);
 }
 
@@ -76,7 +78,7 @@ describe("TickerAvatar", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     failingSources.clear();
-    assetLogoRegistry.reset();
+    entityImageRegistry.reset();
   });
 
   it("renders cash symbols with a painted avatar background", () => {
@@ -107,6 +109,12 @@ describe("TickerAvatar", () => {
     expect(screen.getByTitle("ABCDE")).toHaveTextContent("ABCD");
   });
 
+  it("shows a given fallback label instead of the symbol's characters", () => {
+    render(<TickerAvatar symbol="135762" fallbackLabel="ACF" />);
+
+    expect(screen.getByTitle("135762")).toHaveTextContent(/^ACF$/);
+  });
+
   it("shows the bundled logo when no override exists", async () => {
     const view = render(<TickerAvatar symbol="AAPL" />);
 
@@ -121,7 +129,7 @@ describe("TickerAvatar", () => {
   });
 
   it("prefers the custom override and reports it as the visible source", async () => {
-    assetLogoRegistry.setIndex([primeOverride("a1", "AAPL")]);
+    entityImageRegistry.setIndex([primeOverride("a1", "AAPL")]);
 
     const view = render(<TickerAvatar symbol="AAPL" assetId="a1" />);
 
@@ -138,7 +146,7 @@ describe("TickerAvatar", () => {
   });
 
   it("falls back to the bundled logo when the custom image fails to load", async () => {
-    assetLogoRegistry.setIndex([primeOverride("a1", "AAPL")]);
+    entityImageRegistry.setIndex([primeOverride("a1", "AAPL")]);
     failingSources.add(dataUriFor("a1"));
 
     const view = render(<TickerAvatar symbol="AAPL" assetId="a1" />);
@@ -205,7 +213,7 @@ describe("TickerAvatar", () => {
   });
 
   it("lets the asset id win over a symbol-only match", async () => {
-    assetLogoRegistry.setIndex([primeOverride("a1", "AAPL"), primeOverride("a2", "MSFT")]);
+    entityImageRegistry.setIndex([primeOverride("a1", "AAPL"), primeOverride("a2", "MSFT")]);
 
     const view = render(<TickerAvatar symbol="AAPL" assetId="a2" />);
 
@@ -215,7 +223,7 @@ describe("TickerAvatar", () => {
   });
 
   it("does not use another asset's custom logo when the asset id has no override", async () => {
-    assetLogoRegistry.setIndex([primeOverride("a1", "AAPL")]);
+    entityImageRegistry.setIndex([primeOverride("a1", "AAPL")]);
 
     const view = render(<TickerAvatar symbol="AAPL" assetId="a2" />);
 
@@ -225,7 +233,7 @@ describe("TickerAvatar", () => {
   });
 
   it("uses an explicit src before any override", async () => {
-    assetLogoRegistry.setIndex([primeOverride("a1", "AAPL")]);
+    entityImageRegistry.setIndex([primeOverride("a1", "AAPL")]);
 
     const view = render(
       <TickerAvatar symbol="AAPL" assetId="a1" src="data:image/png;base64,preview" />,
@@ -288,14 +296,14 @@ describe.each([
 });
 
 it("does not fetch a custom override for the app cash avatar", () => {
-  vi.mocked(getAssetLogo).mockClear();
-  assetLogoRegistry.setIndex([summary("cash", "$CASH")]);
+  vi.mocked(getEntityImage).mockClear();
+  entityImageRegistry.setIndex([summary("cash", "$CASH")]);
   try {
     const view = render(<TickerAvatar symbol="$CASH" assetId="cash" src="preview.png" />);
     expect(view.getByTitle("$CASH")).toHaveTextContent("$");
     expect(view.container.querySelector("img")).toBeNull();
-    expect(getAssetLogo).not.toHaveBeenCalled();
+    expect(getEntityImage).not.toHaveBeenCalled();
   } finally {
-    assetLogoRegistry.reset();
+    entityImageRegistry.reset();
   }
 });

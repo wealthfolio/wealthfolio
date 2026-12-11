@@ -8,4 +8,10 @@ describe("ActivityPagination", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("100/130 activities");
   });
+
+  it("shows no count for an empty list", () => {
+    render(<ActivityPagination isFetching={false} totalFetched={0} totalCount={0} />);
+
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

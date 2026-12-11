@@ -260,6 +260,14 @@ export const PERMISSION_CATEGORIES: PermissionCategory[] = [
     functions: ['request'],
     riskLevel: 'high',
   },
+  {
+    id: 'external-links',
+    name: 'External Links',
+    description:
+      'Open pages in your browser and receive the result of a sign-in started there, only on approved network hosts',
+    functions: ['openExternal', 'startRedirectFlow'],
+    riskLevel: 'high',
+  },
 ];
 
 /**

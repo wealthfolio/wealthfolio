@@ -12,6 +12,7 @@ vi.mock("@/adapters", () => ({
   unregisterDevAddonManifest: vi.fn(),
 }));
 
+import { addonIframeManager } from "./iframe/addon-iframe-manager";
 import {
   addonDevManager,
   getDevelopmentRuntimePackageError,
@@ -115,5 +116,41 @@ describe("development addon reloads", () => {
     expect(executeAddonCode).not.toHaveBeenCalled();
 
     executeAddonCode.mockRestore();
+  });
+
+  it("treats a dev addon's declared network hosts as approved", async () => {
+    const manager = addonDevManager as unknown as {
+      executeAddonCode: (...args: unknown[]) => Promise<void>;
+      devAddons: Map<string, unknown>;
+    };
+    const startAddon = vi
+      .spyOn(addonIframeManager, "startAddon")
+      .mockResolvedValue({} as Awaited<ReturnType<typeof addonIframeManager.startAddon>>);
+
+    await manager.executeAddonCode(
+      "",
+      {
+        id: "dev-links-test",
+        name: "Dev links test",
+        version: "1.0.0",
+        network: { allowedHosts: ["auth.example.com"], approvedHosts: [] },
+      },
+      "dev-links-test",
+      [],
+      [],
+      "http://localhost:3001",
+      1,
+    );
+
+    expect(startAddon).toHaveBeenCalledWith(
+      expect.objectContaining({
+        manifest: expect.objectContaining({
+          network: { allowedHosts: ["auth.example.com"], approvedHosts: ["auth.example.com"] },
+        }),
+      }),
+    );
+
+    manager.devAddons.delete("dev-links-test");
+    startAddon.mockRestore();
   });
 });

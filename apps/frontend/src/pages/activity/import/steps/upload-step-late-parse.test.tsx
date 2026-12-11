@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAccountImportMapping, listImportTemplates, parseCsv } from "@/adapters";
+import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
+import { BackendError } from "@/lib/backend-error";
 import type { Account, ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportProvider, useImportContext } from "../context";
 import {
@@ -31,7 +33,7 @@ const { accounts, accountQuery } = vi.hoisted(() => {
 });
 
 vi.mock("@/adapters", () => ({
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
@@ -61,7 +63,11 @@ vi.mock("../components/template-picker", () => ({
     </>
   ),
 }));
-vi.mock("../components/csv-file-viewer", () => ({ CSVFileViewer: () => null }));
+vi.mock("../components/csv-file-viewer", () => ({
+  CSVFileViewer: ({ data }: { data: { content: string }[] }) => (
+    <pre data-testid="raw-file">{data.map((line) => line.content).join("\n")}</pre>
+  ),
+}));
 
 // Each parse waits until the test releases it, so the test picks the order the results arrive in.
 let pending: {
@@ -70,7 +76,7 @@ let pending: {
   release: () => void;
   reject: (error: Error) => void;
 }[] = [];
-async function deferredParseCsv(file: File, config: ParseConfig) {
+async function deferredParseStatement(file: File, config: ParseConfig) {
   const lines = (await file.text()).trim().split("\n").slice(config.skipTopRows);
   await new Promise<void>((release, reject) =>
     pending.push({ name: file.name, config, release, reject }),
@@ -143,8 +149,8 @@ describe("UploadStep with an earlier parse that finishes last", () => {
   beforeEach(() => {
     pending = [];
     accountQuery.accounts = accounts;
-    vi.mocked(parseCsv).mockReset();
-    vi.mocked(parseCsv).mockImplementation(deferredParseCsv);
+    vi.mocked(parseStatement).mockReset();
+    vi.mocked(parseStatement).mockImplementation(deferredParseStatement);
     vi.mocked(listImportTemplates).mockResolvedValue([]);
     vi.mocked(getAccountImportMapping).mockRejectedValue(new Error("no saved mapping"));
   });
@@ -311,4 +317,59 @@ describe("UploadStep with an earlier parse that finishes last", () => {
       expect(screen.queryByText("Adjust settings to fix errors")).toBeNull();
     },
   );
+  it("shows why a file can't be read, until a readable file replaces it", async () => {
+    const drop = renderUploadStep();
+
+    drop(new File(["locked"], "statement.xlsx"));
+    await nextParse("statement.xlsx", 0);
+    await act(async () => pending[0].reject(new BackendError("SPREADSHEET_PASSWORD_PROTECTED")));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This spreadsheet is password-protected. Save a copy without a password and import that copy.",
+    );
+
+    drop(rightFile());
+    const releaseRight = await nextParse("right-export.csv", 1);
+    // The refusal was for the previous file, so it goes before the new file is parsed.
+    expect(screen.queryByRole("alert")).toBeNull();
+    releaseRight();
+    await screen.findByText("1 row");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("drops the previous file's rows when the next file can't be read", async () => {
+    const drop = renderUploadStep();
+
+    drop(rightFile());
+    (await nextParse("right-export.csv", 0))();
+    await screen.findByText("1 row");
+
+    drop(new File(["locked"], "statement.xlsx"));
+    await nextParse("statement.xlsx", 1);
+    // The refused file has no rows of its own, so none may be previewed or imported under its name.
+    expect(screen.getByTestId("parsed-data")).toHaveTextContent('{"headers":[],"rows":[]}');
+    await act(async () => pending[1].reject(new BackendError("SPREADSHEET_PASSWORD_PROTECTED")));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("selected-file")).toHaveTextContent("statement.xlsx");
+    expect(previewHeaders()).toEqual([]);
+    expect(screen.getByTestId("parsed-data")).toHaveTextContent('{"headers":[],"rows":[]}');
+  });
+  it("drops the raw text of a file replaced by another with the same name, size and date", async () => {
+    const drop = renderUploadStep();
+    const sameDetails = { type: "text/csv", lastModified: 1_700_000_000_000 };
+
+    drop(new File(["Date,Symbol\n2026-01-03,AAA\n"], "export.csv", sameDetails));
+    (await nextParse("export.csv", 0))();
+    await screen.findByText("1 row");
+    await userEvent.click(screen.getByRole("tab", { name: "Raw File" }));
+    expect(await screen.findByTestId("raw-file")).toHaveTextContent("2026-01-03,AAA");
+
+    drop(new File(["Date,Symbol\n2026-01-03,BBB\n"], "export.csv", sameDetails));
+    (await nextParse("export.csv", 1))();
+    await screen.findByRole("cell", { name: "BBB" });
+    expect(screen.queryByText(/2026-01-03,AAA/)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Parsed" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "Raw File" }));
+    expect(await screen.findByTestId("raw-file")).toHaveTextContent("2026-01-03,BBB");
+  });
 });

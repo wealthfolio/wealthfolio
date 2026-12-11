@@ -148,6 +148,22 @@ pub fn default_adapter_descriptors() -> Vec<EntityAdapterDescriptor> {
             table_name: "spending_event_types",
         },
         EntityAdapterDescriptor {
+            entity: SyncEntity::SpendingPayee,
+            table_name: "spending_payees",
+        },
+        EntityAdapterDescriptor {
+            entity: SyncEntity::SpendingActivityPayee,
+            table_name: "spending_activity_payees",
+        },
+        EntityAdapterDescriptor {
+            entity: SyncEntity::SpendingPayeeMerge,
+            table_name: "spending_payee_merges",
+        },
+        EntityAdapterDescriptor {
+            entity: SyncEntity::SpendingSubscription,
+            table_name: "spending_subscriptions",
+        },
+        EntityAdapterDescriptor {
             entity: SyncEntity::BudgetGroup,
             table_name: "budget_groups",
         },
@@ -168,8 +184,8 @@ pub fn default_adapter_descriptors() -> Vec<EntityAdapterDescriptor> {
             table_name: "addon_storage",
         },
         EntityAdapterDescriptor {
-            entity: SyncEntity::AssetLogo,
-            table_name: "asset_logos",
+            entity: SyncEntity::EntityImage,
+            table_name: "entity_images",
         },
     ]
 }

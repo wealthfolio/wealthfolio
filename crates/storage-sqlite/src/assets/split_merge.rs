@@ -15,19 +15,20 @@ use diesel::sqlite::SqliteConnection;
 use rust_decimal::Decimal;
 
 use wealthfolio_core::assets::{Asset, AssetMergePreview, AssetMergeReport, SharedSourceSnapshot};
+use wealthfolio_core::entity_images::entity_image_id;
 use wealthfolio_core::health::checks::is_mergeable_split_twin;
 use wealthfolio_core::{Error, Result};
 
 use super::model::AssetDB;
 use crate::activities::ActivityDB;
-use crate::assets::AssetLogoDB;
 use crate::db::write_actor::DbWriteTx;
+use crate::entity_images::EntityImageDB;
 use crate::errors::StorageError;
 use crate::market_data::QuoteDB;
 use crate::portfolio::allocation_targets::AllocationTargetConstraintDB;
 use crate::portfolio::snapshot::AccountStateSnapshotDB;
 use crate::schema::{
-    activities, allocation_target_constraints, asset_logos, asset_taxonomy_assignments, assets,
+    activities, allocation_target_constraints, asset_taxonomy_assignments, assets, entity_images,
     holdings_snapshots, lot_disposals, lots, quote_sync_state, quotes, snapshot_positions,
 };
 use crate::taxonomies::AssetTaxonomyAssignmentDB;
@@ -510,10 +511,10 @@ fn move_logo(
     now: &str,
 ) -> Result<bool> {
     let find = |conn: &mut SqliteConnection, asset_id: &str| {
-        asset_logos::table
-            .find(asset_id)
-            .select(AssetLogoDB::as_select())
-            .first::<AssetLogoDB>(conn)
+        entity_images::table
+            .find(entity_image_id("asset", asset_id, "logo"))
+            .select(EntityImageDB::as_select())
+            .first::<EntityImageDB>(conn)
             .optional()
             .map_err(StorageError::from)
     };
@@ -522,7 +523,7 @@ fn move_logo(
     };
     let survivor_has_logo = find(tx.conn(), survivor_id)?.is_some();
 
-    diesel::delete(asset_logos::table.find(duplicate_id))
+    diesel::delete(entity_images::table.find(&duplicate_logo.id))
         .execute(tx.conn())
         .map_err(StorageError::from)?;
     tx.delete_model(&duplicate_logo);
@@ -530,12 +531,13 @@ fn move_logo(
         return Ok(false);
     }
 
-    let moved = AssetLogoDB {
-        asset_id: survivor_id.to_string(),
+    let moved = EntityImageDB {
+        id: entity_image_id("asset", survivor_id, "logo"),
+        entity_id: survivor_id.to_string(),
         updated_at: now.to_string(),
         ..duplicate_logo
     };
-    diesel::insert_into(asset_logos::table)
+    diesel::insert_into(entity_images::table)
         .values(&moved)
         .execute(tx.conn())
         .map_err(StorageError::from)?;
@@ -1012,8 +1014,9 @@ mod tests {
 
         exec(
             conn,
-            "INSERT INTO asset_logos (asset_id, mime_type, data, sha256, width, height, created_at, \
-             updated_at) VALUES ('L', 'image/png', 'AAAA', 'abc', 64, 64, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            "INSERT INTO entity_images (id, entity_type, entity_id, role, mime_type, data, sha256, \
+             width, height, created_at, updated_at) VALUES ('asset:L:logo', 'asset', 'L', 'logo', \
+             'image/png', 'AAAA', 'abc', 64, 64, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
         );
 
         // A user-entered snapshot holding only L, with legacy embedded lots.
@@ -1134,6 +1137,16 @@ mod tests {
         .n
     }
 
+    fn logos_on(pool: &Pool, asset: &str) -> i64 {
+        let conn = &mut get_connection(pool).expect("conn");
+        entity_images::table
+            .filter(entity_images::entity_type.eq("asset"))
+            .filter(entity_images::entity_id.eq(asset))
+            .count()
+            .get_result(conn)
+            .expect("count logos")
+    }
+
     #[tokio::test]
     async fn merge_moves_everything_onto_the_survivor() {
         let (pool, repo, _dir) = setup();
@@ -1171,13 +1184,14 @@ mod tests {
             "quotes",
             "quote_sync_state",
             "asset_taxonomy_assignments",
-            "asset_logos",
             "snapshot_positions",
             "lots",
             "lot_disposals",
         ] {
             assert_eq!(count_on(&pool, table, "L"), 0, "{table} still references L");
         }
+        assert_eq!(logos_on(&pool, "L"), 0);
+        assert_eq!(logos_on(&pool, "S"), 1);
 
         let conn = &mut get_connection(&pool).expect("conn");
         let mut quote_ids: Vec<String> = quotes::table.select(quotes::id).load(conn).unwrap();
@@ -1254,11 +1268,11 @@ mod tests {
                 (s("activity"), s("buy-manual"), s("update")),
                 (s("asset"), s("L"), s("update")),
                 (s("asset"), s("S"), s("update")),
-                (s("asset_logo"), s("L"), s("delete")),
-                (s("asset_logo"), s("S"), s("create")),
                 (s("asset_taxonomy_assignment"), s("l-region"), s("delete")),
                 (s("asset_taxonomy_assignment"), s("l-type"), s("update")),
                 (s("asset_taxonomy_assignment"), s("s-type"), s("delete")),
+                (s("entity_image"), s("asset:L:logo"), s("delete")),
+                (s("entity_image"), s("asset:S:logo"), s("create")),
                 (s("quote"), s(MANUAL_QUOTE_MOVES), s("update")),
                 (s("quote"), s(MANUAL_QUOTE_CLASHES), s("delete")),
                 (s("snapshot"), s(SOURCE_SNAPSHOT), s("update")),
@@ -1341,7 +1355,7 @@ mod tests {
 
         assert_eq!(count_on(&pool, "activities", "L"), 2);
         assert_eq!(count_on(&pool, "quotes", "L"), 4);
-        assert_eq!(count_on(&pool, "asset_logos", "L"), 1);
+        assert_eq!(logos_on(&pool, "L"), 1);
         let conn = &mut get_connection(&pool).expect("conn");
         let l_active: i32 = assets::table
             .find("L")

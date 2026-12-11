@@ -1,5 +1,3 @@
-import { ActivityType } from "@/lib/constants";
-import { isAssetBackedIncomeSubtype } from "@/lib/activity-utils";
 import {
   normalizeMinusSign,
   resolveNumericDecimalSeparator,
@@ -112,42 +110,4 @@ export function hasPositiveValue(value: string | number | null | undefined): boo
 export function hasNonZeroValue(value: string | number | null | undefined): boolean {
   const parsed = toNumber(value);
   return parsed !== undefined && parsed !== 0;
-}
-
-/** Activity types where "quantity" with no unit price is really a dollar amount */
-const CASH_LIKE_TYPES: string[] = [
-  ActivityType.DIVIDEND,
-  ActivityType.INTEREST,
-  ActivityType.TAX,
-  ActivityType.FEE,
-  ActivityType.DEPOSIT,
-  ActivityType.WITHDRAWAL,
-  ActivityType.CREDIT,
-];
-
-/**
- * For cash-like activities, some brokers (e.g. Schwab) put the dollar value
- * in the Quantity column instead of Amount. If amount is missing but quantity
- * is present with no unit price, treat quantity as the amount.
- *
- * Returns adjusted { quantity, amount }.
- */
-export function resolveCashActivityFields(
-  activityType: string | undefined,
-  quantity: string | undefined,
-  amount: string | undefined,
-  unitPrice: string | undefined,
-  subtype?: string,
-): { quantity: string | undefined; amount: string | undefined } {
-  if (
-    activityType &&
-    CASH_LIKE_TYPES.includes(activityType) &&
-    !isAssetBackedIncomeSubtype(activityType, subtype) &&
-    !toNumber(amount) &&
-    toNumber(quantity) &&
-    !toNumber(unitPrice)
-  ) {
-    return { quantity: undefined, amount: quantity };
-  }
-  return { quantity, amount };
 }

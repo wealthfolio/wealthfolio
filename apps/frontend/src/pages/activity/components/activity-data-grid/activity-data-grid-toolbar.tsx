@@ -11,6 +11,7 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 import type { Table } from "@tanstack/react-table";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChangesSummary, LocalTransaction } from "./types";
 
@@ -30,6 +31,7 @@ const TOGGLEABLE_COLUMNS = [
   "fxRate",
   "accountName",
   "currency",
+  "description",
   "comment",
 ];
 
@@ -56,6 +58,8 @@ interface ActivityDataGridToolbarProps<TRow extends LocalTransaction> {
   onDeleteSelected: () => void;
   /** Handler for approving selected synced activities */
   onApproveSelected: () => void;
+  /** More actions for the selected rows, shown with the ones below */
+  selectionActions?: ReactNode;
   /** Handler for saving changes */
   onSave: () => void;
   /** Handler for canceling/discarding changes */
@@ -96,6 +100,7 @@ export function ActivityDataGridToolbar<TRow extends LocalTransaction = LocalTra
   onAddRow,
   onDeleteSelected,
   onApproveSelected,
+  selectionActions,
   onSave,
   onCancel,
   onLinkSelected,
@@ -126,6 +131,7 @@ export function ActivityDataGridToolbar<TRow extends LocalTransaction = LocalTra
     accountName: t("activity:datagrid.column.account"),
     currency: t("activity:datagrid.column.currency"),
     instrumentType: t("activity:datagrid.column.instrument"),
+    description: t("activity:datagrid.column.description"),
     comment: t("activity:datagrid.column.comment"),
     ...columnLabels,
   };
@@ -237,6 +243,7 @@ export function ActivityDataGridToolbar<TRow extends LocalTransaction = LocalTra
         {selectedRowCount > 0 && (
           <>
             <div className="bg-border mx-1 h-4 w-px" />
+            {selectionActions}
             {selectedPendingCount > 0 && (
               <Button
                 onClick={onApproveSelected}

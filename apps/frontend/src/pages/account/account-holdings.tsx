@@ -34,10 +34,7 @@ import {
   getEffectiveHoldingsVisibility,
   type HoldingsVisibilityFilter,
 } from "@/pages/holdings/components/holdings-visibility";
-import {
-  getHoldingTypeFilterOption,
-  getHoldingTypeTranslationKey,
-} from "@/pages/holdings/components/holdings-type-filter";
+import { getHoldingTypeFilterOption } from "@/pages/holdings/components/holdings-type-filter";
 
 interface AccountHoldingsProps {
   accountId: string;
@@ -126,15 +123,10 @@ const AccountHoldings = ({
     const seen = new Set<string>();
     const options: { value: string; label: string }[] = [];
     for (const h of holdings ?? []) {
-      const option = getHoldingTypeFilterOption(h, t("holdings:cash"));
+      const option = getHoldingTypeFilterOption(h, t);
       if (option && !seen.has(option.value)) {
         seen.add(option.value);
-        options.push({
-          value: option.value,
-          label: t(getHoldingTypeTranslationKey(option.value), {
-            defaultValue: option.fallbackLabel,
-          }),
-        });
+        options.push(option);
       }
     }
     return options;

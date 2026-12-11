@@ -371,6 +371,7 @@ const AccountPage = () => {
           label: acc.name,
           currency: acc.currency,
           accountType: acc.accountType,
+          platformId: acc.platformId,
           restrictionLevel: getActivityRestrictionLevel(acc),
         })),
     [accounts],
@@ -703,6 +704,7 @@ const AccountPage = () => {
         handleDelete={handleActivityDelete}
         onDuplicate={handleActivityDuplicate}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}
@@ -726,6 +728,7 @@ const AccountPage = () => {
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}
@@ -1185,6 +1188,7 @@ const AccountPage = () => {
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
                   isAllTime={selectedIntervalCode === "ALL"}
+                  accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")
                   }

@@ -5,6 +5,50 @@ use super::assets_model::{
 use super::{AssetMergePreview, AssetMergeReport, AssetResolutionInput, AssetResolutionOutput};
 use crate::errors::{Error, Result};
 
+/// The quote currency of the first of `assets` with this market identity:
+/// symbol (ignoring case), optional type, and exchange (none matches none).
+pub fn existing_quote_ccy_among<'a>(
+    assets: impl IntoIterator<Item = &'a Asset>,
+    symbol: &str,
+    exchange_mic: Option<&str>,
+    instrument_type: Option<&InstrumentType>,
+) -> Option<String> {
+    let symbol = symbol.trim();
+    if symbol.is_empty() {
+        return None;
+    }
+    let upper_symbol = symbol.to_uppercase();
+    let upper_mic = exchange_mic
+        .map(str::trim)
+        .filter(|mic| !mic.is_empty())
+        .map(str::to_uppercase);
+
+    assets.into_iter().find_map(|asset| {
+        let asset_symbol = asset.instrument_symbol.as_deref()?.trim().to_uppercase();
+        if asset_symbol != upper_symbol {
+            return None;
+        }
+
+        if let Some(expected_type) = instrument_type {
+            if asset.instrument_type.as_ref() != Some(expected_type) {
+                return None;
+            }
+        }
+
+        match (
+            upper_mic.as_deref(),
+            asset.instrument_exchange_mic.as_deref(),
+        ) {
+            (Some(expected), Some(actual)) if actual.eq_ignore_ascii_case(expected) => {}
+            (Some(_), _) => return None,
+            (None, Some(_)) => return None,
+            (None, None) => {}
+        }
+
+        normalize_quote_ccy_code(Some(asset.quote_ccy.as_str()))
+    })
+}
+
 /// Trait defining the contract for Asset service operations.
 #[async_trait::async_trait]
 pub trait AssetServiceTrait: Send + Sync {
@@ -168,40 +212,12 @@ pub trait AssetServiceTrait: Send + Sync {
         exchange_mic: Option<&str>,
         instrument_type: Option<&InstrumentType>,
     ) -> Option<String> {
-        let symbol = symbol.trim();
-        if symbol.is_empty() {
-            return None;
-        }
-        let upper_symbol = symbol.to_uppercase();
-        let upper_mic = exchange_mic
-            .map(str::trim)
-            .filter(|mic| !mic.is_empty())
-            .map(str::to_uppercase);
-
-        self.get_assets().ok()?.into_iter().find_map(|asset| {
-            let asset_symbol = asset.instrument_symbol.as_deref()?.trim().to_uppercase();
-            if asset_symbol != upper_symbol {
-                return None;
-            }
-
-            if let Some(expected_type) = instrument_type {
-                if asset.instrument_type.as_ref() != Some(expected_type) {
-                    return None;
-                }
-            }
-
-            match (
-                upper_mic.as_deref(),
-                asset.instrument_exchange_mic.as_deref(),
-            ) {
-                (Some(expected), Some(actual)) if actual.eq_ignore_ascii_case(expected) => {}
-                (Some(_), _) => return None,
-                (None, Some(_)) => return None,
-                (None, None) => {}
-            }
-
-            normalize_quote_ccy_code(Some(asset.quote_ccy.as_str()))
-        })
+        existing_quote_ccy_among(
+            &self.get_assets().ok()?,
+            symbol,
+            exchange_mic,
+            instrument_type,
+        )
     }
 
     /// Validates symbol metadata required for persistence-only user save flows.
@@ -222,17 +238,18 @@ pub trait AssetServiceTrait: Send + Sync {
         let is_manual = matches!(quote_mode, Some(QuoteMode::Manual));
         let has_explicit_requested_quote_ccy =
             normalize_quote_ccy_code(requested_quote_ccy).is_some();
+        // Only a market-priced security with no currency of its own needs a
+        // stored asset's. Finding one can read every asset, so it comes last.
+        if is_non_security || is_manual || has_explicit_requested_quote_ccy {
+            return Ok(());
+        }
 
         let existing_quote_ccy = symbol_id
             .and_then(|id| self.get_asset_by_id(id).ok())
             .and_then(|asset| normalize_quote_ccy_code(Some(asset.quote_ccy.as_str())))
             .or_else(|| self.existing_quote_ccy_by_symbol(symbol, exchange_mic, instrument_type));
 
-        if !is_non_security
-            && !is_manual
-            && !has_explicit_requested_quote_ccy
-            && existing_quote_ccy.is_none()
-        {
+        if existing_quote_ccy.is_none() {
             return Err(crate::activities::ActivityError::InvalidData(
                 crate::errors::QUOTE_CURRENCY_REQUIRED_MESSAGE.to_string(),
             )
@@ -247,7 +264,7 @@ pub trait AssetServiceTrait: Send + Sync {
 #[async_trait::async_trait]
 pub trait AssetRepositoryTrait: Send + Sync {
     async fn create(&self, new_asset: NewAsset) -> Result<Asset>;
-    /// Creates multiple assets in a single transaction. All-or-nothing.
+    /// Creates multiple assets in a single transaction and returns only inserted rows.
     async fn create_batch(&self, new_assets: Vec<NewAsset>) -> Result<Vec<Asset>>;
     async fn update_profile(&self, asset_id: &str, payload: UpdateAssetProfile) -> Result<Asset>;
     async fn update_metadata(&self, asset_id: &str, metadata: serde_json::Value) -> Result<Asset> {
@@ -326,11 +343,16 @@ mod tests {
     use super::*;
     use crate::errors::{DatabaseError, Error};
 
-    struct TestAssetService;
+    #[derive(Default)]
+    struct TestAssetService {
+        asset_list_reads: std::sync::atomic::AtomicUsize,
+    }
 
     #[async_trait::async_trait]
     impl AssetServiceTrait for TestAssetService {
         fn get_assets(&self) -> Result<Vec<Asset>> {
+            self.asset_list_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(Vec::new())
         }
 
@@ -413,7 +435,7 @@ mod tests {
 
     #[test]
     fn validate_persisted_symbol_metadata_allows_manual_mode_without_quote_currency() {
-        let service = TestAssetService;
+        let service = TestAssetService::default();
 
         let result = service.validate_persisted_symbol_metadata(
             "NFLX",
@@ -429,7 +451,7 @@ mod tests {
 
     #[test]
     fn validate_persisted_symbol_metadata_rejects_market_mode_without_quote_currency() {
-        let service = TestAssetService;
+        let service = TestAssetService::default();
 
         let result = service.validate_persisted_symbol_metadata(
             "NFLX",
@@ -445,5 +467,29 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("Quote currency is required"));
+    }
+
+    /// A row that gives its own currency needs no stored asset's, so the
+    /// check reads no assets: imports call it for every row.
+    #[test]
+    fn validate_persisted_symbol_metadata_reads_no_assets_when_the_row_has_a_currency() {
+        let service = TestAssetService::default();
+
+        let result = service.validate_persisted_symbol_metadata(
+            "NFLX",
+            None,
+            Some("XNAS"),
+            Some(&InstrumentType::Equity),
+            Some(QuoteMode::Market),
+            Some("USD"),
+        );
+
+        assert!(result.is_ok());
+        assert_eq!(
+            service
+                .asset_list_reads
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
     }
 }

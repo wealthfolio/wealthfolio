@@ -199,7 +199,17 @@ pub(super) fn annualize(
     end: NaiveDate,
     value: Option<Decimal>,
 ) -> Option<Decimal> {
-    if (end - start).num_days() < MIN_ANNUALIZATION_DAYS {
+    annualize_from(MIN_ANNUALIZATION_DAYS, start, end, value)
+}
+
+/// `annualize` with the shortest span that counts as a year given.
+pub(super) fn annualize_from(
+    min_days: i64,
+    start: NaiveDate,
+    end: NaiveDate,
+    value: Option<Decimal>,
+) -> Option<Decimal> {
+    if (end - start).num_days() < min_days {
         return None;
     }
     value.and_then(|v| annualized_return(start, end, v).map(|a| a.round_dp(STORED_PRECISION)))
@@ -315,14 +325,28 @@ fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
     Some(period * factor)
 }
 
-/// `annualized_return` is the annualised return the caller reports for the
-/// same window. Calmar, Sharpe and Sortino divide it, so they agree with it
-/// and are absent whenever it is: when the return is unknown, or the window
-/// is too short to annualise.
+/// The annualised return the ratios divide, or why there is none: a window
+/// shorter than `min_days`, or a return missing over a longer one.
+pub(super) fn ratio_return(
+    annualized: Option<Decimal>,
+    start: NaiveDate,
+    end: NaiveDate,
+    min_days: i64,
+) -> Result<Decimal, RatioNote> {
+    annualized.ok_or(if (end - start).num_days() < min_days {
+        RatioNote::UnderAYear
+    } else {
+        RatioNote::IncompleteHistory
+    })
+}
+
+/// `ratio_return` is the annualised return the caller reports for the same
+/// window, or why it has none. Calmar, Sharpe and Sortino divide it, so they
+/// agree with it and are absent, with that reason, whenever it is.
 pub(super) fn risk_from_samples(
     samples: &[RiskSample],
     opening_date: Option<NaiveDate>,
-    annualized_return: Option<Decimal>,
+    ratio_return: Result<Decimal, RatioNote>,
 ) -> Risk {
     let mut risk = Risk {
         volatility: volatility(samples),
@@ -365,16 +389,50 @@ pub(super) fn risk_from_samples(
         }
     }
     let duration_end = recovery_date.unwrap_or(trough_date);
-    risk.max_drawdown = Some(max_drawdown.round_dp(STORED_PRECISION));
+    let max_drawdown = max_drawdown.round_dp(STORED_PRECISION);
+    risk.max_drawdown = Some(max_drawdown);
     risk.peak_date = Some(max_peak_date);
     risk.trough_date = Some(trough_date);
     risk.recovery_date = recovery_date;
     risk.drawdown_duration_days = Some((duration_end - max_peak_date).num_days());
-    // Sharpe and Sortino take the risk-free rate as zero.
-    if let Some(annualized) = annualized_return {
-        risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
-        risk.sharpe_ratio = return_over(annualized, risk.volatility);
-        risk.sortino_ratio = return_over(annualized, downside_deviation(samples));
+    let annualized = match ratio_return {
+        Ok(annualized) => annualized,
+        Err(note) => {
+            risk.calmar_unavailable_reason = Some(note);
+            risk.sharpe_unavailable_reason = Some(note);
+            risk.sortino_unavailable_reason = Some(note);
+            return risk;
+        }
+    };
+    risk.calmar_ratio = calmar_ratio(annualized, max_drawdown);
+    if max_drawdown.is_zero() {
+        risk.calmar_unavailable_reason = Some(RatioNote::NoDrawdown);
+    }
+    // Sharpe and Sortino take the risk-free rate as zero. A loss of 100%
+    // or more is in the return but has no log return, so the deviations
+    // leave it out and cannot divide that return.
+    if usable_log_returns(samples).1.len() < samples.len() {
+        risk.sharpe_unavailable_reason = Some(RatioNote::TotalLoss);
+        risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
+        return risk;
+    }
+    // Neither deviation can be taken from a single return.
+    if samples.len() < 2 {
+        risk.sharpe_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        risk.sortino_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        return risk;
+    }
+    risk.sharpe_ratio = return_over(annualized, risk.volatility);
+    if risk
+        .volatility
+        .is_none_or(|volatility| volatility.is_zero())
+    {
+        risk.sharpe_unavailable_reason = Some(RatioNote::NoVolatility);
+    }
+    let downside = downside_deviation(samples);
+    risk.sortino_ratio = return_over(annualized, downside);
+    if downside.is_none() {
+        risk.sortino_unavailable_reason = Some(RatioNote::NoLosses);
     }
     risk
 }
@@ -387,8 +445,8 @@ fn return_over(annualized_return: Decimal, deviation: Option<Decimal>) -> Option
         .map(|value| value.round_dp(STORED_PRECISION))
 }
 
-/// Annualised return over the depth of the maximum drawdown; undefined
-/// without a drawdown to divide by.
+/// Annualised return over the depth of the maximum drawdown as reported;
+/// undefined without a drawdown to divide by.
 fn calmar_ratio(annualized_return: Decimal, max_drawdown: Decimal) -> Option<Decimal> {
     let depth = max_drawdown.abs();
     (!depth.is_zero())

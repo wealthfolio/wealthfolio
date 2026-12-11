@@ -1,0 +1,8 @@
+"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"
+"02/12/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00"
+"02/12/2026","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00"
+"02/09/2026","Qualified Dividend","EXMP","EXAMPLE INC","","","","$2.40"
+"02/02/2026","Sell","EXMP","EXAMPLE INC","800","$12.00","$0.04","$9599.96"
+"01/20/2026","Buy","EXMP","EXAMPLE INC","800","$11.00","","-$8800.00"
+"01/16/2026 as of 01/15/2026","Bank Interest","","BANK INT 121625-011526 SCHWAB BANK","","","","$0.70"
+"01/05/2026","MoneyLink Transfer","","Tfr SAMPLE BANK, ACCOUNT HOLDER","","","","$10000.00"

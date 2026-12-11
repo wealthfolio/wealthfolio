@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,9 @@ pub enum RuleMatchType {
     StartsWith,
     Exact,
     Regex,
+    /// The transaction's payee, named by `match_payee_id`; the pattern is not
+    /// used.
+    Payee,
 }
 
 impl RuleMatchType {
@@ -18,6 +21,7 @@ impl RuleMatchType {
             Self::StartsWith => "starts_with",
             Self::Exact => "exact",
             Self::Regex => "regex",
+            Self::Payee => "payee",
         }
     }
     pub fn try_parse(s: &str) -> Option<Self> {
@@ -26,6 +30,7 @@ impl RuleMatchType {
             "starts_with" => Some(Self::StartsWith),
             "exact" => Some(Self::Exact),
             "regex" => Some(Self::Regex),
+            "payee" => Some(Self::Payee),
             _ => None,
         }
     }
@@ -98,6 +103,13 @@ pub struct CategorizationRule {
     pub preset_modified: bool,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
+    /// The payee this rule sets. Like `match_payee_id`, a stored reference,
+    /// read through `PayeeDirectory`. After the released fields so the rules
+    /// export keeps their order.
+    pub payee_id: Option<String>,
+    /// The payee a rule of type `Payee` matches; set exactly for that type,
+    /// and such a rule sets no payee.
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +131,10 @@ pub struct NewCategorizationRule {
     #[serde(default = "default_true")]
     pub is_global: bool,
     pub account_id: Option<String>,
+    #[serde(default)]
+    pub payee_id: Option<String>,
+    #[serde(default)]
+    pub match_payee_id: Option<String>,
     /// Set by the preset import path; user-facing rule creation leaves these None.
     pub preset_id: Option<String>,
     pub preset_rule_key: Option<String>,
@@ -154,6 +170,10 @@ pub struct UpdateCategorizationRule {
     pub is_global: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub account_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub payee_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
+    pub match_payee_id: Option<Option<String>>,
 }
 
 fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
@@ -261,10 +281,42 @@ mod tests {
     }
 }
 
+/// What a rule not yet saved would match among the transactions. Other rules
+/// are not consulted, so one of higher priority may still win some of them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePreview {
+    pub match_count: usize,
+    /// Of those, the transactions that show a payee other than the one the
+    /// rule sets. None for a rule that sets no payee.
+    pub other_payee_count: usize,
+    /// Of those, the transactions without a payee that the rule would give
+    /// one. None for a rule that sets no payee.
+    pub without_payee_count: usize,
+    /// The newest of them.
+    pub examples: Vec<RulePreviewRow>,
+}
+
+/// A transaction a rule would match.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePreviewRow {
+    pub activity_id: String,
+    pub date: DateTime<Utc>,
+    /// The imported payee name, else the description, else the notes.
+    pub text: Option<String>,
+    pub amount: Option<Decimal>,
+    pub currency: String,
+    /// The payee shown for it.
+    pub payee_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CategorizationRunSummary {
     pub matched: usize,
+    /// Rows whose payee changed, or would. The rest counts only categories.
+    pub payees_changed: usize,
     #[serde(flatten)]
     pub decisions: crate::activity_assignments::RuleAssignmentResult,
 }

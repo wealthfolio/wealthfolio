@@ -1,6 +1,25 @@
-import type { AddonContext, Permission, SidebarItemConfig } from "@wealthfolio/addon-sdk";
+import type {
+  AccountScope,
+  AddonContext,
+  Permission,
+  PerformanceQuery,
+  RedirectFlowOptions,
+  SidebarItemConfig,
+} from "@wealthfolio/addon-sdk";
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
+import { normalizeAddonExternalUrl } from "./addon-external-url";
+import { requestAddonExternalUrlConfirmation } from "./addon-external-url-confirm";
+import {
+  assertAddonRedirectFlowsAvailable,
+  cancelAddonRedirectFlow,
+  getAddonRedirectUri,
+  normalizeAddonRedirectState,
+  startAddonRedirectFlow,
+} from "./addon-redirect-flow";
+import { profileScope } from "@/features/profiles/session";
+import { BackendError } from "@/lib/backend-error";
+import { LEGACY_PORTFOLIO_ACCOUNT_ID } from "@/lib/constants";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -59,7 +78,7 @@ import { getSpendingContext } from "@/features/spending/adapters/settings";
 import { getBudgetReadonly, upsertBudgetTarget } from "@/features/spending/adapters/budget";
 import { listEvents, listEventTypes } from "@/features/spending/adapters/events";
 import { getSpendingReport } from "@/features/spending/adapters/reports";
-import { openCsvFileDialog, openFileSaveDialog } from "@/adapters";
+import { openCsvFileDialog, openFileSaveDialog, openUrlInBrowser } from "@/adapters";
 import { createGoal, getGoals, getGoalFunding, saveGoalFunding, updateGoal } from "@/adapters";
 import {
   listenFileDrop as listenImportFileDrop,
@@ -470,14 +489,49 @@ function createAddonScopedStorage(addonId: string) {
   };
 }
 
+interface AddonHostAPIOptions {
+  /** Name shown to the user when the addon asks to open a page. */
+  addonName?: string;
+  approvedNetworkHosts?: readonly string[];
+}
+
+function checkedAccountScope<T extends AccountScope | undefined>(scope: T): T {
+  if (
+    scope?.type === "accounts" &&
+    (!Array.isArray(scope.accountIds) || !scope.accountIds.length)
+  ) {
+    throw new BackendError("invalid_input");
+  }
+  return scope;
+}
+
+function performanceItemId(
+  itemType: PerformanceQuery["itemType"],
+  itemId: string | undefined,
+  scope?: AccountScope,
+): string {
+  if (typeof itemId === "string") return itemId;
+  // Both runtimes require the field, but resolve scoped account queries from the scope.
+  if (itemType === "account" && scope) return "";
+  throw new Error("Performance item ID is required");
+}
+
 export function createAddonHostAPI(
   addonId: string,
   permissions?: Permission[],
+  { addonName, approvedNetworkHosts = [] }: AddonHostAPIOptions = {},
 ): AddonContext["api"] {
   const permissionGuard = createPermissionGuard(addonId, permissions);
   const baseAPI = createSDKHostAPIBridge(
     {
-      getHoldings: (accountId: string) => getHoldings({ type: "account", accountId }),
+      getHoldings: async (scope) => {
+        if (scope === LEGACY_PORTFOLIO_ACCOUNT_ID) return getHoldings({ type: "all" });
+        return getHoldings(
+          typeof scope === "string"
+            ? { type: "account", accountId: scope }
+            : checkedAccountScope(scope),
+        );
+      },
       getActivities,
       getAccounts,
       getAlternativeHoldings,
@@ -533,16 +587,56 @@ export function createAddonHostAPI(
 
       updatePortfolio,
       recalculatePortfolio,
-      getIncomeSummary: () => getIncomeSummary(undefined),
-      getHistoricalValuations: (accountId?: string, startDate?: string, endDate?: string) =>
-        getHistoricalValuations(
-          accountId ? { type: "account", accountId } : { type: "all" },
+      getIncomeSummary: async (scope) => getIncomeSummary(checkedAccountScope(scope)),
+      getHistoricalValuations: async (scope, startDate, endDate) => {
+        const filter: AccountScope | undefined =
+          typeof scope === "string"
+            ? scope
+              ? { type: "account", accountId: scope }
+              : undefined
+            : scope;
+        return getHistoricalValuations(checkedAccountScope(filter), startDate, endDate);
+      },
+      getLatestValuations,
+      calculatePerformanceHistory: async (
+        itemType: PerformanceQuery["itemType"],
+        itemIdOrScope: string | AccountScope,
+        startDate?: string,
+        endDate?: string,
+        trackingMode?: Parameters<typeof calculatePerformanceHistory>[4],
+        filter?: AccountScope,
+      ) => {
+        if (typeof itemIdOrScope === "string") {
+          return calculatePerformanceHistory(
+            itemType,
+            itemIdOrScope,
+            startDate,
+            endDate,
+            trackingMode,
+            checkedAccountScope(filter),
+          );
+        }
+        return calculatePerformanceHistory(
+          itemType,
+          performanceItemId(itemType, undefined, itemIdOrScope),
           startDate,
           endDate,
-        ),
-      getLatestValuations,
-      calculatePerformanceHistory,
-      calculatePerformanceSummary,
+          trackingMode,
+          checkedAccountScope(itemIdOrScope),
+        );
+      },
+      calculatePerformanceSummary: async ({
+        scope,
+        filter,
+        ...query
+      }: PerformanceQuery & { filter?: AccountScope }) => {
+        const accountScope = typeof query.itemId === "string" ? filter : scope;
+        return calculatePerformanceSummary({
+          ...query,
+          itemId: performanceItemId(query.itemType, query.itemId, scope),
+          filter: checkedAccountScope(accountScope),
+        });
+      },
       calculateAccountsSimplePerformance,
       getHolding,
 
@@ -601,6 +695,60 @@ export function createAddonHostAPI(
         } else {
           navigateWithoutReload(route);
         }
+      },
+      openExternalUrl: async (url: string) => {
+        const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
+        const confirmed = await requestAddonExternalUrlConfirmation({
+          addonId,
+          addonName: addonName || addonId,
+          // `host` keeps a non-default port, so the user sees where the page opens.
+          host: new URL(normalizedUrl).host,
+        });
+        if (!confirmed) {
+          throw new Error("The user declined to open the external URL");
+        }
+        try {
+          await openUrlInBrowser(normalizedUrl);
+        } catch {
+          // Launcher errors can echo the URL, and this message reaches the host log.
+          throw new Error("Could not open the external URL");
+        }
+      },
+      getAddonRedirectUri: async () => getAddonRedirectUri(addonId),
+      startAddonRedirectFlow: async (options: RedirectFlowOptions) => {
+        // Nothing is awaited before the confirmation request, so an addon that
+        // stops meanwhile cannot leave a dialog behind (see stopRuntime).
+        const { url, state } = (options ?? {}) as Partial<RedirectFlowOptions>;
+        const normalizedUrl = normalizeAddonExternalUrl(url, approvedNetworkHosts);
+        const expectedState = normalizeAddonRedirectState(state);
+        assertAddonRedirectFlowsAvailable();
+        const confirmed = await requestAddonExternalUrlConfirmation({
+          addonId,
+          addonName: addonName || addonId,
+          host: new URL(normalizedUrl).host,
+          returnsResult: true,
+        });
+        if (!confirmed) {
+          throw new Error("The user declined to open the external URL");
+        }
+        let scopeId: string;
+        try {
+          scopeId = profileScope();
+        } catch {
+          throw new Error("Sign-in results cannot be received right now");
+        }
+        // Registered before the page opens, so the callback always finds it.
+        const result = startAddonRedirectFlow(addonId, expectedState, scopeId);
+        // The flow can end while the page is opening, as when the addon stops.
+        void result.catch(() => undefined);
+        try {
+          await openUrlInBrowser(normalizedUrl);
+        } catch {
+          // A newer call may have replaced this flow while the page was opening.
+          cancelAddonRedirectFlow(addonId, result);
+          throw new Error("Could not open the external URL");
+        }
+        return result;
       },
 
       getQueryClient: () => undefined,

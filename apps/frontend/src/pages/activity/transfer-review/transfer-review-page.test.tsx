@@ -178,6 +178,24 @@ describe("Match transfers review", () => {
     updateActivity.mockReset().mockResolvedValue({});
   });
 
+  it("shows a side's description, and its note only when it differs", async () => {
+    renderPage({
+      certain: [],
+      needsReview: [
+        row({ ...leg("in", "tfsa", "TRANSFER_IN"), description: "FPI SAVER", notes: "FPI SAVER" }, [
+          candidate({
+            ...leg("out", "bank", "TRANSFER_OUT"),
+            description: "SO SAVER",
+            notes: "Monthly saving",
+          }),
+        ]),
+      ],
+    });
+
+    expect(await screen.findByText(/ · SO SAVER · Monthly saving$/)).toBeInTheDocument();
+    expect(screen.getByText(/[^R] · FPI SAVER$/)).toBeInTheDocument();
+  });
+
   it("sums many certain pairs up by account route and opens a route's pairs", async () => {
     renderPage({
       certain: [

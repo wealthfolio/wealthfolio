@@ -453,7 +453,18 @@ get_asset_taxonomy_assignments
 get_portfolios
 get_net_worth
 get_contribution_limits
+get_allocation_drift
 ```
+
+`get_allocation_drift` compares each non-archived allocation target with the
+current holdings of the accounts the target covers, through the same
+`DriftServiceTrait` call as the app's targets page; the target's accounts come
+from `AllocationTarget::account_scope`, resolved for holdings. Hosts that do not
+expose the allocation target and drift services on `AgentEnvironment` report
+that the tool is unavailable. Holding-level drift needs a `targetId`, so one
+call stays bounded. Without a `targetId`, a target whose drift cannot be
+computed is reported in `failedTargets` with the reason and the other targets
+are still returned; a target asked for by id fails the call instead.
 
 `get_health_status` reads the Health Center's cached status. With
 `refresh: true` it first runs the full checks through
@@ -635,6 +646,27 @@ A batch holds up to 100 rows, and the audit log keeps only the asset ids, dates
 and counts of the arguments, never prices. As for every tool, an argument that
 fails to parse is recorded in the error message, which may quote it. The in-app
 assistant has no confirmation card for quotes and does not get these tools.
+
+### MCP custom price feed setup
+
+The opt-in `market-data:configure` scope grants three tools:
+
+- `create_custom_provider` creates a public HTTPS feed. Its sources may declare
+  a `credentialHeader` name. Such a provider is saved disabled, with a secret
+  reference that the user fills in under **Settings → Market Data**. After
+  saving the key in the provider editor, test and enable the provider in the
+  app.
+- `update_custom_provider` edits an unauthenticated public provider by
+  `CUSTOM:<code>`. Omit `sources` to keep the existing sources. Providing it
+  replaces the source list. Use the app to edit providers with credentials.
+- `test_custom_provider_source` tests an unauthenticated HTTPS GET against a
+  sample symbol. Use the final URL. The test returns extracted quote fields and
+  status without saving a provider or quote.
+
+MCP-created source URLs are checked against the public-address policy for both
+tests and later quote fetches. Requests go directly to a validated address and
+redirects are disabled. The tools omit URLs, headers, credentials and raw
+responses from results and audit logs. Key entry uses the existing SecretStore.
 
 ### MCP-only Asset and Market Data Reads
 
@@ -1029,7 +1061,8 @@ Read scopes:
 ```text
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
-                         get_valuation_history, get_income, get_net_worth,
+                         get_allocation_drift, get_valuation_history,
+                         get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,
                          get_exchange_rates
@@ -1065,7 +1098,10 @@ classification:suggest   prepare_asset_classification
 classification:write     commit_asset_classification_draft
                          (also requires classification:suggest)
 spending:write           commit_categorization_rule, commit_transaction_categories,
-                         rerun_categorization_rules (also requires spending:read)
+                         rerun_categorization_rules, commit_transaction_payees,
+                         commit_payee_suggestions, commit_payee_change,
+                         commit_recurring_payment_change
+                         (also requires spending:read)
 budget:write             budget management (also requires spending:read;
                          independent of spending:write)
 market-data:write        prepare_quote_import, commit_quote_import,

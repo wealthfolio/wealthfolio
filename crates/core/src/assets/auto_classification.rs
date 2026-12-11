@@ -6,13 +6,14 @@
 //! - sector (Technology, Healthcare) → industries_gics taxonomy
 //! - country (United States, Canada) → regions taxonomy
 
-use crate::assets::assets_model::{AssetKind, InstrumentType};
+use crate::assets::assets_model::{AssetKind, BrokerInstrumentSubtype, InstrumentType};
 use crate::taxonomies::{Category, NewAssetTaxonomyAssignment, TaxonomyServiceTrait};
 use log::{debug, warn};
 use std::{collections::BTreeMap, sync::Arc};
 use wealthfolio_market_data::to_iso_alpha2;
 
 const AUTO_SOURCE: &str = "AUTO";
+const BROKER_SOURCE: &str = "BROKER";
 const ASSET_CLASSES_TAXONOMY: &str = "asset_classes";
 const INSTRUMENT_TYPE_TAXONOMY: &str = "instrument_type";
 const REGIONS_TAXONOMY: &str = "regions";
@@ -814,11 +815,52 @@ impl AutoClassificationService {
         }
     }
 
+    /// Records the broker's explicit instrument subtype independently of asset-class exposure.
+    pub(super) async fn classify_new_broker_instrument(
+        &self,
+        asset_id: &str,
+        subtype: BrokerInstrumentSubtype,
+    ) {
+        let category = match subtype {
+            BrokerInstrumentSubtype::Etf => "ETF",
+            BrokerInstrumentSubtype::CommonStock => "STOCK_COMMON",
+            BrokerInstrumentSubtype::DepositaryReceipt => "DEPOSITARY_RECEIPT",
+            BrokerInstrumentSubtype::ClosedEndFund => "FUND_CLOSED_END",
+            BrokerInstrumentSubtype::PreferredStock => "STOCK_PREFERRED",
+        };
+        // Exact broker evidence survives profile enrichment, which can replace only AUTO rows.
+        if let Err(e) = self
+            .replace_taxonomy_assignments(
+                asset_id,
+                INSTRUMENT_TYPE_TAXONOMY,
+                vec![(category.to_string(), 10000)],
+                BROKER_SOURCE,
+            )
+            .await
+        {
+            debug!(
+                "Initial broker classification of {} failed: {}",
+                asset_id, e
+            );
+        }
+    }
+
     async fn replace_auto_taxonomy_assignments(
         &self,
         asset_id: &str,
         taxonomy_id: &str,
         assignments: Vec<(String, i32)>,
+    ) -> Result<usize, String> {
+        self.replace_taxonomy_assignments(asset_id, taxonomy_id, assignments, AUTO_SOURCE)
+            .await
+    }
+
+    async fn replace_taxonomy_assignments(
+        &self,
+        asset_id: &str,
+        taxonomy_id: &str,
+        assignments: Vec<(String, i32)>,
+        source: &str,
     ) -> Result<usize, String> {
         let existing_assignments = self
             .taxonomy_service
@@ -844,8 +886,8 @@ impl AutoClassificationService {
                     .map_err(|e| e.to_string())?;
             }
             debug!(
-                "Skipping AUTO classification for {} {} because non-AUTO assignments exist",
-                asset_id, taxonomy_id
+                "Skipping {} classification for {} {} because non-AUTO assignments exist",
+                source, asset_id, taxonomy_id
             );
             return Ok(0);
         }
@@ -861,7 +903,7 @@ impl AutoClassificationService {
                 taxonomy_id: taxonomy_id.to_string(),
                 category_id,
                 weight,
-                source: AUTO_SOURCE.to_string(),
+                source: source.to_string(),
             })
             .collect();
         let replaced = self

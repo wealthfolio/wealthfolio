@@ -109,6 +109,7 @@ export const createActivitySchemas = (t?: TFunction) => {
     activityDate: z.union([z.date(), isoDateTimeSchema]).default(new Date()),
     currency: z.string({ error: currencyRequired }).min(1, { message: currencyRequired }),
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     subtype: z.string().optional().nullable(), // Semantic variation (DRIP, STAKING_REWARD, etc.)
     fxRate: z.coerce
       .number({

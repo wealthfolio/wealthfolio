@@ -79,6 +79,8 @@ interface ActivityDraft {
   accountName?: string;
   subtype?: string;
   notes?: string;
+  /** Who was paid, saved as the transaction's imported payee name. */
+  payee?: string;
   priceSource: string;
   quoteMode: string;
   isCustomAsset: boolean;
@@ -292,6 +294,7 @@ function normalizeResult(result: unknown, fallbackCurrency: string): RecordActiv
     accountName: (draftRaw.accountName as string) ?? (draftRaw.account_name as string) ?? undefined,
     subtype: (draftRaw.subtype as string) ?? undefined,
     notes: (draftRaw.notes as string) ?? undefined,
+    payee: (draftRaw.payee as string) ?? undefined,
     priceSource: (draftRaw.priceSource as string) ?? (draftRaw.price_source as string) ?? "none",
     quoteMode:
       (draftRaw.quoteMode as string) ??
@@ -764,6 +767,7 @@ function DraftReview({
             value={localizeActivitySubtypeName(t, draft.subtype)}
           />
         )}
+        {draft.payee && <ReviewField label={t("ai:createRule.payee")} value={draft.payee} />}
       </div>
 
       {draft.notes && (
@@ -876,6 +880,7 @@ function DraftForm({
         const submitData = {
           ...basePayload,
           activityType,
+          payee: draft.payee,
           // A confirm or form save is the user's review of the shown draft;
           // AI-recorded activities never enter the review queue.
           needsReview: false,
@@ -985,6 +990,10 @@ function DraftForm({
       ) : (
         <CardContent>
           <ValidationHints validation={validation} />
+          {/* The form has no payee field; the drafted payee is saved as shown. */}
+          {draft.payee && (
+            <ReviewField className="mb-4" label={t("ai:createRule.payee")} value={draft.payee} />
+          )}
           <FormComponent
             accounts={accountOptions}
             defaultValues={defaultValues}

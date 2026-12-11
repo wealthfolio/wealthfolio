@@ -82,6 +82,7 @@
   "accounts_operations_edit": "編集",
   "accounts_delete_title": "この口座と関連する取引を削除してもよろしいですか?",
   "accounts_delete_description": "この操作は取り消せません。",
+  "accounts_broker_delete_description": "ブローカー同期により、ブローカーが提供する履歴とともにこの口座が再び追加されます。完全に削除するには、Connect で同期対象から外してください。",
   "accounts_form_update_title": "口座を編集",
   "accounts_form_add_title": "口座を追加",
   "accounts_form_update_description": "口座情報を編集します",
@@ -563,13 +564,19 @@
     "form_archive_label": "この口座をアーカイブする",
     "form_archive_hint": "— ポートフォリオから除外(後から復元可能)",
     "mode_switch_title": "取引ベースに切り替え",
-    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは削除されます。",
+    "mode_switch_description": "口座の評価額とパフォーマンス履歴が取引データのみから再構築されます。既存の保有銘柄スナップショットは保持されますが、取引ベースの間は使用されません。残高ベースに戻すと再び使用されます。",
     "mode_switch_checklist_title": "取引データがすべて揃っているか確認してください",
     "mode_switch_checklist_recorded": "買付、売却、入金、出金がすべて記録されている",
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",
     "mode_switch_checklist_gaps": "履歴に欠損があると残高やリターンが正しく計算されません",
     "mode_switch_keep_holdings": "残高ベースのままにする",
-    "mode_switch_confirm": "取引ベースに切り替え"
+    "mode_switch_confirm": "取引ベースに切り替え",
+    "form_institution_none": "金融機関なし",
+    "form_institution_new": "新しい金融機関…",
+    "form_institution_add": "追加",
+    "form_institution_synced": "接続中のブローカーによって設定されます。",
+    "form_institution_create_failed": "金融機関を作成できませんでした。",
+    "form_institution_hint": "この口座に独自のロゴがない場合、金融機関のロゴが表示されます。"
   },
   "limits": {
     "day_left": "残り{{days}}日"
@@ -804,6 +811,8 @@
     "css_selector_placeholder": ".price-value, [data-field='last']",
     "css_selector_help": "価格を含む要素を指定します。数値は自動的に解析されます。",
     "headers_auth": "ヘッダーと認証(任意)",
+    "credential_header": "{{header}} の値",
+    "credential_header_help": "API キーまたはヘッダー値全体（例：Bearer に続けてキー）を保存します。ここでフィードをテストしてから、市場データでプロバイダーを有効にしてください。",
     "headers_secret_help": "値の先頭に__SECRET__を付けると暗号化されます。",
     "map_response_fields": "レスポンス項目の対応付け",
     "map_hint_auto": "自動",
@@ -1003,8 +1012,8 @@
     "back_to_settings": "設定に戻る",
     "back_to_tracker": "支出管理に戻る",
     "breadcrumb_aria": "パンくずリスト",
-    "import_prompt": "クレジットカードや銀行のCSVはありますか?過去の取引をインポートして支出管理を始めましょう。",
-    "import_csv": "CSVをインポート",
+    "import_prompt": "クレジットカードや銀行のCSVまたはExcelファイルはありますか?過去の取引をインポートして支出管理を始めましょう。",
+    "import_csv": "ファイルからインポート",
     "section_sources": "対象口座",
     "section_sources_meta": "支出管理の対象となる口座",
     "section_budgets": "予算",
@@ -1012,7 +1021,7 @@
     "section_taxonomy": "分類",
     "section_taxonomy_meta": "取引の分類方法",
     "section_automation": "自動化",
-    "section_automation_meta": "取引名のパターンで取引に自動でタグを付けます",
+    "section_automation_meta": "テキストまたは支払先で取引に自動でタグを付けます",
     "module": {
       "tracker_status_aria": "支出管理の状態",
       "tracking_active": "支出管理が有効",
@@ -1110,10 +1119,10 @@
     "rules_overview": {
       "title": "分類ルール",
       "load_error": "ルールを読み込めませんでした。",
-      "empty_description": "取引名のパターンで自動的にタグを付けます。",
+      "empty_description": "テキストまたは支払先で自動的にタグを付けます。",
       "setup_cta": "ルールを設定",
       "open_aria": "分類ルールを開く",
-      "description": "店舗名とカテゴリを対応付ける正規表現パターンを管理します。",
+      "description": "テキストまたは支払先で取引にタグを付けるルールを管理します。",
       "stat_total": "ルール総数",
       "stat_regions": "導入済みの地域",
       "stat_custom": "カスタムルール",
@@ -1202,7 +1211,7 @@
     },
     "rules": {
       "heading": "分類ルール",
-      "text": "取引名のパターンで取引に自動でタグを付けます。複数のルールが一致した場合は、優先度の高いルールが適用されます。",
+      "text": "テキストまたは支払先で取引に自動でタグを付けます。複数のルールが一致した場合は、優先度の高いルールが適用されます。",
       "load_error": "ルールを読み込めませんでした。",
       "rerun": "ルールを再実行",
       "rerun_uncategorized": "未分類の取引を分類",
@@ -1442,6 +1451,10 @@
       "classification_write": {
         "label": "資産分類 — 適用・書き込み",
         "description": "確認済みの分類の下書きを適用します。提案のスコープが必要です。"
+      },
+      "market_data_configure": {
+        "label": "カスタム価格フィードを設定",
+        "description": "公開の市場データフィードを作成、編集、テストします。API キーは Wealthfolio で設定してください。"
       },
       "market_data_write": {
         "label": "市場データ — 書き込み",
@@ -1821,7 +1834,9 @@
       "events_onUpdateError": "ポートフォリオ更新エラーを監視",
       "events_onSyncStart": "市場データ同期開始を監視",
       "events_onSyncComplete": "市場データ同期完了を監視",
-      "network_request": "仲介ネットワークリクエストを送信"
+      "network_request": "仲介ネットワークリクエストを送信",
+      "external-links_openExternal": "ブラウザでページを開く",
+      "external-links_startRedirectFlow": "サインインページを開き、その結果を受け取る"
     },
     "categories": {
       "accounts": {
@@ -1903,6 +1918,10 @@
       "network": {
         "name": "ネットワークアクセス",
         "description": "ホストのネットワーク仲介を通じた宣言済み外部 HTTPS ホストへのアクセス"
+      },
+      "external-links": {
+        "name": "外部リンク",
+        "description": "承認済みのネットワークホストに限り、ブラウザでページを開き、そこで始めたサインインの結果を受け取る"
       }
     }
   },

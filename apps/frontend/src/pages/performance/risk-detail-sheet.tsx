@@ -1,0 +1,637 @@
+import { performanceViewAnnualized, performanceViewSeries } from "@/lib/performance";
+import type { PerformanceResult, ReturnData, RiskRatioNote } from "@/lib/types";
+import { cn, parseLocalDate } from "@/lib/utils";
+import {
+  Button,
+  GainPercent,
+  Icons,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  useDateFormatting,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
+import { differenceInCalendarDays } from "date-fns";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+function numberOrNull(value: number | string | null | undefined): number | null {
+  return value == null ? null : Number(value);
+}
+
+const RATIO_NOTE_KEYS = {
+  UNDER_A_YEAR: "performance:risk.unavailable.under_a_year",
+  INCOMPLETE_HISTORY: "performance:risk.unavailable.incomplete_history",
+  NO_DRAWDOWN: "performance:risk.unavailable.no_drawdown",
+  NO_VOLATILITY: "performance:risk.unavailable.no_volatility",
+  NO_LOSSES: "performance:risk.unavailable.no_losses",
+  TOTAL_LOSS: "performance:risk.unavailable.total_loss",
+} as const satisfies Record<RiskRatioNote, string>;
+
+/** The translation key for why the engine left a ratio out, if it said. */
+export function ratioNoteKey(note: RiskRatioNote | null | undefined) {
+  return note ? RATIO_NOTE_KEYS[note] : undefined;
+}
+
+/** An info button that says what a ratio measures, on hover or tap. */
+export function RatioInfo({ label, children }: { label: string; children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={100}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            // Stays 16px on touch; the variant's ::after, grown to 46px here, is the tap area.
+            className="text-muted-foreground hover:text-foreground size-4 shrink-0 rounded-full p-0 max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
+          />
+        }
+      >
+        <Icons.Info className="h-3 w-3" />
+        <span className="sr-only">{t("common:component.more_info_about", { label })}</span>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        className="w-64 space-y-2 text-start text-xs leading-relaxed font-normal"
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A risk ratio to two decimals, or N/A when the engine has none. */
+export function RiskRatioValue({
+  value,
+  className,
+}: {
+  value: number | string | null | undefined;
+  className?: string;
+}) {
+  const { formatDecimal } = useNumberFormatting();
+  const { t } = useTranslation();
+  const ratio = numberOrNull(value);
+  if (ratio == null) {
+    return (
+      <span className={cn(className, "text-muted-foreground/50 font-normal")}>
+        {t("performance:not_available")}
+      </span>
+    );
+  }
+  return (
+    <span className={cn("text-foreground tabular-nums", className)}>
+      {formatDecimal(ratio, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+    </span>
+  );
+}
+
+const SECTION_LABEL_CLASS = "text-muted-foreground text-xs font-medium tracking-wide uppercase";
+const DOT_CLASS = "size-2.5 shrink-0 rounded-full border-2";
+const PEAK_DOT_CLASS = "border-foreground/60 bg-background";
+const LOW_DOT_CLASS = "border-background bg-loss ring-loss/30 ring-2";
+const RECOVERY_DOT_CLASS = "border-background bg-gain ring-gain/30 ring-2";
+
+/** The return curve with its worst drop marked: the fall, and the stretch spent under the peak. */
+function DropChart({
+  series,
+  peakDate,
+  troughDate,
+  recoveryDate,
+}: {
+  series: ReturnData[];
+  peakDate: string;
+  troughDate: string;
+  recoveryDate?: string | null;
+}) {
+  const peak = series.findIndex((point) => point.date === peakDate);
+  const trough = series.findIndex((point) => point.date === troughDate);
+  if (peak < 0 || trough <= peak) return null;
+  const recovery = recoveryDate ? series.findIndex((point) => point.date === recoveryDate) : -1;
+  // Without a recovery the line is still under its peak on the last day.
+  const underPeakEnd = recovery > trough ? recovery : series.length - 1;
+
+  const values = series.map((point) => Number(point.value));
+  const min = Math.min(...values);
+  const span = Math.max(...values) - min || 1;
+  const x = (index: number) => (index / (series.length - 1)) * 100;
+  const y = (index: number) => 100 - ((values[index] - min) / span) * 100;
+  const line = (from: number, to: number) =>
+    values
+      .slice(from, to + 1)
+      .map((_, offset) => `${offset === 0 ? "M" : "L"}${x(from + offset)} ${y(from + offset)}`)
+      .join(" ");
+  const dot = (index: number, className: string) => (
+    <span
+      className={cn("absolute -translate-x-1/2 -translate-y-1/2", DOT_CLASS, className)}
+      style={{ left: `${x(index)}%`, top: `${y(index)}%` }}
+    />
+  );
+
+  return (
+    <div className="relative h-28" aria-hidden="true">
+      <div className="absolute inset-x-1.5 inset-y-2">
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="absolute inset-0 h-full w-full overflow-visible"
+          fill="none"
+        >
+          <rect
+            x={x(peak)}
+            width={x(underPeakEnd) - x(peak)}
+            y={-8}
+            height={116}
+            className="fill-loss/5"
+          />
+          <rect
+            x={x(peak)}
+            width={x(trough) - x(peak)}
+            y={-8}
+            height={116}
+            className="fill-loss/10"
+          />
+          <path
+            d={`${line(0, series.length - 1)} L100 108 L0 108 Z`}
+            className="fill-foreground/[0.03]"
+          />
+          <line
+            x1={x(peak)}
+            x2={x(underPeakEnd)}
+            y1={y(peak)}
+            y2={y(peak)}
+            vectorEffect="non-scaling-stroke"
+            strokeDasharray="3 3"
+            className="stroke-foreground/30"
+          />
+          <path
+            d={line(0, series.length - 1)}
+            vectorEffect="non-scaling-stroke"
+            strokeWidth={1.25}
+            strokeLinejoin="round"
+            className="stroke-muted-foreground/60"
+          />
+          <path
+            d={line(peak, trough)}
+            vectorEffect="non-scaling-stroke"
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            className="stroke-loss"
+          />
+        </svg>
+        {dot(peak, PEAK_DOT_CLASS)}
+        {dot(trough, LOW_DOT_CLASS)}
+        {recovery > trough && dot(recovery, RECOVERY_DOT_CLASS)}
+      </div>
+    </div>
+  );
+}
+
+function daysBetween(from: string, to: string): number {
+  return differenceInCalendarDays(parseLocalDate(to), parseLocalDate(from));
+}
+
+/** Peak, low and recovery in order, with the days each leg took. */
+function DropTimeline({
+  peakDate,
+  troughDate,
+  recoveryDate,
+}: {
+  peakDate: string;
+  troughDate: string;
+  recoveryDate?: string | null;
+}) {
+  const { t } = useTranslation();
+  const { formatCalendarDate } = useDateFormatting();
+  const days = (from: string, to: string) => (
+    <span className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
+      {t("performance:risk.days", { count: daysBetween(from, to) })}
+    </span>
+  );
+  const stop = (label: string, value: string, className?: string) => (
+    <div className={cn("min-w-0", className)}>
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="mt-0.5 text-sm font-medium">{value}</dd>
+    </div>
+  );
+
+  return (
+    <div>
+      {/* overflow-visible!: the end dots' rings sit past the row's edges. */}
+      <div className="flex items-center gap-2 overflow-visible!">
+        <span className={cn(DOT_CLASS, PEAK_DOT_CLASS)} />
+        <span className="bg-loss/40 h-px min-w-3 flex-1" />
+        {days(peakDate, troughDate)}
+        <span className="bg-loss/40 h-px min-w-3 flex-1" />
+        <span className={cn(DOT_CLASS, LOW_DOT_CLASS)} />
+        {recoveryDate ? (
+          <>
+            <span className="bg-gain/40 h-px min-w-3 flex-1" />
+            {days(troughDate, recoveryDate)}
+            <span className="bg-gain/40 h-px min-w-3 flex-1" />
+            <span className={cn(DOT_CLASS, RECOVERY_DOT_CLASS)} />
+          </>
+        ) : (
+          <>
+            <span className="border-foreground/25 h-px min-w-3 flex-1 border-t border-dashed" />
+            <span className={cn(DOT_CLASS, "border-foreground/30 border-dashed")} />
+          </>
+        )}
+      </div>
+      <dl className="mt-2.5 grid grid-cols-3 gap-2">
+        {stop(t("performance:risk.peak"), formatCalendarDate(peakDate))}
+        {stop(t("performance:risk.low"), formatCalendarDate(troughDate), "text-center")}
+        {stop(
+          t("performance:risk.recovered"),
+          recoveryDate ? formatCalendarDate(recoveryDate) : t("performance:risk.not_recovered"),
+          "text-end",
+        )}
+      </dl>
+    </div>
+  );
+}
+
+/** A line on the chart, with the figures the sheet compares. */
+export interface RiskLine {
+  id: string;
+  name: string;
+  color?: string;
+  result: PerformanceResult | null;
+  isActive: boolean;
+}
+
+const LINE_DOT_FALLBACK_CLASS = "bg-muted-foreground/35";
+
+/**
+ * Yearly return against volatility, one dot per line. The dashed line runs
+ * from zero through the line being read: its slope is that line's Sharpe ratio.
+ */
+function RiskReturnMap({ lines }: { lines: RiskLine[] }) {
+  const { t } = useTranslation();
+  const { formatPercent } = useNumberFormatting();
+  // Only lines with a Sharpe ratio: the engine withholds it when its return and
+  // volatility cannot be paired, and a dot would pair them anyway.
+  const points = lines.flatMap((line) => {
+    const yearlyReturn = performanceViewAnnualized(line.result, "twr");
+    const volatility = numberOrNull(line.result?.risk.volatility);
+    const sharpe = numberOrNull(line.result?.risk.sharpeRatio);
+    return yearlyReturn == null || volatility == null || sharpe == null
+      ? []
+      : [{ line, yearlyReturn, volatility, sharpe }];
+  });
+  const active = points.find((point) => point.line.isActive);
+  // One dot alone has nothing to be read against.
+  if (!active || points.length < 2) return null;
+
+  const xMax = Math.max(...points.map((point) => point.volatility)) * 1.12 || 1;
+  const low = Math.min(0, ...points.map((point) => point.yearlyReturn));
+  const high = Math.max(0, ...points.map((point) => point.yearlyReturn));
+  const pad = (high - low || 1) * 0.14;
+  const yMax = high + pad;
+  const yMin = low < 0 ? low - pad : 0;
+  const x = (volatility: number) => (volatility / xMax) * 100;
+  const y = (yearlyReturn: number) => ((yMax - yearlyReturn) / (yMax - yMin)) * 100;
+  // The line through the active dot, cut where it leaves the plot.
+  const slope = active.sharpe;
+  const slopeEnd =
+    slope * xMax > yMax
+      ? { volatility: yMax / slope, yearlyReturn: yMax }
+      : slope * xMax < yMin
+        ? { volatility: yMin / slope, yearlyReturn: yMin }
+        : { volatility: xMax, yearlyReturn: slope * xMax };
+  const describe = (point: (typeof points)[number]) =>
+    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn)}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility)}`;
+
+  return (
+    <div>
+      {/* A plot: it keeps its left-to-right axes in every language, like the charts. */}
+      <div dir="ltr">
+        {/* The axis captions sit outside the plot, clear of the dots. */}
+        <div className="text-muted-foreground text-2xs">{t("performance:risk.more_return")}</div>
+        <div className="relative mx-2 my-2 h-32">
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 h-full w-full overflow-visible"
+            fill="none"
+          >
+            <line
+              x1={0}
+              x2={0}
+              y1={0}
+              y2={100}
+              vectorEffect="non-scaling-stroke"
+              className="stroke-border"
+            />
+            <line
+              x1={0}
+              x2={100}
+              y1={y(0)}
+              y2={y(0)}
+              vectorEffect="non-scaling-stroke"
+              className="stroke-border"
+            />
+            <line
+              x1={0}
+              y1={y(0)}
+              x2={x(slopeEnd.volatility)}
+              y2={y(slopeEnd.yearlyReturn)}
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray="4 3"
+              className="stroke-foreground/40"
+              style={active.line.color ? { stroke: active.line.color } : undefined}
+            />
+          </svg>
+          {points.map((point) => (
+            // Opens on hover with a mouse, on a tap, and on Enter from the keyboard.
+            <Popover key={point.line.id}>
+              <PopoverTrigger
+                openOnHover
+                delay={80}
+                render={
+                  <button
+                    type="button"
+                    aria-label={describe(point)}
+                    className={cn(
+                      "border-background focus-visible:ring-ring absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border-2 transition-transform outline-none after:absolute after:-inset-2 after:content-[''] hover:scale-125 focus-visible:ring-2 data-popup-open:scale-125",
+                      point.line.isActive ? "z-10 size-4" : "size-3",
+                      !point.line.color && LINE_DOT_FALLBACK_CLASS,
+                    )}
+                    style={{
+                      left: `${x(point.volatility)}%`,
+                      top: `${y(point.yearlyReturn)}%`,
+                      backgroundColor: point.line.color,
+                    }}
+                  />
+                }
+              />
+              <PopoverContent
+                side="top"
+                sideOffset={8}
+                aria-label={point.line.name}
+                className="w-auto min-w-44 px-3 py-2.5 text-xs"
+              >
+                <div className="mb-2 flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "h-3 w-1 shrink-0 rounded-full",
+                      !point.line.color && LINE_DOT_FALLBACK_CLASS,
+                    )}
+                    style={{ backgroundColor: point.line.color }}
+                  />
+                  <span dir="auto" className="max-w-44 truncate text-sm font-medium rtl:text-right">
+                    {point.line.name}
+                  </span>
+                </div>
+                <dl className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-6">
+                    <dt className="text-muted-foreground">
+                      {t("performance:metric.annualized_twr")}
+                    </dt>
+                    <dd>
+                      <GainPercent value={point.yearlyReturn} className="text-xs font-medium" />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-6">
+                    <dt className="text-muted-foreground">{t("performance:metric.volatility")}</dt>
+                    <dd className="font-medium tabular-nums">{formatPercent(point.volatility)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-6">
+                    <dt className="text-muted-foreground">{t("performance:risk.sharpe")}</dt>
+                    <dd>
+                      <RiskRatioValue
+                        value={point.line.result?.risk.sharpeRatio}
+                        className="text-xs font-medium"
+                      />
+                    </dd>
+                  </div>
+                </dl>
+              </PopoverContent>
+            </Popover>
+          ))}
+        </div>
+        <div className="text-muted-foreground text-2xs text-end">
+          {t("performance:risk.more_volatility")}
+        </div>
+      </div>
+      <p className="text-muted-foreground mt-2 text-xs leading-relaxed">
+        {t("performance:risk.map_hint")}
+      </p>
+    </div>
+  );
+}
+
+/** A ratio, what it measures in words, and the same ratio for the other lines on the chart. */
+function RatioRow({
+  label,
+  description,
+  info,
+  ratio,
+  reason,
+  others,
+}: {
+  label: string;
+  description: string;
+  info: string;
+  ratio: number | string | null | undefined;
+  /** Why the ratio is missing, shown only when it is. */
+  reason?: RiskRatioNote | null;
+  others: { line: RiskLine; ratio: number | string | null | undefined }[];
+}) {
+  const { t } = useTranslation();
+  const reasonKey = ratioNoteKey(reason);
+  return (
+    <div className="py-4">
+      <div className="flex items-baseline justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+          {label}
+          <RatioInfo label={label}>{info}</RatioInfo>
+        </div>
+        <RiskRatioValue value={ratio} className="text-lg leading-none font-semibold" />
+      </div>
+      <div className="text-muted-foreground mt-1 flex items-baseline justify-between gap-4 text-xs">
+        <span className="min-w-0">{description}</span>
+        {ratio == null && reasonKey && (
+          <span className="text-muted-foreground/80 min-w-0 text-end">{t(reasonKey)}</span>
+        )}
+      </div>
+      {others.length > 0 && (
+        <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
+          {others.map((other) => (
+            <li key={other.line.id} className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  !other.line.color && LINE_DOT_FALLBACK_CLASS,
+                )}
+                style={{ backgroundColor: other.line.color }}
+              />
+              <span dir="auto" className="text-muted-foreground max-w-40 truncate rtl:text-right">
+                {other.line.name}
+              </span>
+              <RiskRatioValue value={other.ratio} className="text-xs font-medium" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Volatility and the worst drop on the return curve, then the three risk ratios. */
+export function RiskDetailSheet({
+  open,
+  onOpenChange,
+  result,
+  itemName,
+  dateRangeLabel,
+  lines,
+  isMobile,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  result: PerformanceResult;
+  itemName?: string;
+  dateRangeLabel: string;
+  /** Every line on the chart, the one being read included. */
+  lines: RiskLine[];
+  isMobile: boolean;
+}) {
+  const { t } = useTranslation();
+  const { formatPercent } = useNumberFormatting();
+  const { risk } = result;
+  const volatility = numberOrNull(risk.volatility);
+  const maxDrawdown = numberOrNull(risk.maxDrawdown);
+  // The drop's dates are measured on the time-weighted return.
+  const series = performanceViewSeries(result, "twr");
+  const drop =
+    maxDrawdown != null && maxDrawdown < 0 && risk.peakDate && risk.troughDate
+      ? { peakDate: risk.peakDate, troughDate: risk.troughDate, recoveryDate: risk.recoveryDate }
+      : null;
+  const notAvailable = (
+    <span className="text-muted-foreground/50 font-normal">{t("performance:not_available")}</span>
+  );
+  const others = (ratio: (risk: PerformanceResult["risk"]) => number | null | undefined) =>
+    lines
+      .filter((line) => !line.isActive)
+      .map((line) => ({ line, ratio: line.result ? ratio(line.result.risk) : null }))
+      // A line without the ratio is left out, not listed as N/A.
+      .filter((other) => other.ratio != null);
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side={isMobile ? "bottom" : "inline-end"}
+        className={cn(
+          "flex flex-col p-0",
+          isMobile ? "mx-1 h-[85vh] rounded-t-4xl" : "h-full w-full sm:max-w-md",
+        )}
+        showCloseButton={false}
+      >
+        <SheetHeader className="border-border border-b px-6 py-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 space-y-2">
+              <SheetTitle className="text-xl">{t("performance:risk.title")}</SheetTitle>
+              <SheetDescription dir="auto" className="truncate rtl:text-right">
+                {[itemName, dateRangeLabel].filter(Boolean).join(" · ")}
+              </SheetDescription>
+            </div>
+            <SheetClose
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground h-8 w-8 shrink-0"
+                />
+              }
+            >
+              <Icons.X className="h-4 w-4" />
+              <span className="sr-only">{t("performance:risk.close")}</span>
+            </SheetClose>
+          </div>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-2">
+          <div className="space-y-5 py-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="min-w-0">
+                <div className={SECTION_LABEL_CLASS}>{t("performance:metric.volatility")}</div>
+                <div className="mt-2 text-2xl leading-none font-semibold tabular-nums">
+                  {volatility == null ? notAvailable : formatPercent(volatility)}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className={SECTION_LABEL_CLASS}>
+                  {t("performance:metric.max_drawdown_short")}
+                </div>
+                <div className="mt-2 text-2xl leading-none font-semibold tabular-nums">
+                  {maxDrawdown == null ? (
+                    notAvailable
+                  ) : (
+                    <GainPercent
+                      value={maxDrawdown}
+                      className="justify-start text-2xl leading-none font-semibold"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+            {drop && (
+              // A time axis: it runs left to right in every language, like the charts.
+              <div dir="ltr" className="space-y-3">
+                {series.length > 1 && <DropChart series={series} {...drop} />}
+                <DropTimeline {...drop} />
+              </div>
+            )}
+          </div>
+
+          <div className="py-4">
+            <div className={SECTION_LABEL_CLASS}>{t("performance:risk.ratios_title")}</div>
+            <div className="mt-3">
+              <RiskReturnMap lines={lines} />
+            </div>
+            <div className="border-border/60 divide-border/60 mt-3 divide-y divide-dashed border-y">
+              <RatioRow
+                label={t("performance:risk.sharpe")}
+                description={t("performance:risk.sharpe_desc")}
+                info={t("performance:metric_info.sharpe")}
+                ratio={risk.sharpeRatio}
+                reason={risk.sharpeUnavailableReason}
+                others={others((other) => other.sharpeRatio)}
+              />
+              <RatioRow
+                label={t("performance:risk.sortino")}
+                description={t("performance:risk.sortino_desc")}
+                info={t("performance:metric_info.sortino")}
+                ratio={risk.sortinoRatio}
+                reason={risk.sortinoUnavailableReason}
+                others={others((other) => other.sortinoRatio)}
+              />
+              <RatioRow
+                label={t("performance:risk.calmar")}
+                description={t("performance:risk.calmar_desc")}
+                info={t("performance:metric_info.calmar")}
+                ratio={risk.calmarRatio}
+                reason={risk.calmarUnavailableReason}
+                others={others((other) => other.calmarRatio)}
+              />
+            </div>
+            <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
+              {t("performance:risk.note")}
+            </p>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
