@@ -658,12 +658,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "get_portfolio_allocations": {
-      const p = payload as { filter: { type: string; accountId?: string } };
-      if (p.filter?.type === "account" && p.filter.accountId) {
+      const p = payload as {
+        filter: { type: string; accountId?: string };
+        holdingTypes?: unknown;
+      };
+      if (p.filter?.type === "account" && p.filter.accountId && !p.holdingTypes) {
         url = `${API_PREFIX}/allocations?accountId=${encodeURIComponent(p.filter.accountId)}`;
         method = "GET";
       } else {
-        body = JSON.stringify({ filter: p.filter });
+        body = JSON.stringify({ filter: p.filter, holdingTypes: p.holdingTypes });
       }
       break;
     }
@@ -672,8 +675,9 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         filter: { type: string; accountId?: string };
         taxonomyId: string;
         categoryId: string;
+        holdingTypes?: unknown;
       };
-      if (p.filter?.type === "account" && p.filter.accountId) {
+      if (p.filter?.type === "account" && p.filter.accountId && !p.holdingTypes) {
         const params = new URLSearchParams();
         params.set("accountId", p.filter.accountId);
         params.set("taxonomyId", p.taxonomyId);
@@ -685,6 +689,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
           filter: p.filter,
           taxonomyId: p.taxonomyId,
           categoryId: p.categoryId,
+          holdingTypes: p.holdingTypes,
         });
       }
       break;

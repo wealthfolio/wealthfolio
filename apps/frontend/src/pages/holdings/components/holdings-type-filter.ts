@@ -1,6 +1,6 @@
 import { HoldingType } from "@/lib/constants";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import type { Holding } from "@/lib/types";
+import type { Holding, HoldingTypeFilter } from "@/lib/types";
 import type { TFunction } from "i18next";
 
 // Sentinel for the synthetic cash pseudo-type. Must not collide with a real
@@ -47,4 +47,14 @@ export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[
     const type = getHoldingTypeFilterValue(holding);
     return type ? selectedTypeSet.has(type) : false;
   });
+}
+
+/** The backend form of a type selection; no selection means no filter. */
+export function toHoldingTypeFilter(selectedTypes: string[]): HoldingTypeFilter | undefined {
+  if (selectedTypes.length === 0) return undefined;
+
+  return {
+    assetTypes: selectedTypes.filter((type) => type !== CASH_HOLDING_TYPE_KEY),
+    includeCash: selectedTypes.includes(CASH_HOLDING_TYPE_KEY),
+  };
 }
