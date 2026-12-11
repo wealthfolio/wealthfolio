@@ -1,4 +1,5 @@
 import { act, render } from "@/test/render";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ReviewFocusContext, type ReviewFocusRequest } from "../components/review-focus";
@@ -89,6 +90,7 @@ describe("ReviewStep after a blocked Continue", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     window.innerWidth = initialWidth;
     Element.prototype.scrollIntoView = initialScrollIntoView;
   });
@@ -96,6 +98,38 @@ describe("ReviewStep after a blocked Continue", () => {
   it("filters the desktop grid to the rows with errors", () => {
     const { rerender } = renderStep(null);
     expect(lastDrafts(gridProps)).toEqual([0, 1, 2]);
+
+    rerender(
+      <ReviewFocusContext.Provider value={{ nonce: 1 }}>
+        <ReviewStep />
+      </ReviewFocusContext.Provider>,
+    );
+    expect(lastDrafts(gridProps)).toEqual([1]);
+  });
+
+  it("clears desktop filters that would hide the rows with errors", async () => {
+    const withdrawal = { ...draft(1, "error"), activityType: "WITHDRAWAL" };
+    const context = useImportContextMock() as { state: object };
+    useImportContextMock.mockReturnValue({
+      ...context,
+      state: { ...context.state, draftActivities: [draft(0, "valid"), withdrawal] },
+    });
+    // The filter's option list needs these, which jsdom lacks
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    const { rerender, getByRole, findByRole } = renderStep(null);
+    // The user narrows the grid to deposits, which hides the withdrawal that has the error
+    await user.click(getByRole("button", { name: /^Type/ }));
+    await user.click(await findByRole("option", { name: /^DEPOSIT/ }));
+    expect(lastDrafts(gridProps)).toEqual([0]);
 
     rerender(
       <ReviewFocusContext.Provider value={{ nonce: 1 }}>

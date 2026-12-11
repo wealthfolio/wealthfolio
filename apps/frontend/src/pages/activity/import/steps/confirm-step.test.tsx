@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@/test/render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DraftActivity } from "../context";
+import { setStep, type DraftActivity } from "../context";
 import { ConfirmStep } from "./confirm-step";
 
-const { mutate, isPhone, useImportContext } = vi.hoisted(() => ({
+const { mutate, isPhone, useImportContext, mutationOptions } = vi.hoisted(() => ({
   mutate: vi.fn(),
   isPhone: { value: true },
   useImportContext: vi.fn(),
+  mutationOptions: {
+    current: null as null | { onSuccess?: (activities: unknown[], result: unknown) => void },
+  },
 }));
 
 vi.mock("../context", async (importOriginal) => ({
@@ -14,7 +17,10 @@ vi.mock("../context", async (importOriginal) => ({
   useImportContext,
 }));
 vi.mock("../hooks/use-activity-import-mutations", () => ({
-  useActivityImportMutations: () => ({ confirmImportMutation: { mutate, isPending: false } }),
+  useActivityImportMutations: (options: typeof mutationOptions.current) => {
+    mutationOptions.current = options;
+    return { confirmImportMutation: { mutate, isPending: false } };
+  },
 }));
 vi.mock("@/adapters", () => ({ createAsset: vi.fn() }));
 vi.mock("@/hooks/use-accounts", () => ({
@@ -70,6 +76,38 @@ describe("ConfirmStep", () => {
     await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
     const [{ activities }] = mutate.mock.calls[0] as [{ activities: unknown[] }];
     expect(activities).toHaveLength(2);
+  });
+
+  it("counts only the rows the import adds: duplicates when imported anyway", () => {
+    useImportContext.mockReturnValue({
+      dispatch: vi.fn(),
+      state: {
+        accountId: "broker",
+        draftActivities: [
+          draft(0),
+          draft(1, { status: "duplicate" }),
+          draft(2, { status: "duplicate", forceImport: true }),
+        ],
+        assetPreviewItems: [],
+        pendingImportAssets: {},
+      },
+    });
+    render(<ConfirmStep />);
+
+    expect(screen.getByTestId("phone-summary-lead")).toHaveTextContent("2");
+  });
+
+  it("ends on the result once the write is done, wherever Back left the wizard", () => {
+    const dispatch = vi.fn();
+    useImportContext.mockReturnValue({ ...useImportContext(), dispatch });
+    render(<ConfirmStep />);
+
+    mutationOptions.current?.onSuccess?.([], {
+      activities: [],
+      importRunId: "run-1",
+      summary: { success: true, imported: 2, skipped: 0, duplicates: 0 },
+    });
+    expect(dispatch).toHaveBeenLastCalledWith(setStep("result"));
   });
 
   it("keeps the tiles and its own Back and Import buttons on wider screens", () => {

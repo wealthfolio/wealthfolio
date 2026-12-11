@@ -192,7 +192,11 @@ export function ReviewStep() {
       choosePhoneFilter("fix");
       setPhoneScrollRequest((request) => request + 1);
     } else {
+      // Other filters could hide the very rows that hold it up
       setStatusFilter(new Set(["error"]));
+      setTypeFilter(new Set());
+      setAccountScope(new Set());
+      setSymbolFilter(new Set());
     }
   }
 

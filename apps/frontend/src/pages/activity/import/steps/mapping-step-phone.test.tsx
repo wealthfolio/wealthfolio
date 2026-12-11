@@ -165,6 +165,12 @@ describe("the mapping step on a phone", { timeout: 15_000 }, () => {
     expect(within(sheet).getByRole("combobox", { name: "BONUS UNITS" })).toHaveTextContent(
       "Dividend",
     );
+    // A value that needed a choice stays where it was, so the next tap hits the row it aims at
+    expect(
+      within(sheet)
+        .getAllByRole("combobox")
+        .map((row) => row.ariaLabel),
+    ).toEqual(["BONUS UNITS", "BUY"]);
     // The screen closed on the choice; closing the sheet shows the step again
     expect(screen.queryByRole("dialog", { name: "BONUS UNITS" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");

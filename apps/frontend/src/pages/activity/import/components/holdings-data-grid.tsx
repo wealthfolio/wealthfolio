@@ -380,7 +380,20 @@ function HoldingsRowEditor({
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState(row);
+  // Number fields whose text isn't a number yet; Save waits for them
+  const [unparsed, setUnparsed] = useState<ReadonlySet<string>>(() => new Set());
   if (!row || !draft) return null;
+
+  const setNumber = (field: "quantity" | "avgCost", value: string | undefined) => {
+    setUnparsed((current) => {
+      if (current.has(field) === (value === undefined)) return current;
+      const next = new Set(current);
+      if (value === undefined) next.add(field);
+      else next.delete(field);
+      return next;
+    });
+    if (value !== undefined) setDraft({ ...draft, [field]: value });
+  };
 
   const handleSave = () => {
     if (
@@ -400,7 +413,12 @@ function HoldingsRowEditor({
       title={t("activity:import.phone.review.editTitle")}
       description={`${row.isCash ? t("activity:table.cash") : row.symbol} · ${t("activity:import.phone.review.line", { line: row.rowIndex + 1 })}`}
       footer={
-        <Button type="button" className="flex-1 font-medium" onClick={handleSave}>
+        <Button
+          type="button"
+          className="flex-1 font-medium"
+          onClick={handleSave}
+          disabled={unparsed.size > 0}
+        >
           <Icons.Check className="me-2 h-4 w-4" aria-hidden="true" />
           {t("common:save")}
         </Button>
@@ -410,12 +428,12 @@ function HoldingsRowEditor({
         <EditorNumberRow
           label={t("activity:import.columns.quantity")}
           value={draft.quantity}
-          onChange={(quantity) => setDraft({ ...draft, quantity })}
+          onChange={(quantity) => setNumber("quantity", quantity)}
         />
         <EditorNumberRow
           label={t("activity:import.columns.avgCost")}
           value={draft.avgCost}
-          onChange={(avgCost) => setDraft({ ...draft, avgCost })}
+          onChange={(avgCost) => setNumber("avgCost", avgCost)}
         />
         <EditorCurrencyRow
           label={t("activity:import.columns.currency")}

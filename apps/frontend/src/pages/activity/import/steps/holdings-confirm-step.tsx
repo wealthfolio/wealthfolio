@@ -24,7 +24,7 @@ import {
   PhoneSummaryLead,
   PhoneSummaryRow,
 } from "../components/phone-summary-rows";
-import { setImportResult, nextStep } from "../context/import-actions";
+import { setImportResult, setStep } from "../context/import-actions";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
 import {
   analyzeDateColumn,
@@ -278,6 +278,7 @@ export function HoldingsConfirmStep() {
     mutationFn: async (snapshotsToImport) => {
       return await importHoldingsCsv(accountId, snapshotsToImport);
     },
+    // Both end on the result, not the step after this one: Back may have moved the wizard
     onSuccess: async (result, snapshotsToImport) => {
       if (enrichedMapping && accountId) {
         try {
@@ -305,7 +306,7 @@ export function HoldingsConfirmStep() {
           errorMessage: result.errors.length > 0 ? result.errors.join("; ") : undefined,
         }),
       );
-      dispatch(nextStep());
+      dispatch(setStep("result"));
     },
     onError: (error, snapshotsToImport) => {
       dispatch(
@@ -321,7 +322,7 @@ export function HoldingsConfirmStep() {
           errorMessage: error.message,
         }),
       );
-      dispatch(nextStep());
+      dispatch(setStep("result"));
     },
   });
   const { mutate: mutateImport, isPending: isImportPending } = importMutation;

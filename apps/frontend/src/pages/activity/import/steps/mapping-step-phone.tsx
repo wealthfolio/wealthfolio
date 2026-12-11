@@ -730,9 +730,26 @@ function ValueLabel({ value, count }: { value: string; count: number }) {
   );
 }
 
-/** Values needing a choice come first, the rest in the file's order. */
-function needsChoiceFirst<T>(items: T[], needsChoice: (item: T) => boolean) {
-  return [...items.filter(needsChoice), ...items.filter((item) => !needsChoice(item))];
+/**
+ * Values needing a choice come first, the rest in the file's order. The order is
+ * set when the list opens, so a value stays put once it's chosen and the next tap
+ * lands on the row it aims at.
+ */
+function useNeedsChoiceFirst<T>(
+  items: T[],
+  keyOf: (item: T) => string,
+  needsChoice: (item: T) => boolean,
+) {
+  const [order] = useState(
+    () =>
+      new Map(
+        [...items.filter(needsChoice), ...items.filter((item) => !needsChoice(item))].map(
+          (item, index) => [keyOf(item), index],
+        ),
+      ),
+  );
+  const rank = (item: T) => order.get(keyOf(item)) ?? order.size;
+  return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
 function ActivityTypeValues({ model }: { model: MappingStepModel }) {
@@ -750,28 +767,32 @@ function ActivityTypeValues({ model }: { model: MappingStepModel }) {
     [getActivityTypeLabel, importProfile.allowedActivityTypes, t],
   );
 
+  const values = useNeedsChoiceFirst(
+    distinctActivityTypes,
+    ({ csvType }) => csvType,
+    ({ appType }) => !appType,
+  );
+
   return (
     <FormRowGroup>
-      {needsChoiceFirst(distinctActivityTypes, ({ appType }) => !appType).map(
-        ({ csvType, count, appType }) => (
-          <Select
-            key={csvType}
-            items={items}
-            value={appType}
-            onValueChange={(next) => {
-              if (typeof next === "string") handleActivityTypeMapping(csvType, next);
-            }}
-          >
-            <SelectTrigger className={formRowClassName} aria-label={csvType}>
-              <ValueLabel value={csvType} count={count} />
-              <SelectValue
-                className={cn(formRowValueClassName, !appType && "text-warning")}
-                placeholder={t("activity:import.phone.mapping.choose")}
-              />
-            </SelectTrigger>
-          </Select>
-        ),
-      )}
+      {values.map(({ csvType, count, appType }) => (
+        <Select
+          key={csvType}
+          items={items}
+          value={appType}
+          onValueChange={(next) => {
+            if (typeof next === "string") handleActivityTypeMapping(csvType, next);
+          }}
+        >
+          <SelectTrigger className={formRowClassName} aria-label={csvType}>
+            <ValueLabel value={csvType} count={count} />
+            <SelectValue
+              className={cn(formRowValueClassName, !appType && "text-warning")}
+              placeholder={t("activity:import.phone.mapping.choose")}
+            />
+          </SelectTrigger>
+        </Select>
+      ))}
     </FormRowGroup>
   );
 }
@@ -790,13 +811,15 @@ function AccountValues({ model }: { model: MappingStepModel }) {
   const blankRows = keptData.filter(
     (row: CsvRowData) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim(),
   ).length;
+  const values = useNeedsChoiceFirst(
+    distinctAccountRows,
+    ({ accountId }) => accountId,
+    ({ isValid, mappedAccount }) => !isValid && !mappedAccount,
+  );
 
   return (
     <FormRowGroup>
-      {needsChoiceFirst(
-        distinctAccountRows,
-        ({ isValid, mappedAccount }) => !isValid && !mappedAccount,
-      ).map(({ accountId: value, count, mappedAccount }) => {
+      {values.map(({ accountId: value, count, mappedAccount }) => {
         // A value that is an account's id is that account until it's mapped elsewhere
         const selected = mappedAccount ?? (accountIds.has(value) ? value : null);
         return (
@@ -851,12 +874,14 @@ function AccountValues({ model }: { model: MappingStepModel }) {
 function SymbolValues({ model }: { model: MappingStepModel }) {
   const { t } = useTranslation();
   const { distinctSymbolRows, handleSymbolMapping } = model;
+  const values = useNeedsChoiceFirst(
+    distinctSymbolRows,
+    ({ symbol }) => symbol,
+    ({ isValid, mappedSymbol }) => !isValid && !mappedSymbol,
+  );
   return (
     <FormRowGroup>
-      {needsChoiceFirst(
-        distinctSymbolRows,
-        ({ isValid, mappedSymbol }) => !isValid && !mappedSymbol,
-      ).map(({ symbol, count, isValid, mappedSymbol }) => (
+      {values.map(({ symbol, count, isValid, mappedSymbol }) => (
         <div key={symbol} className="space-y-2 px-4 py-3">
           <div className="flex items-baseline justify-between gap-3">
             <bdi className={cn("min-w-0 truncate", !isValid && !mappedSymbol && "text-warning")}>

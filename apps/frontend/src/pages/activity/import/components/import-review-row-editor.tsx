@@ -1,3 +1,4 @@
+import { fromDate, getLocalTimeZone, toCalendarDateTime, toZoned } from "@internationalized/date";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -23,6 +24,10 @@ import {
   Textarea,
   formRowClassName,
   formRowValueClassName,
+  localizeDecimalString,
+  parseLocalizedDecimalString,
+  useLocalizationSettings,
+  useNumberFormatting,
   type SymbolSearchResult,
 } from "@wealthfolio/ui";
 
@@ -135,6 +140,11 @@ export function FieldMessages({ errors, warnings }: { errors: string[]; warnings
 }
 
 /** A row for a number kept as text, so a value the file wrote wrongly stays visible. */
+/**
+ * A number written the way the app's locale writes it ("1,5" in German), handed
+ * on as the exact decimal text the grid stores ("1.5"), "" when cleared, or
+ * undefined while the text isn't a number.
+ */
 export function EditorNumberRow({
   label,
   value,
@@ -143,18 +153,26 @@ export function EditorNumberRow({
 }: {
   label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string | undefined) => void;
   invalid?: boolean;
 }) {
+  const numbers = useNumberFormatting();
+  const { locale } = useLocalizationSettings();
+  const [text, setText] = useState(() => localizeDecimalString(value, numbers));
+  const parse = (next: string) =>
+    next.trim() === "" ? "" : parseLocalizedDecimalString(next, locale);
   return (
     <label className="flex min-h-14 items-center gap-3 px-4">
       <FormRowLabel>{label}</FormRowLabel>
       <Input
         inputMode="decimal"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-invalid={invalid || undefined}
-        className="ms-auto h-auto min-w-0 flex-1 border-0 bg-transparent px-0 text-end text-base shadow-none dark:bg-transparent"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          onChange(parse(event.target.value));
+        }}
+        aria-invalid={invalid || parse(text) === undefined || undefined}
+        className="aria-invalid:text-destructive ms-auto h-auto min-w-0 flex-1 border-0 bg-transparent px-0 text-end text-base shadow-none dark:bg-transparent"
       />
     </label>
   );
@@ -215,10 +233,16 @@ const NO_VALUE = "__none__";
  * Drafts hold ISO timestamps such as "2025-03-05T00:00:00.000Z", which the date
  * picker's own string parsing rejects; read them as the review grid does.
  */
-function pickerDate(value: string | Date | undefined) {
-  if (!value || value instanceof Date) return value;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+function pickerDate(value: string | Date | undefined, timezone: string) {
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (!date || Number.isNaN(date.getTime())) return undefined;
+  // The picker reads the device's clock; give it the app timezone's wall time, as the grid shows
+  return toZoned(toCalendarDateTime(fromDate(date, timezone)), getLocalTimeZone()).toDate();
+}
+
+/** The instant a wall time picked on the device's clock means in the app timezone. */
+function fromPickerDate(date: Date, timezone: string) {
+  return toZoned(toCalendarDateTime(fromDate(date, getLocalTimeZone())), timezone).toDate();
 }
 
 const NUMBER_FIELDS = ["quantity", "unitPrice", "amount", "fee", "tax", "fxRate"] as const;
@@ -266,6 +290,8 @@ export function ImportReviewRowEditor({
 }: ImportReviewRowEditorProps) {
   const { t } = useTranslation();
   const [edits, setEdits] = useState<Partial<Record<keyof DraftActivity, unknown>>>({});
+  // Number fields whose text isn't a number yet; Save waits for them
+  const [unparsed, setUnparsed] = useState<ReadonlySet<string>>(() => new Set());
 
   if (!draft) return null;
 
@@ -318,7 +344,12 @@ export function ImportReviewRowEditor({
               {t("activity:import.phone.review.leaveOutRow")}
             </Button>
           ) : null}
-          <Button type="button" className="flex-1 font-medium" onClick={handleSave}>
+          <Button
+            type="button"
+            className="flex-1 font-medium"
+            onClick={handleSave}
+            disabled={unparsed.size > 0}
+          >
             <Icons.Check className="me-2 h-4 w-4" aria-hidden="true" />
             {t("common:save")}
           </Button>
@@ -329,6 +360,15 @@ export function ImportReviewRowEditor({
         draft={draft}
         edits={edits}
         onEdit={(updates) => setEdits((current) => ({ ...current, ...updates }))}
+        onNumberParsed={(field, parsed) =>
+          setUnparsed((current) => {
+            if (current.has(field) === !parsed) return current;
+            const next = new Set(current);
+            if (parsed) next.delete(field);
+            else next.add(field);
+            return next;
+          })
+        }
         importProfile={importProfile}
         accounts={accounts}
       />
@@ -340,6 +380,8 @@ interface DraftEditorFieldsProps {
   draft: DraftActivity;
   edits: Partial<Record<keyof DraftActivity, unknown>>;
   onEdit: (updates: Partial<Record<keyof DraftActivity, unknown>>) => void;
+  /** Whether a number field's text reads as a number. */
+  onNumberParsed: (field: string, parsed: boolean) => void;
   importProfile: ActivityImportProfile;
   accounts: { id: string; name: string }[];
 }
@@ -348,10 +390,12 @@ function DraftEditorFields({
   draft,
   edits,
   onEdit,
+  onNumberParsed,
   importProfile,
   accounts,
 }: DraftEditorFieldsProps) {
   const { t } = useTranslation();
+  const timezone = useLocalizationSettings().timezone || getLocalTimeZone();
   const { settings } = useSettingsContext();
   const fallbackCurrency = settings?.baseCurrency ?? "USD";
 
@@ -485,8 +529,10 @@ function DraftEditorFields({
             <div className="flex min-h-14 flex-row flex-wrap items-center gap-x-3 gap-y-0 px-4">
               <FormRowLabel>{t("activity:import.columns.dateTime")}</FormRowLabel>
               <DatePickerInput
-                value={pickerDate(valueOf("activityDate"))}
-                onChange={(date) => onEdit({ activityDate: date })}
+                value={pickerDate(valueOf("activityDate"), timezone)}
+                onChange={(date) =>
+                  onEdit({ activityDate: date && fromPickerDate(date, timezone) })
+                }
                 enableTime
                 appearance="row"
                 className="ms-auto min-w-0"
@@ -531,7 +577,10 @@ function DraftEditorFields({
               <EditorNumberRow
                 label={numberLabels[field]}
                 value={textOf(field)}
-                onChange={(value) => onEdit({ [field]: value.trim() === "" ? null : value })}
+                onChange={(value) => {
+                  onNumberParsed(field, value !== undefined);
+                  if (value !== undefined) onEdit({ [field]: value === "" ? null : value });
+                }}
                 invalid={messages.errors.length > 0}
               />
               <FieldMessages {...messages} />
