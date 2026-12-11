@@ -58,6 +58,7 @@ pub enum RestoreErrorCode {
     SnapshotWaitTimedOut,
     SnapshotUnavailable,
     SnapshotSchemaNewer,
+    SnapshotSchemaOlder,
     SnapshotInvalid,
     TransferFailed,
     BackupFailed,
@@ -1050,21 +1051,34 @@ async fn find_snapshot<P: RestorePorts>(
             return Ok(Selection::Wait);
         }
     }
-    if latest.schema_version > SNAPSHOT_SCHEMA_VERSION {
-        return Err(schema_newer(latest.schema_version));
-    }
+    check_schema_version(latest.schema_version)?;
     Ok(Selection::Snapshot(latest))
 }
 
-fn schema_newer(schema_version: i32) -> Failure {
-    failure(
-        RestoreErrorCode::SnapshotSchemaNewer,
-        RestoreRetry::NewAttempt,
-        format!(
-            "Snapshot schema version {} is newer than local version {}. Update the app.",
-            schema_version, SNAPSHOT_SCHEMA_VERSION
-        ),
-    )
+/// A snapshot is restored only at this app's own schema version. A newer one
+/// may hold data this app cannot keep. An older one lacks tables and columns
+/// this app has, and restoring it would clear them (restore skips a table the
+/// snapshot lacks, then clears the parents it does restore).
+fn check_schema_version(schema_version: i32) -> Result<(), Failure> {
+    match schema_version.cmp(&SNAPSHOT_SCHEMA_VERSION) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(failure(
+            RestoreErrorCode::SnapshotSchemaNewer,
+            RestoreRetry::NewAttempt,
+            format!(
+                "Snapshot schema version {} is newer than local version {}. Update the app.",
+                schema_version, SNAPSHOT_SCHEMA_VERSION
+            ),
+        )),
+        std::cmp::Ordering::Less => Err(failure(
+            RestoreErrorCode::SnapshotSchemaOlder,
+            RestoreRetry::NewAttempt,
+            format!(
+                "Snapshot schema version {} is older than local version {}. Update the other device, then unpair this one and pair it again.",
+                schema_version, SNAPSHOT_SCHEMA_VERSION
+            ),
+        )),
+    }
 }
 
 async fn satisfies_freshness_gate<P: RestorePorts>(
@@ -1128,9 +1142,7 @@ async fn download_snapshot<P: RestorePorts>(
             format!("Snapshot {snapshot_id} failed its checksum."),
         ));
     }
-    if headers.schema_version > SNAPSHOT_SCHEMA_VERSION {
-        return Err(schema_newer(headers.schema_version));
-    }
+    check_schema_version(headers.schema_version)?;
 
     // Inspect a validated private image before asking for replacement consent.
     let image = decode_snapshot_image(&blob, &session.identity).map_err(|message| {

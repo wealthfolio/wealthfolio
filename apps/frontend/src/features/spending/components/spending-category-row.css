@@ -1,0 +1,46 @@
+.spending-category-list {
+  container: spending-categories / inline-size;
+}
+
+.spending-category-grid {
+  --category-columns: max-content minmax(0, 1fr) max-content;
+}
+
+.spending-category-grid,
+.spending-category-group,
+.spending-category-row {
+  display: grid;
+  grid-template-columns: var(--category-columns);
+  column-gap: 0.5rem;
+}
+
+.spending-category-group,
+.spending-category-row {
+  grid-column: 1 / -1;
+}
+
+@supports (grid-template-columns: subgrid) {
+  .spending-category-group,
+  .spending-category-row {
+    grid-template-columns: subgrid;
+  }
+}
+
+.spending-category-row {
+  align-items: center;
+  row-gap: 0.125rem;
+}
+
+.spending-category-amount {
+  grid-column: 1 / -1;
+}
+
+@container spending-categories (min-width: 14rem) {
+  .spending-category-grid {
+    --category-columns: max-content minmax(0, 1fr) max-content fit-content(55%);
+  }
+
+  .spending-category-amount {
+    grid-column: auto;
+  }
+}

@@ -214,6 +214,18 @@ export const listenDeepLink = <T>(_handler: EventCallback<T>): Promise<UnlistenF
   return Promise.resolve(noopUnlisten);
 };
 
+// The web build receives no deep links.
+export interface AddonRedirectEvent {
+  url: string;
+  scopeId: string | null;
+}
+
+export const listenAddonRedirect = (
+  _handler: EventCallback<AddonRedirectEvent>,
+): Promise<UnlistenFn> => {
+  return Promise.resolve(noopUnlisten);
+};
+
 // Broker sync events
 export const listenBrokerSyncStart = <T>(handler: EventCallback<T>): Promise<UnlistenFn> => {
   return portfolioEventBridge.listen("broker:sync-start", handler);

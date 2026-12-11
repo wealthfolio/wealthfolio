@@ -6,6 +6,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { AlertFeedback, Page, PageContent, PageHeader } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardHeader } from "@wealthfolio/ui/components/ui/card";
@@ -25,9 +26,11 @@ import {
   setMapping,
   setStepOrder,
   useImportContext,
+  type DraftActivity,
   type ImportStep,
 } from "./context";
-import { createDraftActivities } from "./utils/draft-utils";
+import { interpretStatementDrafts } from "./utils/statement-drafts";
+import { importerForTemplate } from "./utils/statement-importers";
 import { createDefaultActivityMapping } from "./utils/default-activity-template";
 
 // Components
@@ -41,6 +44,7 @@ import { AssetReviewStep } from "./steps/asset-review-step";
 import { ConfirmStep } from "./steps/confirm-step";
 import { ContextResultStep } from "./steps/context-result-step";
 import { MappingStepUnified } from "./steps/mapping-step-unified";
+import { StatementAccountStep } from "./steps/statement-account-step";
 import { ReviewStep } from "./steps/review-step";
 import { UploadStep } from "./steps/upload-step";
 
@@ -58,6 +62,7 @@ import {
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
+import { buildStatementMapping, statementAccountsResolved } from "./utils/statement-accounts";
 import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./utils/draft-utils";
 import {
   findMappedActivityType,
@@ -84,6 +89,12 @@ const STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
   review: ReviewStep,
   confirm: ConfirmStep,
   result: ContextResultStep,
+};
+
+// A typed statement (OFX) has fixed columns, so its mapping step only assigns accounts.
+const STATEMENT_STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
+  ...STEP_COMPONENTS,
+  mapping: StatementAccountStep,
 };
 
 function HoldingsAssetReviewStep() {
@@ -123,6 +134,7 @@ export function useStepValidation(
     switch (step) {
       case "upload":
         // Can proceed if file is uploaded and parsed successfully
+        if (isHoldingsMode && state.statementFormat) return false;
         return file !== null && headers.length > 0 && parsedRows.length > 0;
 
       case "mapping": {
@@ -139,6 +151,14 @@ export function useStepValidation(
         // Columns are found with lastIndexOf: when two share a name, draft
         // creation and the preview read the last one, so the check must too.
         if (!mapping) return false;
+        if (state.statementFormat) {
+          // A typed statement maps nothing but its accounts.
+          return statementAccountsResolved(
+            state.statementAccounts,
+            mapping.accountMappings,
+            new Set((accounts ?? []).map((account) => account.id)),
+          );
+        }
         // Rows skipped in this step don't need their values mapped
         const skippedRows = new Set(state.skippedRowIndexes);
         const keptRows = parsedRows.filter((_, rowIndex) => !skippedRows.has(rowIndex));
@@ -167,6 +187,13 @@ export function useStepValidation(
               return false;
             }
           }
+        }
+
+        // A built-in importer reads the columns and types itself: it needs only
+        // accounts, and a file it recognizes.
+        const importer = importerForTemplate(state.selectedTemplateId);
+        if (importer) {
+          return state.detectedImporters.includes(importer);
         }
 
         const requiredFieldsMapped = importProfile.requiredMappingFields.every((field) =>
@@ -355,6 +382,7 @@ function ImportWizardContent() {
     ],
     [t],
   );
+  const isStatement = state.statementFormat !== null;
 
   const HOLDINGS_STEPS: WizardStep[] = useMemo(
     () => [
@@ -453,14 +481,25 @@ function ImportWizardContent() {
   ]);
 
   // Select the appropriate steps and components based on mode
+  // A typed statement's mapping step only assigns accounts; the list stays
+  // memoized because the step order is synced from it.
+  const activitySteps = useMemo(() => {
+    const base = isTransactionImport ? TRANSACTION_STEPS : STEPS;
+    if (!isStatement) return base;
+    return base.map((step) =>
+      step.id === "mapping" ? { ...step, label: t("activity:import.steps.assignAccounts") } : step,
+    );
+  }, [STEPS, TRANSACTION_STEPS, isStatement, isTransactionImport, t]);
   const steps = isHoldingsMode
     ? holdingsHasAssets
       ? HOLDINGS_STEPS
       : HOLDINGS_STEPS_CASH_ONLY
-    : isTransactionImport
-      ? TRANSACTION_STEPS
-      : STEPS;
-  const stepComponents = isHoldingsMode ? HOLDINGS_STEP_COMPONENTS : STEP_COMPONENTS;
+    : activitySteps;
+  const stepComponents = isHoldingsMode
+    ? HOLDINGS_STEP_COMPONENTS
+    : isStatement
+      ? STATEMENT_STEP_COMPONENTS
+      : STEP_COMPONENTS;
 
   useEffect(() => {
     dispatch(setStepOrder([...steps.map((step) => step.id), "result"]));
@@ -487,7 +526,18 @@ function ImportWizardContent() {
     void (async () => {
       if (!canGoNext) return;
 
-      if (state.step === "upload" && state.headers.length > 0 && !isHoldingsMode) {
+      if (state.step === "upload" && state.statementFormat && !isHoldingsMode) {
+        dispatch(
+          setMapping(
+            buildStatementMapping(
+              state.statementAccounts,
+              state.accountId,
+              accounts ?? [],
+              state.mapping,
+            ),
+          ),
+        );
+      } else if (state.step === "upload" && state.headers.length > 0 && !isHoldingsMode) {
         const mergedFieldMappings = computeFieldMappings(
           state.headers,
           state.mapping?.fieldMappings,
@@ -544,34 +594,54 @@ function ImportWizardContent() {
           return;
         }
 
-        // Activity mode: build draft activities
+        // Activity mode: the backend interprets the file; review adds accounts and validation.
+        if (!state.file) return;
         const validAccountIds = new Set((accounts ?? []).map((account) => account.id));
         const accountTypeById = new Map<string, string>(
           (accounts ?? []).map((account) => [account.id, account.accountType]),
         );
-        const drafts = createDraftActivities(
-          state.parsedRows,
-          state.headers,
-          {
-            fieldMappings: state.mapping.fieldMappings,
-            activityMappings: isTransactionImportProfile(importProfile)
-              ? mergeActivityMappingsForImportProfile(state.mapping.activityMappings, importProfile)
-              : state.mapping.activityMappings,
-            symbolMappings: state.mapping.symbolMappings,
-            accountMappings: state.mapping.accountMappings || {},
-            symbolMappingMeta: state.mapping.symbolMappingMeta || {},
-          },
-          {
-            dateFormat: state.parseConfig.dateFormat,
-            decimalSeparator: state.parseConfig.decimalSeparator,
-            thousandsSeparator: state.parseConfig.thousandsSeparator,
-            defaultCurrency: state.parseConfig.defaultCurrency,
-          },
-          state.accountId,
-          validAccountIds,
-          accountTypeById,
-          { importProfile, skippedRowIndexes: state.skippedRowIndexes },
-        );
+        let drafts: DraftActivity[];
+        setIsNextLoading(true);
+        try {
+          drafts = await interpretStatementDrafts(
+            state.file,
+            state.parseConfig,
+            {
+              fieldMappings: state.mapping.fieldMappings,
+              activityMappings: isTransactionImportProfile(importProfile)
+                ? mergeActivityMappingsForImportProfile(
+                    state.mapping.activityMappings,
+                    importProfile,
+                  )
+                : state.mapping.activityMappings,
+              symbolMappings: state.mapping.symbolMappings,
+              symbolMappingMeta: state.mapping.symbolMappingMeta || {},
+              skippedRowIndexes: state.skippedRowIndexes,
+              ignoreAssetFields: isTransactionImportProfile(importProfile),
+            },
+            {
+              parsedRows: state.parsedRows,
+              headers: state.headers,
+              fieldMappings: state.mapping.fieldMappings,
+              accountMappings: state.mapping.accountMappings || {},
+              defaultCurrency: state.parseConfig.defaultCurrency,
+              defaultAccountId: state.accountId,
+              validAccountIds,
+              accountTypeById,
+            },
+            importerForTemplate(state.selectedTemplateId),
+          );
+        } catch (error) {
+          logger.error("Failed to interpret the import file.");
+          toast({
+            title: t("activity:import.upload.failedToParse"),
+            description: error instanceof Error ? error.message : String(error),
+            variant: "destructive",
+          });
+          return;
+        } finally {
+          setIsNextLoading(false);
+        }
         dispatch(setDraftActivities(drafts));
         dispatch({ type: "SET_ASSET_PREVIEW_ITEMS", payload: [] });
         dispatch({ type: "CLEAR_PENDING_IMPORT_ASSETS" });
@@ -602,6 +672,12 @@ function ImportWizardContent() {
       }
 
       if (state.step === "review" && !isHoldingsMode) {
+        // Unchanged since the last check: its results still stand.
+        if (state.lastValidatedRevision === state.draftRevision) {
+          if (state.draftActivities.some((d) => d.status === "error")) return;
+          dispatch(nextStep());
+          return;
+        }
         setIsNextLoading(true);
         try {
           const result = await validateDrafts(state.draftActivities);
@@ -617,19 +693,25 @@ function ImportWizardContent() {
     dispatch,
     canGoNext,
     state.step,
+    state.statementFormat,
     state.headers,
     state.mapping,
     state.accountId,
     state.parsedRows,
+    state.statementAccounts,
     state.skippedRowIndexes,
+    state.selectedTemplateId,
     state.parseConfig,
+    state.file,
     state.draftActivities,
     state.draftRevision,
+    state.lastValidatedRevision,
     accounts,
     isHoldingsMode,
     importProfile,
     validateDrafts,
     previewAssets,
+    t,
   ]);
 
   const handleBack = useCallback(() => {
@@ -659,7 +741,9 @@ function ImportWizardContent() {
   const getNextLabel = useCallback(() => {
     switch (state.step) {
       case "upload":
-        return t("activity:import.toolbar.configureMapping");
+        return isStatement
+          ? t("activity:import.steps.assignAccounts")
+          : t("activity:import.toolbar.configureMapping");
       case "mapping":
         if (isTransactionImport) return t("activity:import.steps.reviewTransactions");
         if (isHoldingsMode && !holdingsHasAssets) return t("activity:import.steps.reviewHoldings");
@@ -677,6 +761,7 @@ function ImportWizardContent() {
     }
   }, [
     state.step,
+    isStatement,
     isHoldingsMode,
     holdingsHasAssets,
     isTransactionImport,

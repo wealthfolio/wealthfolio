@@ -8,6 +8,24 @@ and this project adheres to
 
 ### Added
 
+- `ctx.api.navigation.openExternal(url)` opens an HTTPS page in the user's
+  browser, since the sandbox blocks `window.open` and `target="_blank"`. It
+  needs the new `external-links` permission, and the host only opens absolute
+  `https:` URLs without credentials, on a `network` host the user approved
+  (exact hosts only; wildcard entries are ignored), never on a local host or an
+  IP address. Each call asks the user to confirm, showing the addon name and the
+  host, and calls made before the addon has finished loading or once it is
+  stopping are refused.
+- `ctx.api.navigation.startRedirectFlow({ url, state })` opens a provider
+  sign-in page and resolves with the `code`, `state`, `error` and
+  `errorDescription` of the provider's redirect back to
+  `wealthfolio://addon/<addon-id>/callback`, which
+  `ctx.api.navigation.getRedirectUri()` returns. Desktop app only. It needs
+  `startRedirectFlow` in the `external-links` permission, applies the
+  `openExternal` checks and confirmation, and delivers only a callback with the
+  exact route and the same `state`, once, to the addon that started the flow. A
+  new call replaces the waiting flow; a flow also ends after 10 minutes, when
+  the addon stops or reloads, and when the profile locks.
 - `PerformanceResult.amounts`: the amounts a return is built from (`startValue`,
   `moneyIn`, `moneyOut`, `gain`, `endValue`, and `capital` for an ROI), with
   `flows` saying whether the money in and out is `confirmed`, `inferred` or

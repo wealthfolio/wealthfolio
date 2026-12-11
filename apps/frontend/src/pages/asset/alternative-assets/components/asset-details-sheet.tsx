@@ -185,7 +185,7 @@ export function AssetDetailsSheet({
 
   const handleSubmit = async (values: AssetDetailsFormValues) => {
     try {
-      const metadata = formValuesToMetadata(values);
+      const metadata = formValuesToMetadata(values, asset.metadata);
       // Only pass name if it changed
       const nameChanged = values.name !== asset.name ? values.name : undefined;
       // Pass notes separately (it goes to asset.notes, not metadata). A liability's

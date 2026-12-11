@@ -21,6 +21,7 @@
   },
   "status": {
     "syncError": "同步错误",
+    "updateNeeded": "需要更新",
     "syncPaused": "同步已暂停",
     "synced": "已同步",
     "syncing": "同步中",
@@ -238,7 +239,8 @@
     "retryHint": {
       "transfer": "未替换任何内容。您可以重试传输。",
       "consent": "未替换任何内容。重试时会再次请求您的批准。",
-      "new_attempt": "未替换任何内容。请重新开始，以使用另一台设备的最新副本。"
+      "new_attempt": "未替换任何内容。请重新开始，以使用另一台设备的最新副本。",
+      "schema_older": "未替换任何内容。请先在另一台设备上更新 Wealthfolio，然后取消此设备的配对并重新配对。"
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "设备同步需要有效的订阅",
@@ -246,6 +248,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "未能在规定时间内获取最新副本",
       "SNAPSHOT_UNAVAILABLE": "另一台设备的副本已不可用",
       "SNAPSHOT_SCHEMA_NEWER": "请更新应用以完成设置",
+      "SNAPSHOT_SCHEMA_OLDER": "此设备需要更新的副本",
       "SNAPSHOT_INVALID": "无法验证传输的数据",
       "TRANSFER_FAILED": "传输未完成",
       "BACKUP_FAILED": "备份未完成",

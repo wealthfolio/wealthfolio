@@ -1,7 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Icons, Input, Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui";
+import {
+  Icons,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  useDirection,
+} from "@wealthfolio/ui";
 
 import { cn } from "@/lib/utils";
 import { CATEGORY_ICON_NAMES } from "../lib/category-icons";
@@ -16,10 +23,18 @@ interface IconPickerProps {
   compact?: boolean;
 }
 
+/** Icons per grid row; must match `grid-cols-8` below. */
+const COLUMNS = 8;
+
 export function IconPicker({ value, onChange, accent, compact = false }: IconPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // The icon that holds the grid's single Tab stop. Until focus enters the grid
+  // or the user searches, the selected icon (or the first one) holds it.
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const direction = useDirection();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -27,8 +42,28 @@ export function IconPicker({ value, onChange, accent, compact = false }: IconPic
     return CATEGORY_ICON_NAMES.filter((name) => name.toLowerCase().includes(q));
   }, [query]);
 
+  const selectedIndex = value ? filtered.indexOf(value) : -1;
+  const tabStop = focusedIndex ?? Math.max(selectedIndex, 0);
+  const steps: Record<string, number> = {
+    ArrowRight: direction === "rtl" ? -1 : 1,
+    ArrowLeft: direction === "rtl" ? 1 : -1,
+    ArrowDown: COLUMNS,
+    ArrowUp: -COLUMNS,
+  };
+
+  // An index past either end matches no icon, so focus stays put.
+  const focusIcon = (index: number) => {
+    gridRef.current?.querySelector<HTMLButtonElement>(`[data-icon-index="${index}"]`)?.focus();
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        setFocusedIndex(null);
+      }}
+    >
       <PopoverTrigger
         render={
           compact ? (
@@ -67,24 +102,43 @@ export function IconPicker({ value, onChange, accent, compact = false }: IconPic
         <div className="space-y-3">
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              // A search means a new pick, so start at the first match.
+              setFocusedIndex(0);
+            }}
             placeholder={t("spending:category.searchIcons")}
             className="h-8 text-xs"
             autoFocus
           />
-          <div className="grid max-h-64 grid-cols-8 gap-1 overflow-y-auto pe-1">
-            {filtered.map((name) => {
+          <div
+            ref={gridRef}
+            role="group"
+            aria-label={t("spending:category.chooseIcon")}
+            className="grid max-h-64 grid-cols-8 gap-1 overflow-y-auto pe-1"
+          >
+            {filtered.map((name, index) => {
               const isActive = name === value;
               return (
                 <button
                   key={name}
                   type="button"
+                  data-icon-index={index}
+                  tabIndex={index === tabStop ? 0 : -1}
+                  onFocus={() => setFocusedIndex(index)}
+                  onKeyDown={(event) => {
+                    const step = steps[event.key];
+                    if (!step) return;
+                    event.preventDefault();
+                    focusIcon(index + step);
+                  }}
                   onClick={() => {
-                    onChange(isActive ? null : name);
+                    // Choosing the selected icon keeps it; "Clear icon" removes it.
+                    if (!isActive) onChange(name);
                     setOpen(false);
                   }}
                   className={cn(
-                    "hover:bg-muted flex h-8 w-8 items-center justify-center rounded-md transition-colors",
+                    "hover:bg-muted focus-visible:bg-muted focus-visible:outline-ring flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid",
                     isActive && "bg-muted ring-foreground/40 ring-1 ring-inset",
                   )}
                   title={name}

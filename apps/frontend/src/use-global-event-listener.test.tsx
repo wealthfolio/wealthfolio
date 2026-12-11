@@ -7,6 +7,7 @@ import useGlobalEventListener from "./use-global-event-listener";
 
 const mocks = vi.hoisted(() => ({
   updatePortfolio: vi.fn(),
+  getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
   toast: {
     loading: vi.fn(),
@@ -14,7 +15,10 @@ const mocks = vi.hoisted(() => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    custom: vi.fn(),
   },
+  navigate: vi.fn(),
+  pathname: "/dashboard",
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }));
 
@@ -27,6 +31,7 @@ vi.mock("@/adapters", () => {
   return {
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
+    getAccounts: mocks.getAccounts,
     logger: { error: mocks.error },
     ...Object.fromEntries(
       [
@@ -48,8 +53,14 @@ vi.mock("@/adapters", () => {
 });
 vi.mock("@/context/portfolio-sync-context", () => ({ usePortfolioSyncOptional: () => null }));
 vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
-vi.mock("@/lib/asset-logo-registry", () => ({ assetLogoRegistry: { reset: vi.fn() } }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@/lib/entity-image-registry", () => ({ entityImageRegistry: { reset: vi.fn() } }));
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: mocks.pathname }),
+}));
+vi.mock("@/features/wealthfolio-connect/components/new-accounts-toast", () => ({
+  NewAccountsToast: () => null,
+}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 
@@ -63,7 +74,11 @@ const dayAdvance = {
 };
 
 async function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The app's own cache time, so a read that should reach the backend can't be
+  // answered from an earlier one.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } },
+  });
   const hook = renderHook(() => useGlobalEventListener(), {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -100,6 +115,19 @@ describe("day-advance recovery through the existing portfolio job", () => {
     expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
     act(() => client.setQueryData([QueryKeys.HOLDINGS, "all"], dayAdvance));
     expect(mocks.updatePortfolio).toHaveBeenCalledTimes(2);
+  });
+
+  it("requests an update when realized sales wait on a day advance", async () => {
+    const { client } = await setup();
+    act(() =>
+      client.setQueryData([QueryKeys.REALIZED_SALES, { type: "all" }], {
+        currency: "USD",
+        sales: [],
+        holdingsAccountCount: 0,
+        incompleteAccounts: dayAdvance.incompleteAccounts,
+      }),
+    );
+    expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
   });
 
   it("leaves unchanged, ordinary pending, unavailable, and unrelated reads alone", async () => {
@@ -179,5 +207,159 @@ describe("broker sync toast lifecycle", () => {
     unmount();
 
     expect(mocks.toast.dismiss).toHaveBeenCalledWith("broker-sync-start");
+  });
+});
+
+describe("new accounts after a broker sync", () => {
+  const newAccounts = [
+    { localAccountId: "a", providerAccountId: "p", defaultName: "A", currency: "USD" },
+  ];
+  const created = {
+    success: true,
+    message: "done",
+    accountsSynced: { created: 1, updated: 0, skipped: 0 },
+    newAccounts,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+  });
+
+  it.each(["/connect", "/settings/connect"])("opens the review from %s", async (pathname) => {
+    mocks.pathname = pathname;
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).toHaveBeenCalledWith("/connect/review");
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  it("shows a toast that stays, and leaves the user where they are, on other pages", async () => {
+    mocks.pathname = "/activities";
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).toHaveBeenCalledWith(expect.any(Function), {
+      id: "new-accounts",
+      duration: Infinity,
+    });
+  });
+
+  it("does neither on the review page, which lists the accounts itself", async () => {
+    mocks.pathname = "/connect/review";
+    await setup();
+
+    fire("listenBrokerSyncComplete", created);
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing when the sync created no account", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    fire("listenBrokerSyncComplete", { success: true, message: "done" });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("does not reopen the review for accounts an earlier sync left waiting", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    // Accounts with no tracking mode are reported by every sync until they are set up.
+    fire("listenBrokerSyncComplete", {
+      success: true,
+      message: "done",
+      accountsSynced: { created: 0, updated: 1, skipped: 0 },
+      newAccounts,
+    });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).toHaveBeenCalledTimes(1);
+  });
+
+  it("still asks for a review when the sync failed after creating accounts", async () => {
+    mocks.pathname = "/connect";
+    await setup();
+
+    fire("listenBrokerSyncError", { error: "1 failed", newAccounts });
+
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith("/connect/review");
+
+    mocks.navigate.mockClear();
+    fire("listenBrokerSyncError", { error: "boom", newAccounts: [] });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+  });
+
+  const waiting = (id: string, institution: string) => ({
+    id,
+    name: id,
+    providerAccountId: `broker-${id}`,
+    meta: JSON.stringify({ pending_review: true, institution_name: institution }),
+  });
+
+  it("announces the accounts a sync created before it failed while creating accounts", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+
+    // The run created a card, then failed before it could report it.
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase"), waiting("card", "Citi")]);
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    fire("listenBrokerSyncError", { error: "account 2 failed" });
+
+    await waitFor(() => expect(mocks.toast.custom).toHaveBeenCalledTimes(1));
+    const renderToast = mocks.toast.custom.mock.calls[0][0] as () => {
+      props: { accounts: unknown };
+    };
+    expect(renderToast().props.accounts).toEqual([
+      { localAccountId: "card", institutionName: "Citi" },
+    ]);
+    // The run may also have put the card in Spending; the review must not show stale settings.
+    expect(invalidate).toHaveBeenCalledWith();
+    invalidate.mockRestore();
+  });
+
+  it("does not reuse a finished run's snapshot for a later error", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValueOnce([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+    fire("listenBrokerSyncComplete", { success: true, message: "ok" });
+
+    // A later run fails before it starts; the card from another source is not its doing.
+    mocks.getAccounts.mockResolvedValue([waiting("old", "Chase"), waiting("card", "Citi")]);
+    fire("listenBrokerSyncError", { error: "client not ready" });
+
+    await act(() => Promise.resolve());
+    expect(mocks.getAccounts).toHaveBeenCalledTimes(1);
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+    mocks.getAccounts.mockResolvedValue([]);
+  });
+
+  it("announces nothing when a failed sync left no new account waiting", async () => {
+    mocks.pathname = "/dashboard";
+    await setup();
+    mocks.getAccounts.mockResolvedValue([waiting("old", "Chase")]);
+    fire("listenBrokerSyncStart");
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+
+    fire("listenBrokerSyncError", { error: "connection lost" });
+
+    await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(2));
+    expect(mocks.toast.custom).not.toHaveBeenCalled();
+    mocks.getAccounts.mockResolvedValue([]);
   });
 });

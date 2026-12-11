@@ -309,7 +309,7 @@
     "go_to_account": "前往账户"
   },
   "page": {
-    "import_from_csv": "从 CSV 导入",
+    "import_from_csv": "从文件导入",
     "transfer_holdings": "转移持仓",
     "add_personal_asset": "添加个人资产",
     "connect_account": "连接账户",
@@ -378,6 +378,7 @@
     "withholding_tax": "预扣税",
     "fx_rate": "汇率",
     "account_currency": "账户货币",
+    "description": "描述",
     "notes": "备注",
     "record_info": "记录信息",
     "created": "创建于",
@@ -847,6 +848,7 @@
       "account": "账户",
       "currency": "货币",
       "instrument": "金融工具",
+      "description": "描述",
       "comment": "备注",
       "external": "外部"
     },
@@ -877,7 +879,7 @@
     "loading": "加载中……",
     "no_activities": "没有活动",
     "no_activities_filtered": "没有符合您筛选条件的活动。",
-    "no_activities_desc": "添加您的第一条活动以开始。",
+    "no_activities_desc": "添加您的第一条活动，或从 CSV 或 Excel 文件导入活动。",
     "clear_filters": "清除筛选",
     "ratio": "比例",
     "premium": "权利金",
@@ -910,7 +912,8 @@
       "reviewActivities": "审核活动",
       "reviewTransactions": "审核交易",
       "reviewHoldings": "审核持仓",
-      "import": "导入"
+      "import": "导入",
+      "assignAccounts": "分配账户"
     },
     "page": {
       "titleActivities": "导入活动",
@@ -940,11 +943,11 @@
       "selectAccount": "选择账户",
       "selectAccountHelp": "为导入的活动选择默认账户。如果您的 CSV 包含带有有效账户 ID 的账户列，则每一行将优先使用这些账户。",
       "noAccountSelected": "未选择账户",
-      "uploadCsv": "上传 CSV 文件",
+      "uploadCsv": "上传文件",
       "uploadCsvHelp": "上传后，请仔细检查下方的解析设置——确保分隔符、日期格式和跳过的行数与您的文件相匹配。",
       "selectFormat": "选择格式",
       "optional": "选填",
-      "csvPreview": "CSV 预览",
+      "csvPreview": "文件预览",
       "rows_one": "{{count}} 行",
       "rows_other": "{{count}} 行",
       "parsed": "已解析",
@@ -953,10 +956,16 @@
       "processingFile": "正在处理文件……",
       "clickToUpload": "点击上传",
       "orDrop": "或拖放",
-      "csvOnly": "仅限 CSV",
+      "csvOrExcel": "CSV 或 Excel (.xlsx)",
       "removeFile": "移除文件",
-      "failedToParse": "解析 CSV 文件失败",
-      "failedToReparse": "重新解析 CSV 失败"
+      "failedToParse": "读取文件失败",
+      "failedToReparse": "重新读取文件失败",
+      "uploadStatementHelp": "CSV 和 Excel 文件按列进行映射，因此上传后请检查下方的解析设置。银行账户和信用卡的 OFX 与 QFX 对账单会按原样读取。",
+      "csvExcelOrOfx": "CSV、Excel (.xlsx)、OFX 或 QFX",
+      "statementPreview": "对账单预览",
+      "ofxDetected": "OFX 对账单",
+      "ofxDetectedHelp": "对账单的字段按原样读取，因此无需映射列。接下来，为文件中的每个账户选择要导入的账户。",
+      "statementNotForHoldings": "OFX 对账单只能导入到记录交易的账户中。"
     },
     "parseSettings": {
       "title": "解析设置",
@@ -1021,6 +1030,25 @@
       "failedToSave": "保存导入模板失败。",
       "failedToDelete": "删除导入模板失败。"
     },
+    "importer": {
+      "mismatchTitle": "此文件不是 {{name}} 导出文件",
+      "mismatchDescription": "所选格式只读取该导出文件。请选择其他格式，或重新上传导出文件。",
+      "offerTitle": "这看起来是 {{name}} 导出文件",
+      "offerDescription": "内置导入器会自动解读类型、转账、股票拆分和货币兑换。",
+      "offerAction": "使用 {{name}} 导入器",
+      "readByTitle": "由 {{name}} 导入器读取",
+      "readByDescription": "导入器会将每一行转换为活动，包含类型、金额和日期。请为文件中的每个账户选择对应账户；每一行都可以在审核中检查。",
+      "accountsTitle": "文件中的账户",
+      "readByDescriptionOneAccount": "导入器会将每一行转换为活动，包含类型、金额和日期，并导入你选择的账户。每一行都可以在审核中检查。",
+      "unsupportedDescription": "{{name}} 导入器只读取证券账户的交易历史。请将该账户的历史记录（History）导出为 CSV，或自行映射此文件的列。",
+      "unsupported": {
+        "schwabEquityAwards": "这是 Schwab 的 Equity Awards 导出文件",
+        "schwabBank": "这是 Schwab Bank 账户的导出文件",
+        "schwabPositions": "这是 Schwab 的持仓导出文件",
+        "schwabRealizedGainLoss": "这是 Schwab 的已实现盈亏导出文件",
+        "other": "导入器无法读取此导出文件"
+      }
+    },
     "mapping": {
       "fields": "字段",
       "activities": "活动",
@@ -1032,6 +1060,9 @@
       "filePreview": "文件预览",
       "totalRows_one": "共 {{count}} 行",
       "totalRows_other": "共 {{count}} 行",
+      "unusedColumns_one": "{{total}} 列中有 {{count}} 列不会导入",
+      "unusedColumns_other": "{{total}} 列中有 {{count}} 列不会导入",
+      "usedBy": "（已用于 {{fields}}）",
       "noCsvTitle": "没有可用的 CSV 数据",
       "noCsvDescription": "请返回并上传一个有效的文件。",
       "accountAssignmentRequired": "需要分配账户",
@@ -1097,6 +1128,8 @@
       "fee": "费用",
       "tax": "税费",
       "fxRate": "汇率",
+      "payee": "收款方",
+      "description": "描述",
       "comment": "备注",
       "avgCost": "平均成本",
       "none": "无",
@@ -1478,6 +1511,13 @@
       "transfer": "预借现金 / 余额转移",
       "refund": "退款",
       "interest": "利息"
+    },
+    "statementAccounts": {
+      "title": "此对账单中的账户",
+      "statementAccount": "对账单中的账户",
+      "importInto": "导入到",
+      "transactions_one": "{{count}} 笔交易",
+      "transactions_other": "{{count}} 笔交易"
     }
   },
   "validation": {
@@ -1507,6 +1547,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必须大于 0。",
     "amount_is_required_for_credit_activities": "请输入金额。",
     "activity_type_is_required": "请选择活动类型",
+    "type_in_file_not_imported": "文件中的类型为“{{type}}”，不会按原样导入。请为此行选择类型，或跳过此行。",
     "date_not_recognized": "无法识别日期",
     "map_type": "请先映射 CSV 活动类型再继续",
     "credit_card_types": "信用卡导入仅支持消费、还款、转出、退款、费用及利息",
@@ -1517,7 +1558,8 @@
     "fx_non_negative": "汇率不能为负数",
     "transfer_pair": "转账必须包含双方记录；同一账户内的转账必须使用两种币种",
     "more": "（另有 {{remaining}} 项）",
-    "amount_is_required_for_deposit_withdrawal_activities": "请输入金额。"
+    "amount_is_required_for_deposit_withdrawal_activities": "请输入金额。",
+    "statement_correction": "此记录用于更正或删除对账单中较早的一笔交易，但更正不会被应用。请跳过此行，然后手动编辑或删除较早的那笔交易。"
   },
   "validationFields": {
     "external": "外部转账",

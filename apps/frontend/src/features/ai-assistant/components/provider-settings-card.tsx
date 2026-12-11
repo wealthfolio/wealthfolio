@@ -112,6 +112,8 @@ const DATA_ACCESS_OPTIONS = [
       "get_spending_report",
       "get_spending_insight",
       "get_event_spending_summaries",
+      "list_payees",
+      "get_recurring_payments",
     ],
     labelKey: "ai:providerSettings.dataAccess.spendingLabel",
     descriptionKey: "ai:providerSettings.dataAccess.spendingDescription",
@@ -132,7 +134,7 @@ const DATA_ACCESS_OPTIONS = [
     descriptionKey: "ai:providerSettings.dataAccess.goalsDescription",
   },
   {
-    toolIds: ["get_asset_allocation"],
+    toolIds: ["get_asset_allocation", "get_allocation_drift"],
     labelKey: "ai:providerSettings.dataAccess.allocationLabel",
     descriptionKey: "ai:providerSettings.dataAccess.allocationDescription",
   },

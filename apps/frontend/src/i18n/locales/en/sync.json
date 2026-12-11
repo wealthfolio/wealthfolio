@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "Sync error",
+    "updateNeeded": "Update needed",
     "syncPaused": "Sync paused",
     "synced": "Synced",
     "syncing": "Syncing",
@@ -242,7 +243,8 @@
     "retryHint": {
       "transfer": "Nothing was replaced. You can try the transfer again.",
       "consent": "Nothing was replaced. Trying again asks for your approval again.",
-      "new_attempt": "Nothing was replaced. Start again to use the latest copy from your other device."
+      "new_attempt": "Nothing was replaced. Start again to use the latest copy from your other device.",
+      "schema_older": "Nothing was replaced. Update Wealthfolio on your other device, then unpair this device and pair it again."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "Device sync needs an active subscription",
@@ -250,6 +252,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "An up-to-date copy did not become available in time",
       "SNAPSHOT_UNAVAILABLE": "The copy from your other device is no longer available",
       "SNAPSHOT_SCHEMA_NEWER": "Update this app to finish setup",
+      "SNAPSHOT_SCHEMA_OLDER": "This device needs a newer copy",
       "SNAPSHOT_INVALID": "The transferred data couldn't be verified",
       "TRANSFER_FAILED": "The transfer didn't finish",
       "BACKUP_FAILED": "The backup didn't finish",

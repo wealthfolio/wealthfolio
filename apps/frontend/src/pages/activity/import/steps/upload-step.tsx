@@ -1,5 +1,5 @@
 import {
-  parseCsv,
+  parseStatement,
   listImportTemplates,
   getAccountImportMapping,
   linkAccountTemplate,
@@ -8,6 +8,7 @@ import { AccountSelector } from "@/components/account-selector";
 import { AccountSelectorMobile } from "@/components/account-selector-mobile";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePlatform } from "@/hooks/use-platform";
+import { matchesAccept } from "@/lib/file-accept";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, ImportTemplateData } from "@/lib/types";
 import { ImportType } from "@/lib/types";
@@ -41,13 +42,16 @@ import type { TFunction } from "i18next";
 import { CSVFileViewer, type CSVLine } from "../components/csv-file-viewer";
 import { FileDropzone } from "../components/file-dropzone";
 import { HelpTooltip } from "../components/help-tooltip";
+import { ImportAlert } from "../components/import-alert";
 import {
   setAccountId,
   setFile,
   setMapping,
   setParseConfig,
   setParsedData,
+  setParsedResult,
   setSelectedTemplate,
+  setStatementFormat,
   setSuppressLinkedTemplate,
 } from "../context/import-actions";
 import { useImportContext, type ParseConfig } from "../context/import-context";
@@ -65,6 +69,12 @@ import {
   sanitizeImportMappingForProfile,
 } from "../utils/activity-import-profile";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import {
+  asImporterTemplate,
+  importerForTemplate,
+  templateForImporter,
+} from "../utils/statement-importers";
+import { Button } from "@wealthfolio/ui/components/ui/button";
 import { badgeVariants } from "@wealthfolio/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -146,6 +156,23 @@ function CsvPreviewTable({ headers, rows, maxRows = 50 }: CsvPreviewTableProps) 
   );
 }
 
+// Each picked file gets its own preview, even if it shares another file's name,
+// size and modification time.
+const previewKeys = new WeakMap<File, number>();
+let lastPreviewKey = 0;
+function previewKey(file: File): number {
+  let key = previewKeys.get(file);
+  if (key === undefined) {
+    key = ++lastPreviewKey;
+    previewKeys.set(file, key);
+  }
+  return key;
+}
+
+// An Excel workbook, by its name or by the type the system reports for it.
+const XLSX_ACCEPT = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const FILE_ACCEPT = `.csv,text/csv,${XLSX_ACCEPT}`;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Preview Tabs Component
 // ─────────────────────────────────────────────────────────────────────────────
@@ -154,13 +181,18 @@ function CsvPreviewTabs({
   file,
   headers,
   rows,
+  isStatement,
 }: {
   file: File;
   headers: string[];
   rows: string[][];
+  isStatement: boolean;
 }) {
   const { t } = useTranslation();
   const [csvLines, setCsvLines] = useState<CSVLine[] | null>(null);
+  // An Excel file is binary, so only its parsed rows can be shown.
+  // A .csv name wins over a spreadsheet type the system may report for a CSV.
+  const hasRawText = matchesAccept(file, ".csv") || !matchesAccept(file, XLSX_ACCEPT);
 
   const handleTabChange = useCallback(
     (value: string) => {
@@ -181,20 +213,24 @@ function CsvPreviewTabs({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <CardTitle className="text-sm font-medium">
-                {t("activity:import.upload.csvPreview")}
+                {isStatement
+                  ? t("activity:import.upload.statementPreview")
+                  : t("activity:import.upload.csvPreview")}
               </CardTitle>
               <span className="text-muted-foreground text-xs">
                 {t("activity:import.upload.rows", { count: rows.length })}
               </span>
             </div>
-            <TabsList className="bg-secondary flex space-x-1 rounded-full p-1">
-              <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="parsed">
-                {t("activity:import.upload.parsed")}
-              </TabsTrigger>
-              <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="raw">
-                {t("activity:import.upload.rawFile")}
-              </TabsTrigger>
-            </TabsList>
+            {hasRawText && (
+              <TabsList className="bg-secondary flex space-x-1 rounded-full p-1">
+                <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="parsed">
+                  {t("activity:import.upload.parsed")}
+                </TabsTrigger>
+                <TabsTrigger className="h-8 rounded-full px-2 text-sm" value="raw">
+                  {t("activity:import.upload.rawFile")}
+                </TabsTrigger>
+              </TabsList>
+            )}
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -561,6 +597,9 @@ function TemplateSelector({
 // Upload Step Component
 // ─────────────────────────────────────────────────────────────────────────────
 
+// OFX and QFX statements are read as typed records, so activity imports take them too.
+const ACTIVITY_FILE_ACCEPT = `${FILE_ACCEPT},.ofx,.qfx,application/x-ofx,application/ofx,application/vnd.intu.qfx,application/x-qfx`;
+
 export function UploadStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
@@ -610,11 +649,19 @@ export function UploadStep() {
     return () => ticket === latestParseRef.current;
   }, []);
 
+  const latestApplyRef = useRef(0);
   const applyTemplate = useCallback(
-    async (template: ImportTemplateData, options?: { selectTemplate?: boolean }) => {
+    async (
+      picked: ImportTemplateData,
+      options?: { selectTemplate?: boolean; automatic?: boolean },
+    ): Promise<boolean> => {
       const selectTemplate = options?.selectTemplate ?? true;
+      // An importer reads the file as the export writes it: default settings.
+      const isImporter = importerForTemplate(picked.id) !== undefined;
+      const template = asImporterTemplate(picked);
       const nextParseConfig =
-        importType === ImportType.ACTIVITY && isDefaultActivityTemplateId(template.id)
+        (importType === ImportType.ACTIVITY && isDefaultActivityTemplateId(template.id)) ||
+        isImporter
           ? baselineParseConfig
           : template.parseConfig
             ? { ...state.parseConfig, ...template.parseConfig }
@@ -624,14 +671,18 @@ export function UploadStep() {
 
       // Re-parse with the template's config to get fresh headers, then compute mappings
       // so auto-detected columns (e.g., ISIN) are merged with the saved template mappings.
+      // A format applied after this one, such as the user's pick while an
+      // automatic pick re-parses, owns the mapping and selection.
+      const applyTicket = ++latestApplyRef.current;
       let headers = state.headers;
       if (state.file) {
         const isLatestParse = startParse();
         try {
-          const result = await parseCsv(state.file, nextParseConfig);
+          const result = await parseStatement(state.file, nextParseConfig);
           if (isLatestParse()) {
             setParseError(null);
-            dispatch(setParsedData(result.headers, result.rows));
+            dispatch(setStatementFormat(result.format ?? null));
+            dispatch(setParsedResult(result));
             dispatch(
               setParseConfig(mergeDetectedParseConfig(nextParseConfig, result.detectedConfig)),
             );
@@ -645,6 +696,7 @@ export function UploadStep() {
           }
         }
       }
+      if (applyTicket !== latestApplyRef.current) return false;
 
       dispatch(
         setMapping(
@@ -652,7 +704,7 @@ export function UploadStep() {
             {
               accountId: state.accountId || "",
               importType,
-              name: isDefaultActivityTemplateId(template.id) ? "" : template.name,
+              name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
               fieldMappings: computeFieldMappings(headers, template.fieldMappings, importProfile),
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
@@ -667,8 +719,9 @@ export function UploadStep() {
         ),
       );
       if (selectTemplate) {
-        dispatch(setSelectedTemplate(template.id, template.scope));
+        dispatch(setSelectedTemplate(template.id, template.scope, options?.automatic));
       }
+      return true;
     },
     [
       baselineParseConfig,
@@ -689,8 +742,12 @@ export function UploadStep() {
       const template = templates.find((t) => t.id === templateId);
       if (!template) return;
       dispatch(setSuppressLinkedTemplate(false));
-      await applyTemplate(template);
-      if (state.accountId && !isDefaultActivityTemplateId(template.id)) {
+      // Selected first, so neither the account's link nor detection applies
+      // over the user's choice while it re-parses.
+      dispatch(setSelectedTemplate(template.id, template.scope));
+      const applied = await applyTemplate(template);
+      // A pick made after this one owns the account's link too.
+      if (applied && state.accountId && !isDefaultActivityTemplateId(template.id)) {
         linkAccountTemplate(state.accountId, templateId, importType).catch(() => {
           /* non-critical */
         });
@@ -712,11 +769,12 @@ export function UploadStep() {
     dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
     if (state.file) {
       const isLatestParse = startParse();
-      parseCsv(state.file, baselineParseConfig)
+      parseStatement(state.file, baselineParseConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
-          dispatch(setParsedData(result.headers, result.rows));
+          dispatch(setStatementFormat(result.format ?? null));
+          dispatch(setParsedResult(result));
           dispatch(
             setParseConfig(mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig)),
           );
@@ -743,6 +801,8 @@ export function UploadStep() {
   // Auto-suggest linked template when account changes.
   // Two-phase approach: fetch the linked template ID, then apply once templates are loaded.
   const [pendingLinkedTemplateId, setPendingLinkedTemplateId] = useState<string | null>(null);
+  // The account whose linked template has been looked up, so detection waits for it.
+  const [linkLookedUpFor, setLinkLookedUpFor] = useState<string | null>(null);
   const prevAccountIdRef = useRef(state.accountId);
   const accountChanged = prevAccountIdRef.current !== state.accountId;
   useEffect(() => {
@@ -759,11 +819,12 @@ export function UploadStep() {
         dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
         if (state.file) {
           const isLatestParse = startParse();
-          parseCsv(state.file, baselineParseConfig)
+          parseStatement(state.file, baselineParseConfig)
             .then((result) => {
               if (!isLatestParse()) return;
               setParseError(null);
-              dispatch(setParsedData(result.headers, result.rows));
+              dispatch(setStatementFormat(result.format ?? null));
+              dispatch(setParsedResult(result));
               dispatch(
                 setParseConfig(
                   mergeDetectedParseConfig(baselineParseConfig, result.detectedConfig),
@@ -787,13 +848,15 @@ export function UploadStep() {
     ) {
       return;
     }
-    getAccountImportMapping(state.accountId, importType)
+    const lookedUpAccountId = state.accountId;
+    getAccountImportMapping(lookedUpAccountId, importType)
       .then((mapping) => {
         setPendingLinkedTemplateId(mapping?.templateId ?? null);
       })
       .catch(() => {
         /* no saved mapping — ignore */
-      });
+      })
+      .finally(() => setLinkLookedUpFor(lookedUpAccountId));
     // oxlint-disable-next-line react/exhaustive-deps
   }, [
     accountChanged,
@@ -813,15 +876,105 @@ export function UploadStep() {
   const applyTemplateRef = useRef(applyTemplate);
   applyTemplateRef.current = applyTemplate;
   useEffect(() => {
-    if (!pendingLinkedTemplateId || state.selectedTemplateId) return;
+    // A user who picked or cleared a format has chosen over the link.
+    if (!pendingLinkedTemplateId || state.selectedTemplateId || state.suppressLinkedTemplate) {
+      return;
+    }
+    // A link to an importer applies only to a file it recognizes; any other file
+    // keeps the default mapping, never the retired template's.
+    const linkedImporter = importerForTemplate(pendingLinkedTemplateId);
+    if (linkedImporter && !state.detectedImporters.includes(linkedImporter)) return;
     const linked = templates.find((t) => t.id === pendingLinkedTemplateId);
     if (linked) {
       setPendingLinkedTemplateId(null);
-      applyTemplateRef.current(linked).catch(() => {
+      // An importer applied for its link follows the file, as a detected one does.
+      const automatic = linkedImporter !== undefined;
+      // Selected first, so detection can't pick an importer while it applies.
+      dispatch(setSelectedTemplate(linked.id, linked.scope, automatic));
+      applyTemplateRef.current(linked, { automatic }).catch(() => {
         /* non-critical */
       });
     }
-  }, [pendingLinkedTemplateId, templates, state.selectedTemplateId]);
+  }, [
+    dispatch,
+    pendingLinkedTemplateId,
+    templates,
+    state.selectedTemplateId,
+    state.suppressLinkedTemplate,
+    state.detectedImporters,
+  ]);
+
+  // An importer the user didn't pick follows the file: another file it
+  // doesn't recognize gets the default mapping.
+  // The flag lives in the import state, so it survives leaving this step.
+  useEffect(() => {
+    const importer = importerForTemplate(state.selectedTemplateId);
+    if (
+      !state.selectedTemplateAutomatic ||
+      !importer ||
+      state.headers.length === 0 ||
+      state.detectedImporters.includes(importer)
+    ) {
+      return;
+    }
+    dispatch(setSelectedTemplate(null, null));
+    applyTemplateRef
+      .current(createDefaultActivityTemplate(importProfile), { selectTemplate: false })
+      .catch(() => {
+        /* non-critical */
+      });
+  }, [
+    dispatch,
+    importProfile,
+    state.detectedImporters,
+    state.headers,
+    state.selectedTemplateAutomatic,
+    state.selectedTemplateId,
+  ]);
+
+  // With no link and no pick, a file one importer recognizes gets that importer,
+  // without linking it to the account.
+  const detectedImporter =
+    importType === ImportType.ACTIVITY && state.detectedImporters.length === 1
+      ? state.detectedImporters[0]
+      : undefined;
+  const detectedImporterTemplate = useMemo(() => {
+    const templateId = detectedImporter ? templateForImporter(detectedImporter) : undefined;
+    return templates.find((t) => t.id === templateId);
+  }, [detectedImporter, templates]);
+  // A pending link waits only for a file it can apply to: a link to another
+  // importer doesn't hold back the one that recognizes this file.
+  const pendingLinkedImporter = importerForTemplate(pendingLinkedTemplateId);
+  const pendingLinkApplies =
+    pendingLinkedTemplateId !== null &&
+    (pendingLinkedImporter === undefined ||
+      state.detectedImporters.includes(pendingLinkedImporter));
+  useEffect(() => {
+    if (
+      !detectedImporterTemplate ||
+      state.selectedTemplateId ||
+      state.suppressLinkedTemplate ||
+      pendingLinkApplies ||
+      (state.accountId && linkLookedUpFor !== state.accountId)
+    ) {
+      return;
+    }
+    // Selected first, so the re-parse's detection doesn't apply it again.
+    dispatch(
+      setSelectedTemplate(detectedImporterTemplate.id, detectedImporterTemplate.scope, true),
+    );
+    applyTemplateRef.current(detectedImporterTemplate, { automatic: true }).catch(() => {
+      /* non-critical */
+    });
+  }, [
+    detectedImporterTemplate,
+    dispatch,
+    linkLookedUpFor,
+    pendingLinkApplies,
+    state.accountId,
+    state.selectedTemplateId,
+    state.suppressLinkedTemplate,
+  ]);
 
   const fileRef = useRef(state.file);
   fileRef.current = state.file;
@@ -846,11 +999,12 @@ export function UploadStep() {
     if (fileRef.current) {
       const newConfig = { ...parseConfigRef.current, ...updates };
       const isLatestParse = startParse();
-      parseCsv(fileRef.current, newConfig)
+      parseStatement(fileRef.current, newConfig)
         .then((result) => {
           if (!isLatestParse()) return;
           setParseError(null);
-          dispatch(setParsedData(result.headers, result.rows));
+          dispatch(setStatementFormat(result.format ?? null));
+          dispatch(setParsedResult(result));
         })
         .catch((error) => {
           if (!isLatestParse()) return;
@@ -871,11 +1025,12 @@ export function UploadStep() {
   // `useMutation`'s own callbacks also run for superseded mutations, hence the ticket.
   const { mutate: parseFile, isPending } = useMutation({
     mutationFn: ({ file }: { file: File; isLatestParse: () => boolean }) =>
-      parseCsv(file, state.parseConfig),
+      parseStatement(file, state.parseConfig),
     onSuccess: (result, { isLatestParse }) => {
       if (!isLatestParse()) return;
       setParseError(null);
-      dispatch(setParsedData(result.headers, result.rows));
+      dispatch(setStatementFormat(result.format ?? null));
+      dispatch(setParsedResult(result));
       dispatch(setParseConfig(mergeDetectedParseConfig(state.parseConfig, result.detectedConfig)));
     },
     onError: (error, { isLatestParse }) => {
@@ -890,12 +1045,15 @@ export function UploadStep() {
     (file: File | null) => {
       // Taking a ticket also discards parses still running for a removed file.
       const isLatestParse = startParse();
+      // A refusal belongs to the file it was for, not to the next one.
+      setParseError(null);
+      // So do the parsed rows: a file that is refused must not keep the last file's rows.
+      dispatch(setParsedData([], []));
       if (file) {
         dispatch(setFile(file));
         parseFile({ file, isLatestParse });
       } else {
         dispatch(setFile(null as unknown as File));
-        dispatch(setParsedData([], []));
       }
     },
     [dispatch, parseFile, startParse],
@@ -907,11 +1065,12 @@ export function UploadStep() {
       if (state.file) {
         const newConfig = { ...state.parseConfig, ...updates };
         const isLatestParse = startParse();
-        parseCsv(state.file, newConfig)
+        parseStatement(state.file, newConfig)
           .then((result) => {
             if (!isLatestParse()) return;
             setParseError(null);
-            dispatch(setParsedData(result.headers, result.rows));
+            dispatch(setStatementFormat(result.format ?? null));
+            dispatch(setParsedResult(result));
           })
           .catch((error) => {
             if (!isLatestParse()) return;
@@ -924,7 +1083,22 @@ export function UploadStep() {
     [dispatch, startParse, state.file, state.parseConfig, t],
   );
 
-  const hasParseErrors = parseError !== null;
+  const isStatement = state.statementFormat !== null;
+  // Holdings imports read position tables; a typed statement holds transactions.
+  const fileError =
+    parseError ??
+    (isStatement && importType === ImportType.HOLDINGS
+      ? t("activity:import.upload.statementNotForHoldings")
+      : null);
+  const hasParseErrors = fileError !== null;
+  const fileParsed = state.file !== null && state.headers.length > 0;
+  const selectedImporter = importerForTemplate(effectiveSelectedTemplateId);
+  const selectedImporterName = templates.find((t) => t.id === effectiveSelectedTemplateId)?.name;
+  const unsupported = fileParsed ? state.unsupportedStatement : null;
+  const unsupportedImporterName = unsupported
+    ? (templates.find((t) => t.id === templateForImporter(unsupported.importer))?.name ??
+      unsupported.importer)
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -990,49 +1164,141 @@ export function UploadStep() {
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground text-2xs font-mono tabular-nums">02</span>
             <h2 className="text-sm font-semibold">{t("activity:import.upload.uploadCsv")}</h2>
-            <HelpTooltip content={t("activity:import.upload.uploadCsvHelp")} />
+            <HelpTooltip
+              content={
+                importType === ImportType.ACTIVITY
+                  ? t("activity:import.upload.uploadStatementHelp")
+                  : t("activity:import.upload.uploadCsvHelp")
+              }
+            />
           </div>
           <div className="h-29">
             <FileDropzone
               file={state.file}
               onFileChange={handleFileSelect}
               isLoading={isPending}
-              accept=".csv,text/csv"
+              accept={importType === ImportType.ACTIVITY ? ACTIVITY_FILE_ACCEPT : FILE_ACCEPT}
+              formatHint={
+                importType === ImportType.ACTIVITY
+                  ? t("activity:import.upload.csvExcelOrOfx")
+                  : undefined
+              }
               isValid={!hasParseErrors}
-              error={parseError}
+              error={fileError}
             />
           </div>
+          {state.file && fileError && (
+            <p role="alert" className="text-destructive text-xs">
+              {fileError}
+            </p>
+          )}
         </div>
       </div>
 
-      {/* Select Format */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-muted-foreground text-2xs font-mono tabular-nums">03</span>
-          <h2 className="text-sm font-semibold">{t("activity:import.upload.selectFormat")}</h2>
-          <span className="text-muted-foreground text-2xs rounded border px-1.5 py-px leading-none">
-            {t("activity:import.upload.optional")}
-          </span>
-        </div>
-        <TemplateSelector
-          templates={templates}
-          selectedTemplateId={effectiveSelectedTemplateId}
-          onSelect={handleTemplateSelect}
-          onClear={
-            isDefaultActivityTemplateId(effectiveSelectedTemplateId)
-              ? undefined
-              : handleTemplateClear
-          }
-          config={state.parseConfig}
-          onConfigChange={handleConfigChange}
-          hasConfigErrors={hasParseErrors}
+      {/* Select Format: a typed statement has no columns or parse settings to choose */}
+      {isStatement && !hasParseErrors ? (
+        <ImportAlert
+          variant="info"
+          size="sm"
+          title={t("activity:import.upload.ofxDetected")}
+          description={t("activity:import.upload.ofxDetectedHelp")}
+          icon={Icons.FileText}
         />
-      </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-muted-foreground text-2xs font-mono tabular-nums">03</span>
+            <h2 className="text-sm font-semibold">{t("activity:import.upload.selectFormat")}</h2>
+            <span className="text-muted-foreground text-2xs rounded border px-1.5 py-px leading-none">
+              {t("activity:import.upload.optional")}
+            </span>
+          </div>
+          <TemplateSelector
+            templates={templates}
+            selectedTemplateId={effectiveSelectedTemplateId}
+            onSelect={handleTemplateSelect}
+            onClear={
+              isDefaultActivityTemplateId(effectiveSelectedTemplateId)
+                ? undefined
+                : handleTemplateClear
+            }
+            config={state.parseConfig}
+            onConfigChange={handleConfigChange}
+            hasConfigErrors={hasParseErrors}
+          />
+          {unsupported && (
+            <ImportAlert
+              variant="warning"
+              size="sm"
+              className="mb-0"
+              title={unsupportedStatementTitle(unsupported.kind, t)}
+              description={t("activity:import.importer.unsupportedDescription", {
+                name: unsupportedImporterName,
+              })}
+            />
+          )}
+          {fileParsed &&
+            !unsupported &&
+            selectedImporter &&
+            !state.detectedImporters.includes(selectedImporter) && (
+              <ImportAlert
+                variant="warning"
+                size="sm"
+                className="mb-0"
+                title={t("activity:import.importer.mismatchTitle", { name: selectedImporterName })}
+                description={t("activity:import.importer.mismatchDescription")}
+              />
+            )}
+          {fileParsed && !selectedImporter && detectedImporterTemplate && (
+            <ImportAlert
+              variant="info"
+              size="sm"
+              className="mb-0"
+              title={t("activity:import.importer.offerTitle", {
+                name: detectedImporterTemplate.name,
+              })}
+              description={t("activity:import.importer.offerDescription")}
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => void handleTemplateSelect(detectedImporterTemplate.id)}
+              >
+                {t("activity:import.importer.offerAction", { name: detectedImporterTemplate.name })}
+              </Button>
+            </ImportAlert>
+          )}
+        </div>
+      )}
 
       {/* CSV Preview */}
       {state.file && state.headers.length > 0 && (
-        <CsvPreviewTabs file={state.file} headers={state.headers} rows={state.parsedRows} />
+        <CsvPreviewTabs
+          // A new file starts on its parsed rows, without the last file's raw text.
+          key={previewKey(state.file)}
+          file={state.file}
+          headers={state.headers}
+          rows={state.parsedRows}
+          isStatement={isStatement}
+        />
       )}
     </div>
   );
+}
+
+/** Names a file from an importer's source that the importer doesn't read. */
+function unsupportedStatementTitle(kind: string, t: TFunction): string {
+  switch (kind) {
+    case "schwabEquityAwards":
+      return t("activity:import.importer.unsupported.schwabEquityAwards");
+    case "schwabBank":
+      return t("activity:import.importer.unsupported.schwabBank");
+    case "schwabPositions":
+      return t("activity:import.importer.unsupported.schwabPositions");
+    case "schwabRealizedGainLoss":
+      return t("activity:import.importer.unsupported.schwabRealizedGainLoss");
+    default:
+      return t("activity:import.importer.unsupported.other");
+  }
 }

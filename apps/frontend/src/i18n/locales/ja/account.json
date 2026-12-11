@@ -88,14 +88,14 @@
   },
   "empty": {
     "no_activity_title": "取引がまだありません",
-    "no_activity_desc": "最初の取引を追加するか、CSVファイルから取引をインポートして始めましょう。",
+    "no_activity_desc": "最初の取引を追加するか、CSVまたはExcelファイルから取引をインポートして始めましょう。",
     "no_holdings_title": "保有銘柄がまだありません",
-    "no_holdings_manual_desc": "現在の保有銘柄のスナップショットを追加するか、CSVファイルからインポートして始めましょう。",
+    "no_holdings_manual_desc": "現在の保有銘柄のスナップショットを追加するか、CSVまたはExcelファイルからインポートして始めましょう。",
     "no_holdings_synced_desc": "保有銘柄は連携中の口座から同期されます。",
-    "no_holdings_default_desc": "最初の取引を追加するか、既存の保有銘柄をCSVファイルからすばやくインポートして始めましょう。"
+    "no_holdings_default_desc": "最初の取引を追加するか、既存の保有銘柄をCSVまたはExcelファイルからすばやくインポートして始めましょう。"
   },
   "actions_add_transaction": "取引を追加",
-  "actions_import_csv": "CSVからインポート",
+  "actions_import_csv": "ファイルからインポート",
   "actions_add_holdings": "保有銘柄を追加",
   "actions_update_holdings": "保有銘柄を更新",
   "balance_label": "残高",
@@ -148,7 +148,7 @@
   "action_group_manage": "管理",
   "action_group_transactions": "取引",
   "action_group_activity": "取引履歴",
-  "action_import_csv": "CSVをインポート",
+  "action_import_csv": "ファイルからインポート",
   "action_recalculate_history": "履歴を再計算",
   "action_record_transaction": "取引を記録",
   "action_transfer_holdings": "保有銘柄を振替",

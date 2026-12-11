@@ -8,8 +8,6 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     // Base tables (no FK deps)
     "platforms",
     "assets",
-    // Depends on: assets (PK asset_id). Custom logo overrides.
-    "asset_logos",
     // Per-addon key-value storage. Composite PK (addon_id, key), no FK deps.
     "addon_storage",
     // No FK deps
@@ -22,6 +20,11 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "contribution_limits",
     // Depends on: platforms
     "accounts",
+    // Spending payees. No FK deps: every reference to a payee is a plain ID.
+    "spending_payees",
+    // Images of assets, platforms, accounts, goals and payees: no foreign keys,
+    // after its owners so a restore clears it before their delete triggers run.
+    "entity_images",
     // Depends on: accounts
     "import_runs",
     // Depends on: accounts, assets, import_runs
@@ -54,6 +57,11 @@ pub const APP_SYNC_TABLES: &[&str] = &[
     "spending_events",
     // Spending activity↔event tag. Depends on: activities, spending_events
     "spending_activity_events",
+    // Payee merges and subscriptions. No FK deps, as above.
+    "spending_payee_merges",
+    "spending_subscriptions",
+    // Spending activity↔payee row. Depends on: activities
+    "spending_activity_payees",
     // Depends on: budget_groups, taxonomy_categories
     "budget_group_assignments",
     "budget_targets",
@@ -88,7 +96,25 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// permanent category-merge redirects; older restore filters would discard them.
 /// Version 7 requires atomic merge receipts with budget origins, preserving
 /// independently merged amounts when overlapping operations are replayed.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 7;
+/// Version 8 adds `activities.description`, replaces `asset_logos` with
+/// `entity_images`, and adds the payee tables and the rules' payee columns,
+/// which ship in the same release. From version 8 a snapshot is restored only
+/// at the app's own version: an older one would drop what it lacks.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
+
+/// Longest entity id the sync relay accepts.
+pub const MAX_SYNC_ENTITY_ID_LEN: usize = 256;
+
+/// Whether an entity id can travel through device sync: non-empty, at most
+/// [`MAX_SYNC_ENTITY_ID_LEN`] bytes, only ASCII letters, digits and `_ . : -`.
+/// The push path dead-letters any other id.
+pub fn is_sync_entity_id(entity_id: &str) -> bool {
+    !entity_id.is_empty()
+        && entity_id.len() <= MAX_SYNC_ENTITY_ID_LEN
+        && entity_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+}
 
 /// A remote snapshot is reusable only when it covers the required event cursor
 /// and contains at least the schema required by the local client.
@@ -146,14 +172,25 @@ pub enum SyncEntity {
     SpendingPresetRuleDeletion,
     SpendingEvent,
     SpendingEventType,
+    SpendingPayee,
+    /// Which payee an activity is with (PK activity_id).
+    SpendingActivityPayee,
+    /// A payee merged into another (PK source_id).
+    SpendingPayeeMerge,
+    SpendingSubscription,
     BudgetGroup,
     BudgetGroupAssignment,
     BudgetTarget,
     BudgetRolloverSetting,
     // Per-addon key-value storage (composite PK). Custom apply branch.
     AddonStorage,
-    // Custom asset logo override (PK asset_id). Pure LWW, generic apply.
+    /// Wire name of asset logos before they moved into `entity_images`. Never
+    /// written; replay translates it to the matching `EntityImage`. Remove once
+    /// a minimum sync version guarantees every device is past the move.
     AssetLogo,
+    /// Uploaded image of an asset, platform, account, goal or payee (PK
+    /// `type:owner_id:role`). Pure LWW, generic apply.
+    EntityImage,
 }
 
 impl SyncEntity {
@@ -194,13 +231,16 @@ impl SyncEntity {
             | SyncEntity::AppPreference
             | SyncEntity::ActivityTaxonomyAssignment
             | SyncEntity::SpendingActivityEvent
+            | SyncEntity::SpendingActivityPayee
+            | SyncEntity::SpendingPayeeMerge
             | SyncEntity::SpendingCategorizationRule
             | SyncEntity::SpendingPresetRuleDeletion
             | SyncEntity::BudgetGroupAssignment
             | SyncEntity::BudgetTarget
             | SyncEntity::BudgetRolloverSetting
             | SyncEntity::AddonStorage
-            | SyncEntity::AssetLogo => true,
+            | SyncEntity::AssetLogo
+            | SyncEntity::EntityImage => true,
             SyncEntity::Account
             | SyncEntity::Asset
             | SyncEntity::AssetTaxonomyAssignment
@@ -224,6 +264,8 @@ impl SyncEntity {
             | SyncEntity::SpendingActivitySplit
             | SyncEntity::SpendingEvent
             | SyncEntity::SpendingEventType
+            | SyncEntity::SpendingPayee
+            | SyncEntity::SpendingSubscription
             | SyncEntity::BudgetGroup => false,
         }
     }
@@ -490,12 +532,17 @@ mod tests {
             SyncEntity::SpendingPresetRuleDeletion,
             SyncEntity::SpendingEvent,
             SyncEntity::SpendingEventType,
+            SyncEntity::SpendingPayee,
+            SyncEntity::SpendingActivityPayee,
+            SyncEntity::SpendingPayeeMerge,
+            SyncEntity::SpendingSubscription,
             SyncEntity::BudgetGroup,
             SyncEntity::BudgetGroupAssignment,
             SyncEntity::BudgetTarget,
             SyncEntity::BudgetRolloverSetting,
             SyncEntity::AddonStorage,
             SyncEntity::AssetLogo,
+            SyncEntity::EntityImage,
         ]
         .iter()
         .map(|entity| serde_json::to_string(entity).expect("serialize sync entity"))
@@ -536,12 +583,17 @@ mod tests {
             "\"spending_preset_rule_deletion\"",
             "\"spending_event\"",
             "\"spending_event_type\"",
+            "\"spending_payee\"",
+            "\"spending_activity_payee\"",
+            "\"spending_payee_merge\"",
+            "\"spending_subscription\"",
             "\"budget_group\"",
             "\"budget_group_assignment\"",
             "\"budget_target\"",
             "\"budget_rollover_setting\"",
             "\"addon_storage\"",
             "\"asset_logo\"",
+            "\"entity_image\"",
         ];
 
         assert_eq!(actual, expected);

@@ -52,6 +52,9 @@ expression: snapshot
             "notes": {
               "type": "string"
             },
+            "payee": {
+              "type": "string"
+            },
             "quantity": {
               "type": "number"
             },

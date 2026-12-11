@@ -12,6 +12,8 @@ interface FileDropzoneProps {
   onFileChange: (file: File | null) => void;
   isLoading?: boolean;
   accept: string;
+  /** The accepted formats, as shown under the drop target and when a pick is refused. */
+  formatHint?: string;
   isValid?: boolean;
   error?: string | null;
 }
@@ -21,6 +23,7 @@ export const FileDropzone = ({
   onFileChange,
   isLoading = false,
   accept,
+  formatHint: formatHintProp,
   isValid = true,
   error = null,
 }: FileDropzoneProps) => {
@@ -29,7 +32,7 @@ export const FileDropzone = ({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerAccept = useFilePickerAccept(accept);
-  const formatHint = t("activity:import.upload.csvOnly");
+  const formatHint = formatHintProp ?? t("activity:import.upload.csvOrExcel");
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();

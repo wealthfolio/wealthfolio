@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AccountType, ActivityType } from "@/lib/constants";
+import type { InterpretStatementRequest } from "@/lib/types";
 import type { ImportCsvMappingOutput } from "../types";
 import { useChatImportSession } from "./use-chat-import-session";
 
@@ -14,7 +15,9 @@ const adapterMocks = vi.hoisted(() => ({
   checkActivitiesImport: vi.fn(),
   createAsset: vi.fn(),
   importActivities: vi.fn(),
-  parseCsv: vi.fn(),
+  interpretStatement: vi.fn(),
+  linkAccountTemplate: vi.fn(),
+  parseStatement: vi.fn(),
   previewImportAssets: vi.fn(),
   saveAccountImportMapping: vi.fn(),
   updateToolResult: vi.fn(),
@@ -27,6 +30,68 @@ const adapterMocks = vi.hoisted(() => ({
 const spendingInvalidationMocks = vi.hoisted(() => ({
   invalidateSpendingCaches: vi.fn(),
 }));
+
+/**
+ * Stands in for the backend interpreter on the plain tables these tests use:
+ * it reads the table the parseStatement mock last returned, takes each mapped
+ * column as written and matches type labels exactly.
+ */
+async function fakeInterpretStatement(
+  _file: File,
+  { mapping: statementMapping }: InterpretStatementRequest,
+) {
+  const parsed = (await adapterMocks.parseStatement.mock.results.at(-1)?.value) as
+    | { headers: string[]; rows: string[][] }
+    | undefined;
+  const headers = parsed?.headers ?? [];
+  const cell = (row: string[], field: string): string | null => {
+    const mapped = statementMapping.fieldMappings[field];
+    const names = mapped === undefined ? [] : Array.isArray(mapped) ? mapped : [mapped];
+    for (const name of names) {
+      const value = row[headers.lastIndexOf(name)]?.trim();
+      if (value) return value;
+    }
+    return null;
+  };
+  const activityType = (label: string | null) =>
+    Object.entries(statementMapping.activityMappings).find(([, labels]) =>
+      labels?.some((value) => value.toUpperCase() === label?.toUpperCase()),
+    )?.[0] ?? null;
+  return {
+    activities: (parsed?.rows ?? []).map((row, sourceRow) => {
+      const date = cell(row, "date");
+      return {
+        sourceRow,
+        lineNumber: sourceRow + 1,
+        date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T00:00:00.000Z` : (date ?? ""),
+        activityType: activityType(cell(row, "activityType")),
+        subtype: null,
+        symbol: statementMapping.ignoreAssetFields ? null : cell(row, "symbol"),
+        symbolName: null,
+        isin: null,
+        instrumentType: null,
+        exchangeMic: null,
+        quoteCcy: null,
+        quoteMode: null,
+        providerId: null,
+        providerSymbol: null,
+        quantity: statementMapping.ignoreAssetFields ? null : cell(row, "quantity"),
+        unitPrice: statementMapping.ignoreAssetFields ? null : cell(row, "unitPrice"),
+        amount: cell(row, "amount")?.replace(/^-/, "") ?? null,
+        fee: cell(row, "fee"),
+        tax: null,
+        fxRate: null,
+        currency: cell(row, "currency"),
+        accountId: cell(row, "account"),
+        description: cell(row, "description"),
+        payee: cell(row, "payee"),
+        comment: cell(row, "notes"),
+        isExternal: null,
+      };
+    }),
+    diagnostics: [],
+  };
+}
 
 vi.mock("@/adapters", () => adapterMocks);
 vi.mock("@/features/spending/lib/invalidation", () => spendingInvalidationMocks);
@@ -88,7 +153,7 @@ describe("useChatImportSession", () => {
         { wrapper: createWrapper() },
       );
       await waitFor(() => expect(result.current.error).toBe(zhAi.importSessionErrors.missingCsv));
-      expect(adapterMocks.parseCsv).not.toHaveBeenCalled();
+      expect(adapterMocks.parseStatement).not.toHaveBeenCalled();
       expect(adapterMocks.importActivities).not.toHaveBeenCalled();
       unmount();
     } finally {
@@ -98,7 +163,8 @@ describe("useChatImportSession", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.interpretStatement.mockImplementation(fakeInterpretStatement);
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
       detectedConfig: {
@@ -169,8 +235,123 @@ describe("useChatImportSession", () => {
     expect(spendingInvalidationMocks.invalidateSpendingCaches).toHaveBeenCalledTimes(1);
   });
 
+  it("reads the file with the importer the tool names and links its template", async () => {
+    adapterMocks.linkAccountTemplate.mockResolvedValue(undefined);
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["effective_date", "account_id", "activity_type", "net_cash_amount"],
+      rows: [["2026-01-02", "WK1", "MoneyMovement", "10"]],
+      detectedConfig: { defaultCurrency: "CAD" },
+      errors: [],
+      rowCount: 1,
+      detectedImporters: ["wealthsimple"],
+    });
+    adapterMocks.interpretStatement.mockResolvedValue({
+      activities: [
+        {
+          ...(
+            await fakeInterpretStatement(new File([], "x"), {
+              parseConfig: {},
+              mapping: { fieldMappings: {}, activityMappings: {}, symbolMappings: {} },
+            } as unknown as InterpretStatementRequest)
+          ).activities[0],
+          date: "2026-01-02T05:00:00.000Z",
+          activityType: "DEPOSIT",
+          amount: "10",
+          currency: "CAD",
+          accountId: "WK1",
+        },
+      ],
+      diagnostics: [],
+    });
+    const importerMapping: ImportCsvMappingOutput = {
+      ...mapping,
+      csvContent:
+        "effective_date,account_id,activity_type,net_cash_amount\n2026-01-02,WK1,MoneyMovement,10",
+      appliedMapping: {
+        ...mapping.appliedMapping,
+        fieldMappings: {},
+        activityMappings: {},
+      },
+      importer: "wealthsimple",
+    };
+
+    const { result } = renderHook(() => useChatImportSession({ mapping: importerMapping }), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    const request = adapterMocks.interpretStatement.mock.calls[0]?.[1] as InterpretStatementRequest;
+    expect(request.importer).toBe("wealthsimple");
+    expect(request.mapping.fieldMappings).toMatchObject({
+      account: "account_id",
+      activityType: "activity_type",
+    });
+
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    // As picking the importer in the wizard does; no mapping of its own is saved.
+    expect(adapterMocks.linkAccountTemplate).toHaveBeenCalledWith(
+      "acct-1",
+      "system_wealthsimple",
+      "CSV_ACTIVITY",
+    );
+    expect(adapterMocks.saveAccountImportMapping).not.toHaveBeenCalled();
+  });
+
+  it("keeps a row matched to a stored activity in the check and the import", async () => {
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
+      rows: [
+        ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+        ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+      ],
+      detectedConfig: {
+        defaultCurrency: "USD",
+        dateFormat: "auto",
+        decimalSeparator: ".",
+        thousandsSeparator: ",",
+      },
+      errors: [],
+      rowCount: 2,
+    });
+    // The backend matches the first row to a stored activity; the second
+    // stays importable only while the first is in the batch.
+    adapterMocks.checkActivitiesImport.mockImplementation(
+      ({ activities }: { activities: { lineNumber?: number }[] }) =>
+        activities.map((activity) =>
+          activity.lineNumber === 1
+            ? {
+                ...activity,
+                isValid: true,
+                duplicateOfId: "stored-1",
+                warnings: { _duplicate: ["Duplicate activity already exists"] },
+              }
+            : { ...activity, isValid: true },
+        ),
+    );
+
+    const { result } = renderHook(() => useChatImportSession({ mapping }), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await waitFor(() => expect(result.current.drafts[0]?.status).toBe("duplicate"));
+
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    const checked = adapterMocks.checkActivitiesImport.mock.calls.at(-1)?.[0].activities;
+    expect(checked.map((row: { lineNumber?: number }) => row.lineNumber)).toEqual([1, 2]);
+    const imported = adapterMocks.importActivities.mock.calls[0][0].activities;
+    expect(imported.map((row: { lineNumber?: number }) => row.lineNumber)).toEqual([1, 2]);
+    // The matched row is sent as a duplicate, not forced in.
+    expect(imported[0]).toMatchObject({ isValid: false, forceImport: false });
+  });
+
   it("saves the repaired mapping used for a successful chat import", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
       detectedConfig: {
@@ -226,8 +407,8 @@ describe("useChatImportSession", () => {
       }),
     );
     // The tool's skipTopRows is used as given; the file is never reparsed without it.
-    expect(adapterMocks.parseCsv).toHaveBeenCalledTimes(1);
-    expect(adapterMocks.parseCsv).toHaveBeenCalledWith(
+    expect(adapterMocks.parseStatement).toHaveBeenCalledTimes(1);
+    expect(adapterMocks.parseStatement).toHaveBeenCalledWith(
       expect.any(File),
       expect.objectContaining({ skipTopRows: 1 }),
     );
@@ -276,8 +457,53 @@ describe("useChatImportSession", () => {
     expect(result.current.stats.valid).toBe(1);
   });
 
+  it("matches check results to drafts by line number around a skipped row", async () => {
+    const rows = [
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+      ["2024-01-16", "NEWCO", "3", "10", "Buy"],
+      ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+    ];
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
+      rows,
+      detectedConfig: mapping.parseConfig,
+      errors: [],
+      rowCount: rows.length,
+    });
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce(
+      [3, 2, 1].map((lineNumber) => ({ lineNumber, isValid: true, warnings: {}, errors: {} })),
+    );
+
+    const { result } = renderHook(
+      () => useChatImportSession({ mapping: { ...mapping, totalRows: rows.length } }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.stats.valid).toBe(3));
+
+    act(() => {
+      result.current.skipRow(1);
+    });
+    // Out of line order, and line 2 left out because it is skipped.
+    adapterMocks.checkActivitiesImport.mockResolvedValueOnce([
+      { lineNumber: 3, isValid: true, warnings: {}, errors: {}, duplicateOfLineNumber: 1 },
+      { lineNumber: 1, isValid: true, warnings: {}, errors: {} },
+    ]);
+    await act(async () => {
+      await result.current.revalidate();
+    });
+
+    expect(result.current.drafts.map((draft) => draft.status)).toEqual([
+      "valid",
+      "skipped",
+      "duplicate",
+    ]);
+    expect(result.current.drafts[0]?.duplicateOfLineNumber).toBeUndefined();
+    expect(result.current.drafts[2]?.duplicateOfLineNumber).toBe(1);
+  });
+
   it("allows confirm when CSV rows carry valid per-row accounts", async () => {
-    adapterMocks.parseCsv.mockResolvedValueOnce({
+    adapterMocks.parseStatement.mockResolvedValueOnce({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy", "Test"]],
       detectedConfig: {
@@ -319,7 +545,7 @@ describe("useChatImportSession", () => {
   });
 
   it("rebuilds ambiguous CSV drafts with the transaction profile after selecting a card account", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
       detectedConfig: {
@@ -376,20 +602,21 @@ describe("useChatImportSession", () => {
       result.current.setAccountId("card-1");
     });
 
-    await waitFor(() => expect(result.current.drafts[0]?.comment).toBe("Starbucks"));
+    await waitFor(() => expect(result.current.drafts[0]?.payee).toBe("Starbucks"));
 
     expect(result.current.importProfile.kind).toBe("transaction");
     expect(result.current.drafts[0]).toMatchObject({
       accountId: "card-1",
       activityType: ActivityType.WITHDRAWAL,
       symbol: undefined,
-      comment: "Starbucks",
+      payee: "Starbucks",
+      description: undefined,
       amount: "12.50",
     });
   });
 
   it("keeps the tool's parse config when account selection changes the import profile", async () => {
-    adapterMocks.parseCsv.mockResolvedValue({
+    adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
       detectedConfig: {
@@ -451,7 +678,7 @@ describe("useChatImportSession", () => {
     });
 
     await waitFor(() => expect(result.current.drafts[0]?.accountId).toBe("card-1"));
-    expect(adapterMocks.parseCsv).toHaveBeenLastCalledWith(
+    expect(adapterMocks.parseStatement).toHaveBeenLastCalledWith(
       expect.any(File),
       expect.objectContaining({ skipTopRows: 1 }),
     );
@@ -479,7 +706,7 @@ describe("useChatImportSession", () => {
 
     function workCalls() {
       return [
-        adapterMocks.parseCsv,
+        adapterMocks.parseStatement,
         adapterMocks.checkActivitiesImport,
         adapterMocks.previewImportAssets,
         adapterMocks.createAsset,
@@ -516,19 +743,19 @@ describe("useChatImportSession", () => {
       async (key) => {
         const currentMapping = key === "missingCsv" ? { ...mapping, csvContent: "" } : mapping;
         if (key === "emptyCsv") {
-          adapterMocks.parseCsv.mockResolvedValueOnce({
+          adapterMocks.parseStatement.mockResolvedValueOnce({
             headers: [],
             rows: [],
             detectedConfig: {},
           });
         } else if (key === "prepareFailed") {
-          adapterMocks.parseCsv.mockRejectedValueOnce({ code: "unexpected" });
+          adapterMocks.parseStatement.mockRejectedValueOnce({ code: "unexpected" });
         }
         const { result } = renderHook(() => useChatImportSession({ mapping: currentMapping }), {
           wrapper: createWrapper(),
         });
         await expectHeldError(result, enAi.importSessionErrors[key], zhAi.importSessionErrors[key]);
-        expect(adapterMocks.parseCsv).toHaveBeenCalledTimes(key === "missingCsv" ? 0 : 1);
+        expect(adapterMocks.parseStatement).toHaveBeenCalledTimes(key === "missingCsv" ? 0 : 1);
       },
     );
 
@@ -636,7 +863,8 @@ describe("useChatImportSession", () => {
           new Error("ai:importSessionErrors.nothing"),
           "ai:importSessionErrors.nothing",
         ]) {
-          if (phase === "initialization") adapterMocks.parseCsv.mockRejectedValueOnce(diagnostic);
+          if (phase === "initialization")
+            adapterMocks.parseStatement.mockRejectedValueOnce(diagnostic);
           const { result, unmount } = renderHook(() => useChatImportSession({ mapping }), {
             wrapper: createWrapper(),
           });

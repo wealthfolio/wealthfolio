@@ -5,6 +5,7 @@ import * as React from "react";
 import {
   CheckboxCell,
   CurrencyCell,
+  CustomCell,
   DateCell,
   DateInputCell,
   DateTimeCell,
@@ -116,6 +117,9 @@ function DataGridCellImpl<TData>({
       break;
     case "currency":
       Comp = CurrencyCell;
+      break;
+    case "custom":
+      Comp = CustomCell;
       break;
 
     default:

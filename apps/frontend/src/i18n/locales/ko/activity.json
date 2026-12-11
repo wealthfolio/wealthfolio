@@ -309,7 +309,7 @@
     "go_to_account": "계좌로 이동"
   },
   "page": {
-    "import_from_csv": "CSV에서 가져오기",
+    "import_from_csv": "파일에서 가져오기",
     "transfer_holdings": "보유 종목 이체",
     "add_personal_asset": "개인 자산 추가",
     "connect_account": "계좌 연결",
@@ -378,6 +378,7 @@
     "withholding_tax": "원천징수세",
     "fx_rate": "환율",
     "account_currency": "계좌 통화",
+    "description": "설명",
     "notes": "메모",
     "record_info": "기록 정보",
     "created": "생성일",
@@ -847,6 +848,7 @@
       "account": "계좌",
       "currency": "통화",
       "instrument": "상품",
+      "description": "설명",
       "comment": "메모",
       "external": "외부"
     },
@@ -877,7 +879,7 @@
     "loading": "불러오는 중...",
     "no_activities": "활동 없음",
     "no_activities_filtered": "필터와 일치하는 활동이 없습니다.",
-    "no_activities_desc": "첫 활동을 추가하여 시작하세요.",
+    "no_activities_desc": "첫 활동을 추가하거나 CSV 또는 Excel 파일에서 활동을 가져와 시작하세요.",
     "clear_filters": "필터 지우기",
     "ratio": "비율",
     "premium": "프리미엄",
@@ -910,7 +912,8 @@
       "reviewActivities": "활동 검토",
       "reviewTransactions": "거래 검토",
       "reviewHoldings": "보유 종목 검토",
-      "import": "가져오기"
+      "import": "가져오기",
+      "assignAccounts": "계좌 지정"
     },
     "page": {
       "titleActivities": "활동 가져오기",
@@ -940,11 +943,11 @@
       "selectAccount": "계좌 선택",
       "selectAccountHelp": "가져온 활동에 사용할 기본 계좌를 선택하세요. CSV에 유효한 계좌 ID가 포함된 계좌 열이 있으면 각 행에서 해당 값이 우선 적용됩니다.",
       "noAccountSelected": "선택된 계좌가 없습니다",
-      "uploadCsv": "CSV 파일 업로드",
+      "uploadCsv": "파일 업로드",
       "uploadCsvHelp": "업로드 후 아래 분석 설정을 다시 확인하세요. 구분자, 날짜 형식, 건너뛸 행이 파일과 일치하는지 확인하세요.",
       "selectFormat": "형식 선택",
       "optional": "선택 사항",
-      "csvPreview": "CSV 미리보기",
+      "csvPreview": "파일 미리보기",
       "rows_one": "{{count}}행",
       "rows_other": "{{count}}행",
       "parsed": "분석됨",
@@ -953,10 +956,16 @@
       "processingFile": "파일 처리하는 중...",
       "clickToUpload": "클릭하여 업로드",
       "orDrop": "또는 끌어다 놓기",
-      "csvOnly": "CSV만 가능",
+      "csvOrExcel": "CSV 또는 Excel(.xlsx)",
       "removeFile": "파일 제거",
-      "failedToParse": "CSV 파일 분석 실패",
-      "failedToReparse": "CSV 재분석 실패"
+      "failedToParse": "파일 읽기 실패",
+      "failedToReparse": "파일 다시 읽기 실패",
+      "uploadStatementHelp": "CSV 및 Excel 파일은 열 단위로 매핑되므로 업로드한 후 아래의 구문 분석 설정을 확인하세요. 은행 계좌와 신용카드의 OFX 및 QFX 명세서는 그대로 읽힙니다.",
+      "csvExcelOrOfx": "CSV, Excel(.xlsx), OFX 또는 QFX",
+      "statementPreview": "명세서 미리보기",
+      "ofxDetected": "OFX 명세서",
+      "ofxDetectedHelp": "명세서의 필드는 그대로 읽히므로 매핑할 열이 없습니다. 다음으로 파일에 있는 각 계좌를 가져올 계좌를 선택하세요.",
+      "statementNotForHoldings": "OFX 명세서는 거래를 기록하는 계좌로만 가져올 수 있습니다."
     },
     "parseSettings": {
       "title": "분석 설정",
@@ -1021,6 +1030,25 @@
       "failedToSave": "가져오기 템플릿을 저장하지 못했습니다.",
       "failedToDelete": "가져오기 템플릿을 삭제하지 못했습니다."
     },
+    "importer": {
+      "mismatchTitle": "이 파일은 {{name}} 내보내기 파일이 아닙니다",
+      "mismatchDescription": "선택한 형식은 해당 내보내기 파일만 읽습니다. 다른 형식을 선택하거나 내보내기 파일을 다시 업로드하세요.",
+      "offerTitle": "{{name}} 내보내기 파일로 보입니다",
+      "offerDescription": "기본 제공 가져오기 도구가 유형, 이체, 주식 분할, 환전을 자동으로 해석합니다.",
+      "offerAction": "{{name}} 가져오기 도구 사용",
+      "readByTitle": "{{name}} 가져오기 도구로 읽음",
+      "readByDescription": "가져오기 도구가 각 행을 유형, 금액, 날짜가 있는 활동으로 변환합니다. 파일의 각 계좌에 맞는 계좌를 선택하세요. 모든 행은 검토 단계에서 확인할 수 있습니다.",
+      "accountsTitle": "파일의 계좌",
+      "readByDescriptionOneAccount": "가져오기 도구가 각 행을 유형, 금액, 날짜가 있는 활동으로 변환해 선택한 계좌로 가져옵니다. 모든 행은 검토 단계에서 확인할 수 있습니다.",
+      "unsupportedDescription": "{{name}} 가져오기 도구는 증권 계좌의 거래 내역만 읽습니다. 계좌의 내역(History)을 CSV로 내보내거나 이 파일의 열을 직접 매핑하세요.",
+      "unsupported": {
+        "schwabEquityAwards": "Schwab Equity Awards 내보내기 파일입니다",
+        "schwabBank": "Schwab Bank 계좌 내보내기 파일입니다",
+        "schwabPositions": "Schwab 보유 종목 내보내기 파일입니다",
+        "schwabRealizedGainLoss": "Schwab 실현 손익 내보내기 파일입니다",
+        "other": "가져오기 도구가 읽을 수 없는 내보내기 파일입니다"
+      }
+    },
     "mapping": {
       "fields": "필드",
       "activities": "활동",
@@ -1032,6 +1060,9 @@
       "filePreview": "파일 미리보기",
       "totalRows_one": "전체 {{count}}행",
       "totalRows_other": "전체 {{count}}행",
+      "unusedColumns_one": "전체 {{total}}개 열 중 {{count}}개는 가져오지 않음",
+      "unusedColumns_other": "전체 {{total}}개 열 중 {{count}}개는 가져오지 않음",
+      "usedBy": "({{fields}}에서 사용 중)",
       "noCsvTitle": "사용할 수 있는 CSV 데이터가 없습니다",
       "noCsvDescription": "뒤로 돌아가서 유효한 파일을 업로드해 주세요.",
       "accountAssignmentRequired": "계좌 지정이 필요합니다",
@@ -1097,6 +1128,8 @@
       "fee": "수수료",
       "tax": "세금",
       "fxRate": "환율",
+      "payee": "수취인",
+      "description": "설명",
       "comment": "메모",
       "avgCost": "평균 매입가",
       "none": "없음",
@@ -1478,6 +1511,13 @@
       "transfer": "현금서비스 / 잔액 이체",
       "refund": "환불",
       "interest": "이자"
+    },
+    "statementAccounts": {
+      "title": "이 명세서의 계좌",
+      "statementAccount": "명세서의 계좌",
+      "importInto": "가져올 계좌",
+      "transactions_one": "거래 {{count}}건",
+      "transactions_other": "거래 {{count}}건"
     }
   },
   "validation": {
@@ -1507,6 +1547,7 @@
     "amount_split_ratio_must_be_greater_than_0": "분할 비율은 0보다 커야 합니다.",
     "amount_is_required_for_credit_activities": "금액을 입력해 주세요.",
     "activity_type_is_required": "거래 유형을 선택하세요",
+    "type_in_file_not_imported": "파일에 적힌 유형은 \"{{type}}\"이며 그대로 가져오지 않습니다. 이 행의 유형을 선택하거나 이 행을 건너뛰세요.",
     "date_not_recognized": "날짜를 인식할 수 없습니다",
     "map_type": "계속하기 전에 CSV 거래 유형을 매핑하세요",
     "credit_card_types": "신용카드 가져오기는 청구, 결제, 출금 이체, 환불, 수수료 및 이자만 지원합니다",
@@ -1517,7 +1558,8 @@
     "fx_non_negative": "환율은 음수일 수 없습니다",
     "transfer_pair": "이체에는 양쪽 거래가 필요하며 같은 계좌일 경우 두 통화를 사용해야 합니다",
     "more": " (추가 {{remaining}}개)",
-    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요."
+    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요.",
+    "statement_correction": "이 레코드는 명세서의 이전 거래를 정정하거나 삭제하며, 정정 내용은 적용되지 않습니다. 이 행을 건너뛴 다음 이전 거래를 직접 수정하거나 삭제하세요."
   },
   "validationFields": {
     "external": "외부 이체",

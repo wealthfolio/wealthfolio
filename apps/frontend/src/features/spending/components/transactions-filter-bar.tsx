@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
+import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
 
@@ -118,6 +119,11 @@ interface TransactionsFilterBarProps {
   onSubcategoriesChange: (next: Set<string>) => void;
   selectedEvents: Set<string>;
   onEventsChange: (next: Set<string>) => void;
+  selectedPayees: Set<string>;
+  onPayeesChange: (next: Set<string>) => void;
+  /** Shown only while set: a report reaches it through a link. */
+  selectedFlows: Set<string>;
+  onFlowsChange: (next: Set<string>) => void;
   amountRange: AmountRange;
   onAmountRangeChange: (next: AmountRange) => void;
 
@@ -128,6 +134,7 @@ interface TransactionsFilterBarProps {
   subcategoryOptions: FilterOption[];
   eventOptions: FilterOption[];
   hasEvents: boolean;
+  payeeOptions: FilterOption[];
 
   // Status
   filtersActive: boolean;
@@ -165,6 +172,10 @@ export function TransactionsFilterBar({
   onSubcategoriesChange,
   selectedEvents,
   onEventsChange,
+  selectedPayees,
+  onPayeesChange,
+  selectedFlows,
+  onFlowsChange,
   amountRange,
   onAmountRangeChange,
   accountOptions,
@@ -173,6 +184,7 @@ export function TransactionsFilterBar({
   subcategoryOptions,
   eventOptions,
   hasEvents,
+  payeeOptions,
   filtersActive,
   onClearAll,
   visibleCount,
@@ -187,9 +199,11 @@ export function TransactionsFilterBar({
   const { t } = useTranslation();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
+    { value: "to_review", label: t("spending:filters.statusToReview") },
     { value: "needs_review", label: t("spending:filters.statusNeedsReview") },
     { value: "uncategorized", label: t("spending:filters.statusUncategorized") },
     { value: "categorized", label: t("spending:filters.statusCategorized") },
+    { value: "no_payee", label: t("spending:filters.statusNoPayee") },
   ];
   const controlFiltersActive =
     statusFilter !== "all" ||
@@ -198,6 +212,8 @@ export function TransactionsFilterBar({
     selectedCategories.size > 0 ||
     selectedSubcategories.size > 0 ||
     selectedEvents.size > 0 ||
+    selectedPayees.size > 0 ||
+    selectedFlows.size > 0 ||
     amountRange.min != null ||
     amountRange.max != null ||
     !!dateRange?.from ||
@@ -237,6 +253,12 @@ export function TransactionsFilterBar({
       />
       <AmountRangeFilter value={amountRange} onChange={onAmountRangeChange} />
       <FacetedFilter
+        title={t("spending:payees.payee")}
+        options={payeeOptions}
+        selectedValues={selectedPayees}
+        onFilterChange={onPayeesChange}
+      />
+      <FacetedFilter
         title={t("spending:filters.category")}
         options={categoryOptions}
         selectedValues={selectedCategories}
@@ -254,6 +276,17 @@ export function TransactionsFilterBar({
           options={eventOptions}
           selectedValues={selectedEvents}
           onFilterChange={onEventsChange}
+        />
+      )}
+      {selectedFlows.size > 0 && (
+        <FacetedFilter
+          title={t("spending:filters.cashFlow")}
+          options={CASH_FLOW_FILTERS.map((flow) => ({
+            value: flow,
+            label: t(`spending:cashFlow.${flow}`),
+          }))}
+          selectedValues={selectedFlows}
+          onFilterChange={onFlowsChange}
         />
       )}
     </>

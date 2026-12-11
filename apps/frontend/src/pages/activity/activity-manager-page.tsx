@@ -217,6 +217,7 @@ const ActivityManagerPage = () => {
       label: account.name,
       currency: account.currency,
       accountType: account.accountType,
+      platformId: account.platformId,
       group: account.group,
     }));
   }, [activeAccounts, selectedType]);

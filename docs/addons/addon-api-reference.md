@@ -2,8 +2,10 @@
 
 Complete reference for Wealthfolio addon APIs. Data APIs require an appropriate
 permission entry in `manifest.json`. The baseline capabilities — `query`,
-`storage`, `toast`, `logger`, navigation, UI integration, and packaged assets —
-are available to every addon and need no declaration.
+`storage`, `toast`, `logger`, `navigation.navigate`, UI integration, and
+packaged assets — are available to every addon and need no declaration.
+`navigation.openExternal` and `navigation.startRedirectFlow` require the
+`external-links` permission.
 
 ## Context Overview
 
@@ -120,7 +122,9 @@ imports are intentionally unavailable inside the addon sandbox.
 
 ## Navigation API
 
-Navigate programmatically within the Wealthfolio application.
+Navigate programmatically within the Wealthfolio application, open an external
+page in the user's browser, or sign the user in at a provider and receive the
+result.
 
 ### Methods
 
@@ -145,6 +149,189 @@ await ctx.api.navigation.navigate("/settings");
 > **Info** **Navigation Routes**: The navigation API uses the same route
 > structure as the main application. Common routes include `/accounts`,
 > `/portfolio`, `/activities`, `/goals`, and `/settings`.
+
+#### `openExternal(url: string): Promise<void>`
+
+Open an HTTPS page in the user's default browser, such as a provider sign-in
+page or your documentation. The sandbox blocks `window.open` and
+`target="_blank"` links, so use this method instead.
+
+It requires the `external-links` permission, and the host checks the URL before
+opening it:
+
+- it must be an absolute `https:` URL without credentials, of at most 4096
+  characters;
+- its host must be one of the addon's `network` hosts the user approved, exact
+  hosts only; wildcard entries such as `*.example.com` are ignored, unlike for
+  `ctx.api.network.request()`;
+- local hosts (`localhost`, `*.local`, `*.localhost`) and IP addresses are
+  refused.
+
+A host you list for links is also reachable through `ctx.api.network.request()`
+if your addon declares the `network` permission, so the user approves both uses
+at once.
+
+Opening a page on a host can send data to it in the URL, just as a network
+request can, which is why only approved hosts are accepted. Wildcards are
+ignored because an opened page runs in the browser: on a domain where anyone can
+publish a page, such as `*.github.io`, it could forward its URL anywhere.
+Redirects that the opened page performs afterwards happen in the browser and are
+not checked.
+
+Each call then asks the user to confirm in a Wealthfolio dialog that shows your
+addon's name and the host, with its port when it is not 443, never the full URL.
+The page opens only from the user's click on Open, which on the web build is
+also the user gesture the browser's popup blocker expects. Only one request can
+wait for confirmation at a time: a second call made while the dialog is open is
+refused. Calls made while Wealthfolio cannot show the dialog, such as while the
+user is on the profile screens, are refused rather than queued.
+
+Call it once your addon has loaded, typically from a click handler in your UI.
+Calls made while the addon is still loading, such as from `enable()`, or once it
+is stopping are refused, so an addon cannot open a page on its own at launch.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["openExternal"],
+      "purpose": "Open the provider sign-in page"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+await ctx.api.navigation.openExternal(
+  "https://auth.example.com/start?state=abc",
+);
+```
+
+The promise rejects when the permission is missing, the URL is refused, the
+addon is loading or stopping, the dialog cannot be shown, the user declines, or
+another request is already waiting. Older hosts without this method reject the
+call as an unknown method.
+
+A resolved promise does not prove the page opened. On desktop, it means
+Wealthfolio handed the URL to the system launcher. On the web build, it only
+means the browser was asked to open a new tab: a popup blocker or browser
+setting can still stop it, and the host cannot tell. Keep a fallback such as
+showing the link with a copy button, and leave it available after the call
+resolves.
+
+#### `getRedirectUri(): Promise<string>`
+
+Returns the address a sign-in provider must send the user back to for
+`startRedirectFlow`: `wealthfolio://addon/<addon-id>/callback`, with your
+manifest `id`. It needs no permission.
+
+#### `startRedirectFlow(options: { url: string; state: string }): Promise<RedirectFlowResult>`
+
+Open a provider sign-in page and wait for the provider's redirect back to your
+addon, so the user no longer copies the return address by hand. This is
+available in the desktop app only: on web and mobile the call is refused with
+"Sign-in redirects are available only in the desktop app".
+
+It requires `startRedirectFlow` in the `external-links` permission. Declaring
+`openExternal` alone does not allow it.
+
+- `url` goes through the same checks as `openExternal`: absolute `https:` URL,
+  exact approved `network` host, no credentials, no local host or IP address.
+- `state` is the OAuth `state` you send to the provider: 16 to 512 characters
+  among `A-Z a-z 0-9 . _ ~ -`. Generate a new random value for each call, for
+  example with `crypto.randomUUID()`.
+
+The user confirms in the same dialog as `openExternal`, which also says that the
+result comes back to your addon. Before the page opens, Wealthfolio remembers
+your addon, the profile session that started the flow and the expected `state`.
+The provider, or a relay page you host, must then open `getRedirectUri()` with
+the `state` and either `code` or `error` in the query string:
+
+```text
+wealthfolio://addon/<addon-id>/callback?code=…&state=…
+wealthfolio://addon/<addon-id>/callback?error=access_denied&error_description=…&state=…
+```
+
+Many providers accept only HTTPS redirect addresses. Register a page you host as
+the provider's redirect, and have it forward its query string unchanged to the
+address above.
+
+Wealthfolio delivers the callback to your addon only if the route is exactly
+`wealthfolio://addon/<your-addon-id>/callback`, with a query string and no
+fragment, the address is at most 4096 characters long, and its `state` matches.
+Each flow is delivered once. A callback that does not match is dropped silently,
+and the flow keeps waiting. Callback addresses and codes are never logged, never
+shown in errors, and never broadcast to other addons.
+
+The promise resolves with the parsed callback:
+
+```typescript
+interface RedirectFlowResult {
+  code?: string; // authorization code, when the sign-in succeeded
+  state: string; // the state of the flow
+  error?: string; // error code, when the provider reports a failure
+  errorDescription?: string; // `error_description`
+}
+```
+
+Check `error` before using `code`. Other query parameters are not delivered.
+
+An addon cannot keep a client secret: anyone can read its code. If your provider
+treats it as an OAuth public client, use PKCE with the `S256` method: send a
+`code_challenge` with the sign-in request and the matching `code_verifier` when
+you exchange the code. This happens between your addon and the provider, and
+Wealthfolio takes no part in it.
+
+Only one flow waits per addon. A new call replaces the previous one once the
+user confirms it: the previous promise rejects, and its callback is no longer
+accepted. A flow also ends, and its promise rejects, when no callback arrives
+within 10 minutes, when your addon stops or reloads, and when the profile locks,
+signs out or the user opens the profile screens. A callback that arrives after a
+protected profile expired from inactivity also ends the flow instead of reaching
+your addon, even if the window stayed open. As for `openExternal`, calls made
+while your addon is loading or stopping are refused.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["startRedirectFlow"],
+      "purpose": "Sign in at your bank"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+const state = crypto.randomUUID();
+const redirectUri = await ctx.api.navigation.getRedirectUri();
+// Ask the provider for its sign-in page with your relay page as redirect,
+// passing `state` and, for a public client, a PKCE S256 challenge. Then open it:
+const result = await ctx.api.navigation.startRedirectFlow({
+  url: signInUrl,
+  state,
+});
+if (result.error) {
+  throw new Error(result.errorDescription ?? result.error);
+}
+if (!result.code) {
+  throw new Error("The provider returned no authorization code");
+}
+await exchangeCode(result.code);
+```
+
+Keep a fallback such as pasting the return address by hand: the promise rejects
+when the permission is missing, the URL or state is refused, the user declines,
+the dialog cannot be shown, or the flow ends as described above. Older hosts
+without this method reject the call as an unknown method.
 
 ---
 
@@ -352,8 +539,10 @@ const activities = await ctx.api.activities.getAll("account-123");
 Searches activities with pagination, filters, and one optional sort.
 
 - `page`: Zero-based page index. Use `0` for the first page.
-- `filters`: Accepts a string or array for `accountIds` and `activityTypes`.
-  Empty values are ignored.
+- `filters`: Use `accountIds`, `activityTypes`, `instrumentTypes`, or
+  `activityIds` with a string or array. Empty values are ignored. Use `dateFrom`
+  and `dateTo` in `YYYY-MM-DD` format, and `needsReview` to filter by review
+  status.
 - `searchKeyword`: Free-form keyword search; pass an empty string when unused.
 - `sort`: Defaults to `{ id: "date", desc: true }` when omitted.
 
@@ -365,6 +554,8 @@ const { data, meta } = await ctx.api.activities.search(
     accountIds: "account-1",
     activityTypes: ["BUY", "DIVIDEND"],
     symbol: "AAPL",
+    dateFrom: "2026-01-01",
+    dateTo: "2026-01-31",
   },
   "",
   { id: "date", desc: true },
@@ -401,7 +592,13 @@ pass `asset: {}` to clear it.
 Omit `comment` to preserve the stored note, pass `comment: null` to clear it, or
 pass a string to replace it (including an empty string). The legacy `notes`
 alias has the same behavior. These patch semantics also apply to updates in
-`saveMany`.
+`saveMany`. To correct a bank's statement text, send `description` with the
+required activity fields and omit `comment`. An omitted description is
+preserved. Passing `null` or a blank description clears it.
+
+Wealthfolio 3.13.1 clears the note when an update omits `comment`. Add-ons that
+rely on preservation should set `minWealthfolioVersion` to a release containing
+the fix for #2817.
 
 ```typescript
 const updated = await ctx.api.activities.update({
@@ -827,6 +1024,42 @@ to see these APIs in action.
 
 ---
 
+## Portfolio account scopes
+
+Import `AccountScope` from `@wealthfolio/addon-sdk` to select the accounts for a
+portfolio or performance query.
+
+If your add-on uses these scoped calls, set `minWealthfolioVersion` in its
+manifest to the first Wealthfolio release that includes them. Wealthfolio 3.13.1
+ignores the scope on `getIncomeSummary` and returns income across accounts.
+
+| Scope                                | Accounts                        |
+| ------------------------------------ | ------------------------------- |
+| `{ type: "all" }`                    | All eligible accounts           |
+| `{ type: "account", accountId }`     | One account                     |
+| `{ type: "portfolio", portfolioId }` | Accounts in a saved portfolio   |
+| `{ type: "accounts", accountIds }`   | An explicit list of account IDs |
+
+An explicit account list must contain at least one ID. An empty list rejects
+with error code `invalid_input` on desktop and web.
+
+```typescript
+import type { AccountScope } from "@wealthfolio/addon-sdk";
+
+const scope: AccountScope = { type: "portfolio", portfolioId: "portfolio-123" };
+const holdings = await ctx.api.portfolio.getHoldings(scope);
+const income = await ctx.api.portfolio.getIncomeSummary(scope);
+const valuations = await ctx.api.portfolio.getHistoricalValuations(
+  scope,
+  "2026-01-01",
+);
+```
+
+`getHoldings` and `getHistoricalValuations` still accept a string account ID.
+`getHoldings("TOTAL")` is the legacy alias for `{ type: "all" }`. Omitting the
+scope in `getIncomeSummary` or `getHistoricalValuations` uses the existing
+default across accounts.
+
 ## Performance API
 
 Calculate portfolio and account performance metrics with historical analysis.
@@ -848,14 +1081,16 @@ chose to see.
 
 ### Methods
 
-#### `calculateHistory(itemType: 'account' | 'symbol', itemId: string, startDate?: string, endDate?: string): Promise<PerformanceResult>`
+#### `calculateHistory(itemType, itemIdOrScope, startDate?, endDate?): Promise<PerformanceResult>`
 
-Calculates detailed performance history for charts and analysis.
+Calculates detailed performance history for charts and analysis. Pass an account
+or symbol ID as the second argument. With `itemType: "account"`, you can pass an
+`AccountScope` in the same position.
 
 ```typescript
 const history = await ctx.api.performance.calculateHistory(
   "account",
-  "account-123",
+  { type: "all" },
   "2024-01-01",
   "2024-12-31",
 );
@@ -866,9 +1101,11 @@ console.log(
 );
 ```
 
-#### `calculateSummary(args: { itemType: 'account' | 'symbol'; itemId: string; startDate?: string | null; endDate?: string | null; }): Promise<PerformanceResult>`
+#### `calculateSummary(query: PerformanceQuery): Promise<PerformanceResult>`
 
-Calculates comprehensive performance summary with key metrics.
+Calculates a performance summary with key metrics. Pass `scope` with
+`itemType: "account"` for an account scope, or `itemId` for a specific account
+or symbol.
 
 ```typescript
 const summary = await ctx.api.performance.calculateSummary({

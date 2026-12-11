@@ -311,7 +311,7 @@
     "go_to_account": "Vai al conto"
   },
   "page": {
-    "import_from_csv": "Importa da CSV",
+    "import_from_csv": "Importa da file",
     "transfer_holdings": "Trasferisci posizioni",
     "add_personal_asset": "Aggiungi asset personale",
     "connect_account": "Collega conto",
@@ -382,6 +382,7 @@
     "withholding_tax": "Ritenuta d'acconto",
     "fx_rate": "Tasso di cambio",
     "account_currency": "Valuta del conto",
+    "description": "Descrizione",
     "notes": "Note",
     "record_info": "Informazioni sul record",
     "created": "Creato",
@@ -871,6 +872,7 @@
       "account": "Conto",
       "currency": "Valuta",
       "instrument": "Strumento",
+      "description": "Descrizione",
       "comment": "Commento",
       "external": "Esterno"
     },
@@ -909,7 +911,7 @@
     "loading": "Caricamento...",
     "no_activities": "Nessun movimento",
     "no_activities_filtered": "Nessun movimento corrisponde ai tuoi filtri.",
-    "no_activities_desc": "Aggiungi il tuo primo movimento per iniziare.",
+    "no_activities_desc": "Aggiungi il tuo primo movimento o importa i movimenti da un file CSV o Excel.",
     "clear_filters": "Cancella filtri",
     "ratio": "Rapporto",
     "premium": "Premio",
@@ -943,7 +945,8 @@
       "reviewActivities": "Rivedi movimenti",
       "reviewTransactions": "Rivedi transazioni",
       "reviewHoldings": "Rivedi posizioni",
-      "import": "Importa"
+      "import": "Importa",
+      "assignAccounts": "Assegna conti"
     },
     "page": {
       "titleActivities": "Importa movimenti",
@@ -973,11 +976,11 @@
       "selectAccount": "Seleziona conto",
       "selectAccountHelp": "Scegli il conto predefinito per i movimenti importati. Se il tuo CSV include una colonna Conto con id di conto validi, questi avranno la priorità per ogni riga.",
       "noAccountSelected": "Nessun conto selezionato",
-      "uploadCsv": "Carica file CSV",
+      "uploadCsv": "Carica file",
       "uploadCsvHelp": "Dopo il caricamento, controlla di nuovo le Impostazioni di analisi qui sotto: assicurati che il delimitatore, il formato data e le righe da saltare corrispondano al tuo file.",
       "selectFormat": "Seleziona formato",
       "optional": "facoltativo",
-      "csvPreview": "Anteprima CSV",
+      "csvPreview": "Anteprima file",
       "rows_one": "{{count}} riga",
       "rows_many": "{{count}} righe",
       "rows_other": "{{count}} righe",
@@ -987,10 +990,16 @@
       "processingFile": "Elaborazione del file...",
       "clickToUpload": "Clicca per caricare",
       "orDrop": "oppure trascina",
-      "csvOnly": "Solo CSV",
+      "csvOrExcel": "CSV o Excel (.xlsx)",
       "removeFile": "Rimuovi file",
-      "failedToParse": "Impossibile analizzare il file CSV",
-      "failedToReparse": "Impossibile analizzare nuovamente il CSV"
+      "failedToParse": "Impossibile leggere il file",
+      "failedToReparse": "Impossibile rileggere il file",
+      "uploadStatementHelp": "I file CSV ed Excel vengono mappati colonna per colonna, quindi controlla le impostazioni di analisi qui sotto dopo il caricamento. Gli estratti conto OFX e QFX di conti bancari e carte di credito vengono letti così come sono.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX o QFX",
+      "statementPreview": "Anteprima dell’estratto conto",
+      "ofxDetected": "Estratto conto OFX",
+      "ofxDetectedHelp": "I campi dell’estratto conto vengono letti così come sono, quindi non ci sono colonne da mappare. Poi scegli il conto per ogni conto presente nel file.",
+      "statementNotForHoldings": "Gli estratti conto OFX possono essere importati solo in conti che registrano le transazioni."
     },
     "parseSettings": {
       "title": "Impostazioni di analisi",
@@ -1059,6 +1068,25 @@
       "failedToSave": "Impossibile salvare il modello di importazione.",
       "failedToDelete": "Impossibile eliminare il modello di importazione."
     },
+    "importer": {
+      "mismatchTitle": "Questo file non è un'esportazione {{name}}",
+      "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
+      "offerTitle": "Sembra un'esportazione {{name}}",
+      "offerDescription": "L'importatore integrato interpreta per te tipi, trasferimenti, frazionamenti e conversioni di valuta.",
+      "offerAction": "Usa l'importatore {{name}}",
+      "readByTitle": "Letto dall'importatore {{name}}",
+      "readByDescription": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",
+      "accountsTitle": "Conti nel file",
+      "readByDescriptionOneAccount": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data, nel conto scelto. Potrai controllare ogni riga nella revisione.",
+      "unsupportedDescription": "L'importatore {{name}} legge solo lo storico delle transazioni del conto titoli. Esporta lo storico (History) del conto in CSV, oppure associa tu le colonne di questo file.",
+      "unsupported": {
+        "schwabEquityAwards": "Questa è un'esportazione Equity Awards di Schwab",
+        "schwabBank": "Questa è un'esportazione di un conto Schwab Bank",
+        "schwabPositions": "Questa è un'esportazione delle posizioni Schwab",
+        "schwabRealizedGainLoss": "Questa è un'esportazione di utili/perdite realizzati Schwab",
+        "other": "L'importatore non legge questa esportazione"
+      }
+    },
     "mapping": {
       "fields": "Campi",
       "activities": "Movimenti",
@@ -1071,6 +1099,10 @@
       "totalRows_one": "{{count}} riga totale",
       "totalRows_many": "{{count}} righe totali",
       "totalRows_other": "{{count}} righe totali",
+      "unusedColumns_one": "{{count}} colonna su {{total}} non importata",
+      "unusedColumns_many": "{{count}} colonne su {{total}} non importate",
+      "unusedColumns_other": "{{count}} colonne su {{total}} non importate",
+      "usedBy": "(usata da {{fields}})",
       "noCsvTitle": "Nessun dato CSV disponibile",
       "noCsvDescription": "Torna indietro e carica un file valido.",
       "accountAssignmentRequired": "È richiesta l'assegnazione del conto",
@@ -1142,6 +1174,8 @@
       "fee": "Commissione",
       "tax": "Imposta",
       "fxRate": "Tasso di cambio",
+      "payee": "Beneficiario",
+      "description": "Descrizione",
       "comment": "Commento",
       "avgCost": "Costo medio",
       "none": "Nessuno",
@@ -1558,6 +1592,14 @@
       "transfer": "Anticipo contante / Trasferimento saldo",
       "refund": "Rimborso",
       "interest": "Interessi"
+    },
+    "statementAccounts": {
+      "title": "Conti in questo estratto conto",
+      "statementAccount": "Conto nell’estratto",
+      "importInto": "Importa in",
+      "transactions_one": "{{count}} transazione",
+      "transactions_many": "{{count}} transazioni",
+      "transactions_other": "{{count}} transazioni"
     }
   },
   "validation": {
@@ -1587,6 +1629,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Il rapporto di frazionamento deve essere maggiore di 0.",
     "amount_is_required_for_credit_activities": "Inserisci un importo.",
     "activity_type_is_required": "Seleziona un tipo di attività",
+    "type_in_file_not_imported": "Il file indica «{{type}}», che non viene importato così com’è. Scegli un tipo per questa riga oppure saltala.",
     "date_not_recognized": "Data non riconosciuta",
     "map_type": "Associa il tipo di attività CSV prima di continuare",
     "credit_card_types": "Le importazioni di carte supportano solo addebiti, pagamenti, trasferimenti in uscita, rimborsi, commissioni e interessi",
@@ -1597,7 +1640,8 @@
     "fx_non_negative": "Il tasso di cambio non può essere negativo",
     "transfer_pair": "Un trasferimento richiede entrambi i lati, in due valute se condividono il conto",
     "more": " (+{{remaining}} altre)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Inserisci un importo."
+    "amount_is_required_for_deposit_withdrawal_activities": "Inserisci un importo.",
+    "statement_correction": "Questo record corregge o elimina una transazione precedente dell’estratto conto, e le correzioni non vengono applicate. Salta questa riga, poi modifica o elimina a mano la transazione precedente."
   },
   "validationFields": {
     "external": "Trasferimento esterno",

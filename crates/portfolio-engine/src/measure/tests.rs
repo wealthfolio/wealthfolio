@@ -1446,8 +1446,22 @@ fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
     risk_from_samples(
         samples,
         Some(opening_date),
-        annualize(opening_date, end, Some(growth)),
+        ratio_return(
+            annualize(opening_date, end, Some(growth)),
+            opening_date,
+            end,
+            MIN_ANNUALIZATION_DAYS,
+        ),
     )
+}
+
+/// Each ratio's reason for being absent: Calmar, Sharpe, Sortino.
+fn ratio_reasons(risk: &Risk) -> [Option<RatioNote>; 3] {
+    [
+        risk.calmar_unavailable_reason,
+        risk.sharpe_unavailable_reason,
+        risk.sortino_unavailable_reason,
+    ]
 }
 
 fn risk_samples_from(returns: &[Decimal], opening_date: NaiveDate) -> Vec<RiskSample> {
@@ -1504,6 +1518,14 @@ fn calmar_is_absent_without_a_drawdown_to_divide_by() {
     // Nor any volatility or loss for Sharpe and Sortino to divide by.
     assert_eq!(risk.sharpe_ratio, None);
     assert_eq!(risk.sortino_ratio, None);
+    assert_eq!(
+        ratio_reasons(&risk),
+        [
+            Some(RatioNote::NoDrawdown),
+            Some(RatioNote::NoVolatility),
+            Some(RatioNote::NoLosses),
+        ]
+    );
 }
 
 #[test]
@@ -1527,6 +1549,7 @@ fn calmar_needs_a_window_long_enough_to_annualize() {
     assert_eq!(risk.calmar_ratio, None);
     assert_eq!(risk.sharpe_ratio, None);
     assert_eq!(risk.sortino_ratio, None);
+    assert_eq!(ratio_reasons(&risk), [Some(RatioNote::UnderAYear); 3]);
 }
 
 #[test]
@@ -1552,6 +1575,7 @@ fn sharpe_and_sortino_divide_annualized_return_by_volatility_and_downside_deviat
     assert_eq!(risk.volatility.unwrap().round_dp(6), dec!(0.287781));
     assert_eq!(risk.sharpe_ratio.unwrap().round_dp(6), dec!(0.278187));
     assert_eq!(risk.sortino_ratio.unwrap().round_dp(6), dec!(0.759578));
+    assert_eq!(ratio_reasons(&risk), [None; 3]);
 }
 
 #[test]
@@ -1572,6 +1596,8 @@ fn sortino_needs_a_loss_to_divide_by() {
 
     assert!(risk.sharpe_ratio.is_some());
     assert_eq!(risk.sortino_ratio, None);
+    assert_eq!(risk.sharpe_unavailable_reason, None);
+    assert_eq!(risk.sortino_unavailable_reason, Some(RatioNote::NoLosses));
 }
 
 /// Calmar and Sharpe are the reported annualised return over the drawdown
@@ -1671,6 +1697,11 @@ fn ratios_are_withheld_with_the_return_they_divide() {
     assert_eq!(result.risk.calmar_ratio, None);
     assert_eq!(result.risk.sharpe_ratio, None);
     assert_eq!(result.risk.sortino_ratio, None);
+    // A year long, but the return over it is unknown.
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [Some(RatioNote::IncompleteHistory); 3]
+    );
 }
 
 #[test]
@@ -1687,6 +1718,53 @@ fn price_series_ratios_divide_the_return_it_reports() {
 
     assert_ratios_divide_the_reported_annualized_return(&result);
     assert!(result.risk.sortino_ratio.is_some());
+}
+
+#[test]
+fn a_price_series_annualizes_a_year_asked_from_a_weekend() {
+    let currency = Currency::parse("USD").unwrap();
+    // A year asked from Sunday 2025-11-30 to Monday 2026-11-30 opens on
+    // Monday's close: 364 days of closes for a 365-day window.
+    let year = quotes(&[
+        ("2025-12-01", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &year);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.risk.sortino_ratio.is_some());
+
+    // A week short of a year, 358 days, still is.
+    let week_short = quotes(&[
+        ("2025-12-07", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &week_short);
+
+    assert_ratios_divide_the_reported_annualized_return(&result);
+
+    // More than a week short of a year, 357 days, is not one.
+    let short = quotes(&[
+        ("2025-12-08", dec!(100)),
+        ("2026-04-01", dec!(120)),
+        ("2026-07-01", dec!(90)),
+        ("2026-11-30", dec!(108)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &short);
+
+    assert_eq!(result.returns.twr.annualized, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [Some(RatioNote::UnderAYear); 3]
+    );
 }
 
 #[test]
@@ -1710,6 +1788,10 @@ fn price_series_ratios_are_withheld_when_a_bad_close_breaks_the_samples() {
     assert_eq!(result.risk.calmar_ratio, None);
     assert_eq!(result.risk.sharpe_ratio, None);
     assert_eq!(result.risk.sortino_ratio, None);
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [Some(RatioNote::IncompleteHistory); 3]
+    );
 }
 
 #[test]
@@ -1729,6 +1811,54 @@ fn sortino_divides_a_downside_deviation_too_small_to_report() {
 }
 
 #[test]
+fn sharpe_and_sortino_are_withheld_when_a_total_loss_has_no_log_return() {
+    let z = Decimal::ZERO;
+    // Wiped out on the last close. The yearly return counts that loss, but it
+    // has no log return, so the volatility and the downside deviation are
+    // taken over the two returns before it and cannot divide it.
+    let history = vec![
+        unfunded("2025-01-01", z),
+        funded("2025-01-02", dec!(1000), dec!(1000)),
+        funded("2025-05-01", dec!(1010), z),
+        funded("2025-09-01", dec!(1009.899), z),
+        funded("2026-01-03", z, z),
+    ];
+
+    let result = measured_from(&history, MeasureProfile::Full, Baseline::Inception);
+
+    assert_eq!(result.returns.twr.annualized, Some(dec!(-1)));
+    assert!(result.risk.volatility.is_some());
+    assert_eq!(result.risk.calmar_ratio, Some(dec!(-1)));
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [None, Some(RatioNote::TotalLoss), Some(RatioNote::TotalLoss),]
+    );
+}
+
+#[test]
+fn calmar_divides_the_drawdown_depth_it_reports() {
+    let currency = Currency::parse("USD").unwrap();
+    // The one drop is a millionth of a unit: the drawdown reported beside
+    // Calmar rounds to zero, which is no depth to divide by.
+    let prices = quotes(&[
+        ("2025-01-01", dec!(1000)),
+        ("2025-07-01", dec!(1500)),
+        ("2026-01-02", dec!(1499.999999)),
+    ]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert_eq!(result.risk.max_drawdown, Some(Decimal::ZERO));
+    assert_eq!(result.risk.calmar_ratio, None);
+    assert_eq!(
+        result.risk.calmar_unavailable_reason,
+        Some(RatioNote::NoDrawdown)
+    );
+}
+
+#[test]
 fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
     let z = Decimal::ZERO;
     // The window opens six months before the account holds anything; the
@@ -1743,4 +1873,24 @@ fn drawdown_ratios_annualize_over_a_holdings_window_like_its_return() {
     let result = holdings_measured(&history, Some("2025-01-01"));
 
     assert_ratios_divide_the_reported_annualized_return(&result);
+}
+
+#[test]
+fn sharpe_and_sortino_say_values_are_missing_with_a_single_return() {
+    let currency = Currency::parse("USD").unwrap();
+    // Two closes a year apart: one return, a 10% fall. Neither deviation can
+    // be taken from it, yet the value moved and lost.
+    let prices = quotes(&[("2025-01-01", dec!(100)), ("2026-01-02", dec!(90))]);
+
+    let result = measure_price_series("X", &currency, &prices);
+
+    assert!(result.risk.calmar_ratio.is_some());
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [
+            None,
+            Some(RatioNote::IncompleteHistory),
+            Some(RatioNote::IncompleteHistory),
+        ]
+    );
 }

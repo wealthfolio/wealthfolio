@@ -285,6 +285,26 @@ impl HoldingsRead {
             || (!self.is_observed(account_id) && self.history_pending(account_id, day))
     }
 
+    /// The account as pending, with why, while a calculation is due or running.
+    pub fn pending_account(
+        &self,
+        account_id: &str,
+        day: NaiveDate,
+    ) -> Option<IncompleteHoldingsAccount> {
+        self.position_pending(account_id, day)
+            .then(|| IncompleteHoldingsAccount {
+                account_id: account_id.to_string(),
+                status: "pending",
+                reason_code: if self.accounting_unready(account_id, day) {
+                    CALCULATION_REQUIRED
+                } else if self.day_advance_pending(account_id, day) {
+                    "DAY_ADVANCE_PENDING"
+                } else {
+                    "PROJECTION_PENDING"
+                },
+            })
+    }
+
     /// No calculated holdings can be shown yet: the account was never
     /// valued, or its snapshot predates base-currency provenance, so its
     /// base amounts could carry another currency's label.

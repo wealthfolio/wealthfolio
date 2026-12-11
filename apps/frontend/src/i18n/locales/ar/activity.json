@@ -92,6 +92,7 @@
     "column": {
       "account": "الحساب",
       "amount": "المبلغ",
+      "description": "الوصف",
       "comment": "التعليق",
       "currency": "العملة",
       "date_time": "التاريخ والوقت",
@@ -196,6 +197,7 @@
     "financial_details": "التفاصيل المالية",
     "fx_rate": "سعر الصرف",
     "needs_review": "بحاجة إلى مراجعة",
+    "description": "الوصف",
     "notes": "ملاحظات",
     "occ_symbol": "رمز OCC",
     "option_contract": "عقد الخيار",
@@ -577,6 +579,7 @@
       "amount": "المبلغ",
       "auto": "تلقائي",
       "avgCost": "متوسط التكلفة",
+      "description": "الوصف",
       "comment": "تعليق",
       "currency": "العملة",
       "date": "التاريخ",
@@ -584,6 +587,7 @@
       "external": "خارجي",
       "fee": "الرسوم",
       "fxRate": "سعر الصرف",
+      "payee": "المستفيد",
       "instrument": "الأداة",
       "none": "لا يوجد",
       "price": "السعر",
@@ -886,6 +890,13 @@
       "totalRows_other": "{{count}} صف إجمالًا",
       "totalRows_two": "إجمالي صفين",
       "totalRows_zero": "إجمالي {{count}} صفوف",
+      "unusedColumns_few": "لن تُستورد {{count}} أعمدة من أصل {{total}}",
+      "unusedColumns_many": "لن يُستورد {{count}} عمودًا من أصل {{total}}",
+      "unusedColumns_one": "لن يُستورد عمود واحد من أصل {{total}}",
+      "unusedColumns_other": "لن يُستورد {{count}} عمود من أصل {{total}}",
+      "unusedColumns_two": "لن يُستورد عمودان من أصل {{total}}",
+      "unusedColumns_zero": "لا توجد أعمدة غير مستوردة من أصل {{total}}",
+      "usedBy": "(يستخدمه {{fields}})",
       "transactionPreview": "معاينة المعاملات",
       "usingSelectedAccount": "استخدام الحساب المحدد",
       "usingSelectedForAll": "استخدام الحساب المحدد لجميع الصفوف",
@@ -1120,7 +1131,8 @@
       "reviewAssets": "مراجعة الأصول",
       "reviewHoldings": "مراجعة الحيازات",
       "reviewTransactions": "مراجعة المعاملات",
-      "upload": "رفع"
+      "upload": "رفع",
+      "assignAccounts": "تعيين الحسابات"
     },
     "symbolPanel": {
       "affectingRows": " · الصفوف المتأثرة: {{count}}",
@@ -1176,6 +1188,25 @@
       "selectFormat": "اختر التنسيق…",
       "update": "تحديث القالب"
     },
+    "importer": {
+      "mismatchTitle": "هذا الملف ليس تصديرًا من {{name}}",
+      "mismatchDescription": "التنسيق المختار يقرأ ذلك التصدير فقط. اختر تنسيقًا آخر أو ارفع التصدير من جديد.",
+      "offerTitle": "يبدو هذا الملف تصديرًا من {{name}}",
+      "offerDescription": "يفسّر المستورد المدمج الأنواع والتحويلات وتقسيمات الأسهم وتحويلات العملات نيابةً عنك.",
+      "offerAction": "استخدم مستورد {{name}}",
+      "readByTitle": "يقرؤه مستورد {{name}}",
+      "readByDescription": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه. اختر حسابًا لكل حساب في الملف، ويمكنك التحقق من كل صف في المراجعة.",
+      "accountsTitle": "الحسابات في الملف",
+      "readByDescriptionOneAccount": "يحوّل المستورد كل صف إلى نشاط بنوعه ومبلغه وتاريخه، ويضيفه إلى الحساب الذي اخترته. ويمكنك التحقق من كل صف في المراجعة.",
+      "unsupportedDescription": "لا يقرأ مستورد {{name}} إلا سجل معاملات حساب الوساطة. صدّر سجل الحساب (History) بصيغة CSV، أو طابق أعمدة هذا الملف بنفسك.",
+      "unsupported": {
+        "schwabEquityAwards": "هذا تصدير Equity Awards من Schwab",
+        "schwabBank": "هذا تصدير لحساب Schwab Bank",
+        "schwabPositions": "هذا تصدير المراكز من Schwab",
+        "schwabRealizedGainLoss": "هذا تصدير الأرباح/الخسائر المحققة من Schwab",
+        "other": "لا يقرأ المستورد هذا التصدير"
+      }
+    },
     "toolbar": {
       "back": "رجوع",
       "cancel": "إلغاء",
@@ -1187,10 +1218,10 @@
     },
     "upload": {
       "clickToUpload": "انقر للرفع",
-      "csvOnly": "CSV فقط",
-      "csvPreview": "معاينة CSV",
-      "failedToParse": "تعذر تحليل ملف CSV",
-      "failedToReparse": "تعذرت إعادة تحليل CSV",
+      "csvOrExcel": "CSV أو Excel (.xlsx)",
+      "csvPreview": "معاينة الملف",
+      "failedToParse": "تعذرت قراءة الملف",
+      "failedToReparse": "تعذرت إعادة قراءة الملف",
       "noAccountSelected": "لم يتم تحديد حساب",
       "optional": "اختياري",
       "orDrop": "أو أفلته هنا",
@@ -1208,8 +1239,14 @@
       "selectAccountHelp": "اختر الحساب الافتراضي للأنشطة المستوردة. إذا كان ملف CSV يتضمن عمود Account بمعرّفات حسابات صالحة، فستكون لها الأولوية لكل صف.",
       "selectFormat": "اختر التنسيق",
       "showingFirstRows": "عرض أول {{max}} من أصل {{total}} من الصفوف",
-      "uploadCsv": "رفع ملف CSV",
-      "uploadCsvHelp": "بعد الرفع، تحقق مجددًا من إعدادات التحليل أدناه — تأكد من أن الفاصل وتنسيق التاريخ والصفوف المراد تخطيها تطابق ملفك."
+      "uploadCsv": "رفع ملف",
+      "uploadCsvHelp": "بعد الرفع، تحقق مجددًا من إعدادات التحليل أدناه — تأكد من أن الفاصل وتنسيق التاريخ والصفوف المراد تخطيها تطابق ملفك.",
+      "uploadStatementHelp": "تُربط ملفات CSV وExcel عمودًا بعمود، لذا راجع إعدادات التحليل أدناه بعد الرفع. أما كشوف OFX وQFX للحسابات المصرفية وبطاقات الائتمان فتُقرأ كما هي.",
+      "csvExcelOrOfx": "CSV أو Excel (.xlsx) أو OFX أو QFX",
+      "statementPreview": "معاينة الكشف",
+      "ofxDetected": "كشف OFX",
+      "ofxDetectedHelp": "تُقرأ حقول الكشف كما هي، لذا لا توجد أعمدة لربطها. بعد ذلك، اختر الحساب لكل حساب في الملف.",
+      "statementNotForHoldings": "لا يمكن استيراد كشوف OFX إلا إلى الحسابات التي تتتبع المعاملات."
     },
     "validationAlert": {
       "allValidDescriptionPrefix": "انقر ",
@@ -1235,6 +1272,17 @@
       "transfer": "سلفة نقدية / تحويل رصيد",
       "refund": "استرداد",
       "interest": "فوائد"
+    },
+    "statementAccounts": {
+      "title": "الحسابات في هذا الكشف",
+      "statementAccount": "الحساب في الكشف",
+      "importInto": "الاستيراد إلى",
+      "transactions_zero": "{{count}} معاملات",
+      "transactions_one": "معاملة واحدة",
+      "transactions_two": "معاملتان",
+      "transactions_few": "{{count}} معاملات",
+      "transactions_many": "{{count}} معاملة",
+      "transactions_other": "{{count}} معاملة"
     }
   },
   "import_activities": "استيراد الأنشطة",
@@ -1400,7 +1448,7 @@
     "connect_account": "ربط الحساب",
     "health_filter_multiple": "عرض المعاملات التي أشار إليها مركز السلامة",
     "health_filter_single": "عرض المعاملة التي أشار إليها مركز السلامة",
-    "import_from_csv": "استيراد من CSV",
+    "import_from_csv": "استيراد من ملف",
     "investments": "الاستثمارات",
     "spending": "الإنفاق",
     "transfer_holdings": "تحويل الحيازات"
@@ -1470,7 +1518,7 @@
     "day_end_cash": "النقد",
     "loading": "جارٍ التحميل...",
     "no_activities": "لا توجد أنشطة",
-    "no_activities_desc": "أضف أول نشاط لك للبدء.",
+    "no_activities_desc": "أضف أول نشاط لك أو استورد الأنشطة من ملف CSV أو Excel.",
     "no_activities_filtered": "لا توجد أنشطة تطابق عوامل التصفية.",
     "premium": "العلاوة",
     "ratio": "النسبة",
@@ -1770,6 +1818,7 @@
     "amount_split_ratio_must_be_greater_than_0": "يجب أن تكون نسبة التجزئة أكبر من 0.",
     "amount_is_required_for_credit_activities": "يرجى إدخال مبلغ.",
     "activity_type_is_required": "يرجى اختيار نوع النشاط",
+    "type_in_file_not_imported": "يذكر الملف النوع \"{{type}}\"، ولا يُستورد كما هو. اختر نوعًا لهذا الصف أو تخطَّه.",
     "date_not_recognized": "تعذر التعرف على التاريخ",
     "map_type": "اربط نوع النشاط في CSV قبل المتابعة",
     "credit_card_types": "يدعم استيراد بطاقات الائتمان المشتريات والمدفوعات والتحويلات الصادرة والمبالغ المستردة والرسوم والفوائد فقط",
@@ -1780,7 +1829,8 @@
     "fx_non_negative": "لا يمكن أن يكون سعر الصرف سالبًا",
     "transfer_pair": "يتطلب التحويل طرفيه، وبعملتين مختلفتين إذا كانا في الحساب نفسه",
     "more": " ({{remaining}} إضافية)",
-    "amount_is_required_for_deposit_withdrawal_activities": "يرجى إدخال مبلغ."
+    "amount_is_required_for_deposit_withdrawal_activities": "يرجى إدخال مبلغ.",
+    "statement_correction": "يصحّح هذا السجل معاملة سابقة في الكشف أو يحذفها، ولا تُطبَّق التصحيحات. تخطَّ هذا الصف، ثم عدّل المعاملة السابقة أو احذفها يدويًا."
   },
   "validationFields": {
     "external": "تحويل خارجي",

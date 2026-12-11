@@ -225,6 +225,8 @@ export const AccountSelectorMobile = forwardRef<HTMLButtonElement, AccountSelect
                         >
                           <AccountTypeIconTile
                             accountType={account.accountType}
+                            accountId={account.id}
+                            platformId={account.platformId}
                             className={tileClassName}
                           />
                           <span className="text-foreground min-w-0 flex-1 truncate">
