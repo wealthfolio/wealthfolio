@@ -4,6 +4,32 @@ use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
+/// Go menu entries: menu ID, label, accelerator and the route it opens. The
+/// routes and their order follow the app's primary navigation
+/// (apps/frontend/src/pages/layouts/navigation/app-navigation.tsx).
+const SECTION_SHORTCUTS: [(&str, &str, &str, &str); 7] = [
+    ("go_dashboard", "Dashboard", "CmdOrCtrl+1", "/dashboard"),
+    ("go_insights", "Insights", "CmdOrCtrl+2", "/insights"),
+    ("go_holdings", "Holdings", "CmdOrCtrl+3", "/holdings"),
+    ("go_activities", "Activities", "CmdOrCtrl+4", "/activities"),
+    ("go_goals", "Goals", "CmdOrCtrl+5", "/goals"),
+    ("go_assistant", "Assistant", "CmdOrCtrl+6", "/assistant"),
+    ("go_settings", "Settings", "CmdOrCtrl+7", "/settings"),
+];
+
+/// The page the app launcher's "Add transaction" opens.
+const NEW_ACTIVITY_ROUTE: &str = "/activities/manage";
+
+const IMPORT_ROUTE: &str = "/import";
+const EXPORT_ROUTE: &str = "/settings/exports";
+
+fn navigate_to_route(app: &AppHandle, route: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let payload = serde_json::json!({ "route": route });
+        let _ = window.emit("navigate-to-route", payload);
+    }
+}
+
 pub fn set_menu_visibility<R: Runtime>(
     app: &AppHandle<R>,
     menu_bar_visible: bool,
@@ -19,7 +45,11 @@ pub fn set_menu_visibility<R: Runtime>(
 
 pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Error> {
     let app_menu = SubmenuBuilder::new(app, "Wealthfolio")
-        .item(&MenuItemBuilder::with_id("open_settings", "Settings...").build(app)?)
+        .item(
+            &MenuItemBuilder::with_id("open_settings", "Settings...")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?,
+        )
         .separator();
     // Only macOS gets the predefined Hide, Hide Others and Show All. On Windows,
     // muda 0.20 shows Hide Others and Show All disabled, and Hide hides the
@@ -72,6 +102,31 @@ pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Err
         .item(&PredefinedMenuItem::select_all(app, None)?);
     let edit_menu = edit_menu.build()?;
 
+    let file_menu = SubmenuBuilder::new(app, "File")
+        .item(
+            &MenuItemBuilder::with_id("new_activity", "New Activity")
+                .accelerator("CmdOrCtrl+N")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("import_activities", "Import Activities...")
+                .accelerator("CmdOrCtrl+Shift+I")
+                .build(app)?,
+        )
+        .item(&MenuItemBuilder::with_id("export_data", "Export Data...").build(app)?)
+        .build()?;
+
+    let mut go_menu = SubmenuBuilder::new(app, "Go");
+    for (id, label, accelerator, _) in SECTION_SHORTCUTS {
+        go_menu = go_menu.item(
+            &MenuItemBuilder::with_id(id, label)
+                .accelerator(accelerator)
+                .build(app)?,
+        );
+    }
+    let go_menu = go_menu.build()?;
+
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(
             &MenuItemBuilder::with_id("toggle_fullscreen", "Toggle Fullscreen")
@@ -91,8 +146,10 @@ pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Err
 
     let menu = MenuBuilder::new(app)
         .item(&app_menu)
+        .item(&file_menu)
         .item(&edit_menu)
         .item(&view_menu)
+        .item(&go_menu)
         .item(&help_menu)
         .build()?;
 
@@ -101,10 +158,16 @@ pub fn create_menu<R: Runtime>(app: &AppHandle<R>) -> Result<Menu<R>, tauri::Err
 
 pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
     match event_id {
-        "open_settings" => {
-            if let Some(window) = app.get_webview_window("main") {
-                let payload = serde_json::json!({ "route": "/settings/general" });
-                let _ = window.emit("navigate-to-route", payload);
+        "open_settings" => navigate_to_route(app, "/settings/general"),
+        "new_activity" => navigate_to_route(app, NEW_ACTIVITY_ROUTE),
+        "import_activities" => navigate_to_route(app, IMPORT_ROUTE),
+        "export_data" => navigate_to_route(app, EXPORT_ROUTE),
+        id if id.starts_with("go_") => {
+            if let Some((_, _, _, route)) = SECTION_SHORTCUTS
+                .iter()
+                .find(|(section_id, ..)| *section_id == id)
+            {
+                navigate_to_route(app, route);
             }
         }
         // Linux only (see create_menu). exit(0) still runs the RunEvent::Exit
