@@ -309,7 +309,7 @@
     "go_to_account": "口座へ移動"
   },
   "page": {
-    "import_from_csv": "CSVからインポート",
+    "import_from_csv": "ファイルからインポート",
     "transfer_holdings": "保有銘柄を振替",
     "add_personal_asset": "個人資産を追加",
     "connect_account": "口座を連携",
@@ -378,6 +378,7 @@
     "withholding_tax": "源泉徴収税",
     "fx_rate": "為替レート",
     "account_currency": "口座通貨",
+    "description": "説明",
     "notes": "メモ",
     "record_info": "記録情報",
     "created": "作成日時",
@@ -847,6 +848,7 @@
       "account": "口座",
       "currency": "通貨",
       "instrument": "商品",
+      "description": "説明",
       "comment": "コメント",
       "external": "外部"
     },
@@ -877,7 +879,7 @@
     "loading": "読み込み中...",
     "no_activities": "取引がありません",
     "no_activities_filtered": "フィルタに一致する取引がありません。",
-    "no_activities_desc": "最初の取引を追加して始めましょう。",
+    "no_activities_desc": "最初の取引を追加するか、CSVまたはExcelファイルから取引をインポートして始めましょう。",
     "clear_filters": "フィルタをクリア",
     "ratio": "比率",
     "premium": "プレミアム",
@@ -910,7 +912,8 @@
       "reviewActivities": "取引の確認",
       "reviewTransactions": "取引の確認",
       "reviewHoldings": "保有銘柄の確認",
-      "import": "インポート"
+      "import": "インポート",
+      "assignAccounts": "口座を割り当て"
     },
     "page": {
       "titleActivities": "取引をインポート",
@@ -940,11 +943,11 @@
       "selectAccount": "口座を選択",
       "selectAccountHelp": "インポートする取引のデフォルト口座を選択してください。CSVに有効な口座IDを含むAccount列がある場合は、行ごとにそちらが優先されます。",
       "noAccountSelected": "口座が選択されていません",
-      "uploadCsv": "CSVファイルをアップロード",
+      "uploadCsv": "ファイルをアップロード",
       "uploadCsvHelp": "アップロード後、下の解析設定を再確認してください。区切り文字、日付形式、スキップする行数がファイルと一致していることを確認します。",
       "selectFormat": "形式を選択",
       "optional": "任意",
-      "csvPreview": "CSVプレビュー",
+      "csvPreview": "ファイルのプレビュー",
       "rows_one": "{{count}}行",
       "rows_other": "{{count}}行",
       "parsed": "解析済み",
@@ -953,10 +956,16 @@
       "processingFile": "ファイルを処理中...",
       "clickToUpload": "クリックしてアップロード",
       "orDrop": "またはドロップ",
-      "csvOnly": "CSVのみ",
+      "csvOrExcel": "CSV または Excel (.xlsx)",
       "removeFile": "ファイルを削除",
-      "failedToParse": "CSVファイルの解析に失敗しました",
-      "failedToReparse": "CSVの再解析に失敗しました"
+      "failedToParse": "ファイルの読み込みに失敗しました",
+      "failedToReparse": "ファイルの再読み込みに失敗しました",
+      "uploadStatementHelp": "CSVファイルとExcelファイルは列ごとにマッピングされるため、アップロード後に下の解析設定を確認してください。銀行口座とクレジットカードのOFX・QFX明細書はそのまま読み込まれます。",
+      "csvExcelOrOfx": "CSV、Excel (.xlsx)、OFX、QFX",
+      "statementPreview": "明細書のプレビュー",
+      "ofxDetected": "OFX明細書",
+      "ofxDetectedHelp": "明細書の項目はそのまま読み込まれるため、マッピングする列はありません。次に、ファイル内の各口座の取り込み先口座を選択してください。",
+      "statementNotForHoldings": "OFX明細書は取引を記録する口座にのみインポートできます。"
     },
     "parseSettings": {
       "title": "解析設定",
@@ -1021,6 +1030,25 @@
       "failedToSave": "インポートテンプレートの保存に失敗しました。",
       "failedToDelete": "インポートテンプレートの削除に失敗しました。"
     },
+    "importer": {
+      "mismatchTitle": "このファイルは{{name}}のエクスポートではありません",
+      "mismatchDescription": "選択した形式はそのエクスポートだけを読み込みます。別の形式を選ぶか、エクスポートをもう一度アップロードしてください。",
+      "offerTitle": "{{name}}のエクスポートのようです",
+      "offerDescription": "組み込みのインポーターが、種類・振替・株式分割・通貨換算を自動で読み取ります。",
+      "offerAction": "{{name}}インポーターを使う",
+      "readByTitle": "{{name}}インポーターで読み込み",
+      "readByDescription": "インポーターは各行を種類・金額・日付を持つアクティビティに変換します。ファイル内の各口座に対応する口座を選んでください。各行はレビューで確認できます。",
+      "accountsTitle": "ファイル内の口座",
+      "readByDescriptionOneAccount": "インポーターは各行を種類・金額・日付を持つアクティビティに変換し、選んだ口座に取り込みます。各行はレビューで確認できます。",
+      "unsupportedDescription": "{{name}}インポーターが読み込めるのは証券口座の取引履歴だけです。口座の履歴（History）をCSVでエクスポートするか、このファイルの列を手動で割り当ててください。",
+      "unsupported": {
+        "schwabEquityAwards": "これはSchwabのEquity Awardsエクスポートです",
+        "schwabBank": "これはSchwab Bank口座のエクスポートです",
+        "schwabPositions": "これはSchwabのポジションのエクスポートです",
+        "schwabRealizedGainLoss": "これはSchwabの実現損益のエクスポートです",
+        "other": "このエクスポートはインポーターで読み込めません"
+      }
+    },
     "mapping": {
       "fields": "フィールド",
       "activities": "取引",
@@ -1032,6 +1060,9 @@
       "filePreview": "ファイルプレビュー",
       "totalRows_one": "合計{{count}}行",
       "totalRows_other": "合計{{count}}行",
+      "unusedColumns_one": "{{total}}列中{{count}}列はインポートされません",
+      "unusedColumns_other": "{{total}}列中{{count}}列はインポートされません",
+      "usedBy": "({{fields}}で使用中)",
       "noCsvTitle": "CSVデータがありません",
       "noCsvDescription": "前に戻って有効なファイルをアップロードしてください。",
       "accountAssignmentRequired": "口座の割り当てが必要です",
@@ -1097,6 +1128,8 @@
       "fee": "手数料",
       "tax": "税金",
       "fxRate": "為替レート",
+      "payee": "支払先",
+      "description": "説明",
       "comment": "コメント",
       "avgCost": "平均取得単価",
       "none": "なし",
@@ -1478,6 +1511,13 @@
       "transfer": "キャッシング / 残高移行",
       "refund": "返金",
       "interest": "利息"
+    },
+    "statementAccounts": {
+      "title": "この明細書の口座",
+      "statementAccount": "明細書の口座",
+      "importInto": "インポート先",
+      "transactions_one": "{{count}}件の取引",
+      "transactions_other": "{{count}}件の取引"
     }
   },
   "validation": {
@@ -1507,6 +1547,7 @@
     "amount_split_ratio_must_be_greater_than_0": "分割比率は0より大きい値である必要があります。",
     "amount_is_required_for_credit_activities": "金額を入力してください。",
     "activity_type_is_required": "取引種類を選択してください",
+    "type_in_file_not_imported": "ファイルの種類は「{{type}}」で、そのままではインポートされません。この行の種類を選ぶか、この行をスキップしてください。",
     "date_not_recognized": "日付を認識できません",
     "map_type": "続行する前にCSVの取引種類を対応付けてください",
     "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、手数料、利息のみ対応しています",
@@ -1517,7 +1558,8 @@
     "fx_non_negative": "為替レートは負の値にできません",
     "transfer_pair": "振替には両側の取引が必要です。同一口座内では異なる2通貨を使用してください",
     "more": "（他 {{remaining}} 件）",
-    "amount_is_required_for_deposit_withdrawal_activities": "金額を入力してください。"
+    "amount_is_required_for_deposit_withdrawal_activities": "金額を入力してください。",
+    "statement_correction": "このレコードは明細書内の以前の取引を訂正または削除するもので、訂正は適用されません。この行をスキップしてから、以前の取引を手動で編集または削除してください。"
   },
   "validationFields": {
     "external": "外部振替",

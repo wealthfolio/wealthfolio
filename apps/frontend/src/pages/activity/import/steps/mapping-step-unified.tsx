@@ -3,7 +3,7 @@ import {
   getAccounts,
   deleteImportTemplate,
   listImportTemplates,
-  parseCsv,
+  parseStatement,
   saveImportTemplate,
 } from "@/adapters";
 import { FacetedFilter } from "@wealthfolio/ui";
@@ -23,7 +23,7 @@ import { MappingTable } from "../components/mapping-table";
 import {
   setMapping,
   setParseConfig,
-  setParsedData,
+  setParsedResult,
   setSelectedTemplate,
   setSkippedRows,
   setSuppressLinkedTemplate,
@@ -32,7 +32,7 @@ import {
 import { TemplatePicker } from "../components/template-picker";
 import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
-import { ACTIVITY_SKIP, isFieldMapped } from "../utils/draft-utils";
+import { ACTIVITY_SKIP, getHeaderFields, isFieldMapped } from "../utils/draft-utils";
 import {
   validateTickerSymbol,
   findMappedActivityType,
@@ -45,6 +45,8 @@ import {
   prependDefaultActivityTemplate,
 } from "../utils/default-activity-template";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import { asImporterTemplate, importerForTemplate } from "../utils/statement-importers";
+import { ImporterMappingPanel } from "../components/importer-mapping-panel";
 import {
   activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
@@ -63,7 +65,7 @@ import { ImportType } from "@/lib/types";
 
 export function MappingStepUnified() {
   const { state, dispatch } = useImportContext();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { headers, parsedRows, mapping, accountId, skippedRowIndexes } = state;
   const queryClient = useQueryClient();
   const [templateName, setTemplateName] = useState(mapping?.name ?? "");
@@ -180,6 +182,8 @@ export function MappingStepUnified() {
     [allTemplates, importProfile],
   );
   const effectiveSelectedTemplateId = state.selectedTemplateId ?? templates[0]?.id ?? null;
+  // A built-in importer reads the file itself; the step only assigns accounts.
+  const importer = importerForTemplate(state.selectedTemplateId);
 
   // Sync localMapping to context whenever it changes (covers auto-detection, user edits, etc.)
   useEffect(() => {
@@ -249,6 +253,16 @@ export function MappingStepUnified() {
       visibleFieldSet.has(field as ImportFormat) && isFieldMapped(headerName, headers),
   ).length;
   const totalFields = importProfile.visibleMappingFields.length;
+
+  // CSV columns the import leaves out: those no field lists, fallback columns included.
+  // Parsed headers are unique, so a name identifies one column.
+  const unusedHeaders = useMemo(() => {
+    const headerFields = getHeaderFields(
+      localMapping.fieldMappings,
+      importProfile.visibleMappingFields,
+    );
+    return headers.filter((header) => !headerFields.has(header));
+  }, [headers, importProfile.visibleMappingFields, localMapping.fieldMappings]);
 
   // Symbols validation — skip rows where symbol is not required
   const { distinctSymbols, invalidSymbols } = useMemo(() => {
@@ -742,31 +756,35 @@ export function MappingStepUnified() {
           return;
         }
 
-        const template = templates.find((item) => item.id === templateId);
-        if (!template) {
+        const picked = templates.find((item) => item.id === templateId);
+        if (!picked) {
           setTemplateError(t("activity:import.template.notAvailable"));
           return;
         }
+        // An importer reads the file as the export writes it: default settings.
+        const isImporter = importerForTemplate(picked.id) !== undefined;
+        const template = asImporterTemplate(picked);
 
         setTemplateError(null);
 
         let nextHeaders = headers;
         let nextRows = parsedRows;
-        let nextParseConfig: typeof state.parseConfig = isDefaultTemplate
-          ? baselineParseConfig
-          : template.parseConfig
-            ? ({ ...state.parseConfig, ...template.parseConfig } as typeof state.parseConfig)
-            : state.parseConfig;
+        let nextParseConfig: typeof state.parseConfig =
+          isDefaultTemplate || isImporter
+            ? baselineParseConfig
+            : template.parseConfig
+              ? ({ ...state.parseConfig, ...template.parseConfig } as typeof state.parseConfig)
+              : state.parseConfig;
 
         dispatch(setParseConfig(nextParseConfig));
         dispatch(setSuppressLinkedTemplate(false));
 
         if (state.file) {
-          const parsed = await parseCsv(state.file, nextParseConfig);
+          const parsed = await parseStatement(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
           nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);
-          dispatch(setParsedData(parsed.headers, parsed.rows));
+          dispatch(setParsedResult(parsed));
           dispatch(setParseConfig(nextParseConfig));
         }
 
@@ -780,7 +798,7 @@ export function MappingStepUnified() {
           sanitizeImportMappingForProfile(
             {
               accountId: accountId || "",
-              name: isDefaultActivityTemplateId(template.id) ? "" : template.name,
+              name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
               fieldMappings: nextFieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
@@ -910,6 +928,29 @@ export function MappingStepUnified() {
         description={t("activity:import.mapping.noCsvDescription")}
         icon={Icons.AlertCircle}
         className="shrink-0"
+      />
+    );
+  }
+
+  if (importer && state.selectedTemplateId) {
+    return (
+      <ImporterMappingPanel
+        templates={templates}
+        selectedTemplateId={state.selectedTemplateId}
+        onSelectTemplate={(id) => void applyTemplate(id)}
+        importerName={
+          templates.find((template) => template.id === state.selectedTemplateId)?.name ?? importer
+        }
+        recognized={state.detectedImporters.includes(importer)}
+        readsAccounts={Boolean(localMapping.fieldMappings[ImportFormat.ACCOUNT])}
+        statementAccounts={distinctAccountRows.map(({ accountId, count, mappedAccount }) => ({
+          reference: accountId,
+          count,
+          mappedAccountId: mappedAccount,
+        }))}
+        accounts={accounts}
+        onAccountChange={handleAccountIdMapping}
+        unassignedRowsCount={missingAccountRowsCount}
       />
     );
   }
@@ -1063,6 +1104,24 @@ export function MappingStepUnified() {
           size="sm"
           title={t("activity:import.mapping.allRowsSkipped")}
           description={t("activity:import.mapping.allRowsSkippedDescription")}
+          className="shrink-0"
+        />
+      )}
+
+      {unusedHeaders.length > 0 && (
+        <ImportAlert
+          variant="info"
+          size="sm"
+          title={t("activity:import.mapping.unusedColumns", {
+            count: unusedHeaders.length,
+            total: headers.length,
+          })}
+          // Each name keeps its own direction, so "Reference!" stays whole in Arabic
+          description={new Intl.ListFormat(i18n.language)
+            .formatToParts(unusedHeaders.map((header) => header || "-"))
+            .map((part, index) =>
+              part.type === "element" ? <bdi key={index}>{part.value}</bdi> : part.value,
+            )}
           className="shrink-0"
         />
       )}

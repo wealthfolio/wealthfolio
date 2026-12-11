@@ -18,6 +18,7 @@ import {
 } from "@/features/spending/components/activity-split-review-provider";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { activityTexts } from "@/lib/activity-utils";
 import { ActivityType } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import {
@@ -258,12 +259,14 @@ function PairRow({
         {t("activity:transfer_review.no_other_side")}
       </span>
     );
-  // One side: its account, then its time and note. Narrow, where the sides
+  // One side: its account, then its time and text. Narrow, where the sides
   // stack, the arrow leads the second, and the first side's line starts with
   // the date, as there is no date column.
   const sideColumn = (leg: Activity | undefined, isTo: boolean) => {
-    const note = leg?.notes?.trim();
-    const detail = leg ? `${when(leg)}${note ? ` · ${note}` : ""}` : "";
+    const texts = activityTexts(leg?.description, leg?.notes);
+    const detail = leg
+      ? [when(leg), texts.description, texts.note].filter(Boolean).join(" · ")
+      : "";
     return (
       <div className="min-w-0">
         <div
@@ -281,7 +284,7 @@ function PairRow({
         {leg ? (
           <div
             className={cn("text-muted-foreground truncate text-xs", isTo && "max-sm:ps-5")}
-            // A long note is cut short; hovering shows it whole.
+            // Long text is cut short; hovering shows it whole.
             title={detail}
           >
             {leg === first ? <span className="sm:hidden">{date} · </span> : null}

@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
-use log::{debug, info};
+use log::{debug, info, warn};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -73,6 +73,13 @@ pub struct ProviderInfo {
     pub unique_errors: Vec<String>,
     /// Provider type: "builtin" or "custom"
     pub provider_type: Option<String>,
+}
+
+/// A built-in market data provider that is turned off in settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnedOffProvider {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -279,6 +286,16 @@ fn asset_search_display_symbol(asset: &Asset) -> String {
         Some(suffix) => format!("{instrument_symbol}{suffix}"),
         None => stored_display,
     }
+}
+
+/// Historical errors may contain credentials. Keep the stored value internal,
+/// including when Health consumes the returned states.
+fn mask_sync_error(mut state: QuoteSyncState) -> QuoteSyncState {
+    state.last_error = state
+        .last_error
+        .as_ref()
+        .map(|_| crate::errors::PublicError::provider_unavailable().message);
+    state
 }
 
 fn extract_provider_id_from_sync_error(error: &str) -> Option<&'static str> {
@@ -717,6 +734,19 @@ pub trait QuoteServiceTrait: Send + Sync {
     /// Get sync states that have errors (error_count > 0).
     fn get_sync_states_with_errors(&self) -> Result<Vec<QuoteSyncState>>;
 
+    /// The states of `get_sync_states_with_errors`, each with the asset's
+    /// preferred built-in provider when that provider is turned off and the
+    /// last failure was a historical quote fetch. Both come from one read.
+    fn get_sync_states_with_errors_and_turned_off_providers(
+        &self,
+    ) -> Result<Vec<(QuoteSyncState, Option<TurnedOffProvider>)>> {
+        Ok(self
+            .get_sync_states_with_errors()?
+            .into_iter()
+            .map(|state| (state, None))
+            .collect())
+    }
+
     /// Reset sync error counts for the given asset IDs, allowing retry.
     async fn reset_sync_errors(&self, asset_ids: &[String]) -> Result<()>;
 
@@ -833,6 +863,63 @@ where
     A: AssetRepositoryTrait + 'static,
     R: ActivityRepositoryTrait + 'static,
 {
+    /// Maps each asset whose last historical quote fetch failed to its
+    /// preferred built-in provider, when that provider is turned off.
+    fn turned_off_preferred_providers(
+        &self,
+        states: &[QuoteSyncState],
+    ) -> Result<HashMap<String, TurnedOffProvider>> {
+        // Quote-storage failures are recorded like historical quote-fetch
+        // failures, so they are left out here.
+        let fetch_failure_ids: Vec<String> = states
+            .iter()
+            .filter(|state| {
+                state
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|error| !error.starts_with(super::sync::STORAGE_ERROR_PREFIX))
+            })
+            .map(|state| state.asset_id.clone())
+            .collect();
+        if fetch_failure_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        // Custom sources have their own enabled setting, so only built-in
+        // providers count here.
+        let turned_off: HashMap<String, TurnedOffProvider> = self
+            .provider_settings_store
+            .get_all_providers()?
+            .into_iter()
+            .filter(|p| !p.enabled && p.id != super::constants::DATA_SOURCE_CUSTOM_SCRAPER)
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    TurnedOffProvider {
+                        id: p.id,
+                        name: p.name,
+                    },
+                )
+            })
+            .collect();
+        if turned_off.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        Ok(self
+            .asset_repo
+            .list_by_asset_ids(&fetch_failure_ids)?
+            .into_iter()
+            // Assets that sync skips keep the generic issue.
+            .filter(|asset| super::sync::asset_skip_reason(asset, true).is_none())
+            .filter_map(|asset| {
+                // Routing matches the stored ID exactly.
+                let provider = turned_off.get(asset.preferred_provider()?.as_str())?;
+                Some((asset.id, provider.clone()))
+            })
+            .collect())
+    }
+
     /// Create a new quote service.
     pub async fn new(
         quote_store: Arc<Q>,
@@ -2350,16 +2437,35 @@ where
     }
 
     fn get_sync_states_with_errors(&self) -> Result<Vec<QuoteSyncState>> {
-        let mut states = self.sync_state_store.get_with_errors()?;
-        for state in &mut states {
-            // Historical errors may contain credentials. Keep the stored value
-            // internal, including when Health consumes these returned states.
-            state.last_error = state
-                .last_error
-                .as_ref()
-                .map(|_| crate::errors::PublicError::provider_unavailable().message);
-        }
-        Ok(states)
+        Ok(self
+            .sync_state_store
+            .get_with_errors()?
+            .into_iter()
+            .map(mask_sync_error)
+            .collect())
+    }
+
+    fn get_sync_states_with_errors_and_turned_off_providers(
+        &self,
+    ) -> Result<Vec<(QuoteSyncState, Option<TurnedOffProvider>)>> {
+        let states = self.sync_state_store.get_with_errors()?;
+        // Without settings or assets, these failures keep the generic issues.
+        let mut turned_off = self
+            .turned_off_preferred_providers(&states)
+            .unwrap_or_else(|e| {
+                warn!(
+                    "Could not check preferred providers of failing assets: {}",
+                    e
+                );
+                HashMap::new()
+            });
+        Ok(states
+            .into_iter()
+            .map(|state| {
+                let provider = turned_off.remove(&state.asset_id);
+                (mask_sync_error(state), provider)
+            })
+            .collect())
     }
 
     async fn reset_sync_errors(&self, asset_ids: &[String]) -> Result<()> {
@@ -3820,6 +3926,7 @@ mod tests {
     struct MockSyncStateStore {
         provider_sync_stats: Vec<ProviderSyncStats>,
         with_errors: Vec<QuoteSyncState>,
+        with_errors_reads: AtomicUsize,
         states: Arc<Mutex<HashMap<String, QuoteSyncState>>>,
     }
 
@@ -3916,6 +4023,7 @@ mod tests {
         }
 
         fn get_with_errors(&self) -> Result<Vec<QuoteSyncState>> {
+            self.with_errors_reads.fetch_add(1, Ordering::Relaxed);
             Ok(self.with_errors.clone())
         }
     }
@@ -4397,6 +4505,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             }],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::new(Mutex::new(HashMap::new())),
         });
 
@@ -4471,6 +4580,7 @@ mod tests {
         let sync_state_store = Arc::new(MockSyncStateStore {
             provider_sync_stats: vec![],
             with_errors: vec![],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::clone(&states),
         });
         let service = QuoteService::new(
@@ -4497,6 +4607,140 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failing_assets_report_their_turned_off_built_in_provider() -> Result<()> {
+        let now = Utc::now();
+        let provider = |id: &str, name: &str, enabled: bool| MarketDataProviderSetting {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            url: None,
+            priority: 1,
+            enabled,
+            logo_filename: None,
+            last_synced_at: None,
+            last_sync_status: None,
+            last_sync_error: None,
+            capabilities: None,
+            provider_type: Some("builtin".to_string()),
+        };
+        let failure = |asset_id: &str, error: &str| QuoteSyncState {
+            asset_id: asset_id.to_string(),
+            is_active: true,
+            position_closed_date: None,
+            last_synced_at: None,
+            data_source: "AMFI".to_string(),
+            sync_priority: 100,
+            error_count: 1,
+            last_error: Some(error.to_string()),
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let asset = |id: &str, preferred: Option<&str>| {
+            (
+                id.to_string(),
+                Asset {
+                    id: id.to_string(),
+                    quote_mode: QuoteMode::Market,
+                    is_active: true,
+                    provider_config: preferred
+                        .map(|p| serde_json::json!({ "preferred_provider": p })),
+                    ..Default::default()
+                },
+            )
+        };
+        let mut manual = asset("amfi_manual", Some("AMFI"));
+        manual.1.quote_mode = QuoteMode::Manual;
+        let mut matured = asset("matured_bond", Some("AMFI"));
+        matured.1.instrument_type = Some(InstrumentType::Bond);
+        matured.1.metadata = Some(serde_json::json!({ "bond": { "maturityDate": "2020-01-01" } }));
+        // Targeted retries still sync inactive assets.
+        let mut inactive = asset("amfi_inactive", Some("AMFI"));
+        inactive.1.is_active = false;
+        let yahoo_404 = "Market data operation failed: Provider error: YAHOO: 404";
+        let sync_state_store = Arc::new(MockSyncStateStore {
+            provider_sync_stats: vec![],
+            with_errors: vec![
+                failure("amfi_fund", yahoo_404),
+                failure("amfi_storage", "Storage error: disk full"),
+                failure("yahoo_stock", yahoo_404),
+                failure("custom", yahoo_404),
+                failure("no_preference", yahoo_404),
+                failure("amfi_padded", yahoo_404),
+                failure("amfi_manual", yahoo_404),
+                failure("matured_bond", yahoo_404),
+                failure("amfi_inactive", yahoo_404),
+            ],
+            with_errors_reads: AtomicUsize::new(0),
+            states: Arc::new(Mutex::new(HashMap::new())),
+        });
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::clone(&sync_state_store),
+            Arc::new(MockProviderSettingsStore {
+                providers: vec![
+                    provider("YAHOO", "Yahoo Finance", true),
+                    provider("AMFI", "AMFI", false),
+                    provider(
+                        super::super::constants::DATA_SOURCE_CUSTOM_SCRAPER,
+                        "Custom Provider",
+                        false,
+                    ),
+                ],
+            }),
+            Arc::new(PositionStatusAssetRepository {
+                assets: HashMap::from([
+                    asset("amfi_fund", Some("AMFI")),
+                    asset("amfi_storage", Some("AMFI")),
+                    asset("yahoo_stock", Some("YAHOO")),
+                    asset(
+                        "custom",
+                        Some(super::super::constants::DATA_SOURCE_CUSTOM_SCRAPER),
+                    ),
+                    asset("no_preference", None),
+                    // Routing compares the stored ID exactly.
+                    asset("amfi_padded", Some(" AMFI")),
+                    manual,
+                    matured,
+                    inactive,
+                ]),
+                reactivated: Arc::new(Mutex::new(Vec::new())),
+                deactivated: Arc::new(Mutex::new(Vec::new())),
+                list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await?;
+
+        let states = service.get_sync_states_with_errors_and_turned_off_providers()?;
+        let flagged: Vec<(&str, &TurnedOffProvider)> = states
+            .iter()
+            .filter_map(|(state, provider)| Some((state.asset_id.as_str(), provider.as_ref()?)))
+            .collect();
+        let amfi = TurnedOffProvider {
+            id: "AMFI".to_string(),
+            name: "AMFI".to_string(),
+        };
+        assert_eq!(
+            flagged,
+            vec![("amfi_fund", &amfi), ("amfi_inactive", &amfi)]
+        );
+        // Classification and evidence come from one read.
+        assert_eq!(
+            sync_state_store.with_errors_reads.load(Ordering::Relaxed),
+            1
+        );
+        // Every state is still returned, with its stored error masked.
+        assert_eq!(states.len(), 9);
+        let public = crate::errors::PublicError::provider_unavailable().message;
+        assert!(states
+            .iter()
+            .all(|(state, _)| state.last_error.as_deref() == Some(public.as_str())));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn sparse_market_facts_load_assets_once_for_all_requested_dates() -> Result<()> {
         let asset_id = "asset_1".to_string();
         let list_by_asset_ids_calls = Arc::new(AtomicUsize::new(0));
@@ -4519,6 +4763,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4567,6 +4812,7 @@ mod tests {
         let sync_state_store = Arc::new(MockSyncStateStore {
             provider_sync_stats: vec![],
             with_errors: vec![],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::clone(&states),
         });
         let service = QuoteService::new(
@@ -4621,6 +4867,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4682,6 +4929,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4747,6 +4995,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4795,6 +5044,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4864,6 +5114,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -5383,6 +5634,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),

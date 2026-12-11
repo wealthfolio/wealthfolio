@@ -1584,6 +1584,16 @@ impl AssetService {
                 multiplier_changed: false,
             });
         }
+        // Option contracts are classified when created, and keep the broker's
+        // name and multiplier. A provider profile adds nothing for them, and
+        // every new contract would cost a request (a failed one once expired).
+        if existing_asset.instrument_type == Some(InstrumentType::Option) {
+            debug!("Skipping enrichment for option asset {}", asset_id);
+            return Ok(AssetEnrichmentOutcome {
+                asset: existing_asset,
+                multiplier_changed: false,
+            });
+        }
 
         // Fetch profile from provider using the asset (resolver handles exchange suffix)
         debug!(
@@ -3079,12 +3089,22 @@ impl AssetServiceTrait for AssetService {
             String,
             bool,
         );
-        let mut specs_for_create: Vec<(AssetSpec, String)> =
+        let mut specs_for_create: Vec<(AssetSpec, Option<String>)> =
             Vec::with_capacity(resolved_specs.len());
         let mut resolution_inputs_by_key: HashMap<String, CreateResolutionInput> = HashMap::new();
 
         for spec in &resolved_specs {
             let resolved_spec = spec.clone();
+            // A stored asset keeps its currency and is not created again, so
+            // there is nothing to resolve, or to ask a provider about.
+            if resolved_spec
+                .id
+                .as_ref()
+                .is_some_and(|id| existing_ids.contains(id))
+            {
+                specs_for_create.push((resolved_spec, None));
+                continue;
+            }
             let quote_mode = resolved_spec
                 .quote_mode
                 .unwrap_or_else(|| Self::default_quote_mode_for_kind(&resolved_spec.kind));
@@ -3120,7 +3140,7 @@ impl AssetServiceTrait for AssetService {
                     terminal_fallback.to_string(),
                     allow_provider_lookup,
                 ));
-            specs_for_create.push((resolved_spec, resolution_key));
+            specs_for_create.push((resolved_spec, Some(resolution_key)));
         }
 
         let resolved_quote_ccy_by_key: HashMap<String, String> =
@@ -3154,7 +3174,10 @@ impl AssetServiceTrait for AssetService {
                 .collect();
 
         for (spec, resolution_key) in &mut specs_for_create {
-            if let Some(resolved_quote_ccy) = resolved_quote_ccy_by_key.get(resolution_key) {
+            if let Some(resolved_quote_ccy) = resolution_key
+                .as_ref()
+                .and_then(|key| resolved_quote_ccy_by_key.get(key))
+            {
                 spec.quote_ccy = resolved_quote_ccy.clone();
             }
         }
@@ -3612,6 +3635,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A stored asset keeps its currency, so ensuring it asks no provider,
+    /// even when the caller sends no currency of its own.
+    #[tokio::test]
+    async fn ensure_assets_asks_no_provider_about_a_stored_asset() {
+        use crate::activities::activities_service_tests::tests::MockActivityRepository;
+        let stored = Asset {
+            id: "aapl".into(),
+            is_active: true,
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some("AAPL".into()),
+            instrument_exchange_mic: Some("XNAS".into()),
+            instrument_key: Some("EQUITY:AAPL@XNAS".into()),
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "USD".into(),
+            ..Default::default()
+        };
+        let quotes = Arc::new(TestQuoteService {
+            reject_provider_calls: true,
+            ..Default::default()
+        });
+        let service = AssetService::new(
+            Arc::new(TestAssetRepository::with_assets(vec![stored])),
+            quotes.clone(),
+        )
+        .unwrap();
+        let spec = AssetSpec {
+            requested_quote_ccy: None,
+            ..AssetSpec::market_instrument(
+                "AAPL".into(),
+                "AAPL".into(),
+                Some("XNAS".into()),
+                InstrumentType::Equity,
+                "EUR".into(),
+            )
+        };
+
+        let result = service
+            .ensure_assets(vec![spec], &MockActivityRepository::default())
+            .await
+            .unwrap();
+
+        assert!(result.created_ids.is_empty());
+        assert_eq!(
+            result.input_to_asset_id.get("EQUITY:AAPL@XNAS"),
+            Some(&"aapl".to_string())
+        );
+        assert_eq!(result.assets["aapl"].quote_ccy, "USD");
+    }
+
+    /// Option contracts keep the broker's name and multiplier: enrichment asks
+    /// no provider for their profile, and marks them done.
+    #[tokio::test]
+    async fn enrichment_asks_no_provider_about_an_option_contract() {
+        let option = Asset {
+            id: "aapl-call".into(),
+            is_active: true,
+            name: Some("Apple Inc.".into()),
+            instrument_type: Some(InstrumentType::Option),
+            instrument_symbol: Some("AAPL260116C00200000".into()),
+            instrument_key: Some("OPTION:AAPL260116C00200000".into()),
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "USD".into(),
+            ..Default::default()
+        };
+        let quotes = Arc::new(TestQuoteService {
+            reject_provider_calls: true,
+            ..Default::default()
+        });
+        let service = AssetService::new(
+            Arc::new(TestAssetRepository::with_assets(vec![option])),
+            quotes.clone(),
+        )
+        .unwrap();
+
+        let (enriched, _, failed) = service
+            .enrich_assets(vec!["aapl-call".into()])
+            .await
+            .unwrap();
+
+        assert_eq!((enriched, failed), (1, 0));
+        assert!(quotes.profile_calls.lock().unwrap().is_empty());
+        assert!(quotes.enriched.lock().unwrap().contains("aapl-call"));
+        let asset = service.get_asset_by_id("aapl-call").unwrap();
+        assert_eq!(asset.name.as_deref(), Some("Apple Inc."));
     }
 
     #[tokio::test]

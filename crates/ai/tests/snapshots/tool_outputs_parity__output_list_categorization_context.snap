@@ -6,6 +6,8 @@ expression: result
   "ok": {
     "examples": [],
     "nextStep": "No matching transactions were found; there is no categorization widget to render.",
+    "payeeCount": 0,
+    "payees": [],
     "summary": {
       "deterministicallyProposed": 0,
       "needsAiJudgement": 0,

@@ -632,6 +632,7 @@ export const AssetProfilePage = () => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
@@ -1535,7 +1536,7 @@ export const AssetProfilePage = () => {
                             },
                             {
                               icon: Icons.ImageUp,
-                              label: t("asset:logo.change"),
+                              label: t("common:image.change_logo"),
                               onClick: () => setLogoDialogOpen(true),
                             },
                           ],

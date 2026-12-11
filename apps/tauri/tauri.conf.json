@@ -74,6 +74,7 @@
         "resizable": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "backgroundColor": "#100f0f",
         "title": "Wealthfolio",
         "width": 1440,
         "height": 960

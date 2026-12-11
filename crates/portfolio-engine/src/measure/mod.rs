@@ -36,7 +36,8 @@ pub use replay::{
     scope_cash_flows, ScopeCashFlows,
 };
 use twr::{
-    annualize, flow_quality_warnings, period_flows, risk_from_samples, time_weighted_returns,
+    annualize, flow_quality_warnings, period_flows, ratio_return, risk_from_samples,
+    time_weighted_returns,
 };
 
 pub(super) const DAYS_PER_YEAR: Decimal = dec!(365.25);
@@ -699,7 +700,16 @@ pub(super) fn performance_core(
         None
     };
     let risk = if full {
-        risk_from_samples(&risk_samples, Some(actual_start), twr_annualized)
+        risk_from_samples(
+            &risk_samples,
+            Some(actual_start),
+            ratio_return(
+                twr_annualized,
+                twr.start.unwrap_or(actual_start),
+                actual_end,
+                MIN_ANNUALIZATION_DAYS,
+            ),
+        )
     } else {
         Risk::default()
     };

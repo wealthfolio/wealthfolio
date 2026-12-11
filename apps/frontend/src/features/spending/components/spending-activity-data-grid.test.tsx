@@ -1,22 +1,44 @@
 import { ActivityType } from "@/lib/constants";
 import type { ActivityBulkMutationRequest, Account } from "@/lib/types";
-import { act, render } from "@/test/render";
-import type { useDataGrid } from "@wealthfolio/ui";
+import { act, fireEvent, render, screen } from "@/test/render";
+import type { Cell, TableMeta } from "@tanstack/react-table";
+import { DataGridCell, type useDataGrid } from "@wealthfolio/ui";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SpendingGridRow } from "../lib/spending-grid";
 import type { CashActivity } from "../types/cash-activity";
+import type { PayeeValue } from "../types/payee";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 
 type GridOptions = Parameters<typeof useDataGrid<SpendingGridRow>>[0];
 
 const harness = vi.hoisted(() => ({
   options: undefined as unknown as GridOptions,
+  table: undefined as unknown as ReturnType<typeof useDataGrid<SpendingGridRow>>["table"],
   toolbar: undefined as unknown as {
     onSave: () => Promise<void>;
     onCancel: () => void;
     hasUnsavedChanges: boolean;
+    onAddRow: () => void;
+    selectionActions?: ReactNode;
   },
+  payeePopover: undefined as unknown as {
+    onSelect: (payee: PayeeValue) => Promise<void>;
+    onClear: () => Promise<void>;
+    onResume?: () => Promise<void>;
+  },
+  payeeCommand: undefined as unknown as {
+    suggestedName?: string | null;
+    onSelect: (payee: PayeeValue) => void;
+    onClear: () => void;
+    onResume?: () => void;
+  },
+  setPayee: vi.fn(),
+  resumePayee: vi.fn(),
+  restorePayees: vi.fn(),
+  restoreCleared: vi.fn(),
+  sonnerSuccess: vi.fn(),
   saveActivities: vi.fn(),
   bulkAssign: vi.fn(),
   unassign: vi.fn(),
@@ -30,11 +52,14 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => {
     DataGrid: () => null,
     useDataGrid: (options: GridOptions) => {
       harness.options = options;
-      return actual.useDataGrid(options);
+      const grid = actual.useDataGrid(options);
+      harness.table = grid.table;
+      return grid;
     },
   };
 });
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({ toast: harness.toast }));
+vi.mock("sonner", () => ({ toast: { success: harness.sonnerSuccess, error: vi.fn() } }));
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), trace: vi.fn() },
@@ -42,7 +67,17 @@ vi.mock("@/adapters", async (importOriginal) => ({
 vi.mock("@/pages/activity/components/activity-data-grid/activity-data-grid-toolbar", () => ({
   ActivityDataGridToolbar: (props: typeof harness.toolbar) => {
     harness.toolbar = props;
-    return null;
+    return props.selectionActions;
+  },
+}));
+vi.mock("./payee-picker", () => ({
+  PayeePopover: (props: typeof harness.payeePopover) => {
+    harness.payeePopover = props;
+    return <span data-testid="payee-action" />;
+  },
+  PayeeCommand: (props: typeof harness.payeeCommand) => {
+    harness.payeeCommand = props;
+    return <span data-testid="payee-list" />;
   },
 }));
 vi.mock("@/pages/activity/hooks/use-activity-mutations", () => ({
@@ -109,6 +144,10 @@ const NOTHING_SAVED = { created: [], updated: [], deleted: [], createdMappings: 
 function renderGrid(items: CashActivity[]) {
   render(
     <SpendingActivityDataGrid
+      onSetPayee={harness.setPayee}
+      onResumePayee={harness.resumePayee}
+      onRestorePayees={harness.restorePayees}
+      onRestoreCleared={harness.restoreCleared}
       items={items}
       accounts={[ACCOUNT]}
       categories={new Map()}
@@ -154,6 +193,177 @@ describe("SpendingActivityDataGrid", () => {
     vi.clearAllMocks();
     harness.saveActivities.mockResolvedValue(NOTHING_SAVED);
     harness.bulkAssign.mockResolvedValue([]);
+    harness.setPayee.mockResolvedValue(true);
+    harness.resumePayee.mockResolvedValue(true);
+  });
+
+  it("changes the payee of saved rows only, and keeps the grid's edits", async () => {
+    renderGrid([
+      activity({
+        id: "a1",
+        payee: { id: "p-1", name: "Cafe" },
+        payeeLink: { payeeId: "p-1", source: "import" },
+      }),
+      activity({ id: "a2", payeeByHand: true }),
+      activity({
+        id: "moved",
+        activityType: "TRANSFER_OUT",
+        cashFlowBucket: "neutral",
+        transferLinkStatus: "linked",
+        payee: { id: "p-1", name: "Cafe" },
+      }),
+    ]);
+    const payeeOf = (id: string) => {
+      const column = harness.options.columns.find((item) => item.id === "payee") as unknown as {
+        accessorFn: (row: SpendingGridRow) => string;
+      };
+      return column.accessorFn(rows().find((row) => row.id === id)!);
+    };
+    expect([payeeOf("a1"), payeeOf("a2"), payeeOf("moved")]).toEqual(["Cafe", "", ""]);
+    expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
+
+    edit("a1", { comment: "Edited" });
+    act(() => void harness.options.onRowAdd?.(undefined as never));
+    const added = rows().find((row) => row.isNew)!;
+    const select = (ids: string[]) =>
+      act(() => harness.table.setRowSelection(Object.fromEntries(ids.map((id) => [id, true]))));
+    select([added.id, "moved"]);
+    expect(screen.queryByTestId("payee-action")).not.toBeInTheDocument();
+
+    // Only a payee set by hand can be reset.
+    select(["a1"]);
+    expect(harness.payeePopover.onResume).toBeUndefined();
+    select([added.id, "a1", "a2", "moved"]);
+    await act(() => harness.payeePopover.onSelect({ id: "p-2" }));
+    await act(() => harness.payeePopover.onClear());
+    await act(() => harness.payeePopover.onResume!());
+    expect(harness.setPayee.mock.calls).toEqual([
+      [["a1", "a2"], { id: "p-2" }],
+      [["a1", "a2"], null],
+    ]);
+    // Only the row whose payee was set by hand.
+    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
+    // A new payee has no way back; "No payee" and the reset do.
+    const undos = harness.sonnerSuccess.mock.calls.map(([, options]) => options?.action);
+    expect(undos[0]).toBeUndefined();
+    act(() => undos[1].onClick());
+    // Each row gets back the payee row it had, with its source.
+    expect(harness.restoreCleared).toHaveBeenCalledExactlyOnceWith([
+      { activityId: "a1", link: { payeeId: "p-1", source: "import" } },
+      { activityId: "a2", link: null },
+    ]);
+    act(() => undos[2].onClick());
+    expect(harness.restorePayees).toHaveBeenCalledExactlyOnceWith([
+      { activityId: "a2", payeeId: null },
+    ]);
+
+    expect(harness.saveActivities).not.toHaveBeenCalled();
+    expect(rows().find((row) => row.id === "a1")?.comment).toBe("Edited");
+    expect(rows()).toContainEqual(expect.objectContaining({ id: added.id, isNew: true }));
+  });
+
+  it("sets and clears a saved row's payee from its own cell, saved at once", async () => {
+    renderGrid([
+      activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
+      activity({ id: "a2", payeeByHand: true, suggestedPayeeName: "Corner" }),
+      activity({
+        id: "moved",
+        activityType: "TRANSFER_OUT",
+        cashFlowBucket: "neutral",
+        transferLinkStatus: "linked",
+        payee: { id: "p-1", name: "Cafe" },
+      }),
+    ]);
+    // Drawn as the grid draws it: the column's own cell inside the grid's.
+    const column = harness.options.columns.find((item) => item.id === "payee")!;
+    const meta = { onCellEditingStart: vi.fn(), onCellEditingStop: vi.fn() };
+    const renderCell = (id: string, isEditing: boolean) => {
+      const row = { id, original: rows().find((item) => item.id === id)! };
+      const cell = {
+        getValue: () => undefined,
+        column: { id: "payee", columnDef: column },
+        row,
+        getContext: () => ({ row }),
+      } as unknown as Cell<SpendingGridRow, unknown>;
+      return render(
+        <DataGridCell
+          cell={cell}
+          tableMeta={meta as TableMeta<SpendingGridRow>}
+          rowIndex={0}
+          columnId="payee"
+          rowHeight="short"
+          isEditing={isEditing}
+          isFocused
+          isSelected={false}
+          isSearchMatch={false}
+          isActiveSearchMatch={false}
+          readOnly={false}
+        />,
+      );
+    };
+    const gridCell = () => document.querySelector("[data-slot=grid-cell-wrapper]")!;
+
+    // A transfer between the user's accounts has no payee to set.
+    let view = renderCell("moved", true);
+    expect(screen.queryByTestId("payee-list")).not.toBeInTheDocument();
+    fireEvent.keyDown(gridCell(), { key: "Enter" });
+    expect(meta.onCellEditingStart).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Enter on the cell edits it, and the list opens with the edit.
+    view = renderCell("a1", false);
+    expect(gridCell()).toHaveTextContent("Cafe");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("payee-list")).not.toBeInTheDocument();
+    fireEvent.keyDown(gridCell(), { key: "Enter" });
+    expect(meta.onCellEditingStart).toHaveBeenCalledExactlyOnceWith(0, "payee");
+    view.unmount();
+    view = renderCell("a1", true);
+    expect(screen.getByTestId("payee-list")).toBeInTheDocument();
+    expect(harness.payeeCommand.onResume).toBeUndefined();
+    view.unmount();
+
+    view = renderCell("a2", true);
+    expect(harness.payeeCommand).toMatchObject({ suggestedName: "Corner" });
+    await act(async () => harness.payeeCommand.onSelect({ name: "Corner" }));
+    // A choice ends the edit, which closes the list.
+    expect(meta.onCellEditingStop).toHaveBeenCalledOnce();
+    await act(async () => harness.payeeCommand.onResume!());
+    expect(harness.setPayee).toHaveBeenCalledExactlyOnceWith(["a2"], { name: "Corner" });
+    expect(harness.resumePayee).toHaveBeenCalledExactlyOnceWith(["a2"]);
+    view.unmount();
+
+    // Delete in the cells clears only a payee there is, and is no grid edit.
+    harness.setPayee.mockClear();
+    const index = (id: string) => rows().findIndex((row) => row.id === id);
+    const cleared = new Map(
+      ["a1", "a2", "moved"].map((id) => [index(id), [{ columnId: "payee", value: "" }]]),
+    );
+    await act(async () =>
+      harness.options.onDataChange?.(
+        rows().map((row) => ({ ...row, payee: "" })),
+        cleared,
+      ),
+    );
+    expect(harness.setPayee).toHaveBeenCalledExactlyOnceWith(["a1"], null);
+    expect(harness.toolbar.hasUnsavedChanges).toBe(false);
+  });
+
+  it("clears no payee when the grid refuses the clear", async () => {
+    renderGrid([
+      activity({ id: "a1", payee: { id: "p-1", name: "Cafe" } }),
+      activity({ id: "moved", activityType: "TRANSFER_OUT", cashFlowBucket: "neutral" }),
+    ]);
+    // Clearing every cell also clears the transfer's type, which is refused.
+    const cleared = new Map(rows().map((_, index) => [index, [{ columnId: "payee", value: "" }]]));
+    await act(async () =>
+      harness.options.onDataChange?.(
+        rows().map((row) => ({ ...row, activityType: "" as ActivityType })),
+        cleared,
+      ),
+    );
+    expect(harness.toast).toHaveBeenCalledOnce();
+    expect(harness.setPayee).not.toHaveBeenCalled();
   });
 
   it("saves a category-only edit as one category batch and no activity write", async () => {
@@ -192,6 +402,15 @@ describe("SpendingActivityDataGrid", () => {
       .updates?.[0];
     expect(update?.subtype).toBe("REIMBURSEMENT");
     expect(JSON.parse(update?.metadata as string)).toEqual({ flow: { is_external: true } });
+  });
+
+  it("edits the description beside the note", () => {
+    renderGrid([activity({ notes: "Weekly shop", description: "CARD TESCO 3021" })]);
+
+    edit("a1", { description: "Tesco" });
+    expect(rows()[0].description).toBe("Tesco");
+    expect(rows()[0].comment).toBe("Weekly shop");
+    expect(harness.toolbar.hasUnsavedChanges).toBe(true);
   });
 
   it("refuses a category edit on a split row and leaves the row unchanged", () => {

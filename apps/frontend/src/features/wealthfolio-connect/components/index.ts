@@ -3,4 +3,4 @@ export { ConnectedView } from "./connected-view";
 export { LoginForm } from "./login-form";
 export { SubscriptionPlans } from "./subscription-plans";
 export { ProviderButton } from "./provider-button";
-export { NewAccountsFoundModal } from "./new-accounts-found-modal";
+export { AccountReviewList } from "./account-review-list";

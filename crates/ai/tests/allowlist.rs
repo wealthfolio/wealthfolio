@@ -100,6 +100,12 @@ fn normalize_expands_accounts_group_to_cash_balances() {
 }
 
 #[test]
+fn normalize_expands_allocation_group_to_allocation_drift() {
+    let tools = normalize_tools_allowlist(Some(vec!["get_asset_allocation".to_string()])).unwrap();
+    assert!(tools.contains(&"get_allocation_drift".to_string()));
+}
+
+#[test]
 fn normalize_expands_full_data_set_to_health_status() {
     let tools = normalize_tools_allowlist(Some(vec![
         "get_accounts".to_string(),
@@ -128,6 +134,8 @@ fn default_allowlist_includes_spending_read_tools() {
         "get_spending_report",
         "get_spending_insight",
         "get_event_spending_summaries",
+        "list_payees",
+        "get_recurring_payments",
     ] {
         assert!(
             DEFAULT_TOOLS_ALLOWLIST.contains(&tool),
@@ -152,11 +160,34 @@ fn normalize_never_grants_spending_to_a_saved_allowlist() {
     ]))
     .unwrap();
     assert!(
-        !tools
-            .iter()
-            .any(|tool| tool.contains("spending") || tool == "get_budget"),
+        !tools.iter().any(|tool| tool.contains("spending")
+            || tool == "get_budget"
+            || tool == "list_payees"
+            || tool == "get_recurring_payments"),
         "{tools:?}",
     );
+}
+
+#[test]
+fn normalize_adds_payee_tools_only_to_the_whole_spending_group() {
+    let group: Vec<String> = [
+        "get_spending_context",
+        "search_spending_transactions",
+        "get_budget",
+        "list_spending_events",
+        "get_spending_report",
+        "get_spending_insight",
+        "get_event_spending_summaries",
+    ]
+    .map(String::from)
+    .to_vec();
+    let tools = normalize_tools_allowlist(Some(group)).unwrap();
+    assert!(tools.contains(&"list_payees".to_string()));
+    assert!(tools.contains(&"get_recurring_payments".to_string()));
+
+    let partial =
+        normalize_tools_allowlist(Some(vec!["get_spending_insight".to_string()])).unwrap();
+    assert_eq!(partial, ["get_spending_insight"]);
 }
 
 #[test]

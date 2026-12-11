@@ -16,14 +16,22 @@ use wealthfolio_spending::budget::{
     BudgetSnapshot, NewBudgetGroup, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
 };
 use wealthfolio_spending::cash_activities::{
-    CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
+    AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+    CashActivitySearchRequest, CashActivitySearchResponse, PayeeSuggestion, PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, ImportPresetResult, NewCategorizationRule,
-    RemovePresetResult, RulePresetSummary, UpdateCategorizationRule,
+    RemovePresetResult, RulePresetSummary, RulePreview, UpdateCategorizationRule,
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
+use wealthfolio_spending::payees::{
+    brands::{self, Brand},
+    ClearedPayee, NewPayee, PayeeListItem, PayeeMatching, PayeeSummary, UpdatePayee,
+};
+use wealthfolio_spending::recurring::{
+    NewSubscription, Subscription, SubscriptionsOverview, UpdateSubscription,
+};
 use wealthfolio_spending::settings::{SpendingSettings, SpendingSettingsUpdate};
 
 const MAX_BULK_CATEGORY_ASSIGNMENTS: usize = 1_000;
@@ -61,19 +69,38 @@ pub async fn merge_category(
 ///
 /// Errors are logged, never propagated — the originating command (e.g. saving
 /// settings) succeeds independently of the background categorize.
-fn spawn_auto_categorize(context: Arc<ServiceContext>, account_ids: Vec<String>) {
+///
+/// After a rule change, a run already waiting covers this one too, so many
+/// rules created at once run the rules once more, not once each.
+fn spawn_auto_categorize(
+    context: Arc<ServiceContext>,
+    account_ids: Vec<String>,
+    after_rule_change: bool,
+) {
     if account_ids.is_empty() {
         return;
     }
     tauri::async_runtime::spawn(async move {
         // Keep the context alive so database maintenance can see this job.
-        match context
-            .categorization_rules_service()
-            .rerun_all(&account_ids, /* only_uncategorized */ true)
-            .await
-        {
-            Ok(count) if count > 0 => {
-                info!("Auto-categorization matched {} transaction(s)", count);
+        let rules = context.categorization_rules_service();
+        let result = match after_rule_change {
+            true => rules
+                .rerun_after_rule_change(&account_ids)
+                .await
+                .map(Option::unwrap_or_default),
+            false => {
+                rules
+                    .rerun_detailed(&account_ids, /* only_uncategorized */ true)
+                    .await
+            }
+        };
+        match result {
+            // What was written, not what matched: most matches change nothing.
+            Ok(summary) if summary.decisions.changed > 0 || summary.payees_changed > 0 => {
+                info!(
+                    "Auto-categorization changed {} categories and {} payees",
+                    summary.decisions.changed, summary.payees_changed
+                );
             }
             Ok(_) => {}
             Err(e) => warn!("Auto-categorization failed: {}", e),
@@ -99,7 +126,7 @@ async fn spawn_auto_categorize_for_opted_in_accounts(state: &Arc<ServiceContext>
     if !settings.enabled {
         return;
     }
-    spawn_auto_categorize(Arc::clone(state), settings.account_ids);
+    spawn_auto_categorize(Arc::clone(state), settings.account_ids, true);
 }
 
 async fn spending_enabled(state: &Arc<ServiceContext>) -> Result<bool, String> {
@@ -152,7 +179,7 @@ pub async fn update_spending_settings(
     } else {
         Vec::new()
     };
-    spawn_auto_categorize(Arc::clone(&context), to_categorize);
+    spawn_auto_categorize(Arc::clone(&context), to_categorize, false);
     Ok(after)
 }
 
@@ -318,6 +345,26 @@ pub async fn bulk_assign_categories(
         .map_err(|e| format!("Failed to bulk assign categories: {}", e))
 }
 
+/// Sets a category by hand on the transactions that still have none. Returns
+/// how many it set.
+#[tauri::command]
+pub async fn assign_uncategorized(
+    items: Vec<BulkCategoryAssignment>,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    if items.len() > MAX_BULK_CATEGORY_ASSIGNMENTS {
+        return Err(format!(
+            "At most {MAX_BULK_CATEGORY_ASSIGNMENTS} category assignments can be submitted at once"
+        ));
+    }
+    context
+        .cash_activity_service()
+        .assign_uncategorized(&items)
+        .await
+        .map_err(|e| format!("Failed to assign categories: {}", e))
+}
+
 #[tauri::command]
 pub async fn list_categorization_rules(
     state: ProfileAccess,
@@ -387,7 +434,10 @@ pub async fn delete_categorization_rule(id: String, state: ProfileAccess) -> Res
         .categorization_rules_service()
         .delete(&id)
         .await
-        .map_err(|e| format!("Failed to delete rule: {}", e))
+        .map_err(|e| format!("Failed to delete rule: {}", e))?;
+    // The payees the rule set go, or another rule's take their place.
+    spawn_auto_categorize_for_opted_in_accounts(&context).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -430,6 +480,51 @@ pub async fn rerun_categorization_rules_detailed(
         .rerun_detailed(&settings.account_ids, only_uncategorized)
         .await
         .map_err(|e| format!("Failed to re-run rules: {}", e))
+}
+
+/// What a rule not yet saved would match among the spending transactions.
+#[tauri::command]
+pub async fn preview_categorization_rule(
+    rule: NewCategorizationRule,
+    state: ProfileAccess,
+) -> Result<RulePreview, String> {
+    let context = state.context()?;
+    let settings = context
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !settings.enabled {
+        return Ok(RulePreview::default());
+    }
+    context
+        .categorization_rules_service()
+        .preview_rule(&settings.account_ids, rule)
+        .await
+        .map_err(|e| format!("Failed to preview rule: {}", e))
+}
+
+/// What each of these rules not yet saved would match, from one read of the
+/// spending transactions. Counts only.
+#[tauri::command]
+pub async fn preview_categorization_rule_counts(
+    rules: Vec<NewCategorizationRule>,
+    state: ProfileAccess,
+) -> Result<Vec<RulePreview>, String> {
+    let context = state.context()?;
+    let settings = context
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !settings.enabled {
+        return Ok(vec![RulePreview::default(); rules.len()]);
+    }
+    context
+        .categorization_rules_service()
+        .preview_rule_counts(&settings.account_ids, rules)
+        .await
+        .map_err(|e| format!("Failed to preview rules: {}", e))
 }
 
 #[tauri::command]
@@ -486,6 +581,304 @@ pub async fn remove_rule_preset(
         .remove_preset(&preset_id)
         .await
         .map_err(|e| format!("Failed to remove rule preset: {}", e))
+}
+
+#[tauri::command]
+pub async fn list_payees(state: ProfileAccess) -> Result<Vec<PayeeListItem>, String> {
+    let context = state.context()?;
+    if !spending_enabled(&context).await? {
+        return Ok(Vec::new());
+    }
+    context
+        .payee_service()
+        .list()
+        .await
+        .map_err(|e| format!("Failed to list payees: {}", e))
+}
+
+/// The bundled brands a payee can be given, for its logo.
+#[tauri::command]
+pub async fn list_payee_brands() -> Result<&'static [Brand], String> {
+    Ok(brands::all())
+}
+
+/// Returns the payee that already has this name, else creates it.
+#[tauri::command]
+pub async fn create_payee(
+    new_payee: NewPayee,
+    state: ProfileAccess,
+) -> Result<PayeeSummary, String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .find_or_create(new_payee)
+        .await
+        .map_err(|e| format!("Failed to create payee: {}", e))
+}
+
+#[tauri::command]
+pub async fn update_payee(
+    id: String,
+    patch: UpdatePayee,
+    state: ProfileAccess,
+) -> Result<PayeeSummary, String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .update(&id, patch)
+        .await
+        .map_err(|e| format!("Failed to update payee: {}", e))
+}
+
+#[tauri::command]
+pub async fn merge_payee(
+    id: String,
+    target_id: String,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .merge(&id, &target_id)
+        .await
+        .map_err(|e| format!("Failed to merge payee: {}", e))
+}
+
+/// Each payee's transaction count, totals and imported names.
+#[tauri::command]
+pub async fn get_payee_usage(state: ProfileAccess) -> Result<Vec<PayeeUsage>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .payee_usage(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to load payee usage: {}", e))
+}
+
+/// The bank texts that find a payee for new transactions.
+#[tauri::command]
+pub async fn get_payee_matching(id: String, state: ProfileAccess) -> Result<PayeeMatching, String> {
+    state
+        .context()?
+        .payee_service()
+        .matching(&id)
+        .await
+        .map_err(|e| format!("Failed to load payee matching: {}", e))
+}
+
+/// The bank texts that find each of several payees, by the ID asked for.
+#[tauri::command]
+pub async fn get_payees_matching(
+    ids: Vec<String>,
+    state: ProfileAccess,
+) -> Result<std::collections::HashMap<String, PayeeMatching>, String> {
+    state
+        .context()?
+        .payee_service()
+        .matching_many(&ids)
+        .await
+        .map_err(|e| format!("Failed to load payee matching: {}", e))
+}
+
+/// Groups of payees that look like one.
+#[tauri::command]
+pub async fn get_lookalike_payees(state: ProfileAccess) -> Result<Vec<Vec<String>>, String> {
+    state
+        .context()?
+        .payee_service()
+        .lookalikes()
+        .await
+        .map_err(|e| format!("Failed to find look-alike payees: {}", e))
+}
+
+/// Sets the payee of transactions by hand; none clears it by hand.
+#[tauri::command]
+pub async fn set_activity_payees(
+    activity_ids: Vec<String>,
+    payee_id: Option<String>,
+    // Whether the payee's rules fill the rows' empty categories; absent is yes.
+    categorize: Option<bool>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    wealthfolio_spending::cash_activities::set_activity_payees(
+        context.cash_activity_service().as_ref(),
+        context.categorization_rules_service().as_ref(),
+        &activity_ids,
+        payee_id,
+        categorize.unwrap_or(true),
+    )
+    .await
+    .map_err(|e| format!("Failed to set payee: {}", e))
+}
+
+/// Sets a payee by hand on the transactions that still have none. Returns how
+/// many it set.
+#[tauri::command]
+pub async fn set_unresolved_payees(
+    activity_ids: Vec<String>,
+    payee_id: String,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    let set = context
+        .cash_activity_service()
+        .set_unresolved_payees(&activity_ids, payee_id)
+        .await
+        .map_err(|e| format!("Failed to set payee: {}", e))?;
+    // Only those it set: the others keep their payee and category.
+    if !set.is_empty() {
+        context
+            .categorization_rules_service()
+            .categorize_by_payee(&set)
+            .await;
+    }
+    Ok(set.len())
+}
+
+/// The transactions similar to this one that have no payee yet.
+#[tauri::command]
+pub async fn list_similar_activities(
+    activity_id: String,
+    state: ProfileAccess,
+) -> Result<Vec<CashActivity>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .similar_without_payee(&activity_id)
+        .await
+        .map_err(|e| format!("Failed to find similar transactions: {}", e))
+}
+
+/// Finds the payees of transactions again instead of the user's choice.
+#[tauri::command]
+pub async fn resume_activity_payees(
+    activity_ids: Vec<String>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .categorization_rules_service()
+        .resume_payees(&activity_ids)
+        .await
+        .map_err(|e| format!("Failed to resume automatic payees: {}", e))
+}
+
+/// Puts back the payees of transactions the user cleared, each with the
+/// source it had. Returns how many were put back.
+#[tauri::command]
+pub async fn restore_activity_payees(
+    cleared: Vec<ClearedPayee>,
+    state: ProfileAccess,
+) -> Result<usize, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .restore_cleared_payees(cleared)
+        .await
+        .map_err(|e| format!("Failed to restore payees: {}", e))
+}
+
+/// The payees proposed for transactions without one.
+#[tauri::command]
+pub async fn get_payee_suggestions(state: ProfileAccess) -> Result<Vec<PayeeSuggestion>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .payee_suggestions(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to suggest payees: {}", e))
+}
+
+/// Creates the accepted payees and sets them on the transactions without one.
+#[tauri::command]
+pub async fn accept_payee_suggestions(
+    accepted: Vec<AcceptedPayeeSuggestion>,
+    state: ProfileAccess,
+) -> Result<Vec<AppliedPayeeSuggestion>, String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .accept_payee_suggestions(accepted)
+        .await
+        .map_err(|e| format!("Failed to accept payee suggestions: {}", e))
+}
+
+/// Undoes accepted payee suggestions.
+#[tauri::command]
+pub async fn undo_payee_suggestions(
+    applied: Vec<AppliedPayeeSuggestion>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .cash_activity_service()
+        .undo_payee_suggestions(applied)
+        .await
+        .map_err(|e| format!("Failed to undo payee suggestions: {}", e))
+}
+
+/// The saved subscriptions, the recurring payments found now, and totals.
+#[tauri::command]
+pub async fn get_subscriptions(state: ProfileAccess) -> Result<SubscriptionsOverview, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .overview(&context.get_base_currency(), &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to load subscriptions: {}", e))
+}
+
+/// Confirms or dismisses a recurring payment that was found.
+#[tauri::command]
+pub async fn decide_subscription(
+    decision: NewSubscription,
+    state: ProfileAccess,
+) -> Result<Subscription, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .decide(decision)
+        .await
+        .map_err(|e| format!("Failed to save subscription: {}", e))
+}
+
+#[tauri::command]
+pub async fn update_subscription(
+    id: String,
+    patch: UpdateSubscription,
+    state: ProfileAccess,
+) -> Result<Subscription, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .update(&id, patch, &context.get_timezone())
+        .await
+        .map_err(|e| format!("Failed to update subscription: {}", e))
+}
+
+/// Deletes the duplicates of a subscription. Returns the ID of the one kept.
+#[tauri::command]
+pub async fn merge_subscription_duplicates(
+    id: String,
+    state: ProfileAccess,
+) -> Result<String, String> {
+    let context = state.context()?;
+    context
+        .subscription_service()
+        .merge_duplicates(&id)
+        .await
+        .map_err(|e| format!("Failed to merge subscriptions: {}", e))
+}
+
+#[tauri::command]
+pub async fn delete_payee(id: String, state: ProfileAccess) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .payee_service()
+        .delete(&id)
+        .await
+        .map_err(|e| format!("Failed to delete payee: {}", e))
 }
 
 #[tauri::command]
@@ -866,6 +1259,7 @@ pub async fn get_event_spending_summaries(
     let mut req = request.unwrap_or(EventSummariesRequest {
         start_date: None,
         end_date: None,
+        payee_ids: None,
         currency: None,
     });
     if req.currency.is_none() {

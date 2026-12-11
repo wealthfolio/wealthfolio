@@ -57,8 +57,10 @@ import {
   removePerformanceChart,
   type PerformanceChartConfig,
   DEFAULT_EXTRA_CHARTS,
+  isSingleItemKind,
   type PerformanceCardKind,
 } from "./performance-charts";
+import { RealizedGainsCard } from "./realized-gains-card";
 import {
   ALL_PORTFOLIO_ITEM,
   migratePerformanceSelectedItemId,
@@ -238,12 +240,12 @@ export default function PerformancePage() {
     );
 
   // The "ALL" calendar starts where the first comparison's history does.
-  const firstComparisonId = charts.find((chart) => chart.kind !== "monthly")?.id;
+  const firstComparisonId = charts.find((chart) => !isSingleItemKind(chart.kind))?.id;
   const [allTimeFrom, setAllTimeFrom] = useState<Date | undefined>();
 
   const [chartToReveal, setChartToReveal] = useState<string | null>(null);
   // With one comparison, it fills the window; with several, each keeps a fixed height.
-  const isOneOfSeveral = charts.filter((chart) => chart.kind !== "monthly").length > 1;
+  const isOneOfSeveral = charts.filter((chart) => !isSingleItemKind(chart.kind)).length > 1;
 
   const renderActions = (index: number) => (
     <PerformanceChartActions
@@ -360,24 +362,40 @@ export default function PerformancePage() {
 
         {charts.map((chart, index) => {
           const actions = renderActions(index);
+          const onItemChange = (item: TrackedItem) => {
+            if (index === 0) {
+              setSelectedItems([item]);
+              setSelectedItemId(null);
+            } else {
+              updateExtraChart(chart.id, (current) => ({
+                ...current,
+                items: [item],
+                selectedItemId: null,
+              }));
+            }
+          };
           if (chart.kind === "monthly") {
             return (
               <MonthlyReturnsCard
                 key={chart.id}
                 id={performanceChartElementId(chart.id)}
                 item={chart.items[0] ?? ALL_PORTFOLIO_ITEM}
-                onItemChange={(item) => {
-                  if (index === 0) {
-                    setSelectedItems([item]);
-                    setSelectedItemId(null);
-                  } else {
-                    updateExtraChart(chart.id, (current) => ({
-                      ...current,
-                      items: [item],
-                      selectedItemId: null,
-                    }));
-                  }
-                }}
+                onItemChange={onItemChange}
+                today={todayISO}
+                isMobile={isMobile}
+                actions={actions}
+                isAccountsPending={isAccountsLoading}
+              />
+            );
+          }
+          if (chart.kind === "realized") {
+            return (
+              <RealizedGainsCard
+                key={chart.id}
+                id={performanceChartElementId(chart.id)}
+                item={chart.items[0] ?? ALL_PORTFOLIO_ITEM}
+                onItemChange={onItemChange}
+                dateRange={requestedDateRange}
                 today={todayISO}
                 isMobile={isMobile}
                 actions={actions}

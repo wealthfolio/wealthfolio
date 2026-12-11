@@ -1,4 +1,4 @@
-import { format as formatDate } from "date-fns";
+import { format as formatDate } from "date-fns/format";
 import { describe, expect, it } from "vitest";
 
 import { detectDateOrder, isAmbiguousNumericDate, tryParseDate } from "@/lib/utils";

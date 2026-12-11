@@ -18,6 +18,7 @@ import { accountPickerItems } from "@/components/account-picker-items";
 import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
+import { editableNote } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -81,14 +82,19 @@ import {
   isCashActivityOutflow,
   isSpendingAccountType,
 } from "../lib/constants";
+import { createPayee, resumeActivityPayees, setActivityPayees } from "../adapters/payees";
 import { useEventTypes, useSpendingEvents } from "../hooks/use-spending-events";
+import { resolvePayeeId } from "../lib/payee";
+import { hasPayee } from "../lib/transactions-helpers";
+import type { PayeeSummary, PayeeValue } from "../types/payee";
 import { useSettings } from "@/hooks/use-settings";
 import { AdvancedOptionsSection } from "@/pages/activity/components/forms/fields/advanced-options-section";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
 import { CategoryIconTile } from "./category-chips";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
-import type { ActivitySplit, CashFlowBucket } from "../types/cash-activity";
+import { PayeeField } from "./payee-picker";
+import type { ActivitySplit, CashFlowBucket, TransferLinkStatus } from "../types/cash-activity";
 import {
   cashActivityFlowMetadata,
   describeTypeChange,
@@ -117,6 +123,7 @@ function buildFormSchema(t: TFunction) {
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
     amount: z.coerce.number().min(0, { message: t("spending:cashForm.amountNonNegative") }),
     notes: z.string().optional(),
+    description: z.string().optional(),
     // Advanced options. Currency defaults to the account's, so the common case
     // never sees these; a foreign charge on a domestic card needs both.
     currency: z.string().optional(),
@@ -146,6 +153,8 @@ interface FormValues {
   currency?: string;
   fxRate?: number;
   notes?: string;
+  /** Undefined until loaded or typed; a save then leaves the stored one alone. */
+  description?: string;
   category?: string;
 }
 
@@ -189,6 +198,9 @@ function getMobileTypeDescription(type: FormValues["activityType"], t: TFunction
   }
 }
 
+/** What to save for the payee; "automatic" finds it again. */
+type PayeeChange = PayeeValue | null | "automatic" | undefined;
+
 interface CashActivityFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -198,6 +210,10 @@ interface CashActivityFormProps {
     categoryAssignmentId?: string;
     categoryTaxonomyId?: string;
     categoryId?: string;
+    payee?: PayeeSummary | null;
+    payeeByHand?: boolean;
+    suggestedPayeeName?: string | null;
+    transferLinkStatus?: TransferLinkStatus | null;
   };
   /** Called when user selects Transfer in creation mode; receives the selected spending account id */
   onTransferClick?: (accountId: string) => void;
@@ -207,6 +223,11 @@ interface CashActivityFormProps {
    * form saved the row first, `saved` is the row as it is now.
    */
   onLinkTransfer?: (counterpartId?: string, saved?: Activity) => void;
+  /** Called after a save with what the user chose: a category, or a payee. */
+  onSaved?: (
+    activityId: string,
+    changes: { category?: { taxonomyId: string; categoryId: string }; payee: boolean },
+  ) => void;
   /** A known creation action opens directly on its details. */
   intent?: "expense" | "income";
 }
@@ -217,6 +238,7 @@ export function CashActivityForm({
   activity,
   onTransferClick,
   onLinkTransfer,
+  onSaved,
   intent,
 }: CashActivityFormProps) {
   const { t } = useTranslation();
@@ -292,6 +314,9 @@ export function CashActivityForm({
   // Event id stored separately (not part of the form schema since it's persisted
   // via setActivityEvent rather than the activity create/update payload).
   const [eventId, setEventId] = useState<string | null>(activity?.eventId ?? null);
+  // The payee is saved apart too. Undefined leaves it as it is, so a save of
+  // anything else never turns an automatic payee into one set by hand.
+  const [payeeChange, setPayeeChange] = useState<PayeeChange>();
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   // The amount starts at 0 in the form, but shows as an empty field with a grey "0"
   // hint until something is typed, and again once it is cleared.
@@ -313,7 +338,8 @@ export function CashActivityForm({
       amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
-      notes: activity?.notes ?? "",
+      notes: editableNote(activity?.notes, activity) ?? "",
+      description: activity?.description ?? undefined,
       category:
         activity?.categoryTaxonomyId && activity?.categoryId
           ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
@@ -334,13 +360,15 @@ export function CashActivityForm({
         // what would silently turn a 9.59 USD charge into 9.59 CAD.
         currency: activity?.currency ?? "",
         fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
-        notes: activity?.notes ?? "",
+        notes: editableNote(activity?.notes, activity) ?? "",
+        description: activity?.description ?? undefined,
         category:
           activity?.categoryTaxonomyId && activity?.categoryId
             ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
             : "",
       });
       setEventId(activity?.eventId ?? null);
+      setPayeeChange(undefined);
       setCurrentStep(activity?.id || isQuickEntry ? 2 : 1);
       // A new session starts on the form, with the amount's placeholder showing.
       setMoreOptionsOpen(false);
@@ -456,6 +484,7 @@ export function CashActivityForm({
           currency,
           fxRate,
           comment: values.notes ?? null,
+          description: values.description,
           metadata: cashActivityFlowMetadata(
             values.activityType,
             subtype,
@@ -475,6 +504,7 @@ export function CashActivityForm({
           currency,
           fxRate,
           comment: values.notes ?? null,
+          description: values.description,
           metadata: cashActivityFlowMetadata(values.activityType, subtype),
         };
         saved = await createActivity(create);
@@ -503,12 +533,38 @@ export function CashActivityForm({
         await setActivityEvent(saved.id, eventId);
       }
 
-      return saved;
+      // After the activity, so an automatic payee is found by its new text.
+      let payeeSet = false;
+      if (payeeChange === "automatic") {
+        await resumeActivityPayees([saved.id]);
+      } else if (payeeChange !== undefined) {
+        try {
+          const payeeId = await resolvePayeeId(payeeChange, (name) => createPayee({ name }));
+          // A category the user chose or cleared here stays as they left it.
+          await setActivityPayees([saved.id], payeeId, newCategory === oldCategory);
+          payeeSet = !!payeeId;
+        } catch (error) {
+          // A new activity is saved by now, and saving again would create it
+          // twice. Its payee can be set where it is listed.
+          if (isEditing) throw error;
+          toast.error(t("spending:payees.setFailed"));
+        }
+      }
+
+      return { saved, payeeSet };
     },
-    onSuccess: () => {
+    onSuccess: ({ saved, payeeSet }, { category }) => {
       invalidateSpendingCaches(qc);
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      const [taxonomyId, categoryId] = category?.split(":") ?? [];
+      onSaved?.(saved.id, {
+        category:
+          categoryId && category !== `${activity?.categoryTaxonomyId}:${activity?.categoryId}`
+            ? { taxonomyId, categoryId }
+            : undefined,
+        payee: payeeSet,
+      });
       toast.success(
         isEditing
           ? t("spending:cashForm.activityUpdated")
@@ -551,7 +607,8 @@ export function CashActivityForm({
     // entry is not input; changing an existing one's type, or its event, is.
     const hasUnsavedInput =
       Object.keys(dirtyFields).some((field) => isEditing || field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null);
+      eventId !== (activity?.eventId ?? null) ||
+      payeeChange !== undefined;
     if (!next && hasUnsavedInput) {
       setConfirmDiscard(true);
       return;
@@ -813,14 +870,15 @@ export function CashActivityForm({
   const startLink = (counterpartId?: string) => {
     if (linkSavesFirst) {
       void form.handleSubmit(async (values) => {
-        const saved = await saveMutation.mutateAsync(values).catch(() => null);
-        if (saved) onLinkTransfer?.(undefined, saved);
+        const result = await saveMutation.mutateAsync(values).catch(() => null);
+        if (result) onLinkTransfer?.(undefined, result.saved);
       })();
       return;
     }
     const hasOtherInput =
       Object.keys(dirtyFields).some((field) => field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null);
+      eventId !== (activity?.eventId ?? null) ||
+      payeeChange !== undefined;
     if (hasOtherInput) {
       setPendingLink({ counterpartId });
       return;
@@ -1106,6 +1164,61 @@ export function CashActivityForm({
     </FormItem>
   );
 
+  const savedPayee: PayeeValue | null = activity?.payee ? { id: activity.payee.id } : null;
+  const payeeField = (!activity || hasPayee(activity)) && (
+    <FormItem className={cn(isMobile && "gap-0")}>
+      <FormLabel className={cn(isMobile && "sr-only")}>{t("spending:payees.payee")}</FormLabel>
+      <PayeeField
+        value={
+          payeeChange === "automatic" ? null : payeeChange === undefined ? savedPayee : payeeChange
+        }
+        onChange={(next) => setPayeeChange(next ?? (activity ? null : undefined))}
+        canCreate
+        suggestedName={activity?.suggestedPayeeName}
+        canClear={!!activity || !!payeeChange}
+        // Only a choice made by hand has something to reset: a saved one is
+        // found again when saved, and an unsaved one is dropped.
+        onResume={
+          activity?.payeeByHand
+            ? () => setPayeeChange("automatic")
+            : activity && payeeChange !== undefined
+              ? () => setPayeeChange(undefined)
+              : undefined
+        }
+        rowLabel={isMobile ? t("spending:payees.payee") : undefined}
+        className={isMobile ? formRowClassName : pickerTriggerClassName}
+      />
+    </FormItem>
+  );
+
+  const descriptionField = (
+    <FormField
+      control={form.control}
+      name="description"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel className={cn(isMobile && "px-4 pt-3.5 text-base font-normal")}>
+            {t("activity:detail.description")}
+          </FormLabel>
+          <FormControl>
+            <Textarea
+              dir="auto"
+              rows={2}
+              className={cn(
+                "resize-none",
+                isMobile &&
+                  "min-h-16 rounded-none border-0 bg-transparent px-4 pt-1 shadow-none pointer-coarse:focus-visible:outline-none dark:bg-transparent",
+              )}
+              {...field}
+              value={field.value ?? ""}
+            />
+          </FormControl>
+          <FormMessage className={cn(isMobile && "px-4 pb-2")} />
+        </FormItem>
+      )}
+    />
+  );
+
   const notesField = (
     <FormField
       control={form.control}
@@ -1114,11 +1227,10 @@ export function CashActivityForm({
         <FormItem>
           {/* Labelled on phones too: the placeholder alone does not say what goes here. */}
           <FormLabel className={cn(isMobile && "px-4 pt-3.5 text-base font-normal")}>
-            {t("spending:cashForm.notesPayee")}
+            {t("activity:detail.notes")}
           </FormLabel>
           <FormControl>
             <Textarea
-              placeholder={t("spending:cashForm.notesPlaceholder")}
               className={cn(
                 "resize-none",
                 isMobile &&
@@ -1226,15 +1338,17 @@ export function CashActivityForm({
         <>
           {dateField}
           {!isQuickEntry && amountField}
+          {payeeField}
           {categoryField}
           {eventField}
+          {descriptionField}
           {notesField}
           {/* Collapsed by default, so the everyday case — a charge in
     the account's own currency — never sees it. Open, it
     covers a foreign charge on a domestic card, which the
     backend has always stored but the form could not enter.
-    Notes stays outside: the payee is what identifies a
-    spending row, not an advanced detail. */}
+    The payee and the texts stay outside: they are what
+    identifies a spending row, not an advanced detail. */}
           <AdvancedOptionsSection
             currencyName="currency"
             fxRateName="fxRate"
@@ -1265,6 +1379,7 @@ export function CashActivityForm({
           {showChoiceFields && accountField}
           {showChoiceFields && !isQuickEntry && !isMobileCreate && typeSelectField}
           {showDetailsFields && dateField}
+          {showDetailsFields && payeeField}
           {showDetailsFields && categoryField}
           {showDetailsFields && eventField}
         </FormRowGroup>
@@ -1276,7 +1391,10 @@ export function CashActivityForm({
       {showChoiceFields && !isQuickEntry && !isMobileCreate && transferButtonField}
       {showDetailsFields && (
         <>
-          <FormRowGroup>{notesField}</FormRowGroup>
+          <FormRowGroup>
+            {descriptionField}
+            {notesField}
+          </FormRowGroup>
           <FormRowGroup>
             <button
               type="button"

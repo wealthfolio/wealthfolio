@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Edit",
   "accounts_delete_title": "Are you sure you want to delete this account and related activities?",
   "accounts_delete_description": "This action cannot be undone.",
+  "accounts_broker_delete_description": "Broker sync will add this account back with the history your broker provides. To remove it for good, exclude it from sync in Connect.",
   "accounts_form_update_title": "Update account",
   "accounts_form_add_title": "Add account",
   "accounts_form_update_description": "Update account information",
@@ -522,13 +523,19 @@
     "form_archive_label": "Archive this account",
     "form_archive_hint": "— removes from portfolio, can restore later",
     "mode_switch_title": "Switch to Transactions mode",
-    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots will be deleted.",
+    "mode_switch_description": "Your account value and performance history will be rebuilt entirely from transactions. Existing holdings snapshots are kept but not used while the account tracks transactions; switching back to Holdings uses them again.",
     "mode_switch_checklist_title": "Make sure your transactions are complete",
     "mode_switch_checklist_recorded": "All buys, sells, deposits & withdrawals are recorded",
     "mode_switch_checklist_accurate": "Dates, quantities & prices are accurate",
     "mode_switch_checklist_gaps": "Gaps in history will lead to incorrect balances & returns",
     "mode_switch_keep_holdings": "Keep Holdings",
-    "mode_switch_confirm": "Switch to Transactions"
+    "mode_switch_confirm": "Switch to Transactions",
+    "form_institution_none": "No institution",
+    "form_institution_new": "New institution…",
+    "form_institution_add": "Add",
+    "form_institution_synced": "Set by the connected broker.",
+    "form_institution_create_failed": "The institution could not be created.",
+    "form_institution_hint": "Its logo shows for this account when the account has none of its own."
   },
   "limits": {
     "day_left": "{{days}}d left"
@@ -977,8 +984,8 @@
     "back_to_settings": "Back to Settings",
     "back_to_tracker": "Back to spending tracker",
     "breadcrumb_aria": "Breadcrumb",
-    "import_prompt": "Have a credit-card or bank CSV? Import historical activities to seed the tracker.",
-    "import_csv": "Import CSV",
+    "import_prompt": "Have a credit-card or bank CSV or Excel file? Import historical activities to seed the tracker.",
+    "import_csv": "Import from file",
     "section_sources": "Sources",
     "section_sources_meta": "Which accounts feed the tracker",
     "section_budgets": "Budgets",
@@ -986,7 +993,7 @@
     "section_taxonomy": "Taxonomy",
     "section_taxonomy_meta": "How transactions are classified",
     "section_automation": "Automation",
-    "section_automation_meta": "Auto-tag activities by transaction-name patterns",
+    "section_automation_meta": "Auto-tag activities by their text or payee",
     "module": {
       "tracker_status_aria": "Tracker status",
       "tracking_active": "Tracking active",
@@ -1085,10 +1092,10 @@
     "rules_overview": {
       "title": "Categorization rules",
       "load_error": "Rules could not load.",
-      "empty_description": "Auto-tag transactions by transaction-name patterns.",
+      "empty_description": "Auto-tag transactions by their text or payee.",
       "setup_cta": "Set up rules",
       "open_aria": "Open categorization rules",
-      "description": "Manage regex patterns that match merchant names to categories.",
+      "description": "Manage the rules that tag transactions by their text or payee.",
       "stat_total": "Total rules",
       "stat_regions": "Installed regions",
       "stat_custom": "Custom rules",
@@ -1181,7 +1188,7 @@
     },
     "rules": {
       "heading": "Categorization rules",
-      "text": "Automatically tag activities by transaction-name patterns. When multiple rules match, the higher-priority one wins.",
+      "text": "Automatically tag activities by their text or payee. When multiple rules match, the higher-priority one wins.",
       "load_error": "Rules could not load.",
       "rerun": "Re-run rules",
       "rerun_uncategorized": "Categorize uncategorized",
@@ -1191,7 +1198,7 @@
       "add": "Add rule",
       "error_title": "Rules could not load",
       "empty_title": "No rules yet",
-      "empty_description": "Pick a country preset above to seed common merchant rules, or create your own rules to automatically assign categories during import or on activity create.",
+      "empty_description": "Pick a country preset above to seed rules for common businesses, or create your own rules to automatically assign categories during import or on activity create.",
       "add_manually": "Add rule manually",
       "search_placeholder": "Search by rule name or pattern…",
       "search_aria": "Search rules",
@@ -1855,7 +1862,9 @@
       "events_onUpdateError": "Monitor portfolio update errors",
       "events_onSyncStart": "Monitor market sync start",
       "events_onSyncComplete": "Monitor market sync completion",
-      "network_request": "Send brokered network requests"
+      "network_request": "Send brokered network requests",
+      "external-links_openExternal": "Open pages in your browser",
+      "external-links_startRedirectFlow": "Open a sign-in page and receive its result"
     },
     "categories": {
       "accounts": {
@@ -1937,6 +1946,10 @@
       "network": {
         "name": "Network Access",
         "description": "Access to declared external HTTPS hosts through the host network broker"
+      },
+      "external-links": {
+        "name": "External Links",
+        "description": "Open pages in your browser and receive the result of a sign-in started there, only on approved network hosts"
       }
     }
   },

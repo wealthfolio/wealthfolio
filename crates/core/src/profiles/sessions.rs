@@ -239,6 +239,23 @@ mod tests {
     }
 
     #[test]
+    fn protected_sessions_expire_after_idle_even_without_a_lock() {
+        let sessions = ProfileSessions::default();
+        sessions
+            .issue("native", Uuid::new_v4(), true, None)
+            .unwrap();
+        assert!(sessions.current("native").unwrap().is_some());
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .get_mut("native")
+            .unwrap()
+            .activity = Instant::now() - PROFILE_IDLE_TIMEOUT;
+        assert!(sessions.current("native").unwrap().is_none());
+    }
+
+    #[test]
     fn expired_activity_cannot_unlock_a_session() {
         let sessions = ProfileSessions::default();
         let session = sessions

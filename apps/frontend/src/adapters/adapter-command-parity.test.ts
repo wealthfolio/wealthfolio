@@ -231,6 +231,16 @@ describe("adapter command parity", () => {
     expect(await invoke("rerun_categorization_rules", { onlyUncategorized: true })).toBe(1);
   });
 
+  it("reads several payees' matching in one request", async () => {
+    const mock = stubFetch({});
+    await invoke("get_payees_matching", { ids: ["payee/one", "payee-two"] });
+    expect(lastCall(mock)).toEqual({
+      url: "/api/v1/spending/payees/matching",
+      method: "POST",
+      body: JSON.stringify({ ids: ["payee/one", "payee-two"] }),
+    });
+  });
+
   it("links and unlinks a liability through the server's link-liability route", async () => {
     const url = "/api/v1/alternative-assets/loan%2Fone/link-liability";
 
@@ -344,6 +354,25 @@ describe("adapter command parity", () => {
       filter: { type: "all" },
       taxonomyId: "asset_classes",
       categoryId: "EQUITY",
+    });
+  });
+
+  it("routes realized sales with the scope and both period bounds", async () => {
+    const fetchMock = stubFetch({ currency: "USD", sales: [] });
+
+    await invoke("get_realized_sales", {
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
+    });
+
+    const { url, method, body } = lastCall(fetchMock);
+    expect(url).toBe("/api/v1/performance/realized-sales");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
     });
   });
 

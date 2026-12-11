@@ -48,10 +48,12 @@ mod database_backups;
 mod device_sync;
 #[cfg(feature = "device-sync")]
 pub(crate) mod device_sync_engine;
+mod entity_images;
 mod exchange_rates;
 mod goals;
 mod health;
 mod holdings;
+mod institutions;
 mod limits;
 mod market_data;
 mod net_worth;
@@ -206,6 +208,8 @@ fn app_router_with_profiles(
         .merge(exchange_rates::router())
         .merge(market_data::router())
         .merge(assets::router())
+        .merge(entity_images::router())
+        .merge(institutions::router())
         .merge(secrets::router())
         .merge(addon_network::router())
         .merge(limits::router())

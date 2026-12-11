@@ -32,4 +32,12 @@ describe("device sync settings refresh", () => {
     expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.BROKER_CONNECTIONS])).toBe(false);
     expect(shouldInvalidateAfterPortfolioUpdate(["sync", "status"])).toBe(false);
   });
+
+  it("refetches the uploaded-image index after a pull, so remote image edits show", () => {
+    expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.ENTITY_IMAGE_INDEX])).toBe(true);
+  });
+
+  it("refetches institutions after a pull, so a synced institution shows in the picker", () => {
+    expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.PLATFORMS])).toBe(true);
+  });
 });

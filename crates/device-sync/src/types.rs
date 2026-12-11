@@ -555,12 +555,17 @@ pub fn sync_entity_from_remote(entity: &str) -> Option<SyncEntity> {
         "spending_preset_rule_deletion" => Some(SyncEntity::SpendingPresetRuleDeletion),
         "spending_event" => Some(SyncEntity::SpendingEvent),
         "spending_event_type" => Some(SyncEntity::SpendingEventType),
+        "spending_payee" => Some(SyncEntity::SpendingPayee),
+        "spending_activity_payee" => Some(SyncEntity::SpendingActivityPayee),
+        "spending_payee_merge" => Some(SyncEntity::SpendingPayeeMerge),
+        "spending_subscription" => Some(SyncEntity::SpendingSubscription),
         "budget_group" => Some(SyncEntity::BudgetGroup),
         "budget_group_assignment" => Some(SyncEntity::BudgetGroupAssignment),
         "budget_target" => Some(SyncEntity::BudgetTarget),
         "budget_rollover_setting" => Some(SyncEntity::BudgetRolloverSetting),
         "addon_storage" => Some(SyncEntity::AddonStorage),
         "asset_logo" => Some(SyncEntity::AssetLogo),
+        "entity_image" => Some(SyncEntity::EntityImage),
         _ => None,
     }
 }
@@ -771,6 +776,10 @@ mod tests {
         assert_eq!(
             sync_entity_from_remote("asset_logo"),
             Some(SyncEntity::AssetLogo)
+        );
+        assert_eq!(
+            sync_entity_from_remote("entity_image"),
+            Some(SyncEntity::EntityImage)
         );
     }
 }

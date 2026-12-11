@@ -1,5 +1,6 @@
 import type { ActivityDetails, AssetResolutionInput } from "@/lib/types";
 import type { ActivityStatus } from "@/lib/constants";
+import { editableNote } from "@/lib/activity-utils";
 
 /**
  * Represents a local transaction that extends ActivityDetails with draft state
@@ -58,6 +59,7 @@ export function toLocalTransaction(activity: ActivityDetails): LocalTransaction 
   const isExternal = typeof flowMeta?.is_external === "boolean" ? flowMeta.is_external : undefined;
   return {
     ...activity,
+    comment: editableNote(activity.comment, activity),
     isNew: false,
     isExternal,
     // Capture original values for change detection during updates
@@ -171,6 +173,7 @@ interface ActivityBasePayload {
   status?: ActivityStatus;
   fxRate?: string | null;
   notes?: string | null;
+  description?: string;
   /** JSON blob for metadata, including explicit transfer and credit boundaries. */
   metadata?: string;
 }

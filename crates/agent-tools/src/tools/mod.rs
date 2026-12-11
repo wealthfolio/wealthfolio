@@ -12,6 +12,7 @@ pub mod activity_deletions;
 pub mod activity_import;
 pub mod activity_updates;
 pub mod allocation;
+pub mod allocation_drift;
 pub mod alternative_assets;
 pub mod asset_classification;
 pub mod asset_lookup;
@@ -46,7 +47,9 @@ pub mod refresh_market_data;
 pub mod spending_budgets;
 pub mod spending_events;
 pub mod spending_import_metadata;
+pub mod spending_payees;
 pub mod spending_reads;
+pub mod spending_recurring;
 pub mod spending_rule_management;
 pub mod spending_splits;
 #[cfg(test)]
@@ -61,6 +64,10 @@ pub use activities::{ActivityDto, SearchActivities, SearchActivitiesArgs, Search
 // collide with `holdings::HoldingDto`. Reach it as `allocation::HoldingDto`.
 pub use allocation::{
     AllocationDto, GetAssetAllocation, GetAssetAllocationArgs, GetAssetAllocationOutput,
+};
+pub use allocation_drift::{
+    DriftCategoryDto, DriftHoldingDto, FailedTargetDto, GetAllocationDrift, GetAllocationDriftArgs,
+    GetAllocationDriftOutput, TargetDriftDto,
 };
 pub use asset_lookup::ResolvedAssetDto;
 pub use asset_taxonomies::{
@@ -210,6 +217,7 @@ pub fn v1_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(GetPortfolios),
         Arc::new(GetNetWorth),
         Arc::new(GetContributionLimits),
+        Arc::new(GetAllocationDrift),
     ]
 }
 
@@ -305,6 +313,8 @@ pub fn spending_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(spending_reads::GetSpendingReport),
         Arc::new(spending_reads::GetSpendingInsight),
         Arc::new(spending_reads::GetEventSpendingSummaries),
+        Arc::new(spending_payees::ListPayees),
+        Arc::new(spending_recurring::GetRecurringPayments),
     ]
 }
 
@@ -313,7 +323,7 @@ pub fn spending_read_tools() -> Vec<Arc<dyn AgentTool>> {
 /// declares its own read/write scopes.
 pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
     let mut tools = spending_read_tools();
-    tools.extend::<[Arc<dyn AgentTool>; 11]>([
+    tools.extend::<[Arc<dyn AgentTool>; 19]>([
         Arc::new(spending_splits::PrepareSpendingSplits),
         Arc::new(spending_splits::CommitSpendingSplits),
         Arc::new(spending_splits::PrepareSpendingAllocationClear),
@@ -325,6 +335,14 @@ pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(spending_events::PrepareSpendingEventTag),
         Arc::new(spending_events::CommitSpendingEventTag),
         Arc::new(spending_import_metadata::PrepareSpendingImportMetadata),
+        Arc::new(spending_payees::GetPayeeSuggestions),
+        Arc::new(spending_payees::PrepareTransactionPayees),
+        Arc::new(spending_payees::CommitTransactionPayees),
+        Arc::new(spending_payees::CommitPayeeSuggestions),
+        Arc::new(spending_payees::PreparePayeeChange),
+        Arc::new(spending_payees::CommitPayeeChange),
+        Arc::new(spending_recurring::PrepareRecurringPaymentChange),
+        Arc::new(spending_recurring::CommitRecurringPaymentChange),
     ]);
     tools
 }
@@ -457,6 +475,7 @@ mod tests {
                 "get_portfolios",
                 "get_net_worth",
                 "get_contribution_limits",
+                "get_allocation_drift",
             ]
         );
     }

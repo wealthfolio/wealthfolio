@@ -100,3 +100,4 @@ wealthfolio-spending = { path = "crates/spending" }
 wealthfolio-agent-tools = { path = "crates/agent-tools" }
 wealthfolio-mcp = { path = "crates/wealthfolio-mcp" }
 wealthfolio-portfolio-engine = { path = "crates/portfolio-engine" }
+wealthfolio-statement-import = { path = "crates/statement-import" }

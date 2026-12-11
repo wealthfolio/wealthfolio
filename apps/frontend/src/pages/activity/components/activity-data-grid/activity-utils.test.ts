@@ -107,6 +107,46 @@ describe("activity-utils", () => {
     ).toBe(true);
   });
 
+  it("does not count opening a blank description as a change", () => {
+    // The cell shows "" for a row without one and saves that on Tab.
+    expect(valuesAreEqual("description", null, "")).toBe(true);
+    expect(valuesAreEqual("description", undefined, "")).toBe(true);
+    expect(valuesAreEqual("description", "CARD TESCO", "")).toBe(false);
+  });
+
+  it("saves an edited or cleared description and leaves out one the row does not have", () => {
+    const save = (description: string | null | undefined, edit?: string | null) => {
+      let row = createMockTransaction({ description });
+      if (edit !== undefined) {
+        row = applyTransactionUpdate({
+          transaction: row,
+          field: "description",
+          value: edit,
+          accountLookup: new Map(),
+          assetCurrencyLookup: new Map(),
+          fallbackCurrency: "USD",
+          resolveTransactionCurrency: () => "USD",
+        });
+      }
+      return buildSavePayload(
+        [row],
+        new Set([row.id]),
+        new Set(),
+        () => "USD",
+        new Map(),
+        new Map(),
+        "USD",
+      ).updates[0].description;
+    };
+    expect(TRACKED_FIELDS).toContain("description");
+    expect(save("CARD  TESCO 3021 ")).toBe("CARD  TESCO 3021 ");
+    expect(save("CARD TESCO 3021", "Tesco")).toBe("Tesco");
+    expect(save("CARD TESCO 3021", "")).toBe("");
+    expect(save("CARD TESCO 3021", null)).toBe("");
+    expect(save(null)).toBeUndefined();
+    expect(save(undefined)).toBeUndefined();
+  });
+
   it("routes paired cash account/currency edits through the pair editor, including paste/clear", () => {
     const previous = createMockTransaction({
       activityType: ActivityType.TRANSFER_OUT,

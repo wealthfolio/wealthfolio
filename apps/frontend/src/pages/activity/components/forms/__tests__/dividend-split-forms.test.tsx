@@ -67,6 +67,7 @@ vi.mock("../fields", () => ({
       />
     </div>
   ),
+  DescriptionInput: () => null,
   NotesInput: ({ name, label }: { name: string; label: string }) => (
     <div>
       <label htmlFor={name}>{label}</label>

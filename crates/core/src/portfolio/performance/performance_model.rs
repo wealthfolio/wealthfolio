@@ -307,14 +307,23 @@ pub struct PerformanceRisk {
     pub trough_date: Option<NaiveDate>,
     pub recovery_date: Option<NaiveDate>,
     pub drawdown_duration_days: Option<i64>,
-    /// Annualised return divided by the depth of the maximum drawdown.
+    /// Annualised return divided by the depth of the maximum drawdown as
+    /// reported.
     pub calmar_ratio: Option<Decimal>,
     /// Annualised return divided by annualised volatility, with a zero
-    /// risk-free rate.
+    /// risk-free rate. The return is the compounded one reported beside it,
+    /// not the mean of the period returns, and the volatility is of log
+    /// returns, so it can be negative while the mean period return is
+    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// volatility without one of the returns.
     pub sharpe_ratio: Option<Decimal>,
     /// Annualised return divided by annualised downside deviation: losses
     /// below zero only, the target a zero risk-free rate implies.
     pub sortino_ratio: Option<Decimal>,
+    /// Why each ratio above is absent, as a code the frontend localises.
+    pub calmar_unavailable_reason: Option<RiskRatioNote>,
+    pub sharpe_unavailable_reason: Option<RiskRatioNote>,
+    pub sortino_unavailable_reason: Option<RiskRatioNote>,
     /// Number of return observations in the series the figures above were
     /// computed from. Volatility, and so Sharpe and Sortino, use the same
     /// observations less any loss of 100% or more, which has no log return.
@@ -354,6 +363,24 @@ impl PerformanceDataQuality {
             not_applicable_reasons: vec![reason.into()],
         }
     }
+}
+
+/// Why a risk ratio is absent.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RiskRatioNote {
+    /// The period is too short to annualise its return.
+    UnderAYear,
+    /// The period's return, or the returns the deviations use, are incomplete.
+    IncompleteHistory,
+    /// Calmar: no drawdown to divide by.
+    NoDrawdown,
+    /// Sharpe: the returns do not vary.
+    NoVolatility,
+    /// Sortino: no return was a loss.
+    NoLosses,
+    /// Sharpe and Sortino: a loss of 100% or more.
+    TotalLoss,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
