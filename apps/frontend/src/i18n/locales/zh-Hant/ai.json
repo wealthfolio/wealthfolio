@@ -723,6 +723,7 @@
     "noPayees": "沒有相符的收款方。",
     "recurringTitle": "定期付款",
     "recurringSubtitle": "有效項目的每月金額，以基礎貨幣計",
+    "recurringSubtitleByCurrency": "有效項目的每月金額，缺少匯率時按貨幣分列",
     "noRecurring": "還沒有定期付款。",
     "perMonth": "每月 {{amount}}",
     "proposalsTitle": "已發現，尚未確認",

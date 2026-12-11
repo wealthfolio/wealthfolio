@@ -723,6 +723,7 @@
     "noPayees": "No payees match.",
     "recurringTitle": "Recurring payments",
     "recurringSubtitle": "Active ones per month, in the base currency",
+    "recurringSubtitleByCurrency": "Active ones per month, by currency where a rate is missing",
     "noRecurring": "No recurring payments yet.",
     "perMonth": "{{amount}} a month",
     "proposalsTitle": "Found, not confirmed yet",

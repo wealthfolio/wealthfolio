@@ -705,6 +705,7 @@
     "noPayees": "没有匹配的收款方。",
     "recurringTitle": "定期付款",
     "recurringSubtitle": "有效项目的每月金额，以基础货币计",
+    "recurringSubtitleByCurrency": "有效项目的每月金额，缺少汇率时按货币分列",
     "noRecurring": "还没有定期付款。",
     "perMonth": "每月 {{amount}}",
     "proposalsTitle": "已发现，尚未确认",

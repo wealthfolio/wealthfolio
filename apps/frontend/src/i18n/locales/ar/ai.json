@@ -903,6 +903,7 @@
     "noPayees": "لا يوجد مستفيدون مطابقون.",
     "recurringTitle": "الدفعات المتكررة",
     "recurringSubtitle": "النشطة شهريًا، بالعملة الأساسية",
+    "recurringSubtitleByCurrency": "النشطة شهريًا، بكل عملة عند غياب سعر الصرف",
     "noRecurring": "لا توجد دفعات متكررة بعد.",
     "perMonth": "{{amount}} شهريًا",
     "proposalsTitle": "مكتشفة، لم تُؤكَّد بعد",

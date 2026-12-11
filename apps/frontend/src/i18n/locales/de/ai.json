@@ -723,6 +723,7 @@
     "noPayees": "Keine passenden Empfänger.",
     "recurringTitle": "Wiederkehrende Zahlungen",
     "recurringSubtitle": "Aktive pro Monat, in der Basiswährung",
+    "recurringSubtitleByCurrency": "Aktive pro Monat, je Währung, wo ein Kurs fehlt",
     "noRecurring": "Noch keine wiederkehrenden Zahlungen.",
     "perMonth": "{{amount}} pro Monat",
     "proposalsTitle": "Erkannt, noch nicht bestätigt",

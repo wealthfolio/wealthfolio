@@ -467,6 +467,11 @@ describe("payee and recurring read cards", () => {
     // The new price its payments moved to, as in the totals.
     expect(screen.getByText("$17.99")).toBeInTheDocument();
     expect(screen.getByText(/\$100\.00 \+ €50\.00/)).toBeInTheDocument();
+    // So the subtitle doesn't call those amounts the base currency.
+    expect(
+      screen.getByText("Active ones per month, by currency where a rate is missing"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Active ones per month, in the base currency")).toBeNull();
     expect(screen.getByText("Paused")).toBeInTheDocument();
     expect(screen.getByText("Found, not confirmed yet")).toBeInTheDocument();
     expect(screen.getByText("Apple")).toBeInTheDocument();

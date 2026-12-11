@@ -705,6 +705,7 @@
     "noPayees": "一致する支払先はありません。",
     "recurringTitle": "定期支払い",
     "recurringSubtitle": "有効なものの月額（基準通貨）",
+    "recurringSubtitleByCurrency": "有効なものの月額（為替レートがない場合は通貨別）",
     "noRecurring": "定期支払いはまだありません。",
     "perMonth": "月{{amount}}",
     "proposalsTitle": "検出済み・未確定",

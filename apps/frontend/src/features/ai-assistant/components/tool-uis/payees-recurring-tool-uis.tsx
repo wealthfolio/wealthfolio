@@ -226,7 +226,12 @@ export function RecurringPaymentsContentImpl({
     <SpendingCard
       title={title}
       icon={<Icons.Repeat className={cardIcon} />}
-      subtitle={t("ai:spendingCards.recurringSubtitle")}
+      subtitle={t(
+        // A total with no exchange rate is shown in its own currencies.
+        totals.some((total) => total.monthly === null)
+          ? "ai:spendingCards.recurringSubtitleByCurrency"
+          : "ai:spendingCards.recurringSubtitle",
+      )}
     >
       {subscriptions.length === 0 && proposals.length === 0 ? (
         <p className="text-muted-foreground py-2 text-xs">{t("ai:spendingCards.noRecurring")}</p>
