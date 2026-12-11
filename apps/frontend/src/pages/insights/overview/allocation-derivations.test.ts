@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountTreeWeights,
   computeValueStrip,
-  hasCompleteHoldingValues,
+  isValueStripUnavailable,
   valueStripFromCurrentSummary,
 } from "./allocation-derivations";
 
@@ -89,7 +89,7 @@ describe("allocation dashboard derivations", () => {
     expect(computeValueStrip([], []).unrealizedPnl).toBe(0);
   });
 
-  it("treats a holding without a base value as unknown, not zero", () => {
+  describe("value strip availability", () => {
     const priced = holding({
       id: "stock",
       accountId: "a",
@@ -106,19 +106,53 @@ describe("allocation dashboard derivations", () => {
       localValue: 0,
       baseValue: 0,
     });
-    const unpriced = holding({
+    const unpriced = {
+      ...priced,
       id: "unpriced",
-      accountId: "a",
-      holdingType: "security",
-      localCurrency: "USD",
-      localValue: 0,
-      baseValue: 0,
-    });
-    unpriced.marketValue = { local: null, base: null };
+      marketValue: { local: null, base: null },
+    } as Holding;
+    const filtered = {
+      summaryStatus: "complete" as const,
+      isTypeFiltered: true,
+      isHoldingsResponseComplete: true,
+    };
 
-    expect(hasCompleteHoldingValues([priced, worthless])).toBe(true);
-    expect(hasCompleteHoldingValues([priced, unpriced])).toBe(false);
-    expect(hasCompleteHoldingValues([])).toBe(true);
+    it("marks a filtered strip unavailable for a selected unpriced holding under a complete summary", () => {
+      expect(isValueStripUnavailable({ ...filtered, holdings: [priced, unpriced] })).toBe(true);
+    });
+
+    it("marks a filtered strip unavailable when the holdings response misses an account", () => {
+      expect(
+        isValueStripUnavailable({
+          ...filtered,
+          isHoldingsResponseComplete: false,
+          holdings: [priced],
+        }),
+      ).toBe(true);
+    });
+
+    it("keeps genuine zero values and empty complete responses available", () => {
+      expect(isValueStripUnavailable({ ...filtered, holdings: [priced, worthless] })).toBe(false);
+      expect(isValueStripUnavailable({ ...filtered, holdings: [] })).toBe(false);
+    });
+
+    it("leaves an unfiltered strip to the valuation summary", () => {
+      expect(
+        isValueStripUnavailable({
+          ...filtered,
+          isTypeFiltered: false,
+          isHoldingsResponseComplete: false,
+          holdings: [unpriced],
+        }),
+      ).toBe(false);
+      expect(
+        isValueStripUnavailable({
+          ...filtered,
+          summaryStatus: "partialUnpriced",
+          holdings: [priced],
+        }),
+      ).toBe(true);
+    });
   });
 
   it("keeps P&L unavailable when a non-cash holding lacks performance", () => {
