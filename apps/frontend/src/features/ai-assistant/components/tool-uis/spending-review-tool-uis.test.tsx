@@ -174,6 +174,13 @@ describe("payee change card", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Merged" })).toBeDisabled();
 
+    // A retry that fails again keeps the notice and its button.
+    mocks.updateResult.mockRejectedValueOnce(new Error("still not stored"));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("Saved, but this chat couldn't be updated.")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.updateResult).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeEnabled();
+
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
       expect(
@@ -181,8 +188,8 @@ describe("payee change card", () => {
       ).not.toBeInTheDocument(),
     );
     expect(mocks.mergePayee).toHaveBeenCalledTimes(1);
-    expect(mocks.updateResult).toHaveBeenCalledTimes(2);
-    expect(mocks.updateResult.mock.calls[1][0]).toEqual(mocks.updateResult.mock.calls[0][0]);
+    expect(mocks.updateResult).toHaveBeenCalledTimes(3);
+    expect(mocks.updateResult.mock.calls[2][0]).toEqual(mocks.updateResult.mock.calls[0][0]);
   });
 
   it("can't be saved while its message is still streaming", () => {
