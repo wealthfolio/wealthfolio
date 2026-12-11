@@ -31,6 +31,13 @@ fn core_to_ai_error(e: CoreError) -> AiError {
     AiError::Core(e)
 }
 
+fn ai_to_core_error(e: AiError) -> CoreError {
+    match e {
+        AiError::InvalidInput(msg) => CoreError::Validation(ValidationError::InvalidInput(msg)),
+        _ => CoreError::Database(DatabaseError::QueryFailed(e.to_string())),
+    }
+}
+
 // ============================================================================
 // Repository Implementation
 // ============================================================================
@@ -355,30 +362,50 @@ impl ChatRepositoryTrait for AiChatRepository {
             .collect::<ChatRepositoryResult<Vec<_>>>()
     }
 
-    async fn update_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage> {
-        let message_id = message.id.clone();
-        let content_json = convert_content_to_json(&message.content)?;
+    async fn patch_tool_result(
+        &self,
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> ChatRepositoryResult<Option<ChatMessage>> {
+        let thread_id = thread_id.to_string();
+        let tool_call_id = tool_call_id.to_string();
 
+        // Read and write in one writer transaction: a message read beforehand
+        // could be stale by the time it is written back, dropping another patch.
         self.writer
-            .exec_tx(move |tx| -> CoreResult<ChatMessage> {
-                diesel::update(ai_messages::table.find(&message_id))
-                    .set(ai_messages::content_json.eq(&content_json))
-                    .execute(tx.conn())
+            .exec_tx(move |tx| -> CoreResult<Option<ChatMessage>> {
+                let messages_db = ai_messages::table
+                    .filter(ai_messages::thread_id.eq(&thread_id))
+                    .order(ai_messages::created_at.asc())
+                    .load::<AiMessageDB>(tx.conn())
                     .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
 
-                let db = ai_messages::table
-                    .find(&message_id)
-                    .first::<AiMessageDB>(tx.conn())
-                    .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
-
-                tx.update(&db)?;
-
-                db_to_message(&db).map_err(|e| match e {
-                    AiError::InvalidInput(msg) => {
-                        CoreError::Validation(ValidationError::InvalidInput(msg))
+                for message_db in &messages_db {
+                    let mut message = db_to_message(message_db).map_err(ai_to_core_error)?;
+                    if !message.patch_tool_result(&tool_call_id, &patch) {
+                        continue;
                     }
-                    _ => CoreError::Database(DatabaseError::QueryFailed(e.to_string())),
-                })
+                    let content_json =
+                        convert_content_to_json(&message.content).map_err(ai_to_core_error)?;
+                    diesel::update(ai_messages::table.find(&message.id))
+                        .set(ai_messages::content_json.eq(&content_json))
+                        .execute(tx.conn())
+                        .map_err(|e| {
+                            CoreError::Database(DatabaseError::QueryFailed(e.to_string()))
+                        })?;
+
+                    let db = ai_messages::table
+                        .find(&message.id)
+                        .first::<AiMessageDB>(tx.conn())
+                        .map_err(|e| {
+                            CoreError::Database(DatabaseError::QueryFailed(e.to_string()))
+                        })?;
+                    tx.update(&db)?;
+
+                    return Ok(Some(message));
+                }
+                Ok(None)
             })
             .await
             .map_err(core_to_ai_error)

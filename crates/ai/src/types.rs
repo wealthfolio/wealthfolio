@@ -455,6 +455,34 @@ impl ChatMessage {
     pub fn get_text(&self) -> String {
         self.content.get_text_content()
     }
+
+    /// Merges an object `patch` into the result of `tool_call_id`, in its data
+    /// and its meta. Returns false when this message has no such result.
+    pub fn patch_tool_result(&mut self, tool_call_id: &str, patch: &serde_json::Value) -> bool {
+        let Some((data, meta)) = self.content.parts.iter_mut().find_map(|part| match part {
+            ChatMessagePart::ToolResult {
+                tool_call_id: id,
+                data,
+                meta,
+                ..
+            } if id == tool_call_id => Some((data, meta)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if let serde_json::Value::Object(patch_obj) = patch {
+            if let serde_json::Value::Object(data_obj) = data {
+                for (key, value) in patch_obj {
+                    data_obj.insert(key.clone(), value.clone());
+                }
+            }
+            // Also store in meta for easier access
+            for (key, value) in patch_obj {
+                meta.insert(key.clone(), value.clone());
+            }
+        }
+        true
+    }
 }
 
 /// Structured message content with versioning.
@@ -620,7 +648,15 @@ pub trait ChatRepositoryTrait: Send + Sync {
     async fn create_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage>;
     fn get_message(&self, message_id: &str) -> ChatRepositoryResult<Option<ChatMessage>>;
     fn get_messages_by_thread(&self, thread_id: &str) -> ChatRepositoryResult<Vec<ChatMessage>>;
-    async fn update_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage>;
+    /// Merges `patch` into the result of `tool_call_id` in a stored message of
+    /// the thread, reading and writing in one step so that concurrent patches to
+    /// one message all land. Returns `None` while no stored message has it.
+    async fn patch_tool_result(
+        &self,
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> ChatRepositoryResult<Option<ChatMessage>>;
 
     // Tag operations
     async fn add_tag(&self, thread_id: &str, tag: &str) -> ChatRepositoryResult<()>;

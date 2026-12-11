@@ -1208,17 +1208,19 @@ impl crate::types::ChatRepositoryTrait for MockChatRepository {
             .unwrap_or_default())
     }
 
-    async fn update_message(
+    async fn patch_tool_result(
         &self,
-        message: crate::types::ChatMessage,
-    ) -> crate::types::ChatRepositoryResult<crate::types::ChatMessage> {
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> crate::types::ChatRepositoryResult<Option<crate::types::ChatMessage>> {
         let mut messages = self.messages.write().unwrap();
-        if let Some(msgs) = messages.get_mut(&message.thread_id) {
-            if let Some(pos) = msgs.iter().position(|m| m.id == message.id) {
-                msgs[pos] = message.clone();
-            }
-        }
-        Ok(message)
+        Ok(messages.get_mut(thread_id).and_then(|msgs| {
+            msgs.iter_mut().find_map(|msg| {
+                msg.patch_tool_result(tool_call_id, &patch)
+                    .then(|| msg.clone())
+            })
+        }))
     }
 
     async fn add_tag(
