@@ -6,6 +6,7 @@ import {
 } from "./loan-error-text";
 import { useLoanSchedulePreview } from "../hooks/use-loan-calculation";
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { parseLocalDate } from "@/lib/utils";
 import { LoanInterestMethodSelect } from "./loan-interest-method-select";
 import { useState, useMemo, useCallback, useEffect, useId } from "react";
@@ -469,9 +470,23 @@ export function AlternativeAssetQuickAddModal({
   };
 
   const isSubmitting = createMutation.isPending;
+  const isMobile = useIsMobileViewport();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        // Escape (Android's Back) on a phone's details step goes back to the kind
+        // step, as the footer's Back does, instead of closing the dialog.
+        const canStepBack = isMobile && step === 2 && allowKindChange && !isSubmitting;
+        if (!next && details.reason === "escape-key" && canStepBack) {
+          details.cancel();
+          setStep(1);
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="flex flex-col gap-0 overflow-hidden p-0 [--overlay-max-height:90dvh] sm:max-w-140"
         mobileClassName="flex flex-col"
