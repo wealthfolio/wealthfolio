@@ -2548,6 +2548,9 @@ mod tests {
         async fn import_taxonomy_json(&self, _json_str: &str) -> Result<Taxonomy> {
             unimplemented!("unused in holdings service tests")
         }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> Result<Taxonomy> {
+            unimplemented!("unused in holdings service tests")
+        }
 
         fn export_taxonomy_json(&self, _id: &str) -> Result<String> {
             unimplemented!("unused in holdings service tests")

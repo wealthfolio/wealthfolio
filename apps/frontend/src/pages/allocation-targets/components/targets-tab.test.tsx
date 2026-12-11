@@ -8,11 +8,21 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AllocationTarget, AllocationTargetConstraint, Holding } from "@/lib/types";
 import { TargetsTab } from "./targets-tab";
 
-const { saveConstraints, saveTarget, holdingsRef } = vi.hoisted(() => ({
-  saveConstraints: vi.fn(),
-  saveTarget: vi.fn(),
-  holdingsRef: { current: [] as Holding[] },
-}));
+const { saveConstraints, saveTarget, holdingsRef, taxonomyRef, editorCategoriesRef } = vi.hoisted(
+  () => ({
+    saveConstraints: vi.fn(),
+    saveTarget: vi.fn(),
+    holdingsRef: { current: [] as Holding[] },
+    taxonomyRef: {
+      current: null as null | {
+        id: string;
+        name: string;
+        categories: { id: string; name: string; parentId: string | null }[];
+      },
+    },
+    editorCategoriesRef: { current: [] as { id: string }[] },
+  }),
+);
 
 const target: AllocationTarget = {
   id: "target-1",
@@ -49,7 +59,7 @@ const weights = [{ categoryId: "equity", targetBps: 10000, isLocked: false }];
 
 vi.mock("@/hooks/use-taxonomies", () => ({
   useTaxonomies: () => ({ data: [taxonomy] }),
-  useTaxonomy: () => ({ data: taxonomy, isLoading: false }),
+  useTaxonomy: () => ({ data: taxonomyRef.current ?? taxonomy, isLoading: false }),
 }));
 vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({ accounts: [{ id: "account-1", name: "New account", isActive: true }] }),
@@ -69,12 +79,44 @@ vi.mock("../hooks/use-allocation-target-mutations", () => ({
 vi.mock("../hooks/use-target-constraints", () => ({
   useTargetConstraints: () => ({ constraints: [existing], isLoading: false, saveConstraints }),
 }));
-vi.mock("./target-weight-editor", () => ({ TargetWeightEditor: () => null }));
+vi.mock("./target-weight-editor", () => ({
+  TargetWeightEditor: ({ categories }: { categories: { id: string }[] }) => {
+    editorCategoriesRef.current = categories;
+    return null;
+  },
+}));
 vi.mock("@/components/account-filter-selector", () => ({ AccountScopeSelector: () => null }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   holdingsRef.current = [];
+  taxonomyRef.current = null;
+});
+
+it.each([
+  ["custom_groups", ["commodities", "gold"]],
+  ["asset_classes", ["commodities"]],
+])("offers %s's nested categories as targets only when it is flat", (taxonomyId, expected) => {
+  taxonomyRef.current = {
+    id: taxonomyId,
+    name: "Groups",
+    categories: [
+      { id: "commodities", name: "Commodities", parentId: null },
+      { id: "gold", name: "Gold", parentId: "commodities" },
+    ],
+  };
+  render(
+    <TooltipProvider>
+      <TargetsTab
+        targets={[{ ...target, taxonomyId }]}
+        selectedTargetId={target.id}
+        accountScope={{ type: "all" }}
+        onTargetChange={vi.fn()}
+      />
+    </TooltipProvider>,
+  );
+
+  expect(editorCategoriesRef.current.map((category) => category.id)).toEqual(expected);
 });
 
 it("can protect a known holding even when its market value is unavailable", async () => {

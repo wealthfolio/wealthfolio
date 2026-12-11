@@ -3287,6 +3287,13 @@ mod tests {
         async fn import_taxonomy_json(&self, _: &str) -> wealthfolio_core::Result<Taxonomy> {
             unimplemented!()
         }
+        async fn merge_taxonomy_json(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> wealthfolio_core::Result<Taxonomy> {
+            unimplemented!()
+        }
         fn export_taxonomy_json(&self, _: &str) -> wealthfolio_core::Result<String> {
             unimplemented!()
         }

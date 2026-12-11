@@ -189,6 +189,18 @@ impl Error {
                 "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT",
                 crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT,
             ),
+            Self::Validation(ValidationError::WeightedCategoryMove) => PublicError::new(
+                "WEIGHTED_CATEGORY_MOVE",
+                crate::taxonomies::WEIGHTED_CATEGORY_MOVE,
+            ),
+            Self::Validation(ValidationError::DuplicateCategoryKey(_)) => PublicError::new(
+                "duplicate_category_key",
+                "A category key appears more than once in the file. Make each key unique, then import again.",
+            ),
+            Self::Validation(ValidationError::AmbiguousCategoryKey(_)) => PublicError::new(
+                "ambiguous_category_key",
+                "A category key in the file matches more than one category in this classification, so the file cannot be merged into it. Import it as a new classification instead.",
+            ),
             // Closed refusals with fixed text: the upload step shows them.
             Self::Validation(ValidationError::SpreadsheetPasswordProtected) => PublicError::new(
                 SPREADSHEET_PASSWORD_PROTECTED,
@@ -465,6 +477,21 @@ pub enum ValidationError {
     /// A save would put an alternative asset in an account.
     #[error("{}", crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT)]
     AlternativeAssetNotInAccount,
+
+    /// A move would put a category a target weights beneath another, where
+    /// targets weight top-level categories only.
+    #[error("{}", crate::taxonomies::WEIGHTED_CATEGORY_MOVE)]
+    WeightedCategoryMove,
+
+    /// A taxonomy file repeats a category key. The key comes from the user's
+    /// file, so only the desktop message, not the public one, repeats it.
+    #[error("The key \"{0}\" appears more than once in the file")]
+    DuplicateCategoryKey(String),
+
+    /// A key in a taxonomy file matches more than one category of the
+    /// classification it is merged into, so the match is ambiguous.
+    #[error("The key \"{0}\" names more than one category in this classification")]
+    AmbiguousCategoryKey(String),
 
     /// An import file is an encrypted Excel workbook.
     #[error("{SPREADSHEET_PASSWORD_PROTECTED_MESSAGE}")]
@@ -751,6 +778,38 @@ mod public_error_tests {
             )),
             "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT"
         );
+    }
+
+    #[test]
+    fn public_errors_explain_a_refused_weighted_category_move() {
+        let error = Error::Validation(ValidationError::WeightedCategoryMove).public_error();
+        assert_eq!(error.error_code, "WEIGHTED_CATEGORY_MOVE");
+        assert_eq!(error.message, crate::taxonomies::WEIGHTED_CATEGORY_MOVE);
+        // The desktop command passes the code, which the form recognises.
+        assert_eq!(
+            String::from(Error::Validation(ValidationError::WeightedCategoryMove)),
+            "WEIGHTED_CATEGORY_MOVE"
+        );
+    }
+
+    #[test]
+    fn a_repeated_or_ambiguous_category_key_is_explained_without_echoing_the_key() {
+        for (error, code) in [
+            (
+                ValidationError::DuplicateCategoryKey("gold".into()),
+                "duplicate_category_key",
+            ),
+            (
+                ValidationError::AmbiguousCategoryKey("gold".into()),
+                "ambiguous_category_key",
+            ),
+        ] {
+            let error = Error::Validation(error);
+            assert!(error.to_string().contains("\"gold\""));
+            let public = error.public_error();
+            assert_eq!(public.error_code, code);
+            assert!(!public.message.contains("gold"));
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::errors::{Error as CoreError, Result as CoreResult, ValidationError};
-use crate::taxonomies::{Category, TaxonomyServiceTrait};
+use crate::taxonomies::{Category, TaxonomyServiceTrait, TOP_LEVEL_TARGET_TAXONOMY_IDS};
 
 use super::model::{
     AllocationTarget, AllocationTargetConstraint, AllocationTargetWeight, BandType,
@@ -166,11 +166,15 @@ impl AllocationTargetService {
         Ok(())
     }
 
-    fn validate_weight_categories_for_taxonomy(
+    /// Checks every weight names a category the target can weight, and drops a 0%
+    /// one on a category that can no longer take it, such as one moved beneath
+    /// another: the editor saves a 0% weight for every top-level category, and it
+    /// carries no allocation.
+    fn targetable_weights(
         &self,
         taxonomy_id: &str,
-        weights: &[NewAllocationTargetWeight],
-    ) -> CoreResult<()> {
+        weights: Vec<NewAllocationTargetWeight>,
+    ) -> CoreResult<Vec<NewAllocationTargetWeight>> {
         let taxonomy = self
             .taxonomy_service
             .get_taxonomy(taxonomy_id)?
@@ -182,7 +186,18 @@ impl AllocationTargetService {
         }
 
         let valid_ids = Self::targetable_category_ids(taxonomy_id, &taxonomy.categories);
-        for weight in weights {
+        let weights: Vec<_> = weights
+            .into_iter()
+            .filter(|weight| {
+                weight.target_bps != 0
+                    || valid_ids.contains(weight.category_id.as_str())
+                    || !taxonomy
+                        .categories
+                        .iter()
+                        .any(|category| category.id == weight.category_id)
+            })
+            .collect();
+        for weight in &weights {
             if !valid_ids.contains(weight.category_id.as_str()) {
                 return Err(CoreError::Validation(ValidationError::InvalidInput(
                     if Self::requires_top_level_target_weights(taxonomy_id) {
@@ -200,14 +215,11 @@ impl AllocationTargetService {
             }
         }
 
-        Ok(())
+        Ok(weights)
     }
 
     fn requires_top_level_target_weights(taxonomy_id: &str) -> bool {
-        matches!(
-            taxonomy_id,
-            "asset_classes" | "industries_gics" | "regions" | "instrument_type"
-        )
+        TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id)
     }
 
     fn targetable_category_ids<'a>(
@@ -425,7 +437,7 @@ impl AllocationTargetServiceTrait for AllocationTargetService {
             .repository
             .get_target(target_id)?
             .ok_or_else(|| Self::target_not_found(target_id))?;
-        self.validate_weight_categories_for_taxonomy(&target.taxonomy_id, &weights)?;
+        let weights = self.targetable_weights(&target.taxonomy_id, weights)?;
 
         debug!(
             "Saving {} weights for allocation target {}",
@@ -448,7 +460,7 @@ impl AllocationTargetServiceTrait for AllocationTargetService {
     ) -> CoreResult<SaveAllocationTargetResult> {
         validate_new_target(&input)?;
         validate_weights_sum(&weights)?;
-        self.validate_weight_categories_for_taxonomy(&input.taxonomy_id, &weights)?;
+        let weights = self.targetable_weights(&input.taxonomy_id, weights)?;
 
         let existing = if let Some(target_id) = id.as_deref() {
             Some(
@@ -724,7 +736,10 @@ mod tests {
         fn get_taxonomy(&self, id: &str) -> CoreResult<Option<TaxonomyWithCategories>> {
             Ok(Some(TaxonomyWithCategories {
                 taxonomy: taxonomy(id),
-                categories: Vec::new(),
+                categories: vec![
+                    category("EQUITY", None),
+                    category("US_EQUITY", Some("EQUITY")),
+                ],
             }))
         }
 
@@ -794,6 +809,9 @@ mod tests {
         }
 
         async fn import_taxonomy_json(&self, _json_str: &str) -> CoreResult<Taxonomy> {
+            Ok(taxonomy("taxonomy-1"))
+        }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> CoreResult<Taxonomy> {
             Ok(taxonomy("taxonomy-1"))
         }
 
@@ -908,6 +926,54 @@ mod tests {
         assert_eq!(weights[0].target_id, "target-1");
         assert_eq!(weights[0].taxonomy_id, "regions");
         assert_eq!(weights[0].category_id, "North_America");
+    }
+
+    fn new_weight(category_id: &str, target_bps: i32) -> NewAllocationTargetWeight {
+        NewAllocationTargetWeight {
+            category_id: category_id.to_string(),
+            target_bps,
+            is_locked: false,
+            is_required: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_0_percent_weight_on_a_nested_category_is_dropped_not_refused() {
+        let service = AllocationTargetService::new(
+            Arc::new(MockAllocationTargetRepository {
+                target: target("asset_classes"),
+                weights: vec![],
+            }),
+            Arc::new(MockTaxonomyService),
+        );
+
+        // The editor still holds a 0% weight for a category since moved beneath
+        // another; it carries no allocation, so the save goes ahead without it.
+        let saved = service
+            .save_target_with_weights(
+                None,
+                target_input("asset_classes"),
+                vec![new_weight("EQUITY", 10000), new_weight("US_EQUITY", 0)],
+            )
+            .await
+            .unwrap();
+        let categories: Vec<_> = saved
+            .weights
+            .iter()
+            .map(|w| w.category_id.as_str())
+            .collect();
+        assert_eq!(categories, vec!["EQUITY"]);
+
+        // A share on it, or any weight on a category the taxonomy lacks, is refused.
+        for weights in [
+            vec![new_weight("EQUITY", 7500), new_weight("US_EQUITY", 2500)],
+            vec![new_weight("EQUITY", 10000), new_weight("MISSING", 0)],
+        ] {
+            assert!(service
+                .save_target_with_weights(None, target_input("asset_classes"), weights)
+                .await
+                .is_err());
+        }
     }
 
     #[tokio::test]

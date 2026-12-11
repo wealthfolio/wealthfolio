@@ -37,7 +37,11 @@ use super::model::{
     SyncOutboxEventDB, SyncTableStateDB,
 };
 use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_setting_key};
+use crate::taxonomies::sync::user_category_id_sql;
 use wealthfolio_core::settings::{GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY};
+use wealthfolio_core::taxonomies::{
+    is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TOP_LEVEL_TARGET_TAXONOMY_IDS,
+};
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -197,10 +201,23 @@ impl SyncRowFilter {
             },
             Self::UserTaxonomies => "is_system = 0",
             // Spending/income seed category IDs use the `cat_` prefix; user-created rows use UUIDs.
+            // In the seeded asset taxonomies only the user-created rows are user data.
             Self::SyncableTaxonomyCategories => {
-                "taxonomy_id = 'custom_groups' \
-                 OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
-                 OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') AND id NOT LIKE 'cat_%')"
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                    format!(
+                        "taxonomy_id = 'custom_groups' \
+                         OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
+                         OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') AND id NOT LIKE 'cat_%') \
+                         OR (taxonomy_id IN ({}) AND {})",
+                        EXTENSIBLE_SYSTEM_TAXONOMY_IDS
+                            .iter()
+                            .map(|id| format!("'{id}'"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        user_category_id_sql("id")
+                    )
+                });
+                FILTER.as_str()
             }
             Self::UserModifiedBudgetGroups | Self::UserModifiedBudgetGroupAssignments => {
                 "is_system = 0 OR updated_at != created_at"
@@ -2163,7 +2180,7 @@ fn is_syncable_system_taxonomy_id(taxonomy_id: &str) -> bool {
     matches!(
         taxonomy_id,
         "custom_groups" | "spending_categories" | "income_sources" | "savings_categories"
-    )
+    ) || EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id)
 }
 
 fn sql_string_list(values: &[String]) -> String {
@@ -2444,6 +2461,87 @@ fn model_to_sql_fields<T: serde::Serialize>(
     Ok(fields)
 }
 
+/// Where a target weights top-level categories only, a local move beneath
+/// another is refused for a category a target gives a share above 0%. Two
+/// devices can still cross, one moving a category while the other gives it a
+/// share, and the bundle and the weight may replay in either order. So after
+/// either is applied, such a category goes back to the top level, where the
+/// refused move would have left it. Every device replaying the same events does
+/// the same after each one, however they are split into pages, so none needs
+/// telling; a 0% weight on a nested category is left for the next target save
+/// to drop.
+fn lift_shared_categories_to_top_level(conn: &mut SqliteConnection) -> Result<()> {
+    use crate::schema::{allocation_target_weights as weights, taxonomy_categories};
+    // Driven from the weights, so each one costs a primary-key lookup rather
+    // than every nested category costing a scan of the weights.
+    let shared: Vec<(String, String)> = weights::table
+        .inner_join(
+            taxonomy_categories::table.on(taxonomy_categories::taxonomy_id
+                .eq(weights::taxonomy_id)
+                .and(taxonomy_categories::id.eq(weights::category_id))),
+        )
+        .filter(weights::taxonomy_id.eq_any(TOP_LEVEL_TARGET_TAXONOMY_IDS.to_vec()))
+        .filter(weights::target_bps.gt(0))
+        .filter(taxonomy_categories::parent_id.is_not_null())
+        .select((taxonomy_categories::taxonomy_id, taxonomy_categories::id))
+        .distinct()
+        .load(conn)
+        .map_err(StorageError::from)?;
+
+    let mut lifted = false;
+    for (taxonomy_id, category_id) in shared {
+        if !is_user_category_id(&category_id) {
+            continue;
+        }
+        diesel::update(
+            taxonomy_categories::table
+                .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                .filter(taxonomy_categories::id.eq(&category_id)),
+        )
+        .set(taxonomy_categories::parent_id.eq(None::<String>))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+        lifted = true;
+    }
+    if lifted {
+        mark_table_incremental_applied_tx(conn, "taxonomy_categories")?;
+    }
+    Ok(())
+}
+
+/// Whether a replayed event can leave a weight on a nested category.
+fn replay_can_nest_a_weight(entity: SyncEntity) -> bool {
+    matches!(
+        entity,
+        SyncEntity::CustomTaxonomy | SyncEntity::AllocationTargetWeight
+    )
+}
+
+/// A bundle that removes a category a target weights wins over the weight, on
+/// every device and in either order: a device that had already removed it
+/// dead-letters the weight when it arrives. The weights go first, on the removed
+/// categories and the descendants their removal cascades to, as the weight's
+/// `RESTRICT` key would refuse the removal, and batch replay, which defers keys,
+/// would leave the weight orphaned. `removed` follows `taxonomy_id = ...` in a
+/// `WHERE` on `taxonomy_categories`.
+fn delete_weights_of_removed_categories(
+    conn: &mut SqliteConnection,
+    taxonomy_id: &str,
+    removed: &str,
+) -> Result<()> {
+    let sql = format!(
+        "DELETE FROM allocation_target_weights WHERE taxonomy_id = '{tid}' AND category_id IN          (WITH RECURSIVE removed(id) AS (         SELECT \"id\" FROM taxonomy_categories WHERE taxonomy_id = '{tid}'{removed}          UNION SELECT c.id FROM taxonomy_categories c JOIN removed ON c.parent_id = removed.id          WHERE c.taxonomy_id = '{tid}') SELECT id FROM removed)",
+        tid = escape_sqlite_str(taxonomy_id)
+    );
+    let deleted = diesel::sql_query(sql)
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    if deleted > 0 {
+        mark_table_incremental_applied_tx(conn, "allocation_target_weights")?;
+    }
+    Ok(())
+}
+
 /// Apply a custom taxonomy bundle event (create/update/delete).
 /// For create/update: upserts taxonomy row, upserts each category, deletes stale categories.
 /// For delete: deletes custom taxonomy rows, or only categories for seeded system taxonomies.
@@ -2456,20 +2554,34 @@ fn apply_custom_taxonomy_event(
     client_timestamp: &str,
     seq: i64,
 ) -> Result<()> {
+    // A seeded asset taxonomy's bundle carries only the user's rows, and every
+    // install ships the seeded ones, so neither a delete nor a stale-row sweep may
+    // reach them.
+    let user_rows_only = EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id);
+    let only_user_rows = |column: &str| {
+        if user_rows_only {
+            format!(" AND {}", user_category_id_sql(column))
+        } else {
+            String::new()
+        }
+    };
     match op {
         SyncOperation::Delete => {
+            let sweeps_categories = is_syncable_system_taxonomy_id(taxonomy_id);
             tombstone_spending_children_for_removed_categories(
                 conn,
                 taxonomy_id,
-                "",
+                &only_user_rows("category_id"),
                 event_id,
                 client_timestamp,
                 seq,
             )?;
-            let sql = if is_syncable_system_taxonomy_id(taxonomy_id) {
+            let sql = if sweeps_categories {
+                delete_weights_of_removed_categories(conn, taxonomy_id, &only_user_rows("\"id\""))?;
                 format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'",
-                    escape_sqlite_str(taxonomy_id)
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
+                    escape_sqlite_str(taxonomy_id),
+                    only_user_rows("\"id\"")
                 )
             } else {
                 format!(
@@ -2533,6 +2645,9 @@ fn apply_custom_taxonomy_event(
                 {
                     continue;
                 }
+                if user_rows_only && !is_user_category_id(&cat.id) {
+                    continue;
+                }
                 incoming_cat_ids.push(cat.id.clone());
                 let cat_fields = model_to_sql_fields(cat)?;
                 upsert_json_row(
@@ -2564,21 +2679,27 @@ fn apply_custom_taxonomy_event(
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
-                    "",
+                    &only_user_rows("category_id"),
                     event_id,
                     client_timestamp,
                     seq,
                 )?;
+                delete_weights_of_removed_categories(conn, taxonomy_id, &only_user_rows("\"id\""))?;
                 let sql = format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'",
-                    escape_sqlite_str(taxonomy_id)
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}'{}",
+                    escape_sqlite_str(taxonomy_id),
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
                     .map_err(StorageError::from)?;
             } else {
                 let placeholders = sql_string_list(&incoming_cat_ids);
-                let category_clause = format!("AND category_id NOT IN ({})", placeholders);
+                let category_clause = format!(
+                    "AND category_id NOT IN ({}){}",
+                    placeholders,
+                    only_user_rows("category_id")
+                );
                 tombstone_spending_children_for_removed_categories(
                     conn,
                     taxonomy_id,
@@ -2587,10 +2708,20 @@ fn apply_custom_taxonomy_event(
                     client_timestamp,
                     seq,
                 )?;
+                delete_weights_of_removed_categories(
+                    conn,
+                    taxonomy_id,
+                    &format!(
+                        " AND \"id\" NOT IN ({}){}",
+                        placeholders,
+                        only_user_rows("\"id\"")
+                    ),
+                )?;
                 let sql = format!(
-                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({})",
+                    "DELETE FROM \"taxonomy_categories\" WHERE \"taxonomy_id\" = '{}' AND \"id\" NOT IN ({}){}",
                     escape_sqlite_str(taxonomy_id),
-                    placeholders
+                    placeholders,
+                    only_user_rows("\"id\"")
                 );
                 diesel::sql_query(sql)
                     .execute(conn)
@@ -3095,6 +3226,9 @@ fn apply_remote_event_lww_tx(
         }
 
         if applied_entity_change {
+            if replay_can_nest_a_weight(entity) {
+                lift_shared_categories_to_top_level(conn)?;
+            }
             upsert_entity_metadata_tx(
                 conn,
                 entity,
@@ -12556,17 +12690,18 @@ mod tests {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
+        // Not one of the seeded taxonomies that take user categories.
         let result = repo
             .apply_remote_event_lww(
                 SyncEntity::CustomTaxonomy,
-                "instrument_type".to_string(),
+                "unlisted_system".to_string(),
                 SyncOperation::Update,
                 "evt-system-hack".to_string(),
                 "2026-03-01T00:00:00Z".to_string(),
                 1,
                 serde_json::json!({
                     "taxonomy": {
-                        "id": "instrument_type", "name": "Hacked", "color": "#000",
+                        "id": "unlisted_system", "name": "Hacked", "color": "#000",
                         "description": null, "isSystem": 1, "isSingleSelect": 0,
                         "sortOrder": 1,
                         "createdAt": "2026-03-01T00:00:00+00:00",
@@ -12581,6 +12716,467 @@ mod tests {
         assert!(
             result.unwrap_err().to_string().contains("system taxonomy"),
             "error should mention system taxonomy"
+        );
+    }
+
+    fn regions_category_rows(conn: &mut SqliteConnection) -> Vec<(String, String)> {
+        taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("regions"))
+            .select((taxonomy_categories::id, taxonomy_categories::name))
+            .order(taxonomy_categories::id.asc())
+            .load(conn)
+            .expect("load regions")
+    }
+
+    #[tokio::test]
+    async fn replay_of_a_seeded_taxonomy_bundle_changes_only_user_rows() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let seeded = regions_category_rows(&mut conn);
+        let user_id = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        // A seeded id in the payload, renamed, must be ignored like any seeded row.
+        let mut bundle = custom_taxonomy_bundle(
+            "regions",
+            &[(user_id, Some("R40")), ("R40", None)],
+            "2026-03-01T00:00:00+00:00",
+        );
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            bundle,
+        )
+        .await
+        .expect("apply regions bundle");
+
+        let mut expected = seeded.clone();
+        expected.push((user_id.to_string(), user_id.to_string()));
+        expected.sort();
+        assert_eq!(regions_category_rows(&mut conn), expected);
+
+        // An empty bundle removes the user row and leaves every seeded row.
+        let mut empty = custom_taxonomy_bundle("regions", &[], "2026-03-02T00:00:00+00:00");
+        empty["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            empty,
+        )
+        .await
+        .expect("apply empty regions bundle");
+
+        assert_eq!(regions_category_rows(&mut conn), seeded);
+    }
+
+    #[tokio::test]
+    async fn a_bundle_that_removes_a_weighted_category_removes_its_weight() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let parent = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let weighted = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e02";
+        let other = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e03";
+
+        let mut bundle = custom_taxonomy_bundle(
+            "risk_category",
+            &[(parent, None), (weighted, Some(parent)), (other, None)],
+            "2026-03-01T00:00:00+00:00",
+        );
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "risk_category".to_string(),
+            SyncOperation::Update,
+            "evt-risk-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            bundle,
+        )
+        .await
+        .expect("apply risk bundle");
+
+        // A target on this device weights the nested category.
+        conn.batch_execute(&format!(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-risk', 'Risk', 'all', 'risk_category');
+             INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('weight-risk', 'target-risk', 'risk_category', '{weighted}', 10000)"
+        ))
+        .expect("insert target weight");
+
+        // Another device's bundle no longer holds any of them. The removal wins
+        // over the weight, which goes first so its key does not refuse it.
+        let mut empty = custom_taxonomy_bundle("risk_category", &[], "2026-03-02T00:00:00+00:00");
+        empty["taxonomy"]["isSystem"] = serde_json::json!(1);
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "risk_category".to_string(),
+            SyncOperation::Update,
+            "evt-risk-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            empty,
+        )
+        .await
+        .expect("apply empty risk bundle");
+
+        let kept: Vec<String> = taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("risk_category"))
+            .filter(taxonomy_categories::id.eq_any([parent, weighted, other]))
+            .select(taxonomy_categories::id)
+            .load(&mut conn)
+            .expect("load risk categories");
+        assert!(kept.is_empty());
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count weights");
+        assert_eq!(weights, 0);
+    }
+
+    fn regions_bundle(category: &str, parent: Option<&str>, at: &str) -> serde_json::Value {
+        let mut bundle = custom_taxonomy_bundle("regions", &[(category, parent)], at);
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        bundle
+    }
+
+    fn regions_parent(conn: &mut SqliteConnection, category: &str) -> Option<String> {
+        taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq("regions"))
+            .filter(taxonomy_categories::id.eq(category))
+            .select(taxonomy_categories::parent_id)
+            .first(conn)
+            .expect("load region parent")
+    }
+
+    fn region_weight(category: &str, target_bps: i32) -> serde_json::Value {
+        serde_json::json!({
+            "id": "weight-region",
+            "targetId": "target-regions",
+            "taxonomyId": "regions",
+            "categoryId": category,
+            "targetBps": target_bps
+        })
+    }
+
+    #[tokio::test]
+    async fn a_bundle_cannot_nest_a_category_a_target_weights() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, None, "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        conn.batch_execute(&format!(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions');
+             INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('weight-region', 'target-regions', 'regions', '{region}', 10000)"
+        ))
+        .expect("insert target weight");
+
+        // Another device, not yet holding the weight, moved the category.
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-2".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            regions_bundle(region, Some("R40"), "2026-03-02T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply moving bundle");
+
+        assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    #[tokio::test]
+    async fn a_weight_on_a_nested_category_lifts_it_to_the_top_level() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        // This device moved the category before another device's weight arrived.
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        assert_eq!(regions_parent(&mut conn, region), Some("R40".to_string()));
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        repo.apply_remote_event_lww(
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            SyncOperation::Create,
+            "evt-weight-1".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            region_weight(region, 10000),
+        )
+        .await
+        .expect("apply weight");
+
+        assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    #[tokio::test]
+    async fn a_zero_weight_leaves_a_nested_category_where_it_is() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+
+        repo.apply_remote_event_lww(
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            "evt-regions-1".to_string(),
+            "2026-03-01T00:00:00Z".to_string(),
+            1,
+            regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+        )
+        .await
+        .expect("apply regions bundle");
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        // A 0% share does not hold the category at the top level, and the weight
+        // stays for the next target save to drop.
+        repo.apply_remote_event_lww(
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            SyncOperation::Create,
+            "evt-weight-1".to_string(),
+            "2026-03-02T00:00:00Z".to_string(),
+            2,
+            region_weight(region, 0),
+        )
+        .await
+        .expect("apply weight");
+
+        assert_eq!(regions_parent(&mut conn, region), Some("R40".to_string()));
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count weights");
+        assert_eq!(weights, 1);
+    }
+
+    #[tokio::test]
+    async fn a_replay_page_that_crosses_a_move_and_a_weight_lifts_the_category() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        conn.batch_execute(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('target-regions', 'Regions', 'all', 'regions')",
+        )
+        .expect("insert target");
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![
+                (
+                    SyncEntity::CustomTaxonomy,
+                    "regions".to_string(),
+                    SyncOperation::Update,
+                    "evt-regions-1".to_string(),
+                    "2026-03-01T00:00:00Z".to_string(),
+                    1,
+                    regions_bundle(region, Some("R40"), "2026-03-01T00:00:00+00:00"),
+                ),
+                (
+                    SyncEntity::AllocationTargetWeight,
+                    "weight-region".to_string(),
+                    SyncOperation::Create,
+                    "evt-weight-1".to_string(),
+                    "2026-03-02T00:00:00Z".to_string(),
+                    2,
+                    region_weight(region, 2500),
+                ),
+            ])
+            .await
+            .expect("apply page");
+
+        assert_eq!(applied, 2);
+        assert_eq!(regions_parent(&mut conn, region), None);
+    }
+
+    type ReplayEvent = (
+        SyncEntity,
+        String,
+        SyncOperation,
+        String,
+        String,
+        i64,
+        serde_json::Value,
+    );
+
+    fn region_bundle_event(seq: i64, category: Option<(&str, Option<&str>)>) -> ReplayEvent {
+        let at = format!("2026-03-0{seq}T00:00:00+00:00");
+        let mut bundle =
+            custom_taxonomy_bundle("regions", &category.into_iter().collect::<Vec<_>>(), &at);
+        bundle["taxonomy"]["isSystem"] = serde_json::json!(1);
+        (
+            SyncEntity::CustomTaxonomy,
+            "regions".to_string(),
+            SyncOperation::Update,
+            format!("evt-regions-{seq}"),
+            at,
+            seq,
+            bundle,
+        )
+    }
+
+    fn region_weight_event(seq: i64, category: &str, target_bps: i32) -> ReplayEvent {
+        (
+            SyncEntity::AllocationTargetWeight,
+            "weight-region".to_string(),
+            if seq == 1 {
+                SyncOperation::Create
+            } else {
+                SyncOperation::Update
+            },
+            format!("evt-weight-{seq}"),
+            format!("2026-03-0{seq}T00:00:00+00:00"),
+            seq,
+            region_weight(category, target_bps),
+        )
+    }
+
+    /// A fresh database with a regions target and these replay pages applied.
+    async fn replay_regions_pages(
+        pages: Vec<Vec<ReplayEvent>>,
+    ) -> (
+        Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        TestDir,
+    ) {
+        let (pool, writer, dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        get_connection(&pool)
+            .expect("conn")
+            .batch_execute(
+                "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+                 VALUES ('target-regions', 'Regions', 'all', 'regions')",
+            )
+            .expect("insert target");
+        for page in pages {
+            repo.apply_remote_events_lww_batch(page)
+                .await
+                .expect("apply page");
+        }
+        (pool, dir)
+    }
+
+    #[tokio::test]
+    async fn a_share_set_then_cleared_ends_the_same_in_one_page_or_two() {
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let events = || {
+            vec![
+                region_bundle_event(1, Some((region, Some("R40")))),
+                region_weight_event(2, region, 2500),
+                region_weight_event(3, region, 0),
+            ]
+        };
+        let mut split = events();
+        let last = split.split_off(2);
+
+        let (joined_pool, _joined) = replay_regions_pages(vec![events()]).await;
+        let (split_pool, _split) = replay_regions_pages(vec![split, last]).await;
+
+        let joined = regions_parent(&mut get_connection(&joined_pool).unwrap(), region);
+        let split = regions_parent(&mut get_connection(&split_pool).unwrap(), region);
+        assert_eq!(joined, None);
+        assert_eq!(joined, split);
+    }
+
+    #[tokio::test]
+    async fn a_removal_and_a_late_weight_end_the_same_in_either_order() {
+        let region = "0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01";
+        let added = || region_bundle_event(1, Some((region, None)));
+        let removed = || region_bundle_event(3, None);
+        let weighted = || region_weight_event(2, region, 2500);
+
+        for pages in [
+            vec![vec![added()], vec![removed()], vec![weighted()]],
+            vec![vec![added()], vec![weighted()], vec![removed()]],
+            vec![vec![added(), weighted(), removed()]],
+        ] {
+            let (pool, _dir) = replay_regions_pages(pages).await;
+            let mut conn = get_connection(&pool).unwrap();
+            let categories: i64 = taxonomy_categories::table
+                .filter(taxonomy_categories::id.eq(region))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            let weights: i64 = crate::schema::allocation_target_weights::table
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!((categories, weights), (0, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_carries_the_user_rows_of_a_seeded_taxonomy_only() {
+        let (pool, _writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        diesel::sql_query(
+            "INSERT INTO taxonomy_categories (id, taxonomy_id, parent_id, name, key, color, sort_order)              VALUES ('0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01', 'regions', 'R40', 'Maghreb', 'maghreb', '#808080', 99)",
+        )
+        .execute(&mut conn)
+        .expect("insert user region");
+
+        let sql = format!(
+            "SELECT id FROM taxonomy_categories WHERE taxonomy_id = 'regions' AND ({})",
+            SyncRowFilter::SyncableTaxonomyCategories.sql()
+        );
+        #[derive(QueryableByName)]
+        struct Row {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            id: String,
+        }
+        let rows: Vec<Row> = diesel::sql_query(sql).load(&mut conn).expect("filter");
+        let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+        assert_eq!(
+            ids,
+            vec!["0b6f8f3e-6a43-4d36-9f43-2f7a1d5c9e01".to_string()]
         );
     }
 

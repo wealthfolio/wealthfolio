@@ -718,6 +718,9 @@
     "quoteCurrencyRequired": "Eine Kurswährung ist erforderlich. Wählen Sie das Symbol erneut aus den Suchergebnissen aus.",
     "duplicateActivity": "Eine passende Aktivität ist bereits vorhanden, daher wurde diese nicht gespeichert.",
     "alternativeAssetNotInAccount": "Immobilien, Fahrzeuge, Sammlerstücke, Edelmetalle, Verbindlichkeiten und andere persönliche Vermögenswerte zählen eigenständig zum Nettovermögen und können nicht in einem Konto gehalten werden. Um einen eigenen Vermögenswert in einem Konto zu halten, fügen Sie ihn als Investition hinzu.",
+    "weightedCategoryMove": "Ein Allokationsziel gibt dieser Kategorie einen Anteil über 0 %, daher muss sie auf der obersten Ebene bleiben. Setzen Sie ihren Anteil zuerst auf 0 %.",
+    "duplicateCategoryKey": "Ein Kategorieschlüssel kommt in der Datei mehrfach vor. Machen Sie jeden Schlüssel eindeutig und importieren Sie dann erneut.",
+    "ambiguousCategoryKey": "Ein Kategorieschlüssel in der Datei passt zu mehr als einer Kategorie dieser Klassifizierung, daher kann die Datei nicht mit ihr zusammengeführt werden. Importieren Sie sie stattdessen als neue Klassifizierung.",
     "rateLimited": "Zu viele Anfragen. Warten Sie eine Minute und versuchen Sie es erneut.",
     "spreadsheetPasswordProtected": "Diese Tabelle ist passwortgeschützt. Speichern Sie eine Kopie ohne Passwort und importieren Sie diese Kopie.",
     "spreadsheetUnreadable": "Diese Tabelle kann nicht gelesen werden. Speichern Sie sie als Excel-Arbeitsmappe (.xlsx) oder CSV-Datei und versuchen Sie es erneut."

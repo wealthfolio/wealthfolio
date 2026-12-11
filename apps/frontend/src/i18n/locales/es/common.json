@@ -735,6 +735,9 @@
     "quoteCurrencyRequired": "La divisa de cotización es obligatoria. Vuelve a seleccionar el símbolo en los resultados de búsqueda.",
     "duplicateActivity": "Ya existe una actividad idéntica, por lo que esta no se ha guardado.",
     "alternativeAssetNotInAccount": "Las propiedades, vehículos, objetos de colección, metales preciosos, pasivos y otros activos personales cuentan por separado en el patrimonio neto y no pueden mantenerse en una cuenta. Para mantener un activo personalizado en una cuenta, añádelo como inversión.",
+    "weightedCategoryMove": "Un objetivo de asignación da a esta categoría una proporción superior al 0%, por lo que debe permanecer en el nivel superior. Pon primero su proporción en el 0%.",
+    "duplicateCategoryKey": "Una clave de categoría aparece más de una vez en el archivo. Haz que cada clave sea única y vuelve a importar.",
+    "ambiguousCategoryKey": "Una clave de categoría del archivo coincide con más de una categoría de esta clasificación, así que el archivo no se puede combinar con ella. Impórtalo como clasificación nueva.",
     "rateLimited": "Demasiadas solicitudes. Espera un minuto e inténtalo de nuevo.",
     "spreadsheetPasswordProtected": "Esta hoja de cálculo está protegida con contraseña. Guarda una copia sin contraseña e importa esa copia.",
     "spreadsheetUnreadable": "No se puede leer esta hoja de cálculo. Guárdala como libro de Excel (.xlsx) o como archivo CSV e inténtalo de nuevo."

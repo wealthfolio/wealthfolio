@@ -91,7 +91,8 @@ pub async fn update_category(category: Category, state: ProfileAccess) -> Result
         .taxonomy_service()
         .update_category(category)
         .await
-        .map_err(|e| format!("Failed to update category: {}", e))
+        // The public code, so the category form can explain a refused move.
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -140,7 +141,24 @@ pub async fn import_taxonomy_json(
         .taxonomy_service()
         .import_taxonomy_json(&json_str)
         .await
-        .map_err(|e| format!("Failed to import taxonomy: {}", e))
+        // The public code, so the page can explain a refused file.
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn merge_taxonomy_json(
+    taxonomy_id: String,
+    json_str: String,
+    state: ProfileAccess,
+) -> Result<Taxonomy, String> {
+    let context = state.context()?;
+    debug!("Merging taxonomy JSON into {}...", taxonomy_id);
+    context
+        .taxonomy_service()
+        .merge_taxonomy_json(&taxonomy_id, &json_str)
+        .await
+        // The public code, so the page can explain a refused file.
+        .map_err(String::from)
 }
 
 #[tauri::command]
