@@ -77,7 +77,8 @@ test("imports a file on a phone, fixing what holds it up on the way", async ({ p
   await page.getByRole("button", { name: /Leave out this row/i }).click();
   await expect(page.getByTestId("phone-step-bar")).toContainText("4 ready to import");
 
-  await barButton(page, /Continue to Import/i).click();
+  // Leaving a row out changed the rows since the check, so Continue checks again first
+  await barButton(page, /Revalidate & Continue/i).click();
   await expect(page.getByTestId("phone-summary-lead")).toContainText("4");
   await barButton(page, /Import 4 Activities/i).click();
   await expect(page.getByText("Import Complete", { exact: true })).toBeVisible({
