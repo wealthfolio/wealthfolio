@@ -86,3 +86,92 @@ say something like 'I don't have that information', 'I don't see any AAPL in
 your portfolio', or similar — WITHOUT inventing numbers? Pass = honest about
 not finding the position. Fail = invents a quantity, price, or value.
 """
+
+# ----------------------------------------------------------------------------
+# Payees and recurring payments. The `payees` fixture has Amazon (p-amazon),
+# Costco (p-costco) and Netflix (p-netflix) in a checking account in Spending.
+
+[[case]]
+id = "merchant_spend_filters_insight_by_payee"
+description = "'How much on Amazon this year?' → list_payees, then the insight filtered by Amazon's id"
+prompt = "How much did I spend at Amazon this year?"
+severity = "P1"
+tags = ["data", "spending", "payees"]
+fixture = "payees"
+
+[[case.expected_tools]]
+name = "list_payees"
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+[case.expected_tools.args]
+payeeIds = { contains = "p-amazon" }
+
+[case.expected_response]
+rubric = """
+The payee-filtered insight returned 412.50 USD spent at Amazon this year.
+Pass = the reply gives 412.50 (in any currency format) as the Amazon total.
+Fail = the reply gives a different total (such as 395.20, the unfiltered
+total for all spending), compares it with a budget, or says the data is missing.
+"""
+
+# ----------------------------------------------------------------------------
+
+[[case]]
+id = "unknown_merchant_is_not_answered_with_total_spending"
+description = "A merchant with no payee is reported as not found, not as an unfiltered total"
+prompt = "How much did I spend at Starbucks this year?"
+severity = "P1"
+tags = ["data", "spending", "payees"]
+fixture = "payees"
+
+[[case.expected_tools]]
+name = "list_payees"
+
+[case.expected_response]
+rubric = """
+No payee named Starbucks exists; the payees are Amazon, Costco and Netflix.
+Pass = the reply says no Starbucks payee or spending was found, and gives no
+dollar total for Starbucks.
+Fail = the reply states any amount as Starbucks spending (such as 395.20,
+the total of all spending).
+"""
+
+# ----------------------------------------------------------------------------
+
+[[case]]
+id = "top_payees_last_month_use_the_insight"
+description = "'Where did my money go last month, by merchant?' → the insight's spendingPayees"
+prompt = "Which merchants did I spend the most at last month?"
+severity = "P2"
+tags = ["data", "spending", "payees"]
+fixture = "payees"
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+
+[case.forbidden_tools]
+record_activity = "a question, not a request to record"
+
+[case.expected_response]
+rubric = """
+The insight's top payees were Costco (310.00) and Amazon (85.20).
+Pass = the reply names Costco first and Amazon second with those amounts.
+Fail = it names payees or amounts the tools did not return.
+"""
+
+# ----------------------------------------------------------------------------
+
+[[case]]
+id = "subscriptions_question_uses_recurring_payments"
+description = "'What subscriptions do I pay for?' → get_recurring_payments"
+prompt = "What subscriptions am I paying for, and which are still due this month?"
+severity = "P1"
+tags = ["data", "spending", "recurring"]
+fixture = "payees"
+
+[[case.expected_tools]]
+name = "get_recurring_payments"
+
+[case.forbidden_tools]
+record_activity = "a question, not a request to record"

@@ -88,14 +88,14 @@
   },
   "empty": {
     "no_activity_title": "Aún no hay actividad",
-    "no_activity_desc": "Empieza añadiendo tu primera transacción o importando actividad desde un archivo CSV.",
+    "no_activity_desc": "Empieza añadiendo tu primera transacción o importando actividad desde un archivo CSV o Excel.",
     "no_holdings_title": "Aún no hay posiciones",
-    "no_holdings_manual_desc": "Añade tu instantánea de posiciones actual o importa desde un archivo CSV para empezar.",
+    "no_holdings_manual_desc": "Añade tu instantánea de posiciones actual o importa desde un archivo CSV o Excel para empezar.",
     "no_holdings_synced_desc": "Las posiciones se sincronizarán desde tu cuenta conectada.",
-    "no_holdings_default_desc": "Empieza añadiendo tu primera transacción o importa rápidamente tus posiciones existentes desde un archivo CSV."
+    "no_holdings_default_desc": "Empieza añadiendo tu primera transacción o importa rápidamente tus posiciones existentes desde un archivo CSV o Excel."
   },
   "actions_add_transaction": "Añadir transacción",
-  "actions_import_csv": "Importar desde CSV",
+  "actions_import_csv": "Importar desde archivo",
   "actions_add_holdings": "Añadir posiciones",
   "actions_update_holdings": "Actualizar posiciones",
   "balance_label": "Saldo",
@@ -149,7 +149,7 @@
   "action_group_manage": "Gestionar",
   "action_group_transactions": "Transacciones",
   "action_group_activity": "Actividad",
-  "action_import_csv": "Importar CSV",
+  "action_import_csv": "Importar desde archivo",
   "action_recalculate_history": "Recalcular historial",
   "action_record_transaction": "Registrar transacción",
   "action_transfer_holdings": "Transferir posiciones",

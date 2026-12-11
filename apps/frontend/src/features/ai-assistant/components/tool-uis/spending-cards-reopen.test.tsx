@@ -5,7 +5,12 @@ import { CategorizationProposalsContentImpl } from "./categorization-proposals-t
 import { CreateCategorizationRuleToolUIContentImpl } from "./create-categorization-rule-tool-ui";
 import { ListCategorizationContextContentImpl } from "./list-categorization-context-tool-ui";
 
-const mocks = vi.hoisted(() => ({ assign: vi.fn(), create: vi.fn(), update: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  assign: vi.fn(),
+  create: vi.fn(),
+  createPayee: vi.fn(),
+  update: vi.fn(),
+}));
 vi.mock("@/adapters", () => ({ updateToolResult: mocks.update }));
 vi.mock("@/features/spending/hooks/use-cash-activities", () => ({
   useBulkAssignCategories: () => ({ mutateAsync: mocks.assign, isPending: false }),
@@ -14,6 +19,9 @@ vi.mock("@/features/spending/hooks/use-categorization-rules", () => ({
   useCategorizationRuleMutations: () => ({
     create: { mutateAsync: mocks.create, isPending: false },
   }),
+}));
+vi.mock("@/features/spending/hooks/use-payees", () => ({
+  useCreatePayee: () => ({ mutateAsync: mocks.createPayee, isPending: false }),
 }));
 vi.mock("../../hooks/use-runtime-context", () => ({
   useRuntimeContext: () => ({ currentThreadId: "thread" }),
@@ -90,6 +98,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.assign.mockResolvedValue([{ id: "saved-assignment" }]);
   mocks.create.mockResolvedValue({ id: "rule" });
+  mocks.createPayee.mockResolvedValue({ id: "p-amazon", name: "Amazon" });
   mocks.update.mockResolvedValue(undefined);
 });
 
@@ -130,6 +139,26 @@ it("creates a rule then reopens its saved result without losing the rule or allo
   expect(await screen.findByText("Coffee rule")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Rule created" })).toBeDisabled();
   expect(mocks.create).toHaveBeenCalledTimes(1);
+});
+
+it("creates a payee the rule names before the rule that sets it", async () => {
+  render(
+    <CreateCategorizationRuleToolUIContentImpl
+      {...ruleProps}
+      result={{ ...rule, newPayeeName: "Amazon" }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalled());
+  expect(mocks.createPayee).toHaveBeenCalledWith("Amazon");
+  expect(mocks.create.mock.calls[0][0]).toMatchObject({ payeeId: "p-amazon" });
+});
+
+it("creates no payee for a rule that sets none", async () => {
+  render(<CreateCategorizationRuleToolUIContentImpl {...ruleProps} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalled());
+  expect(mocks.createPayee).not.toHaveBeenCalled();
 });
 
 const context = {

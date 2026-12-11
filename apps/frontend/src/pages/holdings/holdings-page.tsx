@@ -555,6 +555,7 @@ export const HoldingsPage = () => {
               visibilityFilters={effectiveVisibilityFilters}
               setVisibilityFilters={handleVisibilityFiltersChange}
               showClosedPositions={showClosedPositions}
+              showRealizedPnl
               hasHiddenPositions={hasHiddenInvestmentPositions}
               toolbarActions={
                 isMobileViewport && currentTab === "investments" ? (

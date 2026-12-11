@@ -187,6 +187,8 @@ export function valuesAreEqual(field: string, prevValue: unknown, nextValue: unk
     if (prevTime === null || nextTime === null) return false;
     return prevTime === nextTime;
   }
+  // The cell shows and saves a missing description as "", which would clear it.
+  if (field === "description") return (prevValue ?? "") === (nextValue ?? "");
   return Object.is(prevValue, nextValue);
 }
 
@@ -500,6 +502,8 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
     updated = applySplitDefaults(updated);
   } else if (field === "comment") {
     updated = { ...updated, comment: typeof value === "string" ? value : "" };
+  } else if (field === "description") {
+    updated = { ...updated, description: typeof value === "string" ? value : "" };
   } else if (field === "fxRate") {
     updated = { ...updated, fxRate: normalizeDecimalString(value) };
   } else if (field === "subtype") {
@@ -684,6 +688,8 @@ export function buildSavePayload(
       status: transaction.status,
       fxRate,
       notes: transaction.comment?.trim() || undefined,
+      // Kept as typed. Left out when the row has none; "" clears it.
+      description: transaction.description ?? undefined,
       metadata: metadataJson,
     };
 
@@ -855,6 +861,7 @@ export const TRACKED_FIELDS: (keyof LocalTransaction)[] = [
   "fxRate",
   "accountId",
   "currency",
+  "description",
   "comment",
 ];
 

@@ -17,7 +17,7 @@ use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary};
+use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary, MAX_PAYEE_NAME_CHARS};
 use wealthfolio_core::assets::{InstrumentType, QuoteMode};
 
 use crate::env::AgentEnvironment;
@@ -75,8 +75,15 @@ pub struct ActivityImportRow {
     pub subtype: Option<String>,
     #[serde(default)]
     pub account_id: Option<String>,
+    /// The user's note, stored as the activity's notes.
     #[serde(default)]
     pub comment: Option<String>,
+    /// The statement's text for the row, stored as the activity's description.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The other party's name as the statement gives it.
+    #[serde(default)]
+    pub payee: Option<String>,
     /// Explicit external marker for a transfer or credit.
     #[serde(default)]
     pub is_external: Option<bool>,
@@ -210,45 +217,20 @@ fn to_result(row: &ActivityImport) -> ImportRowResult {
     }
 }
 
-/// Match CSV label normalization while reusing the domain's instrument aliases.
+/// The CSV importer's instrument-type labels, as core's type.
 fn normalize_instrument_type(value: &str) -> Option<InstrumentType> {
-    let normalized = value
-        .trim()
-        .split(|c: char| c.is_whitespace() || c == '-' || c == '_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("");
-    // Keep this allowlist aligned with the CSV importer's instrument-type.ts.
-    // The provider parser also accepts futures and money-market labels, which
-    // CSV does not support as explicit types or symbol prefixes.
-    match normalized.to_uppercase().as_str() {
-        "OPT" => Some(InstrumentType::Option),
-        "EQUITY" | "STOCK" | "ETF" | "MUTUALFUND" | "INDEX" | "BOND" | "FIXEDINCOME" | "DEBT"
-        | "OPTION" | "CRYPTO" | "CRYPTOCURRENCY" | "FX" | "FOREX" | "CURRENCY" | "METAL"
-        | "COMMODITY" => InstrumentType::from_external_str(&normalized),
-        _ => None,
-    }
+    wealthfolio_statement_import::normalize_instrument_type(value)
+        .and_then(InstrumentType::from_external_str)
 }
 
-/// CSV recognizes typed prefixes before sending rows to the shared importer.
-/// MCP needs the same preprocessing; otherwise `crypto:BNB-EUR` retains
-/// `crypto:` in the canonical asset symbol. Unknown prefixes remain symbols.
-fn split_instrument_prefixed_symbol(symbol: &str) -> (&str, Option<InstrumentType>) {
-    let symbol = symbol.trim();
-    if let Some((prefix, value)) = symbol.split_once(':') {
-        let value = value.trim();
-        let valid_prefix = (1..=21).contains(&prefix.len())
-            && prefix.starts_with(|c: char| c.is_ascii_alphabetic())
-            && prefix
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c.is_whitespace());
-        if valid_prefix && !value.is_empty() {
-            if let Some(kind) = normalize_instrument_type(prefix) {
-                return (value, Some(kind));
-            }
-        }
+/// The CSV importer's typed symbol prefixes. MCP needs the same
+/// preprocessing; otherwise `crypto:BNB-EUR` retains `crypto:` in the
+/// canonical asset symbol. Unknown prefixes remain symbols.
+fn split_instrument_prefixed_symbol(symbol: &str) -> (String, Option<InstrumentType>) {
+    match wealthfolio_statement_import::split_instrument_prefixed_symbol(symbol) {
+        Some((symbol, kind)) => (symbol, kind.and_then(InstrumentType::from_external_str)),
+        None => (String::new(), None),
     }
-    (symbol, None)
 }
 
 /// Convert the input allowlist into core rows, normalizing CSV identity hints.
@@ -326,6 +308,18 @@ pub struct GetImportMappingArgs {
     pub context_kind: Option<String>,
 }
 
+/// A mapping saved before notes had a field of their own sent the statement's
+/// text to `comment`; it now fills the description, as the app reads it.
+fn with_legacy_comment_as_description<V>(
+    field_mappings: &mut std::collections::HashMap<String, V>,
+) {
+    if let Some(value) = field_mappings.remove("comment") {
+        field_mappings
+            .entry("description".to_string())
+            .or_insert(value);
+    }
+}
+
 /// Fetch an account's saved import mapping/template so the agent can map a
 /// CSV consistently with prior imports.
 pub struct GetImportMapping;
@@ -337,7 +331,7 @@ impl AgentTool for GetImportMapping {
     }
 
     fn description(&self) -> &'static str {
-        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. Returns an empty mapping when none is saved."
+        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. A `description` mapping is the statement's text and feeds a row's `description`; a `payee` mapping only names the other party and feeds a row's `payee`; a `notes` mapping is the user's own notes and feeds a row's `comment`. Returns an empty mapping when none is saved."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -376,10 +370,11 @@ impl AgentTool for GetImportMapping {
             .filter(|k| !k.trim().is_empty())
             .unwrap_or_else(|| "CSV_ACTIVITY".to_string());
 
-        let mapping = env
+        let mut mapping = env
             .activity_service()
             .get_import_mapping(account_id.to_string(), context_kind)
             .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        with_legacy_comment_as_description(&mut mapping.field_mappings);
 
         Ok(AgentToolResult {
             content: serde_json::to_value(mapping)?,
@@ -683,7 +678,9 @@ fn activity_row_schema() -> serde_json::Value {
             "fxRate": { "type": "number", "description": "Rate from the statement converting the activity currency into the account currency. Omit to use the market rate." },
             "subtype": { "type": "string", "description": "Variation of the activity type, e.g. DRIP for DIVIDEND or STAKING_REWARD for INTEREST." },
             "accountId": { "type": "string" },
-            "comment": { "type": "string" },
+            "comment": { "type": "string", "description": "The user's own note for the row. Leave out text from the statement." },
+            "description": { "type": "string", "description": "The statement's text for the row, such as a bank's transaction description or memo." },
+            "payee": { "type": "string", "maxLength": MAX_PAYEE_NAME_CHARS, "description": "The other party's name, only when the statement gives it on its own, such as a merchant, payee or payer column. Copy it as given; never take it out of the description." },
             "isExternal": { "type": "boolean", "description": "Mark a transfer or credit as external with true. False follows the core import semantics; an unpaired transfer without an external marker has an unknown boundary." },
             "lineNumber": { "type": "integer", "description": "1-based source row, for duplicate messages." },
             "forceImport": { "type": "boolean", "description": "Import despite a detected duplicate." }
@@ -720,10 +717,55 @@ mod tests {
             subtype: None,
             account_id: Some("acct-1".to_string()),
             comment: None,
+            description: None,
+            payee: None,
             is_external: None,
             line_number: None,
             force_import: force,
         }
+    }
+
+    #[test]
+    fn a_saved_comment_mapping_is_returned_as_the_description() {
+        let mut saved = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("date".to_string(), "Date"),
+        ]);
+        with_legacy_comment_as_description(&mut saved);
+        assert_eq!(saved.get("description"), Some(&"Memo"));
+        assert!(!saved.contains_key("comment"));
+
+        let mut both = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("description".to_string(), "Details"),
+        ]);
+        with_legacy_comment_as_description(&mut both);
+        assert_eq!(both.get("description"), Some(&"Details"));
+    }
+
+    /// An account without a saved mapping gets core's default one.
+    #[test]
+    fn the_default_mapping_keeps_the_note_out_of_the_description() {
+        let mut fields = wealthfolio_core::activities::ImportMappingData::default().field_mappings;
+        with_legacy_comment_as_description(&mut fields);
+        let fields = serde_json::to_value(fields).unwrap();
+        assert_eq!(fields["description"], "description");
+        assert_eq!(fields["notes"], "comment");
+        assert_eq!(fields.get("comment"), None);
+    }
+
+    #[test]
+    fn the_payee_and_the_description_reach_the_import_apart() {
+        let mapped = to_import_rows(&[ActivityImportRow {
+            description: Some("CARD PAYMENT 3021".to_string()),
+            payee: Some("Café Nero".to_string()),
+            ..row(false)
+        }])
+        .unwrap();
+        assert_eq!(mapped[0].description.as_deref(), Some("CARD PAYMENT 3021"));
+        assert_eq!(mapped[0].payee.as_deref(), Some("Café Nero"));
+        assert!(mapped[0].comment.is_none());
+        assert!(activity_row_schema()["properties"]["payee"].is_object());
     }
 
     #[test]
@@ -830,7 +872,10 @@ mod tests {
             assert_eq!(mapped[0].instrument_type.as_deref(), Some(kind));
         }
         for symbol in ["BNB", "PEPE", "vendor:BNB-EUR", "crypto:", "1crypto:BNB"] {
-            assert_eq!(split_instrument_prefixed_symbol(symbol), (symbol, None));
+            assert_eq!(
+                split_instrument_prefixed_symbol(symbol),
+                (symbol.to_string(), None)
+            );
         }
     }
 

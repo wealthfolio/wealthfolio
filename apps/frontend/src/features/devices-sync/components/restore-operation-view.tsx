@@ -241,7 +241,10 @@ export function RestoreOperationView({
       ) : phase === "failed" ? (
         <Alert variant="destructive" className="rounded-xl p-3 text-center">
           <AlertDescription className="leading-relaxed">
-            {t(`sync:restore.retryHint.${operation.error?.retry ?? "transfer"}`)}
+            {/* Starting again finds the same copy: only pairing uploads a new one. */}
+            {operation.error?.code === "SNAPSHOT_SCHEMA_OLDER"
+              ? t("sync:restore.retryHint.schema_older")
+              : t(`sync:restore.retryHint.${operation.error?.retry ?? "transfer"}`)}
           </AlertDescription>
         </Alert>
       ) : null}

@@ -23,6 +23,7 @@
   },
   "status": {
     "syncError": "Errore di sincronizzazione",
+    "updateNeeded": "Aggiornamento necessario",
     "syncPaused": "Sincronizzazione in pausa",
     "synced": "Sincronizzato",
     "syncing": "Sincronizzazione in corso",
@@ -247,7 +248,8 @@
     "retryHint": {
       "transfer": "Non è stato sostituito nulla. Puoi riprovare il trasferimento.",
       "consent": "Non è stato sostituito nulla. Riprovando ti verrà chiesta di nuovo l'approvazione.",
-      "new_attempt": "Non è stato sostituito nulla. Ricomincia per usare la copia più recente dell'altro dispositivo."
+      "new_attempt": "Non è stato sostituito nulla. Ricomincia per usare la copia più recente dell'altro dispositivo.",
+      "schema_older": "Non è stato sostituito nulla. Aggiorna Wealthfolio sull'altro dispositivo, poi disabbina questo dispositivo e abbinalo di nuovo."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "La sincronizzazione dei dispositivi richiede un abbonamento attivo",
@@ -255,6 +257,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "Una copia aggiornata non è stata disponibile in tempo",
       "SNAPSHOT_UNAVAILABLE": "La copia dell'altro dispositivo non è più disponibile",
       "SNAPSHOT_SCHEMA_NEWER": "Aggiorna l'app per completare la configurazione",
+      "SNAPSHOT_SCHEMA_OLDER": "Questo dispositivo ha bisogno di una copia più recente",
       "SNAPSHOT_INVALID": "Impossibile verificare i dati trasferiti",
       "TRANSFER_FAILED": "Il trasferimento non è stato completato",
       "BACKUP_FAILED": "Il backup non è stato completato",

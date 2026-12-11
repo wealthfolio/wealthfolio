@@ -165,6 +165,7 @@ impl RecordActivities {
                             account_name: None,
                             subtype: None,
                             notes: None,
+                            payee: None,
                             price_source: "none".to_string(),
                             pricing_mode: "MARKET".to_string(),
                             is_custom_asset: false,

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -365,5 +365,63 @@ describe("income in the Price/Amount slot", () => {
     renderCards([activity], false);
 
     expect(screen.getByText("Price").parentElement).toHaveTextContent("$42.50");
+  });
+});
+
+describe("an empty activity list", () => {
+  const actions = { onAdd: vi.fn(), onImport: vi.fn() };
+
+  it("offers to import a file beside adding an activity", () => {
+    render(
+      <ActivityTable
+        activities={[]}
+        isLoading={false}
+        sorting={[]}
+        onSortingChange={vi.fn()}
+        handleEdit={vi.fn()}
+        handleDelete={vi.fn()}
+        {...actions}
+      />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole("button", { name: "Add Transaction" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Import from file" }));
+    expect(actions.onImport).toHaveBeenCalledOnce();
+  });
+
+  it("offers the same on a phone", () => {
+    render(
+      <ActivityTableMobile
+        activities={[]}
+        isCompactView={true}
+        handleEdit={vi.fn()}
+        handleDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        {...actions}
+      />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole("button", { name: "Import from file" })).toBeInTheDocument();
+  });
+
+  it("offers only to clear filters when filters hide every activity", () => {
+    render(
+      <ActivityTable
+        activities={[]}
+        isLoading={false}
+        sorting={[]}
+        onSortingChange={vi.fn()}
+        handleEdit={vi.fn()}
+        handleDelete={vi.fn()}
+        filtersActive
+        onClearFilters={vi.fn()}
+        {...actions}
+      />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.queryByRole("button", { name: "Import from file" })).toBeNull();
   });
 });

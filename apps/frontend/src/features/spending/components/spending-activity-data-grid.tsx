@@ -5,13 +5,17 @@ import {
   Button,
   DataGrid,
   Icons,
+  Popover,
+  PopoverContent,
   useDataGrid,
   type CellSelectOption,
+  type CustomCellContext,
   type UpdateCell,
 } from "@wealthfolio/ui";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast as sonnerToast } from "sonner";
 
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
@@ -64,12 +68,75 @@ import {
   validateSpendingRows,
   type SpendingGridRow,
 } from "../lib/spending-grid";
-import { toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
+import { payeeUndoToast } from "../lib/payee";
+import { hasPayee, toRowVM, type TransactionRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
+import type { ClearedPayee, HandPayee, PayeeValue } from "../types/payee";
+import { PayeeCommand, PayeePopover } from "./payee-picker";
 import { flattenTaxonomy } from "./quick-categorize-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
 
 const COLUMN_VISIBILITY_KEY = "spending-datagrid-column-visibility";
+
+interface PayeeCellProps {
+  name: string;
+  isEditing: boolean;
+  onEditingChange: (editing: boolean) => void;
+  selectedId?: string;
+  /** The name the bank text gives, offered while there is no payee. */
+  suggestedName?: string | null;
+  onSet: (payee: PayeeValue | null) => void;
+  /** Offered only when the user set or cleared the payee by hand. */
+  onResume?: () => void;
+}
+
+/** A row's payee in its grid cell, and the list to change it while the cell is edited. */
+function PayeeCell({
+  name,
+  isEditing,
+  onEditingChange,
+  selectedId,
+  suggestedName,
+  onSet,
+  onResume,
+}: PayeeCellProps) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const closing = <Args extends unknown[]>(action: (...args: Args) => void) => {
+    return (...args: Args) => {
+      onEditingChange(false);
+      action(...args);
+    };
+  };
+  return (
+    <>
+      <div data-slot="grid-cell-content" dir="auto" className="rtl:text-right">
+        {name}
+      </div>
+      {isEditing && (
+        <Popover open onOpenChange={onEditingChange}>
+          <div ref={anchor} className="absolute inset-0" />
+          {/* data-grid-cell-editor keeps the grid from treating clicks here as outside clicks. */}
+          <PopoverContent
+            anchor={anchor}
+            data-grid-cell-editor=""
+            align="start"
+            className="w-70 p-0"
+          >
+            <PayeeCommand
+              selectedId={selectedId}
+              canCreate
+              suggestedName={suggestedName}
+              onSelect={closing(onSet)}
+              onClear={closing(() => onSet(null))}
+              onResume={onResume && closing(onResume)}
+            />
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
+  );
+}
+
 const DEFAULT_COLUMN_VISIBILITY: VisibilityState = { fxRate: false };
 const TOGGLEABLE_COLUMNS = [
   "date",
@@ -79,6 +146,8 @@ const TOGGLEABLE_COLUMNS = [
   "amount",
   "currency",
   "fxRate",
+  "payee",
+  "description",
   "comment",
 ] as const;
 /** Stands in for a split row's category, which lives in its lines. */
@@ -98,6 +167,13 @@ export interface SpendingGridRowActions {
 }
 
 interface SpendingActivityDataGridProps extends SpendingGridRowActions {
+  /** Both save at once, apart from the grid's edits, and say if they did. */
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => Promise<boolean>;
+  onResumePayee: (activityIds: string[]) => Promise<boolean>;
+  /** Sets payees by hand again, as they were before they were reset. */
+  onRestorePayees: (payees: HandPayee[]) => void;
+  /** Puts back the payees cleared by hand, as they were stored. */
+  onRestoreCleared: (cleared: ClearedPayee[]) => void;
   items: CashActivity[];
   /** Spending accounts, including inactive ones that rows may still use. */
   accounts: Account[];
@@ -120,6 +196,10 @@ interface SpendingActivityDataGridProps extends SpendingGridRowActions {
  * picks follow in one batch.
  */
 export function SpendingActivityDataGrid({
+  onSetPayee,
+  onResumePayee,
+  onRestorePayees,
+  onRestoreCleared,
   items,
   accounts,
   categories,
@@ -152,6 +232,45 @@ export function SpendingActivityDataGrid({
     [accountById],
   );
   const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const payeeNameOf = useCallback(
+    (id: string) => {
+      const item = itemsById.get(id);
+      return (item && hasPayee(item) && item.payee?.name) || "";
+    },
+    [itemsById],
+  );
+  /** Payees are saved at once, apart from the grid's edits. */
+  const changePayees = useCallback(
+    async (
+      ids: string[],
+      change: (ids: string[]) => Promise<boolean>,
+      /** Puts back what the change replaced, when it can be. */
+      undo?: () => void,
+    ) => {
+      if (ids.length > 0 && (await change(ids))) {
+        sonnerToast.success(
+          t("spending:payees.setCount", { count: ids.length }),
+          undo && payeeUndoToast(t, undo),
+        );
+      }
+    },
+    [t],
+  );
+  /** Clears payees by hand; the message offers to put them back as they were. */
+  const clearPayees = useCallback(
+    (ids: string[]) => {
+      const cleared = ids.map((activityId) => ({
+        activityId,
+        link: itemsById.get(activityId)?.payeeLink ?? null,
+      }));
+      return changePayees(
+        ids,
+        (changed) => onSetPayee(changed, null),
+        () => onRestoreCleared(cleared),
+      );
+    },
+    [changePayees, itemsById, onSetPayee, onRestoreCleared],
+  );
   const serverRows = useMemo(
     () => items.map((item) => toSpendingGridRow(item, accountById.get(item.accountId))),
     [items, accountById],
@@ -465,6 +584,60 @@ export function SpendingActivityDataGrid({
         meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
       },
       {
+        id: "payee",
+        // Read from the saved row: it is changed for the selected rows, apart
+        // from the grid's edits.
+        accessorFn: (row) => payeeNameOf(row.id),
+        header: t("spending:payees.payee"),
+        size: 160,
+        enableSorting: false,
+        meta: {
+          cell: {
+            variant: "custom",
+            // A new row gets its payee once saved, and a transfer between the
+            // user's accounts has none.
+            isDisabled: (row) => {
+              const { id, isNew } = row as SpendingGridRow;
+              const item = itemsById.get(id);
+              return !!isNew || !item || !hasPayee(item);
+            },
+          },
+          getRenderKey: (row) => {
+            const item = itemsById.get(row.id);
+            return `${payeeNameOf(row.id)}:${item?.payeeByHand}:${item?.suggestedPayeeName}`;
+          },
+        },
+        cell: (context) => {
+          const { row, isEditing, onEditingChange } = context as CustomCellContext<SpendingGridRow>;
+          const item = itemsById.get(row.original.id);
+          if (row.original.isNew || !item || !hasPayee(item)) return null;
+          return (
+            <PayeeCell
+              name={payeeNameOf(item.id)}
+              isEditing={isEditing}
+              onEditingChange={onEditingChange}
+              selectedId={item.payee?.id}
+              suggestedName={item.suggestedPayeeName}
+              onSet={(payee) =>
+                void (payee
+                  ? changePayees([item.id], (ids) => onSetPayee(ids, payee))
+                  : clearPayees([item.id]))
+              }
+              onResume={
+                item.payeeByHand ? () => void changePayees([item.id], onResumePayee) : undefined
+              }
+            />
+          );
+        },
+      },
+      {
+        accessorKey: "description",
+        header: t("activity:datagrid.column.description"),
+        size: 220,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
+      {
         accessorKey: "comment",
         header: t("activity:datagrid.column.comment"),
         size: 260,
@@ -528,6 +701,11 @@ export function SpendingActivityDataGrid({
       markForDeletion,
       optionsVersion,
       originals,
+      payeeNameOf,
+      changePayees,
+      clearPayees,
+      onSetPayee,
+      onResumePayee,
       rowActions,
       t,
     ],
@@ -537,8 +715,18 @@ export function SpendingActivityDataGrid({
   const onDataChange = useCallback(
     (
       nextData: SpendingGridRow[],
-      _writtenCells?: ReadonlyMap<number, readonly Omit<UpdateCell, "rowIndex">[]>,
+      writtenCells?: ReadonlyMap<number, readonly Omit<UpdateCell, "rowIndex">[]>,
     ) => {
+      // Clearing a payee cell clears the payee by hand, saved at once; the
+      // grid's own rows have no payee to change.
+      const clearedPayees = [...(writtenCells?.entries() ?? [])]
+        .filter(([, cells]) => cells.some((cell) => cell.columnId === "payee" && cell.value === ""))
+        .map(([index]) => nextData[index]?.id)
+        .filter((id): id is string => {
+          const item = id ? itemsById.get(id) : undefined;
+          return !!item && hasPayee(item) && !!item.payee;
+        });
+
       const previousById = new Map(rows.map((row) => [row.id, row]));
       for (const next of nextData) {
         const previous = previousById.get(next.id);
@@ -554,6 +742,7 @@ export function SpendingActivityDataGrid({
           return;
         }
       }
+      void clearPayees(clearedPayees);
 
       const accountLookup = new Map(
         accounts.map((a) => [a.id, { id: a.id, name: a.name, currency: a.currency }]),
@@ -600,7 +789,9 @@ export function SpendingActivityDataGrid({
     [
       accountTypeOf,
       accounts,
+      clearPayees,
       fallbackCurrency,
+      itemsById,
       markDirtyBatch,
       originals,
       resolveTransactionCurrency,
@@ -671,6 +862,17 @@ export function SpendingActivityDataGrid({
     () => selectedRows.filter((row) => isPendingReview(row.original)).length,
     [selectedRows],
   );
+
+  // A new row is left out until it is saved, and so is a transfer between the
+  // user's accounts, which has no payee.
+  const payeeRowIds = selectedRows
+    .map((row) => row.original.id)
+    .filter((id) => {
+      const item = itemsById.get(id);
+      return item && hasPayee(item);
+    });
+  // Only a payee the user set or cleared by hand can be reset.
+  const handPayeeRowIds = payeeRowIds.filter((id) => itemsById.get(id)?.payeeByHand);
 
   const deleteSelectedRows = useCallback(() => {
     const selected = dataGrid.table.getSelectedRowModel().rows;
@@ -817,7 +1019,10 @@ export function SpendingActivityDataGrid({
     });
   }, [dataGrid.table, onRefetch, resetChangeState, serverTransactions, setRows, t]);
 
-  const columnLabels = useMemo(() => ({ categoryId: t("spending:filters.category") }), [t]);
+  const columnLabels = useMemo(
+    () => ({ categoryId: t("spending:filters.category"), payee: t("spending:payees.payee") }),
+    [t],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col space-y-3" data-testid="spending-activity-grid">
@@ -833,6 +1038,44 @@ export function SpendingActivityDataGrid({
         onAddRow={() => dataGrid.onRowAdd?.()}
         onDeleteSelected={deleteSelectedRows}
         onApproveSelected={approveSelectedRows}
+        selectionActions={
+          payeeRowIds.length > 0 && (
+            <PayeePopover
+              canCreate
+              suggestedName={
+                payeeRowIds.length === 1
+                  ? itemsById.get(payeeRowIds[0])?.suggestedPayeeName
+                  : undefined
+              }
+              onSelect={(payee) => changePayees(payeeRowIds, (ids) => onSetPayee(ids, payee))}
+              onClear={() => clearPayees(payeeRowIds)}
+              onResume={
+                handPayeeRowIds.length > 0
+                  ? () => {
+                      const replaced = handPayeeRowIds.map((activityId) => ({
+                        activityId,
+                        payeeId: itemsById.get(activityId)?.payee?.id ?? null,
+                      }));
+                      return changePayees(handPayeeRowIds, onResumePayee, () =>
+                        onRestorePayees(replaced),
+                      );
+                    }
+                  : undefined
+              }
+              trigger={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="shrink-0 rounded-md text-xs"
+                  disabled={isSaving || isWritingCategories}
+                >
+                  <Icons.Store className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("spending:payees.set")}</span>
+                </Button>
+              }
+            />
+          )
+        }
         onSave={handleSave}
         onCancel={handleCancel}
       />

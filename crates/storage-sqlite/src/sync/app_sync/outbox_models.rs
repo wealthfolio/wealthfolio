@@ -3,8 +3,9 @@
 use crate::accounts::AccountDB;
 use crate::activities::{ActivityDB, ImportAccountTemplateDB, ImportTemplateDB};
 use crate::ai_chat::{AiMessageDB, AiThreadDB, AiThreadTagDB};
-use crate::assets::{AssetDB, AssetLogoDB};
+use crate::assets::AssetDB;
 use crate::custom_provider::CustomProviderDB;
+use crate::entity_images::EntityImageDB;
 use crate::goals::{GoalDB, GoalPlanDB, GoalsAllocationDB};
 use crate::limits::ContributionLimitDB;
 use crate::market_data::QuoteDB;
@@ -65,15 +66,11 @@ impl SyncOutboxModel for AssetDB {
     }
 }
 
-impl SyncOutboxModel for AssetLogoDB {
-    const ENTITY: SyncEntity = SyncEntity::AssetLogo;
+impl SyncOutboxModel for EntityImageDB {
+    const ENTITY: SyncEntity = SyncEntity::EntityImage;
 
     fn sync_entity_id(&self) -> &str {
-        &self.asset_id
-    }
-
-    fn delete_payload(entity_id: &str) -> serde_json::Value {
-        serde_json::json!({ "asset_id": entity_id })
+        &self.id
     }
 }
 

@@ -117,6 +117,8 @@ export const newAccountSchema = z
     isDefault: z.boolean().optional(),
     isActive: z.boolean().optional(),
     isArchived: z.boolean().optional().default(false),
+    // The linked institution; null clears it. A synced account's is never sent.
+    platformId: z.string().nullable().optional(),
     accountType: accountTypeSchema,
     currency: z.string({
       error: requiredError("common:validation.accountCurrency"),
@@ -237,7 +239,12 @@ export const importActivitySchema = z
     isValid: z.boolean().default(false),
     lineNumber: z.number().optional(),
     isDraft: z.boolean(),
+    /** The user's note, stored as the activity's notes. */
     comment: z.string().optional(),
+    /** The source's statement text, stored as the activity's description. */
+    description: z.string().optional(),
+    /** The other party's name as the source gives it. */
+    payee: z.string().optional(),
     fxRate: decimalLikeSchema.nullable().optional(),
     subtype: z.string().optional(),
     forceImport: z.boolean().default(false),

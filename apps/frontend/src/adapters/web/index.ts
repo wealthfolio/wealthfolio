@@ -126,7 +126,7 @@ export {
   reviewActivitiesSplitEffects,
   reviewInternalTransferPairSplitEffects,
 } from "../shared/activities";
-export { parseCsv } from "./activities";
+export { interpretStatement, parseStatement } from "./activities";
 
 // Goal Commands
 export {
@@ -201,6 +201,7 @@ export {
   getCurrentValuation,
   getLatestValuations,
   getPortfolioAllocations,
+  getRealizedSales,
   getSnapshotByDate,
   getSnapshots,
   importHoldingsCsv,
@@ -273,6 +274,8 @@ export {
   getSpendCategories,
   isSpendingEnabled,
   listCategorizationRules,
+  previewCategorizationRule,
+  previewCategorizationRuleCounts,
   rerunCategorizationRules,
   rerunCategorizationRulesDetailed,
   SPEND_CATEGORY_KIND_TO_TAXONOMY_ID,
@@ -300,13 +303,16 @@ export {
   updateAlternativeAssetValuation,
 } from "../shared/alternative-assets";
 
-// Asset Logo Commands
+// Entity Image Commands
 export {
-  deleteAssetLogo,
-  getAssetLogo,
-  listAssetLogos,
-  upsertAssetLogo,
-} from "../shared/asset-logos";
+  deleteEntityImage,
+  getEntityImage,
+  listEntityImages,
+  setEntityImage,
+} from "../shared/entity-images";
+
+// Institution Commands
+export { createInstitution, getInstitutions } from "../shared/institutions";
 
 // Connect Commands (Broker + Device Sync + Auth)
 export {
@@ -337,7 +343,6 @@ export {
   getPairingSourceStatus,
   getPairing,
   getPairingMessages,
-  getPlatforms,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,
   getSyncedAccounts,
@@ -448,6 +453,7 @@ export {
   listenBrokerSyncStart,
   listenDatabaseRestored,
   listenDeepLink,
+  listenAddonRedirect,
   listenDeviceSyncRestore,
   getCurrentDeepLinks,
   listenFileDrop,

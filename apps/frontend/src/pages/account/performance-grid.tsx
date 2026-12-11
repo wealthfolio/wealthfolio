@@ -37,6 +37,8 @@ export interface PerformanceGridProps {
   isAllTime?: boolean;
   /** The return method the person chose. */
   returnView?: ChosenReturnView;
+  /** Opens the risk details from the volatility and drawdown tiles. */
+  onOpenRisk?: () => void;
 }
 
 export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
@@ -47,6 +49,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
   isHoldingsMode = false,
   isAllTime = false,
   returnView = "twr",
+  onOpenRisk,
 }) => {
   const { t } = useTranslation();
   if (performanceError) {
@@ -114,6 +117,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
   const twrReason = performanceViewReason(performance, "twr") ?? unavailableReason;
   const mwrReason = performanceViewReason(performance, "moneyWeighted") ?? unavailableReason;
   const holdingsReason = performanceViewReason(performance, holdingsView) ?? unavailableReason;
+  const openRisk = volatility !== undefined || maxDrawdown !== undefined ? onOpenRisk : undefined;
 
   // For HOLDINGS mode accounts:
   // - TWR/IRR are NOT available (require cash flow tracking)
@@ -158,6 +162,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
                 value={volatility}
                 emptyReason={unavailableReason}
                 infoText={t(HOLDINGS_MODE_VOLATILITY_INFO_KEY)}
+                onOpenDetails={openRisk}
                 isPercentage={true}
                 tone="neutral"
                 className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
@@ -167,6 +172,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
                 value={maxDrawdown}
                 emptyReason={unavailableReason}
                 infoText={t(HOLDINGS_MODE_MAX_DRAWDOWN_INFO_KEY)}
+                onOpenDetails={openRisk}
                 isPercentage={true}
                 className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
               />
@@ -217,6 +223,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
               value={volatility}
               emptyReason={unavailableReason}
               infoText={t(VOLATILITY_INFO_KEY)}
+              onOpenDetails={openRisk}
               isPercentage={true}
               tone="neutral"
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
@@ -226,6 +233,7 @@ export const PerformanceGrid: React.FC<PerformanceGridProps> = ({
               value={maxDrawdown}
               emptyReason={unavailableReason}
               infoText={t(MAX_DRAWDOWN_INFO_KEY)}
+              onOpenDetails={openRisk}
               isPercentage={true}
               className="border-muted/30 bg-muted/30 min-h-16 rounded-md border p-2.5"
             />

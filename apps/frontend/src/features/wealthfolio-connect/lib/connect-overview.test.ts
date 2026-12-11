@@ -210,6 +210,18 @@ describe("buildAttentionItems", () => {
       { kind: "setup", key: "setup", accounts: [accounts[0], accounts[1]] },
     ]);
   });
+
+  it("lists synced accounts that are waiting for a review", () => {
+    const pending = {
+      ...localAccount("l1", "a1", "HOLDINGS"),
+      meta: JSON.stringify({ pending_review: true }),
+    };
+    const reviewed = { ...localAccount("l2", "a2", "HOLDINGS"), meta: JSON.stringify({}) };
+
+    expect(buildAttentionItems([], [], [pending, reviewed], [])).toEqual([
+      { kind: "setup", key: "setup", accounts: [pending] },
+    ]);
+  });
 });
 
 describe("getLastBrokerSyncAt", () => {

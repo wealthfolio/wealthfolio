@@ -11,6 +11,7 @@ export const MAX_CONTRIBUTION_YEAR = 9999;
 // Wealthfolio Connect Portal URL - centralized configuration
 export const WEALTHFOLIO_CONNECT_PORTAL_URL = "https://connect.wealthfolio.app";
 
+export const LEGACY_PORTFOLIO_ACCOUNT_ID = "TOTAL";
 export const PORTFOLIO_SCOPE_ID = "portfolio:all";
 export const PORTFOLIO_ACCOUNT_TYPE = "PORTFOLIO";
 
@@ -243,13 +244,31 @@ export const ImportFormat = {
   CURRENCY: "currency",
   FEE: "fee",
   TAX: "tax",
-  COMMENT: "comment",
+  /** The source's statement text. */
+  DESCRIPTION: "description",
+  /** The other party's name, when the source gives it on its own. */
+  PAYEE: "payee",
+  /** The user's own notes. */
+  NOTES: "notes",
   FX_RATE: "fxRate",
   SUBTYPE: "subtype",
   INSTRUMENT_TYPE: "instrumentType",
 } as const;
 
 export type ImportFormat = (typeof ImportFormat)[keyof typeof ImportFormat];
+
+/**
+ * The field saved mappings used for the statement's text before notes had a
+ * field of their own. A saved mapping that names it fills the description.
+ */
+export const LEGACY_COMMENT_IMPORT_FIELD = "comment";
+
+/**
+ * The column of Wealthfolio's own export that holds the name a source gave.
+ * Its "payee" column is the name of the payee shown for the transaction, which
+ * the user may have renamed.
+ */
+export const IMPORTED_PAYEE_HEADER = "importedPayee";
 
 export const importFormatSchema = z.enum([
   ImportFormat.DATE,
@@ -263,7 +282,9 @@ export const importFormatSchema = z.enum([
   ImportFormat.CURRENCY,
   ImportFormat.FEE,
   ImportFormat.TAX,
-  ImportFormat.COMMENT,
+  ImportFormat.DESCRIPTION,
+  ImportFormat.PAYEE,
+  ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,
   ImportFormat.INSTRUMENT_TYPE,

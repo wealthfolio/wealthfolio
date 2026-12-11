@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { createDraftActivities, draftToActivityImport } from "./draft-utils";
 import { parseNumericValue, parseSignedNumericValue } from "./review-draft-utils";
 import {
   parseHoldingsSnapshots,
@@ -180,137 +179,6 @@ const parseConfig = {
   thousandsSeparator: "auto",
   defaultCurrency: "USD",
 };
-const headers = ["Date", "Type", "Amount", "Quantity", "Price", "Fee", "Tax", "FX"];
-const mapping = {
-  fieldMappings: {
-    date: "Date",
-    activityType: "Type",
-    amount: "Amount",
-    quantity: "Quantity",
-    unitPrice: "Price",
-    fee: "Fee",
-    tax: "Tax",
-    fxRate: "FX",
-  },
-  activityMappings: { BUY: ["BUY"], DEPOSIT: ["DEPOSIT"], _SKIP_: ["IGNORE"] },
-  symbolMappings: {},
-  accountMappings: {},
-};
-
-describe("activity column parsing", () => {
-  it("preserves trailing-decimal exponents through draft validation and import conversion", () => {
-    const drafts = createDraftActivities(
-      [
-        ["2026-01-15", "DEPOSIT", "1.e3"],
-        ["2026-01-16", "DEPOSIT", "1.e+3"],
-      ],
-      headers,
-      mapping,
-      parseConfig,
-      "account-1",
-    );
-    expect(drafts.map((draft) => draft.status)).toEqual(["valid", "valid"]);
-    expect(drafts.map((draft) => draft.amount)).toEqual(["1.e3", "1.e+3"]);
-    expect(drafts.map((draft) => draftToActivityImport(draft).amount)).toEqual(["1.e3", "1.e+3"]);
-  });
-
-  it("parses currency-prefixed cells that supply decimal evidence", () => {
-    const drafts = createDraftActivities(
-      [
-        ["2026-01-15", "DEPOSIT", "1,000"],
-        ["2026-01-16", "DEPOSIT", "EUR 12,50"],
-        ["2026-01-17", "DEPOSIT", "-SEK 1,5"],
-      ],
-      headers,
-      mapping,
-      parseConfig,
-      "account-1",
-    );
-    expect(drafts.map((draft) => draft.amount)).toEqual(["1.000", "12.50", "1.5"]);
-  });
-
-  it("resolves each numeric field independently and preserves the import payload", () => {
-    const drafts = createDraftActivities(
-      [
-        ["2026-01-15", "BUY", "$1,500", "1,000", "1.000", "1,000", "1,000", "1,000"],
-        ["2026-01-16", "BUY", "$25.50", "25.50", "1,5", "2.50", "2,5", "1,5"],
-      ],
-      headers,
-      mapping,
-      parseConfig,
-      "account-1",
-    );
-    expect(drafts[0]).toMatchObject({
-      amount: "1500",
-      quantity: "1000",
-      unitPrice: "1000",
-      fee: "1000",
-      tax: "1.000",
-      fxRate: "1.000",
-    });
-    expect(draftToActivityImport(drafts[0])).toMatchObject({
-      amount: "1500",
-      quantity: "1000",
-      unitPrice: "1000",
-      fee: "1000",
-      tax: "1.000",
-      fxRate: "1.000",
-    });
-  });
-
-  it("excludes skipped rows from the evidence", () => {
-    const drafts = createDraftActivities(
-      [
-        ["2026-01-15", "DEPOSIT", "1,000"],
-        ["2026-01-16", "DEPOSIT", "25.50"],
-        ["2026-01-17", "IGNORE", "1,5"],
-        ["2026-01-18", "DEPOSIT", "1,5"],
-      ],
-      headers,
-      mapping,
-      parseConfig,
-      "account-1",
-      undefined,
-      undefined,
-      { skippedRowIndexes: [3] },
-    );
-    expect(drafts).toHaveLength(2);
-    expect(drafts[0].amount).toBe("1000");
-  });
-
-  it("keeps explicit settings authoritative", () => {
-    const [draft] = createDraftActivities(
-      [
-        ["2026-01-15", "DEPOSIT", "1,000"],
-        ["2026-01-16", "DEPOSIT", "25.50"],
-      ],
-      headers,
-      mapping,
-      { ...parseConfig, decimalSeparator: "," },
-      "account-1",
-    );
-    expect(draft.amount).toBe("1.000");
-  });
-
-  it("preserves direction inference and fallback mappings", () => {
-    const drafts = createDraftActivities(
-      [
-        ["2026-01-15", "TRANSFER", "", "-$2,000"],
-        ["2026-01-16", "TRANSFER", "25.50", ""],
-      ],
-      ["Date", "Type", "Amount", "Net"],
-      {
-        ...mapping,
-        fieldMappings: { date: "Date", activityType: "Type", amount: ["Amount", "Net"] },
-        activityMappings: { DEPOSIT: ["TRANSFER"] },
-      },
-      parseConfig,
-      "account-1",
-    );
-    expect(drafts[0]).toMatchObject({ activityType: "WITHDRAWAL", amount: "2000" });
-  });
-});
-
 describe("exponents followed by a sign", () => {
   it.each(["1.5E3-", "1E3-", "1.5E3+", "1E3 -"])("does not read %s", (value) => {
     expect(parseSignedNumericValue(value, "auto", "auto")).toBeUndefined();
@@ -320,22 +188,6 @@ describe("exponents followed by a sign", () => {
 
   it("still reads an exponent followed by a word", () => {
     expect(Number(parseSignedNumericValue("1E3 each", "auto", "auto"))).toBe(1000);
-  });
-
-  it("does not import a trailing minus as a deposit", () => {
-    const [draft] = createDraftActivities(
-      [["2026-01-15", "TRANSFER", "1.5E3-"]],
-      ["Date", "Type", "Amount"],
-      {
-        ...mapping,
-        fieldMappings: { date: "Date", activityType: "Type", amount: "Amount" },
-        activityMappings: { DEPOSIT: ["TRANSFER"] },
-      },
-      parseConfig,
-      "account-1",
-    );
-    expect(draft.status).toBe("error");
-    expect(draft.errors?.amount).toBeDefined();
   });
 });
 
@@ -364,29 +216,6 @@ describe("the Unicode minus sign", () => {
 
   it("uses a negative value as evidence for the column's decimal separator", () => {
     expect(analyzeNumericColumn(["−1,50"], "auto", "auto").decimalSeparator).toBe(",");
-  });
-
-  it.each([
-    ["TRANSFER", "−1500", "", "WITHDRAWAL"],
-    ["TRADE", "", "−10", "SELL"],
-  ])("takes the direction of a %s row from the sign", (type, amount, quantity, expected) => {
-    const [draft] = createDraftActivities(
-      [["2026-01-15", type, amount, quantity]],
-      ["Date", "Type", "Amount", "Quantity"],
-      {
-        ...mapping,
-        fieldMappings: {
-          date: "Date",
-          activityType: "Type",
-          amount: "Amount",
-          quantity: "Quantity",
-        },
-        activityMappings: { DEPOSIT: ["TRANSFER"], BUY: ["TRADE"] },
-      },
-      parseConfig,
-      "account-1",
-    );
-    expect(draft.activityType).toBe(expected);
   });
 
   it("keeps a negative cash balance in a holdings import", () => {

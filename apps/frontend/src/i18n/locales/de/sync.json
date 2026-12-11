@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "Synchronisierungsfehler",
+    "updateNeeded": "Update erforderlich",
     "syncPaused": "Synchronisierung pausiert",
     "synced": "Synchronisiert",
     "syncing": "Synchronisierung läuft",
@@ -242,7 +243,8 @@
     "retryHint": {
       "transfer": "Es wurde nichts ersetzt. Sie können die Übertragung erneut versuchen.",
       "consent": "Es wurde nichts ersetzt. Beim erneuten Versuch werden Sie erneut um Zustimmung gebeten.",
-      "new_attempt": "Es wurde nichts ersetzt. Starten Sie neu, um die aktuelle Kopie Ihres anderen Geräts zu verwenden."
+      "new_attempt": "Es wurde nichts ersetzt. Starten Sie neu, um die aktuelle Kopie Ihres anderen Geräts zu verwenden.",
+      "schema_older": "Es wurde nichts ersetzt. Aktualisieren Sie Wealthfolio auf Ihrem anderen Gerät, entkoppeln Sie dann dieses Gerät und koppeln Sie es erneut."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "Die Gerätesynchronisierung erfordert ein aktives Abonnement",
@@ -250,6 +252,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "Eine aktuelle Kopie war nicht rechtzeitig verfügbar",
       "SNAPSHOT_UNAVAILABLE": "Die Kopie Ihres anderen Geräts ist nicht mehr verfügbar",
       "SNAPSHOT_SCHEMA_NEWER": "Aktualisieren Sie die App, um die Einrichtung abzuschließen",
+      "SNAPSHOT_SCHEMA_OLDER": "Dieses Gerät braucht eine neuere Kopie",
       "SNAPSHOT_INVALID": "Die übertragenen Daten konnten nicht überprüft werden",
       "TRANSFER_FAILED": "Die Übertragung wurde nicht abgeschlossen",
       "BACKUP_FAILED": "Die Sicherung wurde nicht abgeschlossen",

@@ -66,12 +66,27 @@ export interface ActivitySearchFilters {
   accountIds?: string | string[];
   activityTypes?: string | string[];
   symbol?: string;
+  needsReview?: boolean;
+  /** Start date in YYYY-MM-DD format. */
+  dateFrom?: string;
+  /** End date in YYYY-MM-DD format. */
+  dateTo?: string;
+  instrumentTypes?: string | string[];
+  activityIds?: string | string[];
 }
 
 export interface ActivitySort {
   id: string;
   desc?: boolean;
 }
+
+/** Select accounts for a portfolio or performance query. */
+export type AccountScope =
+  | { type: 'all' }
+  | { type: 'account'; accountId: string }
+  | { type: 'portfolio'; portfolioId: string }
+  /** Requires at least one account ID. */
+  | { type: 'accounts'; accountIds: string[] };
 
 /**
  * Account management APIs
@@ -96,11 +111,11 @@ export interface AccountsAPI {
  */
 export interface PortfolioAPI {
   /**
-   * Get holdings for a specific account
-   * @param accountId Account identifier
+   * Get holdings for an account scope.
+   * @param scope Account scope, account identifier, or legacy 'TOTAL' for all accounts
    * @returns Promise resolving to array of holdings
    */
-  getHoldings(accountId: string): Promise<Holding[]>;
+  getHoldings(scope: AccountScope | string): Promise<Holding[]>;
 
   /**
    * Get specific holding information
@@ -123,20 +138,20 @@ export interface PortfolioAPI {
   recalculate(): Promise<void>;
 
   /**
-   * Get income summary data
+   * Get income summary data. Omit the scope to use the default across accounts.
    * @returns Promise resolving to array of income summaries
    */
-  getIncomeSummary(): Promise<IncomeSummary[]>;
+  getIncomeSummary(scope?: AccountScope): Promise<IncomeSummary[]>;
 
   /**
    * Get historical valuations
-   * @param accountId Optional account identifier
+   * @param scope Account scope or account identifier. Omit to select all accounts.
    * @param startDate Optional start date
    * @param endDate Optional end date
    * @returns Promise resolving to array of account valuations
    */
   getHistoricalValuations(
-    accountId?: string,
+    scope?: AccountScope | string,
     startDate?: string,
     endDate?: string,
   ): Promise<AccountValuation[]>;
@@ -428,18 +443,34 @@ export interface QuotesAPI {
   getHistory(assetId: string): Promise<Quote[]>;
 }
 
-/**
- * Performance calculation APIs
- */
+interface PerformanceItemQuery {
+  itemType: 'account' | 'symbol';
+  itemId: string;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
+/** A performance request for an account scope, an account ID, or a symbol. */
+export type PerformanceQuery =
+  | (PerformanceItemQuery & { scope?: never })
+  | (Pick<PerformanceItemQuery, 'startDate' | 'endDate'> & {
+      itemType: 'account';
+      scope: AccountScope;
+      itemId?: never;
+    });
+
+/** Performance calculation APIs. */
 export interface PerformanceAPI {
-  /**
-   * Calculate performance history
-   * @param itemType Type of item ('account' or 'symbol')
-   * @param itemId Item identifier
-   * @param startDate Start date for calculation
-   * @param endDate End date for calculation
-   * @returns Promise resolving to performance metrics
-   */
+  /** Calculate history for an account ID or a scope of accounts. */
+  calculateHistory(
+    itemType: 'account',
+    itemIdOrScope: string | AccountScope,
+    startDate?: string,
+    endDate?: string,
+  ): Promise<PerformanceResult>;
+
+  // Keep the original overload last so Parameters<T> and typed mock helpers infer it.
+  /** Calculate history for an account or symbol ID. */
   calculateHistory(
     itemType: 'account' | 'symbol',
     itemId: string,
@@ -452,12 +483,11 @@ export interface PerformanceAPI {
    * @param args Performance calculation arguments
    * @returns Promise resolving to performance metrics
    */
-  calculateSummary(args: {
-    itemType: 'account' | 'symbol';
-    itemId: string;
-    startDate?: string | null;
-    endDate?: string | null;
-  }): Promise<PerformanceResult>;
+  calculateSummary(args: PerformanceQuery): Promise<PerformanceResult>;
+
+  // Keep the original overload last for mock inference here as well.
+  /** Calculate summary metrics for an account or symbol ID. */
+  calculateSummary(args: PerformanceItemQuery): Promise<PerformanceResult>;
 
   /**
    * Calculate simple performance for multiple accounts
@@ -571,6 +601,7 @@ export interface SpendingAPI {
 
   /**
    * List this addon's own categorization rules (those created via `saveRule`).
+   * A rule the user changed in Wealthfolio to match a payee is left out.
    * @returns Promise resolving to array of categorization rules
    */
   getRules(): Promise<CategorizationRule[]>;
@@ -578,7 +609,8 @@ export interface SpendingAPI {
   /**
    * Create or update a categorization rule identified by `rule.ruleKey`.
    * Calling this again with the same ruleKey updates the existing rule
-   * in place instead of creating a duplicate.
+   * in place instead of creating a duplicate. Rejects when the user changed
+   * this rule in Wealthfolio to match a payee; their rule stays as it is.
    * @param rule Rule definition
    * @returns Promise resolving to the created or updated rule
    */
@@ -586,6 +618,7 @@ export interface SpendingAPI {
 
   /**
    * Delete the rule previously created with this ruleKey. No-op if absent.
+   * Also deletes it when the user changed it in Wealthfolio to match a payee.
    * @param ruleKey The stable key passed to a prior saveRule call
    * @returns Promise that resolves once the rule is deleted (or confirmed absent)
    */
@@ -932,6 +965,88 @@ export interface NavigationAPI {
    * @returns Promise that resolves when navigation is complete
    */
   navigate(route: string): Promise<void>;
+
+  /**
+   * Open an HTTPS page in the user's default browser.
+   *
+   * Requires the `external-links` permission. The URL must be absolute, use
+   * `https:`, carry no credentials, and point to a host the user approved in
+   * the manifest's `network` section: exact hosts only; wildcard entries are
+   * ignored. Local hosts and IP addresses are refused.
+   *
+   * Each call asks the user to confirm, showing the addon name and the host
+   * (with its port when not 443), and the host opens the page from that click.
+   * Only one request can wait for confirmation at a time. Calls made before
+   * the addon has finished loading, such as from `enable()`, once it is
+   * stopping, or while Wealthfolio cannot show the dialog are refused.
+   * @param url The absolute HTTPS URL to open
+   * @returns Promise that resolves once the user confirmed and the host handed
+   * the URL on. On desktop the system launcher received it; on web the browser
+   * was only asked to open a tab, which a popup blocker can still stop. It
+   * rejects when the addon is loading or stopping, the dialog cannot be shown,
+   * the user declines, or another request is already waiting. Keep a fallback
+   * such as showing the link with a copy button, even after the call resolves.
+   */
+  openExternal(url: string): Promise<void>;
+
+  /**
+   * The address a sign-in provider, or the relay page you host, must send the
+   * user back to: `wealthfolio://addon/<addon-id>/callback`.
+   * @returns Promise with the exact callback address for this addon
+   */
+  getRedirectUri(): Promise<string>;
+
+  /**
+   * Open a provider sign-in page and wait for its redirect back to this addon.
+   * Desktop app only: on web and mobile the call is refused.
+   *
+   * Requires the `external-links` permission. The URL goes through the same
+   * checks and the same user confirmation as `openExternal`; the dialog also
+   * says that the result comes back to this addon. Before the page opens, the
+   * host remembers this addon, the profile session and the expected `state`.
+   * The provider, or the relay page you host, must then open
+   * `getRedirectUri()` with the `state` and either `code` or `error` in the
+   * query string. Only a callback with the exact route and the same `state`
+   * is delivered, once, to this addon alone.
+   *
+   * One flow waits per addon: a new call replaces the previous one, which then
+   * rejects and no longer accepts its callback.
+   * @param options.url The absolute HTTPS URL of the provider sign-in page
+   * @param options.state The OAuth `state` sent to the provider: 16 to 512
+   * characters among `A-Z a-z 0-9 . _ ~ -`. Generate it randomly for each call.
+   * @returns Promise with the callback's `state`, `code`, `error` and
+   * `errorDescription` (`error_description`). It rejects when the addon is
+   * loading or stopping, the dialog cannot be shown, the user declines, the
+   * flow is replaced, the addon stops or reloads, the profile locks or has
+   * expired when the callback arrives, or no callback arrives within 10
+   * minutes. Keep a fallback such as pasting the callback address by hand.
+   * Public OAuth clients should use PKCE with `S256` with their provider.
+   */
+  startRedirectFlow(options: RedirectFlowOptions): Promise<RedirectFlowResult>;
+}
+
+/**
+ * Options for `navigation.startRedirectFlow`
+ */
+export interface RedirectFlowOptions {
+  /** Absolute HTTPS URL of the provider sign-in page */
+  url: string;
+  /** OAuth `state` the provider sends back unchanged */
+  state: string;
+}
+
+/**
+ * Parsed callback delivered by `navigation.startRedirectFlow`
+ */
+export interface RedirectFlowResult {
+  /** Authorization code, when the sign-in succeeded */
+  code?: string;
+  /** The `state` of the flow, as sent to the provider */
+  state: string;
+  /** Error code, when the provider reports a failure */
+  error?: string;
+  /** Error description from the provider (`error_description`) */
+  errorDescription?: string;
 }
 
 /**

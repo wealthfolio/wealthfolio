@@ -1,6 +1,29 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/adapters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/adapters")>()),
+  getHoldings: vi.fn(),
+  openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/features/profiles/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/profiles/session")>()),
+  profileScope: vi.fn(() => "scope-1"),
+}));
+
+import { getHoldings, openUrlInBrowser } from "@/adapters";
+import { HoldingType } from "@/lib/constants";
+import type { Holding } from "@/lib/types";
+import { profileScope } from "@/features/profiles/session";
+import { deliverAddonRedirectCallback, mountAddonRedirectListener } from "./addon-redirect-flow";
+import {
+  getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
+  settleAddonExternalUrlConfirmation,
+} from "./addon-external-url-confirm";
 import {
   clearAddonRegistrations,
+  createAddonHostAPI,
   getDynamicRoutes,
   registerAddonNavItem,
   registerAddonRoute,
@@ -164,5 +187,463 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon portfolio holdings", () => {
+  it("reads both accounts for TOTAL and only the selected account for an account ID", async () => {
+    const holdings: Holding[] = ["account-a", "account-b"].map((accountId) => ({
+      id: `position-${accountId}`,
+      accountId,
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      weight: null,
+      asOfDate: "2026-01-01",
+    }));
+    vi.mocked(getHoldings).mockImplementation(async (filter) => {
+      if (filter.type === "all") return holdings;
+      if (filter.type === "account")
+        return holdings.filter((h) => h.accountId === filter.accountId);
+      throw new Error("Unexpected holdings scope");
+    });
+
+    const api = createAddonHostAPI("sentiment-addon", [
+      {
+        category: "portfolio",
+        purpose: "Read portfolio holdings",
+        functions: [{ name: "getHoldings", isDeclared: true, isDetected: true }],
+      },
+    ]);
+    await expect(api.portfolio.getHoldings("TOTAL")).resolves.toEqual(holdings);
+    await expect(api.portfolio.getHoldings("account-a")).resolves.toEqual([holdings[0]]);
+  });
+});
+
+describe("addon external links", () => {
+  const permissions = [
+    {
+      category: "external-links",
+      purpose: "Open the provider sign-in page",
+      functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+    },
+  ];
+  const options = { addonName: "Bank Sync", approvedNetworkHosts: ["auth.provider.example"] };
+
+  // Waits for the confirmation dialog request, then answers it.
+  async function answerConfirmation(confirmed: boolean) {
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    const request = getAddonExternalUrlConfirmation();
+    settleAddonExternalUrlConfirmation(confirmed);
+    return request;
+  }
+
+  let unmountDialog: () => void;
+
+  beforeEach(() => {
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+  });
+
+  afterEach(() => {
+    unmountDialog();
+    vi.mocked(openUrlInBrowser).mockClear();
+  });
+
+  it("asks the user, then opens the normalized URL through the platform adapter", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation.openExternal("HTTPS://Auth.Provider.Example/start?state=abc");
+    const request = await answerConfirmation(true);
+    await opening;
+
+    // The dialog shows the addon name and host, never the full URL.
+    expect(request).toEqual({
+      addonId: "bank-addon",
+      addonName: "Bank Sync",
+      host: "auth.provider.example",
+    });
+    expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/start?state=abc");
+  });
+
+  it("does not open anything when the user declines", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation.openExternal("https://auth.provider.example/start");
+    const rejected = expect(opening).rejects.toThrow("The user declined to open the external URL");
+    await answerConfirmation(false);
+    await rejected;
+
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second request while one is waiting for confirmation", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const first = api.navigation.openExternal("https://auth.provider.example/first");
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    await expect(
+      api.navigation.openExternal("https://auth.provider.example/second"),
+    ).rejects.toThrow("already waiting for confirmation");
+    await answerConfirmation(true);
+    await first;
+
+    expect(openUrlInBrowser).toHaveBeenCalledTimes(1);
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example/first");
+  });
+
+  it("shows a non-default port with the host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation.openExternal("https://auth.provider.example:8443/start");
+    const request = await answerConfirmation(true);
+    await opening;
+
+    expect(request?.host).toBe("auth.provider.example:8443");
+    expect(openUrlInBrowser).toHaveBeenCalledWith("https://auth.provider.example:8443/start");
+  });
+
+  it("refuses without asking while the dialog is unmounted", async () => {
+    unmountDialog();
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "cannot be confirmed right now",
+    );
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the addon id when the manifest has no name", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, {
+      approvedNetworkHosts: ["auth.provider.example"],
+    });
+
+    const opening = api.navigation.openExternal("https://auth.provider.example/");
+    const request = await answerConfirmation(true);
+    await opening;
+
+    expect(request?.addonName).toBe("bank-addon");
+  });
+
+  it("replaces launcher errors, which can echo the URL, with a fixed message", async () => {
+    vi.mocked(openUrlInBrowser).mockRejectedValueOnce(
+      new Error(
+        'Failed to open external link: Launcher "/usr/bin/open" "--" "https://auth.provider.example/start?state=very-secret" failed',
+      ),
+    );
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const opening = api.navigation
+      .openExternal("https://auth.provider.example/start?state=very-secret")
+      .then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+    await answerConfirmation(true);
+    const error = await opening;
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("Could not open the external URL");
+    expect((error as Error).message).not.toContain("very-secret");
+    expect((error as Error).message).not.toContain("auth.provider.example");
+  });
+
+  it("refuses hosts the user has not approved without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    await expect(api.navigation.openExternal("https://attacker.test/?d=1")).rejects.toThrow(
+      "not an approved network host",
+    );
+    await expect(api.navigation.openExternal("http://auth.provider.example/")).rejects.toThrow(
+      "HTTPS",
+    );
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("does not open subdomains of an approved wildcard host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, {
+      approvedNetworkHosts: ["*.provider.example"],
+    });
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "not an approved network host",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses every URL when the addon has no approved network host", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions);
+
+    await expect(api.navigation.openExternal("https://auth.provider.example/")).rejects.toThrow(
+      "not an approved network host",
+    );
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses addons without the external-links permission without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", [], options);
+
+    await expect(
+      api.navigation.openExternal("https://auth.provider.example/"),
+    ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+});
+
+describe("addon redirect flows", () => {
+  const permissions = [
+    {
+      category: "external-links",
+      purpose: "Sign in at the provider",
+      functions: [{ name: "startRedirectFlow", isDeclared: true, isDetected: false }],
+    },
+  ];
+  const options = { addonName: "Bank Sync", approvedNetworkHosts: ["auth.provider.example"] };
+  const STATE = "state-0123456789abcdef";
+  const CODE = "very-secret-code";
+  const CALLBACK = `wealthfolio://addon/bank-addon/callback?code=${CODE}&state=${STATE}`;
+  const currentScope = (scopeId: string) => scopeId === "scope-1";
+
+  async function answerConfirmation(confirmed: boolean) {
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).not.toBeNull());
+    const request = getAddonExternalUrlConfirmation();
+    settleAddonExternalUrlConfirmation(confirmed);
+    return request;
+  }
+
+  let unmountDialog: () => void;
+  let unmountListener: () => void;
+
+  beforeEach(() => {
+    unmountDialog = mountAddonExternalUrlConfirmationDialog();
+    unmountListener = mountAddonRedirectListener();
+  });
+
+  afterEach(() => {
+    unmountListener();
+    unmountDialog();
+    vi.mocked(openUrlInBrowser).mockReset().mockResolvedValue(undefined);
+  });
+
+  it("gives the addon its callback address without any permission", async () => {
+    const api = createAddonHostAPI("bank-addon", []);
+
+    await expect(api.navigation.getRedirectUri()).resolves.toBe(
+      "wealthfolio://addon/bank-addon/callback",
+    );
+  });
+
+  it("asks the user, registers the flow before opening, and resolves with the callback", async () => {
+    // The callback arrives while the page opens: it must already find the flow.
+    vi.mocked(openUrlInBrowser).mockImplementationOnce(async () => {
+      deliverAddonRedirectCallback(CALLBACK, currentScope);
+    });
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const flow = api.navigation.startRedirectFlow({
+      url: "HTTPS://Auth.Provider.Example/start?session=1",
+      state: STATE,
+    });
+    const request = await answerConfirmation(true);
+
+    await expect(flow).resolves.toEqual({ code: CODE, state: STATE });
+    expect(request).toEqual({
+      addonId: "bank-addon",
+      addonName: "Bank Sync",
+      host: "auth.provider.example",
+      returnsResult: true,
+    });
+    expect(openUrlInBrowser).toHaveBeenCalledExactlyOnceWith(
+      "https://auth.provider.example/start?session=1",
+    );
+  });
+
+  it("delivers nothing to another addon's flow", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+    await answerConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalled());
+    let settled = false;
+    void flow.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+
+    deliverAddonRedirectCallback(
+      `wealthfolio://addon/other-addon/callback?code=${CODE}&state=${STATE}`,
+      currentScope,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    unmountListener();
+    await expect(flow).rejects.toThrow("The sign-in was cancelled");
+    unmountListener = mountAddonRedirectListener();
+  });
+
+  it("does not open anything or wait when the user declines", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: STATE,
+    });
+    const rejected = expect(flow).rejects.toThrow("The user declined to open the external URL");
+    await answerConfirmation(false);
+    await rejected;
+
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("applies the openExternal URL checks without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    for (const [url, message] of [
+      ["http://auth.provider.example/", "HTTPS"],
+      ["https://attacker.test/?d=1", "not an approved network host"],
+      ["https://user@auth.provider.example/", "credentials"],
+      ["https://127.0.0.1/", "host is not allowed"],
+      ["/settings", "absolute URL"],
+    ]) {
+      await expect(api.navigation.startRedirectFlow({ url, state: STATE })).rejects.toThrow(
+        message,
+      );
+    }
+    const wildcard = createAddonHostAPI("bank-addon", permissions, {
+      approvedNetworkHosts: ["*.provider.example"],
+    });
+    await expect(
+      wildcard.navigation.startRedirectFlow({
+        url: "https://auth.provider.example/",
+        state: STATE,
+      }),
+    ).rejects.toThrow("not an approved network host");
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("refuses an invalid state or missing options without asking", async () => {
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    await expect(
+      api.navigation.startRedirectFlow({ url: "https://auth.provider.example/", state: "short" }),
+    ).rejects.toThrow("16 to 512 URL-safe characters");
+    await expect(
+      api.navigation.startRedirectFlow(undefined as unknown as { url: string; state: string }),
+    ).rejects.toThrow("must be a string");
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
+
+  it("refuses addons without the startRedirectFlow permission without asking", async () => {
+    const api = createAddonHostAPI(
+      "bank-addon",
+      [
+        {
+          category: "external-links",
+          purpose: "Open the provider page",
+          functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+        },
+      ],
+      options,
+    );
+
+    await expect(
+      api.navigation.startRedirectFlow({ url: "https://auth.provider.example/", state: STATE }),
+    ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
+
+  it("refuses without asking while no callback can be received", async () => {
+    unmountListener();
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    await expect(
+      api.navigation.startRedirectFlow({ url: "https://auth.provider.example/", state: STATE }),
+    ).rejects.toThrow("Sign-in results cannot be received right now");
+
+    unmountListener = mountAddonRedirectListener(false);
+    await expect(
+      api.navigation.startRedirectFlow({ url: "https://auth.provider.example/", state: STATE }),
+    ).rejects.toThrow("Sign-in redirects are available only in the desktop app");
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("does not open the page once the profile session is gone", async () => {
+    vi.mocked(profileScope).mockImplementationOnce(() => {
+      throw new Error("PROFILE_LOCKED");
+    });
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const flow = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/",
+      state: STATE,
+    });
+    const rejected = expect(flow).rejects.toThrow("Sign-in results cannot be received right now");
+    await answerConfirmation(true);
+    await rejected;
+    expect(openUrlInBrowser).not.toHaveBeenCalled();
+  });
+
+  it("ends the flow with a fixed message when the page cannot open", async () => {
+    vi.mocked(openUrlInBrowser).mockRejectedValueOnce(
+      new Error(`Launcher failed for https://auth.provider.example/start?state=${STATE}`),
+    );
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+
+    const flow = api.navigation
+      .startRedirectFlow({
+        url: `https://auth.provider.example/start?state=${STATE}`,
+        state: STATE,
+      })
+      .then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+    await answerConfirmation(true);
+    const error = (await flow) as Error;
+
+    expect(error.message).toBe("Could not open the external URL");
+    expect(error.message).not.toContain(STATE);
+    // The flow ended with the failure: a callback no longer resolves anything.
+    expect(() => deliverAddonRedirectCallback(CALLBACK, currentScope)).not.toThrow();
+  });
+
+  it("keeps the newer flow waiting when an earlier call's page fails to open", async () => {
+    let failFirstLaunch!: () => void;
+    vi.mocked(openUrlInBrowser).mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (failFirstLaunch = () => reject(new Error()))),
+    );
+    const api = createAddonHostAPI("bank-addon", permissions, options);
+    const NEWER_STATE = "state-fedcba9876543210";
+
+    const first = api.navigation
+      .startRedirectFlow({ url: "https://auth.provider.example/start", state: STATE })
+      .catch((reason: unknown) => reason);
+    await answerConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(1));
+    const second = api.navigation.startRedirectFlow({
+      url: "https://auth.provider.example/start",
+      state: NEWER_STATE,
+    });
+    await answerConfirmation(true);
+    await vi.waitFor(() => expect(openUrlInBrowser).toHaveBeenCalledTimes(2));
+
+    failFirstLaunch();
+    expect(((await first) as Error).message).toBe("Could not open the external URL");
+    deliverAddonRedirectCallback(
+      `wealthfolio://addon/bank-addon/callback?code=${CODE}&state=${NEWER_STATE}`,
+      currentScope,
+    );
+
+    await expect(second).resolves.toEqual({ code: CODE, state: NEWER_STATE });
   });
 });

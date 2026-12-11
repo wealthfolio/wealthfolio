@@ -55,14 +55,14 @@
   },
   "empty": {
     "no_activity_title": "Noch keine Aktivität",
-    "no_activity_desc": "Fügen Sie Ihre erste Transaktion hinzu oder importieren Sie Aktivitäten aus einer CSV-Datei.",
+    "no_activity_desc": "Fügen Sie Ihre erste Transaktion hinzu oder importieren Sie Aktivitäten aus einer CSV- oder Excel-Datei.",
     "no_holdings_title": "Noch keine Bestände",
-    "no_holdings_manual_desc": "Fügen Sie eine Momentaufnahme Ihrer aktuellen Bestände hinzu oder importieren Sie aus einer CSV-Datei, um zu beginnen.",
+    "no_holdings_manual_desc": "Fügen Sie eine Momentaufnahme Ihrer aktuellen Bestände hinzu oder importieren Sie aus einer CSV- oder Excel-Datei, um zu beginnen.",
     "no_holdings_synced_desc": "Bestände werden von Ihrem verbundenen Konto synchronisiert.",
-    "no_holdings_default_desc": "Fügen Sie Ihre erste Transaktion hinzu oder importieren Sie Ihre bestehenden Bestände schnell aus einer CSV-Datei."
+    "no_holdings_default_desc": "Fügen Sie Ihre erste Transaktion hinzu oder importieren Sie Ihre bestehenden Bestände schnell aus einer CSV- oder Excel-Datei."
   },
   "actions_add_transaction": "Transaktion hinzufügen",
-  "actions_import_csv": "Aus CSV importieren",
+  "actions_import_csv": "Aus Datei importieren",
   "actions_add_holdings": "Bestände hinzufügen",
   "actions_update_holdings": "Bestände aktualisieren",
   "balance_label": "Saldo",
@@ -115,7 +115,7 @@
   "action_group_manage": "Verwalten",
   "action_group_transactions": "Transaktionen",
   "action_group_activity": "Aktivität",
-  "action_import_csv": "CSV importieren",
+  "action_import_csv": "Aus Datei importieren",
   "action_recalculate_history": "Verlauf neu berechnen",
   "action_record_transaction": "Transaktion erfassen",
   "action_transfer_holdings": "Bestände übertragen",

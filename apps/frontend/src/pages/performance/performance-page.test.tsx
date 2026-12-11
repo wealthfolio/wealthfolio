@@ -71,6 +71,12 @@ vi.mock("@/components/performance-chart", async (importOriginal) => {
 vi.mock("./hooks/use-performance-data", () => ({
   useCalculatePerformanceHistory: mocks.performance,
 }));
+// The realized gains card has its own tests; here it only has to be in place.
+vi.mock("./realized-gains-card", () => ({
+  RealizedGainsCard: ({ item }: { item: TrackedItem }) => (
+    <section data-testid="realized-gains-card">Realized gains of {item.name}</section>
+  ),
+}));
 vi.mock("./comparison-picker", () => ({
   ComparisonPicker: ({ onToggle }: { onToggle: (item: TrackedItem) => void }) => (
     <>
@@ -379,6 +385,17 @@ describe("PerformancePage comparisons", () => {
       expect(screen.getAllByRole("button", { name: "Toggle comparison account" })).toHaveLength(1);
     });
 
+    it("are followed by All Portfolio's realized gains", async () => {
+      renderPage();
+
+      const card = await monthlyCard();
+      const realized = screen.getByTestId("realized-gains-card");
+      expect(realized).toHaveTextContent("Realized gains of All Portfolio");
+      expect(
+        card.compareDocumentPosition(realized) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
     it("ask for nothing while far from the screen", async () => {
       mocks.nearScreen = false;
       renderPage();
@@ -476,7 +493,7 @@ describe("PerformancePage comparisons", () => {
     });
 
     it("stay monthly when moved to the first place, and ask for no comparison there", async () => {
-      // A comparison of Brokerage, then All Portfolio's monthly returns.
+      // A comparison of Brokerage, then All Portfolio's monthly returns and realized gains.
       saveFirstChart([brokerageItem]);
       renderPage();
       await monthlyCard();
@@ -489,7 +506,10 @@ describe("PerformancePage comparisons", () => {
         kind: "monthly",
       });
       expect(savedItems()).toEqual([ALL_PORTFOLIO_ITEM]);
-      expect(savedExtraCharts()).toMatchObject([{ kind: "comparison", items: [brokerageItem] }]);
+      expect(savedExtraCharts()).toMatchObject([
+        { kind: "comparison", items: [brokerageItem] },
+        { kind: "realized", items: [ALL_PORTFOLIO_ITEM] },
+      ]);
       expect(await monthlyCard()).toBeInTheDocument();
       const comparisons = mocks.performance.mock.calls
         .map(([request]) => request)
@@ -919,6 +939,160 @@ describe("PerformancePage comparisons", () => {
     expect(screen.queryByText(TWR_WARNING)).toBeNull();
     await userEvent.click(trigger);
     expect(await screen.findByText(TWR_WARNING)).toBeInTheDocument();
+  });
+
+  it("lists each line's Sharpe ratio, and opens the risk details from a risk tile", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk,
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          volatility: 0.1067,
+          maxDrawdown: -0.0668,
+          peakDate: "2025-03-03",
+          troughDate: "2025-04-08",
+          recoveryDate: "2025-07-21",
+          drawdownDurationDays: 140,
+          sharpeRatio: 1.156,
+          sortinoRatio: 1.71,
+          calmarRatio: 1.846,
+        }),
+        // Under a year of history: the engine sends no ratio.
+        line("a", "Brokerage", {
+          volatility: 0.2,
+          maxDrawdown: -0.3,
+          peakDate: "2026-01-10",
+          troughDate: "2026-02-10",
+          recoveryDate: null,
+          drawdownDurationDays: 31,
+          sharpeUnavailableReason: "UNDER_A_YEAR",
+        }),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    const sharpeHeader = within(table).getByRole("columnheader", { name: /^Sharpe/ });
+    await userEvent.click(
+      within(sharpeHeader).getByRole("button", { name: "More info about Sharpe" }),
+    );
+    expect(await screen.findByText(/^Sharpe ratio: the yearly time-weighted/)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    const [portfolioRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
+    expect(within(portfolioRow).getByText("1.16")).toBeInTheDocument();
+    expect(within(brokerageRow).getByText("N/A")).toBeInTheDocument();
+    expect(within(brokerageRow).getByTitle("Needs a year of history")).toBeInTheDocument();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("1.16")).toBeInTheDocument();
+    expect(within(panel).getByText("1.71")).toBeInTheDocument();
+    expect(within(panel).getByText("1.85")).toBeInTheDocument();
+    // The fall and the climb back, each with its days.
+    expect(within(panel).getByText("Mar 3, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("Apr 8, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("Jul 21, 2025")).toBeInTheDocument();
+    expect(within(panel).getByText("36 days")).toBeInTheDocument();
+    expect(within(panel).getByText("104 days")).toBeInTheDocument();
+    expect(within(panel).getByText(/Risk-free rate 0%/)).toBeInTheDocument();
+  });
+
+  it("says a worst drop has not recovered, and why the engine sent no ratio", async () => {
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          risk: {
+            volatility: 0.2,
+            maxDrawdown: -0.3,
+            peakDate: "2026-01-10",
+            troughDate: "2026-02-10",
+            recoveryDate: null,
+            drawdownDurationDays: 31,
+            calmarUnavailableReason: "UNDER_A_YEAR",
+            sharpeUnavailableReason: "TOTAL_LOSS",
+            // No reason sent: a bare N/A.
+            sortinoUnavailableReason: null,
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Max drawdown" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("Not yet")).toBeInTheDocument();
+    expect(within(panel).getAllByText("N/A")).toHaveLength(3);
+    expect(within(panel).getByText("Needs a year of history")).toBeInTheDocument();
+    expect(within(panel).getByText("Not defined after a 100% loss")).toBeInTheDocument();
+    expect(within(panel).queryByText("No losses to measure")).toBeNull();
+    // One line alone has nothing to be read against: no map.
+    expect(within(panel).queryByRole("button", { name: /Annualized/ })).toBeNull();
+  });
+
+  it("reads a ratio beside the other lines' and draws them on the risk map", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk: { volatility: 0.1, maxDrawdown: -0.05, ...risk },
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          sharpeRatio: 1.156,
+          sortinoRatio: 1.71,
+        }),
+        // No Sortino: this line is left out of that row.
+        line("a", "Brokerage", { volatility: 0.2, sharpeRatio: 0.5 }),
+        // A yearly return and volatility, but the engine withheld Sharpe: no dot.
+        line("b", "Savings", {}),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    const savingsItem: TrackedItem = {
+      id: "b",
+      type: "account",
+      name: "Savings",
+      accountScope: { type: "account", accountId: "b" },
+    };
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem, savingsItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText("Yearly return for each 1% of volatility")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^Savings:/ })).toBeNull();
+    expect(within(panel).getAllByText("Brokerage")).toHaveLength(1);
+    expect(within(panel).getByText("0.50")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", {
+        name: /Brokerage: Annualized TWR 20\.00%, Volatility 20\.00%/,
+      }),
+    ).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "More info about Calmar" }));
+    expect(
+      await screen.findByText(/^Calmar ratio: the yearly time-weighted return divided by/),
+    ).toBeInTheDocument();
   });
 
   it("shows the dates the figures cover when the history starts inside the range", async () => {
