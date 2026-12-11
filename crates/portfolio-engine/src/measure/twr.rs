@@ -436,6 +436,20 @@ pub(super) fn risk_from_samples(
     if max_drawdown.is_zero() {
         risk.calmar_unavailable_reason = Some(RatioNote::NoDrawdown);
     }
+    // The series' own history comes first: a loss of 100% or more is in the
+    // return but has no log return, so the deviations leave it out and cannot
+    // divide that return.
+    if usable_log_returns(samples).1.len() < samples.len() {
+        risk.sharpe_unavailable_reason = Some(RatioNote::TotalLoss);
+        risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
+        return risk;
+    }
+    // Neither deviation can be taken from a single return.
+    if samples.len() < 2 {
+        risk.sharpe_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        risk.sortino_unavailable_reason = Some(RatioNote::IncompleteHistory);
+        return risk;
+    }
     // Sharpe and Sortino measure the return above the risk-free rate: 0%
     // without one. A rate set for another currency says nothing about what
     // cash in this series' currency earns.
@@ -448,21 +462,13 @@ pub(super) fn risk_from_samples(
             return risk;
         }
     };
-    // A loss of 100% or more is in the return but has no log return, so the
-    // deviations leave it out and cannot divide that return. Nor has a rate
-    // of -100% or less, which Sortino's target is taken from.
-    let log_rate = yearly_log_rate(rate);
-    if log_rate.is_none() || usable_log_returns(samples).1.len() < samples.len() {
+    // Nor has a rate of -100% or less a log return, which Sortino's target is
+    // taken from.
+    let Some(log_rate) = yearly_log_rate(rate) else {
         risk.sharpe_unavailable_reason = Some(RatioNote::TotalLoss);
         risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
         return risk;
-    }
-    // Neither deviation can be taken from a single return.
-    if samples.len() < 2 {
-        risk.sharpe_unavailable_reason = Some(RatioNote::IncompleteHistory);
-        risk.sortino_unavailable_reason = Some(RatioNote::IncompleteHistory);
-        return risk;
-    }
+    };
     let excess = annualized - rate;
     // Sharpe divides the volatility shown, so it is the slope of the line
     // from the rate through the series on the risk and return map. Returns
@@ -476,7 +482,7 @@ pub(super) fn risk_from_samples(
     {
         risk.sharpe_unavailable_reason = Some(RatioNote::NoVolatility);
     }
-    let downside = log_rate.and_then(|log_rate| downside_deviation(samples, log_rate));
+    let downside = downside_deviation(samples, log_rate);
     risk.sortino_ratio = return_over(excess, downside);
     if downside.is_none() {
         risk.sortino_unavailable_reason = Some(if rate.is_zero() {
