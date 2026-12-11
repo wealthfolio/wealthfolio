@@ -127,7 +127,7 @@ export function buildTree({
       parent.priorSpent += node.priorSpent;
       // A subcategory whose refunds outweigh its spending stays negative, so
       // the rows still add up to their parent.
-      if (Math.abs(node.spent) > CENT || node.priorSpent > 0 || node.budgeted > 0) {
+      if (Math.abs(node.spent) > CENT || node.priorSpent !== 0 || node.budgeted > 0) {
         parent.children.push({
           ...node,
           priorSpent: Math.max(0, node.priorSpent),
@@ -152,6 +152,7 @@ export function buildTree({
         children: [],
       });
     }
+    node.priorSpent = Math.max(0, node.priorSpent);
   }
 
   const compare =
@@ -163,7 +164,7 @@ export function buildTree({
         : (a: NodeRow, b: NodeRow) => b.spent - a.spent;
 
   const tree = Array.from(rolledUp.values())
-    .filter((n) => n.spent > 0 || n.priorSpent > 0 || n.budgeted > 0)
+    .filter((n) => n.spent !== 0 || n.priorSpent !== 0 || n.budgeted > 0)
     .sort(compare);
   for (const node of tree) node.children.sort(compare);
   return tree;
@@ -249,11 +250,20 @@ export function buildGroupWeights({
 export function formatDelta(
   delta: number,
   baseline: number,
-  formatting: Pick<FormattingApi, "formatPercent">,
+  formatting: Pick<FormattingApi, "formatPercent"> & {
+    formatAmount?: FormattingApi["formatAmount"];
+  },
+  currency?: string,
 ): string {
   if (delta === 0) return "—";
   // No prior period spend — label as "new" instead of restating current amount.
   if (baseline === 0) return delta > 0 ? "new" : "—";
+  // Negative baseline makes a percentage meaningless (e.g. "↑ -200%"); show
+  // the absolute change as an amount when a formatter is available.
+  if (baseline < 0 && formatting.formatAmount && currency) {
+    const arrow = delta > 0 ? "↑" : "↓";
+    return `${arrow} ${formatting.formatAmount(Math.abs(delta), currency)}`;
+  }
   const arrow = delta > 0 ? "↑" : "↓";
-  return `${arrow} ${formatting.formatPercent(Math.abs(delta) / baseline, { digits: 0 })}`;
+  return `${arrow} ${formatting.formatPercent(Math.abs(delta) / Math.abs(baseline), { digits: 0 })}`;
 }

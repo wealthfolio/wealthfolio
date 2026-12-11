@@ -38,8 +38,8 @@ export interface CategoryMixRow {
 }
 
 export interface CategoryDrilldown {
-  /** Total for the category and everything beneath it, clamped at 0 to match
-   *  the breakdown table (`buildTree` clamps the same way). */
+  /** Total for the category and everything beneath it. Negative when refunds
+   *  outweigh purchases in the period. */
   spent: number;
   /** Composition by immediate child, descending. Non-positive rows are
    *  dropped (a share bar can't show a refund) and `share` is relative to
@@ -88,5 +88,5 @@ export function computeCategoryDrilldown(params: {
       share: mixTotal > 0 ? (amount / mixTotal) * 100 : 0,
     }));
 
-  return { spent: Math.max(0, total), mix };
+  return { spent: total, mix };
 }

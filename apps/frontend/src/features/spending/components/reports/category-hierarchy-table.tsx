@@ -1,28 +1,28 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Icons, PrivacyAmount, Skeleton, useNumberFormatting } from "@wealthfolio/ui";
+import { getBudgetGroupLabel } from "@/features/spending/lib/labels";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { useIsMobileViewport } from "@/hooks/use-platform";
-import type { TaxonomyCategory } from "@/lib/types";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { getBudgetGroupLabel } from "@/features/spending/lib/labels";
+import type { TaxonomyCategory } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Icons, PrivacyAmount, Skeleton, useNumberFormatting } from "@wealthfolio/ui";
 
-import { DIRECT_ROW_ID } from "../../lib/category-drilldown";
-import { CategoryIcon } from "../category-chips";
-import type { BudgetCategoryRow, BudgetGroupRow } from "../../types/budget";
-import type { CategoryBreakdownRow } from "../../types/report";
-import {
-  buildGroupWeights,
-  buildTree,
-  formatDelta,
-  type CategorySort,
-  type GroupNode,
-  type NodeRow,
-} from "./category-hierarchy/builders";
 import { badgeVariants } from "@wealthfolio/ui";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
+import { DIRECT_ROW_ID } from "../../lib/category-drilldown";
+import type { BudgetCategoryRow, BudgetGroupRow } from "../../types/budget";
+import type { CategoryBreakdownRow } from "../../types/report";
+import { CategoryIcon } from "../category-chips";
+import {
+    buildGroupWeights,
+    buildTree,
+    formatDelta,
+    type CategorySort,
+    type GroupNode,
+    type NodeRow,
+} from "./category-hierarchy/builders";
 
 export type { CategorySort };
 
@@ -362,7 +362,7 @@ function ProgressBar({ spent, budget }: { spent: number; budget: number }) {
       <div className="bg-foreground/10 relative h-1.5 min-w-15 flex-1 overflow-hidden rounded-full">
         <div
           className="h-full rounded-full transition-all"
-          style={{ width: `${Math.min(100, pct)}%`, backgroundColor: fillColor, opacity: 0.65 }}
+          style={{ width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: fillColor, opacity: 0.65 }}
         />
       </div>
       <span
