@@ -231,7 +231,10 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
             let word = clean(word);
             !NOISE.contains(&word)
                 && !GENERIC.contains(&word)
-                && !(at > 0 && CONNECTORS.contains(&word))
+                && !(CONNECTORS.contains(&word)
+                    && at
+                        .checked_sub(1)
+                        .is_some_and(|before| GENERIC.contains(&clean(raw[before]))))
         })
         .unwrap_or(raw.len());
     // What follows `ATM` is where the machine is, not who was paid.
@@ -709,6 +712,8 @@ mod tests {
             ("TRANSFERENCIA A FAVOR DE JUAN PEREZ", "Juan Perez"),
             ("DE BIJENKORF", "De Bijenkorf"),
             ("A LA CARTE 1234", "A La Carte"),
+            ("POS DE BIJENKORF", "De Bijenkorf"),
+            ("DEBIT A LA CARTE 1234", "A La Carte"),
             ("ADEUDO RECIBO AGUAS DEL VALLE", "Aguas Del Valle"),
             ("RECIBO GIMNASIO SOL", "Gimnasio Sol"),
             ("BIZUM ENVIADO A ANA RUIZ", "Ana Ruiz"),
