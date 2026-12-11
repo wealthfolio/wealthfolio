@@ -1,0 +1,35 @@
+---
+source: crates/ai/tests/tool_schemas.rs
+expression: snapshot
+---
+{
+  "name": "prepare_payee_change",
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "enum": [
+          "rename",
+          "merge",
+          "delete"
+        ],
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "payeeId": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "targetPayeeId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "payeeId",
+      "action"
+    ],
+    "type": "object"
+  }
+}

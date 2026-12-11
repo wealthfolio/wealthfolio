@@ -26,13 +26,15 @@ impl AgentToolCatalog {
         Self::new(crate::tools::v1_read_tools())
     }
 
-    /// The in-app assistant catalog: read tools, the draft/suggest tools and
-    /// the Spending reads. Commit tools are NOT included — the assistant
-    /// persists drafts through its confirmation widget, never directly.
+    /// The in-app assistant catalog: read tools, the draft/suggest tools, the
+    /// Spending reads and the Spending reviews. Commit tools are NOT included —
+    /// the assistant persists drafts through its confirmation widget, never
+    /// directly.
     pub fn assistant_catalog() -> Self {
         let mut tools = crate::tools::v1_read_tools();
         tools.extend(crate::tools::draft_suggest_tools());
         tools.extend(crate::tools::spending_read_tools());
+        tools.extend(crate::tools::spending_review_tools());
         Self::new(tools)
     }
 
@@ -601,16 +603,21 @@ mod tests {
     }
 
     #[test]
-    fn assistant_catalog_has_spending_reads_but_no_spending_workflows() {
+    fn assistant_catalog_has_spending_reads_and_reviews_but_no_other_workflows() {
         let assistant = AgentToolCatalog::assistant_catalog();
         let mcp = AgentToolCatalog::mcp_catalog();
-        for tool in crate::tools::spending_read_tools() {
+        let shown: Vec<_> = crate::tools::spending_read_tools()
+            .into_iter()
+            .chain(crate::tools::spending_review_tools())
+            .collect();
+        for tool in &shown {
+            // Reviews only draft: the user's click on the card saves.
             assert_eq!(tool.access_level(), crate::tool::AgentToolAccess::Read);
             assert!(assistant.get(tool.name()).is_some(), "{}", tool.name());
         }
         for tool in crate::tools::spending_access_tools() {
             assert!(mcp.get(tool.name()).is_some(), "{}", tool.name());
-            if tool.access_level() != crate::tool::AgentToolAccess::Read {
+            if !shown.iter().any(|known| known.name() == tool.name()) {
                 assert!(assistant.get(tool.name()).is_none(), "{}", tool.name());
             }
         }
@@ -644,15 +651,17 @@ mod tests {
                 "{name}: {err}"
             );
         }
+        // The assistant drafts these on cards; payee suggestions stay MCP-only.
         for name in [
-            "get_payee_suggestions",
             "prepare_transaction_payees",
             "prepare_payee_change",
             "prepare_recurring_payment_change",
         ] {
             assert!(catalog.get(name).is_some(), "{name}");
-            assert!(assistant.get(name).is_none(), "{name}");
+            assert!(assistant.get(name).is_some(), "{name}");
         }
+        assert!(catalog.get("get_payee_suggestions").is_some());
+        assert!(assistant.get("get_payee_suggestions").is_none());
     }
 
     #[tokio::test]

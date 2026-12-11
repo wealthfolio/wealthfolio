@@ -58,6 +58,16 @@ pub const DEFAULT_TOOLS_ALLOWLIST: &[&str] = &[
     "get_event_spending_summaries",
     "list_payees",
     "get_recurring_payments",
+    "prepare_payee_change",
+    "prepare_transaction_payees",
+    "prepare_recurring_payment_change",
+];
+
+/// The Spending review tools, which only draft; the user saves on the card.
+const SPENDING_REVIEW_TOOLS: &[&str] = &[
+    "prepare_payee_change",
+    "prepare_transaction_payees",
+    "prepare_recurring_payment_change",
 ];
 
 const SPENDING_TOOLS_BEFORE_PAYEES: &[&str] = &[
@@ -136,6 +146,18 @@ pub fn normalize_tools_allowlist(tools_allowlist: Option<Vec<String>>) -> Option
     {
         push_tool_once(&mut tools, "list_payees");
         push_tool_once(&mut tools, "get_recurring_payments");
+    }
+
+    // Settings saved before the Spending reviews hold the payee reads with the
+    // rest of the Spending group.
+    if SPENDING_TOOLS_BEFORE_PAYEES
+        .iter()
+        .chain(["list_payees", "get_recurring_payments"].iter())
+        .all(|tool| has(&tools, tool))
+    {
+        for tool in SPENDING_REVIEW_TOOLS {
+            push_tool_once(&mut tools, tool);
+        }
     }
 
     Some(tools)

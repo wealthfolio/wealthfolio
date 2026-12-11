@@ -318,12 +318,24 @@ pub fn spending_read_tools() -> Vec<Arc<dyn AgentTool>> {
     ]
 }
 
-/// Spending reads plus the reviewed Spending workflows. The workflows remain
-/// MCP-only until assistant review renderers support them. Every tool
-/// declares its own read/write scopes.
+/// The Spending reviews the in-app assistant shows as confirmation cards:
+/// each returns a draft and saves nothing. The card saves the draft through
+/// the app's own mutations; their commit tools stay MCP-only.
+pub fn spending_review_tools() -> Vec<Arc<dyn AgentTool>> {
+    vec![
+        Arc::new(spending_payees::PreparePayeeChange),
+        Arc::new(spending_payees::PrepareTransactionPayees),
+        Arc::new(spending_recurring::PrepareRecurringPaymentChange),
+    ]
+}
+
+/// Spending reads plus the reviewed Spending workflows. Apart from
+/// [`spending_review_tools`], the workflows remain MCP-only until assistant
+/// review cards support them. Every tool declares its own read/write scopes.
 pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
     let mut tools = spending_read_tools();
-    tools.extend::<[Arc<dyn AgentTool>; 19]>([
+    tools.extend(spending_review_tools());
+    tools.extend::<[Arc<dyn AgentTool>; 16]>([
         Arc::new(spending_splits::PrepareSpendingSplits),
         Arc::new(spending_splits::CommitSpendingSplits),
         Arc::new(spending_splits::PrepareSpendingAllocationClear),
@@ -336,12 +348,9 @@ pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(spending_events::CommitSpendingEventTag),
         Arc::new(spending_import_metadata::PrepareSpendingImportMetadata),
         Arc::new(spending_payees::GetPayeeSuggestions),
-        Arc::new(spending_payees::PrepareTransactionPayees),
         Arc::new(spending_payees::CommitTransactionPayees),
         Arc::new(spending_payees::CommitPayeeSuggestions),
-        Arc::new(spending_payees::PreparePayeeChange),
         Arc::new(spending_payees::CommitPayeeChange),
-        Arc::new(spending_recurring::PrepareRecurringPaymentChange),
         Arc::new(spending_recurring::CommitRecurringPaymentChange),
     ]);
     tools

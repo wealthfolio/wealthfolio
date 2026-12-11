@@ -10,7 +10,9 @@ use crate::tools::spending_reads::{context, execution_error, timezone};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use wealthfolio_spending::cash_activities::{AcceptedPayeeSuggestion, PayeeUsage};
+use wealthfolio_spending::cash_activities::{
+    model::TransferLinkStatus, AcceptedPayeeSuggestion, CashActivitySearchRequest, PayeeUsage,
+};
 use wealthfolio_spending::payees::{
     normalize_payee_name, validate_payee_name, NewPayee, PayeeDirectory, UpdatePayee,
     NO_PAYEE_FILTER,
@@ -415,6 +417,14 @@ fn validate_activity_ids(ids: &[String]) -> Result<(), AgentToolError> {
 
 /// The shown payee of each of these transactions, in their order. Fails
 /// unless every one is a Spending transaction.
+/// Whether a row is a transfer linked between the user's accounts, which the
+/// Transactions page shows and sets no payee for.
+fn has_linked_transfer(statuses: impl IntoIterator<Item = Option<TransferLinkStatus>>) -> bool {
+    statuses
+        .into_iter()
+        .any(|status| status == Some(TransferLinkStatus::Linked))
+}
+
 async fn shown_payees(
     env: &dyn AgentEnvironment,
     ids: &[String],
@@ -508,11 +518,16 @@ impl AgentTool for PrepareTransactionPayees {
             (None, None)
         };
         let rows = shown_payees(env.as_ref(), &args.activity_ids).await?;
+        if has_linked_transfer(rows.iter().map(|(row, _)| row.transfer_link_status)) {
+            return Err(invalid(
+                "A transfer linked between the user's accounts has no payee; leave it out",
+            ));
+        }
         let transactions: Vec<Value> = rows
             .iter()
             .map(|(row, payee)| {
                 json!({"activityId":row.activity.id,"date":row.activity.activity_date,"amount":row.activity.amount,
-                    "currency":row.activity.currency,"description":row.activity.notes,"payeeId":payee,
+                    "netAmount":row.net_amount,"currency":row.activity.currency,"description":row.activity.description,"notes":row.activity.notes,"payeeId":payee,
                     "payeeName":row.payee.as_ref().map(|p| p.name.clone())})
             })
             .collect();
@@ -703,14 +718,111 @@ impl AgentTool for PreparePayeeChange {
             .await
             .map_err(execution_error)?;
         let change = review_payee_change(&directory, args)?;
+        let rules = env
+            .categorization_rules_service()
+            .list()
+            .await
+            .map_err(execution_error)?;
+        let rule_payees = || {
+            rules
+                .iter()
+                .map(|rule| [rule.payee_id.as_deref(), rule.match_payee_id.as_deref()])
+        };
+        // Only a delete stops tracking recurring payments; a merge moves them.
+        let overview = match (change.action.as_str(), env.subscription_service()) {
+            ("delete", Some(service)) => Some(
+                service
+                    .overview(&env.base_currency(), &timezone(env.as_ref())?)
+                    .await
+                    .map_err(execution_error)?,
+            ),
+            _ => None,
+        };
+        let recurring = overview.as_ref().map(|overview| {
+            overview
+                .subscriptions
+                .iter()
+                .map(|subscription| subscription.payee.id.as_str())
+                .collect::<Vec<_>>()
+        });
+        let counts = payee_counts(
+            &directory,
+            &change.payee_id,
+            linked_count(env.as_ref(), &change.payee_id).await?,
+            rule_payees(),
+            recurring,
+        );
+        let target_counts = match change.target_payee_id.as_deref() {
+            Some(target) => Some(payee_counts(
+                &directory,
+                target,
+                linked_count(env.as_ref(), target).await?,
+                rule_payees(),
+                None,
+            )),
+            None => None,
+        };
         let effect = match change.action.as_str() {
             "rename" => "Renames the payee everywhere it is shown.",
             "merge" => "Every transaction, rule and recurring payment of the payee shows the target from now on. Can't be undone here.",
             _ => "Deletes the payee and those merged into it. What named it shows no payee. Can't be undone here.",
         };
         Ok(AgentToolResult {
-            content: json!({"change":change,"effect":effect}),
+            content: json!({"change":change,"effect":effect,"counts":counts,"targetCounts":target_counts}),
         })
+    }
+}
+
+/// What a change to a payee reaches: its transactions, the rules that set or
+/// match it, the recurring payments tracked for it, and the payees merged
+/// into it. Every count covers the payee's merged ones too.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct PayeeCounts {
+    transaction_count: usize,
+    rule_count: usize,
+    /// Left out when not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recurring_count: Option<usize>,
+    merged_count: usize,
+}
+
+/// The Spending transactions that name the payee or one merged into it,
+/// transfers and ignored ones included: a delete clears them all, and a merge
+/// moves them all.
+async fn linked_count(env: &dyn AgentEnvironment, payee_id: &str) -> Result<usize, AgentToolError> {
+    let found = env
+        .cash_activity_service()
+        .search(CashActivitySearchRequest {
+            payee_ids: Some(vec![payee_id.to_string()]),
+            limit: 1,
+            ..CashActivitySearchRequest::default()
+        })
+        .await
+        .map_err(execution_error)?;
+    Ok(found.total_count)
+}
+
+fn payee_counts<'a>(
+    directory: &PayeeDirectory,
+    payee_id: &str,
+    transaction_count: usize,
+    rule_payees: impl IntoIterator<Item = [Option<&'a str>; 2]>,
+    recurring_payees: Option<Vec<&str>>,
+) -> PayeeCounts {
+    let names_payee = |id: Option<&str>| {
+        id.and_then(|id| directory.canonical_id(id))
+            .is_some_and(|id| id == payee_id)
+    };
+    PayeeCounts {
+        transaction_count,
+        rule_count: rule_payees
+            .into_iter()
+            .filter(|ids| ids.iter().any(|id| names_payee(*id)))
+            .count(),
+        recurring_count: recurring_payees
+            .map(|ids| ids.into_iter().filter(|id| names_payee(Some(id))).count()),
+        merged_count: directory.group(payee_id).len().saturating_sub(1),
     }
 }
 
@@ -997,5 +1109,52 @@ mod tests {
             ..args("delete", None, None)
         };
         assert!(review_payee_change(&directory, merged).is_err());
+    }
+
+    #[test]
+    fn linked_transfers_take_no_payee() {
+        assert!(has_linked_transfer([
+            None,
+            Some(TransferLinkStatus::Linked)
+        ]));
+        // An unlinked transfer is the user's to name, as on the Transactions page.
+        assert!(!has_linked_transfer([
+            None,
+            Some(TransferLinkStatus::Unlinked),
+            Some(TransferLinkStatus::Invalid),
+        ]));
+    }
+
+    #[test]
+    fn payee_counts_cover_the_merged_payees() {
+        let directory = directory();
+        // Rules name a payee by a stored ID, a merged one's included.
+        let rules = [
+            [Some("p-amazon"), None],
+            [None, Some("p-amzn")],
+            [Some("p-costco"), None],
+            [None, None],
+        ];
+        let counts = payee_counts(
+            &directory,
+            "p-amazon",
+            3,
+            rules,
+            Some(vec!["p-amzn", "p-costco", "p-amazon"]),
+        );
+        assert_eq!(
+            counts,
+            PayeeCounts {
+                transaction_count: 3,
+                rule_count: 2,
+                recurring_count: Some(2),
+                merged_count: 1,
+            }
+        );
+        let unused = payee_counts(&directory, "p-new", 0, rules, None);
+        assert_eq!(
+            serde_json::to_value(unused).unwrap(),
+            json!({"transactionCount":0,"ruleCount":0,"mergedCount":0})
+        );
     }
 }

@@ -136,10 +136,13 @@ fn default_allowlist_includes_spending_read_tools() {
         "get_event_spending_summaries",
         "list_payees",
         "get_recurring_payments",
+        "prepare_payee_change",
+        "prepare_transaction_payees",
+        "prepare_recurring_payment_change",
     ] {
         assert!(
             DEFAULT_TOOLS_ALLOWLIST.contains(&tool),
-            "DEFAULT_TOOLS_ALLOWLIST missing Spending read tool {tool}",
+            "DEFAULT_TOOLS_ALLOWLIST missing Spending tool {tool}",
         );
     }
 }
@@ -163,7 +166,10 @@ fn normalize_never_grants_spending_to_a_saved_allowlist() {
         !tools.iter().any(|tool| tool.contains("spending")
             || tool == "get_budget"
             || tool == "list_payees"
-            || tool == "get_recurring_payments"),
+            || tool == "get_recurring_payments"
+            || tool.starts_with("prepare_payee")
+            || tool == "prepare_transaction_payees"
+            || tool == "prepare_recurring_payment_change"),
         "{tools:?}",
     );
 }
@@ -181,13 +187,49 @@ fn normalize_adds_payee_tools_only_to_the_whole_spending_group() {
     ]
     .map(String::from)
     .to_vec();
-    let tools = normalize_tools_allowlist(Some(group)).unwrap();
+    let tools = normalize_tools_allowlist(Some(group.clone())).unwrap();
     assert!(tools.contains(&"list_payees".to_string()));
     assert!(tools.contains(&"get_recurring_payments".to_string()));
+    // Settings saved before the payee reads gain the reviews too.
+    assert!(tools.contains(&"prepare_payee_change".to_string()));
 
     let partial =
         normalize_tools_allowlist(Some(vec!["get_spending_insight".to_string()])).unwrap();
     assert_eq!(partial, ["get_spending_insight"]);
+}
+
+#[test]
+fn normalize_adds_spending_reviews_only_to_the_whole_spending_group() {
+    let group: Vec<String> = [
+        "get_spending_context",
+        "search_spending_transactions",
+        "get_budget",
+        "list_spending_events",
+        "get_spending_report",
+        "get_spending_insight",
+        "get_event_spending_summaries",
+        "list_payees",
+        "get_recurring_payments",
+    ]
+    .map(String::from)
+    .to_vec();
+    let tools = normalize_tools_allowlist(Some(group)).unwrap();
+    for tool in [
+        "prepare_payee_change",
+        "prepare_transaction_payees",
+        "prepare_recurring_payment_change",
+    ] {
+        assert!(tools.contains(&tool.to_string()), "{tool}");
+    }
+
+    // The payee reads without the rest of the group were picked by hand: the
+    // list gains nothing.
+    let partial = normalize_tools_allowlist(Some(vec![
+        "list_payees".to_string(),
+        "get_recurring_payments".to_string(),
+    ]))
+    .unwrap();
+    assert_eq!(partial, ["list_payees", "get_recurring_payments"]);
 }
 
 #[test]
