@@ -368,45 +368,56 @@ impl ChatRepositoryTrait for AiChatRepository {
         tool_call_id: &str,
         patch: serde_json::Value,
     ) -> ChatRepositoryResult<Option<ChatMessage>> {
-        let thread_id = thread_id.to_string();
+        // Find the message on a reader, so the writer doesn't decode the thread.
+        let Some(message_id) = self
+            .get_messages_by_thread(thread_id)?
+            .into_iter()
+            .find(|message| {
+                message.content.parts.iter().any(|part| {
+                    matches!(
+                        part,
+                        ChatMessagePart::ToolResult { tool_call_id: id, .. } if id == tool_call_id
+                    )
+                })
+            })
+            .map(|message| message.id)
+        else {
+            return Ok(None);
+        };
         let tool_call_id = tool_call_id.to_string();
 
-        // Read and write in one writer transaction: a message read beforehand
-        // could be stale by the time it is written back, dropping another patch.
+        // Reread, patch and write that message in one writer transaction: a
+        // copy read beforehand could be stale by the time it is written back,
+        // dropping another patch.
         self.writer
             .exec_tx(move |tx| -> CoreResult<Option<ChatMessage>> {
-                let messages_db = ai_messages::table
-                    .filter(ai_messages::thread_id.eq(&thread_id))
-                    .order(ai_messages::created_at.asc())
-                    .load::<AiMessageDB>(tx.conn())
+                let message_db = ai_messages::table
+                    .find(&message_id)
+                    .first::<AiMessageDB>(tx.conn())
+                    .optional()
+                    .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
+                let Some(message_db) = message_db else {
+                    return Ok(None);
+                };
+                let mut message = db_to_message(&message_db).map_err(ai_to_core_error)?;
+                if !message.patch_tool_result(&tool_call_id, &patch) {
+                    return Ok(None);
+                }
+                let content_json =
+                    convert_content_to_json(&message.content).map_err(ai_to_core_error)?;
+                diesel::update(ai_messages::table.find(&message_id))
+                    .set(ai_messages::content_json.eq(&content_json))
+                    .execute(tx.conn())
                     .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
 
-                for message_db in &messages_db {
-                    let mut message = db_to_message(message_db).map_err(ai_to_core_error)?;
-                    if !message.patch_tool_result(&tool_call_id, &patch) {
-                        continue;
-                    }
-                    let content_json =
-                        convert_content_to_json(&message.content).map_err(ai_to_core_error)?;
-                    diesel::update(ai_messages::table.find(&message.id))
-                        .set(ai_messages::content_json.eq(&content_json))
-                        .execute(tx.conn())
-                        .map_err(|e| {
-                            CoreError::Database(DatabaseError::QueryFailed(e.to_string()))
-                        })?;
+                let db = ai_messages::table
+                    .find(&message_id)
+                    .first::<AiMessageDB>(tx.conn())
+                    .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
+                tx.update(&db)?;
 
-                    let db = ai_messages::table
-                        .find(&message.id)
-                        .first::<AiMessageDB>(tx.conn())
-                        .map_err(|e| {
-                            CoreError::Database(DatabaseError::QueryFailed(e.to_string()))
-                        })?;
-                    tx.update(&db)?;
-
-                    // As stored: size enforcement may have truncated it.
-                    return db_to_message(&db).map(Some).map_err(ai_to_core_error);
-                }
-                Ok(None)
+                // As stored: size enforcement may have truncated it.
+                db_to_message(&db).map(Some).map_err(ai_to_core_error)
             })
             .await
             .map_err(core_to_ai_error)
