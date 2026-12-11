@@ -112,6 +112,11 @@ function computeHoldingsUnrealizedPnl(holdings: Holding[]): number | null {
   return total;
 }
 
+/** Whether every holding has a base value; a missing one is unknown, not zero. */
+export function hasCompleteHoldingValues(holdings: Holding[]): boolean {
+  return holdings.every((holding) => holding.marketValue?.base != null);
+}
+
 export function computeValueStrip(holdings: Holding[], accounts: Account[]): ValueStripData {
   let total = 0;
   let cash = 0;

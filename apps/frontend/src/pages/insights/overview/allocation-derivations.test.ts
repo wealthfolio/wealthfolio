@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountTreeWeights,
   computeValueStrip,
+  hasCompleteHoldingValues,
   valueStripFromCurrentSummary,
 } from "./allocation-derivations";
 
@@ -86,6 +87,38 @@ describe("allocation dashboard derivations", () => {
     expect(computeValueStrip([security, loss, cash], []).unrealizedPnl).toBe(25);
     expect(computeValueStrip([loss], []).unrealizedPnl).toBe(-5);
     expect(computeValueStrip([], []).unrealizedPnl).toBe(0);
+  });
+
+  it("treats a holding without a base value as unknown, not zero", () => {
+    const priced = holding({
+      id: "stock",
+      accountId: "a",
+      holdingType: "security",
+      localCurrency: "USD",
+      localValue: 150,
+      baseValue: 150,
+    });
+    const worthless = holding({
+      id: "delisted",
+      accountId: "a",
+      holdingType: "security",
+      localCurrency: "USD",
+      localValue: 0,
+      baseValue: 0,
+    });
+    const unpriced = holding({
+      id: "unpriced",
+      accountId: "a",
+      holdingType: "security",
+      localCurrency: "USD",
+      localValue: 0,
+      baseValue: 0,
+    });
+    unpriced.marketValue = { local: null, base: null };
+
+    expect(hasCompleteHoldingValues([priced, worthless])).toBe(true);
+    expect(hasCompleteHoldingValues([priced, unpriced])).toBe(false);
+    expect(hasCompleteHoldingValues([])).toBe(true);
   });
 
   it("keeps P&L unavailable when a non-cash holding lacks performance", () => {

@@ -47,7 +47,11 @@ import { DrillableDonutChart } from "@/pages/holdings/components/drillable-donut
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useTranslation } from "react-i18next";
-import { computeValueStrip, valueStripFromCurrentSummary } from "./allocation-derivations";
+import {
+  computeValueStrip,
+  hasCompleteHoldingValues,
+  valueStripFromCurrentSummary,
+} from "./allocation-derivations";
 import { PortfolioExplorer } from "./portfolio-explorer";
 import { TargetRailsCard } from "./target-rails-card";
 import { ValueWidget } from "./value-strip";
@@ -191,6 +195,10 @@ export function OverviewPage({
     }
     return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
   }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);
+  // A type-filtered strip sums holdings, so one without a value makes the strip unknown.
+  const isValueStripUnavailable =
+    !isValuationComplete(currentValuation?.summary.valueStatus) ||
+    (holdingTypeFilter !== undefined && !hasCompleteHoldingValues(portfolioHoldings));
 
   // Detail sheet
   const [isSheetOpen, setIsSheetOpen] = useState(false);
@@ -461,7 +469,7 @@ export function OverviewPage({
             <ValueWidget
               metric="value"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={isValueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -470,7 +478,7 @@ export function OverviewPage({
             <ValueWidget
               metric="cash"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={isValueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -479,7 +487,7 @@ export function OverviewPage({
             <ValueWidget
               metric="invested"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={isValueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -488,7 +496,7 @@ export function OverviewPage({
             <ValueWidget
               metric="bookCost"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={isValueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -497,7 +505,7 @@ export function OverviewPage({
             <ValueWidget
               metric="pnl"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={isValueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />

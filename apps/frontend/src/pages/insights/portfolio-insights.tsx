@@ -15,7 +15,7 @@ import PerformancePage from "@/pages/performance/performance-page";
 import { FacetedFilter, Icons } from "@wealthfolio/ui";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { OverviewPage } from "./overview/overview-page";
 
@@ -57,7 +57,11 @@ export default function PortfolioInsightsPage() {
   const [customizeAction, setCustomizeAction] = useState<ReactNode | null>(null);
   const { isEnabled: spendingEnabled } = useSpendingSettings();
 
-  const { holdings } = useHoldings(accountFilter);
+  const {
+    holdings,
+    isLoading: holdingsLoading,
+    isError: holdingsError,
+  } = useHoldings(accountFilter);
   const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
   const typeOptions = useMemo(() => {
     const options = new Map<string, HoldingTypeFilterOption>();
@@ -68,14 +72,19 @@ export default function PortfolioInsightsPage() {
     }
     return [...options.values()];
   }, [holdings, t]);
-  // A type the scope no longer holds would filter out everything with no chip to clear it.
+  // A type the scope doesn't hold would filter out everything with no chip to clear it. Keep the
+  // selection while the scope's holdings load or fail: the list is empty until they arrive.
   const activeTypes = useMemo(
     () =>
-      holdings
-        ? selectedTypes.filter((type) => typeOptions.some((option) => option.value === type))
-        : selectedTypes,
-    [holdings, selectedTypes, typeOptions],
+      holdingsLoading || holdingsError
+        ? selectedTypes
+        : selectedTypes.filter((type) => typeOptions.some((option) => option.value === type)),
+    [holdingsError, holdingsLoading, selectedTypes, typeOptions],
   );
+  // Drop such types for good, so they don't come back in a later scope that holds them.
+  useEffect(() => {
+    if (activeTypes.length !== selectedTypes.length) setSelectedTypes(activeTypes);
+  }, [activeTypes, selectedTypes]);
 
   const holdingsActions = useMemo(
     () =>
