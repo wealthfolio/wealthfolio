@@ -141,6 +141,20 @@ describe("schemas", () => {
       }
     });
 
+    it("should accept a Yahoo future or FX symbol", () => {
+      for (const symbol of ["GC=F", "EURUSD=X"]) {
+        const result = importActivitySchema.safeParse({
+          accountId: "account-1",
+          activityType: "BUY",
+          date: "2024-01-15",
+          symbol,
+          unitPrice: 2000,
+          isDraft: false,
+        });
+        expect(result.success).toBe(true);
+      }
+    });
+
     it("should reject invalid quoteMode values", () => {
       const invalidActivity = {
         accountId: "account-1",

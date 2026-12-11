@@ -137,6 +137,11 @@ const cases: Case[] = [
     expected: { unresolvedSymbols: ["FUND A DIRECT GROWTH"] },
   },
   {
+    name: "a Yahoo future or FX symbol",
+    rows: [row({ symbol: "GC=F" }), row({ symbol: "EURUSD=X" })],
+    expected: {},
+  },
+  {
     name: "a symbol resolved by a mapping",
     rows: [row({ symbol: "FUND A DIRECT GROWTH" })],
     symbolMappings: { "FUND A DIRECT GROWTH": "0P0000TEST" },
