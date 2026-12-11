@@ -66,6 +66,21 @@ async fn concurrent_patches_to_one_message_all_land() {
 
     let stored = repo.get_messages_by_thread(&thread.id).unwrap();
     assert_eq!(stored.len(), 1);
+
+    // A patch returns the message as stored.
+    let returned = repo
+        .patch_tool_result(
+            &thread.id,
+            &tool_call_id(0),
+            json!({ "draftStatus": "applied" }),
+        )
+        .await
+        .unwrap()
+        .expect("stored tool result");
+    assert_eq!(
+        serde_json::to_value(&returned).unwrap(),
+        serde_json::to_value(&stored[0]).unwrap()
+    );
     for part in &stored[0].content.parts {
         let ChatMessagePart::ToolResult {
             tool_call_id,
