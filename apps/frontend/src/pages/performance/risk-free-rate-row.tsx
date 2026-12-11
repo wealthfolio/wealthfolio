@@ -143,18 +143,21 @@ function RiskFreeRateEditor({
   // one waits for it, so the rate chosen last is the one kept.
   const settingsSaving = useIsSavingSettings();
   const locked = saving || settingsSaving;
+  const rootRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const errorId = useId();
 
-  // Opened from Edit: focus the rate, or the choice when there is none.
+  // Focus the rate, or the choice when there is none: when the editor opens
+  // from Edit, and when a save still on its way removes the field with focus.
   useEffect(() => {
+    if (rootRef.current?.contains(document.activeElement)) return;
     (
       inputRef.current ??
       groupRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
     )?.focus();
-  }, []);
+  }, [source]);
 
   async function save() {
     if (savingRef.current || settingsSaving) return;
@@ -186,9 +189,9 @@ function RiskFreeRateEditor({
   // Escape closes the editor, not the sheet it is in; it waits for a save,
   // and leaves an input method's own Escape to it.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || isKeyboardEventComposing(event.nativeEvent)) return;
+    if (event.key !== "Escape") return;
     event.stopPropagation();
-    if (!saving) onClose();
+    if (!saving && !isKeyboardEventComposing(event.nativeEvent)) onClose();
   };
 
   const sourceLabel = (option: RiskFreeSource) =>
@@ -199,7 +202,7 @@ function RiskFreeRateEditor({
       : t("performance:risk.rate.fixed_description");
 
   return (
-    <div className="space-y-3" onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="space-y-3" onKeyDown={onKeyDown}>
       <div>
         <div id={titleId} className="text-sm font-medium">
           {t("performance:risk.rate.title")}
