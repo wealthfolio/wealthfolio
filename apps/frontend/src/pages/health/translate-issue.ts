@@ -19,6 +19,10 @@ export function translateIssueText(
   if (typeof params.providerId === "string" && typeof params.provider === "string") {
     params.provider = getProviderName(t, params.providerId, params.provider);
   }
+  // Try the exact `_one` title within each language, even without a `one` plural category.
+  if (field === "title" && params.count === 1) {
+    params.context = "one";
+  }
   return t(`health:issues.${issue.code}.${field}`, {
     ...params,
     defaultValue: fallback,
