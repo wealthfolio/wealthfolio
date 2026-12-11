@@ -201,6 +201,8 @@ pub fn run() {
     let builder = builder
         .plugin(
             tauri_plugin_log::Builder::new()
+                .max_file_size(2 * 1024 * 1024)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
                 .level(if cfg!(debug_assertions) {
                     log::LevelFilter::Debug
                 } else {
@@ -718,6 +720,14 @@ pub fn run() {
             commands::device_sync::device_sync_generate_snapshot_now,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_cancel_snapshot_upload,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::device_sync_set_paused,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::device_sync_retry_unresolved,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::device_sync_dismiss_unresolved,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::device_sync_get_report,
             // Pairing (Issuer - Trusted Device)
             #[cfg(feature = "device-sync")]
             commands::device_sync::create_pairing,
@@ -869,6 +879,21 @@ pub fn run() {
                     tauri::async_runtime::spawn(async move {
                         if context.is_active() {
                             let _ = commands::device_sync::share_backup_access(&context).await;
+                            if !context
+                                .app_sync_repository()
+                                .is_sync_paused()
+                                .unwrap_or(false)
+                            {
+                                let was_running =
+                                    context.device_sync_runtime().is_background_running().await;
+                                let _ = commands::device_sync::ensure_background_engine_started(
+                                    context.clone(),
+                                )
+                                .await;
+                                if was_running {
+                                    context.device_sync_runtime().notify_sync_work_available();
+                                }
+                            }
                         }
                     });
                 }

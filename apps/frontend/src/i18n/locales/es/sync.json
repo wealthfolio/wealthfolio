@@ -221,7 +221,10 @@
       "replace": "Reemplazar datos",
       "backupLabel": "Hacer primero una copia de este perfil",
       "backupAndReplace": "Copiar y reemplazar",
-      "descriptionEmpty": "Tu otro dispositivo tiene una cartera vacía. Si continúas, la cartera de este dispositivo se reemplazará por esa cartera vacía."
+      "descriptionEmpty": "Tu otro dispositivo tiene una cartera vacía. Si continúas, la cartera de este dispositivo se reemplazará por esa cartera vacía.",
+      "unsentChangesWarning_one": "Tienes {{count}} cambio local sin sincronizar todavía. Al reemplazarlo se sobrescribirá a menos que hagas una copia de seguridad primero.",
+      "unsentChangesWarning_many": "Tienes {{count}} cambios locales sin sincronizar todavía. Al reemplazarlos se sobrescribirán a menos que hagas una copia de seguridad primero.",
+      "unsentChangesWarning_other": "Tienes {{count}} cambios locales sin sincronizar todavía. Al reemplazarlos se sobrescribirán a menos que hagas una copia de seguridad primero."
     },
     "backingUp": {
       "title": "Haciendo una copia de seguridad de este perfil",
@@ -306,5 +309,55 @@
       "replace": "Reemplazar los datos de este dispositivo",
       "backup": "Hacer una copia de seguridad de este perfil"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Al día",
+    "syncing": "Sincronizando…",
+    "pausedDescription": "La sincronización está en pausa en este dispositivo. Reanúdala cuando quieras para compartir cambios.",
+    "offline": "Sin conexión — esperando reconectar",
+    "offlineDescription": "Tus cambios siguen guardados en este dispositivo y se sincronizarán automáticamente cuando vuelvas a conectarte.",
+    "updateNeeded": "Actualiza Wealthfolio para seguir sincronizando",
+    "updateNeededDescription": "Otro dispositivo usa una versión más reciente de Wealthfolio. Actualiza esta aplicación para continuar sincronizando.",
+    "unresolvedChanges": "Algunos cambios no se pudieron sincronizar",
+    "unresolvedChangesDescription_one": "{{count}} cambio no se pudo sincronizar todavía. Inténtalo de nuevo o copia un informe de sincronización para soporte.",
+    "unresolvedChangesDescription_many": "{{count}} cambios no se pudieron sincronizar todavía. Inténtalo de nuevo o copia un informe de sincronización para soporte.",
+    "unresolvedChangesDescription_other": "{{count}} cambios no se pudieron sincronizar todavía. Inténtalo de nuevo o copia un informe de sincronización para soporte.",
+    "needsReconnect": "Este dispositivo necesita volver a conectarse",
+    "needsReconnectDescription": "Abre los ajustes de sincronización de dispositivos para reconectar este dispositivo.",
+    "restoreNeeded": "La sincronización debe terminar de configurarse",
+    "restoreNeededDescription": "Abre los ajustes de sincronización de dispositivos para terminar de configurar este dispositivo.",
+    "errorDescription": "Wealthfolio no pudo sincronizar ahora mismo. Seguirá intentándolo automáticamente."
+  },
+  "unresolved": {
+    "retrying": "Reintentando…",
+    "retryingToast": "Reintentando los cambios que no se sincronizaron",
+    "retryFailed": "No se pudieron reintentar esos cambios",
+    "dismiss": "Descartar",
+    "dismissing": "Descartando…",
+    "dismissedToast": "Cambios sin sincronizar descartados",
+    "dismissFailed": "No se pudieron descartar esos cambios",
+    "nothingToRetryToast": "Estos cambios no se pudieron reintentar. Puedes descartarlos o copiar el informe de sincronización."
+  },
+  "peerProgress": {
+    "upToDate": "Ha recibido todos tus cambios",
+    "catchUp": "Abre Wealthfolio en este dispositivo para ponerse al día",
+    "catchUpDated": "Abre Wealthfolio en este dispositivo para ponerse al día (último {{time}})"
+  },
+  "report": {
+    "action": "Copiar informe de sincronización",
+    "title": "Informe de sincronización",
+    "privacyNote": "Solo se incluyen detalles seguros del estado de sincronización. Nunca se comparten cuentas, saldos, transacciones, contraseñas ni claves.",
+    "copy": "Copiar informe",
+    "copied": "Informe de sincronización copiado",
+    "copyFailed": "No se pudo copiar el informe de sincronización",
+    "download": "Descargar JSON"
+  },
+  "troubleshooting": {
+    "heading": "Si no se puede solucionar la sincronización",
+    "description": "Usa estas opciones si soporte pide un informe o si necesitas reiniciar la sincronización desde cero.",
+    "uploadFreshCopy": "Subir una copia nueva",
+    "resetSync": "Restablecer la sincronización en esta cuenta",
+    "resetConfirmTitle": "¿Restablecer la sincronización en esta cuenta?",
+    "resetConfirmDescription": "Esto desconectará todos los dispositivos de la sincronización para empezar de nuevo. Tus datos locales en este dispositivo no se borrarán."
   }
 }

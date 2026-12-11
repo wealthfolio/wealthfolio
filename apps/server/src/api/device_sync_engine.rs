@@ -98,6 +98,43 @@ pub struct SyncEngineStatusResult {
     pub last_cycle_duration_ms: Option<i64>,
     pub background_running: bool,
     pub bootstrap_required: bool,
+    pub busy: bool,
+    pub last_successful_check_at: Option<String>,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncUnresolvedActionResult {
+    pub outgoing_retried: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDiagnosticReport {
+    pub generated_at: String,
+    pub app_version: String,
+    pub os: String,
+    pub sync_schema_version: i32,
+    pub device_id_prefix: Option<String>,
+    pub paused: bool,
+    pub busy: bool,
+    pub background_running: bool,
+    pub bootstrap_required: bool,
+    pub cursor: i64,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub consecutive_failures: i32,
+    pub last_cycle_status: Option<String>,
+    pub last_successful_check_at: Option<String>,
+    pub last_push_at: Option<String>,
+    pub last_pull_at: Option<String>,
+    pub next_retry_at: Option<String>,
+    pub recent_cycles: Vec<wealthfolio_device_sync::engine::SyncCycleReportEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -361,6 +398,10 @@ impl ReplayStore for ServerEnginePorts {
         self.db.get_engine_status().await
     }
 
+    async fn is_sync_paused(&self) -> Result<bool, String> {
+        self.db.is_sync_paused().await
+    }
+
     async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
         if pulled_count > 0 {
             self.state
@@ -396,6 +437,19 @@ impl SyncTransport for ServerEnginePorts {
             .map_err(transport_err_from_sync)
     }
 
+    async fn push_events_with_stream(
+        &self,
+        token: &str,
+        device_id: &str,
+        request: SyncPushRequest,
+        stream_ids: Option<(&str, &str)>,
+    ) -> Result<SyncPushResponse, TransportError> {
+        create_client()
+            .push_events_direct_or_legacy(token, device_id, request, stream_ids)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
     async fn pull_events(
         &self,
         token: &str,
@@ -404,7 +458,7 @@ impl SyncTransport for ServerEnginePorts {
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError> {
         create_client()
-            .pull_events(
+            .pull_events_direct_or_legacy(
                 token,
                 device_id,
                 from_cursor,
@@ -422,6 +476,39 @@ impl SyncTransport for ServerEnginePorts {
         create_client()
             .get_reconcile_ready_state(token, device_id)
             .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn get_reconcile_ready_state_since(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        create_client()
+            .get_reconcile_ready_state_since(token, device_id, since)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn ack_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        applied_seq: i64,
+        generation: Option<i32>,
+    ) -> Result<(), TransportError> {
+        create_client()
+            .ack_events(
+                token,
+                device_id,
+                wealthfolio_device_sync::SyncEventsAckRequest {
+                    applied_seq,
+                    generation,
+                },
+            )
+            .await
+            .map(|_| ())
             .map_err(transport_err_from_sync)
     }
 }
@@ -465,6 +552,18 @@ impl CredentialStore for ServerEnginePorts {
             .map_err(|err| err.message)
     }
 
+    async fn get_sync_state_for_cycle(&self) -> Result<SyncState, String> {
+        if let Some(identity) = get_sync_identity_from_store(&self.state) {
+            if identity.device_id.is_some()
+                && identity.root_key.is_some()
+                && identity.key_version.unwrap_or(0) > 0
+            {
+                return Ok(SyncState::Ready);
+            }
+        }
+        self.get_sync_state().await
+    }
+
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         persist_device_config_from_identity(&self.state, identity, trust_state).await;
     }
@@ -502,6 +601,7 @@ pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatus
         None => true,
     };
     let background_running = state.device_sync_runtime.is_background_running().await;
+    let busy = state.device_sync_runtime.is_busy();
 
     Ok(SyncEngineStatusResult {
         cursor: status.cursor,
@@ -514,6 +614,83 @@ pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatus
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running,
         bootstrap_required,
+        busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
+    })
+}
+
+pub async fn set_sync_paused(
+    state: Arc<AppState>,
+    paused: bool,
+) -> Result<SyncEngineStatusResult, String> {
+    ensure_device_sync_enabled()?;
+    state
+        .app_sync_repository
+        .set_sync_paused(paused)
+        .await
+        .map_err(|e| e.to_string())?;
+    if paused {
+        ensure_background_engine_stopped(Arc::clone(&state)).await?;
+    } else {
+        let _ = ensure_background_engine_started(Arc::clone(&state)).await;
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+    get_engine_status(&state).await
+}
+
+pub async fn retry_unresolved(state: Arc<AppState>) -> Result<SyncUnresolvedActionResult, String> {
+    ensure_device_sync_enabled()?;
+    let outgoing_retried = state
+        .app_sync_repository
+        .retry_unresolved_outgoing()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !state.app_sync_repository.is_sync_paused().unwrap_or(false) {
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+    Ok(SyncUnresolvedActionResult { outgoing_retried })
+}
+
+pub async fn dismiss_unresolved(state: Arc<AppState>) -> Result<usize, String> {
+    ensure_device_sync_enabled()?;
+    state
+        .app_sync_repository
+        .dismiss_unresolved()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn get_diagnostic_report(state: &Arc<AppState>) -> Result<SyncDiagnosticReport, String> {
+    let status = get_engine_status(state).await?;
+    let device_id_prefix = get_sync_identity_from_store(state)
+        .and_then(|i| i.device_id)
+        .map(|id| id.chars().take(8).collect::<String>());
+    let recent_cycles = state.device_sync_runtime.recent_cycle_history();
+    Ok(SyncDiagnosticReport {
+        generated_at: Utc::now().to_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        sync_schema_version: SNAPSHOT_SCHEMA_VERSION,
+        device_id_prefix,
+        paused: status.paused,
+        busy: status.busy,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        cursor: status.cursor,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        consecutive_failures: status.consecutive_failures,
+        last_cycle_status: status.last_cycle_status,
+        last_successful_check_at: status.last_successful_check_at,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        next_retry_at: status.next_retry_at,
+        recent_cycles,
     })
 }
 
@@ -649,6 +826,9 @@ async fn start_background_engine_if_ready(state: Arc<AppState>) -> Result<bool, 
         registry.profile(*id).map_err(|e| e.to_string())?;
     }
     ensure_device_sync_enabled()?;
+    if state.app_sync_repository.is_sync_paused().unwrap_or(false) {
+        return Ok(false);
+    }
     if state
         .settings_service
         .requires_cloud_reconnect()
@@ -742,37 +922,35 @@ pub async fn generate_snapshot_now(
         ));
     }
 
-    let local_cursor = Some(
-        state
-            .app_sync_repository
-            .get_cursor()
-            .map_err(|e| format!("Snapshot cursor unavailable: {e}"))?,
-    );
-    let server_cursor = create_client()
-        .get_events_cursor(&token, &device_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .cursor;
-    if local_cursor.is_some_and(|cursor| cursor > server_cursor) {
-        return Err(sync_source_restore_required_error());
-    }
     // Broker holdings and provider quotes can change without an outbox event.
     // A matching event cursor cannot prove that a remote snapshot is current.
     let sync_tables = APP_SYNC_TABLES
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    state
-        .app_sync_repository
-        .validate_snapshot_upload_integrity(sync_tables.clone())
-        .await
-        .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
+    let (sqlite_bytes, exported_cursor) = {
+        let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
+        state
+            .app_sync_repository
+            .validate_snapshot_upload_integrity(sync_tables.clone())
+            .await
+            .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
 
-    let sqlite_bytes = state
-        .app_sync_repository
-        .export_snapshot_sqlite_image(sync_tables)
+        state
+            .app_sync_repository
+            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .await
+            .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
+    };
+    let server_cursor = create_client()
+        .get_events_cursor(&token, &device_id)
         .await
-        .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?;
+        .map_err(|e| e.to_string())?
+        .cursor;
+    let local_cursor = Some(exported_cursor);
+    if exported_cursor > server_cursor {
+        return Err(sync_source_restore_required_error());
+    }
     if state
         .device_sync_runtime
         .snapshot_upload_cancelled

@@ -4,9 +4,19 @@ import { syncStorage } from "../storage/keyring";
 
 const ACTIVE_APP_SYNC_THROTTLE_MS = 30_000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
+const NON_OK_BACKOFF_MS = 10 * 60_000;
+
+const QUIET_NON_OK_STATUSES = new Set([
+  "paused",
+  "update_required",
+  "subscription_required",
+  "key_version_mismatch",
+  "device_revoked",
+]);
 
 interface UseActiveAppSyncTriggerOptions {
   enabled: boolean;
+  paused?: boolean;
   requireWindowFocusForInterval?: boolean;
 }
 
@@ -14,22 +24,33 @@ type ActiveAppSyncReason = "focus" | "online" | "visible";
 
 export function useActiveAppSyncTrigger({
   enabled,
+  paused = false,
   requireWindowFocusForInterval = false,
 }: UseActiveAppSyncTriggerOptions) {
   // The backend starts the background sync loop on app startup; seed the
   // throttle so startup focus/online events do not queue a duplicate cycle.
   const lastAttemptAtRef = useRef(Date.now());
   const lastOnlineRecoveryAttemptAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const suppressUntilRef = useRef(0);
   const lastAttemptFailedRef = useRef(false);
   const inFlightRef = useRef(false);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!paused) {
+      suppressUntilRef.current = 0;
+    }
+  }, [paused]);
+
+  useEffect(() => {
+    if (!enabled || paused) {
       return;
     }
 
     const triggerSync = (reason: ActiveAppSyncReason) => {
       const now = Date.now();
+      if (reason !== "online" && now < suppressUntilRef.current) {
+        return;
+      }
       const shouldBypassThrottle =
         reason === "online" &&
         lastAttemptFailedRef.current &&
@@ -59,8 +80,13 @@ export function useActiveAppSyncTrigger({
           return;
         }
 
-        await syncTriggerCycle();
+        const result = await syncTriggerCycle();
         lastAttemptFailedRef.current = false;
+        if (result && QUIET_NON_OK_STATUSES.has(result.status)) {
+          suppressUntilRef.current = Date.now() + NON_OK_BACKOFF_MS;
+        } else {
+          suppressUntilRef.current = 0;
+        }
       })()
         .catch(() => {
           lastAttemptFailedRef.current = true;
@@ -101,5 +127,5 @@ export function useActiveAppSyncTrigger({
       window.removeEventListener("online", handleOnline);
       window.clearInterval(visibleIntervalId);
     };
-  }, [enabled, requireWindowFocusForInterval]);
+  }, [enabled, paused, requireWindowFocusForInterval]);
 }

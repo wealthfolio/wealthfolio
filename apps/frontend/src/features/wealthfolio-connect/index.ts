@@ -5,6 +5,7 @@
 export {
   WealthfolioConnectProvider,
   useWealthfolioConnect,
+  useOptionalWealthfolioConnect,
 } from "./providers/wealthfolio-connect-provider";
 
 // Components
