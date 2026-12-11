@@ -346,6 +346,56 @@ describe("IssueDetailSheet", () => {
     ],
   };
 
+  it("fills the primary diagnostic link beside an outline fix button", () => {
+    renderIssueSheet(diagnosticIssue);
+
+    expect(screen.getByRole("link", { name: /Review Transaction/i })).toHaveClass("bg-primary");
+    expect(screen.getByRole("button", { name: /Rebuild History/i })).toHaveAttribute(
+      "variant",
+      "outline",
+    );
+  });
+
+  it("keeps a secondary diagnostic link outlined", () => {
+    renderIssueSheet({
+      ...baseIssue,
+      id: "classification:legacy_migration:hash",
+      category: "CLASSIFICATION",
+      title: "Legacy classification data",
+      message: "Some assets still use legacy classifications.",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "classification",
+          code: "LEGACY_CLASSIFICATION_MIGRATION",
+          title: "Legacy classification data",
+          explanation: "Migrate assets to the taxonomy system.",
+          evidence: [],
+          actions: [
+            {
+              primary: true,
+              kind: "fix",
+              id: "migrate_legacy_classifications",
+              label: "Migrate Classifications",
+              payload: null,
+            },
+            {
+              primary: false,
+              kind: "navigate",
+              route: "/settings/taxonomies",
+              query: { healthContext: "classification" },
+              label: "Review Classifications",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /View Classifications/i })).toHaveClass(
+      "bg-(--button-outline-bg)",
+    );
+  });
+
   it("shows the date range of a diagnostic that covers several dates", () => {
     const [diagnostic] = diagnosticIssue.diagnostics ?? [];
     render(
