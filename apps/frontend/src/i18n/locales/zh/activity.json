@@ -1108,7 +1108,9 @@
         "currency": "货币",
         "fee": "费用",
         "tax": "税费",
-        "comment": "备注",
+        "description": "描述",
+        "payee": "收款方",
+        "notes": "备注",
         "fxRate": "汇率",
         "subtype": "子类型",
         "instrumentType": "金融工具类型"

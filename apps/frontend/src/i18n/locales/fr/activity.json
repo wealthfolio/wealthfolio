@@ -1152,7 +1152,9 @@
         "currency": "Devise",
         "fee": "Frais",
         "tax": "Taxe",
-        "comment": "Commentaire",
+        "description": "Description",
+        "payee": "Bénéficiaire",
+        "notes": "Notes",
         "fxRate": "Taux de change",
         "subtype": "Sous-type",
         "instrumentType": "Type d’instrument"

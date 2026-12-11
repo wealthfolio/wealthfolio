@@ -1118,7 +1118,9 @@
         "currency": "Währung",
         "fee": "Gebühr",
         "tax": "Steuer",
-        "comment": "Kommentar",
+        "description": "Beschreibung",
+        "payee": "Empfänger",
+        "notes": "Notizen",
         "fxRate": "Wechselkurs",
         "subtype": "Untertyp",
         "instrumentType": "Instrumenttyp"

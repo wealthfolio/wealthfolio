@@ -1152,7 +1152,9 @@
         "currency": "Valuta",
         "fee": "Commissione",
         "tax": "Imposta",
-        "comment": "Commento",
+        "description": "Descrizione",
+        "payee": "Beneficiario",
+        "notes": "Note",
         "fxRate": "Tasso di cambio",
         "subtype": "Sottotipo",
         "instrumentType": "Tipo di strumento"
