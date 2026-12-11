@@ -5,6 +5,7 @@ import { FacetedFilter } from "@wealthfolio/ui";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import type { ImportMappingData } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
@@ -104,22 +105,26 @@ function findDuplicateContextRowIndexes(drafts: DraftActivity[]): number[] {
 // Main Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function ReviewStep() {
+export function ReviewStep({
+  fieldMappings,
+}: {
+  fieldMappings: ImportMappingData["fieldMappings"];
+}) {
   const { state, dispatch, validateDrafts } = useImportContext();
   const { t } = useTranslation();
   const compareNames = useNameComparator();
-  const { parsedRows, mapping, draftActivities } = state;
+  const { parsedRows, draftActivities } = state;
   const isValidating = state.isValidating;
   const numericColumns = useMemo(
     () =>
       analyzeMappedNumericColumns(
         state.headers,
         draftActivities.map((draft) => draft.rawRow),
-        mapping?.fieldMappings ?? {},
+        fieldMappings,
         state.parseConfig.decimalSeparator,
         state.parseConfig.thousandsSeparator,
       ),
-    [state.headers, draftActivities, mapping?.fieldMappings, state.parseConfig],
+    [state.headers, draftActivities, fieldMappings, state.parseConfig],
   );
   const { accounts = [] } = useAccounts({ filterActive: true, includeArchived: false });
 
@@ -477,7 +482,7 @@ export function ReviewStep() {
   }
 
   // Show error if no mapping
-  if (!mapping || Object.keys(mapping.fieldMappings).length === 0) {
+  if (Object.keys(fieldMappings).length === 0) {
     return (
       <ImportAlert
         variant="warning"
@@ -534,7 +539,7 @@ export function ReviewStep() {
 
     return (
       <div className="flex flex-col gap-3">
-        <NumericFormatAlert columns={numericColumns} fieldMappings={mapping.fieldMappings} />
+        <NumericFormatAlert columns={numericColumns} fieldMappings={fieldMappings} />
         {validationAlert ?? (
           <ImportReviewFixBanner
             count={errorRowIndexes.length}
@@ -569,7 +574,7 @@ export function ReviewStep() {
 
   return (
     <div className="flex flex-col gap-4">
-      <NumericFormatAlert columns={numericColumns} fieldMappings={mapping.fieldMappings} />
+      <NumericFormatAlert columns={numericColumns} fieldMappings={fieldMappings} />
       {/* Summary alert */}
       {validationAlert ? (
         validationAlert

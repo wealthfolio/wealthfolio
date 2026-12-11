@@ -2,7 +2,7 @@ import { getAccounts, logger } from "@/adapters";
 import { useIsMobileViewport, usePlatform } from "@/hooks/use-platform";
 import { canImportCSV } from "@/lib/activity-restrictions";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Account } from "@/lib/types";
+import type { Account, ImportMappingData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
@@ -72,6 +72,7 @@ import {
   getActivityImportProfileForImportContext,
   isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
+  sanitizeFieldMappingsForImportProfile,
   sanitizeImportMappingForProfile,
   type ActivityImportProfile,
 } from "./utils/activity-import-profile";
@@ -80,17 +81,21 @@ import {
 // Step Configuration
 // ─────────────────────────────────────────────────────────────────────────────
 
-const STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
+type StepComponent = React.ComponentType<{
+  fieldMappings: ImportMappingData["fieldMappings"];
+}>;
+
+const STEP_COMPONENTS: Record<ImportStep, StepComponent> = {
   upload: UploadStep,
   mapping: MappingStepUnified,
-  assets: AssetReviewStep,
+  assets: () => <AssetReviewStep />,
   review: ReviewStep,
   confirm: ConfirmStep,
   result: ContextResultStep,
 };
 
 // A typed statement (OFX) has fixed columns, so its mapping step only assigns accounts.
-const STATEMENT_STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
+const STATEMENT_STEP_COMPONENTS: Record<ImportStep, StepComponent> = {
   ...STEP_COMPONENTS,
   mapping: StatementAccountStep,
 };
@@ -100,7 +105,7 @@ function HoldingsAssetReviewStep() {
 }
 
 // Holdings import steps (for HOLDINGS-mode accounts)
-const HOLDINGS_STEP_COMPONENTS: Record<ImportStep, React.ComponentType> = {
+const HOLDINGS_STEP_COMPONENTS: Record<ImportStep, StepComponent> = {
   upload: UploadStep,
   mapping: HoldingsMappingStep,
   assets: HoldingsAssetReviewStep,
@@ -319,6 +324,16 @@ function ImportWizardContent() {
     ],
   );
   const isTransactionImport = isTransactionImportProfile(importProfile);
+  const importer = importerForTemplate(state.selectedTemplateId);
+  const savedFields = state.mapping?.fieldMappings;
+  // Keep the user's full mapping for Back and use only the active fields downstream.
+  const fieldMappings = useMemo(
+    () =>
+      isHoldingsMode || isStatement || importer
+        ? (savedFields ?? {})
+        : sanitizeFieldMappingsForImportProfile(savedFields, importProfile),
+    [importProfile, importer, isHoldingsMode, isStatement, savedFields],
+  );
 
   const isCsvImportAllowed = canImportCSV(selectedAccount);
   const isHoldingsValidationLoading =
@@ -474,7 +489,7 @@ function ImportWizardContent() {
             state.file,
             state.parseConfig,
             {
-              fieldMappings: state.mapping.fieldMappings,
+              fieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(
                     state.mapping.activityMappings,
@@ -489,14 +504,14 @@ function ImportWizardContent() {
             {
               parsedRows: state.parsedRows,
               headers: state.headers,
-              fieldMappings: state.mapping.fieldMappings,
+              fieldMappings,
               accountMappings: state.mapping.accountMappings || {},
               defaultCurrency: state.parseConfig.defaultCurrency,
               defaultAccountId: state.accountId,
               validAccountIds,
               accountTypeById,
             },
-            importerForTemplate(state.selectedTemplateId),
+            importer,
           );
         } catch (error) {
           logger.error("Failed to interpret the import file.");
@@ -580,7 +595,6 @@ function ImportWizardContent() {
     state.parsedRows,
     state.statementAccounts,
     state.skippedRowIndexes,
-    state.selectedTemplateId,
     state.parseConfig,
     state.file,
     state.draftActivities,
@@ -589,6 +603,8 @@ function ImportWizardContent() {
     accounts,
     isHoldingsMode,
     importProfile,
+    importer,
+    fieldMappings,
     validateDrafts,
     previewAssets,
     t,
@@ -793,7 +809,7 @@ function ImportWizardContent() {
                   animate={{ opacity: 1 }}
                   transition={{ duration: 0.2 }}
                 >
-                  <CurrentStepComponent />
+                  <CurrentStepComponent fieldMappings={fieldMappings} />
                 </motion.div>
                 {showNavigation && (
                   <PhoneStepBar
@@ -837,7 +853,7 @@ function ImportWizardContent() {
                             "flex min-h-0 flex-1 flex-col",
                         )}
                       >
-                        <CurrentStepComponent />
+                        <CurrentStepComponent fieldMappings={fieldMappings} />
                       </motion.div>
                     </AnimatePresence>
                   </div>

@@ -52,11 +52,12 @@ function draft(rowIndex: number, status: DraftActivity["status"]): DraftActivity
 }
 
 const drafts = [draft(0, "valid"), draft(1, "error"), draft(2, "duplicate")];
+const fieldMappings = { date: "Date" };
 
 function renderStep(request: ReviewFocusRequest | null) {
   return render(
     <ReviewFocusContext.Provider value={request}>
-      <ReviewStep />
+      <ReviewStep fieldMappings={fieldMappings} />
     </ReviewFocusContext.Provider>,
   );
 }
@@ -77,7 +78,6 @@ describe("ReviewStep after a blocked Continue", () => {
       state: {
         parsedRows: [["row"]],
         headers: ["Date"],
-        mapping: { fieldMappings: { date: "Date" } },
         draftActivities: drafts,
         parseConfig: { decimalSeparator: ".", thousandsSeparator: "," },
         isValidating: false,
@@ -101,7 +101,7 @@ describe("ReviewStep after a blocked Continue", () => {
 
     rerender(
       <ReviewFocusContext.Provider value={{ nonce: 1 }}>
-        <ReviewStep />
+        <ReviewStep fieldMappings={fieldMappings} />
       </ReviewFocusContext.Provider>,
     );
     expect(lastDrafts(gridProps)).toEqual([1]);
@@ -133,7 +133,7 @@ describe("ReviewStep after a blocked Continue", () => {
 
     rerender(
       <ReviewFocusContext.Provider value={{ nonce: 1 }}>
-        <ReviewStep />
+        <ReviewStep fieldMappings={fieldMappings} />
       </ReviewFocusContext.Provider>,
     );
     expect(lastDrafts(gridProps)).toEqual([1]);
@@ -153,7 +153,7 @@ describe("ReviewStep after a blocked Continue", () => {
 
     rerender(
       <ReviewFocusContext.Provider value={{ nonce: 1 }}>
-        <ReviewStep />
+        <ReviewStep fieldMappings={fieldMappings} />
       </ReviewFocusContext.Provider>,
     );
     expect(lastDrafts(listProps)).toEqual([1]);
