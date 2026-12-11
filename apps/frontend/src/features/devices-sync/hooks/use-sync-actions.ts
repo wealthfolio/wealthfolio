@@ -62,6 +62,21 @@ export function useSyncActions() {
     onSuccess: invalidateSync,
   });
 
+  const setPaused = useMutation({
+    mutationFn: (paused: boolean) => syncService.setPaused(paused),
+    onSuccess: invalidateSync,
+  });
+
+  const retryUnresolved = useMutation({
+    mutationFn: () => syncService.retryUnresolved(),
+    onSuccess: invalidateSync,
+  });
+
+  const dismissUnresolved = useMutation({
+    mutationFn: () => syncService.dismissUnresolved(),
+    onSuccess: invalidateSync,
+  });
+
   return {
     enableSync,
     resetSync,
@@ -72,5 +87,8 @@ export function useSyncActions() {
     stopBgSync,
     generateSnapshot,
     triggerSyncCycle,
+    setPaused,
+    retryUnresolved,
+    dismissUnresolved,
   };
 }

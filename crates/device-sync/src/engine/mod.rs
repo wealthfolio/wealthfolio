@@ -22,7 +22,7 @@ pub use restore::{
     RestoreError, RestoreErrorCode, RestoreFile, RestoreOperation, RestorePhase, RestorePorts,
     RestoreRetry, RestoreSnapshotRef, StartRestore,
 };
-pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle};
+pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle, SyncCycleReportEntry};
 
 /// Default periodic sync cadence for the background engine.
 pub const DEVICE_SYNC_PERIODIC_INTERVAL_SECS: u64 = 5 * 60;
@@ -250,6 +250,32 @@ where
         pulled_count: 0,
     };
 
+    match ports.is_sync_paused().await {
+        Ok(true) => {
+            return Ok(SyncCycleResult {
+                status: "paused".to_string(),
+                lock_version: 0,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: ctx.local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
+        Ok(false) => {}
+        Err(err) => {
+            return ctx
+                .fail(
+                    "state_error",
+                    format!("Failed to read sync pause state: {}", err),
+                    Some(15),
+                )
+                .await;
+        }
+    }
+
     let identity = match ports.get_sync_identity() {
         Some(value) => value,
         None => {
@@ -287,7 +313,7 @@ where
         }
     };
 
-    let runtime_state = match ports.get_sync_state().await {
+    let runtime_state = match ports.get_sync_state_for_cycle().await {
         Ok(value) => value,
         Err(err) => {
             return ctx
@@ -322,7 +348,6 @@ where
         });
     }
 
-    ports.persist_device_config(&identity, "trusted").await;
     let token = match ports.get_access_token().await {
         Ok(value) => value,
         Err(err) => {
@@ -332,24 +357,68 @@ where
         }
     };
 
-    // Reconcile-first: ask server what action this device should take.
-    let reconcile = match ports.get_reconcile_ready_state(&token, &device_id).await {
+    // Reconcile-first: ask server what action this device should take (1-RTT read-only on idle).
+    let reconcile = match ports
+        .get_reconcile_ready_state_since(&token, &device_id, Some(ctx.local_cursor))
+        .await
+    {
         Ok(response) => response,
         Err(err) => {
             if err.is_subscription_blocked() {
+                let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                 return ctx
-                    .fail("subscription_required", err.to_string(), Some(300))
+                    .fail("subscription_required", err.to_string(), Some(wait))
                     .await;
             }
+            if err.is_update_required() {
+                return ctx
+                    .fail(
+                        "update_required",
+                        "Update Wealthfolio to continue syncing".to_string(),
+                        Some(6 * 60 * 60),
+                    )
+                    .await;
+            }
+            if err.is_device_revoked() {
+                ports.persist_device_config(&identity, "untrusted").await;
+                return ctx.fail("device_revoked", err.to_string(), None).await;
+            }
+            if err.is_device_not_ready() {
+                ports.persist_device_config(&identity, "untrusted").await;
+                return ctx.fail("not_ready", err.to_string(), None).await;
+            }
+            if err.is_key_version_mismatch() {
+                return ctx
+                    .fail(
+                        "key_version_mismatch",
+                        "Key version mismatch — re-pairing required".to_string(),
+                        Some(900),
+                    )
+                    .await;
+            }
+            let wait = err.retry_after_seconds().unwrap_or(10).max(10);
             return ctx
                 .fail(
                     "reconcile_error",
                     format!("Reconcile ready state failed: {}", err),
-                    Some(10),
+                    Some(wait),
                 )
                 .await;
         }
     };
+    let should_persist_trusted = ports
+        .get_engine_status()
+        .await
+        .ok()
+        .is_none_or(|status| status.last_cycle_status.as_deref() != Some("ok"));
+    if should_persist_trusted {
+        ports.persist_device_config(&identity, "trusted").await;
+    }
+    let stream_ids = match (reconcile.team_id.as_deref(), reconcile.user_id.as_deref()) {
+        (Some(team_id), Some(user_id)) => Some((team_id, user_id)),
+        _ => None,
+    };
+    let stream_generation = reconcile.generation;
 
     debug!(
         "[DeviceSync] Reconcile action={}, cursor={:?}",
@@ -583,12 +652,13 @@ where
     let mut retryable_push_failure = None;
     if !push_events.is_empty() {
         match ports
-            .push_events(
+            .push_events_with_stream(
                 &token,
                 &device_id,
                 SyncPushRequest {
                     events: push_events,
                 },
+                stream_ids,
             )
             .await
         {
@@ -613,17 +683,35 @@ where
                     .mark_push_completed()
                     .await
                     .map_err(|e| e.to_string())?;
-                server_cursor = push_response.server_cursor;
+                server_cursor = server_cursor.max(push_response.server_cursor);
             }
             Err(err) => {
                 if err.is_subscription_blocked() {
+                    let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                     return ctx
-                        .fail("subscription_required", err.to_string(), Some(300))
+                        .fail("subscription_required", err.to_string(), Some(wait))
                         .await;
+                }
+                if err.is_update_required() {
+                    return ctx
+                        .fail(
+                            "update_required",
+                            "Update Wealthfolio to continue syncing".to_string(),
+                            Some(6 * 60 * 60),
+                        )
+                        .await;
+                }
+                if err.is_device_revoked() {
+                    ports.persist_device_config(&identity, "untrusted").await;
+                    return ctx.fail("device_revoked", err.to_string(), None).await;
+                }
+                if err.is_device_not_ready() {
+                    ports.persist_device_config(&identity, "untrusted").await;
+                    return ctx.fail("not_ready", err.to_string(), None).await;
                 }
                 let err_str = err.to_string();
 
-                if err_str.contains("KEY_VERSION_MISMATCH") {
+                if err.is_key_version_mismatch() {
                     if !stale_key_version_event_ids.is_empty()
                         && future_key_version_event_ids.is_empty()
                     {
@@ -663,30 +751,20 @@ where
                         });
                     }
 
-                    let mixed_dead_count = push_event_ids.len();
-                    ports
-                        .mark_outbox_dead(
-                            push_event_ids,
-                            Some(err_str.clone()),
-                            Some("key_version_mismatch".to_string()),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-
+                    // Server key epoch rotated ahead of this device: preserve local
+                    // pending outbox edits instead of dead-lettering them so they are
+                    // not lost before re-pairing.
                     return ctx
                         .fail(
                             "key_version_mismatch",
                             "Key version mismatch — re-pairing required".to_string(),
-                            None,
+                            Some(900),
                         )
-                        .await
-                        .map(|mut r| {
-                            r.dead_letter_count = mixed_dead_count;
-                            r
-                        });
+                        .await;
                 }
 
-                let backoff = backoff_seconds(max_retry_count);
+                let backoff =
+                    backoff_seconds(max_retry_count).max(err.retry_after_seconds().unwrap_or(0));
                 let retry_class = err.retry_class;
                 match retry_class {
                     ApiRetryClass::ReauthRequired => {
@@ -780,9 +858,18 @@ where
                 Ok(value) => value,
                 Err(err) => {
                     if err.is_subscription_blocked() {
+                        let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                         return ctx
-                            .fail("subscription_required", err.to_string(), Some(300))
+                            .fail("subscription_required", err.to_string(), Some(wait))
                             .await;
+                    }
+                    if err.is_device_revoked() {
+                        ports.persist_device_config(&identity, "untrusted").await;
+                        return ctx.fail("device_revoked", err.to_string(), None).await;
+                    }
+                    if err.is_device_not_ready() {
+                        ports.persist_device_config(&identity, "untrusted").await;
+                        return ctx.fail("not_ready", err.to_string(), None).await;
                     }
                     if err.retry_class == ApiRetryClass::ReauthRequired {
                         warn!("[DeviceSync] Auth error during pull — token may need refresh");
@@ -797,7 +884,7 @@ where
                     // The next change is from a newer app. Wait at it, keeping the
                     // cursor, rather than skip it; uploads above still went out.
                     // Pages applied before it still get their follow-up work.
-                    if err.error_code.as_deref() == Some(crate::error::SYNC_UPDATE_REQUIRED) {
+                    if err.is_update_required() {
                         if pulled_count > 0 {
                             ports
                                 .on_pull_complete(pulled_count)
@@ -846,8 +933,9 @@ where
                             });
                         }
                     }
+                    let wait = err.retry_after_seconds().unwrap_or(10).max(10);
                     return ctx
-                        .fail("pull_error", format!("Pull failed: {}", err), Some(10))
+                        .fail("pull_error", format!("Pull failed: {}", err), Some(wait))
                         .await;
                 }
             };
@@ -968,6 +1056,9 @@ where
                         .iter()
                         .any(|event| event.entity.requires_atomic_replay(&event.payload))
                     {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
                         return ctx
                             .fail(
                                 "replay_blocked",
@@ -976,44 +1067,62 @@ where
                             )
                             .await;
                     }
+                    // Transient SQLite / OS failures (SQLITE_BUSY, disk full, I/O error)
+                    // must NOT advance the cursor or park healthy events.
+                    if is_transient_storage_error(&err) {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        return ctx
+                            .fail(
+                                "replay_error",
+                                format!("Batch replay apply failed: {err}"),
+                                Some(10),
+                            )
+                            .await;
+                    }
+                    // Non-transient batch failure (for example a pre-existing orphan FK
+                    // violation in the local DB that no event in this page wrote): fall back
+                    // one event at a time so healthy events still apply and any individual
+                    // failing event is parked instead of permanently wedging sync.
                     warn!(
-                        "[DeviceSync] Batch replay apply failed ({}). Falling back to per-event apply with dead-letter skip.",
-                        err
+                        "[DeviceSync] Non-transient batch replay failed ({err}); falling back to per-event replay"
                     );
-
-                    let mut applied = 0usize;
-                    let mut dead_lettered = 0usize;
-
+                    let mut fallback_applied = 0usize;
                     for event in decoded_events {
                         match ports.apply_remote_event_lww(event.clone()).await {
-                            Ok(applied_one) => {
-                                if applied_one {
-                                    applied += 1;
+                            Ok(applied) => {
+                                if applied {
+                                    fallback_applied += 1;
                                 }
                             }
-                            Err(event_err) => {
-                                dead_lettered += 1;
-                                log::error!(
-                                    "[DeviceSync] Dead-lettering replay event due to apply error: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
+                            Err(single_err) if is_transient_storage_error(&single_err) => {
+                                if pulled_count + fallback_applied > 0 {
+                                    let _ = ports
+                                        .on_pull_complete(pulled_count + fallback_applied)
+                                        .await;
+                                }
+                                return ctx
+                                    .fail(
+                                        "replay_error",
+                                        format!("Per-event replay apply failed: {single_err}"),
+                                        Some(10),
+                                    )
+                                    .await;
+                            }
+                            Err(single_err) => {
+                                warn!(
+                                    "[DeviceSync] Skipping per-event replay failure: entity={:?} entity_id={} event_id={} seq={} error={}",
                                     event.entity,
                                     event.entity_id,
-                                    event.op,
                                     event.event_id,
                                     event.seq,
-                                    event_err
+                                    single_err
                                 );
                             }
                         }
                     }
-
-                    if dead_lettered > 0 {
-                        warn!(
-                            "[DeviceSync] Dead-lettered {} replay events in this pull batch (cursor will advance).",
-                            dead_lettered
-                        );
-                    }
-
-                    applied
+                    fallback_applied
                 }
             };
             pulled_count += applied_count;
@@ -1029,6 +1138,10 @@ where
                 .set_cursor(local_cursor)
                 .await
                 .map_err(|e| e.to_string())?;
+            // Confirm explicitly applied progress to the server after local SQLite commit.
+            let _ = ports
+                .ack_events(&token, &device_id, local_cursor, stream_generation)
+                .await;
 
             if !pull_response.has_more {
                 break;
@@ -1054,12 +1167,9 @@ where
     } else {
         ("ok", None)
     };
+    let duration_ms = cycle_started_at.elapsed().as_millis() as i64;
     ports
-        .mark_cycle_outcome(
-            status.to_string(),
-            cycle_started_at.elapsed().as_millis() as i64,
-            next_retry_at,
-        )
+        .mark_cycle_outcome(status.to_string(), duration_ms, next_retry_at)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1069,6 +1179,11 @@ where
             .await
             .map_err(|e| e.to_string())?;
     }
+
+    info!(
+        "[DeviceSync] Cycle status={} pushed={} pulled={} cursor={} duration_ms={}",
+        status, pushed_count, pulled_count, local_cursor, duration_ms
+    );
 
     Ok(SyncCycleResult {
         status: status.to_string(),
@@ -1081,6 +1196,19 @@ where
         bootstrap_snapshot_seq: None,
         dead_letter_count: 0,
     })
+}
+
+fn is_transient_storage_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("database is locked")
+        || lower.contains("database is busy")
+        || lower.contains("sqlite_busy")
+        || lower.contains("sqlite_locked")
+        || lower.contains("database table is locked")
+        || lower.contains("disk i/o")
+        || lower.contains("i/o error")
+        || lower.contains("disk full")
+        || lower.contains("no space left")
 }
 
 fn compute_jitter_ms() -> u64 {
@@ -1097,12 +1225,19 @@ where
     P: OutboxStore + ReplayStore + Send + Sync,
 {
     let mut delay_ms = DEVICE_SYNC_PERIODIC_INTERVAL_SECS.saturating_mul(1000) + jitter_ms;
-    let mut subscription_paused = false;
+    let mut pause_outbox_short_circuit = false;
 
     if let Ok(engine_status) = ports.get_engine_status().await {
-        subscription_paused = matches!(
+        pause_outbox_short_circuit = matches!(
             engine_status.last_cycle_status.as_deref(),
-            Some("subscription_required" | "subscription_check_error")
+            Some(
+                "subscription_required"
+                    | "subscription_check_error"
+                    | "update_required"
+                    | "key_version_mismatch"
+                    | "not_ready"
+                    | "reconcile_error"
+            )
         );
         if let Some(next_retry_at) = engine_status.next_retry_at.as_deref() {
             if let Some(wait_ms) = millis_until_rfc3339(next_retry_at) {
@@ -1111,7 +1246,7 @@ where
         }
     }
 
-    if !subscription_paused {
+    if !pause_outbox_short_circuit {
         if ports.has_pending_outbox().await.unwrap_or(false) {
             delay_ms = delay_ms.min(2_000 + (jitter_ms % 500));
         } else if let Ok(Some(retry_at)) = ports.next_outbox_retry_at().await {
@@ -1225,6 +1360,14 @@ where
             break;
         }
 
+        if ports.is_sync_paused().await.unwrap_or(false) {
+            let _ = tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(DEVICE_SYNC_PERIODIC_INTERVAL_SECS)) => false,
+                _ = runtime.wait_for_sync_work() => true,
+            };
+            continue;
+        }
+
         let cycle_result = runtime.run_cycle_serialized(ports.as_ref(), false).await;
         if let Err(err) = &cycle_result {
             warn!("[DeviceSync] Background cycle failed: {}", err);
@@ -1239,6 +1382,10 @@ where
                 result.pushed_count,
                 result.pulled_count
             );
+            if result.status == "device_revoked" {
+                info!("[DeviceSync] Device revoked on server. Stopping background engine.");
+                break;
+            }
             if result.status == "not_ready" || result.status == "config_error" {
                 consecutive_not_ready += 1;
                 if sync_identity_is_revoked(ports.get_sync_identity()) {
@@ -1348,6 +1495,9 @@ mod tests {
                     action: "NOOP".to_string(),
                     cursor: Some(0),
                     latest_snapshot: None,
+                    generation: Some(1),
+                    user_id: None,
+                    team_id: None,
                 },
                 persisted_trust_states: Arc::new(Mutex::new(Vec::new())),
                 cycle_outcomes: Arc::new(Mutex::new(Vec::new())),
@@ -1542,6 +1692,11 @@ mod tests {
                 next_retry_at: self.last_cycle_retry_at.lock().await.clone(),
                 last_cycle_status: self.cycle_outcomes.lock().await.last().cloned(),
                 last_cycle_duration_ms: None,
+                last_successful_check_at: None,
+                waiting_to_send: 0,
+                unresolved_outgoing: 0,
+                update_needed: false,
+                paused: false,
             })
         }
 
@@ -3269,12 +3424,526 @@ mod tests {
 
         assert_eq!(result.status, "key_version_mismatch");
         let dead_batches = ports.dead_outbox_batches.lock().await.clone();
-        assert_eq!(dead_batches.len(), 1);
-        assert_eq!(dead_batches[0], vec!["evt-current".to_string()]);
+        assert!(
+            dead_batches.is_empty(),
+            "current-epoch outbox rows must stay pending across key rotation until re-pairing"
+        );
         assert_eq!(ports.engine_errors.lock().await.len(), 1);
         assert_eq!(
             ports.cycle_outcomes.lock().await.last().map(String::as_str),
             Some("key_version_mismatch")
+        );
+    }
+
+    #[tokio::test]
+    async fn run_sync_cycle_handles_409_update_required_without_moving_cursor() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 42;
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "PULL_TAIL".to_string(),
+            cursor: Some(50),
+            latest_snapshot: None,
+            generation: Some(1),
+            user_id: None,
+            team_id: None,
+        };
+        // Inject a 409 SYNC_UPDATE_REQUIRED error on pull via pull_error
+        let err_ports = UpdateRequiredPorts(ports);
+        let result = run_sync_cycle(&err_ports, false)
+            .await
+            .expect("cycle returns update_required");
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 42);
+        assert!(err_ports.0.set_cursor_calls.lock().await.is_empty());
+        let retry_at = err_ports.0.last_cycle_retry_at.lock().await.clone();
+        assert!(retry_at.is_some());
+    }
+
+    #[derive(Clone)]
+    struct UpdateRequiredPorts(TestPorts);
+
+    #[async_trait]
+    impl OutboxStore for UpdateRequiredPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.0.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.0.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.0.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.0.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.0.next_outbox_retry_at().await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for UpdateRequiredPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.0.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.0.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.0.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.0.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            self.0.apply_remote_events_lww_batch(events).await
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.0.apply_remote_event_lww(event).await
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.0.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.0.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.0.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.0.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(
+            &self,
+        ) -> Result<wealthfolio_core::sync::SyncEngineStatus, String> {
+            self.0.get_engine_status().await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for UpdateRequiredPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.0.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.0.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            _token: &str,
+            _device_id: &str,
+            _from_cursor: Option<i64>,
+            _limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            Err(TransportError {
+                message: "SYNC_UPDATE_REQUIRED".to_string(),
+                retry_class: ApiRetryClass::Permanent,
+                error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+                details: None,
+            })
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.0.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for UpdateRequiredPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.0.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.0.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.0.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state().await
+        }
+        async fn get_sync_state_for_cycle(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state_for_cycle().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.0.persist_device_config(identity, trust_state).await
+        }
+        fn encrypt_sync_payload(
+            &self,
+            plaintext_payload: &str,
+            identity: &SyncIdentity,
+            payload_key_version: i32,
+        ) -> Result<String, String> {
+            self.0
+                .encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
+        }
+        fn decrypt_sync_payload(
+            &self,
+            encrypted_payload: &str,
+            identity: &SyncIdentity,
+            payload_key_version: i32,
+        ) -> Result<String, String> {
+            self.0
+                .decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
+        }
+    }
+
+    struct BatchFallbackPorts {
+        inner: TestPorts,
+        batch_error: String,
+        fail_event_id: Option<String>,
+    }
+
+    #[async_trait]
+    impl OutboxStore for BatchFallbackPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.inner.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.inner.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.inner.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.inner.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.inner.next_outbox_retry_at().await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for BatchFallbackPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.inner.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.inner.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.inner.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.inner.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            _events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            Err(self.batch_error.clone())
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.inner
+                .per_event_apply_calls
+                .fetch_add(1, Ordering::SeqCst);
+            if self.fail_event_id.as_deref() == Some(event.event_id.as_str()) {
+                return Err("FOREIGN KEY constraint failed".to_string());
+            }
+            self.inner.applied_events.lock().await.push(event);
+            Ok(true)
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.inner.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.inner.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.inner.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.inner.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(
+            &self,
+        ) -> Result<wealthfolio_core::sync::SyncEngineStatus, String> {
+            self.inner.get_engine_status().await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for BatchFallbackPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.inner.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.inner.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            from_cursor: Option<i64>,
+            limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            self.inner
+                .pull_events(token, device_id, from_cursor, limit)
+                .await
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.inner.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for BatchFallbackPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.inner.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.inner.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.inner.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.inner.get_sync_state().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.inner
+                .persist_device_config(identity, trust_state)
+                .await
+        }
+        fn encrypt_sync_payload(
+            &self,
+            plaintext_payload: &str,
+            identity: &SyncIdentity,
+            payload_key_version: i32,
+        ) -> Result<String, String> {
+            self.inner
+                .encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
+        }
+        fn decrypt_sync_payload(
+            &self,
+            encrypted_payload: &str,
+            identity: &SyncIdentity,
+            payload_key_version: i32,
+        ) -> Result<String, String> {
+            self.inner
+                .decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
+        }
+    }
+
+    #[tokio::test]
+    async fn non_transient_batch_replay_error_falls_back_per_event_and_parks_culprit() {
+        let mut inner = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(12);
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 12,
+                next_cursor: 12,
+                has_more: false,
+                gc_watermark: None,
+                latest_snapshot_seq: None,
+                events: vec![
+                    pull_event(
+                        "evt-healthy-11",
+                        "account",
+                        "account.create.v1",
+                        "acc-11",
+                        11,
+                        "{\"id\":\"acc-11\"}",
+                    ),
+                    pull_event(
+                        "evt-bad-12",
+                        "account",
+                        "account.create.v1",
+                        "acc-12",
+                        12,
+                        "{\"id\":\"acc-12\"}",
+                    ),
+                ],
+            });
+
+        let ports = BatchFallbackPorts {
+            inner,
+            batch_error: "Local data has foreign key violations (pre-existing orphan)".to_string(),
+            fail_event_id: Some("evt-bad-12".to_string()),
+        };
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle succeeds");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 12);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.inner.applied_events.lock().await.len(), 1);
+        assert_eq!(
+            ports.inner.applied_events.lock().await[0].event_id,
+            "evt-healthy-11"
+        );
+    }
+
+    #[tokio::test]
+    async fn transient_batch_replay_error_aborts_without_advancing_cursor() {
+        let mut inner = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(12);
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(
+                12,
+                pull_event(
+                    "evt-busy-11",
+                    "account",
+                    "account.create.v1",
+                    "acc-11",
+                    11,
+                    "{\"id\":\"acc-11\"}",
+                ),
+            ));
+
+        let ports = BatchFallbackPorts {
+            inner,
+            batch_error: "database is locked (SQLITE_BUSY)".to_string(),
+            fail_event_id: None,
+        };
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("cycle returns replay_error");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 0);
+        assert!(ports.inner.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn background_loop_stops_when_server_reports_device_revoked() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.reconcile_error = Some(TransportError {
+            message: "Device has been revoked".to_string(),
+            retry_class: ApiRetryClass::Permanent,
+            error_code: Some(crate::error::DEVICE_REVOKED.to_string()),
+            details: None,
+        });
+        let ports = Arc::new(ports);
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+
+        runtime.ensure_background_started(Arc::clone(&ports)).await;
+        wait_for_background_stopped(runtime.as_ref(), 2_000).await;
+
+        assert_eq!(
+            ports.cycle_outcomes.lock().await.as_slice(),
+            ["device_revoked"]
+        );
+        assert_eq!(
+            ports.persisted_trust_states.lock().await.as_slice(),
+            ["untrusted"]
         );
     }
 }

@@ -19,6 +19,7 @@ import {
   deviceSyncStopBackgroundEngine as deviceSyncStopBackgroundEngineApi,
   enableDeviceSync as enableDeviceSyncApi,
   getDevice as getDeviceApi,
+  getDeviceSyncReport as getDeviceSyncReportApi,
   getDeviceSyncState as getDeviceSyncStateApi,
   getPairingSourceStatus as getPairingSourceStatusApi,
   getPairing as getPairingApi,
@@ -28,10 +29,18 @@ import {
   logger,
   reinitializeDeviceSync as reinitializeDeviceSyncApi,
   resetTeamSync as resetTeamSyncApi,
+  dismissDeviceSyncUnresolved as dismissDeviceSyncUnresolvedApi,
+  retryDeviceSyncUnresolved as retryDeviceSyncUnresolvedApi,
   revokeDevice as revokeDeviceApi,
+  setDeviceSyncPaused as setDeviceSyncPausedApi,
   syncTriggerCycle as syncTriggerCycleApi,
   updateDevice as updateDeviceApi,
 } from "@/adapters";
+import type {
+  BackendSyncDiagnosticReport,
+  BackendSyncEngineStatusResult,
+  BackendSyncUnresolvedActionResult,
+} from "@/adapters/types";
 import * as crypto from "../crypto";
 import { syncStorage } from "../storage/keyring";
 import type {
@@ -168,19 +177,24 @@ class SyncService {
     }
   }
 
-  async getEngineStatus(): Promise<{
-    cursor: number;
-    lastPushAt: string | null;
-    lastPullAt: string | null;
-    lastError: string | null;
-    consecutiveFailures: number;
-    nextRetryAt: string | null;
-    lastCycleStatus: string | null;
-    lastCycleDurationMs: number | null;
-    backgroundRunning: boolean;
-    bootstrapRequired: boolean;
-  }> {
+  async getEngineStatus(): Promise<BackendSyncEngineStatusResult> {
     return getSyncEngineStatusApi();
+  }
+
+  async setPaused(paused: boolean): Promise<BackendSyncEngineStatusResult> {
+    return setDeviceSyncPausedApi(paused);
+  }
+
+  async retryUnresolved(): Promise<BackendSyncUnresolvedActionResult> {
+    return retryDeviceSyncUnresolvedApi();
+  }
+
+  async dismissUnresolved(): Promise<number> {
+    return dismissDeviceSyncUnresolvedApi();
+  }
+
+  async getDiagnosticReport(): Promise<BackendSyncDiagnosticReport> {
+    return getDeviceSyncReportApi();
   }
 
   async getPairingSourceStatus(): Promise<{

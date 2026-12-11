@@ -221,7 +221,10 @@
       "replace": "Remplacer les données",
       "backupLabel": "Sauvegarder d'abord ce profil",
       "backupAndReplace": "Sauvegarder et remplacer",
-      "descriptionEmpty": "Votre autre appareil a un portefeuille vide. Continuer remplacera le portefeuille de cet appareil par ce portefeuille vide."
+      "descriptionEmpty": "Votre autre appareil a un portefeuille vide. Continuer remplacera le portefeuille de cet appareil par ce portefeuille vide.",
+      "unsentChangesWarning_one": "Vous avez {{count}} modification locale pas encore synchronisée. Le remplacement l'écrasera sauf si vous sauvegardez d'abord.",
+      "unsentChangesWarning_many": "Vous avez {{count}} modifications locales pas encore synchronisées. Le remplacement les écrasera sauf si vous sauvegardez d'abord.",
+      "unsentChangesWarning_other": "Vous avez {{count}} modifications locales pas encore synchronisées. Le remplacement les écrasera sauf si vous sauvegardez d'abord."
     },
     "backingUp": {
       "title": "Sauvegarde de ce profil",
@@ -306,5 +309,55 @@
       "replace": "Remplacer les données de cet appareil",
       "backup": "Sauvegarder ce profil"
     }
+  },
+  "quietStatus": {
+    "upToDate": "À jour",
+    "syncing": "Synchronisation…",
+    "pausedDescription": "La synchronisation est en pause sur cet appareil. Reprenez-la à tout moment pour partager vos modifications.",
+    "offline": "Hors ligne — en attente de reconnexion",
+    "offlineDescription": "Vos modifications restent enregistrées sur cet appareil et se synchroniseront automatiquement dès le retour de la connexion.",
+    "updateNeeded": "Mettez à jour Wealthfolio pour continuer la synchronisation",
+    "updateNeededDescription": "Un autre appareil utilise une version plus récente de Wealthfolio. Mettez à jour cette application pour continuer.",
+    "unresolvedChanges": "Certaines modifications n'ont pas pu se synchroniser",
+    "unresolvedChangesDescription_one": "{{count}} modification n'a pas encore pu être synchronisée. Réessayez ou copiez un rapport de synchronisation pour le support.",
+    "unresolvedChangesDescription_many": "{{count}} modifications n'ont pas encore pu être synchronisées. Réessayez ou copiez un rapport de synchronisation pour le support.",
+    "unresolvedChangesDescription_other": "{{count}} modifications n'ont pas encore pu être synchronisées. Réessayez ou copiez un rapport de synchronisation pour le support.",
+    "needsReconnect": "Cet appareil doit être reconnecté",
+    "needsReconnectDescription": "Ouvrez les paramètres de synchronisation pour reconnecter cet appareil.",
+    "restoreNeeded": "La configuration de la synchronisation doit se terminer",
+    "restoreNeededDescription": "Ouvrez les paramètres de synchronisation pour terminer la configuration de cet appareil.",
+    "errorDescription": "Wealthfolio n'a pas pu se synchroniser pour le moment. Il réessaiera automatiquement."
+  },
+  "unresolved": {
+    "retrying": "Nouvelle tentative…",
+    "retryingToast": "Nouvelle tentative pour les modifications non synchronisées",
+    "retryFailed": "Impossible de réessayer ces modifications",
+    "dismiss": "Ignorer",
+    "dismissing": "Suppression en cours…",
+    "dismissedToast": "Modifications non synchronisées ignorées",
+    "dismissFailed": "Impossible d’ignorer ces modifications",
+    "nothingToRetryToast": "Ces modifications n’ont pas pu être réessayées. Vous pouvez les ignorer ou copier le rapport de synchronisation."
+  },
+  "peerProgress": {
+    "upToDate": "A reçu toutes vos modifications",
+    "catchUp": "Ouvrez Wealthfolio sur cet appareil pour le mettre à jour",
+    "catchUpDated": "Ouvrez Wealthfolio sur cet appareil pour le mettre à jour (dernier {{time}})"
+  },
+  "report": {
+    "action": "Copier le rapport de synchronisation",
+    "title": "Rapport de synchronisation",
+    "privacyNote": "Seuls des détails d'état sûrs sont inclus. Aucun compte, solde, transaction, mot de passe ou clé de chiffrement n'est partagé.",
+    "copy": "Copier le rapport",
+    "copied": "Rapport de synchronisation copié",
+    "copyFailed": "Impossible de copier le rapport de synchronisation",
+    "download": "Télécharger JSON"
+  },
+  "troubleshooting": {
+    "heading": "Si la synchronisation ne peut pas être réparée",
+    "description": "Utilisez ces options si le support demande un rapport ou si vous devez repartir de zéro.",
+    "uploadFreshCopy": "Envoyer une nouvelle copie",
+    "resetSync": "Réinitialiser la synchronisation sur ce compte",
+    "resetConfirmTitle": "Réinitialiser la synchronisation sur ce compte ?",
+    "resetConfirmDescription": "Cela déconnecte tous les appareils de la synchronisation pour repartir à zéro. Vos données locales sur cet appareil ne seront pas supprimées."
   }
 }

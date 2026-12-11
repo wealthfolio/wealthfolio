@@ -1085,3 +1085,6 @@ export const useWealthfolioConnect = () => {
   }
   return ctx;
 };
+
+export const useOptionalWealthfolioConnect = () =>
+  useContext(WealthfolioConnectContext) ?? disabledContextValue;

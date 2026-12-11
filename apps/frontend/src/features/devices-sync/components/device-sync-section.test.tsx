@@ -20,6 +20,7 @@ type RestoreHandler = (event: { payload: RestoreOperation }) => void;
 
 const adapterMocks = vi.hoisted(() => ({
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+  openFileSaveDialog: vi.fn().mockResolvedValue(true),
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), trace: vi.fn() },
   getDeviceSyncRestore: vi.fn(),
   startDeviceSyncRestore: vi.fn(),
@@ -39,6 +40,9 @@ interface MutationMock {
 interface SyncActionsMock {
   stopBgSync: MutationMock;
   startBgSync: MutationMock;
+  setPaused: MutationMock;
+  retryUnresolved: MutationMock;
+  dismissUnresolved: MutationMock;
   generateSnapshot: MutationMock;
   reinitializeSync: MutationMock;
   resetSync: MutationMock;
@@ -49,6 +53,9 @@ vi.mock("../hooks", async () => {
   const restore = await vi.importActual<typeof import("../hooks/use-restore-operation")>(
     "../hooks/use-restore-operation",
   );
+  const statusDerivation = await vi.importActual<typeof import("../utils/device-sync-status")>(
+    "../utils/device-sync-status",
+  );
   return {
     useSyncStatus: hookMocks.useSyncStatus,
     useDevices: hookMocks.useDevices,
@@ -56,12 +63,35 @@ vi.mock("../hooks", async () => {
     useRenameDevice: hookMocks.useRenameDevice,
     useRevokeDevice: hookMocks.useRevokeDevice,
     useRestoreOperation: restore.useRestoreOperation,
+    deriveDeviceSyncStatus: statusDerivation.deriveDeviceSyncStatus,
   };
 });
 
 vi.mock("../services/sync-service", () => ({
   syncService: {
     getPairingSourceStatus: hookMocks.getPairingSourceStatus,
+    getDiagnosticReport: vi.fn().mockResolvedValue({
+      generatedAt: "2026-12-09T12:00:00Z",
+      appVersion: "3.13.1",
+      os: "macos",
+      syncSchemaVersion: 7,
+      deviceIdPrefix: "dev-1234",
+      paused: false,
+      busy: false,
+      backgroundRunning: true,
+      bootstrapRequired: false,
+      cursor: 10,
+      waitingToSend: 0,
+      unresolvedOutgoing: 0,
+      updateNeeded: false,
+      consecutiveFailures: 0,
+      lastCycleStatus: "ok",
+      lastSuccessfulCheckAt: null,
+      lastPushAt: null,
+      lastPullAt: null,
+      nextRetryAt: null,
+      recentCycles: [],
+    }),
   },
 }));
 
@@ -294,7 +324,7 @@ describe("DeviceSyncSection", () => {
     const heading = await screen.findByRole("heading", { name: "Connected Devices" });
     await userEvent.setup().hover(heading.nextElementSibling as HTMLElement);
 
-    expect(await findTooltip()).toHaveTextContent("Update needed");
+    expect(await findTooltip()).toHaveTextContent("Update Wealthfolio to continue syncing");
   });
 
   it("delegates the backup to the runtime", async () => {
@@ -542,6 +572,108 @@ describe("DeviceSyncSection", () => {
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByTestId("restore-banner")).not.toBeInTheDocument();
   });
+
+  it("pauses and resumes sync through setPaused and displays honest peer catch-up progress", async () => {
+    const setPaused = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ setPaused }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          cursor: 25,
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
+    hookMocks.useDevices.mockReturnValue({
+      data: [
+        {
+          id: "current",
+          displayName: "MacBook Pro",
+          platform: "macos",
+          trustState: "trusted",
+          isCurrent: true,
+          appVersion: "3.13.1",
+          lastSeenAt: "2026-12-09T12:00:00Z",
+        },
+        {
+          id: "peer-caught-up",
+          displayName: "iPhone",
+          platform: "ios",
+          trustState: "trusted",
+          isCurrent: false,
+          position: 25,
+          appVersion: "3.13.1",
+          lastSeenAt: "2026-12-09T11:50:00Z",
+        },
+        {
+          id: "peer-behind",
+          displayName: "iPad",
+          platform: "ios",
+          trustState: "trusted",
+          isCurrent: false,
+          position: 10,
+          appVersion: "3.13.0",
+          lastSeenAt: "2026-12-08T11:50:00Z",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    expect(screen.getByText("Has received all your changes")).toBeInTheDocument();
+    expect(screen.getByText("Open Wealthfolio on this device to catch up")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause Sync" })[0]);
+    await waitFor(() => {
+      expect(setPaused.mutateAsync).toHaveBeenCalledWith(true);
+    });
+  });
+
+  it("shows unresolved changes banner with Try again and Dismiss actions", async () => {
+    const retryUnresolved = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        outgoingRetried: 1,
+      }),
+      isPending: false,
+    };
+    const dismissUnresolved = {
+      mutateAsync: vi.fn().mockResolvedValue(2),
+      isPending: false,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ retryUnresolved, dismissUnresolved }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          cursor: 10,
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+          unresolvedOutgoing: 2,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    expect(screen.getByTestId("sync-unresolved-banner")).toBeInTheDocument();
+    expect(screen.getByText("Some changes couldn't sync")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      expect(retryUnresolved.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => {
+      expect(dismissUnresolved.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
@@ -551,6 +683,18 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
       isPending: false,
     },
     startBgSync: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    setPaused: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    retryUnresolved: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    dismissUnresolved: {
       mutateAsync: vi.fn(),
       isPending: false,
     },

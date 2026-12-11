@@ -4,13 +4,20 @@
 // ==================================================================
 
 import { PortalLink } from "@/features/wealthfolio-connect/components/portal-link";
+import { formatDistanceToNow } from "@/lib/utils";
 import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
 import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
 import { DevicesIcon } from "@phosphor-icons/react/dist/csr/Devices";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { HardDrivesIcon } from "@phosphor-icons/react/dist/csr/HardDrives";
 import { useQueryClient } from "@tanstack/react-query";
-import { Icons, isKeyboardEventComposing, Skeleton, Spinner } from "@wealthfolio/ui";
+import {
+  Icons,
+  isKeyboardEventComposing,
+  Skeleton,
+  Spinner,
+  useLocalizationSettings,
+} from "@wealthfolio/ui";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -49,6 +56,8 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
 import {
+  deriveDeviceSyncStatus,
+  type DerivedDeviceSyncStatus,
   useDevices,
   useRenameDevice,
   useRevokeDevice,
@@ -64,11 +73,13 @@ import {
 } from "../hooks/use-restore-operation";
 import { syncService } from "../services/sync-service";
 import { SyncStates, type Device } from "../types";
+import { useOnlineStatus } from "../utils/device-sync-status";
 import { logSyncError, userFacingSyncErrorMessage } from "../utils/error-messages";
 import { E2EESetupCard } from "./e2ee-setup-card";
 import { AddDeviceWizard, JoinDeviceWizard, PairingResult, WaitingState } from "./pairing-flow";
 import { RecoveryDialog } from "./recovery-dialog";
 import { RestoreOperationView } from "./restore-operation-view";
+import { SyncReportDialog } from "./sync-report-dialog";
 import { restoreWizardProgress, type DeviceSetupMode } from "./device-setup-steps";
 import { DeviceSetupDialog, WizardLayout } from "./device-setup-wizard";
 
@@ -121,6 +132,9 @@ export function DeviceSyncSection() {
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [showReinitConfirmDialog, setShowReinitConfirmDialog] = useState(false);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
+  const [showReportDialog, setShowReportDialog] = useState(false);
+  const [showResetConfirmDialog, setShowResetConfirmDialog] = useState(false);
+  const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isUploadingSnapshot, setIsUploadingSnapshot] = useState(false);
 
@@ -128,8 +142,18 @@ export function DeviceSyncSection() {
   const restore = useRestoreOperation({ enabled: status.syncState === SyncStates.READY });
   const restoreOperation = restore.operation;
   const restoreVisibility = useRestoreVisibility();
+  const isOnline = useOnlineStatus();
 
+  const derivedStatus = deriveDeviceSyncStatus({
+    syncState: status.syncState,
+    device: status.device,
+    engineStatus: status.engineStatus,
+    isOnline,
+  });
   const isBackgroundRunning = status.engineStatus?.backgroundRunning ?? false;
+  const isSyncPaused = status.engineStatus?.paused ?? !isBackgroundRunning;
+  const hasUnsentLocalChanges =
+    derivedStatus.waitingToSend > 0 || derivedStatus.unresolvedOutgoing > 0;
   const isCurrentDeviceTrusted = status.device?.trustState === "trusted";
 
   const pairingModeForDevice: "add" | "join" =
@@ -170,20 +194,66 @@ export function DeviceSyncSection() {
 
   const handleToggleEngine = useCallback(async () => {
     try {
-      if (isBackgroundRunning) {
+      const nextPaused = !isSyncPaused;
+      if (actions.setPaused) {
+        await actions.setPaused.mutateAsync(nextPaused);
+      } else if (nextPaused) {
         await actions.stopBgSync.mutateAsync();
-        toast.success(t("sync:engine.backgroundPaused"));
       } else {
         await actions.startBgSync.mutateAsync();
-        toast.success(t("sync:engine.backgroundResumed"));
       }
+      toast.success(
+        t(nextPaused ? "sync:engine.backgroundPaused" : "sync:engine.backgroundResumed"),
+      );
     } catch (err) {
       logSyncError("Failed to update background sync", err);
       toast.error(t("sync:engine.updateFailed"), {
         description: userFacingSyncErrorMessage(err),
       });
     }
-  }, [actions, isBackgroundRunning, t]);
+  }, [actions, isSyncPaused, t]);
+
+  const handleRetryUnresolved = useCallback(async () => {
+    if (!actions.retryUnresolved) return;
+    try {
+      const result = await actions.retryUnresolved.mutateAsync();
+      if ((result?.outgoingRetried ?? 0) > 0) {
+        toast.success(t("sync:unresolved.retryingToast"));
+      } else {
+        toast.message(t("sync:unresolved.nothingToRetryToast"));
+      }
+    } catch (err) {
+      logSyncError("Failed to retry unresolved sync items", err);
+      toast.error(t("sync:unresolved.retryFailed"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    }
+  }, [actions, t]);
+
+  const handleDismissUnresolved = useCallback(async () => {
+    if (!actions.dismissUnresolved) return;
+    try {
+      await actions.dismissUnresolved.mutateAsync();
+      toast.success(t("sync:unresolved.dismissedToast"));
+    } catch (err) {
+      logSyncError("Failed to dismiss unresolved sync items", err);
+      toast.error(t("sync:unresolved.dismissFailed"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    }
+  }, [actions, t]);
+
+  const handleResetSyncConfirm = useCallback(async () => {
+    try {
+      await actions.resetSync.mutateAsync();
+      setShowResetConfirmDialog(false);
+    } catch (err) {
+      logSyncError("Failed to reset sync", err);
+      toast.error(t("sync:errors.fallback"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    }
+  }, [actions.resetSync, t]);
 
   const startRestore = restore.start.mutateAsync;
   const startRecovery = useCallback(
@@ -403,6 +473,7 @@ export function DeviceSyncSection() {
             operation={restoreOperation}
             controller={restore}
             onClose={hideRestore}
+            waitingToSend={derivedStatus.waitingToSend + derivedStatus.unresolvedOutgoing}
           />
         </WizardLayout>
       ) : null}
@@ -442,10 +513,15 @@ export function DeviceSyncSection() {
               <p className="text-muted-foreground mt-1 max-w-sm text-xs">
                 {userFacingSyncErrorMessage(status.error)}
               </p>
-              <Button variant="outline" className="mt-4" onClick={handleRefresh}>
-                <Icons.RefreshCw className="me-2 h-4 w-4" />
-                {t("common:retry")}
-              </Button>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button variant="outline" onClick={handleRefresh}>
+                  <Icons.RefreshCw className="me-2 h-4 w-4" />
+                  {t("common:retry")}
+                </Button>
+                <Button variant="ghost" onClick={() => setShowReportDialog(true)}>
+                  {t("sync:report.action")}
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -528,10 +604,15 @@ export function DeviceSyncSection() {
               <p className="text-muted-foreground mt-1 max-w-xs text-xs">
                 {t("sync:stale.keysNeedUpdatingDescription")}
               </p>
-              <Button className="mt-3 sm:mt-4" onClick={openPairingDialog}>
-                <Icons.Link className="me-2 h-4 w-4" />
-                {t("sync:stale.updateThisDevice")}
-              </Button>
+              <div className="mt-3 flex flex-wrap justify-center gap-2 sm:mt-4">
+                <Button onClick={openPairingDialog}>
+                  <Icons.Link className="me-2 h-4 w-4" />
+                  {t("sync:stale.updateThisDevice")}
+                </Button>
+                <Button variant="ghost" onClick={() => setShowReportDialog(true)}>
+                  {t("sync:report.action")}
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -546,7 +627,11 @@ export function DeviceSyncSection() {
     const isWaitingForRemoteSnapshot =
       status.engineStatus?.lastCycleStatus === "wait_snapshot" ||
       status.engineStatus?.lastCycleStatus === "stale_cursor";
-    const isTogglingEngine = actions.startBgSync.isPending || actions.stopBgSync.isPending;
+    const isTogglingEngine =
+      actions.setPaused?.isPending || actions.startBgSync.isPending || actions.stopBgSync.isPending;
+    const isRetryingUnresolved = actions.retryUnresolved?.isPending ?? false;
+    const isDismissingUnresolved = actions.dismissUnresolved?.isPending ?? false;
+    const localCursor = status.engineStatus?.cursor ?? 0;
 
     return (
       <>
@@ -559,22 +644,23 @@ export function DeviceSyncSection() {
                   <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
                 </div>
                 <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
-                <SyncStatusDot engineStatus={status.engineStatus} />
+                <SyncStatusDot
+                  derived={derivedStatus}
+                  hasEngineStatus={status.engineStatus !== null}
+                />
               </div>
               <div className="flex items-center gap-1">
                 <Button
                   variant="ghost"
                   size="icon"
                   className="text-muted-foreground hover:text-foreground size-11 sm:hidden"
-                  aria-label={t(
-                    isBackgroundRunning ? "sync:engine.pauseSync" : "sync:engine.resumeSync",
-                  )}
+                  aria-label={t(!isSyncPaused ? "sync:engine.pauseSync" : "sync:engine.resumeSync")}
                   onClick={handleToggleEngine}
                   disabled={isTogglingEngine}
                 >
                   {isTogglingEngine ? (
                     <Spinner className="h-4 w-4" />
-                  ) : isBackgroundRunning ? (
+                  ) : !isSyncPaused ? (
                     <Icons.PauseCircle className="h-4 w-4" />
                   ) : (
                     <Icons.PlayCircle className="h-4 w-4" />
@@ -592,7 +678,7 @@ export function DeviceSyncSection() {
                       <Spinner className="h-4 w-4" />
                       {t("sync:engine.updating")}
                     </>
-                  ) : isBackgroundRunning ? (
+                  ) : !isSyncPaused ? (
                     <>
                       <Icons.PauseCircle className="h-4 w-4" />
                       {t("sync:engine.pauseSync")}
@@ -620,6 +706,107 @@ export function DeviceSyncSection() {
 
             {/* Content */}
             <div className="mt-4">
+              {derivedStatus.reason === "update_needed" && (
+                <div
+                  data-testid="sync-update-required-banner"
+                  className="bg-warning-subtle/50 border-warning/30 text-muted-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-foreground font-medium">
+                        {t("sync:quietStatus.updateNeeded")}
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        {t("sync:quietStatus.updateNeededDescription")}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {derivedStatus.unresolvedCount > 0 && (
+                <div
+                  data-testid="sync-unresolved-banner"
+                  className="bg-warning-subtle/50 border-warning/30 text-muted-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-foreground font-medium">
+                        {t("sync:quietStatus.unresolvedChanges")}
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        {t("sync:quietStatus.unresolvedChangesDescription", {
+                          count: derivedStatus.unresolvedCount,
+                        })}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleRetryUnresolved()}
+                          disabled={isRetryingUnresolved || isDismissingUnresolved}
+                        >
+                          {isRetryingUnresolved ? (
+                            <>
+                              <Spinner className="me-2 h-3.5 w-3.5" />
+                              {t("sync:unresolved.retrying")}
+                            </>
+                          ) : (
+                            <>
+                              <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+                              {t("sync:result.tryAgain")}
+                            </>
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleDismissUnresolved()}
+                          disabled={isRetryingUnresolved || isDismissingUnresolved}
+                        >
+                          {isDismissingUnresolved ? (
+                            <>
+                              <Spinner className="me-2 h-3.5 w-3.5" />
+                              {t("sync:unresolved.dismissing")}
+                            </>
+                          ) : (
+                            t("sync:unresolved.dismiss")
+                          )}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setShowReportDialog(true)}>
+                          {t("sync:report.action")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {derivedStatus.reason === "error" && (
+                <div
+                  data-testid="sync-error-banner"
+                  className="bg-destructive-subtle border-destructive-subtle-border text-destructive-subtle-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icons.AlertCircle className="text-destructive-subtle-foreground mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium">{t("sync:status.syncError")}</p>
+                      <p className="mt-1 leading-relaxed">
+                        {t("sync:quietStatus.errorDescription")}
+                      </p>
+                      <div className="mt-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowReportDialog(true)}
+                        >
+                          {t("sync:report.action")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               {showRestoreBanner && restoreOperation && (
                 <RestoreBanner
                   operation={restoreOperation}
@@ -697,10 +884,72 @@ export function DeviceSyncSection() {
                   trustedDeviceCount={status.trustedDevices.length}
                 />
               ) : (
-                <ConnectedDevicesList
-                  onResetSync={() => actions.resetSync.mutateAsync()}
-                  onLinkDevice={handleLinkAnotherDevice}
-                />
+                <>
+                  <ConnectedDevicesList
+                    onResetSync={() => actions.resetSync.mutateAsync()}
+                    onLinkDevice={handleLinkAnotherDevice}
+                    localCursor={localCursor}
+                    hasUnsentLocalChanges={hasUnsentLocalChanges}
+                  />
+                  <div className="mt-4 border-t pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowTroubleshooting((open) => !open)}
+                      aria-expanded={showTroubleshooting}
+                      className="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-start text-xs font-medium"
+                    >
+                      <span>{t("sync:troubleshooting.heading")}</span>
+                      <Icons.ChevronDown
+                        className={`h-4 w-4 transition-transform ${showTroubleshooting ? "rotate-180" : ""}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {showTroubleshooting && (
+                      <div className="mt-3 space-y-3 rounded-lg border p-3">
+                        <p className="text-muted-foreground text-xs leading-relaxed">
+                          {t("sync:troubleshooting.description")}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShowReportDialog(true)}
+                          >
+                            <Icons.Copy className="me-2 h-3.5 w-3.5" />
+                            {t("sync:report.action")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleUploadSnapshotNow()}
+                            disabled={isUploadingSnapshot}
+                          >
+                            {isUploadingSnapshot ? (
+                              <>
+                                <Spinner className="me-2 h-3.5 w-3.5" />
+                                {t("sync:waitingSnapshot.preparing")}
+                              </>
+                            ) : (
+                              <>
+                                <Icons.Upload className="me-2 h-3.5 w-3.5" />
+                                {t("sync:troubleshooting.uploadFreshCopy")}
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-destructive hover:text-destructive"
+                            onClick={() => setShowResetConfirmDialog(true)}
+                            disabled={actions.resetSync.isPending}
+                          >
+                            {t("sync:troubleshooting.resetSync")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           </CardContent>
@@ -732,6 +981,35 @@ export function DeviceSyncSection() {
 
         {/* Recovery Dialog */}
         <RecoveryDialog open={showRecoveryDialog} onOpenChange={setShowRecoveryDialog} />
+        <AlertDialog open={showResetConfirmDialog} onOpenChange={setShowResetConfirmDialog}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("sync:troubleshooting.resetConfirmTitle")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("sync:troubleshooting.resetConfirmDescription")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={actions.resetSync.isPending}>
+                {t("common:cancel")}
+              </AlertDialogCancel>
+              <Button
+                variant="destructive"
+                onClick={() => void handleResetSyncConfirm()}
+                disabled={actions.resetSync.isPending}
+              >
+                {actions.resetSync.isPending ? (
+                  <>
+                    <Spinner className="me-2 h-4 w-4" />
+                    {t("sync:engine.updating")}
+                  </>
+                ) : (
+                  t("sync:troubleshooting.resetSync")
+                )}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </>
     );
   })();
@@ -740,6 +1018,7 @@ export function DeviceSyncSection() {
     <>
       {card}
       {setupDialog}
+      <SyncReportDialog open={showReportDialog} onOpenChange={setShowReportDialog} />
     </>
   );
 }
@@ -922,11 +1201,15 @@ function ConnectedDevicesList({
   onLinkDevice,
   mode = "trusted",
   trustedDeviceCount,
+  localCursor = 0,
+  hasUnsentLocalChanges = false,
 }: {
   onResetSync: () => Promise<void>;
   onLinkDevice: () => void;
   mode?: "trusted" | "unpaired";
   trustedDeviceCount?: number;
+  localCursor?: number;
+  hasUnsentLocalChanges?: boolean;
 }) {
   const { t } = useTranslation();
   const { data: devices, isLoading, error } = useDevices("my");
@@ -985,6 +1268,8 @@ function ConnectedDevicesList({
             isLastTrustedDevice={isLastTrustedDevice && device.trustState === "trusted"}
             onResetSync={onResetSync}
             onPair={onLinkDevice}
+            localCursor={localCursor}
+            hasUnsentLocalChanges={hasUnsentLocalChanges}
           />
         ))}
       </div>
@@ -1104,41 +1389,40 @@ function PairThisDeviceItem({ onPair }: { onPair: () => void }) {
 }
 
 function SyncStatusDot({
-  engineStatus,
+  derived,
+  hasEngineStatus,
 }: {
-  engineStatus: ReturnType<typeof useSyncStatus>["engineStatus"];
+  derived: DerivedDeviceSyncStatus;
+  hasEngineStatus: boolean;
 }) {
   const { t } = useTranslation();
-  if (!engineStatus) return null;
+  if (!hasEngineStatus) return null;
 
-  const { backgroundRunning, lastCycleStatus, lastError, consecutiveFailures } = engineStatus;
-
-  let color: string;
-  let label: string;
-
-  // Another device runs a newer app; this one waits for its update.
-  if (lastCycleStatus === "update_required") {
-    color = "bg-warning";
-    label = t("sync:status.updateNeeded");
-  } else if (lastError || consecutiveFailures > 2) {
-    color = "bg-destructive";
-    label = t("sync:status.syncError");
-  } else if (!backgroundRunning) {
-    color = "bg-muted-foreground";
-    label = t("sync:status.syncPaused");
-  } else if (lastCycleStatus === "ok") {
-    color = "bg-success";
-    label = t("sync:status.synced");
-  } else {
-    color = "bg-warning";
-    label = t("sync:status.syncing");
-  }
+  const label = t(derived.labelKey);
 
   return (
     <TooltipProvider delay={300}>
       <Tooltip>
         <TooltipTrigger
-          render={<span className={`inline-block h-2 w-2 shrink-0 rounded-full ${color}`} />}
+          render={
+            derived.busy && derived.tier !== "needs_you" ? (
+              <span
+                role="status"
+                tabIndex={0}
+                aria-label={label}
+                className="inline-flex shrink-0 items-center"
+              >
+                <Spinner className="text-muted-foreground h-3 w-3 shrink-0" aria-hidden="true" />
+              </span>
+            ) : (
+              <span
+                role="status"
+                tabIndex={0}
+                aria-label={label}
+                className={`inline-block h-2 w-2 shrink-0 rounded-full ${derived.dotClass}`}
+              />
+            )
+          }
         />
         <TooltipContent side="inline-end" className="text-xs">
           {label}
@@ -1154,13 +1438,18 @@ function DeviceCard({
   isLastTrustedDevice,
   onResetSync,
   onPair,
+  localCursor,
+  hasUnsentLocalChanges,
 }: {
   device: Device;
   isLastTrustedDevice: boolean;
   onResetSync: () => Promise<void>;
   onPair: () => void;
+  localCursor: number;
+  hasUnsentLocalChanges: boolean;
 }) {
   const { t } = useTranslation();
+  const localizationSettings = useLocalizationSettings();
   const renameDevice = useRenameDevice();
   const revokeDevice = useRevokeDevice();
   const { clearSyncData } = useSyncActions();
@@ -1180,6 +1469,26 @@ function DeviceCard({
   const lastSeenText = device.isCurrent
     ? t("sync:status.online")
     : formatLastSeen(device.lastSeenAt, t);
+  const peerProgressText = (() => {
+    if (device.isCurrent || !isTrusted) return null;
+    if (device.position != null && localCursor > 0) {
+      if (device.position >= localCursor && !hasUnsentLocalChanges) {
+        return t("sync:peerProgress.upToDate");
+      }
+      if (device.position < localCursor) {
+        if (device.changesUpTo) {
+          const parsedDate = new Date(device.changesUpTo);
+          if (!Number.isNaN(parsedDate.getTime())) {
+            return t("sync:peerProgress.catchUpDated", {
+              time: formatDistanceToNow(parsedDate, localizationSettings, { addSuffix: true }),
+            });
+          }
+        }
+        return t("sync:peerProgress.catchUp");
+      }
+    }
+    return null;
+  })();
 
   const handleStartRename = () => {
     setNewName(device.displayName);
@@ -1302,10 +1611,24 @@ function DeviceCard({
                     <span>{t("sync:status.revoked")}</span>
                   </>
                 )}
-                {!isOnline && !device.isCurrent && (
+                {peerProgressText ? (
                   <>
                     <span className="text-muted-foreground/30 mx-0.5">·</span>
-                    <span>{lastSeenText}</span>
+                    <span className="truncate">{peerProgressText}</span>
+                  </>
+                ) : (
+                  !isOnline &&
+                  !device.isCurrent && (
+                    <>
+                      <span className="text-muted-foreground/30 mx-0.5">·</span>
+                      <span>{lastSeenText}</span>
+                    </>
+                  )
+                )}
+                {device.appVersion && (
+                  <>
+                    <span className="text-muted-foreground/30 mx-0.5">·</span>
+                    <span>v{device.appVersion.replace(/^v/i, "")}</span>
                   </>
                 )}
               </div>

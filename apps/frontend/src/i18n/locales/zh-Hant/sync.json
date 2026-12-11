@@ -216,7 +216,9 @@
       "replace": "取代資料",
       "backupLabel": "先備份此設定檔",
       "backupAndReplace": "備份並取代",
-      "descriptionEmpty": "另一台裝置的投資組合為空。繼續將用該空投資組合取代此裝置上的投資組合。"
+      "descriptionEmpty": "另一台裝置的投資組合為空。繼續將用該空投資組合取代此裝置上的投資組合。",
+      "unsentChangesWarning_one": "您有 {{count}} 項尚未同步的本機變更。除非先備份，否則取代將會覆寫這些變更。",
+      "unsentChangesWarning_other": "您有 {{count}} 項尚未同步的本機變更。除非先備份，否則取代將會覆寫這些變更。"
     },
     "backingUp": {
       "title": "正在備份此設定檔",
@@ -301,5 +303,54 @@
       "replace": "取代此裝置上的資料",
       "backup": "備份此設定檔"
     }
+  },
+  "quietStatus": {
+    "upToDate": "已是最新",
+    "syncing": "正在同步…",
+    "pausedDescription": "此裝置上的同步已暫停。您可以隨時繼續以分享變更。",
+    "offline": "離線 — 等待重新連線",
+    "offlineDescription": "您的變更仍儲存在此裝置上，重新連線後將會自動同步。",
+    "updateNeeded": "更新 Wealthfolio 以繼續同步",
+    "updateNeededDescription": "另一台裝置正在使用較新版本的 Wealthfolio。請更新此應用程式以繼續同步。",
+    "unresolvedChanges": "部分變更無法同步",
+    "unresolvedChangesDescription_one": "有 {{count}} 項變更尚未能同步。請再試一次，或複製同步報告提供給支援團隊。",
+    "unresolvedChangesDescription_other": "有 {{count}} 項變更尚未能同步。請再試一次，或複製同步報告提供給支援團隊。",
+    "needsReconnect": "此裝置需要重新連線",
+    "needsReconnectDescription": "開啟裝置同步設定以重新連線此裝置。",
+    "restoreNeeded": "同步需要完成設定",
+    "restoreNeededDescription": "開啟裝置同步設定以完成此裝置的設定。",
+    "errorDescription": "Wealthfolio 目前無法同步，系統將自動持續重試。"
+  },
+  "unresolved": {
+    "retrying": "正在重試…",
+    "retryingToast": "正在重試未能同步的變更",
+    "retryFailed": "無法重試這些變更",
+    "dismiss": "忽略",
+    "dismissing": "正在忽略…",
+    "dismissedToast": "已忽略尚未同步的變更",
+    "dismissFailed": "無法忽略這些變更",
+    "nothingToRetryToast": "無法重試這些變更。您可以忽略它們或複製同步報告。"
+  },
+  "peerProgress": {
+    "upToDate": "已收到您的所有變更",
+    "catchUp": "在此裝置上開啟 Wealthfolio 以同步最新變更",
+    "catchUpDated": "在此裝置上開啟 Wealthfolio 以同步最新變更（最新 {{time}}）"
+  },
+  "report": {
+    "action": "複製同步報告",
+    "title": "同步報告",
+    "privacyNote": "僅包含安全的同步狀態資訊，絕不會包含帳戶、餘額、交易、密碼或加密金鑰。",
+    "copy": "複製報告",
+    "copied": "已複製同步報告",
+    "copyFailed": "無法複製同步報告",
+    "download": "下載 JSON"
+  },
+  "troubleshooting": {
+    "heading": "如果無法修復同步問題",
+    "description": "當支援團隊要求提供報告或您需要從頭重新開始同步時，請使用這些選項。",
+    "uploadFreshCopy": "上傳新副本",
+    "resetSync": "重設此帳戶的同步",
+    "resetConfirmTitle": "要重設此帳戶的同步嗎？",
+    "resetConfirmDescription": "這會中斷所有裝置的同步連線，讓您重新開始。此裝置上的本機資料不會被刪除。"
   }
 }

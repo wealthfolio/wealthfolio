@@ -94,6 +94,8 @@ export interface Device {
   trustedKeyVersion: number | null;
   osVersion: string | null;
   appVersion: string | null;
+  position?: number | null;
+  changesUpTo?: string | null;
   lastSeenAt: string | null;
   createdAt: string;
   // Client-side flag

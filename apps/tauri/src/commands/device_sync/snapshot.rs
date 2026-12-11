@@ -162,37 +162,38 @@ pub async fn generate_snapshot_now_internal(
         ));
     }
 
-    let local_cursor = Some(
-        context
-            .app_sync_repository()
-            .get_cursor()
-            .map_err(|e| format!("Snapshot cursor unavailable: {e}"))?,
-    );
-    let server_cursor = create_client()?
-        .get_events_cursor(&token, &device_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .cursor;
-    if local_cursor.is_some_and(|cursor| cursor > server_cursor) {
-        return Err(sync_source_restore_required_error());
-    }
     // Broker holdings and provider quotes can change without an outbox event.
     // A matching event cursor cannot prove that a remote snapshot is current.
     let sync_tables = APP_SYNC_TABLES
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    context
-        .app_sync_repository()
-        .validate_snapshot_upload_integrity(sync_tables.clone())
-        .await
-        .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
+    // Serialize against sync cycles and read sync_cursor inside the same
+    // IMMEDIATE transaction as the snapshot export so cursor and image match.
+    let (sqlite_bytes, exported_cursor) = {
+        let sync_runtime = context.device_sync_runtime();
+        let _cycle_guard = sync_runtime.lock_cycle_for_snapshot().await;
+        context
+            .app_sync_repository()
+            .validate_snapshot_upload_integrity(sync_tables.clone())
+            .await
+            .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
 
-    let sqlite_bytes = context
-        .app_sync_repository()
-        .export_snapshot_sqlite_image(sync_tables)
+        context
+            .app_sync_repository()
+            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .await
+            .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
+    };
+    let server_cursor = create_client()?
+        .get_events_cursor(&token, &device_id)
         .await
-        .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?;
+        .map_err(|e| e.to_string())?
+        .cursor;
+    let local_cursor = Some(exported_cursor);
+    if exported_cursor > server_cursor {
+        return Err(sync_source_restore_required_error());
+    }
     emit_snapshot_upload_progress(&context, handle, "exported", 35, "Snapshot exported");
     if context
         .device_sync_runtime()

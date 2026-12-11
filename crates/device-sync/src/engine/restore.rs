@@ -981,6 +981,13 @@ fn transfer_failed(error: TransportError) -> Failure {
             error.message,
         );
     }
+    if error.is_device_not_ready() || error.is_key_version_mismatch() {
+        return failure(
+            RestoreErrorCode::DeviceNotReady,
+            RestoreRetry::Transfer,
+            error.message,
+        );
+    }
     failure(
         RestoreErrorCode::TransferFailed,
         RestoreRetry::Transfer,
@@ -1009,7 +1016,11 @@ async fn find_snapshot<P: RestorePorts>(
         .await
     {
         Ok(reconcile) => Some(reconcile.action),
-        Err(error) if error.is_subscription_blocked() => {
+        Err(error)
+            if error.is_subscription_blocked()
+                || error.is_device_not_ready()
+                || error.is_key_version_mismatch() =>
+        {
             return Err(transfer_failed(error));
         }
         Err(_) => None,

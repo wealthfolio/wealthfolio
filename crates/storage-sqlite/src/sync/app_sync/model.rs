@@ -166,3 +166,27 @@ pub struct SyncTableStateDB {
     pub last_snapshot_restore_at: Option<String>,
     pub last_incremental_apply_at: Option<String>,
 }
+
+#[derive(
+    Queryable,
+    Identifiable,
+    Insertable,
+    AsChangeset,
+    Selectable,
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+)]
+#[diesel(primary_key(entity_id))]
+#[diesel(table_name = crate::schema::sync_pending_broker_patches)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub struct SyncPendingBrokerPatchDB {
+    pub entity_id: String,
+    pub event_id: String,
+    pub payload: String,
+    pub client_timestamp: String,
+    pub seq: i64,
+    pub op: String,
+    pub created_at: String,
+}

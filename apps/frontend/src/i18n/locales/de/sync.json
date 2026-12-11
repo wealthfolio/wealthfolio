@@ -216,7 +216,9 @@
       "replace": "Daten ersetzen",
       "backupLabel": "Dieses Profil zuerst sichern",
       "backupAndReplace": "Sichern und ersetzen",
-      "descriptionEmpty": "Dein anderes Gerät hat ein leeres Portfolio. Wenn du fortfährst, wird das Portfolio auf diesem Gerät durch das leere Portfolio ersetzt."
+      "descriptionEmpty": "Dein anderes Gerät hat ein leeres Portfolio. Wenn du fortfährst, wird das Portfolio auf diesem Gerät durch das leere Portfolio ersetzt.",
+      "unsentChangesWarning_one": "Es gibt {{count}} lokale Änderung, die noch nicht synchronisiert wurde. Beim Ersetzen geht sie verloren, sofern Sie nicht zuerst sichern.",
+      "unsentChangesWarning_other": "Es gibt {{count}} lokale Änderungen, die noch nicht synchronisiert wurden. Beim Ersetzen gehen sie verloren, sofern Sie nicht zuerst sichern."
     },
     "backingUp": {
       "title": "Dieses Profil wird gesichert",
@@ -301,5 +303,54 @@
       "replace": "Die Daten auf diesem Gerät ersetzen",
       "backup": "Dieses Profil sichern"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Aktuell",
+    "syncing": "Wird synchronisiert…",
+    "pausedDescription": "Die Synchronisierung ist auf diesem Gerät pausiert. Sie können sie jederzeit fortsetzen.",
+    "offline": "Offline — wartet auf Verbindung",
+    "offlineDescription": "Ihre Änderungen bleiben auf diesem Gerät gespeichert und werden automatisch synchronisiert, sobald Sie wieder online sind.",
+    "updateNeeded": "Aktualisieren Sie Wealthfolio, um weiter zu synchronisieren",
+    "updateNeededDescription": "Ein anderes Gerät verwendet eine neuere Version von Wealthfolio. Aktualisieren Sie diese App, um weiter zu synchronisieren.",
+    "unresolvedChanges": "Einige Änderungen konnten nicht synchronisiert werden",
+    "unresolvedChangesDescription_one": "{{count}} Änderung konnte noch nicht synchronisiert werden. Versuchen Sie es erneut oder kopieren Sie einen Sync-Bericht für den Support.",
+    "unresolvedChangesDescription_other": "{{count}} Änderungen konnten noch nicht synchronisiert werden. Versuchen Sie es erneut oder kopieren Sie einen Sync-Bericht für den Support.",
+    "needsReconnect": "Dieses Gerät muss erneut verbunden werden",
+    "needsReconnectDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um dieses Gerät erneut zu verbinden.",
+    "restoreNeeded": "Synchronisierung muss noch eingerichtet werden",
+    "restoreNeededDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um die Einrichtung abzuschließen.",
+    "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht."
+  },
+  "unresolved": {
+    "retrying": "Wird erneut versucht…",
+    "retryingToast": "Änderungen werden erneut synchronisiert",
+    "retryFailed": "Diese Änderungen konnten nicht erneut versucht werden",
+    "dismiss": "Verwerfen",
+    "dismissing": "Wird verworfen…",
+    "dismissedToast": "Nicht synchronisierte Änderungen verworfen",
+    "dismissFailed": "Diese Änderungen konnten nicht verworfen werden",
+    "nothingToRetryToast": "Diese Änderungen konnten nicht erneut versucht werden. Du kannst sie verwerfen oder den Synchronisierungsbericht kopieren."
+  },
+  "peerProgress": {
+    "upToDate": "Hat alle Ihre Änderungen erhalten",
+    "catchUp": "Öffnen Sie Wealthfolio auf diesem Gerät zum Aufholen",
+    "catchUpDated": "Öffnen Sie Wealthfolio auf diesem Gerät zum Aufholen (Stand {{time}})"
+  },
+  "report": {
+    "action": "Sync-Bericht kopieren",
+    "title": "Sync-Bericht",
+    "privacyNote": "Es werden nur sichere Statusdetails enthalten. Konten, Salden, Transaktionen, Passwörter oder Schlüssel werden niemals geteilt.",
+    "copy": "Bericht kopieren",
+    "copied": "Sync-Bericht kopiert",
+    "copyFailed": "Sync-Bericht konnte nicht kopiert werden",
+    "download": "JSON herunterladen"
+  },
+  "troubleshooting": {
+    "heading": "Wenn sich die Synchronisierung nicht beheben lässt",
+    "description": "Nutzen Sie diese Optionen, wenn der Support einen Bericht anfordert oder Sie die Synchronisierung neu starten müssen.",
+    "uploadFreshCopy": "Neue Kopie hochladen",
+    "resetSync": "Synchronisierung für dieses Konto zurücksetzen",
+    "resetConfirmTitle": "Synchronisierung für dieses Konto zurücksetzen?",
+    "resetConfirmDescription": "Dadurch werden alle Geräte getrennt, damit Sie neu starten können. Ihre lokalen Daten auf diesem Gerät werden nicht gelöscht."
   }
 }
