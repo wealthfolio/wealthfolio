@@ -128,3 +128,52 @@ async fn patch_before_the_message_is_stored_finds_nothing() {
         .unwrap();
     assert!(patched.is_none());
 }
+
+#[tokio::test]
+async fn patch_returns_the_message_as_stored_after_truncation() {
+    let dir = common::TestDir::new();
+    let access = db::DbAccess::plaintext(dir.path().join("app.db").to_str().unwrap());
+    access.prepare().unwrap();
+    access.run_migrations().unwrap();
+    let pool = access.create_pool().unwrap();
+    let (writer, _task) = db::write_actor::spawn_writer_with_sync_state(
+        (*pool).clone(),
+        Arc::new(|| {}),
+        Arc::default(),
+    )
+    .unwrap();
+    let repo = AiChatRepository::new(pool, writer);
+    let thread = repo.create_thread(ChatThread::new()).await.unwrap();
+
+    let result = |id: &str, data| ChatMessagePart::ToolResult {
+        tool_call_id: id.to_string(),
+        success: true,
+        data,
+        meta: Default::default(),
+        error: None,
+    };
+    let mut message = ChatMessage::assistant(&thread.id);
+    message.content.parts = vec![
+        result("tc-big", json!({ "blob": "x".repeat(200_000) })),
+        result("tc-card", json!({ "draftStatus": "draft" })),
+    ];
+    repo.create_message(message).await.unwrap();
+
+    // The patch takes the message past the size limit, so storing truncates it.
+    let returned = repo
+        .patch_tool_result(
+            &thread.id,
+            "tc-card",
+            json!({ "draftStatus": "applied", "note": "y".repeat(80_000) }),
+        )
+        .await
+        .unwrap()
+        .expect("stored tool result");
+
+    assert!(returned.content.truncated);
+    let stored = repo.get_messages_by_thread(&thread.id).unwrap();
+    assert_eq!(
+        serde_json::to_value(&returned).unwrap(),
+        serde_json::to_value(&stored[0]).unwrap()
+    );
+}
