@@ -189,6 +189,32 @@ describe("RiskFreeRateRow", () => {
     expect(updateSettings).toHaveBeenCalledWith({ riskFreeRatePercent: "4" });
   });
 
+  it("leaves focus that moved out of the editor where it is when that save lands", async () => {
+    saved = "6.5";
+    settingsSaving = true;
+    const elsewhere = () => screen.getByRole("button", { name: "Close risk details" });
+    const { rerender } = render(
+      <>
+        <button type="button">Close risk details</button>
+        <RiskFreeRateRow />
+      </>,
+    );
+    await edit();
+    elsewhere().focus();
+
+    saved = undefined;
+    settingsSaving = false;
+    rerender(
+      <>
+        <button type="button">Close risk details</button>
+        <RiskFreeRateRow />
+      </>,
+    );
+
+    expect(screen.getByRole("radio", { name: /^None/ })).toBeChecked();
+    expect(elsewhere()).toHaveFocus();
+  });
+
   it("saves a negative rate, and a pasted one, as written without trailing zeros", async () => {
     renderRow();
 

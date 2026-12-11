@@ -529,10 +529,10 @@ function RiskReturnMap({
                   </div>
                   <div className="flex items-center justify-between gap-6">
                     <dt className="text-muted-foreground">{t("performance:risk.sharpe")}</dt>
-                    <dd>
+                    <dd aria-busy={updating || undefined}>
                       <RiskRatioValue
                         value={point.line.result?.risk.sharpeRatio}
-                        className="text-xs font-medium"
+                        className={cn("text-xs font-medium", updating && "opacity-50")}
                       />
                     </dd>
                   </div>
