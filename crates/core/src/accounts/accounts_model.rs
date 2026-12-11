@@ -480,13 +480,20 @@ pub struct AccountUpdate {
     pub account_type: String,
     #[serde(
         default,
-        deserialize_with = "deserialize_account_group",
+        deserialize_with = "deserialize_nullable_string",
         skip_serializing_if = "Option::is_none"
     )]
     pub group: Option<Option<String>>,
     pub is_default: bool,
     pub is_active: bool,
-    pub platform_id: Option<String>,
+    /// The institution of a manual account: left out keeps the stored one,
+    /// null clears it. A broker-synced account always keeps its broker's.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub platform_id: Option<Option<String>>,
     pub account_number: Option<String>,
     pub meta: Option<String>,
     pub provider: Option<String>,
@@ -499,7 +506,7 @@ pub struct AccountUpdate {
     pub clear_pending_review: bool,
 }
 
-pub fn deserialize_account_group<'de, D: serde::Deserializer<'de>>(
+pub fn deserialize_nullable_string<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)

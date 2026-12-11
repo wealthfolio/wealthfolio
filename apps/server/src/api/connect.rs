@@ -951,25 +951,6 @@ async fn get_synced_accounts(
     Ok(Json(accounts))
 }
 
-/// Get all platforms from local database
-async fn get_platforms(
-    axum::Extension(state): axum::Extension<Arc<AppState>>,
-) -> ApiResult<Json<Vec<wealthfolio_connect::Platform>>> {
-    if !crate::features::connect_sync_enabled() {
-        return Ok(Json(vec![]));
-    }
-
-    info!("[Connect] Getting platforms from local database...");
-
-    let platforms = state
-        .connect_sync_service
-        .get_platforms()
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    info!("[Connect] Found {} platforms", platforms.len());
-    Ok(Json(platforms))
-}
-
 /// Get all broker sync states from local database
 async fn get_broker_sync_states(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -1312,7 +1293,6 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/connect/sync/activities", post(sync_broker_activities))
         // Local data queries (from local database)
         .route("/connect/synced-accounts", get(get_synced_accounts))
-        .route("/connect/platforms", get(get_platforms))
         .route("/connect/sync-states", get(get_broker_sync_states))
         .route("/connect/import-runs", get(get_import_runs))
         // Broker sync profile

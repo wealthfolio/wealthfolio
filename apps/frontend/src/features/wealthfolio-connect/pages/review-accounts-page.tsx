@@ -20,7 +20,7 @@ import { PortalLink } from "../components/portal-link";
 import { accountsToReview } from "../lib/account-review";
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
-import { getPlatforms, listBrokerConnections } from "../services/broker-service";
+import { getInstitutions, listBrokerConnections } from "../services/broker-service";
 
 /** The synced accounts the user has not reviewed yet, on one page. */
 export default function ReviewAccountsPage() {
@@ -46,7 +46,7 @@ export default function ReviewAccountsPage() {
   // Broker sync stores each broker's logo locally, as the Accounts settings page shows it.
   const { data: platforms } = useQuery({
     queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getPlatforms,
+    queryFn: getInstitutions,
   });
   const accounts = useMemo(() => accountsToReview(localAccounts), [localAccounts]);
   // Accounts with no tracking mode are not syncing yet; the others only need a look.

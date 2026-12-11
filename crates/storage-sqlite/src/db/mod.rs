@@ -1359,6 +1359,124 @@ mod migration_tests {
         );
     }
 
+    #[test]
+    fn activity_description_migration_copies_notes_of_imported_rows_only() {
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sync_outbox (event_id TEXT PRIMARY KEY, entity TEXT, entity_id TEXT,
+                op TEXT, payload TEXT, status TEXT);
+             INSERT INTO sync_outbox VALUES
+                ('e-pending', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'pending'),
+                ('e-sent', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'sent'),
+                ('e-manual', 'activity', 'manual', 'create',
+                 '{\"id\":\"manual\",\"source_system\":\"MANUAL\",\"notes\":\"My own note\"}',
+                 'pending'),
+                ('e-delete', 'activity', 'csv', 'delete', '{\"id\":\"csv\"}', 'pending');
+             CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
+             INSERT INTO activities VALUES
+                ('csv', 'CSV', 'CARD TESCO STORES 3021'),
+                ('csv-blank', 'CSV', '   '),
+                ('csv-none', 'CSV', NULL),
+                ('manual', 'MANUAL', 'My own note'),
+                ('legacy', NULL, 'Before source tracking'),
+                ('broker', 'SNAPTRADE', 'Dividend AAPL'),
+                ('split', 'yahoo', 'Auto-imported split (4:1)');",
+        )
+        .unwrap();
+        let rows = |conn: &RusqliteConnection| -> Vec<(String, Option<String>, Option<String>)> {
+            conn.prepare("SELECT id, notes, description FROM activities ORDER BY id")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        };
+        let before: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT id, notes FROM activities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+
+        conn.execute_batch(UP).unwrap();
+
+        let after = rows(&conn);
+        let described: Vec<_> = after
+            .iter()
+            .filter(|(_, _, description)| description.is_some())
+            .map(|(id, _, description)| (id.as_str(), description.as_deref()))
+            .collect();
+        assert_eq!(described, [("csv", Some("CARD TESCO STORES 3021"))]);
+        // A pending create of a copied row now carries the text; sent events,
+        // deletes and rows without a description are left alone.
+        let payloads: Vec<(String, Option<String>)> = conn
+            .prepare(
+                "SELECT event_id, json_extract(payload, '$.description') FROM sync_outbox \
+                 ORDER BY event_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            payloads,
+            [
+                ("e-delete".to_string(), None),
+                ("e-manual".to_string(), None),
+                (
+                    "e-pending".to_string(),
+                    Some("CARD TESCO STORES 3021".to_string())
+                ),
+                ("e-sent".to_string(), None),
+            ]
+        );
+        // Notes are left as they were on every row.
+        let notes_after: Vec<_> = after
+            .iter()
+            .map(|(id, notes, _)| (id.clone(), notes.clone()))
+            .collect();
+        assert_eq!(notes_after, before);
+
+        // Running the copy again changes nothing, and a description already
+        // set is never replaced.
+        conn.execute(
+            "UPDATE activities SET description = 'From the import' WHERE id = 'csv-none'",
+            [],
+        )
+        .unwrap();
+        let copy = &UP[UP.find("UPDATE activities").unwrap()..];
+        conn.execute_batch(copy).unwrap();
+        let again = rows(&conn);
+        assert_eq!(again.iter().filter(|row| row.2.is_some()).count(), 2);
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv-none" && row.2.as_deref() == Some("From the import")));
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv" && row.2.as_deref() == Some("CARD TESCO STORES 3021")));
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-11-29-000001_activity_description/down.sql"
+        ))
+        .unwrap();
+        let columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('activities')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(columns, ["id", "source_system", "notes"]);
+    }
+
     #[derive(QueryableByName)]
     struct CountRow {
         #[diesel(sql_type = BigInt)]
@@ -1370,6 +1488,88 @@ mod migration_tests {
             .get_result::<CountRow>(conn)
             .unwrap()
             .count
+    }
+
+    /// Existing rules and their account survive, and the check ties the
+    /// "payee is" match type to its column on every write.
+    #[test]
+    fn payees_migration_keeps_rules_and_checks_the_payee_condition() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE activities (id TEXT PRIMARY KEY);
+             CREATE TABLE accounts (id TEXT PRIMARY KEY);
+             INSERT INTO accounts VALUES ('acc');
+             CREATE TABLE entity_images (entity_type TEXT, entity_id TEXT);
+             CREATE TABLE spending_categorization_rules (
+                id TEXT NOT NULL PRIMARY KEY,
+                pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL DEFAULT 'contains',
+                category_id TEXT,
+                account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE
+             );
+             INSERT INTO spending_categorization_rules VALUES
+                ('global', 'TESCO', 'contains', 'groceries', NULL),
+                ('scoped', '', 'exact', NULL, 'acc');",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-04-000001_payees/up.sql"
+        ))
+        .unwrap();
+
+        let untouched: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules
+                 WHERE payee_id IS NULL AND match_payee_id IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(untouched, 2);
+
+        let write = |sql: &str| conn.execute(sql, []).is_ok();
+        const INSERT: &str = "INSERT INTO spending_categorization_rules
+            (id, pattern, match_type, payee_id, match_payee_id) VALUES";
+        assert!(write(&format!(
+            "{INSERT} ('sets', 'A', 'contains', 'p', NULL)"
+        )));
+        assert!(write(&format!(
+            "{INSERT} ('tests', '', 'payee', NULL, 'p')"
+        )));
+        assert!(!write(&format!("{INSERT} ('a', '', 'payee', NULL, NULL)")));
+        assert!(!write(&format!("{INSERT} ('b', '', 'payee', 'p', 'p')")));
+        assert!(!write(&format!(
+            "{INSERT} ('c', 'A', 'contains', NULL, 'p')"
+        )));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET match_payee_id = NULL WHERE id = 'tests'"
+        ));
+        // A rule sets a payee or a category, not both.
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'sets'"
+        ));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET payee_id = 'p' WHERE id = 'global'"
+        ));
+        assert!(write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'tests'"
+        ));
+
+        conn.execute("DELETE FROM accounts", []).unwrap();
+        let scoped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules WHERE id = 'scoped'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(scoped, 0, "the account reference still cascades");
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-04-000001_payees/down.sql"
+        ))
+        .unwrap();
     }
 
     #[test]
@@ -2349,3 +2549,6 @@ mod account_delete_cleanup_tests;
 
 #[cfg(test)]
 mod signature_default_theme_tests;
+
+#[cfg(test)]
+mod entity_images_migration_tests;

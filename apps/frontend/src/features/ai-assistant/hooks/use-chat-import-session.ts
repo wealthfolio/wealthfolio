@@ -507,12 +507,24 @@ function buildActivitiesToValidate(
             (draft.status === "duplicate" && !!draft.forceImport),
           lineNumber: draft.rowIndex + 1,
           comment: draft.comment,
+          description: draft.description,
+          payee: draft.payee,
           fxRate: draft.fxRate,
           subtype: draft.subtype,
           forceImport: draft.forceImport ?? false,
           sourceRecordId: draft.sourceRecordId,
         }) satisfies Partial<ActivityImport>,
     ) as ActivityImport[];
+}
+
+/**
+ * Rows sent to the check and the import, as the import wizard sends them:
+ * duplicates too. A stored activity matches at most one incoming row, the
+ * first in file order, so leaving out the row that matched it would let a
+ * later row take that match and be skipped.
+ */
+function isDraftInImportBatch(draft: DraftActivity): boolean {
+  return isImportableDraft(draft) || draft.status === "duplicate";
 }
 
 function computeStats(drafts: DraftActivity[]): ChatImportStats {
@@ -1065,19 +1077,16 @@ export function useChatImportSession({
       // Step 1: re-run backend validation on importable drafts so we catch
       // any issues the local-only validateDraft missed (quoteCcy, asset
       // resolution, duplicates, etc.).
-      const locallyImportable = state.drafts.filter(
-        (d) =>
-          d.status === "valid" ||
-          d.status === "warning" ||
-          (d.status === "duplicate" && d.forceImport),
-      );
-      if (locallyImportable.length === 0) {
+      if (!state.drafts.some(isImportableDraft)) {
         dispatch({ type: "ERROR", payload: { key: "ai:importSessionErrors.nothing" } });
         return;
       }
 
       const defaultCurrency = current.parseConfig.defaultCurrency ?? "USD";
-      const toValidate = buildActivitiesToValidate(locallyImportable, defaultCurrency);
+      const toValidate = buildActivitiesToValidate(
+        state.drafts.filter(isDraftInImportBatch),
+        defaultCurrency,
+      );
       const validated = await checkActivitiesImport({ activities: toValidate });
 
       // Merge backend results back so the grid reflects the latest state.
@@ -1086,13 +1095,8 @@ export function useChatImportSession({
 
       // Step 2: filter again after backend validation — only import rows the
       // backend also considers valid.
-      const confirmedDrafts = mergedDrafts.filter(
-        (d) =>
-          d.status === "valid" ||
-          d.status === "warning" ||
-          (d.status === "duplicate" && d.forceImport),
-      );
-      if (confirmedDrafts.length === 0) {
+      const confirmedDrafts = mergedDrafts.filter(isDraftInImportBatch);
+      if (!confirmedDrafts.some(isImportableDraft)) {
         dispatch({
           type: "ERROR",
           payload: { key: "ai:importSessionErrors.allInvalid" },
@@ -1114,7 +1118,7 @@ export function useChatImportSession({
       }
 
       for (const draft of confirmedDrafts) {
-        if (draft.assetId) {
+        if (draft.assetId || !isImportableDraft(draft)) {
           continue;
         }
         const key = draft.importAssetKey || draft.assetCandidateKey;

@@ -112,6 +112,8 @@ const DATA_ACCESS_OPTIONS = [
       "get_spending_report",
       "get_spending_insight",
       "get_event_spending_summaries",
+      "list_payees",
+      "get_recurring_payments",
     ],
     labelKey: "ai:providerSettings.dataAccess.spendingLabel",
     descriptionKey: "ai:providerSettings.dataAccess.spendingDescription",

@@ -968,10 +968,14 @@ function BreakdownCanvas({
 
   const filterChips = useMemo<{ id: BreakdownFilter; label: string; count: number }[]>(
     () => [
-      { id: "all", label: t("spending:whereIAm.filterAll"), count: counts.all },
-      { id: "over", label: t("spending:whereIAm.filterOver"), count: counts.over },
-      { id: "movers", label: t("spending:whereIAm.filterMovers"), count: counts.movers },
-      { id: "no_budget", label: t("spending:whereIAm.filterNoBudget"), count: counts.noBudget },
+      { id: "all" as const, label: t("spending:whereIAm.filterAll"), count: counts.all },
+      { id: "over" as const, label: t("spending:whereIAm.filterOver"), count: counts.over },
+      { id: "movers" as const, label: t("spending:whereIAm.filterMovers"), count: counts.movers },
+      {
+        id: "no_budget" as const,
+        label: t("spending:whereIAm.filterNoBudget"),
+        count: counts.noBudget,
+      },
     ],
     [counts, t],
   );

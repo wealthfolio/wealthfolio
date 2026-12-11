@@ -21,8 +21,9 @@
 //!   writes them. `Amount` is signed; numbers are stated without their sign.
 //! - **Currency:** USD. The export has no currency column and writes every
 //!   amount in dollars.
-//! - **Comment:** `Description`, as the template set it. The security's name
-//!   is the description of a row that names a security.
+//! - **Description:** `Description`, which the template mapped as the
+//!   comment, now the description. The security's name is the description
+//!   of a row that names a security.
 //! - **Options:** a contract is written `XYZ 11/20/2026 15.00 C`, or as an
 //!   OCC symbol padded with spaces. Both are stated as the compact OCC symbol
 //!   with the `OPTION` instrument type, so asset review finds one contract.
@@ -648,7 +649,7 @@ fn interpret_row(
         amount,
         fee,
         currency: Some(CURRENCY.to_string()),
-        comment: description,
+        description,
         is_external,
         ..StatementRow::default()
     };

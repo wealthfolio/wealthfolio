@@ -529,7 +529,13 @@
     "mode_switch_checklist_accurate": "Dates, quantities & prices are accurate",
     "mode_switch_checklist_gaps": "Gaps in history will lead to incorrect balances & returns",
     "mode_switch_keep_holdings": "Keep Holdings",
-    "mode_switch_confirm": "Switch to Transactions"
+    "mode_switch_confirm": "Switch to Transactions",
+    "form_institution_none": "No institution",
+    "form_institution_new": "New institution…",
+    "form_institution_add": "Add",
+    "form_institution_synced": "Set by the connected broker.",
+    "form_institution_create_failed": "The institution could not be created.",
+    "form_institution_hint": "Its logo shows for this account when the account has none of its own."
   },
   "limits": {
     "day_left": "{{days}}d left"
@@ -986,7 +992,7 @@
     "section_taxonomy": "Taxonomy",
     "section_taxonomy_meta": "How transactions are classified",
     "section_automation": "Automation",
-    "section_automation_meta": "Auto-tag activities by transaction-name patterns",
+    "section_automation_meta": "Auto-tag activities by their text or payee",
     "module": {
       "tracker_status_aria": "Tracker status",
       "tracking_active": "Tracking active",
@@ -1085,10 +1091,10 @@
     "rules_overview": {
       "title": "Categorization rules",
       "load_error": "Rules could not load.",
-      "empty_description": "Auto-tag transactions by transaction-name patterns.",
+      "empty_description": "Auto-tag transactions by their text or payee.",
       "setup_cta": "Set up rules",
       "open_aria": "Open categorization rules",
-      "description": "Manage regex patterns that match merchant names to categories.",
+      "description": "Manage the rules that tag transactions by their text or payee.",
       "stat_total": "Total rules",
       "stat_regions": "Installed regions",
       "stat_custom": "Custom rules",
@@ -1181,7 +1187,7 @@
     },
     "rules": {
       "heading": "Categorization rules",
-      "text": "Automatically tag activities by transaction-name patterns. When multiple rules match, the higher-priority one wins.",
+      "text": "Automatically tag activities by their text or payee. When multiple rules match, the higher-priority one wins.",
       "load_error": "Rules could not load.",
       "rerun": "Re-run rules",
       "rerun_uncategorized": "Categorize uncategorized",
@@ -1191,7 +1197,7 @@
       "add": "Add rule",
       "error_title": "Rules could not load",
       "empty_title": "No rules yet",
-      "empty_description": "Pick a country preset above to seed common merchant rules, or create your own rules to automatically assign categories during import or on activity create.",
+      "empty_description": "Pick a country preset above to seed rules for common businesses, or create your own rules to automatically assign categories during import or on activity create.",
       "add_manually": "Add rule manually",
       "search_placeholder": "Search by rule name or pattern…",
       "search_aria": "Search rules",

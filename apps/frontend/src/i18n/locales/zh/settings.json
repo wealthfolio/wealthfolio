@@ -570,7 +570,13 @@
     "mode_switch_checklist_accurate": "日期、数量和价格均准确无误",
     "mode_switch_checklist_gaps": "历史记录的空缺将导致余额和收益不正确",
     "mode_switch_keep_holdings": "保留持仓",
-    "mode_switch_confirm": "切换到交易"
+    "mode_switch_confirm": "切换到交易",
+    "form_institution_none": "无机构",
+    "form_institution_new": "新建机构…",
+    "form_institution_add": "添加",
+    "form_institution_synced": "由已连接的券商设置。",
+    "form_institution_create_failed": "无法创建机构。",
+    "form_institution_hint": "账户没有自己的 Logo 时，将显示机构的 Logo。"
   },
   "limits": {
     "day_left": "剩余 {{days}} 天"
@@ -1015,7 +1021,7 @@
     "section_taxonomy": "分类法",
     "section_taxonomy_meta": "交易如何分类",
     "section_automation": "自动化",
-    "section_automation_meta": "按交易名称模式自动标记活动",
+    "section_automation_meta": "按文本或收款方自动标记活动",
     "module": {
       "tracker_status_aria": "跟踪器状态",
       "tracking_active": "跟踪已激活",
@@ -1113,10 +1119,10 @@
     "rules_overview": {
       "title": "分类规则",
       "load_error": "规则无法加载。",
-      "empty_description": "按交易名称模式自动标记交易。",
+      "empty_description": "按文本或收款方自动标记交易。",
       "setup_cta": "设置规则",
       "open_aria": "打开分类规则",
-      "description": "管理将商家名称匹配到类别的正则表达式模式。",
+      "description": "管理按文本或收款方标记交易的规则。",
       "stat_total": "规则总数",
       "stat_regions": "已安装的地区",
       "stat_custom": "自定义规则",
@@ -1205,7 +1211,7 @@
     },
     "rules": {
       "heading": "分类规则",
-      "text": "按交易名称模式自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
+      "text": "按文本或收款方自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
       "load_error": "规则无法加载。",
       "rerun": "重新运行规则",
       "rerun_uncategorized": "对未分类项分类",

@@ -97,7 +97,8 @@ import { deriveRuleId } from "./spending-rule-key";
  */
 function toSDKCategorizationRule(rule: InternalCategorizationRule): SDKCategorizationRule | null {
   const kind = rule.taxonomyId ? TAXONOMY_ID_TO_SPEND_CATEGORY_KIND[rule.taxonomyId] : undefined;
-  if (!kind || !rule.categoryId) return null;
+  // The SDK knows rules that match text only.
+  if (!kind || !rule.categoryId || rule.matchType === "payee") return null;
   return {
     id: rule.id,
     name: rule.name,
@@ -439,6 +440,7 @@ const ADDON_ACTIVITY_UPDATE_FIELDS = new Set<string>([
   "status",
   "needsReview",
   "comment",
+  "description",
   "notes",
   "fxRate",
   "metadata",

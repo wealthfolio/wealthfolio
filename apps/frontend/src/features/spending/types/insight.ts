@@ -1,5 +1,6 @@
 import type { BudgetGroup } from "./budget";
 import type { CategoryBreakdownRow } from "./report";
+import type { PayeeSummary } from "./payee";
 
 export type CompareMode = "prior" | "year_over_year";
 
@@ -9,6 +10,8 @@ export interface SpendingInsightRequest {
   compareStartDate?: string; // RFC3339, inclusive
   compareEndDate?: string; // RFC3339, inclusive
   accountIds?: string[];
+  /** Filters what was spent and received, not the budgets. */
+  payeeIds?: string[];
   compare?: CompareMode;
 }
 
@@ -127,6 +130,23 @@ export interface MonthBucket {
   fromSavings?: number;
 }
 
+export interface PayeeTotal {
+  amount: number;
+  count: number;
+}
+
+export interface PayeeInsight extends PayeeTotal {
+  payee: PayeeSummary;
+}
+
+/** The three parts add up to the headline of their direction. */
+export interface TopPayees {
+  top: PayeeInsight[];
+  other: PayeeTotal;
+  otherPayees: number;
+  unassigned: PayeeTotal;
+}
+
 export interface SpendingInsight {
   period: PeriodMeta;
   prior: PeriodMeta;
@@ -155,6 +175,10 @@ export interface SpendingInsight {
   uncategorized: UncategorizedBucket;
   incomeBreakdown: CategoryBreakdownRow[];
   savingsBreakdown: CategoryBreakdownRow[];
+  /** Adds up to `headline.spent`. */
+  spendingPayees?: TopPayees;
+  /** Adds up to `headline.income`. */
+  incomePayees?: TopPayees;
   byDay: DayBucket[];
   byDayByCategory: DayCategoryBucket[];
   byMonth: MonthBucket[];

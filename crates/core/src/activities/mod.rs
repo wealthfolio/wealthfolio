@@ -27,7 +27,10 @@ mod activities_model_tests;
 pub use activities_constants::*;
 pub use activities_errors::ActivityError;
 pub use activities_model::import_type;
-pub use activities_model::{effective_activity_type, stored_type_override, type_override};
+pub use activities_model::{
+    effective_activity_type, stored_description, stored_type_override, type_override,
+    validate_payee_length, MAX_PAYEE_NAME_CHARS,
+};
 pub use activities_model::{
     into_field_mapping_values, normalize_context_kind_value, parse_decimal_string_tolerant,
     Activity, ActivityBulkIdentifierMapping, ActivityBulkMutationError,
@@ -65,7 +68,7 @@ pub use csv_parser::{parse_statement, ParseConfig, ParseError, ParsedStatement, 
 pub use idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key,
     compute_source_record_idempotency_key, generate_manual_idempotency_key,
-    idempotency_activity_type,
+    idempotency_activity_type, idempotency_text, IdempotencyText,
 };
 pub use import_run_model::{
     ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary,

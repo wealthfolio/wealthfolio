@@ -573,7 +573,13 @@
     "mode_switch_checklist_accurate": "Date, quantità e prezzi sono corretti",
     "mode_switch_checklist_gaps": "Le lacune nella cronologia porteranno a saldi e rendimenti errati",
     "mode_switch_keep_holdings": "Mantieni posizioni",
-    "mode_switch_confirm": "Passa a Transazioni"
+    "mode_switch_confirm": "Passa a Transazioni",
+    "form_institution_none": "Nessuna istituzione",
+    "form_institution_new": "Nuova istituzione…",
+    "form_institution_add": "Aggiungi",
+    "form_institution_synced": "Impostata dal broker collegato.",
+    "form_institution_create_failed": "Impossibile creare l'istituzione.",
+    "form_institution_hint": "Il suo logo appare per questo conto quando il conto non ne ha uno proprio."
   },
   "limits": {
     "day_left": "{{days}}g rimanenti"
@@ -1054,7 +1060,7 @@
     "section_taxonomy": "Tassonomia",
     "section_taxonomy_meta": "Come vengono classificate le transazioni",
     "section_automation": "Automazione",
-    "section_automation_meta": "Etichetta automaticamente i movimenti in base a pattern nel nome della transazione",
+    "section_automation_meta": "Etichetta automaticamente i movimenti in base al testo o al beneficiario",
     "module": {
       "tracker_status_aria": "Stato del controllo spese",
       "tracking_active": "Monitoraggio attivo",
@@ -1159,10 +1165,10 @@
     "rules_overview": {
       "title": "Regole di categorizzazione",
       "load_error": "Impossibile caricare le regole.",
-      "empty_description": "Etichetta automaticamente le transazioni in base a pattern nel nome della transazione.",
+      "empty_description": "Etichetta automaticamente le transazioni in base al testo o al beneficiario.",
       "setup_cta": "Configura regole",
       "open_aria": "Apri le regole di categorizzazione",
-      "description": "Gestisci i pattern regex che associano i nomi dei commercianti alle categorie.",
+      "description": "Gestisci le regole che etichettano le transazioni in base al testo o al beneficiario.",
       "stat_total": "Regole totali",
       "stat_regions": "Regioni installate",
       "stat_custom": "Regole personalizzate",
@@ -1260,7 +1266,7 @@
     },
     "rules": {
       "heading": "Regole di categorizzazione",
-      "text": "Etichetta automaticamente i movimenti in base a pattern nel nome della transazione. Quando più regole corrispondono, vince quella con priorità più alta.",
+      "text": "Etichetta automaticamente i movimenti in base al testo o al beneficiario. Quando più regole corrispondono, vince quella con priorità più alta.",
       "load_error": "Impossibile caricare le regole.",
       "rerun": "Riesegui regole",
       "rerun_uncategorized": "Categorizza i non categorizzati",
@@ -1270,7 +1276,7 @@
       "add": "Aggiungi regola",
       "error_title": "Impossibile caricare le regole",
       "empty_title": "Ancora nessuna regola",
-      "empty_description": "Scegli un preset per paese qui sopra per avviare regole comuni per i commercianti, oppure crea le tue regole per assegnare automaticamente le categorie durante l'importazione o alla creazione di un movimento.",
+      "empty_description": "Scegli un preset per paese qui sopra per avviare regole per gli esercizi commerciali più comuni, oppure crea le tue regole per assegnare automaticamente le categorie durante l'importazione o alla creazione di un movimento.",
       "add_manually": "Aggiungi regola manualmente",
       "search_placeholder": "Cerca per nome regola o pattern…",
       "search_aria": "Cerca regole",

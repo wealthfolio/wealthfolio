@@ -10,6 +10,9 @@ export const QueryKeys = {
   SPENDING_SETTINGS: "spending_settings",
   SPENDING_TRANSACTIONS: "spending_transactions",
   SPENDING_RULES: "spending_rules",
+  SPENDING_PAYEES: "spending_payees",
+  SPENDING_PAYEE_BRANDS: "spending_payee_brands",
+  SPENDING_SUBSCRIPTIONS: "spending_subscriptions",
   SPENDING_EVENTS: "spending_events",
   SPENDING_EVENT_TYPES: "spending_event_types",
   SPENDING_BUDGET: "spending_budget",
@@ -63,7 +66,7 @@ export const QueryKeys = {
 
   ASSET_DATA: "asset_data",
   ASSETS: "assets",
-  ASSET_LOGO_INDEX: "asset_logo_index",
+  ENTITY_IMAGE_INDEX: "entity_image_index",
   LATEST_QUOTES: "latest_quotes",
   IMPORT_MAPPING: "import_mapping",
   IMPORT_TEMPLATES: "import_templates",

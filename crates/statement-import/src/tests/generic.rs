@@ -10,7 +10,8 @@
 
 use super::interpret;
 use crate::generic::fields::{
-    ACTIVITY_TYPE, AMOUNT, CURRENCY, DATE, FEE, ISIN, QUANTITY, SUBTYPE, SYMBOL, TAX, UNIT_PRICE,
+    ACTIVITY_TYPE, AMOUNT, CURRENCY, DATE, DESCRIPTION, FEE, ISIN, NOTES, QUANTITY, SUBTYPE,
+    SYMBOL, TAX, UNIT_PRICE,
 };
 use crate::generic::{find_mapped_activity_type, OrderedMap};
 use crate::{ActivityKind, Interpretation, StatementRow};
@@ -1081,4 +1082,183 @@ fn should_handle_foreign_tax_paid_with_amount_in_quantity_column() {
         resolve_cash_fields(Some("TAX"), Some("58.22"), None, None, None),
         (None, some("58.22"))
     );
+}
+
+// ---------------------------------------------------------------------------
+// draft-utils.test.ts: createDraftActivities statement text and notes
+// ---------------------------------------------------------------------------
+
+/// A template over `headers` with the given field mappings, as JSON.
+fn text_config(field_mappings: &str) -> String {
+    format!(
+        r#"{{ "fieldMappings": {{ "date": "date", "activityType": "activityType", "amount": "amount", "currency": "currency", {field_mappings} }}, "activityMappings": {{}} }}"#
+    )
+}
+
+fn text_rows(headers: &[&str], rows: &[&[&str]], field_mappings: &str) -> Vec<StatementRow> {
+    interpret(headers, rows, &text_config(field_mappings)).rows
+}
+
+const TEXT_HEADERS: [&str; 6] = [DATE, ACTIVITY_TYPE, AMOUNT, CURRENCY, DESCRIPTION, NOTES];
+const TEXT_MAPPING: &str = r#""description": "description", "notes": "notes""#;
+
+// from draft-utils.test.ts: "keeps a description-only row's text out of the notes"
+#[test]
+fn keeps_a_description_only_rows_text_out_of_the_notes() {
+    let rows = text_rows(
+        &TEXT_HEADERS,
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            "CARD TESCO 3021",
+            "",
+        ]],
+        TEXT_MAPPING,
+    );
+    assert_eq!(rows[0].description.as_deref(), Some("CARD TESCO 3021"));
+    assert_eq!(rows[0].comment.as_deref(), Some(""));
+}
+
+// from draft-utils.test.ts: "fills a notes column apart from the description"
+#[test]
+fn fills_a_notes_column_apart_from_the_description() {
+    let rows = text_rows(
+        &TEXT_HEADERS,
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            "CARD TESCO 3021",
+            "Weekly shop",
+        ]],
+        TEXT_MAPPING,
+    );
+    assert_eq!(rows[0].description.as_deref(), Some("CARD TESCO 3021"));
+    assert_eq!(rows[0].comment.as_deref(), Some("Weekly shop"));
+}
+
+// from draft-utils.test.ts: "sends a blank description cell as empty, and no description column as none"
+#[test]
+fn sends_a_blank_description_cell_as_empty_and_no_description_column_as_none() {
+    let rows = text_rows(
+        &TEXT_HEADERS,
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            "  ",
+            "Weekly shop",
+        ]],
+        TEXT_MAPPING,
+    );
+    assert_eq!(rows[0].description.as_deref(), Some(""));
+
+    let rows = text_rows(
+        &BASE,
+        &[&["2024-03-15", "WITHDRAWAL", "12.40", "USD"]],
+        r#""symbol": "symbol""#,
+    );
+    assert_eq!(rows[0].description, None);
+    assert_eq!(rows[0].payee, None);
+    assert_eq!(rows[0].comment, None);
+}
+
+// from draft-utils.test.ts: "sends blank notes as empty also from a fallback list, and drops a CRLF ending"
+#[test]
+fn sends_blank_notes_as_empty_also_from_a_fallback_list_and_drops_a_crlf_ending() {
+    let rows = text_rows(
+        &[
+            DATE,
+            ACTIVITY_TYPE,
+            AMOUNT,
+            CURRENCY,
+            "Notes",
+            "Memo",
+            "Description",
+        ],
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            " ",
+            "",
+            "CARD TESCO 3021\r",
+        ]],
+        r#""notes": ["Notes", "Memo"], "description": "Description""#,
+    );
+    assert_eq!(rows[0].comment.as_deref(), Some(""));
+    assert_eq!(rows[0].description.as_deref(), Some("CARD TESCO 3021"));
+}
+
+// from draft-utils.test.ts: "sends the payee as given, apart from the description, and a blank cell as empty"
+#[test]
+fn sends_the_payee_as_given_apart_from_the_description_and_a_blank_cell_as_empty() {
+    let rows = text_rows(
+        &[
+            DATE,
+            ACTIVITY_TYPE,
+            AMOUNT,
+            CURRENCY,
+            "Merchant",
+            "Description",
+        ],
+        &[
+            &[
+                "2024-03-15",
+                "WITHDRAWAL",
+                "12.40",
+                "USD",
+                " Cafe  Nero ",
+                "CARD 3021",
+            ],
+            &["2024-03-15", "WITHDRAWAL", "12.40", "USD", " ", "CARD 3021"],
+        ],
+        r#""payee": "Merchant", "description": "Description""#,
+    );
+    assert_eq!(rows[0].payee.as_deref(), Some(" Cafe  Nero "));
+    assert_eq!(rows[0].description.as_deref(), Some("CARD 3021"));
+    assert_eq!(rows[1].payee.as_deref(), Some(""));
+    assert_eq!(rows[1].description.as_deref(), Some("CARD 3021"));
+}
+
+// from draft-utils.test.ts: "keeps the statement text as given, also from a fallback column"
+#[test]
+fn keeps_the_statement_text_as_given_also_from_a_fallback_column() {
+    let rows = text_rows(
+        &[DATE, ACTIVITY_TYPE, AMOUNT, CURRENCY, "Memo", "Details"],
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            "",
+            "  CARD TESCO  3021 ",
+        ]],
+        r#""description": ["Memo", "Details"]"#,
+    );
+    assert_eq!(rows[0].description.as_deref(), Some("  CARD TESCO  3021 "));
+}
+
+/// A template saved before notes had a field of their own maps the
+/// statement's text as the comment; it fills the description.
+#[test]
+fn a_legacy_comment_mapping_fills_the_description() {
+    let rows = text_rows(
+        &[DATE, ACTIVITY_TYPE, AMOUNT, CURRENCY, "Memo"],
+        &[&[
+            "2024-03-15",
+            "WITHDRAWAL",
+            "12.40",
+            "USD",
+            "CARD TESCO 3021",
+        ]],
+        r#""comment": "Memo""#,
+    );
+    assert_eq!(rows[0].description.as_deref(), Some("CARD TESCO 3021"));
+    assert_eq!(rows[0].comment, None);
 }

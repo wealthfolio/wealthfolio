@@ -219,6 +219,7 @@
   },
   "deviceStatus": {
     "syncError": "동기화 오류",
+    "updateNeeded": "업데이트 필요",
     "syncPaused": "동기화 일시중지됨",
     "upToDate": "최신 상태",
     "syncing": "동기화 중"

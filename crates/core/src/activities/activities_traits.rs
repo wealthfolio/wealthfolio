@@ -392,6 +392,25 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         idempotency_keys: &[String],
     ) -> Result<HashMap<String, String>>;
 
+    /// Of the given activities, the CSV imports keyed before activities had a
+    /// description: their keys hashed the text column the import mapped
+    /// first, which may have been a notes column. Decided by the row's import
+    /// run, which records `description_keys` since then and travels with the
+    /// row; no edit changes it. Older imports linked no run, so a row without
+    /// one counts. A repository without that history has none.
+    fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+        let _ = activity_ids;
+        Ok(HashSet::new())
+    }
+
+    /// The payee names the given activities' sources gave, by activity. They
+    /// are part of an imported row's key but not of the activity. A repository
+    /// that stores none has none.
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let _ = activity_ids;
+        Ok(HashMap::new())
+    }
+
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
     /// Respects is_user_modified flag - skips updates to user-modified activities.
     ///
@@ -501,6 +520,13 @@ pub trait ActivityServiceTrait: Send + Sync {
         account_id: String,
         context_kind: String,
     ) -> Result<ImportMappingData>;
+    /// The mapping saved for the account, or `None` where `get_import_mapping`
+    /// fills in the default.
+    fn get_saved_import_mapping(
+        &self,
+        account_id: String,
+        context_kind: String,
+    ) -> Result<Option<ImportMappingData>>;
     fn list_import_templates(&self) -> Result<Vec<ImportTemplateData>>;
     fn get_import_template(&self, template_id: String) -> Result<ImportTemplateData>;
     async fn create_activity(&self, activity: NewActivity) -> Result<Activity>;

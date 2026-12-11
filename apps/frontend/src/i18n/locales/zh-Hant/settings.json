@@ -570,7 +570,13 @@
     "mode_switch_checklist_accurate": "日期、數量與價格都正確無誤",
     "mode_switch_checklist_gaps": "歷史紀錄若有缺漏，餘額與報酬可能不正確",
     "mode_switch_keep_holdings": "保留持有部位",
-    "mode_switch_confirm": "切換到交易"
+    "mode_switch_confirm": "切換到交易",
+    "form_institution_none": "無機構",
+    "form_institution_new": "新增機構…",
+    "form_institution_add": "新增",
+    "form_institution_synced": "由已連線的券商設定。",
+    "form_institution_create_failed": "無法建立機構。",
+    "form_institution_hint": "帳戶沒有自己的 Logo 時，會顯示機構的 Logo。"
   },
   "limits": {
     "day_left": "剩餘 {{days}} 天"
@@ -1027,7 +1033,7 @@
     "section_taxonomy": "分類法",
     "section_taxonomy_meta": "交易如何分類",
     "section_automation": "自動化",
-    "section_automation_meta": "依交易名稱模式自動標記交易紀錄",
+    "section_automation_meta": "依文字或收款方自動標記交易紀錄",
     "module": {
       "tracker_status_aria": "追蹤器狀態",
       "tracking_active": "追蹤已啟用",
@@ -1126,10 +1132,10 @@
     "rules_overview": {
       "title": "分類規則",
       "load_error": "規則無法載入。",
-      "empty_description": "按交易名稱模式自動標記交易。",
+      "empty_description": "按文字或收款方自動標記交易。",
       "setup_cta": "設定規則",
       "open_aria": "開啟分類規則",
-      "description": "管理將商家名稱比對到類別的正則表達式模式。",
+      "description": "管理依文字或收款方標記交易的規則。",
       "stat_total": "規則總數",
       "stat_regions": "已安裝的地區",
       "stat_custom": "自訂規則",
@@ -1222,7 +1228,7 @@
     },
     "rules": {
       "heading": "分類規則",
-      "text": "依交易名稱模式自動標記交易紀錄。多筆規則同時符合時，會套用優先順序較高的規則。",
+      "text": "依文字或收款方自動標記交易紀錄。多筆規則同時符合時，會套用優先順序較高的規則。",
       "load_error": "規則無法載入。",
       "rerun": "重新執行規則",
       "rerun_uncategorized": "對未分類項分類",

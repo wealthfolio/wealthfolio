@@ -592,7 +592,13 @@ pass `asset: {}` to clear it.
 Omit `comment` to preserve the stored note, pass `comment: null` to clear it, or
 pass a string to replace it (including an empty string). The legacy `notes`
 alias has the same behavior. These patch semantics also apply to updates in
-`saveMany`.
+`saveMany`. To correct a bank's statement text, send `description` with the
+required activity fields and omit `comment`. An omitted description is
+preserved. Passing `null` or a blank description clears it.
+
+Wealthfolio 3.13.1 clears the note when an update omits `comment`. Add-ons that
+rely on preservation should set `minWealthfolioVersion` to a release containing
+the fix for #2817.
 
 ```typescript
 const updated = await ctx.api.activities.update({

@@ -56,11 +56,56 @@ where
     }))
 }
 
+/// A `comment` mapping, written before notes had a field of their own, fills
+/// the description.
+fn with_legacy_comment_as_description(
+    mut map: HashMap<String, FieldMappingValue>,
+) -> HashMap<String, FieldMappingValue> {
+    if let Some(value) = map.remove(LEGACY_FIELD_COMMENT) {
+        map.entry(FIELD_DESCRIPTION.to_string()).or_insert(value);
+    }
+    map
+}
+
+/// Columns that together only Wealthfolio's own activity export has.
+const OWN_EXPORT_HEADERS: [&str; 4] = ["accountId", "activityType", "comment", "description"];
+
+/// A saved `comment` mapping fills the description, but Wealthfolio's own
+/// export now has both texts: its "comment" column is the note. Read as the
+/// description, it would lose the real one and import every row again, as the
+/// keys would hash the note. The app's importer has the same rule
+/// (`withOwnExportTexts`).
+fn with_own_export_texts(
+    mut map: HashMap<String, FieldMappingValue>,
+    headers: &[String],
+) -> HashMap<String, FieldMappingValue> {
+    let names_comment = match map.get(LEGACY_FIELD_COMMENT) {
+        Some(FieldMappingValue::Single(column)) => column == "comment",
+        Some(FieldMappingValue::Fallback(columns)) => {
+            columns.iter().any(|column| column == "comment")
+        }
+        None => false,
+    };
+    let is_own_export = OWN_EXPORT_HEADERS
+        .iter()
+        .all(|name| headers.iter().any(|header| header == name));
+    if names_comment && is_own_export && !map.contains_key(FIELD_DESCRIPTION) {
+        map.remove(LEGACY_FIELD_COMMENT);
+        map.insert(
+            FIELD_DESCRIPTION.to_string(),
+            FieldMappingValue::Single("description".to_string()),
+        );
+        map.entry(FIELD_NOTES.to_string())
+            .or_insert_with(|| FieldMappingValue::Single("comment".to_string()));
+    }
+    map
+}
+
 /// Drops blank columns, and mappings left with none.
 fn clean_field_mappings(
     map: Option<HashMap<String, FieldMappingValue>>,
 ) -> HashMap<String, FieldMappingValue> {
-    map.unwrap_or_default()
+    with_legacy_comment_as_description(map.unwrap_or_default())
         .into_iter()
         .filter_map(|(field, value)| match value {
             FieldMappingValue::Single(column) => {
@@ -269,7 +314,12 @@ const FIELD_AMOUNT: &str = "amount";
 const FIELD_FEE: &str = "fee";
 const FIELD_CURRENCY: &str = "currency";
 const FIELD_ACCOUNT: &str = "account";
-const FIELD_COMMENT: &str = "comment";
+const FIELD_DESCRIPTION: &str = "description";
+const FIELD_PAYEE: &str = "payee";
+const FIELD_NOTES: &str = "notes";
+/// The field the statement's text was mapped to before it had its own; a
+/// mapping that names it fills the description.
+const LEGACY_FIELD_COMMENT: &str = "comment";
 const FIELD_FX_RATE: &str = "fxRate";
 const FIELD_SUBTYPE: &str = "subtype";
 
@@ -390,11 +440,7 @@ const ACCOUNT_PATTERNS: &[&str] = &[
     "account number",
 ];
 
-const COMMENT_PATTERNS: &[&str] = &[
-    "comment",
-    "comments",
-    "note",
-    "notes",
+const DESCRIPTION_PATTERNS: &[&str] = &[
     "description",
     "transaction description",
     "memo",
@@ -402,7 +448,11 @@ const COMMENT_PATTERNS: &[&str] = &[
     "details",
 ];
 
-const TRANSACTION_COMMENT_PATTERNS: &[&str] = &[
+const NOTES_PATTERNS: &[&str] = &["comment", "comments", "note", "notes"];
+
+const TRANSACTION_DESCRIPTION_PATTERNS: &[&str] = &["narrative"];
+
+const PAYEE_PATTERNS: &[&str] = &[
     "merchant",
     "merchant name",
     "payee",
@@ -410,8 +460,11 @@ const TRANSACTION_COMMENT_PATTERNS: &[&str] = &[
     "vendor",
     "name",
     "transaction name",
-    "narrative",
 ];
+
+/// The column of Wealthfolio's own export that holds the name a source gave;
+/// its "payee" column is the payee shown, which the user may have renamed.
+const IMPORTED_PAYEE_HEADER: &str = "importedpayee";
 
 const FX_RATE_PATTERNS: &[&str] = &[
     "fx rate",
@@ -479,7 +532,8 @@ fn auto_detect_field_mapping_values(
         (FIELD_CURRENCY, CURRENCY_PATTERNS),
         (FIELD_FEE, FEE_PATTERNS),
         (FIELD_ACCOUNT, ACCOUNT_PATTERNS),
-        (FIELD_COMMENT, COMMENT_PATTERNS),
+        (FIELD_DESCRIPTION, DESCRIPTION_PATTERNS),
+        (FIELD_NOTES, NOTES_PATTERNS),
         (FIELD_FX_RATE, FX_RATE_PATTERNS),
         (FIELD_SUBTYPE, SUBTYPE_PATTERNS),
     ];
@@ -490,7 +544,9 @@ fn auto_detect_field_mapping_values(
         (FIELD_CURRENCY, CURRENCY_PATTERNS),
         (FIELD_FEE, FEE_PATTERNS),
         (FIELD_ACCOUNT, ACCOUNT_PATTERNS),
-        (FIELD_COMMENT, COMMENT_PATTERNS),
+        (FIELD_DESCRIPTION, DESCRIPTION_PATTERNS),
+        (FIELD_PAYEE, PAYEE_PATTERNS),
+        (FIELD_NOTES, NOTES_PATTERNS),
         (FIELD_FX_RATE, FX_RATE_PATTERNS),
         (FIELD_SUBTYPE, SUBTYPE_PATTERNS),
     ];
@@ -502,19 +558,37 @@ fn auto_detect_field_mapping_values(
     };
 
     for (field, patterns) in field_patterns {
+        if *field == FIELD_PAYEE {
+            // A header that only contains a payee word ("Merchant Category")
+            // names the payee only in a file without a description.
+            let has_description = mappings.contains_key(FIELD_DESCRIPTION);
+            let unused = || headers.iter().filter(|h| !used_headers.contains(*h));
+            let found = unused()
+                .find(|h| h.trim().eq_ignore_ascii_case(IMPORTED_PAYEE_HEADER))
+                .or_else(|| unused().find(|h| patterns.contains(&h.trim().to_lowercase().as_str())))
+                .or_else(|| {
+                    unused().find(|h| !has_description && header_matches_patterns(h, patterns))
+                })
+                .cloned();
+            if let Some(header) = found {
+                mappings.insert(field.to_string(), FieldMappingValue::Single(header.clone()));
+                used_headers.insert(header);
+            }
+            continue;
+        }
         for header in headers {
             if used_headers.contains(header) {
                 continue;
             }
             let matches_base = header_matches_patterns(header, patterns);
-            let matches_transaction_comment = is_transaction_account
-                && *field == FIELD_COMMENT
-                && header_matches_patterns(header, TRANSACTION_COMMENT_PATTERNS);
+            let matches_transaction_description = is_transaction_account
+                && *field == FIELD_DESCRIPTION
+                && header_matches_patterns(header, TRANSACTION_DESCRIPTION_PATTERNS);
             let matches_transaction_amount = is_transaction_account
                 && *field == FIELD_AMOUNT
                 && header_matches_patterns(header, TRANSACTION_AMOUNT_PATTERNS);
 
-            if matches_base || matches_transaction_comment || matches_transaction_amount {
+            if matches_base || matches_transaction_description || matches_transaction_amount {
                 mappings.insert(field.to_string(), FieldMappingValue::Single(header.clone()));
                 used_headers.insert(header.clone());
                 break;
@@ -833,6 +907,7 @@ fn sanitize_field_mappings_for_account(
     field_mappings: HashMap<String, FieldMappingValue>,
     is_transaction_account: bool,
 ) -> HashMap<String, FieldMappingValue> {
+    let field_mappings = with_legacy_comment_as_description(field_mappings);
     if !is_transaction_account {
         return field_mappings;
     }
@@ -844,7 +919,9 @@ fn sanitize_field_mappings_for_account(
         FIELD_CURRENCY,
         FIELD_FEE,
         FIELD_ACCOUNT,
-        FIELD_COMMENT,
+        FIELD_DESCRIPTION,
+        FIELD_PAYEE,
+        FIELD_NOTES,
         FIELD_FX_RATE,
         FIELD_SUBTYPE,
     ]
@@ -1091,8 +1168,10 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 \"Apple Inc\": \"AAPL\", \"Tesla Inc.\": \"TSLA\"}. For values you are unsure about, leave them \
                 out — the user will resolve them in the chat review step. \
                 For CASH and CREDIT_CARD account statement CSVs, do NOT map merchant/payee/description values to \
-                symbols or tickers. Map merchant/payee/description columns to `comment`; the app treats those rows \
-                as cash/card transactions, not investment asset activity. \
+                symbols or tickers. Map a column that only names the other party (merchant, payee, payer) to `payee` \
+                and the statement's text to `description`; the app treats those rows \
+                as cash/card transactions, not investment asset activity. Map a column of the user's own \
+                notes or comments to `notes`. \
                 \n\nFor `parseConfig` fields (delimiter, skipTopRows, skipBottomRows, dateFormat, decimalSeparator, \
                 thousandsSeparator, defaultCurrency): detect non-defaults from the sample rows. European brokers \
                 often use `;` delimiter, `,` decimal, `.` thousands, and DD/MM/YYYY dates. Many broker exports have \
@@ -1114,7 +1193,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "fieldMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, comment. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, comment. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
+                    "description": "Maps field names to CSV header names. Investment keys: date, activityType, symbol, quantity, unitPrice, amount, fee, fxRate, subtype, currency, account, description, notes. description is the statement's text for the row; notes is a column of the user's own notes. For CASH/CREDIT_CARD statements, prefer only date, activityType, amount, fee, fxRate, subtype, currency, account, payee, description, notes; payee is a column that only names the other party, such as a merchant or payer. A value may be a list of fallback headers, first non-empty per row wins (e.g. amount: [\"Debit\", \"Credit\"]).",
                     "additionalProperties": { "type": ["string", "array"], "items": { "type": "string" } }
                 },
                 "activityMappings": {
@@ -1127,7 +1206,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "symbolMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to comment instead.",
+                    "description": "Maps CSV symbol values (tickers OR public-company names) to canonical tickers for investment activity imports only. For CASH/CREDIT_CARD statements, pass null and map merchant/payee text to payee instead.",
                     "additionalProperties": { "type": "string" }
                 },
                 "accountMappings": {
@@ -1239,30 +1318,36 @@ impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
             ..Default::default()
         };
 
-        // Fast path: saved template exists for this account.
+        // Fast path: a mapping saved for this account. Without one, use core's
+        // default once no built-in importer recognizes the file: it names each
+        // field's own column, which the import screen also takes first, and
+        // those names let `locate_header_row` find a header below a title.
         let mut used_saved_profile = false;
         let mut mapping: Option<ImportMappingData> = None;
+        let mut use_default_mapping = false;
         if let Some(ref account_id) = account_id {
             if !has_usable_llm_mappings(&args) {
-                if let Ok(saved) = self
+                match self
                     .env
                     .activity_service()
-                    .get_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
+                    .get_saved_import_mapping(account_id.clone(), import_type::ACTIVITY.to_string())
                 {
-                    // An account with nothing saved gets the default mapping,
-                    // without a template. A link to an importer's template is
-                    // not a mapping either: the importer reads a file it
-                    // recognizes, and any other file gets a mapping inferred
-                    // as if nothing were saved.
-                    let is_saved_mapping = saved
-                        .template_id
-                        .as_deref()
-                        .is_some_and(|id| importer_for_template(id).is_none());
-                    if is_saved_mapping {
+                    // A link to an importer's template is not a mapping: the
+                    // importer reads a file it recognizes, and any other file
+                    // gets the mapping an account with nothing saved gets. The
+                    // chat saves each import's mapping without a template.
+                    Ok(Some(saved))
+                        if !saved
+                            .template_id
+                            .as_deref()
+                            .is_some_and(|id| importer_for_template(id).is_some()) =>
+                    {
                         debug!("Loaded saved import mapping for account {}", account_id);
                         used_saved_profile = true;
                         mapping = Some(saved);
                     }
+                    Ok(_) => use_default_mapping = true,
+                    Err(_) => {}
                 }
             }
         }
@@ -1311,6 +1396,10 @@ impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
             }
         }
 
+        if mapping.is_none() && use_default_mapping {
+            mapping = Some(ImportMappingData::default());
+        }
+
         // Parse CSV to get headers + sample rows for the UI preview.
         let mut effective_parse_config = match &mapping {
             Some(m) => merge_parse_config(
@@ -1351,9 +1440,18 @@ impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
         }
         let sample_rows = Vec::new();
 
-        // If we have no saved template, build the mapping from LLM + auto-detect.
-        let applied_mapping = if let Some(m) = mapping {
-            m
+        // Without an account, or with the model's own mappings, build the
+        // mapping from those, else from auto-detect.
+        let applied_mapping = if let Some(mut saved) = mapping {
+            saved.field_mappings = with_own_export_texts(saved.field_mappings, &headers);
+            if !used_saved_profile {
+                // Core's default, after the header search. The import screen
+                // takes the description from the first text column in file
+                // order, so the review grid detects it the same way: a file
+                // imported from chat and from the screen gets the same keys.
+                saved.field_mappings.remove(FIELD_DESCRIPTION);
+            }
+            saved
         } else {
             let llm_field_mappings = clean_field_mappings(args.field_mappings.clone());
             let field_mappings = if llm_field_mappings.is_empty() {
@@ -1531,6 +1629,73 @@ mod tests {
     }
 
     #[test]
+    fn test_auto_detect_maps_statement_text_and_notes_apart() {
+        let headers = vec![
+            "Date".to_string(),
+            "Notes".to_string(),
+            "Description".to_string(),
+            "Amount".to_string(),
+        ];
+
+        let mappings = auto_detect_field_mappings(&headers);
+
+        assert_eq!(
+            mappings.get(FIELD_DESCRIPTION),
+            Some(&"Description".to_string())
+        );
+        assert_eq!(mappings.get(FIELD_NOTES), Some(&"Notes".to_string()));
+    }
+
+    #[test]
+    fn test_a_comment_mapping_fills_the_description() {
+        let mut saved = HashMap::new();
+        saved.insert(
+            LEGACY_FIELD_COMMENT.to_string(),
+            FieldMappingValue::Single("Memo".to_string()),
+        );
+
+        let cleaned = clean_field_mappings(Some(saved.clone()));
+        assert_eq!(
+            cleaned.get(FIELD_DESCRIPTION),
+            Some(&FieldMappingValue::Single("Memo".to_string()))
+        );
+        assert!(!cleaned.contains_key(LEGACY_FIELD_COMMENT));
+
+        // A saved template for a card account keeps it too.
+        let sanitized = sanitize_field_mappings_for_account(saved, true);
+        assert_eq!(
+            sanitized.get(FIELD_DESCRIPTION),
+            Some(&FieldMappingValue::Single("Memo".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_transaction_auto_detect_maps_payee_and_description_apart() {
+        for (headers, payee) in [
+            (vec!["Date", "Name", "Description"], Some("Name")),
+            (vec!["Date", "Narrative", "Merchant"], Some("Merchant")),
+            (vec!["Date", "Beneficiary Name"], Some("Beneficiary Name")),
+            (vec!["Date", "Description", "Merchant Category"], None),
+            // Wealthfolio's own export.
+            (
+                vec!["date", "comment", "description", "payee", "importedPayee"],
+                Some("importedPayee"),
+            ),
+        ] {
+            let headers: Vec<String> = headers.into_iter().map(str::to_string).collect();
+            let mappings = auto_detect_field_mapping_values(&headers, true);
+            assert_eq!(
+                mappings.get(FIELD_PAYEE),
+                payee
+                    .map(|header| FieldMappingValue::Single(header.to_string()))
+                    .as_ref(),
+                "{headers:?}"
+            );
+            assert!(!auto_detect_field_mapping_values(&headers, false).contains_key(FIELD_PAYEE));
+        }
+    }
+
+    #[test]
     fn test_transaction_auto_detect_hides_asset_fields() {
         let headers = vec![
             "Transaction Date".to_string(),
@@ -1547,9 +1712,10 @@ mod tests {
             Some(&FieldMappingValue::Single("Transaction Date".to_string()))
         );
         assert_eq!(
-            mappings.get(FIELD_COMMENT),
+            mappings.get(FIELD_PAYEE),
             Some(&FieldMappingValue::Single("Merchant".to_string()))
         );
+        assert!(!mappings.contains_key(FIELD_DESCRIPTION));
         assert_eq!(
             mappings.get(FIELD_AMOUNT),
             Some(&FieldMappingValue::Fallback(vec![
@@ -1605,6 +1771,195 @@ mod tests {
         assert!(am.contains_key("DIVIDEND"));
     }
 
+    /// A template saved before notes had a field of their own, used on the
+    /// app's own export, which now has both texts, and on an older one.
+    #[tokio::test]
+    async fn test_a_saved_comment_mapping_keeps_both_texts_of_an_export() {
+        for (csv, description, notes) in [
+            (
+                "accountId,activityType,date,amount,comment,description\n\
+                 card-1,WITHDRAWAL,2026-01-15,12.40,Weekly shop,CARD TESCO 3021",
+                "description",
+                Some("comment"),
+            ),
+            (
+                "accountId,activityType,date,amount,comment\n\
+                 card-1,WITHDRAWAL,2026-01-15,12.40,CARD TESCO 3021",
+                "comment",
+                None,
+            ),
+        ] {
+            let column = |name: &str| FieldMappingValue::Single(name.to_string());
+            let mut env = MockEnvironment::new();
+            env.account_service = Arc::new(MockAccountService {
+                accounts: vec![account_with_type(
+                    "card-1",
+                    "Visa",
+                    "USD",
+                    account_types::CREDIT_CARD,
+                )],
+            });
+            env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+                saved_import_mapping: Some(ImportMappingData {
+                    account_id: "card-1".to_string(),
+                    template_id: Some("acct_custom".to_string()),
+                    field_mappings: [
+                        (FIELD_DATE.to_string(), column("date")),
+                        (FIELD_AMOUNT.to_string(), column("amount")),
+                        (LEGACY_FIELD_COMMENT.to_string(), column("comment")),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            let tool =
+                ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+            let args = serde_json::from_value(serde_json::json!({
+                "attachmentName": ATTACHMENT_NAME,
+                "accountId": "card-1",
+            }))
+            .unwrap();
+
+            let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+            assert!(result.used_saved_profile);
+            let fields = &result.applied_mapping.field_mappings;
+            assert_eq!(fields.get(FIELD_DESCRIPTION), Some(&column(description)));
+            assert_eq!(fields.get(FIELD_NOTES), notes.map(column).as_ref());
+            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT));
+        }
+    }
+
+    /// An account without a saved mapping names each field's own column, as
+    /// the import screen's first pass does, and leaves the description for the
+    /// review grid to detect as the screen does: core's default would read
+    /// "description" where the screen reads "Memo".
+    #[tokio::test]
+    async fn test_an_account_without_a_saved_mapping_maps_as_the_import_screen() {
+        let column = |name: &str| Some(FieldMappingValue::Single(name.to_string()));
+        for (account_type, csv, expected) in [
+            (
+                account_types::CREDIT_CARD,
+                "date,amount,comment,description\n\
+                 2026-01-15,12.40,Weekly shop,CARD TESCO 3021",
+                vec![(FIELD_NOTES, column("comment"))],
+            ),
+            (
+                account_types::CREDIT_CARD,
+                "date,amount,activityType,Memo,description\n\
+                 2026-01-15,12.40,WITHDRAWAL,CARD TESCO 3021,Groceries",
+                vec![],
+            ),
+            // "subtype" holds "type", which detection reads as the activity type.
+            (
+                account_types::SECURITIES,
+                "date,subtype,activityType,symbol,quantity,unitPrice,amount\n\
+                 2026-01-15,,BUY,AAPL,1,10,10",
+                vec![(FIELD_ACTIVITY_TYPE, column("activityType"))],
+            ),
+            // Detection lists every amount-like column, "Market Value" first.
+            (
+                account_types::CREDIT_CARD,
+                "date,activityType,Market Value,amount\n\
+                 2026-01-15,WITHDRAWAL,9000,12.40",
+                vec![(FIELD_AMOUNT, column("amount"))],
+            ),
+            // The header search finds the header below a statement title.
+            (
+                account_types::CREDIT_CARD,
+                "December statement,,,\n\
+                 date,activityType,amount,description\n\
+                 2026-01-15,WITHDRAWAL,12.40,CARD TESCO 3021",
+                vec![(FIELD_AMOUNT, column("amount"))],
+            ),
+            // Only "description" names a column of this header exactly, so the
+            // search needs the description that the output then leaves out.
+            (
+                account_types::CREDIT_CARD,
+                "December statement,,\n\
+                 Date,Amount,description\n\
+                 2026-01-15,12.40,CARD TESCO 3021",
+                vec![],
+            ),
+        ] {
+            let mut env = MockEnvironment::new();
+            env.account_service = Arc::new(MockAccountService {
+                accounts: vec![account_with_type("acc-1", "Main", "USD", account_type)],
+            });
+            let tool =
+                ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+            let args = serde_json::from_value(serde_json::json!({
+                "attachmentName": ATTACHMENT_NAME,
+                "accountId": "acc-1",
+            }))
+            .unwrap();
+
+            let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+            assert!(!result.used_saved_profile, "{csv}");
+            assert!(
+                result.detected_headers[0].eq_ignore_ascii_case("date"),
+                "{csv}"
+            );
+            assert_eq!(result.total_rows, 1, "{csv}");
+            let fields = &result.applied_mapping.field_mappings;
+            assert_eq!(fields.get(FIELD_DESCRIPTION), None, "{csv}");
+            assert!(!fields.contains_key(LEGACY_FIELD_COMMENT), "{csv}");
+            for (field, value) in expected {
+                assert_eq!(fields.get(field), value.as_ref(), "{csv}: {field}");
+            }
+        }
+    }
+
+    /// The chat saves the mapping of each import without a template, so a
+    /// saved mapping without one keeps its description: dropping it would key
+    /// the rows of a file imported again differently.
+    #[tokio::test]
+    async fn test_a_saved_mapping_without_a_template_keeps_its_description() {
+        let column = |name: &str| FieldMappingValue::Single(name.to_string());
+        let mut env = MockEnvironment::new();
+        env.account_service = Arc::new(MockAccountService {
+            accounts: vec![account_with_type(
+                "card-1",
+                "Visa",
+                "USD",
+                account_types::CREDIT_CARD,
+            )],
+        });
+        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+            saved_import_mapping: Some(ImportMappingData {
+                account_id: "card-1".to_string(),
+                template_id: None,
+                field_mappings: [
+                    (FIELD_DATE, "date"),
+                    (FIELD_AMOUNT, "amount"),
+                    (FIELD_ACTIVITY_TYPE, "activityType"),
+                    (FIELD_DESCRIPTION, "description"),
+                ]
+                .into_iter()
+                .map(|(field, header)| (field.to_string(), column(header)))
+                .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let csv = "date,amount,activityType,Memo,description\n\
+                   2026-01-15,12.40,WITHDRAWAL,CARD TESCO 3021,Groceries";
+        let tool = ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+        let args = serde_json::from_value(serde_json::json!({
+            "attachmentName": ATTACHMENT_NAME,
+            "accountId": "card-1",
+        }))
+        .unwrap();
+
+        let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+        assert!(result.used_saved_profile);
+        assert_eq!(
+            result.applied_mapping.field_mappings.get(FIELD_DESCRIPTION),
+            Some(&column("description"))
+        );
+    }
+
     #[tokio::test]
     async fn test_import_csv_credit_card_returns_transaction_mapping() {
         let mut env = MockEnvironment::new();
@@ -1646,7 +2001,7 @@ mod tests {
         let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
         let fields = &result.applied_mapping.field_mappings;
         assert!(fields.contains_key(FIELD_DATE));
-        assert!(fields.contains_key(FIELD_COMMENT));
+        assert!(fields.contains_key(FIELD_PAYEE));
         assert!(fields.contains_key(FIELD_AMOUNT));
         assert!(!fields.contains_key(FIELD_SYMBOL));
         assert!(result.applied_mapping.symbol_mappings.is_empty());

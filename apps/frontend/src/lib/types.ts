@@ -179,6 +179,8 @@ export interface Activity {
 
   // Metadata
   notes?: string;
+  /** The source's statement text, which the user can edit; `notes` is their own note. */
+  description?: string | null;
   metadata?: Record<string, unknown>;
 
   /**
@@ -270,6 +272,8 @@ export interface ActivityDetails {
   currency: string;
   needsReview: boolean;
   comment?: string;
+  /** The source's statement text; `comment` is the user's note. */
+  description?: string | null;
   fxRate?: string | null;
   createdAt: Date;
   assetId: string;
@@ -372,6 +376,10 @@ export interface ActivityCreate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** The statement's text. */
+  description?: string | null;
+  /** The other party's name as the source gives it. */
+  payee?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -409,6 +417,8 @@ export interface ActivityUpdate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** Omit to keep the stored description; null or "" clears it. */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -454,6 +464,8 @@ export interface InternalTransferPairRequest {
    */
   fxRate?: string | number | null;
   notes?: string | null;
+  /** Set on both legs of a new pair; an edit changes `editedActivityId` only. */
+  description?: string | null;
   transferMode?: "cash";
 }
 
@@ -750,6 +762,10 @@ export interface InterpretedActivity {
   currency: string | null;
   /** The statement's account reference, as written. */
   accountId: string | null;
+  /** The statement's text, as the file gives it; "" when its column is blank. */
+  description: string | null;
+  /** The payee's name, as the file gives it; "" when its column is blank. */
+  payee: string | null;
   comment: string | null;
   isExternal: boolean | null;
   /** The file's own id for the row, scoped to its account; null when it has none. */
@@ -1116,17 +1132,28 @@ export interface Asset {
   updatedAt: string; // ISO date string
 }
 
-/** One row of the custom-logo index (no image bytes). */
-export interface AssetLogoSummary {
-  assetId: string;
+/** The kinds of record that can own an uploaded image. */
+export type EntityImageType = "asset" | "platform" | "account" | "goal" | "payee";
+/** `logo` is a square PNG (assets, platforms, accounts, payees); `cover` a wide JPEG (goals). */
+export type EntityImageRole = "logo" | "cover";
+
+/** Index entry for an uploaded image (no bytes). */
+export interface EntityImageSummary {
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
+  /** The asset's display code; assets only. */
   displayCode: string | null;
   sha256: string;
   updatedAt: string;
 }
 
-/** A custom logo override for an asset, including the PNG bytes as base64. */
-export interface AssetLogo {
-  assetId: string;
+/** An uploaded image with its bytes as base64. */
+export interface EntityImage {
+  id: string;
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
   mimeType: string;
   dataBase64: string;
   sha256: string;
@@ -1134,10 +1161,6 @@ export interface AssetLogo {
   height: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface UpsertAssetLogoInput {
-  dataBase64: string;
 }
 
 export interface Quote {
@@ -1878,8 +1901,8 @@ export type ExternalUpdateSource =
   | { kind: "flatpak" }
   | { kind: "packageManager" };
 
-// Platform/Broker type
-export interface Platform {
+// Institution/Broker type
+export interface Institution {
   id: string;
   name: string | null;
   url: string;

@@ -573,7 +573,13 @@
     "mode_switch_checklist_accurate": "As datas, quantidades e preços estão corretos",
     "mode_switch_checklist_gaps": "Lacunas no histórico causarão saldos e rentabilidades incorretos",
     "mode_switch_keep_holdings": "Manter posições",
-    "mode_switch_confirm": "Mudar para Transações"
+    "mode_switch_confirm": "Mudar para Transações",
+    "form_institution_none": "Sem instituição",
+    "form_institution_new": "Nova instituição…",
+    "form_institution_add": "Adicionar",
+    "form_institution_synced": "Definida pela corretora conectada.",
+    "form_institution_create_failed": "Não foi possível criar a instituição.",
+    "form_institution_hint": "O logotipo dela aparece nesta conta quando a conta não tem um próprio."
   },
   "limits": {
     "day_left": "{{days}} d restantes"
@@ -1054,7 +1060,7 @@
     "section_taxonomy": "Taxonomia",
     "section_taxonomy_meta": "Como as transações são classificadas",
     "section_automation": "Automação",
-    "section_automation_meta": "Rotule automaticamente as atividades por padrões de nome de transação",
+    "section_automation_meta": "Rotule automaticamente as atividades pelo texto ou beneficiário",
     "module": {
       "tracker_status_aria": "Status do controle",
       "tracking_active": "Controle ativo",
@@ -1159,10 +1165,10 @@
     "rules_overview": {
       "title": "Regras de categorização",
       "load_error": "Não foi possível carregar as regras.",
-      "empty_description": "Rotule automaticamente as transações por padrões de nome de transação.",
+      "empty_description": "Rotule automaticamente as transações pelo texto ou beneficiário.",
       "setup_cta": "Configurar regras",
       "open_aria": "Abrir as regras de categorização",
-      "description": "Gerencie padrões de expressões regulares que associam nomes de estabelecimentos a categorias.",
+      "description": "Gerencie as regras que rotulam as transações pelo texto ou beneficiário.",
       "stat_total": "Total de regras",
       "stat_regions": "Regiões instaladas",
       "stat_custom": "Regras personalizadas",
@@ -1260,7 +1266,7 @@
     },
     "rules": {
       "heading": "Regras de categorização",
-      "text": "Rotule automaticamente as atividades por padrões de nome de transação. Quando várias regras coincidem, a de maior prioridade prevalece.",
+      "text": "Rotule automaticamente as atividades pelo texto ou beneficiário. Quando várias regras coincidem, a de maior prioridade prevalece.",
       "load_error": "Não foi possível carregar as regras.",
       "rerun": "Executar regras novamente",
       "rerun_uncategorized": "Categorizar sem categoria",

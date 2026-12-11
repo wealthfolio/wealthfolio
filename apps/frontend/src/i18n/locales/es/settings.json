@@ -573,7 +573,13 @@
     "mode_switch_checklist_accurate": "Las fechas, cantidades y precios son correctos",
     "mode_switch_checklist_gaps": "Los huecos en el historial provocarán saldos y rentabilidades incorrectos",
     "mode_switch_keep_holdings": "Conservar posiciones",
-    "mode_switch_confirm": "Cambiar a Transacciones"
+    "mode_switch_confirm": "Cambiar a Transacciones",
+    "form_institution_none": "Sin institución",
+    "form_institution_new": "Nueva institución…",
+    "form_institution_add": "Añadir",
+    "form_institution_synced": "Lo establece el bróker conectado.",
+    "form_institution_create_failed": "No se pudo crear la institución.",
+    "form_institution_hint": "Su logo se muestra en esta cuenta cuando la cuenta no tiene uno propio."
   },
   "limits": {
     "day_left": "{{days}} d restantes"
@@ -1054,7 +1060,7 @@
     "section_taxonomy": "Taxonomía",
     "section_taxonomy_meta": "Cómo se clasifican las transacciones",
     "section_automation": "Automatización",
-    "section_automation_meta": "Etiqueta automáticamente las actividades por patrones de nombre de transacción",
+    "section_automation_meta": "Etiqueta automáticamente las actividades por su texto o beneficiario",
     "module": {
       "tracker_status_aria": "Estado del control",
       "tracking_active": "Control activo",
@@ -1159,10 +1165,10 @@
     "rules_overview": {
       "title": "Reglas de categorización",
       "load_error": "No se pudieron cargar las reglas.",
-      "empty_description": "Etiqueta automáticamente las transacciones por patrones de nombre de transacción.",
+      "empty_description": "Etiqueta automáticamente las transacciones por su texto o beneficiario.",
       "setup_cta": "Configurar reglas",
       "open_aria": "Abrir las reglas de categorización",
-      "description": "Gestiona patrones de expresiones regulares que asocian nombres de comercios a categorías.",
+      "description": "Gestiona las reglas que etiquetan las transacciones por su texto o beneficiario.",
       "stat_total": "Total de reglas",
       "stat_regions": "Regiones instaladas",
       "stat_custom": "Reglas personalizadas",
@@ -1260,7 +1266,7 @@
     },
     "rules": {
       "heading": "Reglas de categorización",
-      "text": "Etiqueta automáticamente las actividades por patrones de nombre de transacción. Cuando coinciden varias reglas, gana la de mayor prioridad.",
+      "text": "Etiqueta automáticamente las actividades por su texto o beneficiario. Cuando coinciden varias reglas, gana la de mayor prioridad.",
       "load_error": "No se pudieron cargar las reglas.",
       "rerun": "Volver a ejecutar reglas",
       "rerun_uncategorized": "Categorizar sin categoría",

@@ -39,6 +39,7 @@ use crate::schema::{
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_splits::ActivitySplitDB;
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
+use crate::spending::payees::{clear_transfer_payee_tx, imported_names, save_imported_name_tx};
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
@@ -920,7 +921,8 @@ impl ActivityRepository {
                         .or(assets::name.like(pattern.clone()))
                         .or(assets::display_code.like(pattern.clone()))
                         .or(activities::subtype.like(pattern.clone()))
-                        .or(activities::notes.like(pattern)),
+                        .or(activities::notes.like(pattern.clone()))
+                        .or(activities::description.like(pattern)),
                 );
             }
             if let Some(needs_review) = needs_review_filter {
@@ -1042,15 +1044,21 @@ impl ActivityRepository {
                 ),
                 assets::metadata.nullable(),
                 assets::quote_ccy.nullable(),
+                activities::description,
             ))
             .limit(page_size)
             .offset(offset)
-            .load::<(ActivityDetailsDB, Option<String>, Option<String>)>(&mut conn)
+            .load::<(
+                ActivityDetailsDB,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut conn)
             .map_err(StorageError::from)?;
 
         let results: Vec<ActivityDetails> = results_db
             .into_iter()
-            .map(|(db, asset_metadata, asset_quote_ccy)| {
+            .map(|(db, asset_metadata, asset_quote_ccy, description)| {
                 let has_asset = db.asset_id.is_some();
                 let instrument_type = db
                     .instrument_type
@@ -1061,6 +1069,8 @@ impl ActivityRepository {
                     .and_then(|value| serde_json::from_str(value).ok());
                 let mut activity = ActivityDetails::from(db);
                 activity.asset_quote_ccy = asset_quote_ccy;
+                activity.description =
+                    wealthfolio_core::activities::stored_description(description);
                 activity.asset_contract_multiplier = has_asset.then(|| {
                     contract_multiplier_from_asset_metadata(
                         instrument_type.as_ref(),
@@ -1251,6 +1261,12 @@ fn link_transfer_activities_tx(
         tx.update(&updated_in)?;
         tx.update(&updated_out)?;
     }
+    // Money moved between the user's accounts has no payee or recurring
+    // payment. A pair repaired keeps what was set on it since.
+    if !linked_to_each_other {
+        clear_transfer_payee_tx(tx, &updated_in.id)?;
+        clear_transfer_payee_tx(tx, &updated_out.id)?;
+    }
 
     Ok((Activity::from(updated_in), Activity::from(updated_out)))
 }
@@ -1348,9 +1364,10 @@ fn bulk_mutate_activities_tx(
         }
     }
 
-    for new_activity in creates {
+    for mut new_activity in creates {
         new_activity.validate()?;
         let temp_id = new_activity.id.clone();
+        let payee = new_activity.payee.take();
         let mut activity_db: ActivityDB = new_activity.into();
         // Always generate a new UUID for created activities
         let generated_id = Uuid::new_v4().to_string();
@@ -1361,6 +1378,7 @@ fn bulk_mutate_activities_tx(
             .get_result::<ActivityDB>(tx.conn())
             .map_err(StorageError::from)?;
         tx.insert(&inserted_activity)?;
+        save_imported_name_tx(tx, &inserted_activity.id, payee)?;
         outcome
             .created
             .push(Activity::from(inserted_activity.clone()));
@@ -1534,8 +1552,9 @@ impl ActivityRepositoryTrait for ActivityRepository {
         )
     }
 
-    async fn create_activity(&self, new_activity: NewActivity) -> Result<Activity> {
+    async fn create_activity(&self, mut new_activity: NewActivity) -> Result<Activity> {
         new_activity.validate()?;
+        let payee = new_activity.payee.take();
         let activity_db_owned: ActivityDB = new_activity.into();
 
         self.writer
@@ -1549,6 +1568,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     .map_err(StorageError::from)?;
                 let activity = Activity::from(inserted_activity);
                 tx.insert(&activity_to_insert)?;
+                save_imported_name_tx(tx, &activity_to_insert.id, payee)?;
                 Ok(activity)
             })
             .await
@@ -2432,14 +2452,15 @@ impl ActivityRepositoryTrait for ActivityRepository {
             new_act.validate()?;
         }
         // Convert to ActivityDB and assign IDs
-        let activities_db_owned: Vec<ActivityDB> = activities_vec
+        let (activities_db_owned, payees): (Vec<ActivityDB>, Vec<Option<String>>) = activities_vec
             .into_iter() // Consumes activities_vec
-            .map(|new_act| {
+            .map(|mut new_act| {
+                let payee = new_act.payee.take();
                 let mut db: ActivityDB = new_act.into();
                 db.id = Uuid::new_v4().to_string();
-                db
+                (db, payee)
             })
-            .collect();
+            .unzip();
         for activity_db in &activities_db_owned {
             assert_final_cash_floor(activity_db)?;
         }
@@ -2452,12 +2473,13 @@ impl ActivityRepositoryTrait for ActivityRepository {
                 // everything journaled so far, so large imports went
                 // quadratic. The writer's transaction already makes the batch
                 // all or nothing.
-                for activity_db in &activities_db_owned {
+                for (activity_db, payee) in activities_db_owned.iter().zip(payees) {
                     diesel::insert_into(activities::table)
                         .values(activity_db)
                         .execute(tx.conn())
                         .map_err(StorageError::from)?;
                     tx.insert(activity_db)?;
+                    save_imported_name_tx(tx, &activity_db.id, payee)?;
                 }
 
                 Ok(activities_db_owned
@@ -3055,6 +3077,40 @@ impl ActivityRepositoryTrait for ActivityRepository {
         Ok(result_map)
     }
 
+    fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+        if activity_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // A CSV row whose import run was written before runs recorded
+        // `descriptionKeys`. The run travels with the row through sync and
+        // snapshots, so every device answers alike, and no edit changes it.
+        // Imports linked no run before 3.5.3, so a row without one counts too,
+        // even a newer one whose run was deleted with another account.
+        let run_predates_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "(activities.import_run_id IS NULL OR \
+             EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
+             AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0))",
+        );
+        let mut conn = get_connection(&self.pool)?;
+        let mut legacy = HashSet::new();
+        for chunk in chunk_for_sqlite(activity_ids) {
+            let ids = activities::table
+                .filter(activities::id.eq_any(chunk))
+                .filter(activities::source_system.eq("CSV"))
+                .filter(run_predates_description.clone())
+                .select(activities::id)
+                .load::<String>(&mut conn)
+                .map_err(StorageError::from)?;
+            legacy.extend(ids);
+        }
+        Ok(legacy)
+    }
+
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let mut conn = get_connection(&self.pool)?;
+        imported_names(&mut conn, activity_ids)
+    }
+
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
     /// Respects is_user_modified flag - skips updates to user-modified activities.
     ///
@@ -3385,12 +3441,22 @@ impl ActivityRepositoryTrait for ActivityRepository {
                         .execute(tx.conn())
                     {
                         Ok(count) => {
-                            if count > 0 {
+                            // Broker rows never sync as raw rows, so skip the read.
+                            if count > 0 && should_sync_raw_activity_outbox(&activity_db) {
+                                // Sync the row as saved: an update keeps columns the
+                                // upsert does not set, such as the description.
+                                let stored = activities::table
+                                    .find(&activity_db.id)
+                                    .select(ActivityDB::as_select())
+                                    .first::<ActivityDB>(tx.conn())
+                                    .map_err(StorageError::from)?;
                                 if will_update {
-                                    tx.update(&activity_db)?;
+                                    tx.update(&stored)?;
                                 } else {
-                                    tx.insert(&activity_db)?;
+                                    tx.insert(&stored)?;
                                 }
+                            }
+                            if count > 0 {
 
                                 existing_by_id.insert(activity_db.id.clone(), 0);
                                 if let Some(key) = activity_db.idempotency_key.clone() {
@@ -3539,7 +3605,7 @@ mod tests {
     };
     use crate::fx::FxRepository;
     use crate::limits::ContributionLimitRepository;
-    use crate::schema::{spending_activity_splits, sync_outbox};
+    use crate::schema::{spending_activity_payees, spending_activity_splits, sync_outbox};
     use crate::sync::app_sync::AppSyncRepository;
     use rust_decimal::Decimal;
     use wealthfolio_core::activities::{import_type, ActivityStatus, ActivityUpsert};
@@ -4101,6 +4167,7 @@ mod tests {
         currency: &str,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -4235,6 +4302,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: Some("Edited description".to_string()),
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-local-activity".to_string(),
@@ -4296,6 +4364,7 @@ mod tests {
         assert_eq!(payload["provider_account_id"], "provider-account-1");
         assert_eq!(payload["source_record_id"], "broker-record-1");
         assert_eq!(payload["overlay"]["notes"], "User note");
+        assert_eq!(payload["overlay"]["description"], "Edited description");
         assert_eq!(payload["overlay"]["activityTypeOverride"], "SELL");
         assert_eq!(payload["overlay"]["subtype"], "DRIP");
         assert_eq!(payload["overlay"]["needsReview"], false);
@@ -4842,6 +4911,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
@@ -4880,6 +4950,7 @@ mod tests {
         assert_eq!(type_row.2.as_deref(), Some("New note"));
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
@@ -4977,6 +5048,7 @@ mod tests {
                 status: Some(ActivityStatus::Posted),
                 needs_review: None,
                 notes: Some(Some("Lunch with a client".to_string())),
+                description: None,
                 fx_rate: None,
                 metadata: None,
             })
@@ -5042,6 +5114,7 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "broker-owned-local-edit".to_string(),
@@ -5208,6 +5281,7 @@ mod tests {
         subtype: Option<&str>,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.map(str::to_string),
@@ -5464,6 +5538,7 @@ mod tests {
             .expect("flag activity for review");
 
         let mut patch = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-subtype".to_string(),
@@ -5598,6 +5673,7 @@ mod tests {
         drop(conn);
 
         let omitted_update = || ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "security-adjustment".to_string(),
@@ -5638,6 +5714,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "security-adjustment".to_string(),
@@ -5930,6 +6007,7 @@ mod tests {
         }
 
         let mut amount_update = ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "activity-with-splits".to_string(),
@@ -6299,6 +6377,7 @@ mod tests {
             insert_spending_split(&mut conn, &format!("{id}-split"), id);
         }
         let notes_edit = |id: &str| ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -6917,6 +6996,8 @@ mod tests {
         );
 
         let new_leg = NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-c".to_string(),
             asset: None,
@@ -6992,6 +7073,238 @@ mod tests {
             .load(&mut conn)
             .expect("assignments");
         assert_eq!(remaining, vec!["savings".to_string()]);
+    }
+
+    fn insert_payee_link(
+        conn: &mut SqliteConnection,
+        activity_id: &str,
+        imported_name: Option<&str>,
+    ) {
+        diesel::insert_into(spending_activity_payees::table)
+            .values((
+                spending_activity_payees::activity_id.eq(activity_id),
+                spending_activity_payees::payee_id.eq("payee-cafe"),
+                spending_activity_payees::imported_name.eq(imported_name),
+                spending_activity_payees::source.eq("manual"),
+                spending_activity_payees::subscription_id.eq("sub-cafe"),
+                spending_activity_payees::created_at.eq("2026-01-01T00:00:00Z"),
+                spending_activity_payees::updated_at.eq("2026-01-01T00:00:00Z"),
+            ))
+            .execute(conn)
+            .expect("insert payee link");
+    }
+
+    /// (payee_id, subscription_id, imported_name)
+    type PayeeLink = (Option<String>, Option<String>, Option<String>);
+
+    /// The payee and recurring payment of each activity, with the name its
+    /// source gave.
+    fn payee_links(conn: &mut SqliteConnection) -> HashMap<String, PayeeLink> {
+        spending_activity_payees::table
+            .select((
+                spending_activity_payees::activity_id,
+                spending_activity_payees::payee_id,
+                spending_activity_payees::subscription_id,
+                spending_activity_payees::imported_name,
+            ))
+            .load::<(String, Option<String>, Option<String>, Option<String>)>(conn)
+            .expect("payee links")
+            .into_iter()
+            .map(|(id, payee, subscription, name)| (id, (payee, subscription, name)))
+            .collect()
+    }
+
+    fn type_update(id: &str, account_id: &str, activity_type: &str) -> ActivityUpdate {
+        ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: account_id.to_string(),
+            asset: None,
+            activity_type: activity_type.to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(100, 0))),
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        }
+    }
+
+    /// Linking two legs as a transfer between the user's accounts, by matching
+    /// a transaction with its other leg or by linking two transfers, drops
+    /// both legs' payee and recurring payment in the same write. The name the
+    /// source gave stays; a link that held nothing else goes. A transaction
+    /// edited into an unpaired transfer still counts as spending or income,
+    /// so it keeps them.
+    #[tokio::test]
+    async fn linked_transfer_legs_drop_their_payee_and_recurring_payment() {
+        for path in ["single", "bulk", "match", "link"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            let (out_type, in_type) = match path {
+                "link" => ("TRANSFER_OUT", "TRANSFER_IN"),
+                _ => ("WITHDRAWAL", "DEPOSIT"),
+            };
+            insert_transfer_activity(&mut conn, "out", "acc-a", out_type, None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", in_type, None, None);
+            insert_payee_link(&mut conn, "out", Some("CAFE 3021"));
+            insert_payee_link(&mut conn, "in", None);
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            match path {
+                "single" => {
+                    for update in updates {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    repo.bulk_mutate_activities(Vec::new(), updates, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                "match" => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                }
+                _ => {
+                    repo.link_transfer_activities("out".to_string(), "in".to_string())
+                        .await
+                        .expect("link");
+                }
+            }
+
+            let links = payee_links(&mut conn);
+            let kept = || {
+                Some((
+                    Some("payee-cafe".to_string()),
+                    Some("sub-cafe".to_string()),
+                    None,
+                ))
+            };
+            if matches!(path, "single" | "bulk") {
+                let with_name =
+                    kept().map(|(payee, sub, _)| (payee, sub, Some("CAFE 3021".into())));
+                assert_eq!(links.get("out").cloned(), with_name, "{path}");
+                assert_eq!(links.get("in").cloned(), kept(), "{path}");
+            } else {
+                assert_eq!(
+                    links.get("out"),
+                    Some(&(None, None, Some("CAFE 3021".to_string()))),
+                    "{path}"
+                );
+                assert_eq!(links.get("in"), None, "{path}");
+            }
+        }
+    }
+
+    /// Linking legs as a transfer pauses an active recurring payment that a
+    /// leg paid, so it stops counting and being late. One already cancelled,
+    /// and one whose payment is not linked, keep their status, as does one
+    /// whose leg is only edited into an unpaired transfer.
+    #[tokio::test]
+    async fn linking_a_transfer_pauses_the_recurring_payment_its_leg_paid() {
+        use crate::schema::spending_subscriptions;
+        for path in ["single", "bulk", "match", "link"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            let (out_type, in_type) = match path {
+                "link" => ("TRANSFER_OUT", "TRANSFER_IN"),
+                _ => ("WITHDRAWAL", "DEPOSIT"),
+            };
+            insert_transfer_activity(&mut conn, "out", "acc-a", out_type, None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", in_type, None, None);
+            insert_transfer_activity(&mut conn, "gym", "acc-a", "WITHDRAWAL", None, None);
+            for (id, status) in [
+                ("sub-cafe", "active"),
+                ("sub-old", "cancelled"),
+                ("sub-gym", "active"),
+            ] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_subscriptions (id,payee_id,direction,currency,cadence,anchor_date,expected_amount,status,created_at,updated_at) VALUES ('{id}','payee-cafe','outflow','USD','monthly','2024-01-15','100','{status}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("subscription");
+            }
+            insert_payee_link(&mut conn, "out", None);
+            for (activity_id, subscription_id) in [("in", "sub-old"), ("gym", "sub-gym")] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_activity_payees (activity_id,payee_id,source,subscription_id,created_at,updated_at) VALUES ('{activity_id}','payee-cafe','manual','{subscription_id}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("payee link");
+            }
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            match path {
+                "single" => {
+                    for update in updates {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    repo.bulk_mutate_activities(Vec::new(), updates, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                "match" => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                }
+                _ => {
+                    repo.link_transfer_activities("out".to_string(), "in".to_string())
+                        .await
+                        .expect("link");
+                }
+            }
+
+            let statuses: HashMap<String, String> = spending_subscriptions::table
+                .select((spending_subscriptions::id, spending_subscriptions::status))
+                .load::<(String, String)>(&mut conn)
+                .expect("subscriptions")
+                .into_iter()
+                .collect();
+            let cafe = if matches!(path, "single" | "bulk") {
+                "active"
+            } else {
+                "paused"
+            };
+            assert_eq!(statuses["sub-cafe"], cafe, "{path}");
+            assert_eq!(statuses["sub-old"], "cancelled", "{path}");
+            assert_eq!(statuses["sub-gym"], "active", "{path}");
+        }
     }
 
     #[tokio::test]
@@ -7138,6 +7451,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
@@ -7198,6 +7512,7 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
                 unlink_transfer_pair_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
@@ -7237,6 +7552,7 @@ mod tests {
         insert_transfer_activity(&mut conn, "bank-out", "bank", "WITHDRAWAL", None, None);
         let internal = Some(r#"{"flow":{"is_external":false}}"#.to_string());
         let retype = |id: &str, account_id: &str, activity_type: &str| ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: id.to_string(),
@@ -7322,6 +7638,7 @@ mod tests {
         );
 
         repo.update_activity(ActivityUpdate {
+            description: None,
             unlink_transfer_pair_id: None,
             split_review: None,
             id: "card-credit".to_string(),
@@ -8332,8 +8649,629 @@ mod tests {
         assert_eq!(rows[0].3.as_deref(), Some("txn-1"));
         assert_eq!(rows[0].4.as_deref(), Some("idemp-2"));
     }
+    fn described_deposit(id: &str, description: Option<&str>) -> NewActivity {
+        let mut activity = qa_floor_new_activity("DEPOSIT");
+        activity.id = Some(id.to_string());
+        activity.quantity = None;
+        activity.unit_price = None;
+        activity.amount = Some(Decimal::new(1240, 2));
+        activity.source_system = Some("CSV".to_string());
+        activity.notes = Some("My note".to_string());
+        activity.description = description.map(str::to_string);
+        activity
+    }
+
+    fn stored_description(conn: &mut SqliteConnection, id: &str) -> Option<String> {
+        activities::table
+            .find(id)
+            .select(activities::description)
+            .first::<Option<String>>(conn)
+            .expect("activity description")
+    }
+
+    /// Every create path stores the source's payee name, under the ID the
+    /// activity gets and with Spending never turned on, and sends it after the
+    /// activity. Edits and a source's upsert keep it.
+    #[tokio::test]
+    async fn every_create_path_stores_the_imported_payee_name() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let paid = |id: &str, payee: Option<&str>| NewActivity {
+            payee: payee.map(str::to_string),
+            ..described_deposit(id, None)
+        };
+
+        let single = repo
+            .create_activity(paid("single", Some(" Café  Nero ")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(vec![paid("bulk", Some("TESCO"))], Vec::new(), Vec::new())
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                paid("import", Some("ACME")),
+                paid("blank", Some("  ")),
+                paid("none", None),
+            ])
+            .await
+            .expect("import create");
+        let import = imported[0].id.clone();
+
+        type Link = (String, Option<String>, Option<String>, String);
+        let links = |conn: &mut SqliteConnection| -> HashMap<String, Link> {
+            spending_activity_payees::table
+                .select((
+                    spending_activity_payees::activity_id,
+                    spending_activity_payees::payee_id,
+                    spending_activity_payees::imported_name,
+                    spending_activity_payees::source,
+                ))
+                .load::<Link>(conn)
+                .expect("payee rows")
+                .into_iter()
+                .map(|row| (row.0.clone(), row))
+                .collect()
+        };
+        let stored = links(&mut conn);
+        assert_eq!(stored.len(), 3, "a blank name and no name store nothing");
+        for (id, name) in [
+            (&single, " Café  Nero "),
+            (&bulk, "TESCO"),
+            (&import, "ACME"),
+        ] {
+            assert_eq!(
+                stored[id],
+                (id.clone(), None, Some(name.to_string()), "import".into())
+            );
+            let sent = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(id))
+                .order(diesel::dsl::sql::<diesel::sql_types::BigInt>("rowid"))
+                .select((sync_outbox::entity, sync_outbox::payload))
+                .load::<(String, String)>(&mut conn)
+                .expect("outbox");
+            let entities: Vec<&str> = sent.iter().map(|(entity, _)| entity.as_str()).collect();
+            assert_eq!(entities.len(), 2, "{entities:?}");
+            assert!(entities[0].contains("activity") && !entities[0].contains("payee"));
+            assert!(entities[1].contains("spending_activity_payee"));
+            assert!(!sent[0].1.contains("payee"), "not an activity column");
+            assert!(sent[1].1.contains(name));
+        }
+
+        // An edit and a source's upsert know nothing of the name.
+        let mut edit: ActivityUpdate = serde_json::from_value(serde_json::json!({
+            "id": single, "accountId": "acc-floor", "activityType": "DEPOSIT",
+            "activityDate": "2024-03-01T00:00:00Z", "currency": "USD", "amount": "12.40",
+            "comment": "Edited", "description": "Edited text"
+        }))
+        .expect("update");
+        repo.update_activity(edit.clone()).await.expect("edit");
+        edit.id = bulk.clone();
+        repo.bulk_mutate_activities(Vec::new(), vec![edit], Vec::new())
+            .await
+            .expect("bulk edit");
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(links(&mut conn), stored);
+        assert_eq!(
+            repo.imported_payee_names(&[bulk.clone(), imported[1].id.clone()])
+                .expect("names"),
+            HashMap::from([(bulk.clone(), "TESCO".to_string())])
+        );
+
+        // A name too long to store creates nothing.
+        let too_long = "é".repeat(wealthfolio_core::activities::MAX_PAYEE_NAME_CHARS + 1);
+        let before: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert!(repo
+            .create_activities(vec![paid("ok", None), paid("long", Some(&too_long))])
+            .await
+            .is_err());
+        assert!(repo
+            .create_activity(paid("long", Some(&too_long)))
+            .await
+            .is_err());
+        let after: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert_eq!(after, before);
+    }
+
+    /// The description is stored by every create path. A write that leaves it
+    /// out keeps it: an edit, a bulk edit, or a source's upsert.
+    #[tokio::test]
+    async fn every_create_path_stores_the_description_and_writes_without_one_keep_it() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        // Each path assigns its own ids.
+        let single = repo
+            .create_activity(described_deposit("single", Some("CARD TESCO 3021")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(
+                vec![described_deposit("bulk", Some("DD BRITISH GAS"))],
+                Vec::new(),
+                Vec::new(),
+            )
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                described_deposit("import", Some("FPI SALARY ACME")),
+                described_deposit("blank", Some("  ")),
+            ])
+            .await
+            .expect("import create");
+        let (import, blank) = (imported[0].id.clone(), imported[1].id.clone());
+
+        assert_eq!(
+            stored_description(&mut conn, &single).as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &blank),
+            None,
+            "blank means none"
+        );
+
+        let edit = |id: &str| ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some(Some("Edited note".to_string())),
+            fx_rate: None,
+            metadata: None,
+        };
+        let updated = repo.update_activity(edit(&single)).await.expect("edit");
+        assert_eq!(updated.notes.as_deref(), Some("Edited note"));
+        assert_eq!(updated.description.as_deref(), Some("CARD TESCO 3021"));
+        repo.bulk_mutate_activities(Vec::new(), vec![edit(&bulk)], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+
+        // Reads carry it, and the edit's sync payload carries the stored text.
+        let found = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(vec![single.clone()]),
+            )
+            .expect("search");
+        assert_eq!(
+            found.data[0].description.as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(found.data[0].comment.as_deref(), Some("Edited note"));
+        // The keyword filter reads the description as well as the note.
+        let by_text = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                Some("TESCO".to_string()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("keyword search");
+        assert_eq!(
+            by_text
+                .data
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            [single.as_str()]
+        );
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&single))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert!(payloads.iter().all(|payload| {
+            let payload: serde_json::Value = serde_json::from_str(payload).expect("outbox JSON");
+            payload
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                == Some("CARD TESCO 3021")
+        }));
+        assert!(!payloads.is_empty());
+    }
+
+    fn insert_csv_import_run(conn: &mut SqliteConnection, id: &str, summary: Option<&str>) {
+        diesel::sql_query(
+            "INSERT INTO import_runs (id, account_id, source_system, run_type, mode, status, \
+             started_at, review_mode, summary, created_at, updated_at) \
+             VALUES (?, 'acc-floor', 'csv', 'IMPORT', 'INCREMENTAL', 'APPLIED', \
+             '2026-01-01T00:00:00Z', 'NEVER', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(summary)
+        .execute(conn)
+        .expect("insert import run");
+    }
+
+    /// The app writes runs through the Connect model. The flag must survive it
+    /// when the run is created, completed, read back and saved again, or each
+    /// new import would pass for one from before descriptions.
+    #[tokio::test]
+    async fn an_import_run_keeps_description_keys_through_the_app_adapter() {
+        use crate::sync::ImportRunRepository;
+        use wealthfolio_connect::CoreImportRunRepositoryAdapter;
+        use wealthfolio_core::activities::{
+            ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunSummary, ImportRunType,
+            ReviewMode,
+        };
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer.clone());
+        let runs = CoreImportRunRepositoryAdapter::new(Arc::new(ImportRunRepository::new(
+            pool.clone(),
+            writer,
+        )));
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        let mut run = ImportRun::new(
+            "acc-floor".to_string(),
+            "CSV".to_string(),
+            ImportRunType::Import,
+            ImportRunMode::Incremental,
+            ReviewMode::Never,
+        );
+        run.summary = Some(ImportRunSummary {
+            description_keys: true,
+            ..ImportRunSummary::default()
+        });
+        let run_id = run.id.clone();
+        runs.create(run.clone()).await.expect("create run");
+        let mut row = described_deposit("x", Some("CARD TESCO 3021"));
+        row.import_run_id = Some(run_id.clone());
+        let ids = vec![repo.create_activity(row).await.expect("create").id];
+        let is_legacy = || {
+            !repo
+                .imported_before_description(&ids)
+                .expect("legacy lookup")
+                .is_empty()
+        };
+        assert!(!is_legacy(), "created");
+
+        run.complete();
+        runs.update(run).await.expect("complete run");
+        assert!(!is_legacy(), "completed");
+        let stored = runs.get_by_id(&run_id).expect("read").expect("run");
+        runs.update(stored).await.expect("save again");
+        assert!(!is_legacy(), "saved again");
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&run_id))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("run outbox");
+        assert!(!payloads.is_empty());
+        assert!(payloads
+            .iter()
+            .all(|payload| payload.contains("descriptionKeys")));
+    }
+
+    /// Only CSV rows whose import run predates `descriptionKeys`, or that have
+    /// no run, as imports stored them before runs were linked, are eligible
+    /// for the notes hint. The run travels with the row, so a device that
+    /// upgraded after the import answers the same way, and edits keep it.
+    #[tokio::test]
+    async fn only_csv_rows_from_runs_without_description_keys_are_legacy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        // An import by an older app, and one by this app on another device,
+        // synced here after this device upgraded.
+        insert_csv_import_run(&mut conn, "run-old", Some(r#"{"fetched":2,"inserted":2}"#));
+        insert_csv_import_run(
+            &mut conn,
+            "run-new",
+            Some(r#"{"fetched":1,"descriptionKeys":true}"#),
+        );
+
+        let mut ids = Vec::new();
+        for (source, run) in [
+            ("CSV", Some("run-old")),
+            ("MANUAL", Some("run-old")),
+            ("CSV", Some("run-new")),
+            ("CSV", None),
+            ("MANUAL", None),
+        ] {
+            let mut row = described_deposit("x", None);
+            row.source_system = Some(source.to_string());
+            row.import_run_id = run.map(str::to_string);
+            ids.push(repo.create_activity(row).await.expect("create").id);
+        }
+        let legacy = repo
+            .imported_before_description(&ids)
+            .expect("legacy lookup");
+        assert_eq!(legacy, HashSet::from([ids[0].clone(), ids[3].clone()]));
+
+        // An edit changes neither answer.
+        let mut edit = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: ids[0].clone(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some(Some("Edited".to_string())),
+            fx_rate: None,
+            metadata: None,
+        };
+        repo.update_activity(edit.clone()).await.expect("edit old");
+        edit.id = ids[2].clone();
+        repo.update_activity(edit).await.expect("edit new");
+        assert_eq!(
+            repo.imported_before_description(&ids)
+                .expect("legacy lookup"),
+            HashSet::from([ids[0].clone(), ids[3].clone()])
+        );
+    }
+
+    /// The migration's outbox statement matches the events the app writes: a
+    /// pending create an older app wrote, without the description, gains it.
+    #[tokio::test]
+    async fn the_description_migration_updates_pending_activity_events() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("x", None);
+        row.notes = Some("CARD TESCO 3021".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        // As the migration's copy leaves an imported row.
+        diesel::update(activities::table.find(&id))
+            .set(activities::description.eq("CARD TESCO 3021"))
+            .execute(&mut conn)
+            .expect("copy");
+        // Apps before the field wrote no description.
+        diesel::sql_query(
+            "UPDATE sync_outbox SET payload = json_remove(payload, '$.description') \
+             WHERE entity_id = ?",
+        )
+        .bind::<diesel::sql_types::Text, _>(&id)
+        .execute(&mut conn)
+        .expect("older app's event");
+
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        diesel::sql_query(&UP[UP.find("UPDATE sync_outbox").expect("outbox update")..])
+            .execute(&mut conn)
+            .expect("outbox update");
+
+        let payload: String = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&id))
+            .select(sync_outbox::payload)
+            .first(&mut conn)
+            .expect("pending event");
+        let payload: serde_json::Value = serde_json::from_str(&payload).expect("JSON");
+        assert_eq!(payload["description"], "CARD TESCO 3021");
+        assert_eq!(payload["notes"], "CARD TESCO 3021");
+    }
+
+    /// An edit replaces or clears the description, alone or in bulk, and syncs
+    /// what it stored: a cleared one as "", which an older event cannot be
+    /// mistaken for. The stored key is the import's, and stays.
+    #[tokio::test]
+    async fn an_edited_or_cleared_description_is_stored_and_synced_with_its_key_unchanged() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("edited", Some("CARD TESCO 3021"));
+        row.idempotency_key = Some("import-key".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        let edit = |description: &str| -> ActivityUpdate {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": "acc-floor",
+                "activityType": "DEPOSIT",
+                "activityDate": "2024-03-01T00:00:00Z",
+                "currency": "USD",
+                "description": description,
+            }))
+            .expect("description-only update")
+        };
+        let last_payload = |conn: &mut SqliteConnection| {
+            let payloads = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(&id))
+                .select(sync_outbox::payload)
+                .load::<String>(conn)
+                .expect("outbox");
+            payloads
+                .iter()
+                .map(|payload| {
+                    serde_json::from_str::<serde_json::Value>(payload).expect("outbox JSON")
+                })
+                .max_by_key(|payload| payload["updated_at"].as_str().map(str::to_string))
+                .expect("payload")
+        };
+
+        repo.update_activity(edit("Tesco")).await.expect("edit");
+        let assert_stored = |description: &str| {
+            let stored = repo.get_activity(&id).expect("read edited activity");
+            assert_eq!(stored.description.as_deref(), Some(description));
+            assert_eq!(stored.notes.as_deref(), Some("My note"));
+            assert_eq!(stored.idempotency_key.as_deref(), Some("import-key"));
+        };
+        assert_stored("Tesco");
+        assert_eq!(last_payload(&mut conn)["description"], "Tesco");
+
+        let bulk = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("Tesco Express")], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert!(bulk.errors.is_empty());
+        assert_stored("Tesco Express");
+
+        let cleared = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("  ")], Vec::new())
+            .await
+            .expect("bulk clear")
+            .updated
+            .remove(0);
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.idempotency_key.as_deref(), Some("import-key"));
+        assert_eq!(last_payload(&mut conn)["description"], "");
+        let stored = repo.get_activity(&id).expect("read bulk update");
+        assert_eq!(stored.description, None);
+        assert_eq!(stored.notes.as_deref(), Some("My note"));
+    }
+
+    /// A manual activity without a description still sends the field, so a
+    /// receiver does not take it for an older app's create. Older apps never
+    /// get it: the cloud stops their download before this sync version.
+    #[tokio::test]
+    async fn a_manual_activity_payload_sends_an_empty_description() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut manual = described_deposit("manual", None);
+        manual.source_system = None;
+        let manual = repo.create_activity(manual).await.expect("create").id;
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&manual))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert_eq!(payloads.len(), 1);
+        let payload: serde_json::Value = serde_json::from_str(&payloads[0]).expect("outbox JSON");
+        assert_eq!(payload.get("description"), Some(&serde_json::Value::Null));
+        assert!(payload.get("notes").is_some());
+    }
+
     fn qa_floor_new_activity(activity_type: &str) -> NewActivity {
         NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-floor".to_string(),
             asset: None,

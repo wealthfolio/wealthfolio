@@ -239,7 +239,7 @@ fn row(source_row: usize, statement: &OfxStatement, transaction: &OfxTransaction
         amount: amount.map(|(_, magnitude)| magnitude),
         currency: transaction_currency(statement, transaction),
         account: Some(statement.account_reference().to_string()),
-        comment: comment(transaction),
+        description: description(transaction),
         source_record_id: statement.source_record_id(&transaction.fitid),
         ..StatementRow::default()
     }
@@ -330,7 +330,7 @@ fn kind_for(
 const REFUND: &str = "REFUND";
 
 /// The payee and memo, the memo left out when it repeats the payee.
-fn comment(transaction: &OfxTransaction) -> Option<String> {
+fn description(transaction: &OfxTransaction) -> Option<String> {
     let name = transaction.name.as_deref().map(str::trim).unwrap_or("");
     let memo = transaction.memo.as_deref().map(str::trim).unwrap_or("");
     let text = match (name.is_empty(), memo.is_empty()) {

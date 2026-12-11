@@ -10,7 +10,7 @@ use crate::context::ServiceContext;
 use crate::events::{BROKER_SYNC_COMPLETE, BROKER_SYNC_ERROR, BROKER_SYNC_START};
 use wealthfolio_connect::{
     acquire_broker_sync_guard, broker::BrokerApiClient, fetch_subscription_plans_public,
-    BrokerAccount, BrokerConnection, BrokerSyncRunGuard, PlansResponse, Platform, SyncConfig,
+    BrokerAccount, BrokerConnection, BrokerSyncRunGuard, PlansResponse, SyncConfig,
     SyncOrchestrator, SyncProgressPayload, SyncProgressReporter, SyncResult, UserInfo,
 };
 
@@ -254,16 +254,6 @@ pub async fn get_synced_accounts(
         .sync_service()
         .get_synced_accounts()
         .map_err(|e| format!("Failed to get synced accounts: {}", e))
-}
-
-/// Get all platforms
-#[tauri::command]
-pub async fn get_platforms(state: ConnectAccess) -> Result<Vec<Platform>, String> {
-    let context = state.context()?;
-    context
-        .sync_service()
-        .get_platforms()
-        .map_err(|e| format!("Failed to get platforms: {}", e))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

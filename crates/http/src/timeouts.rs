@@ -179,6 +179,12 @@ mod tests {
                 vec!["/holdings", "/holdings/query"],
                 270_000,
             ),
+            ("list_entity_images", vec!["/entity-images"], 270_000),
+            (
+                "set_entity_image",
+                vec!["/entity-images/asset/logo/asset-1"],
+                270_000,
+            ),
             (
                 "get_retirement_overview",
                 vec!["/goals/id/retirement/overview"],

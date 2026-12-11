@@ -101,6 +101,10 @@ pub struct InterpretedActivity {
     pub currency: Option<String>,
     /// The statement's account reference, as written; review resolves it.
     pub account_id: Option<String>,
+    /// The statement's text, as the source gives it.
+    pub description: Option<String>,
+    /// The payee's name, as the source gives it.
+    pub payee: Option<String>,
     pub comment: Option<String>,
     pub is_external: Option<bool>,
     /// The source's id for the row, such as an OFX transaction id scoped by
@@ -373,6 +377,8 @@ pub fn to_activity_import(
         tax: decimal(row.tax, "tax", &mut invalid),
         amount: decimal(row.amount, "amount", &mut invalid),
         comment: row.comment,
+        description: row.description,
+        payee: row.payee,
         // The statement's reference; review maps it to an account.
         account_id: row.account,
         account_name: None,
@@ -433,6 +439,8 @@ impl InterpretedActivity {
             fx_rate: activity.fx_rate,
             currency: non_empty(activity.currency),
             account_id: activity.account_id,
+            description: activity.description,
+            payee: activity.payee,
             comment: activity.comment,
             is_external: activity.is_external,
             source_record_id: activity.source_record_id,
@@ -653,7 +661,9 @@ mod tests {
                 "fxRate": null,
                 "currency": "USD",
                 "accountId": "000123456789",
-                "comment": "ACME PAYROLL - Salary & bonus",
+                "description": "ACME PAYROLL - Salary & bonus",
+                "payee": null,
+                "comment": null,
                 "isExternal": null,
                 "sourceRecordId": "ofx:bank:021000021:000123456789:202601050001"
             })
@@ -792,7 +802,7 @@ mod tests {
         assert_eq!(activities[1]["activityType"], "BUY");
         assert_eq!(activities[1]["amount"], "1205.00");
         assert_eq!(activities[1]["accountId"], "WK0000001CAD");
-        assert_eq!(activities[1]["comment"], "Vanguard S&P 500 Index ETF");
+        assert_eq!(activities[1]["description"], "Vanguard S&P 500 Index ETF");
         assert_eq!(activities[2]["activityType"], "TRANSFER_OUT");
         assert_eq!(activities[2]["subtype"], "FxExchange");
         assert_eq!(activities[2]["isExternal"], false);
@@ -959,7 +969,7 @@ mod tests {
             let statement = interpret_schwab(&content);
             let buy = &statement.activities[0];
             assert_eq!(buy.activity_type.as_deref(), Some("BUY"));
-            assert_eq!(buy.comment.as_deref(), Some("SOCIÉTÉ SAMPLE…"));
+            assert_eq!(buy.description.as_deref(), Some("SOCIÉTÉ SAMPLE…"));
             assert_eq!(buy.amount, Some(Decimal::new(150000, 2)));
         }
     }
@@ -1072,6 +1082,20 @@ mod tests {
                     let (Value::Object(got), Value::Object(want)) = (got, want) else {
                         unreachable!("rows are objects");
                     };
+                    // The converter predates notes: the templates map the
+                    // statement's text as the comment, which now fills the
+                    // description, kept as the file gives it where the
+                    // comment was trimmed.
+                    let mut want = want.clone();
+                    if let Some(text) = want.remove("comment") {
+                        want.insert("description".to_string(), text);
+                    }
+                    let want = &want;
+                    let mut got = got.clone();
+                    if let Some(Value::String(text)) = got.get_mut("description") {
+                        *text = text.trim().to_string();
+                    }
+                    let got = &got;
                     let keys: std::collections::BTreeSet<&String> =
                         got.keys().chain(want.keys()).collect();
                     for key in keys {

@@ -113,8 +113,8 @@ export * from "../shared/taxonomies";
 export * from "../shared/alternative-assets";
 export * from "../shared/exports";
 
-// Asset Logo Commands
-export * from "../shared/asset-logos";
+// Entity Image Commands
+export * from "../shared/entity-images";
 
 // Contribution Limits Commands
 export * from "../shared/contribution-limits";
@@ -130,6 +130,9 @@ export * from "../shared/secrets";
 
 // Addon Network Commands
 export * from "../shared/addon-network";
+
+// Institution Commands
+export * from "../shared/institutions";
 
 // Connect Commands (Broker + Device Sync + Auth)
 export * from "../shared/connect";

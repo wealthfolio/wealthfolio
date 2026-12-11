@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Activity } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import type { BrokerConnection, BrokerConnectionBrokerage } from "../types";
 import { AccountReviewList } from "./account-review-list";
 
@@ -50,7 +50,11 @@ const dismissToast = vi.spyOn(toast, "dismiss");
 const successToast = vi.spyOn(toast, "success");
 const SYNC_STARTING = { description: "Starting sync with your selected settings..." };
 
-function renderList(accounts: Account[], connections?: BrokerConnection[], platforms?: Platform[]) {
+function renderList(
+  accounts: Account[],
+  connections?: BrokerConnection[],
+  platforms?: Institution[],
+) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <AccountReviewList

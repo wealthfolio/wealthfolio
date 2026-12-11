@@ -53,7 +53,7 @@ vi.mock("@/adapters", () => {
 });
 vi.mock("@/context/portfolio-sync-context", () => ({ usePortfolioSyncOptional: () => null }));
 vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
-vi.mock("@/lib/asset-logo-registry", () => ({ assetLogoRegistry: { reset: vi.fn() } }));
+vi.mock("@/lib/entity-image-registry", () => ({ entityImageRegistry: { reset: vi.fn() } }));
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mocks.navigate,
   useLocation: () => ({ pathname: mocks.pathname }),

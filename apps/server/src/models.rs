@@ -116,7 +116,7 @@ pub struct AccountUpdate {
     pub account_type: String,
     #[serde(
         default,
-        deserialize_with = "core_accounts::deserialize_account_group",
+        deserialize_with = "core_accounts::deserialize_nullable_string",
         skip_serializing_if = "Option::is_none"
     )]
     pub group: Option<Option<String>>,
@@ -124,7 +124,12 @@ pub struct AccountUpdate {
     pub is_active: bool,
     pub is_archived: Option<bool>,
     pub tracking_mode: Option<String>,
-    pub platform_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "core_accounts::deserialize_nullable_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub platform_id: Option<Option<String>>,
     pub account_number: Option<String>,
     pub meta: Option<String>,
     pub provider: Option<String>,
@@ -173,5 +178,22 @@ mod tests {
         assert_eq!(read(body.clone()), Some(None));
         body["group"] = serde_json::json!("Retirement");
         assert_eq!(read(body), Some(Some("Retirement".to_string())));
+    }
+
+    #[test]
+    fn account_update_platform_preserves_presence() {
+        let mut body = serde_json::json!({
+            "name": "Checking", "accountType": "CASH",
+            "isDefault": false, "isActive": true
+        });
+        let read = |value| {
+            let update = serde_json::from_value::<AccountUpdate>(value).unwrap();
+            wealthfolio_core::accounts::AccountUpdate::from(update).platform_id
+        };
+        assert_eq!(read(body.clone()), None);
+        body["platformId"] = serde_json::Value::Null;
+        assert_eq!(read(body.clone()), Some(None));
+        body["platformId"] = serde_json::json!("bank-a");
+        assert_eq!(read(body), Some(Some("bank-a".to_string())));
     }
 }

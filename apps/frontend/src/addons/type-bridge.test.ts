@@ -664,6 +664,14 @@ describe("Addon Type Bridge", () => {
       const mockList = vi.fn().mockResolvedValue([
         { ...savedRule, id: ownId },
         { ...savedRule, id: otherAddonId },
+        // A rule the user changed to match a payee, which the SDK cannot show.
+        {
+          ...savedRule,
+          id: `${ownId}-payee`,
+          matchType: "payee",
+          pattern: "",
+          matchPayeeId: "payee-1",
+        },
         // A non-addon rule (e.g. from Wealthfolio's own rules UI) — excluded by prefix.
         { ...savedRule, id: "manual-rule" },
       ]);
@@ -896,6 +904,27 @@ describe("Spending integration grant separation", () => {
 });
 
 describe("addon activity update payload boundary", () => {
+  it("forwards description-only edits without adding notes", async () => {
+    const updateActivity = vi.fn();
+    const saveActivities = vi.fn();
+    const api = createSDKHostAPIBridge({
+      updateActivity,
+      saveActivities,
+    } as unknown as InternalHostAPI);
+    const update = {
+      id: "a",
+      accountId: "account",
+      activityType: "DEPOSIT",
+      activityDate: "2026-04-01",
+      currency: "USD",
+      description: "Corrected bank text",
+    };
+    await api.activities.update(update);
+    await api.activities.saveMany({ updates: [update] });
+    expect(updateActivity.mock.calls[0][0]).toStrictEqual(update);
+    expect(saveActivities.mock.calls[0][0]).toStrictEqual({ updates: [update] });
+  });
+
   it.each(["update", "array", "object"] as const)(
     "does not forward native controls through %s with only that method granted",
     async (shape) => {
@@ -924,6 +953,7 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
+        description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
         unlinkTransferPairId: "b",
@@ -955,6 +985,7 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
+        description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
       });
@@ -994,6 +1025,7 @@ describe("addon import rows", () => {
       { ...base, comment: "Absent fields" },
       { ...base, sourceRecordId: null, metadata: null, comment: "Null fields" },
       { ...base, sourceRecordId: "empty-details", metadata: {} },
+      { ...base, sourceRecordId: "card-9", description: "CARD 1234 COFFEE", payee: "Coffee Club" },
     ];
 
     const checked = await api.activities.checkImport(rows as never);
@@ -1011,6 +1043,12 @@ describe("addon import rows", () => {
         sourceRecordId: "addon:statement-importer:empty-details",
         metadata: { addons: { "statement-importer": {} } },
       },
+      {
+        ...base,
+        sourceRecordId: "addon:statement-importer:card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ];
     expect(checkActivitiesImport.mock.calls[0][0].activities).toEqual(sent);
     expect(checked).toEqual([
@@ -1019,6 +1057,13 @@ describe("addon import rows", () => {
       { ...base, isValid: true, comment: "Absent fields" },
       { ...base, isValid: true, comment: "Null fields" },
       { ...base, isValid: true, sourceRecordId: "empty-details", metadata: {} },
+      {
+        ...base,
+        isValid: true,
+        sourceRecordId: "card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ]);
 
     const result = await api.activities.import(checked);
@@ -1033,14 +1078,15 @@ describe("addon import rows", () => {
 it("preserves SDK update values, legacy aliases, and bulk create/delete requests", async () => {
   const updateActivity = vi.fn().mockResolvedValue({ id: "a" });
   const saveActivities = vi.fn().mockResolvedValue({ updated: [] });
+  const createActivity = vi.fn().mockResolvedValue({ id: "c" });
   const api = createSDKHostAPIBridge(
-    { updateActivity, saveActivities } as unknown as InternalHostAPI,
+    { updateActivity, saveActivities, createActivity } as unknown as InternalHostAPI,
     "addon",
     createPermissionGuard("addon", [
       {
         category: "activities",
         purpose: "Manage transactions",
-        functions: ["update", "saveMany"].map((name) => ({
+        functions: ["create", "update", "saveMany"].map((name) => ({
           name,
           isDeclared: true,
           isDetected: false,
@@ -1078,10 +1124,22 @@ it("preserves SDK update values, legacy aliases, and bulk create/delete requests
       activityDate: "2026-04-01",
       currency: "USD",
       amount: "5",
+      description: "CARD 1234 COFFEE CLUB",
+      payee: "Coffee Club",
     },
   ];
   await api.activities.saveMany({ creates, deleteIds: ["old"] });
   expect(saveActivities).toHaveBeenCalledExactlyOnceWith({ creates, deleteIds: ["old"] });
+  // Literal values, so a bridge that dropped them from the shared object fails.
+  expect(saveActivities.mock.calls[0][0].creates[0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
+  await api.activities.create({ ...creates[0] });
+  expect(createActivity.mock.calls[0][0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
 });
 
 describe("allocationTargets namespace", () => {

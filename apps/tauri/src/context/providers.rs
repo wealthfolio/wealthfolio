@@ -18,7 +18,8 @@ use wealthfolio_core::{
     accounts::AccountService,
     activities::{rebuild_pending_final_cash_accounts, run_final_cash_migration, ActivityService},
     addons::AddonService,
-    assets::{AlternativeAssetService, AssetClassificationService, AssetLogoService, AssetService},
+    assets::{AlternativeAssetService, AssetClassificationService, AssetService},
+    entity_images::EntityImageService,
     events::DomainEvent,
     fx::{FxService, FxServiceTrait},
     goals::GoalService,
@@ -47,8 +48,9 @@ use wealthfolio_storage_sqlite::{
     addons::AddonStorageRepository,
     agent::{McpAuditRepository, PatRepository},
     ai_chat::AiChatRepository,
-    assets::{AlternativeAssetRepository, AssetLogoRepository, AssetRepository},
+    assets::{AlternativeAssetRepository, AssetRepository},
     db::{self, write_actor, WriteHandle, WriterTask},
+    entity_images::EntityImageRepository,
     fx::FxRepository,
     goals::GoalRepository,
     health::HealthDismissalRepository,
@@ -338,6 +340,13 @@ async fn build_context(
         activity_events_repo.clone(),
     ));
 
+    let payee_repository = Arc::new(
+        wealthfolio_storage_sqlite::spending::payees::PayeeRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ),
+    );
+
     // Spending: cash_activity_service depends on the activity_repository + spending settings
     //          + the assignments service (so search() can batch-fetch assignments and apply
     //          status/category filters server-side).
@@ -352,6 +361,7 @@ async fn build_context(
             events_service.clone(),
             fx_service.clone(),
             taxonomy_service.clone(),
+            payee_repository.clone(),
         ),
     );
 
@@ -369,8 +379,22 @@ async fn build_context(
             categorization_rules_repo,
             cash_activity_service.clone(),
             activity_taxonomy_assignment_service.clone(),
+            payee_repository.clone(),
         ),
     );
+    let payee_service = Arc::new(wealthfolio_spending::payees::PayeeService::new(
+        payee_repository.clone(),
+    ));
+    let subscription_service = Arc::new(wealthfolio_spending::recurring::SubscriptionService::new(
+        Arc::new(
+            wealthfolio_storage_sqlite::spending::subscriptions::SubscriptionRepository::new(
+                pool.clone(),
+                writer.clone(),
+            ),
+        ),
+        cash_activity_service.clone(),
+        fx_service.clone(),
+    ));
 
     let category_merge_service = Arc::new(
         wealthfolio_spending::category_merge::CategoryMergeService::new(Arc::new(
@@ -420,6 +444,7 @@ async fn build_context(
             events_service.clone(),
             fx_service.clone(),
             activity_events_repo.clone(),
+            payee_repository.clone(),
         ));
 
     // Spending: reconciled period insight (powers the Spending Insight dashboard).
@@ -439,6 +464,7 @@ async fn build_context(
         spending_settings_service.clone(),
         taxonomy_service.clone(),
         fx_service.clone(),
+        payee_repository.clone(),
     ));
 
     // Import run repository for tracking CSV imports
@@ -650,11 +676,9 @@ async fn build_context(
         .with_fx_registration(fx_service.clone(), base_currency.clone()),
     );
 
-    let asset_logo_repository = Arc::new(AssetLogoRepository::new(pool.clone(), writer.clone()));
-    let asset_logo_service = Arc::new(AssetLogoService::new(
-        asset_logo_repository,
-        asset_repository.clone(),
-    ));
+    let entity_image_service = Arc::new(EntityImageService::new(Arc::new(
+        EntityImageRepository::new(pool.clone(), writer.clone()),
+    )));
 
     let sync_service = Arc::new(
         BrokerSyncService::new(
@@ -738,6 +762,8 @@ async fn build_context(
         alternative_asset_service.clone(),
         allocation_target_service.clone(),
         drift_service.clone(),
+        payee_service.clone(),
+        subscription_service.clone(),
     ));
     let agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
         ai_environment.clone();
@@ -810,6 +836,8 @@ async fn build_context(
                     budget_service.clone(),
                     spending_analytics_service.clone(),
                     categorization_rules_service.clone(),
+                    payee_repository,
+                    spending_settings_service.clone(),
                 ),
             ),
             base_currency: base_currency.clone(),
@@ -856,7 +884,7 @@ async fn build_context(
             net_worth_service,
             sync_service,
             alternative_asset_service,
-            asset_logo_service,
+            entity_image_service,
             taxonomy_service,
             connect_service,
             ai_provider_service,
@@ -875,6 +903,8 @@ async fn build_context(
             spending_settings_service,
             cash_activity_service,
             categorization_rules_service,
+            payee_service,
+            subscription_service,
             events_service,
             budget_service,
             category_merge_service,

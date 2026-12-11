@@ -219,6 +219,7 @@
   },
   "deviceStatus": {
     "syncError": "同步错误",
+    "updateNeeded": "需要更新",
     "syncPaused": "同步已暂停",
     "upToDate": "已是最新",
     "syncing": "同步中"

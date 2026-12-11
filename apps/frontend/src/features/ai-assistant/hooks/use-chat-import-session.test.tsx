@@ -83,7 +83,9 @@ async function fakeInterpretStatement(
         fxRate: null,
         currency: cell(row, "currency"),
         accountId: cell(row, "account"),
-        comment: cell(row, "comment"),
+        description: cell(row, "description"),
+        payee: cell(row, "payee"),
+        comment: cell(row, "notes"),
         isExternal: null,
       };
     }),
@@ -296,6 +298,56 @@ describe("useChatImportSession", () => {
       "CSV_ACTIVITY",
     );
     expect(adapterMocks.saveAccountImportMapping).not.toHaveBeenCalled();
+  });
+
+  it("keeps a row matched to a stored activity in the check and the import", async () => {
+    adapterMocks.parseStatement.mockResolvedValue({
+      headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
+      rows: [
+        ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+        ["2024-01-15", "NEWCO", "2", "10", "Buy"],
+      ],
+      detectedConfig: {
+        defaultCurrency: "USD",
+        dateFormat: "auto",
+        decimalSeparator: ".",
+        thousandsSeparator: ",",
+      },
+      errors: [],
+      rowCount: 2,
+    });
+    // The backend matches the first row to a stored activity; the second
+    // stays importable only while the first is in the batch.
+    adapterMocks.checkActivitiesImport.mockImplementation(
+      ({ activities }: { activities: { lineNumber?: number }[] }) =>
+        activities.map((activity) =>
+          activity.lineNumber === 1
+            ? {
+                ...activity,
+                isValid: true,
+                duplicateOfId: "stored-1",
+                warnings: { _duplicate: ["Duplicate activity already exists"] },
+              }
+            : { ...activity, isValid: true },
+        ),
+    );
+
+    const { result } = renderHook(() => useChatImportSession({ mapping }), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await waitFor(() => expect(result.current.drafts[0]?.status).toBe("duplicate"));
+
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    const checked = adapterMocks.checkActivitiesImport.mock.calls.at(-1)?.[0].activities;
+    expect(checked.map((row: { lineNumber?: number }) => row.lineNumber)).toEqual([1, 2]);
+    const imported = adapterMocks.importActivities.mock.calls[0][0].activities;
+    expect(imported.map((row: { lineNumber?: number }) => row.lineNumber)).toEqual([1, 2]);
+    // The matched row is sent as a duplicate, not forced in.
+    expect(imported[0]).toMatchObject({ isValid: false, forceImport: false });
   });
 
   it("saves the repaired mapping used for a successful chat import", async () => {
@@ -550,14 +602,15 @@ describe("useChatImportSession", () => {
       result.current.setAccountId("card-1");
     });
 
-    await waitFor(() => expect(result.current.drafts[0]?.comment).toBe("Starbucks"));
+    await waitFor(() => expect(result.current.drafts[0]?.payee).toBe("Starbucks"));
 
     expect(result.current.importProfile.kind).toBe("transaction");
     expect(result.current.drafts[0]).toMatchObject({
       accountId: "card-1",
       activityType: ActivityType.WITHDRAWAL,
       symbol: undefined,
-      comment: "Starbucks",
+      payee: "Starbucks",
+      description: undefined,
       amount: "12.50",
     });
   });

@@ -375,8 +375,8 @@ async fn mcp_pat_lifecycle() {
         .collect();
     assert_eq!(
         tools.len(),
-        47,
-        "read-only catalog must expose 47 tools (including Spending reads and proposals): {names:?}"
+        53,
+        "read-only catalog must expose 53 tools (including Spending reads and proposals): {names:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -570,8 +570,8 @@ async fn mcp_write_scoped_token_sees_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         tools.len(),
-        84,
-        "full-scope token must see all 84 tools: {names:?}"
+        94,
+        "full-scope token must see all 94 tools: {names:?}"
     );
     for name in [
         "list_categorization_rules",
@@ -1985,7 +1985,8 @@ async fn mcp_finds_links_and_unlinks_transfers() {
             "activities",
             serde_json::json!({
                 "accountId": account["id"], "activityType": activity_type,
-                "activityDate": date, "currency": "EUR", "amount": amount
+                "activityDate": date, "currency": "EUR", "amount": amount,
+                "description": format!("{activity_type} {amount}")
             }),
         )
     };
@@ -2024,6 +2025,11 @@ async fn mcp_finds_links_and_unlinks_transfers() {
         .find(|transfer| transfer["activity"]["id"] == out_id)
         .unwrap_or_else(|| panic!("{found}"));
     assert_eq!(outgoing["activity"]["accountName"], "Chequing");
+    assert_eq!(outgoing["activity"]["description"], "TRANSFER_OUT 100");
+    assert_eq!(
+        outgoing["candidates"][0]["activity"]["description"],
+        "TRANSFER_IN 100"
+    );
     assert_eq!(outgoing["linkState"], "needs_counterpart", "{outgoing}");
     assert_eq!(
         outgoing["candidates"][0]["activity"]["id"], in_id,
@@ -7092,4 +7098,305 @@ async fn internal_transfer_pair_reviews_match_commits_and_reject_stale_legs_atom
             assert_eq!(amount, "25");
         }
     }
+}
+
+/// Calls a prepare tool, then its commit with the reviewed change unchanged.
+async fn mcp_prepare_commit(
+    server: &TestServer,
+    pat: &str,
+    session: &str,
+    prepare: &str,
+    commit: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let prepared = mcp_call_tool(server, pat, session, prepare, arguments).await;
+    mcp_call_tool(
+        server,
+        pat,
+        session,
+        commit,
+        serde_json::json!({"change": prepared["change"]}),
+    )
+    .await
+}
+
+async fn mcp_payee(
+    server: &TestServer,
+    pat: &str,
+    session: &str,
+    query: &str,
+) -> Option<serde_json::Value> {
+    let listed = mcp_call_tool(
+        server,
+        pat,
+        session,
+        "list_payees",
+        serde_json::json!({"query": query}),
+    )
+    .await;
+    listed["payees"].as_array().unwrap().first().cloned()
+}
+
+#[tokio::test]
+async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    disable_market_data_providers(&server, &cookie).await;
+    api_put(
+        &server,
+        &cookie,
+        "settings",
+        serde_json::json!({"baseCurrency": "USD"}),
+    )
+    .await;
+    let base = "USD";
+    let account = api_post(
+        &server,
+        &cookie,
+        "accounts",
+        serde_json::json!({
+            "name": "Checking", "accountType": "CASH", "currency": base,
+            "isDefault": false, "isActive": true, "trackingMode": "TRANSACTIONS"
+        }),
+    )
+    .await;
+    api_put(
+        &server,
+        &cookie,
+        "spending/settings",
+        serde_json::json!({"enabled": true, "accountIds": [account["id"]]}),
+    )
+    .await;
+    let withdrawal = |date: chrono::NaiveDate, amount: &str, notes: &str| {
+        serde_json::json!({
+            "accountId": account["id"], "activityType": "WITHDRAWAL",
+            "activityDate": format!("{date}T12:00:00Z"), "currency": base,
+            "amount": amount, "notes": notes
+        })
+    };
+    let today = chrono::Utc::now().date_naive();
+    let mut gym = Vec::new();
+    for months_ago in (1..=4).rev() {
+        let date = today - chrono::Months::new(months_ago);
+        let row = api_post(
+            &server,
+            &cookie,
+            "activities",
+            withdrawal(date, "40", "GYM CLUB"),
+        )
+        .await;
+        gym.push(row["id"].clone());
+    }
+    let mut cafe = Vec::new();
+    for days_ago in [20, 21] {
+        let date = today - chrono::Days::new(days_ago);
+        let row = api_post(
+            &server,
+            &cookie,
+            "activities",
+            withdrawal(date, "4.50", "CAFE 1"),
+        )
+        .await;
+        cafe.push(row["id"].clone());
+    }
+    let (pat, session) = category_writer_session(&server, &cookie).await;
+    let (pat, session) = (pat.as_str(), session.as_str());
+
+    // Set payees by new names.
+    for (ids, name) in [(&gym, "Gym Club"), (&cafe, "Corner Cafe")] {
+        let committed = mcp_prepare_commit(
+            &server,
+            pat,
+            session,
+            "prepare_transaction_payees",
+            "commit_transaction_payees",
+            serde_json::json!({"activityIds": ids, "newPayeeName": name}),
+        )
+        .await;
+        assert_eq!(committed["updated"], ids.len());
+    }
+    let corner = mcp_payee(&server, pat, session, "corner").await.unwrap();
+    assert_eq!(corner["transactionCount"], 2);
+
+    // A change reviewed before the payee moved is refused, and creates nothing.
+    let stale = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_transaction_payees",
+        serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Bakery"}),
+    )
+    .await;
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_transaction_payees",
+        "commit_transaction_payees",
+        serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Cafe Two"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_transaction_payees",
+        serde_json::json!({"change": stale["change"]}),
+    )
+    .await;
+    assert!(error.contains("changed since review"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakery").await.is_none());
+
+    // Merge Cafe Two into Corner Cafe.
+    let cafe_two = mcp_payee(&server, pat, session, "cafe two").await.unwrap();
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        "commit_payee_change",
+        serde_json::json!({
+            "payeeId": cafe_two["id"], "action": "merge", "targetPayeeId": corner["id"]
+        }),
+    )
+    .await;
+    assert!(mcp_payee(&server, pat, session, "cafe two").await.is_none());
+    let corner = mcp_payee(&server, pat, session, "corner").await.unwrap();
+    assert_eq!(corner["transactionCount"], 2);
+
+    // Confirm the gym proposal, then pause it.
+    let recurring = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "get_recurring_payments",
+        serde_json::json!({}),
+    )
+    .await;
+    let gym_club = mcp_payee(&server, pat, session, "gym").await.unwrap();
+    assert!(
+        recurring["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["payee"]["id"] == gym_club["id"]),
+        "{recurring}"
+    );
+    let confirmed = mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"payeeId": gym_club["id"], "decision": "confirm"}),
+    )
+    .await;
+    assert_eq!(confirmed["status"], "active");
+    let subscription = confirmed["subscriptionId"].clone();
+    let pause = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
+    )
+    .await;
+    // Cancelled meanwhile: the reviewed pause is refused.
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "cancelled"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_recurring_payment_change",
+        serde_json::json!({"change": pause["change"]}),
+    )
+    .await;
+    assert!(error.contains("changed since the review"), "{error}");
+    let paused = mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_recurring_payment_change",
+        "commit_recurring_payment_change",
+        serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
+    )
+    .await;
+    assert_eq!(paused["status"], "paused");
+
+    // A rule can name a payee that doesn't exist yet; saving it creates it.
+    let draft = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "create_categorization_rule",
+        serde_json::json!({"pattern": "CAFE", "payeeName": "Neighbourhood Bakery"}),
+    )
+    .await;
+    assert_eq!(draft["newPayeeName"], "Neighbourhood Bakery");
+    let saved = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "commit_categorization_rule",
+        serde_json::json!({"rule": draft["rule"], "newPayeeName": draft["newPayeeName"]}),
+    )
+    .await;
+    let bakery = mcp_payee(&server, pat, session, "neighbourhood")
+        .await
+        .unwrap();
+    assert_eq!(saved["created"]["payeeId"], bakery["id"]);
+
+    // A rename reviewed before another rename is refused.
+    let stale = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        serde_json::json!({"payeeId": bakery["id"], "action": "rename", "name": "Bakery Two"}),
+    )
+    .await;
+    mcp_prepare_commit(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        "commit_payee_change",
+        serde_json::json!({"payeeId": bakery["id"], "action": "rename", "name": "Bakery Three"}),
+    )
+    .await;
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_payee_change",
+        serde_json::json!({"change": stale["change"]}),
+    )
+    .await;
+    assert!(error.contains("changed since review"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakery three")
+        .await
+        .is_some());
+
+    // The merchant total counts only that payee.
+    let insight = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "get_spending_insight",
+        serde_json::json!({
+            "startDate": (today - chrono::Months::new(6)).to_string(),
+            "endDate": today.to_string(),
+            "payeeIds": [corner["id"]]
+        }),
+    )
+    .await;
+    assert_eq!(insight["insight"]["headline"]["spent"].as_f64(), Some(9.0));
 }

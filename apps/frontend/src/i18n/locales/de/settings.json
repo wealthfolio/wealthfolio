@@ -536,7 +536,13 @@
     "mode_switch_checklist_accurate": "Daten, Mengen & Preise sind korrekt",
     "mode_switch_checklist_gaps": "Lücken im Verlauf führen zu falschen Salden & Renditen",
     "mode_switch_keep_holdings": "Bestände behalten",
-    "mode_switch_confirm": "Zu Transaktionen wechseln"
+    "mode_switch_confirm": "Zu Transaktionen wechseln",
+    "form_institution_none": "Kein Institut",
+    "form_institution_new": "Neues Institut…",
+    "form_institution_add": "Hinzufügen",
+    "form_institution_synced": "Vom verbundenen Broker festgelegt.",
+    "form_institution_create_failed": "Das Institut konnte nicht angelegt werden.",
+    "form_institution_hint": "Sein Logo erscheint für dieses Konto, wenn das Konto kein eigenes hat."
   },
   "limits": {
     "day_left": "Noch {{days}} T"
@@ -1015,7 +1021,7 @@
     "section_taxonomy": "Taxonomie",
     "section_taxonomy_meta": "Wie Transaktionen klassifiziert werden",
     "section_automation": "Automatisierung",
-    "section_automation_meta": "Aktivitäten automatisch anhand von Transaktionsnamen-Mustern kennzeichnen",
+    "section_automation_meta": "Aktivitäten automatisch anhand von Text oder Empfänger kennzeichnen",
     "module": {
       "tracker_status_aria": "Tracker-Status",
       "tracking_active": "Verfolgung aktiv",
@@ -1114,10 +1120,10 @@
     "rules_overview": {
       "title": "Kategorisierungsregeln",
       "load_error": "Regeln konnten nicht geladen werden.",
-      "empty_description": "Transaktionen automatisch nach Transaktionsnamen-Mustern kennzeichnen.",
+      "empty_description": "Transaktionen automatisch nach Text oder Empfänger kennzeichnen.",
       "setup_cta": "Regeln einrichten",
       "open_aria": "Kategorisierungsregeln öffnen",
-      "description": "Verwalten Sie Regex-Muster, die Händlernamen Kategorien zuordnen.",
+      "description": "Verwalten Sie die Regeln, die Transaktionen nach Text oder Empfänger kennzeichnen.",
       "stat_total": "Regeln gesamt",
       "stat_regions": "Installierte Regionen",
       "stat_custom": "Eigene Regeln",
@@ -1210,7 +1216,7 @@
     },
     "rules": {
       "heading": "Kategorisierungsregeln",
-      "text": "Kennzeichnen Sie Aktivitäten automatisch nach Transaktionsnamen-Mustern. Wenn mehrere Regeln zutreffen, gewinnt die mit höherer Priorität.",
+      "text": "Kennzeichnen Sie Aktivitäten automatisch nach Text oder Empfänger. Wenn mehrere Regeln zutreffen, gewinnt die mit höherer Priorität.",
       "load_error": "Regeln konnten nicht geladen werden.",
       "rerun": "Regeln erneut ausführen",
       "rerun_uncategorized": "Nicht kategorisierte kategorisieren",
@@ -1220,7 +1226,7 @@
       "add": "Regel hinzufügen",
       "error_title": "Regeln konnten nicht geladen werden",
       "empty_title": "Noch keine Regeln",
-      "empty_description": "Wählen Sie oben eine Länder-Vorlage, um gängige Händlerregeln zu erstellen, oder erstellen Sie eigene Regeln, um beim Import oder beim Anlegen von Aktivitäten automatisch Kategorien zuzuweisen.",
+      "empty_description": "Wählen Sie oben eine Länder-Vorlage, um Regeln für gängige Geschäfte zu erstellen, oder erstellen Sie eigene Regeln, um beim Import oder beim Anlegen von Aktivitäten automatisch Kategorien zuzuweisen.",
       "add_manually": "Regel manuell hinzufügen",
       "search_placeholder": "Nach Regelname oder Muster suchen…",
       "search_aria": "Regeln durchsuchen",

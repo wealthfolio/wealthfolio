@@ -17,7 +17,7 @@
 //! - **Pending** transactions are left out: their amount and date can still
 //!   change, and the next export has them once they are completed.
 //!
-//! `transaction_date` is a date without a time. The merchant is the comment.
+//! `transaction_date` is a date without a time. The merchant is the description.
 //! `account_name` is the account reference: the export names the card, not
 //! its number. `category`, `notes` and `tags` aren't read.
 
@@ -119,7 +119,7 @@ pub(super) fn interpret_table(table: &StatementTable<'_>, columns: &Columns) -> 
             ),
             currency: columns.optional(row, "currency"),
             account: columns.optional(row, "account_name"),
-            comment: columns.optional(row, "merchant"),
+            description: columns.optional(row, "merchant"),
             ..StatementRow::default()
         });
     }

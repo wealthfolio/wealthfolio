@@ -601,6 +601,7 @@ export interface SpendingAPI {
 
   /**
    * List this addon's own categorization rules (those created via `saveRule`).
+   * A rule the user changed in Wealthfolio to match a payee is left out.
    * @returns Promise resolving to array of categorization rules
    */
   getRules(): Promise<CategorizationRule[]>;
@@ -608,7 +609,8 @@ export interface SpendingAPI {
   /**
    * Create or update a categorization rule identified by `rule.ruleKey`.
    * Calling this again with the same ruleKey updates the existing rule
-   * in place instead of creating a duplicate.
+   * in place instead of creating a duplicate. Rejects when the user changed
+   * this rule in Wealthfolio to match a payee; their rule stays as it is.
    * @param rule Rule definition
    * @returns Promise resolving to the created or updated rule
    */
@@ -616,6 +618,7 @@ export interface SpendingAPI {
 
   /**
    * Delete the rule previously created with this ruleKey. No-op if absent.
+   * Also deletes it when the user changed it in Wealthfolio to match a payee.
    * @param ruleKey The stable key passed to a prior saveRule call
    * @returns Promise that resolves once the rule is deleted (or confirmed absent)
    */

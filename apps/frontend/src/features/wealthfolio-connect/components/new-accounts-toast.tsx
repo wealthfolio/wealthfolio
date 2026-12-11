@@ -5,7 +5,7 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { getPlatforms } from "../services/broker-service";
+import { getInstitutions } from "../services/broker-service";
 import { BrokerageLogo } from "./brokerage-logo";
 
 /** An account a broker sync just created, as the sync result reports it. */
@@ -33,7 +33,7 @@ export function NewAccountsToast({
   // Broker sync stores each broker's logo locally, as the Accounts settings page shows it.
   const { data: platforms } = useQuery({
     queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getPlatforms,
+    queryFn: getInstitutions,
   });
 
   const brokers = useMemo(() => {

@@ -570,7 +570,13 @@
     "mode_switch_checklist_accurate": "日付、数量、価格が正確である",
     "mode_switch_checklist_gaps": "履歴に欠損があると残高やリターンが正しく計算されません",
     "mode_switch_keep_holdings": "残高ベースのままにする",
-    "mode_switch_confirm": "取引ベースに切り替え"
+    "mode_switch_confirm": "取引ベースに切り替え",
+    "form_institution_none": "金融機関なし",
+    "form_institution_new": "新しい金融機関…",
+    "form_institution_add": "追加",
+    "form_institution_synced": "接続中のブローカーによって設定されます。",
+    "form_institution_create_failed": "金融機関を作成できませんでした。",
+    "form_institution_hint": "この口座に独自のロゴがない場合、金融機関のロゴが表示されます。"
   },
   "limits": {
     "day_left": "残り{{days}}日"
@@ -1015,7 +1021,7 @@
     "section_taxonomy": "分類",
     "section_taxonomy_meta": "取引の分類方法",
     "section_automation": "自動化",
-    "section_automation_meta": "取引名のパターンで取引に自動でタグを付けます",
+    "section_automation_meta": "テキストまたは支払先で取引に自動でタグを付けます",
     "module": {
       "tracker_status_aria": "支出管理の状態",
       "tracking_active": "支出管理が有効",
@@ -1113,10 +1119,10 @@
     "rules_overview": {
       "title": "分類ルール",
       "load_error": "ルールを読み込めませんでした。",
-      "empty_description": "取引名のパターンで自動的にタグを付けます。",
+      "empty_description": "テキストまたは支払先で自動的にタグを付けます。",
       "setup_cta": "ルールを設定",
       "open_aria": "分類ルールを開く",
-      "description": "店舗名とカテゴリを対応付ける正規表現パターンを管理します。",
+      "description": "テキストまたは支払先で取引にタグを付けるルールを管理します。",
       "stat_total": "ルール総数",
       "stat_regions": "導入済みの地域",
       "stat_custom": "カスタムルール",
@@ -1205,7 +1211,7 @@
     },
     "rules": {
       "heading": "分類ルール",
-      "text": "取引名のパターンで取引に自動でタグを付けます。複数のルールが一致した場合は、優先度の高いルールが適用されます。",
+      "text": "テキストまたは支払先で取引に自動でタグを付けます。複数のルールが一致した場合は、優先度の高いルールが適用されます。",
       "load_error": "ルールを読み込めませんでした。",
       "rerun": "ルールを再実行",
       "rerun_uncategorized": "未分類の取引を分類",

@@ -7,7 +7,7 @@ vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({ accounts: [{ id: "a", platformId: "p-1" }] }),
 }));
 vi.mock("../services/broker-service", () => ({
-  getPlatforms: vi.fn().mockResolvedValue([]),
+  getInstitutions: vi.fn().mockResolvedValue([]),
 }));
 
 function renderToast(accounts: { localAccountId: string; institutionName?: string }[]) {

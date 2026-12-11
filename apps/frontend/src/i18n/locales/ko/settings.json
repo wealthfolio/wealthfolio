@@ -570,7 +570,13 @@
     "mode_switch_checklist_accurate": "날짜, 수량, 가격이 정확합니다",
     "mode_switch_checklist_gaps": "기록에 공백이 있으면 잔액과 수익률이 잘못될 수 있습니다",
     "mode_switch_keep_holdings": "보유 종목 유지",
-    "mode_switch_confirm": "거래 모드로 전환"
+    "mode_switch_confirm": "거래 모드로 전환",
+    "form_institution_none": "금융기관 없음",
+    "form_institution_new": "새 금융기관…",
+    "form_institution_add": "추가",
+    "form_institution_synced": "연결된 브로커가 설정합니다.",
+    "form_institution_create_failed": "금융기관을 만들 수 없습니다.",
+    "form_institution_hint": "이 계좌에 자체 로고가 없으면 금융기관 로고가 표시됩니다."
   },
   "limits": {
     "day_left": "{{days}}일 남음"
@@ -1015,7 +1021,7 @@
     "section_taxonomy": "분류 체계",
     "section_taxonomy_meta": "거래를 분류하는 방식",
     "section_automation": "자동화",
-    "section_automation_meta": "거래명 패턴으로 활동을 자동 태그",
+    "section_automation_meta": "텍스트나 수취인으로 활동을 자동 태그",
     "module": {
       "tracker_status_aria": "트래커 상태",
       "tracking_active": "추적 활성화됨",
@@ -1113,10 +1119,10 @@
     "rules_overview": {
       "title": "분류 규칙",
       "load_error": "규칙을 불러올 수 없습니다.",
-      "empty_description": "거래명 패턴으로 거래를 자동 태그하세요.",
+      "empty_description": "텍스트나 수취인으로 거래를 자동 태그하세요.",
       "setup_cta": "규칙 설정",
       "open_aria": "분류 규칙 열기",
-      "description": "가맹점 이름을 카테고리에 매칭하는 정규식 패턴을 관리하세요.",
+      "description": "텍스트나 수취인으로 거래를 태그하는 규칙을 관리하세요.",
       "stat_total": "전체 규칙",
       "stat_regions": "설치된 지역",
       "stat_custom": "사용자 지정 규칙",
@@ -1205,7 +1211,7 @@
     },
     "rules": {
       "heading": "분류 규칙",
-      "text": "거래명 패턴으로 활동을 자동 태그합니다. 여러 규칙이 일치하면 우선순위가 높은 규칙이 적용됩니다.",
+      "text": "텍스트나 수취인으로 활동을 자동 태그합니다. 여러 규칙이 일치하면 우선순위가 높은 규칙이 적용됩니다.",
       "load_error": "규칙을 불러올 수 없습니다.",
       "rerun": "규칙 다시 실행",
       "rerun_uncategorized": "미분류 항목 분류",
@@ -1215,7 +1221,7 @@
       "add": "규칙 추가",
       "error_title": "규칙을 불러올 수 없습니다",
       "empty_title": "아직 규칙이 없습니다",
-      "empty_description": "위에서 국가 프리셋을 선택하여 일반적인 가맹점 규칙을 만들거나, 가져오기 또는 활동 생성 시 카테고리를 자동으로 지정할 사용자 지정 규칙을 만드세요.",
+      "empty_description": "위에서 국가 프리셋을 선택하여 일반적인 업체 규칙을 만들거나, 가져오기 또는 활동 생성 시 카테고리를 자동으로 지정할 사용자 지정 규칙을 만드세요.",
       "add_manually": "수동으로 규칙 추가",
       "search_placeholder": "규칙 이름이나 패턴으로 검색...",
       "search_aria": "규칙 검색",

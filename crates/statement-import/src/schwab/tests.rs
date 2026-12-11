@@ -389,7 +389,7 @@ fn reads_direction_from_the_sign() {
             .rows
             .iter()
             .find(|row| {
-                row.comment.as_deref() == Some("BANK INT ADJ")
+                row.description.as_deref() == Some("BANK INT ADJ")
                     && row.amount.as_deref() == Some(amount)
             })
             .and_then(|row| row.kind.clone())
@@ -441,7 +441,7 @@ fn reads_a_trade_row() {
             amount: text("409.97"),
             fee: text("0.03"),
             currency: text("USD"),
-            comment: text("SAMPLE CORP"),
+            description: text("SAMPLE CORP"),
             ..StatementRow::default()
         }
     );
@@ -465,7 +465,7 @@ fn reads_cash_rows_without_a_security() {
     assert_eq!(deposit.name, None);
     assert_eq!(deposit.amount.as_deref(), Some("3000.00"));
     assert_eq!(
-        deposit.comment.as_deref(),
+        deposit.description.as_deref(),
         Some("Tfr SAMPLE BANK, ACCOUNT HOLDER")
     );
     assert!(result
@@ -761,7 +761,7 @@ fn holds_a_cancelled_trade_in_review_with_its_cancellation() {
         let cancelled = result
             .rows
             .iter()
-            .find(|row| row.date == date && row.comment.is_some())
+            .find(|row| row.date == date && row.description.is_some())
             .expect("the cancelled trade");
         assert_eq!(cancelled.kind, None, "{raw}");
         assert!(result.diagnostics.contains(&Diagnostic::UnknownType {

@@ -24,8 +24,9 @@
 //!   read only on rows that count units.
 //! - **Crypto:** securities in the `Crypto` account are coins, so their rows
 //!   carry the `CRYPTO` instrument type for asset resolution.
-//! - **Comment:** the security `name`, as the template set it, so rows
-//!   imported earlier through a copy of it have the best chance to match.
+//! - **Description:** the security `name`, which the template mapped as the
+//!   comment, now the description, so rows imported earlier through a copy
+//!   of it have the best chance to match.
 //! - **FX conversions:** each leg is a transfer within the account
 //!   (`is_external: false`) with the `FxExchange` subtype, which core's
 //!   transfer linker reads to pair the legs.
@@ -533,7 +534,7 @@ fn interpret_row(
         account: Some(columns.raw(row, "account_id"))
             .filter(|value| !value.is_empty())
             .map(str::to_string),
-        comment: name,
+        description: name,
         is_external,
         ..StatementRow::default()
     };

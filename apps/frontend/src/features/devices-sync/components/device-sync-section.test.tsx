@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RestoreOperation } from "../hooks/use-restore-operation";
+import { findTooltip } from "@/test/tooltip";
 import { DeviceSyncSection } from "./device-sync-section";
 
 const hookMocks = vi.hoisted(() => ({
@@ -272,6 +274,27 @@ describe("DeviceSyncSection", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(adapterMocks.startDeviceSyncRestore).toHaveBeenCalledTimes(1);
+  });
+
+  // The engine records the 409 as an error too; the dot says what to do about it.
+  it("says an update is needed rather than a sync error", async () => {
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "update_required",
+          lastError: "Update this app to receive changes from your other devices",
+          consecutiveFailures: 3,
+          bootstrapRequired: false,
+          backgroundRunning: true,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+    const heading = await screen.findByRole("heading", { name: "Connected Devices" });
+    await userEvent.setup().hover(heading.nextElementSibling as HTMLElement);
+
+    expect(await findTooltip()).toHaveTextContent("Update needed");
   });
 
   it("delegates the backup to the runtime", async () => {

@@ -20,6 +20,8 @@ use crate::budget::model::{BudgetRolloverTargetType, BudgetTargetType};
 use crate::budget::{BudgetRepositoryTrait, BudgetServiceTrait};
 use crate::categorization_rules::CategorizationRulesServiceTrait;
 use crate::events::EventsServiceTrait;
+use crate::payees::{ActivityPayees, PayeeRepositoryTrait};
+use crate::settings::SpendingSettingsService;
 use crate::CalculationQuality;
 
 /// Ids per repository call, under SQLite's parameter cap.
@@ -61,6 +63,8 @@ pub struct SpendingDataExportSource {
     budget_service: Arc<dyn BudgetServiceTrait>,
     analytics: Arc<dyn AnalyticsServiceTrait>,
     rules: Arc<dyn CategorizationRulesServiceTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
+    settings: Arc<SpendingSettingsService>,
 }
 
 impl SpendingDataExportSource {
@@ -76,6 +80,8 @@ impl SpendingDataExportSource {
         budget_service: Arc<dyn BudgetServiceTrait>,
         analytics: Arc<dyn AnalyticsServiceTrait>,
         rules: Arc<dyn CategorizationRulesServiceTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
+        settings: Arc<SpendingSettingsService>,
     ) -> Self {
         Self {
             taxonomies,
@@ -88,6 +94,8 @@ impl SpendingDataExportSource {
             budget_service,
             analytics,
             rules,
+            payees,
+            settings,
         }
     }
 
@@ -198,6 +206,7 @@ impl SpendingExportSource for SpendingDataExportSource {
     ) -> wealthfolio_core::Result<HashMap<String, ActivitySpendingColumns>> {
         let paths = self.category_paths()?;
         let event_names = self.event_names().await?;
+        let spending_enabled = self.settings.get().await.map_err(core_error)?.enabled;
         let mut columns: HashMap<String, ActivitySpendingColumns> = HashMap::new();
         for chunk in activity_ids.chunks(ID_CHUNK) {
             let mut assignments = self
@@ -255,6 +264,17 @@ impl SpendingExportSource for SpendingDataExportSource {
             for (activity_id, event_id) in tags {
                 columns.entry(activity_id).or_default().event =
                     Some(event_names.get(&event_id).cloned().unwrap_or(event_id));
+            }
+
+            let payees = ActivityPayees::load(self.payees.as_ref(), chunk)
+                .await
+                .map_err(core_error)?;
+            for activity_id in payees.links.keys() {
+                let entry = columns.entry(activity_id.clone()).or_default();
+                entry.imported_payee = payees.imported_name(activity_id).map(str::to_string);
+                if spending_enabled {
+                    entry.payee = payees.payee(activity_id).map(|payee| payee.name.clone());
+                }
             }
         }
         Ok(columns)
@@ -325,6 +345,11 @@ impl SpendingExportSource for SpendingDataExportSource {
             .into_iter()
             .map(|account| (account.id, account.name))
             .collect::<HashMap<_, _>>();
+        let payees = self.payees.directory().await.map_err(core_error)?;
+        let payee_name = |id: &Option<String>| {
+            let payee = payees.get(id.as_deref()?)?;
+            Some(payee.name.clone())
+        };
         let mut rules = self.rules.list().await.map_err(core_error)?;
         rules.sort_by(|a, b| (a.priority, &a.name).cmp(&(b.priority, &b.name)));
         rules
@@ -340,7 +365,9 @@ impl SpendingExportSource for SpendingDataExportSource {
                         rule.account_id
                             .as_ref()
                             .and_then(|id| accounts.get(id).cloned()),
-                    ))
+                    )
+                    .with("payee", payee_name(&rule.payee_id))
+                    .with("matchPayee", payee_name(&rule.match_payee_id)))
             })
             .collect()
     }
@@ -437,6 +464,7 @@ impl SpendingExportSource for SpendingDataExportSource {
                 EventSummariesRequest {
                     start_date: None,
                     end_date: None,
+                    payee_ids: None,
                     currency: Some(currency.to_string()),
                 },
                 timezone,

@@ -644,6 +644,10 @@ mod tests {
             Ok(Vec::new())
         }
 
+        async fn create_platform(&self, _name: &str) -> Result<crate::platform::Platform> {
+            unimplemented!("not used by orchestrator tests")
+        }
+
         fn get_activity_sync_state(&self, _account_id: &str) -> Result<Option<BrokerSyncState>> {
             Ok(self.activity_state.clone())
         }

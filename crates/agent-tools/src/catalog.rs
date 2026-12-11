@@ -383,6 +383,8 @@ mod tests {
                 priority: rule.priority,
                 is_global: rule.is_global,
                 account_id: rule.account_id.clone(),
+                payee_id: None,
+                match_payee_id: None,
                 preset_id: rule.preset_id.clone(),
                 preset_rule_key: rule.preset_rule_key.clone(),
                 preset_version: rule.preset_version.clone(),
@@ -611,6 +613,45 @@ mod tests {
             if tool.access_level() != crate::tool::AgentToolAccess::Read {
                 assert!(assistant.get(tool.name()).is_none(), "{}", tool.name());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn payee_and_recurring_writes_need_spending_write_before_service_access() {
+        let catalog = AgentToolCatalog::mcp_catalog();
+        let assistant = AgentToolCatalog::assistant_catalog();
+        let read_only = AgentScopeSet::from_strs(["spending:read"]);
+        for name in [
+            "commit_transaction_payees",
+            "commit_payee_suggestions",
+            "commit_payee_change",
+            "commit_recurring_payment_change",
+        ] {
+            let tool = catalog.get(name).expect(name);
+            assert_eq!(tool.access_level(), crate::tool::AgentToolAccess::Write);
+            assert!(assistant.get(name).is_none(), "{name}");
+            let err = catalog
+                .execute(
+                    Arc::new(PanicEnv::default()),
+                    &read_only,
+                    name,
+                    serde_json::json!({}),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentToolError::ScopeDenied { .. }),
+                "{name}: {err}"
+            );
+        }
+        for name in [
+            "get_payee_suggestions",
+            "prepare_transaction_payees",
+            "prepare_payee_change",
+            "prepare_recurring_payment_change",
+        ] {
+            assert!(catalog.get(name).is_some(), "{name}");
+            assert!(assistant.get(name).is_none(), "{name}");
         }
     }
 
@@ -989,7 +1030,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             result.content,
-            serde_json::json!({ "onlyUncategorized": true, "accounts": 2, "matched": 4, "eligible":0,"changed":0,"protectedSplits":0,"protectedManual":0,"skippedExisting":0,"unchanged":0,"incompatible":0,"withoutTarget":0 })
+            serde_json::json!({ "onlyUncategorized": true, "accounts": 2, "matched": 4, "payeesChanged": 0, "eligible":0,"changed":0,"protectedSplits":0,"protectedManual":0,"skippedExisting":0,"unchanged":0,"incompatible":0,"withoutTarget":0 })
         );
         catalog
             .execute(

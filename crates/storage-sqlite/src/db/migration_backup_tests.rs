@@ -12,12 +12,16 @@ fn older_database(encrypted: bool) -> (TestDir, DbAccess, DatabaseOwner) {
     let owner = DatabaseOwner::acquire(access.path()).unwrap();
     access.prepare().unwrap();
     access.run_migrations().unwrap();
-    access.connect_rusqlite().unwrap().execute_batch(
-        "DROP TABLE asset_logos;
+    // Back to the schema before the asset logo move, with the move and one
+    // earlier migration pending.
+    access.connect_rusqlite().unwrap().execute_batch(&format!(
+        "{}
          DELETE FROM __diesel_schema_migrations
-         WHERE version IN ('20260814000001', '20260902000001');
+         WHERE version IN ('20260814000001', '20261129000002');
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('migration_test', 'original');",
-    ).unwrap();
+        include_str!("../../migrations/2026-11-29-000002_entity_images/down.sql")
+    ))
+    .unwrap();
     assert_eq!(pending(&access), 2);
     (root, access, owner)
 }
@@ -116,14 +120,14 @@ fn one_verified_snapshot_preserves_original_schema_and_committed_wal_data() {
             )
             .unwrap();
         assert_eq!(value, "committed in WAL");
-        let logos: bool = conn
+        let images: bool = conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='asset_logos')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='entity_images')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(!logos);
+        assert!(!images);
         drop(conn);
         drop(writer);
         upgrade(&root, &access, &owner).unwrap();
@@ -137,7 +141,7 @@ fn failed_batch_retries_reuse_the_original_backup() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
         .unwrap();
     let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
     assert_eq!(pending(&access), 1, "the first migration committed");
@@ -163,14 +167,14 @@ fn a_later_batch_gets_its_own_backup() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20260902000001');")
+        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20261129000002');")
         .unwrap();
     upgrade(&root, &access, &owner).unwrap();
     let earlier = listed(&root, &access).remove(0).filename;
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20260902000001';")
+        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20261129000002';")
         .unwrap();
     upgrade(&root, &access, &owner).unwrap();
     assert_eq!(pending(&access), 0);
@@ -227,7 +231,7 @@ fn an_unreadable_batch_backup_is_replaced_before_retrying() {
         access
             .connect_rusqlite()
             .unwrap()
-            .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+            .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
             .unwrap();
         assert!(upgrade(&root, &access, &owner).is_err());
         let damaged = listed(&root, &access).remove(0).filename;
@@ -252,7 +256,7 @@ fn reuse_follows_the_resolved_database_and_its_key() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
         .unwrap();
     assert!(upgrade(&root, &access, &owner).is_err());
     let original = listed(&root, &access).remove(0).filename;

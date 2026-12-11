@@ -176,6 +176,13 @@ pub struct StatementRow {
     pub currency: Option<String>,
     /// The statement's reference to the account, such as an account number.
     pub account: Option<String>,
+    /// The statement's own text for the transaction, as the source gives it;
+    /// `Some("")` when its column is blank.
+    pub description: Option<String>,
+    /// The payee's name, as the source gives it; `Some("")` when its column
+    /// is blank.
+    pub payee: Option<String>,
+    /// The user's notes.
     pub comment: Option<String>,
     /// Whether a transfer crosses the tracked-account boundary, when the
     /// statement says so.

@@ -62,6 +62,8 @@ const handlers = {
   onAssignCategory: vi.fn(),
   onClearCategory: vi.fn(),
   onSetEvent: vi.fn(),
+  onSetPayee: vi.fn(),
+  onResumePayee: vi.fn(),
   onMarkReimbursement: vi.fn(),
   onEditSplits: vi.fn(),
   onEdit: vi.fn(),
@@ -224,5 +226,36 @@ describe("no notes", () => {
     );
 
     expect(screen.getAllByText("—")).toHaveLength(2);
+  });
+});
+
+describe("statement text and note", () => {
+  function renderBoth(overrides: Partial<CashActivity>) {
+    const row = toRowVM(activity(overrides), new Map());
+    render(
+      <>
+        <TransactionCard row={row} selectionMode={false} {...shared} />
+        <Table>
+          <TableBody>
+            <TransactionRow row={row} {...shared} />
+          </TableBody>
+        </Table>
+      </>,
+      { wrapper: withProviders },
+    );
+  }
+
+  it("shows a note equal to the description once", () => {
+    renderBoth({ description: "CARD TESCO 3021", notes: "CARD TESCO 3021" });
+
+    // Once on the card, once in the table row.
+    expect(screen.getAllByText("CARD TESCO 3021")).toHaveLength(2);
+  });
+
+  it("shows a note the user changed under the description", () => {
+    renderBoth({ description: "CARD TESCO 3021", notes: "Weekly shop" });
+
+    expect(screen.getAllByText("CARD TESCO 3021")).toHaveLength(2);
+    expect(screen.getAllByText("Weekly shop")).toHaveLength(2);
   });
 });

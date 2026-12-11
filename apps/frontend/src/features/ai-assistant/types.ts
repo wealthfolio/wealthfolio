@@ -497,6 +497,8 @@ export interface RecordActivitiesDraft {
   accountName?: string;
   subtype?: string;
   notes?: string;
+  /** Who was paid, saved as the transaction's imported payee name. */
+  payee?: string;
   priceSource: string;
   pricingMode: string;
   isCustomAsset: boolean;
@@ -717,6 +719,8 @@ export interface ProposeCategoryProposal {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -732,6 +736,8 @@ export interface ProposeCategoryUnproposed {
   amount: number;
   currency: string;
   notes: string | null;
+  /** The statement's text, when the row has one. */
+  description?: string | null;
   reason: string;
 }
 
@@ -890,10 +896,12 @@ export interface PrepareAssetClassificationOutput {
 
 export interface CreateCategorizationRuleArgs {
   name?: string;
-  pattern: string;
+  pattern?: string;
   matchType?: "contains" | "starts_with" | "exact" | "regex";
-  taxonomyId: string;
-  categoryKey: string;
+  taxonomyId?: string;
+  categoryKey?: string;
+  payeeId?: string;
+  matchPayeeId?: string;
   activityType?: string;
   accountId?: string;
 }
@@ -902,7 +910,12 @@ export interface CreateCategorizationRuleOutput {
   draftStatus?: "draft" | "created";
   ruleId?: string | null;
   rule?: NewCategorizationRule;
+  /** Empty for a rule that only sets a payee. */
   categoryPath?: string;
+  payeeName?: string;
+  matchPayeeName?: string;
+  /** A payee the rule sets that doesn't exist yet: created before the rule. */
+  newPayeeName?: string;
   accountName?: string | null;
   message?: string;
   submitted?: boolean;

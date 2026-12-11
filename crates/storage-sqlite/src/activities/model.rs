@@ -141,6 +141,13 @@ pub struct ActivityDB {
     // Audit
     pub created_at: String,
     pub updated_at: String,
+
+    /// `None` leaves the stored text in place on an update or upsert. A
+    /// cleared description is stored as "", so that clearing it syncs; reads
+    /// return it as none. Sync payloads always carry it, as the saved row has
+    /// it, so a receiver can tell them from an older app's, which leave it out.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// Model for activity details including related data
@@ -364,6 +371,8 @@ impl From<ActivityDetailsDB> for wealthfolio_core::activities::ActivityDetails {
             cash_balance: None,
             cash_balance_currency: None,
             cash_balance_scope: None,
+            // Loaded beside the row: the select is at Diesel's 32-column limit.
+            description: None,
         }
     }
 }
@@ -543,6 +552,7 @@ impl From<ActivityDB> for Activity {
 
             // Metadata
             notes: db.notes,
+            description: wealthfolio_core::activities::stored_description(db.description),
             metadata,
 
             // Source identity
@@ -655,6 +665,8 @@ impl From<NewActivity> for ActivityDB {
             // Audit
             created_at: now.to_rfc3339(),
             updated_at: now.to_rfc3339(),
+
+            description: wealthfolio_core::activities::stored_description(domain.description),
         }
     }
 }
@@ -745,6 +757,11 @@ impl From<ActivityUpdate> for ActivityDB {
             // Audit
             created_at: now.to_rfc3339(),
             updated_at: now.to_rfc3339(),
+
+            description: domain.description.map(|description| {
+                wealthfolio_core::activities::stored_description(Some(description))
+                    .unwrap_or_default()
+            }),
         }
     }
 }
@@ -832,6 +849,10 @@ impl From<ActivityUpsert> for ActivityDB {
             // Audit
             created_at: now.to_rfc3339(),
             updated_at: now.to_rfc3339(),
+
+            // Broker ingestion keeps its text in notes; an upsert leaves a
+            // stored description in place.
+            description: None,
         }
     }
 }

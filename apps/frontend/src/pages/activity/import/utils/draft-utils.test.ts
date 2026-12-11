@@ -56,6 +56,8 @@ function interpreted(overrides: Partial<InterpretedActivity>): InterpretedActivi
     fxRate: null,
     currency: null,
     accountId: null,
+    description: null,
+    payee: null,
     comment: null,
     isExternal: null,
     sourceRecordId: null,
@@ -689,16 +691,16 @@ describe("getHeaderFields", () => {
       {
         [ImportFormat.SYMBOL]: "symbol",
         [ImportFormat.ISIN]: "symbol",
-        [ImportFormat.COMMENT]: ["trade_id", "order_id", "trade_id"],
+        [ImportFormat.NOTES]: ["trade_id", "order_id", "trade_id"],
         [ImportFormat.FEE]: "",
       },
-      [ImportFormat.SYMBOL, ImportFormat.ISIN, ImportFormat.COMMENT, ImportFormat.FEE],
+      [ImportFormat.SYMBOL, ImportFormat.ISIN, ImportFormat.NOTES, ImportFormat.FEE],
     );
 
     expect(Object.fromEntries(headerFields)).toEqual({
       symbol: [ImportFormat.SYMBOL, ImportFormat.ISIN],
-      trade_id: [ImportFormat.COMMENT],
-      order_id: [ImportFormat.COMMENT],
+      trade_id: [ImportFormat.NOTES],
+      order_id: [ImportFormat.NOTES],
     });
   });
 

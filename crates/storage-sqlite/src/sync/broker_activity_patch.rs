@@ -49,6 +49,10 @@ pub(crate) struct BrokerActivityUserPatchPayload {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BrokerActivityUserOverlay {
     pub notes: Option<String>,
+    /// Absent when the row never had one, and from apps older than the
+    /// field: the stored description is kept. Cleared is "".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     #[serde(alias = "activity_type_override")]
     pub activity_type_override: Option<String>,
@@ -253,6 +257,7 @@ pub(crate) fn broker_activity_user_patch_request(
         source_record_id: identity.source_record_id.clone(),
         overlay: BrokerActivityUserOverlay {
             notes: activity.notes.clone(),
+            description: activity.description.clone(),
             activity_type_override: normalize_optional(activity.activity_type_override.as_deref()),
             subtype: normalize_optional(activity.subtype.as_deref()),
             needs_review: activity.needs_review != 0,
@@ -273,6 +278,7 @@ pub(crate) fn broker_activity_user_overlay_changed(
     after: &ActivityDB,
 ) -> bool {
     before.notes != after.notes
+        || before.description != after.description
         || normalize_optional(before.activity_type_override.as_deref())
             != normalize_optional(after.activity_type_override.as_deref())
         || normalize_optional(before.subtype.as_deref())
@@ -451,6 +457,10 @@ fn apply_broker_activity_user_patch_payload_tx(
     diesel::update(activities::table.find(&activity_id))
         .set((
             activities::notes.eq(payload.overlay.notes),
+            payload
+                .overlay
+                .description
+                .map(|description| activities::description.eq(description)),
             activities::activity_type_override.eq(payload.overlay.activity_type_override),
             activities::subtype.eq(payload.overlay.subtype),
             activities::needs_review.eq(if payload.overlay.needs_review { 1 } else { 0 }),
@@ -523,6 +533,13 @@ fn defer_broker_activity_user_patch(
         payload.overlay.economics = guard
             .get(entity_id)
             .and_then(|existing| existing.payload.overlay.economics.clone());
+    }
+    // A patch without a description keeps the one before it, as it would on
+    // the row.
+    if payload.overlay.description.is_none() {
+        payload.overlay.description = guard
+            .get(entity_id)
+            .and_then(|existing| existing.payload.overlay.description.clone());
     }
 
     guard.insert(

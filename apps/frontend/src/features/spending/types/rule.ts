@@ -1,8 +1,11 @@
-export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex";
+/** "payee" matches the payee `matchPayeeId` names; its pattern is not used. */
+export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex" | "payee";
 
 /** Decisions from the existing rule writer, including matches that could not be applied. */
 export interface CategorizationRunSummary {
   matched: number;
+  /** Transactions whose payee changed. The rest counts only categories. */
+  payeesChanged: number;
   eligible: number;
   changed: number;
   protectedSplits: number;
@@ -31,6 +34,10 @@ export interface CategorizationRule {
   priority: number;
   isGlobal: boolean;
   accountId?: string | null;
+  /** The payee the rule sets. */
+  payeeId?: string | null;
+  /** The payee a rule of type "payee" matches. */
+  matchPayeeId?: string | null;
   /** Preset provenance — NULL/undefined for user-created rules. */
   presetId?: string | null;
   presetRuleKey?: string | null;
@@ -55,9 +62,33 @@ export interface NewCategorizationRule {
   priority?: number;
   isGlobal?: boolean;
   accountId?: string | null;
+  payeeId?: string | null;
+  matchPayeeId?: string | null;
   presetId?: string | null;
   presetRuleKey?: string | null;
   presetVersion?: string | null;
+}
+
+/** What a rule not yet saved would match among the spending transactions. */
+export interface RulePreview {
+  matchCount: number;
+  /** Of those, the ones that show another payee than the one the rule sets. */
+  otherPayeeCount: number;
+  /** Of those, the ones without a payee that the rule would give its payee. */
+  withoutPayeeCount: number;
+  /** The newest of them. */
+  examples: RulePreviewRow[];
+}
+
+export interface RulePreviewRow {
+  activityId: string;
+  date: string;
+  /** The imported payee name, else the description, else the notes. */
+  text: string | null;
+  amount: number | null;
+  currency: string;
+  /** The payee shown for it. */
+  payeeId: string | null;
 }
 
 export interface UpdateCategorizationRule {
@@ -74,6 +105,9 @@ export interface UpdateCategorizationRule {
   priority?: number;
   isGlobal?: boolean;
   accountId?: string | null;
+  /** Explicit null clears a payee. */
+  payeeId?: string | null;
+  matchPayeeId?: string | null;
 }
 
 export interface RulePresetSummary {
