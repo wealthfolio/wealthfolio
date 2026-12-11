@@ -9135,6 +9135,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-device-sync",
  "wealthfolio-market-data",
+ "wealthfolio-portfolio-engine",
  "wealthfolio-spending",
  "zeroize",
 ]
