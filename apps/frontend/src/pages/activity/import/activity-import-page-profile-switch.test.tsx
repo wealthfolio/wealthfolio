@@ -123,6 +123,7 @@ beforeEach(() => {
   vi.mocked(checkActivitiesImport).mockImplementation(async ({ activities }) => activities);
 });
 
+// Each test drives the whole wizard: about 2.5 s alone, near 5 s in a full parallel run.
 it("ignores the unused quantity column in Review after assigning the CSV to Cash", async () => {
   vi.mocked(interpretStatement).mockResolvedValue({ activities: [deposit], diagnostics: [] });
   const user = await openMapping(headers, [
@@ -141,7 +142,7 @@ it("ignores the unused quantity column in Review after assigning the CSV to Cash
   await user.click(await screen.findByText(cash.name, { selector: "[data-slot=badge]" }));
   await screen.findByRole("button", { name: "Assign Brokerage" });
   expect(screen.queryByText("3 of 7 columns not imported")).not.toBeInTheDocument();
-});
+}, 15_000);
 
 it("omits a mapped payee from the CSV interpreter request after switching to Brokerage", async () => {
   vi.mocked(interpretStatement).mockResolvedValue({
@@ -167,4 +168,4 @@ it("omits a mapped payee from the CSV interpreter request after switching to Bro
   expect(vi.mocked(interpretStatement).mock.lastCall?.[1].mapping.fieldMappings).not.toHaveProperty(
     ImportFormat.PAYEE,
   );
-});
+}, 15_000);
