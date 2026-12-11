@@ -276,7 +276,8 @@ pub enum RatioNote {
     /// than the series is in, so it says nothing about what cash in the
     /// series' currency earns.
     OtherCurrency,
-    /// Sortino with a risk-free rate: no return fell below its share of it.
+    /// Sortino with a nonzero risk-free rate: no return fell below its share
+    /// of it. A zero rate keeps `NoLosses`.
     NoneBelowRiskFree,
 }
 

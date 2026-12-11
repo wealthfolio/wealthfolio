@@ -1,4 +1,5 @@
 import { performanceViewAnnualized, performanceViewSeries } from "@/lib/performance";
+import { useSettingsContext } from "@/lib/settings-provider";
 import type { PerformanceResult, ReturnData, RiskRatioNote } from "@/lib/types";
 import { cn, parseLocalDate } from "@/lib/utils";
 import {
@@ -88,10 +89,21 @@ export function ratioReference(
   );
 }
 
-/** What Sharpe and Sortino measure, in words: against 0%, or against the rate set. */
-export function useRatioTexts(rate: number | null) {
+/**
+ * What Sharpe and Sortino measure, in words: against 0%, or against the rate
+ * set. The rate is the reference's when its risk was measured; when no line's
+ * was, it is the one saved in settings, which the next measurement will use.
+ */
+export function useRatioTexts(reference: PerformanceResult | null | undefined) {
   const { t } = useTranslation();
   const { formatPercent } = useNumberFormatting();
+  const { settings } = useSettingsContext();
+  const saved = settings?.riskFreeRatePercent;
+  const rate = riskMeasured(reference)
+    ? riskFreeRateOf(reference)
+    : saved
+      ? Number(saved) / 100
+      : null;
   if (rate == null) {
     return {
       sharpeDescription: t("performance:risk.sharpe_desc"),
@@ -626,7 +638,7 @@ export function RiskDetailSheet({
       .map((line) => ({ line, ratio: line.result ? ratio(line.result.risk) : null }))
       // A line without the ratio is left out, not listed as N/A.
       .filter((other) => other.ratio != null);
-  const texts = useRatioTexts(riskFreeRateOf(reference));
+  const texts = useRatioTexts(reference);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

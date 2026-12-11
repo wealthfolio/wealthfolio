@@ -1309,6 +1309,34 @@ describe("PerformancePage comparisons", () => {
     });
   });
 
+  it("names the rate set when no line's risk has been measured yet", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      riskFreeRatePercent: "6.5",
+    } as unknown as typeof mocks.settings;
+    // A mixed portfolio has no risk figures, so no line says what rate it was
+    // measured against: the note names the one set, not 0%.
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+          risk: {},
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/^Risk-free rate 0%/)).toBeNull();
+  });
+
   it("says a line in another currency than the rate's has no Sharpe", async () => {
     mocks.performance.mockReturnValue({
       data: [
