@@ -231,21 +231,27 @@
     "ratios_title": "Return per unit of risk",
     "sharpe": "Sharpe",
     "sharpe_desc": "Yearly return for each 1% of volatility",
+    "sharpe_desc_rate": "Yearly return above the risk-free rate for each 1% of volatility",
     "sortino": "Sortino",
     "sortino_desc": "Counts only the falls",
+    "sortino_desc_rate": "Counts only the shortfalls below the risk-free rate",
     "calmar": "Calmar",
     "calmar_desc": "Yearly return for each 1% of the worst drop",
     "more_return": "More return",
     "more_volatility": "More volatility",
     "map_hint": "The higher the dashed line climbs, the more return for the risk taken.",
-    "note": "Risk-free rate 0%. Shown from a year of history, when it can be computed.",
+    "map_hint_rate": "The dashed line starts at the risk-free rate. The higher it climbs, the more return for the risk taken.",
+    "note": "Risk-free rate 0%; you can set one in General settings. Shown from a year of history, when it can be computed.",
+    "note_rate": "Risk-free rate {{rate}} a year, set in General settings. Shown from a year of history, when it can be computed.",
     "unavailable": {
       "under_a_year": "Needs a year of history",
       "incomplete_history": "Some values in this period are missing",
       "no_drawdown": "No drop to measure",
       "no_volatility": "The value did not move",
       "no_losses": "No losses to measure",
-      "total_loss": "Not defined after a 100% loss"
+      "total_loss": "Not defined after a 100% loss",
+      "other_currency": "The risk-free rate is for the base currency",
+      "none_below_risk_free": "No return below the risk-free rate"
     }
   },
   "metric_info": {
@@ -261,7 +267,9 @@
     "holdings_volatility": "Volatility of account value changes. Based on daily valuations without adjusting for deposits or withdrawals. Reflects how much the market value fluctuates.",
     "holdings_max_drawdown": "Largest peak-to-trough decline in account value. Based on daily valuations without adjusting for deposits or withdrawals.",
     "sharpe": "Sharpe ratio: the yearly time-weighted return divided by the yearly volatility, with a 0% risk-free rate. A higher ratio means more return for the ups and downs taken.",
+    "sharpe_rate": "Sharpe ratio: the yearly time-weighted return less the risk-free rate of {{rate}}, divided by the yearly volatility. A higher ratio means more return for the ups and downs taken.",
     "sortino": "Sortino ratio: like Sharpe, but it divides by the volatility of losing days only, so rises do not count as risk. A higher ratio means more return for the falls taken.",
+    "sortino_rate": "Sortino ratio: the yearly time-weighted return less the risk-free rate, divided by the downside deviation: how far each period's return fell short of its share of the rate. Every period counts, and a return at or above its share adds no downside. A higher ratio means more return for the shortfalls taken.",
     "calmar": "Calmar ratio: the yearly time-weighted return divided by the depth of the worst drop in the period. A higher ratio means more return for the deepest fall."
   },
   "compare_over_time": "Compare account performance over time",

@@ -63,6 +63,24 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
+    /// What Sharpe and Sortino measure the returns against. Accounts and
+    /// scopes are measured in the base currency, so it is the base
+    /// currency's rate or none.
+    pub risk_free: RiskFreeRate,
+}
+
+/// The rate Sharpe and Sortino measure a series' returns against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RiskFreeRate {
+    /// No rate is set: they measure against 0%.
+    #[default]
+    Zero,
+    /// A yearly rate for the series' currency, compounded: 0.065 for 6.5%.
+    /// Above -100%.
+    Yearly(Decimal),
+    /// A yearly rate set for another currency than the series is in: Sharpe
+    /// and Sortino are withheld, and the rate is still reported.
+    OtherCurrency(Decimal),
 }
 
 /// Revaluation of opening cash exposure, priced before measurement. These
@@ -383,6 +401,7 @@ pub fn measure_account(
         profile,
         inputs.account_is_base(account),
         inputs.base(),
+        inputs.risk_free,
     );
     result.scope = account.as_str().to_string();
     result.unclassified_transfers =
@@ -488,6 +507,7 @@ pub fn measure_scope(
         profile,
         true,
         base,
+        inputs.risk_free,
     );
     result.scope = scope_id.to_string();
     result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
@@ -520,6 +540,7 @@ pub(super) fn performance_core(
     profile: MeasureProfile,
     account_is_base: bool,
     currency: &Currency,
+    risk_free: RiskFreeRate,
 ) -> PerformanceResult {
     debug_assert!(history.len() >= 2);
     let start_point = &history[0];
@@ -709,6 +730,7 @@ pub(super) fn performance_core(
                 actual_end,
                 MIN_ANNUALIZATION_DAYS,
             ),
+            risk_free,
         )
     } else {
         Risk::default()

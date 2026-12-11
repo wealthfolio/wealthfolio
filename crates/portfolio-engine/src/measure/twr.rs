@@ -7,8 +7,8 @@ use crate::arith;
 use crate::model::*;
 
 use super::{
-    PeriodFlow, ReturnSample, RiskSample, TwrComputation, DAYS_PER_YEAR, MIN_ANNUALIZATION_DAYS,
-    MIN_RETURN_BASE,
+    PeriodFlow, ReturnSample, RiskFreeRate, RiskSample, TwrComputation, DAYS_PER_YEAR,
+    MIN_ANNUALIZATION_DAYS, MIN_RETURN_BASE,
 };
 
 /// Each day's external flow as the value stage stamped it, with its
@@ -302,20 +302,42 @@ pub(super) fn volatility(samples: &[RiskSample]) -> Option<Decimal> {
     Some((period * factor).round_dp(STORED_PRECISION))
 }
 
+/// A yearly rate in log terms, `ln(1 + rate)`: a period earns its share of
+/// it by the calendar days it covers, as `periods_per_year` counts them.
+/// `None` for a rate of -100% or less, which has no log return.
+pub(super) fn yearly_log_rate(rate: Decimal) -> Option<Decimal> {
+    let factor = Decimal::ONE + rate;
+    if factor <= Decimal::ZERO {
+        return None;
+    }
+    // `ln_1p` keeps a small rate's digits that `1 + rate` would round away.
+    // Nearer -100%, the rate's own float loses the factor's digits instead,
+    // so the factor, which Decimal holds exactly, takes the logarithm.
+    let log = if rate > dec!(-0.5) {
+        rate.to_f64()?.ln_1p()
+    } else {
+        factor.to_f64()?.ln()
+    };
+    Decimal::from_f64(log)
+}
+
 /// Annualised downside deviation of the same log returns `volatility` reads:
-/// the root mean square of the losses below zero, averaged over every
-/// observation, scaled the same way. `None` without a loss to measure.
-/// Unrounded: it is only a divisor, and rounding a small one to zero would
-/// withhold a ratio that exists.
-fn downside_deviation(samples: &[RiskSample]) -> Option<Decimal> {
+/// the root mean square of each return's shortfall below its period's share
+/// of `log_rate` (a yearly rate from `yearly_log_rate`; zero without one),
+/// averaged over every observation, scaled the same way. `None` without a
+/// shortfall to measure. Unrounded: it is only a divisor, and rounding a
+/// small one to zero would withhold a ratio that exists.
+fn downside_deviation(samples: &[RiskSample], log_rate: Decimal) -> Option<Decimal> {
     let (usable, log_returns) = usable_log_returns(samples);
     if log_returns.len() < 2 {
         return None;
     }
-    let sum_squared: Decimal = log_returns
+    let sum_squared: Decimal = usable
         .iter()
-        .filter(|r| r.is_sign_negative())
-        .map(|r| r * r)
+        .zip(&log_returns)
+        .map(|(sample, r)| *r - log_rate * Decimal::from(sample.period_days) / DAYS_PER_YEAR)
+        .filter(|shortfall| shortfall.is_sign_negative())
+        .map(|shortfall| shortfall * shortfall)
         .sum();
     let period = (sum_squared / Decimal::from(log_returns.len())).sqrt()?;
     if period.is_zero() {
@@ -342,15 +364,21 @@ pub(super) fn ratio_return(
 
 /// `ratio_return` is the annualised return the caller reports for the same
 /// window, or why it has none. Calmar, Sharpe and Sortino divide it, so they
-/// agree with it and are absent, with that reason, whenever it is.
+/// agree with it and are absent, with that reason, whenever it is. Sharpe and
+/// Sortino divide the part of it above `risk_free`.
 pub(super) fn risk_from_samples(
     samples: &[RiskSample],
     opening_date: Option<NaiveDate>,
     ratio_return: Result<Decimal, RatioNote>,
+    risk_free: RiskFreeRate,
 ) -> Risk {
     let mut risk = Risk {
         volatility: volatility(samples),
         period_count: Some(samples.len()),
+        risk_free_rate: match risk_free {
+            RiskFreeRate::Zero => None,
+            RiskFreeRate::Yearly(rate) | RiskFreeRate::OtherCurrency(rate) => Some(rate),
+        },
         ..Risk::default()
     };
     if samples.is_empty() {
@@ -408,10 +436,23 @@ pub(super) fn risk_from_samples(
     if max_drawdown.is_zero() {
         risk.calmar_unavailable_reason = Some(RatioNote::NoDrawdown);
     }
-    // Sharpe and Sortino take the risk-free rate as zero. A loss of 100%
-    // or more is in the return but has no log return, so the deviations
-    // leave it out and cannot divide that return.
-    if usable_log_returns(samples).1.len() < samples.len() {
+    // Sharpe and Sortino measure the return above the risk-free rate: 0%
+    // without one. A rate set for another currency says nothing about what
+    // cash in this series' currency earns.
+    let rate = match risk_free {
+        RiskFreeRate::Zero => Decimal::ZERO,
+        RiskFreeRate::Yearly(rate) => rate,
+        RiskFreeRate::OtherCurrency(_) => {
+            risk.sharpe_unavailable_reason = Some(RatioNote::OtherCurrency);
+            risk.sortino_unavailable_reason = Some(RatioNote::OtherCurrency);
+            return risk;
+        }
+    };
+    // A loss of 100% or more is in the return but has no log return, so the
+    // deviations leave it out and cannot divide that return. Nor has a rate
+    // of -100% or less, which Sortino's target is taken from.
+    let log_rate = yearly_log_rate(rate);
+    if log_rate.is_none() || usable_log_returns(samples).1.len() < samples.len() {
         risk.sharpe_unavailable_reason = Some(RatioNote::TotalLoss);
         risk.sortino_unavailable_reason = Some(RatioNote::TotalLoss);
         return risk;
@@ -422,17 +463,27 @@ pub(super) fn risk_from_samples(
         risk.sortino_unavailable_reason = Some(RatioNote::IncompleteHistory);
         return risk;
     }
-    risk.sharpe_ratio = return_over(annualized, risk.volatility);
+    let excess = annualized - rate;
+    // Sharpe divides the volatility shown, so it is the slope of the line
+    // from the rate through the series on the risk and return map. Returns
+    // less each period's share of a fixed rate vary as much when the periods
+    // are equal, as calendar-daily ones are; a trading-day series' weekends
+    // would move that volatility a little.
+    risk.sharpe_ratio = return_over(excess, risk.volatility);
     if risk
         .volatility
         .is_none_or(|volatility| volatility.is_zero())
     {
         risk.sharpe_unavailable_reason = Some(RatioNote::NoVolatility);
     }
-    let downside = downside_deviation(samples);
-    risk.sortino_ratio = return_over(annualized, downside);
+    let downside = log_rate.and_then(|log_rate| downside_deviation(samples, log_rate));
+    risk.sortino_ratio = return_over(excess, downside);
     if downside.is_none() {
-        risk.sortino_unavailable_reason = Some(RatioNote::NoLosses);
+        risk.sortino_unavailable_reason = Some(if rate.is_zero() {
+            RatioNote::NoLosses
+        } else {
+            RatioNote::NoneBelowRiskFree
+        });
     }
     risk
 }

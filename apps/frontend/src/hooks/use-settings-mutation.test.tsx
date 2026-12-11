@@ -132,6 +132,36 @@ describe("useSettingsMutation", () => {
     expect(invalidated).toContain(QueryKeys.ACTIVITIES);
   });
 
+  /**
+   * Sharpe and Sortino come with the performance results, measured against the
+   * rate when they are read; the rate travels in no request and no query key.
+   */
+  it("marks performance stale, not holdings or spending, when the risk-free rate changes", async () => {
+    vi.mocked(updateSettings).mockResolvedValue({
+      riskFreeRatePercent: "6.5",
+      onboardingCompleted: true,
+    } as Settings);
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useSettingsMutation(vi.fn(), vi.fn()), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ riskFreeRatePercent: "6.5" });
+    });
+
+    const invalidated = invalidate.mock.calls.flatMap((call) => call[0]?.queryKey ?? []);
+    expect(invalidated).toEqual(
+      expect.arrayContaining([QueryKeys.PERFORMANCE_HISTORY, QueryKeys.PERFORMANCE_SUMMARY]),
+    );
+    expect(invalidated).not.toContain(QueryKeys.HOLDINGS);
+    expect(invalidated).not.toContain(QueryKeys.SPENDING_TRANSACTIONS);
+  });
+
   it("leaves spending caches alone for an unrelated setting", async () => {
     vi.mocked(updateSettings).mockResolvedValue({
       onboardingCompleted: true,

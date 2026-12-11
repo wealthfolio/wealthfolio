@@ -31,6 +31,11 @@ export function useSettingsMutation(
       queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       if ("baseCurrency" in variables || "timezone" in variables) {
         invalidatePerformanceCaches(queryClient);
+      } else if ("riskFreeRatePercent" in variables) {
+        // Sharpe and Sortino come with the performance results, measured
+        // against the rate when they are read.
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_HISTORY] });
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_SUMMARY] });
       }
       if ("baseCurrency" in variables || "timezone" in variables) {
         // Spending responses carry amounts converted into the base currency,

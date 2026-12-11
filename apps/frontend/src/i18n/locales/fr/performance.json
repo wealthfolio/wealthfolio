@@ -233,21 +233,27 @@
     "ratios_title": "Rendement par unité de risque",
     "sharpe": "Sharpe",
     "sharpe_desc": "Rendement annuel pour chaque 1 % de volatilité",
+    "sharpe_desc_rate": "Rendement annuel au-delà du taux sans risque pour chaque 1 % de volatilité",
     "sortino": "Sortino",
     "sortino_desc": "Ne compte que les baisses",
+    "sortino_desc_rate": "Ne compte que les écarts sous le taux sans risque",
     "calmar": "Calmar",
     "calmar_desc": "Rendement annuel pour chaque 1 % de la plus forte baisse",
     "more_return": "Plus de rendement",
     "more_volatility": "Plus de volatilité",
     "map_hint": "Plus la ligne pointillée monte, plus le rendement est élevé pour le risque pris.",
-    "note": "Taux sans risque de 0 %. Affiché à partir d'un an d'historique, lorsqu'il peut être calculé.",
+    "map_hint_rate": "La ligne pointillée part du taux sans risque. Plus elle monte, plus le rendement est élevé pour le risque pris.",
+    "note": "Le taux sans risque est de 0 %. Vous pouvez le définir dans la section « Général » des paramètres. Les ratios s’affichent à partir d’un an d’historique, lorsqu’ils peuvent être calculés.",
+    "note_rate": "Le taux sans risque est de {{rate}} par an, défini dans la section « Général » des paramètres. Les ratios s’affichent à partir d’un an d’historique, lorsqu’ils peuvent être calculés.",
     "unavailable": {
       "under_a_year": "Nécessite un an d'historique",
       "incomplete_history": "Des valeurs de la période manquent",
       "no_drawdown": "Aucune baisse à mesurer",
       "no_volatility": "La valeur n'a pas bougé",
       "no_losses": "Aucune perte à mesurer",
-      "total_loss": "Non défini après une perte de 100 %"
+      "total_loss": "Non défini après une perte de 100 %",
+      "other_currency": "Le taux sans risque s’applique à la devise de base",
+      "none_below_risk_free": "Aucun rendement inférieur au taux sans risque"
     }
   },
   "metric_info": {
@@ -263,7 +269,9 @@
     "holdings_volatility": "Volatilité des variations de valeur du compte. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits. Elle reflète l’ampleur des fluctuations de la valeur de marché.",
     "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits.",
     "sharpe": "Ratio de Sharpe : le rendement annuel pondéré dans le temps divisé par la volatilité annuelle, avec un taux sans risque de 0 %. Un ratio plus élevé signifie plus de rendement pour les hausses et les baisses subies.",
+    "sharpe_rate": "Le ratio de Sharpe s’obtient en soustrayant le taux sans risque de {{rate}} du rendement annuel pondéré dans le temps, puis en divisant le résultat par la volatilité annuelle. Plus le ratio est élevé, plus le rendement est important au regard des fluctuations subies.",
     "sortino": "Ratio de Sortino : comme Sharpe, mais il divise seulement par la volatilité des jours en perte, donc les hausses ne comptent pas comme un risque. Un ratio plus élevé signifie plus de rendement pour les baisses subies.",
+    "sortino_rate": "Le ratio de Sortino s’obtient en soustrayant le taux sans risque du rendement annuel pondéré dans le temps, puis en divisant le résultat par l’écart à la baisse annualisé. Pour chaque période, on mesure de combien le rendement est inférieur à la part du taux sans risque annuel qui correspond à cette période. Si le rendement atteint ou dépasse cette part, l’écart vaut zéro. L’écart à la baisse repose sur la racine carrée de la moyenne des carrés de ces écarts sur toutes les périodes. Plus le ratio est élevé, plus le rendement est important au regard des écarts subis.",
     "calmar": "Ratio de Calmar : le rendement annuel pondéré dans le temps divisé par la profondeur de la pire baisse de la période. Un ratio plus élevé signifie plus de rendement pour la baisse la plus profonde."
   },
   "compare_over_time": "Comparer l’évolution des performances des comptes",
