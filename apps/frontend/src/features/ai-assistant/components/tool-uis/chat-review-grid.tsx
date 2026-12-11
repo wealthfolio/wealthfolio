@@ -154,7 +154,7 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
         // cards scroll in a box as tall as the desktop grid.
         <div
           data-virtual-scroll-parent
-          className="max-h-[400px] overflow-y-auto"
+          className="max-h-100 overflow-y-auto"
           style={{ overflowAnchor: "none" }}
         >
           <ImportReviewList
