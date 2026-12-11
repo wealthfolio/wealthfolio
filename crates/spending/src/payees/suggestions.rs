@@ -260,9 +260,11 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
         return Some(SuggestedPayee::brand(brand));
     }
     let mut words: Vec<&str> = Vec::new();
+    // Whether every word kept so far is a bank term.
+    let mut only_generic = true;
     for word in raw {
         if is_reference(word) {
-            if words.iter().any(|word| !GENERIC.contains(word)) {
+            if !only_generic {
                 break;
             }
             // A store number or a transfer's reference before the merchant.
@@ -272,10 +274,11 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
         let joined = words
             .last()
             .map_or(after_generic, |last| GENERIC.contains(last));
-        if CONNECTORS.contains(&word) && joined && words.iter().all(|w| GENERIC.contains(w)) {
+        if CONNECTORS.contains(&word) && joined && only_generic {
             continue;
         }
         if !word.is_empty() && !NOISE.contains(&word) {
+            only_generic &= GENERIC.contains(&word);
             words.push(word);
         }
     }
