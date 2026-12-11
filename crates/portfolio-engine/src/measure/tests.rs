@@ -1741,6 +1741,33 @@ fn a_window_under_a_year_says_so_before_the_rate_is_read() {
 }
 
 #[test]
+fn a_single_return_says_so_before_the_rate_is_read() {
+    // One return over a year: Calmar has a drop to divide, but neither
+    // deviation can be taken.
+    let samples = vec![RiskSample {
+        date: date("2026-01-02"),
+        simple_return: dec!(-0.1),
+        period_days: 366,
+    }];
+
+    let risk = risk_against(
+        &samples,
+        date("2025-01-01"),
+        RiskFreeRate::OtherCurrency(dec!(0.05)),
+    );
+
+    assert!(risk.calmar_ratio.is_some());
+    assert_eq!(
+        ratio_reasons(&risk),
+        [
+            None,
+            Some(RatioNote::IncompleteHistory),
+            Some(RatioNote::IncompleteHistory),
+        ]
+    );
+}
+
+#[test]
 fn sortino_against_a_rate_counts_returns_below_their_share_of_it() {
     // A year of gains of 0.1% and 0.2% a day: no loss, so no Sortino at 0%.
     let returns: Vec<Decimal> = (0..365)
@@ -2001,6 +2028,29 @@ fn price_series_ratios_measure_the_return_above_the_rate() {
     assert_eq!(
         unreplayed.risk.sharpe_unavailable_reason,
         Some(RatioNote::OtherCurrency)
+    );
+}
+
+#[test]
+fn a_benchmark_in_another_currency_with_two_closes_lacks_history_first() {
+    let currency = Currency::parse("USD").unwrap();
+    let prices = quotes(&[("2025-01-01", dec!(100)), ("2026-01-02", dec!(90))]);
+
+    let result = measure_price_series(
+        "X",
+        &currency,
+        &prices,
+        RiskFreeRate::OtherCurrency(dec!(0.04)),
+    );
+
+    assert!(result.returns.twr.annualized.is_some());
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [
+            None,
+            Some(RatioNote::IncompleteHistory),
+            Some(RatioNote::IncompleteHistory),
+        ]
     );
 }
 
