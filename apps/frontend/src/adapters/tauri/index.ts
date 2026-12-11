@@ -169,6 +169,7 @@ export {
   restoreDatabaseBackupImport,
   exportDatabaseBackup,
   getDatabaseBackupDownloadUrl,
+  downloadDatabaseBackup,
   listDatabaseBackups,
   openDatabaseBackupFolder,
   getDatabaseEncryptionStatus,

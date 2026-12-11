@@ -1952,5 +1952,12 @@
       "internalTransfer": "내부 이체",
       "notExternal": "외부로 표시되지 않음"
     }
+  },
+  "remoteMode": {
+    "changeServer": "서버 변경",
+    "connectionFailed": "연결할 수 없습니다. 서버에 연결할 수 있고 인증이 활성화되어 있는지 확인하세요.",
+    "setup": {
+      "authRequired": "원격 모드를 사용하려면 이 서버에서 비밀번호 인증 또는 싱글 사인온을 활성화하세요."
+    }
   }
 }

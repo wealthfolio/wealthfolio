@@ -1979,5 +1979,12 @@
       "internalTransfer": "Internal transfer",
       "notExternal": "Not marked external"
     }
+  },
+  "remoteMode": {
+    "changeServer": "Change server",
+    "connectionFailed": "Could not connect. Check that the server is reachable and has authentication enabled.",
+    "setup": {
+      "authRequired": "Enable password or single sign-on authentication on this server to use Remote Mode."
+    }
   }
 }
