@@ -66,10 +66,63 @@ const GENERIC: &[&str] = &[
     "dispute",
     "statement",
     "cashback",
+    // Spanish, as banks write them with or without accents.
+    "retirada",
+    "efectivo",
+    "cajero",
+    "comision",
+    "comisión",
+    "mantenimiento",
+    "cuota",
+    "prestamo",
+    "préstamo",
+    "transferencia",
+    "inmediata",
+    "enviada",
+    "enviado",
+    "recibida",
+    "recibido",
+    "traspaso",
+    "adeudo",
+    "recibo",
+    "bizum",
+    "favor",
+    // Other European banks' transfers and direct debits.
+    "virement",
+    "überweisung",
+    "ueberweisung",
+    "lastschrift",
+    "bonifico",
+    "overboeking",
+    "prelevement",
+    "prélèvement",
 ];
 
+/// Words that join [`GENERIC`] words, as in `CUOTA DE PRÉSTAMO` or
+/// `TRANSFERENCIA A ANA`. They are left out only after one: `DE BIJENKORF`
+/// is a name.
+const CONNECTORS: &[&str] = &["de", "a"];
+
 /// Words of [`GENERIC`] that say money was moved rather than spent.
-const TRANSFER_WORDS: &[&str] = &["transfer", "transferred", "e-transfer", "etransfer", "xfer"];
+const TRANSFER_WORDS: &[&str] = &[
+    "transfer",
+    "transferred",
+    "e-transfer",
+    "etransfer",
+    "xfer",
+    "transferencia",
+    "traspaso",
+    "bizum",
+    "virement",
+    "überweisung",
+    "ueberweisung",
+    "bonifico",
+    "overboeking",
+];
+
+/// Words of [`GENERIC`] that say cash was taken from a machine: what follows
+/// is where the machine is, not who was paid.
+const CASH_MACHINE: &[&str] = &["atm", "efectivo", "cajero"];
 
 /// US states and Canadian provinces, as card texts end: `… SPRINGFIELD IL`.
 /// `CO` is left out: it more often ends a company's name.
@@ -173,13 +226,19 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
     // brand after them is found as it is written.
     let start = raw
         .iter()
-        .position(|word| {
+        .enumerate()
+        .position(|(at, word)| {
             let word = clean(word);
-            !NOISE.contains(&word) && !GENERIC.contains(&word)
+            !NOISE.contains(&word)
+                && !GENERIC.contains(&word)
+                && !(at > 0 && CONNECTORS.contains(&word))
         })
         .unwrap_or(raw.len());
     // What follows `ATM` is where the machine is, not who was paid.
-    if raw[..start].iter().any(|word| clean(word) == "atm") {
+    if raw[..start]
+        .iter()
+        .any(|word| CASH_MACHINE.contains(&clean(word)))
+    {
         return None;
     }
     let mut raw = &raw[start..];
@@ -621,6 +680,63 @@ mod tests {
             "COFFEE TRANSFER CO",
             "",
         ] {
+            assert!(!is_transfer_text(text), "{text:?}");
+        }
+    }
+
+    /// Spanish bank texts shaped like a tester's (PR #2788): a cash
+    /// withdrawal, a fee, a loan instalment or a transfer is no merchant.
+    #[test]
+    fn spanish_bank_terms_name_no_payee() {
+        for text in [
+            "Retirada De Efectivo Con Tarjeta Villanueva Del Rio",
+            "RETIRADA DE EFECTIVO CAJERO 4411 VILLANUEVA",
+            "Comisión De Mantenimiento",
+            "COMISION DE MANTENIMIENTO",
+            "Cuota De Préstamo",
+            "CUOTA DE PRESTAMO 0042",
+            "Transferencia Inmediata Enviada",
+            "TRASPASO",
+            "Adeudo",
+            "Recibo",
+            "Bizum",
+        ] {
+            assert_eq!(suggested_payee_name(text), None, "{text:?}");
+        }
+        // The words after them name someone, and a name may start with a
+        // word that only joins them.
+        for (text, name) in [
+            ("TRANSFERENCIA A FAVOR DE JUAN PEREZ", "Juan Perez"),
+            ("DE BIJENKORF", "De Bijenkorf"),
+            ("A LA CARTE 1234", "A La Carte"),
+            ("ADEUDO RECIBO AGUAS DEL VALLE", "Aguas Del Valle"),
+            ("RECIBO GIMNASIO SOL", "Gimnasio Sol"),
+            ("BIZUM ENVIADO A ANA RUIZ", "Ana Ruiz"),
+            ("Transferencia Inmediata Enviada A Ana Ruiz", "Ana Ruiz"),
+        ] {
+            assert_eq!(
+                suggested_payee_name(text).as_deref(),
+                Some(name),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// A transfer is flagged, so the suggestion is not ticked by default.
+    #[test]
+    fn spanish_and_european_transfer_texts_say_so() {
+        for text in [
+            "Transferencia Inmediata Enviada A Ana Ruiz",
+            "TRASPASO A CUENTA AHORRO",
+            "BIZUM ENVIADO A ANA RUIZ",
+            "VIREMENT SEPA RECU MARIE DUPONT",
+            "UEBERWEISUNG MAX MUSTER",
+            "BONIFICO A MARIO ROSSI",
+            "OVERBOEKING NAAR J JANSEN",
+        ] {
+            assert!(is_transfer_text(text), "{text:?}");
+        }
+        for text in ["ADEUDO RECIBO AGUAS DEL VALLE", "COMISION DE MANTENIMIENTO"] {
             assert!(!is_transfer_text(text), "{text:?}");
         }
     }
