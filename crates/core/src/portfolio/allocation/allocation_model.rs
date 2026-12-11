@@ -3,6 +3,44 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::portfolio::holdings::{Holding, HoldingType};
+
+/// Narrows an allocation read to some holdings by instrument type, the way the Holdings page's
+/// type filter does. Cash positions carry no instrument type, so they are chosen separately.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldingTypeFilter {
+    /// Keys of `instrument_type` taxonomy categories to keep (e.g. `EQUITY`, `ETF`).
+    #[serde(default)]
+    pub asset_types: Vec<String>,
+    /// Whether cash positions are kept.
+    #[serde(default)]
+    pub include_cash: bool,
+}
+
+impl HoldingTypeFilter {
+    /// Whether `holding` passes the filter. A non-cash holding with no instrument type never does.
+    pub fn matches(&self, holding: &Holding) -> bool {
+        if holding.holding_type == HoldingType::Cash {
+            return self.include_cash;
+        }
+        holding
+            .instrument
+            .as_ref()
+            .and_then(|instrument| instrument.classifications.as_ref())
+            .and_then(|classifications| classifications.asset_type.as_ref())
+            .is_some_and(|asset_type| self.asset_types.contains(&asset_type.key))
+    }
+
+    /// Keeps the holdings that pass `filter`; no filter keeps them all.
+    pub fn apply(filter: Option<&Self>, holdings: Vec<Holding>) -> Vec<Holding> {
+        match filter {
+            Some(filter) => holdings.into_iter().filter(|h| filter.matches(h)).collect(),
+            None => holdings,
+        }
+    }
+}
+
 /// Allocation breakdown for a single category within a taxonomy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

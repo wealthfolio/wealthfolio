@@ -2474,6 +2474,13 @@ export interface TaxonomyAllocation {
   categories: CategoryAllocation[];
 }
 
+/** Narrows an allocation read to holdings of some instrument types, plus cash if chosen. */
+export interface HoldingTypeFilter {
+  /** Keys of `instrument_type` taxonomy categories to keep. */
+  assetTypes: string[];
+  includeCash: boolean;
+}
+
 export interface PortfolioAllocations {
   assetClasses: TaxonomyAllocation;
   sectors: TaxonomyAllocation;

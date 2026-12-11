@@ -3,6 +3,7 @@ import type {
   AccountScope,
   Holding,
   HoldingsListResponse,
+  HoldingTypeFilter,
   AllocationHoldings,
   IncomeSummary,
   AccountValuation,
@@ -235,8 +236,12 @@ export const getAssetLots = async (
 
 export const getPortfolioAllocations = async (
   filter: AccountScope,
+  holdingTypes?: HoldingTypeFilter,
 ): Promise<PortfolioAllocations> => {
-  return invoke<PortfolioAllocations>("get_portfolio_allocations", { filter });
+  return invoke<PortfolioAllocations>("get_portfolio_allocations", {
+    filter,
+    ...(holdingTypes ? { holdingTypes } : {}),
+  });
 };
 
 /**
@@ -248,11 +253,13 @@ export const getHoldingsByAllocation = async (
   filter: AccountScope,
   taxonomyId: string,
   categoryId: string,
+  holdingTypes?: HoldingTypeFilter,
 ): Promise<AllocationHoldings> => {
   return invoke<AllocationHoldings>("get_holdings_by_allocation", {
     filter,
     taxonomyId,
     categoryId,
+    ...(holdingTypes ? { holdingTypes } : {}),
   });
 };
 

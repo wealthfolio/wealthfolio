@@ -27,6 +27,10 @@ import { useAllocationTargetDrift } from "@/pages/allocation-targets/hooks/use-a
 import { useAllocationTargets } from "@/pages/allocation-targets/hooks/use-allocation-targets";
 import { AllocationDetailSheet } from "@/pages/holdings/components/allocation-detail-sheet";
 import {
+  filterHoldingsByType,
+  toHoldingTypeFilter,
+} from "@/pages/holdings/components/holdings-type-filter";
+import {
   Button,
   Icons,
   Skeleton,
@@ -51,6 +55,8 @@ import { InsightsDashboard } from "./insights-dashboard";
 
 interface OverviewPageProps {
   filter?: AccountScope;
+  /** Holding type keys to show, as the Holdings type filter uses them; empty shows every type. */
+  selectedTypes?: string[];
   onFilterChange?: (filter: AccountScope) => void;
   onToolbarActionsChange?: (actions: ReactNode | null) => void;
   onCustomizeActionChange?: (action: ReactNode | null) => void;
@@ -61,8 +67,11 @@ type TargetEditorMode = "create" | "edit";
 
 const SELECTED_TARGETS_STORAGE_KEY = "insights-selected-targets";
 
+const NO_SELECTED_TYPES: string[] = [];
+
 export function OverviewPage({
   filter: filterProp,
+  selectedTypes = NO_SELECTED_TYPES,
   onFilterChange,
   onToolbarActionsChange,
   onCustomizeActionChange,
@@ -80,7 +89,10 @@ export function OverviewPage({
     accountFilter,
     { includeAccounts: true },
   );
-  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(accountFilter);
+  const holdingTypeFilter = useMemo(() => toHoldingTypeFilter(selectedTypes), [selectedTypes]);
+  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(accountFilter, {
+    holdingTypes: holdingTypeFilter,
+  });
   const { accounts } = useAccounts();
   const { data: portfolios = [] } = usePortfolios();
   const { targets, isLoading: targetsLoading } = useAllocationTargets();
@@ -149,13 +161,18 @@ export function OverviewPage({
     return undefined; // "all" → every account
   }, [accountFilter, portfolios]);
 
+  const typeFilteredHoldings = useMemo(
+    () => filterHoldingsByType(holdings ?? [], selectedTypes),
+    [holdings, selectedTypes],
+  );
+
   const portfolioHoldings = useMemo(
     () =>
-      holdings?.filter((h) => {
+      typeFilteredHoldings.filter((h) => {
         if (h.assetKind && isAlternativeAssetKind(h.assetKind)) return false;
         return true;
-      }) ?? [],
-    [holdings],
+      }),
+    [typeFilteredHoldings],
   );
 
   const nonCashHoldings = useMemo(
@@ -164,13 +181,16 @@ export function OverviewPage({
   );
   const worksheetSourceVersion = `${holdingsUpdatedAt}:${driftUpdatedAt}:${effectiveTarget?.updatedAt ?? ""}`;
 
-  const valueStrip = useMemo(
-    () =>
-      currentValuation?.summary
-        ? valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings)
-        : computeValueStrip(portfolioHoldings, accounts),
-    [currentValuation?.summary, portfolioHoldings, accounts],
-  );
+  const valueStrip = useMemo(() => {
+    // The valuation summary covers every holding, so a type filter sums the filtered holdings.
+    if (holdingTypeFilter || !currentValuation?.summary) {
+      const strip = computeValueStrip(portfolioHoldings, accounts);
+      return currentValuation?.summary
+        ? { ...strip, accountsCount: currentValuation.summary.accountCount }
+        : strip;
+    }
+    return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
+  }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);
 
   // Detail sheet
   const [isSheetOpen, setIsSheetOpen] = useState(false);
@@ -579,7 +599,7 @@ export function OverviewPage({
             ) : (
               <PortfolioExplorer
                 allocations={allocations}
-                holdings={holdings ?? []}
+                holdings={typeFilteredHoldings}
                 accounts={accounts}
                 accountIds={filteredAccountIds}
                 accountValuations={currentValuation?.accounts}
@@ -596,6 +616,7 @@ export function OverviewPage({
         onOpenChange={setIsSheetOpen}
         allocation={selectedAllocation}
         accountFilter={accountFilter}
+        holdingTypes={holdingTypeFilter}
         baseCurrency={baseCurrency}
         initialCategoryId={initialCategoryId}
       />

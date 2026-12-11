@@ -17,6 +17,7 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
+  toHoldingTypeFilter,
 } from "./holdings-type-filter";
 
 const i18n = createInstance();
@@ -120,6 +121,18 @@ describe("holdings type filters", () => {
   it("filters cash alongside taxonomy-backed asset types", () => {
     expect(filterHoldingsByType([stock, etf, cash], [CASH_HOLDING_TYPE_KEY])).toEqual([cash]);
     expect(filterHoldingsByType([stock, etf, cash], ["ETF", "STOCK_COMMON"])).toEqual([stock, etf]);
+  });
+
+  it("sends no backend filter when no type is selected", () => {
+    expect(toHoldingTypeFilter([])).toBeUndefined();
+  });
+
+  it("splits the cash pseudo-type out of the backend filter", () => {
+    expect(toHoldingTypeFilter(["ETF", CASH_HOLDING_TYPE_KEY])).toEqual({
+      assetTypes: ["ETF"],
+      includeCash: true,
+    });
+    expect(toHoldingTypeFilter(["CASH"])).toEqual({ assetTypes: ["CASH"], includeCash: false });
   });
 
   it("keeps cash balances distinct from securities classified as Cash Balance", () => {
