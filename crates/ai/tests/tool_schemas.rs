@@ -22,7 +22,7 @@ use wealthfolio_agent_tools::tools::spending_payees::{
     PreparePayeeChange, PrepareTransactionPayees,
 };
 use wealthfolio_agent_tools::tools::spending_recurring::PrepareRecurringPaymentChange;
-use wealthfolio_agent_tools::tools::GetAllocationDrift;
+use wealthfolio_agent_tools::tools::{GetAllocationDrift, GetAllocationTargets};
 use wealthfolio_agent_tools::AgentTool;
 use wealthfolio_ai::env::test_env::MockEnvironment;
 use wealthfolio_ai::tools::{
@@ -181,6 +181,12 @@ async fn snapshot_get_asset_allocation() {
 #[tokio::test]
 async fn snapshot_get_allocation_drift() {
     let snapshot = schema_snapshot_dyn(&adapted(GetAllocationDrift)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+
+#[tokio::test]
+async fn snapshot_get_allocation_targets() {
+    let snapshot = schema_snapshot_dyn(&adapted(GetAllocationTargets)).await;
     assert_sorted_json_snapshot!(snapshot);
 }
 
