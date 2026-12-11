@@ -34,6 +34,25 @@ export function countReviewPhoneFilters(drafts: DraftActivity[]): ReviewPhoneCou
   return counts;
 }
 
+/**
+ * What the phone's action bar counts: rows the import will add (duplicates only
+ * when marked to import anyway) and rows with errors.
+ */
+export function countReviewReady(drafts: DraftActivity[]) {
+  let ready = 0;
+  let toFix = 0;
+  for (const draft of drafts) {
+    if (draft.status === "error") toFix += 1;
+    else if (
+      draft.status === "valid" ||
+      draft.status === "warning" ||
+      (draft.status === "duplicate" && draft.forceImport)
+    )
+      ready += 1;
+  }
+  return { ready, toFix };
+}
+
 /** Left-out (skipped) rows only show under All. */
 export function filterReviewDraftsForPhone(
   drafts: DraftActivity[],

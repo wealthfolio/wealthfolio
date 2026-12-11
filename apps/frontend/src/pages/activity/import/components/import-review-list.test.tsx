@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@/test/render";
+import { FormattingProvider } from "@wealthfolio/ui";
 import i18n from "i18next";
 import { useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DraftActivity } from "../context";
 import { validateDraft } from "../utils/draft-utils";
 import { ImportReviewList, ImportReviewPhoneFilter } from "./import-review-list";
-import { countReviewPhoneFilters, filterReviewDraftsForPhone } from "./import-review-list-utils";
+import {
+  countReviewPhoneFilters,
+  countReviewReady,
+  filterReviewDraftsForPhone,
+} from "./import-review-list-utils";
 
 vi.mock("@/adapters", () => ({ searchTicker: vi.fn() }));
 vi.mock("@/hooks/use-accounts", () => ({
@@ -172,6 +177,54 @@ describe("ImportReviewList", () => {
     expect(day).toHaveAttribute("aria-valuenow", String(local.getDate()));
   });
 
+  it("reads a number the way the app's locale writes it, and saves the exact decimal", async () => {
+    const onDraftUpdate = vi.fn();
+    render(<Harness onDraftUpdate={onDraftUpdate} onBulkSkip={vi.fn()} />, {
+      wrapper: ({ children }) => <FormattingProvider locale="de-DE">{children}</FormattingProvider>,
+    });
+
+    fireEvent.click(screen.getByText("VTI"));
+    const dialog = await screen.findByRole("dialog");
+    const quantity = within(dialog).getByLabelText("Quantity");
+    const save = within(dialog).getByRole("button", { name: i18n.t("common:save") });
+
+    // Text that isn't a number holds Save back instead of being saved as it is
+    fireEvent.change(quantity, { target: { value: "12,5x" } });
+    expect(quantity).toHaveAttribute("aria-invalid", "true");
+    expect(save).toBeDisabled();
+
+    fireEvent.change(quantity, { target: { value: "12,5" } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(onDraftUpdate).toHaveBeenCalledWith(9, { quantity: "12.5" });
+  });
+
+  it("shows and saves the date in the app's timezone, as the grid does", async () => {
+    const onDraftUpdate = vi.fn();
+    const draft = makeDraft(9, { symbol: "VTI", activityDate: "2025-03-05T12:00:00.000Z" });
+    render(<Harness drafts={[draft]} onDraftUpdate={onDraftUpdate} />, {
+      wrapper: ({ children }) => (
+        <FormattingProvider locale="en-US" timezone="Pacific/Kiritimati">
+          {children}
+        </FormattingProvider>
+      ),
+    });
+
+    fireEvent.click(screen.getByText("VTI"));
+    const dialog = await screen.findByRole("dialog");
+    // Noon UTC is 2:00 the next morning at UTC+14, whatever the device's own zone
+    const day = within(dialog).getByRole("spinbutton", { name: /day/i });
+    expect(day).toHaveAttribute("aria-valuenow", "6");
+    const hour = within(dialog).getByRole("spinbutton", { name: /hour/i });
+    expect(hour).toHaveAttribute("aria-valuenow", "2");
+
+    // Moving the day keeps the wall time in that zone
+    fireEvent.keyDown(day, { key: "ArrowUp" });
+    fireEvent.click(within(dialog).getByRole("button", { name: i18n.t("common:save") }));
+    const [, updates] = onDraftUpdate.mock.calls[0] as [number, { activityDate: Date }];
+    expect(updates.activityDate.toISOString()).toBe("2025-03-06T12:00:00.000Z");
+  });
+
   it("leaves out the edited row from the editor", async () => {
     const onBulkSkip = vi.fn();
     const onDraftUpdate = vi.fn();
@@ -193,6 +246,11 @@ describe("ImportReviewList", () => {
 describe("phone review filter", () => {
   const skipped = makeDraft(11, {}, { status: "skipped", skipReason: "Skipped" });
   const drafts = [errorDraft, duplicateDraft, validDraft, skipped];
+
+  it("counts as ready the rows the import adds, duplicates only when imported anyway", () => {
+    const forced = makeDraft(12, { symbol: "NVDA" }, { status: "duplicate", forceImport: true });
+    expect(countReviewReady([...drafts, forced])).toEqual({ ready: 2, toFix: 1 });
+  });
 
   it("counts rows to fix, duplicates and all rows, with left-out rows only in All", () => {
     expect(countReviewPhoneFilters(drafts)).toEqual({

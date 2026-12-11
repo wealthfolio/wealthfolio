@@ -35,6 +35,7 @@ import { getMappingBlockers, hasMappingBlockers } from "./utils/mapping-blockers
 
 // Components
 import { CancelConfirmationDialog } from "./components/cancel-confirmation-dialog";
+import { countReviewReady } from "./components/import-review-list-utils";
 import { PhoneStepBar } from "./components/phone-step-bar";
 import { PhoneStepProgress } from "./components/phone-step-progress";
 import { ReviewFocusContext, type ReviewFocusRequest } from "./components/review-focus";
@@ -270,7 +271,10 @@ function ImportWizardContent() {
   // On a phone, Android's Back steps back through the wizard like the header's
   // back arrow; only leaving it altogether asks first.
   const stepBackRef = useRef<(() => boolean) | null>(null);
-  useLeaveGuard(state.step !== "upload" && state.step !== "result", (proceed, via) => {
+  // A chosen file counts too: Back from Mapping returns to Upload with the file
+  // and its mapping kept.
+  const holdsWork = state.step !== "result" && (state.step !== "upload" || state.file !== null);
+  useLeaveGuard(holdsWork, (proceed, via) => {
     if (via === "back" && stepBackRef.current?.()) return;
     heldLeave.current = proceed;
     setShowCancelDialog(true);
@@ -616,8 +620,14 @@ function ImportWizardContent() {
       dispatch(prevStep());
       return;
     }
+    // Leaving Upload with a file chosen asks first, as Android's Back does
+    if (isPhone && holdsWork) {
+      heldLeave.current = null;
+      setShowCancelDialog(true);
+      return;
+    }
     handleCancelClick();
-  }, [isPhone, canGoBack, dispatch, handleCancelClick]);
+  }, [isPhone, canGoBack, holdsWork, dispatch, handleCancelClick]);
 
   // Each step opens at its top, not where the last one was scrolled to.
   const stepTopRef = useRef<HTMLDivElement>(null);
@@ -636,15 +646,10 @@ function ImportWizardContent() {
   }, [state.step, isPhone]);
 
   // What the phone's action bar says about the step.
-  const reviewCounts = useMemo(() => {
-    let ready = 0;
-    let toFix = 0;
-    for (const draft of state.draftActivities) {
-      if (draft.status === "error") toFix += 1;
-      else if (draft.status === "valid" || draft.status === "warning") ready += 1;
-    }
-    return { ready, toFix };
-  }, [state.draftActivities]);
+  const reviewCounts = useMemo(
+    () => countReviewReady(state.draftActivities),
+    [state.draftActivities],
+  );
   const assetsToFix = useMemo(
     () => state.assetPreviewItems.filter((item) => item.status === "NEEDS_FIXING").length,
     [state.assetPreviewItems],

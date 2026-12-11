@@ -8,7 +8,6 @@ import { Icons, type Icon } from "@wealthfolio/ui/components/ui/icons";
 import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indicator";
 import {
   useImportContext,
-  nextStep,
   prevStep,
   setImportResult,
   setStep,
@@ -41,6 +40,8 @@ interface ImportSummary {
   skipped: number;
   duplicates: number;
   forcedDuplicates: number;
+  /** Duplicates not marked to import anyway, which the backend leaves out. */
+  droppedDuplicates: number;
   errors: number;
   warnings: number;
   byType: Record<string, number>;
@@ -71,6 +72,7 @@ function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
     skipped: 0,
     duplicates: 0,
     forcedDuplicates: 0,
+    droppedDuplicates: 0,
     errors: 0,
     warnings: 0,
     byType: {},
@@ -110,6 +112,7 @@ function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
           summary.forcedDuplicates++;
         } else {
           summary.warnings++;
+          summary.droppedDuplicates++;
         }
         const duplicateType = draft.activityType ?? "UNKNOWN";
         summary.byType[duplicateType] = (summary.byType[duplicateType] ?? 0) + 1;
@@ -279,7 +282,8 @@ export function ConfirmStep() {
           errorMessage: result.summary.errorMessage,
         }),
       );
-      dispatch(nextStep());
+      // The result, not the step after this one: Back may have moved the wizard while the write ran
+      dispatch(setStep("result"));
     },
     onError: (error) => {
       setImportError(error);
@@ -465,17 +469,18 @@ export function ConfirmStep() {
 
   // Phones: one number, the counts as stacked rows, and Import in the sticky bar.
   if (isPhone) {
+    const toAdd = summary.toImport - summary.droppedDuplicates;
     return (
       <div className="flex flex-col gap-5">
         <PhoneSummaryLead
-          value={summary.toImport}
+          value={toAdd}
           label={
             targetAccountName
               ? t("activity:import.phone.confirm.addedTo", {
-                  count: summary.toImport,
+                  count: toAdd,
                   account: targetAccountName,
                 })
-              : t("activity:import.phone.confirm.willBeAdded", { count: summary.toImport })
+              : t("activity:import.phone.confirm.willBeAdded", { count: toAdd })
           }
           detail={t("activity:import.phone.confirm.fromRows", { count: summary.total })}
         />
