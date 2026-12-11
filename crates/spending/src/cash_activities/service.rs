@@ -250,7 +250,7 @@ impl CashActivityService {
                     total: decimal_to_f64(total.abs()),
                     missing_rates,
                     texts: group.texts(),
-                    transfer: group.texts.keys().all(|text| is_transfer_text(text)),
+                    transfer: group.texts.keys().any(|text| is_transfer_text(text)),
                     activity_ids: group
                         .rows
                         .iter()
@@ -3636,6 +3636,34 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// A name one text gives as a transfer's may be the user's own account,
+    /// so its suggestion is flagged even when other texts give the name alone.
+    #[tokio::test]
+    async fn a_payee_suggestion_with_a_transfer_text_is_flagged() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described(
+                    "t1",
+                    "WITHDRAWAL",
+                    300,
+                    Some("TRANSFERENCIA A FAVOR DE JUAN PEREZ GARCIA"),
+                ),
+                described("t2", "WITHDRAWAL", 300, Some("JUAN PEREZ GARCIA")),
+                described("c1", "WITHDRAWAL", 5, Some("CORNER CAFE 12")),
+                described("c2", "WITHDRAWAL", 6, Some("CORNER CAFE 13")),
+            ],
+            &payees,
+        );
+
+        let suggestions = service.payee_suggestions("USD", "UTC").await.unwrap();
+        let found: Vec<_> = suggestions
+            .iter()
+            .map(|s| (s.name.as_str(), s.transfer))
+            .collect();
+        assert_eq!(found, [("Juan Perez Garcia", true), ("Corner Cafe", false)]);
     }
 
     /// Spending and income still without a payee are grouped by the name their

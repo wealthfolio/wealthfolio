@@ -270,8 +270,8 @@ pub struct PayeeSuggestion {
     pub missing_rates: bool,
     /// The bank texts, most frequent first, at most three.
     pub texts: Vec<String>,
-    /// True when every one of its texts says money was moved: what it names
-    /// may be one of the user's own accounts, so it is not preselected.
+    /// True when one of its texts says money was moved: what it names may be
+    /// one of the user's own accounts, so it is not preselected.
     pub transfer: bool,
     /// The transactions it covers, newest first.
     pub activity_ids: Vec<String>,
