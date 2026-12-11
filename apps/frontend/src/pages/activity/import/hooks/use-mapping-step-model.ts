@@ -1021,6 +1021,7 @@ export function useMappingStepModel() {
     distinctSymbolRows,
     distinctActivityTypes,
     activitiesToMapCount,
+    accountRows,
     distinctAccountRows,
     invalidAccounts,
     missingAccountRowsCount,
