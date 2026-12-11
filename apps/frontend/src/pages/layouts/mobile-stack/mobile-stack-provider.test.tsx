@@ -12,6 +12,7 @@ const android = vi.hoisted(() => ({
   handler: null as null | (() => void),
   listening: 0,
   isAndroid: true,
+  isTauri: true,
 }));
 
 vi.mock("@/adapters", () => ({
@@ -25,7 +26,7 @@ vi.mock("@/adapters", () => ({
   },
 }));
 vi.mock("@/hooks/use-platform", () => ({
-  usePlatform: () => ({ isAndroid: android.isAndroid, isTauri: true }),
+  usePlatform: () => ({ isAndroid: android.isAndroid, isTauri: android.isTauri }),
 }));
 
 const config: StackConfig = {
@@ -73,7 +74,9 @@ function renderStack(start = "/holdings") {
 }
 
 describe("Android Back on the phone stack", () => {
-  beforeEach(() => Object.assign(android, { handler: null, listening: 0, isAndroid: true }));
+  beforeEach(() =>
+    Object.assign(android, { handler: null, listening: 0, isAndroid: true, isTauri: true }),
+  );
   afterEach(() => document.querySelectorAll("[data-test-overlay]").forEach((el) => el.remove()));
 
   it("leaves Back to Android at a tab's first screen", async () => {
@@ -196,6 +199,91 @@ describe("Android Back on the phone stack", () => {
     act(() => void navigate("/holdings/AMD"));
     await Promise.resolve();
     expect(android.listening).toBe(0);
+  });
+});
+
+/** The browser's CloseWatcher: each watcher hears one Back, the latest first. */
+class FakeCloseWatcher {
+  static active: FakeCloseWatcher[] = [];
+  onclose: (() => void) | null = null;
+  constructor() {
+    FakeCloseWatcher.active.push(this);
+  }
+  destroy() {
+    FakeCloseWatcher.active = FakeCloseWatcher.active.filter((watcher) => watcher !== this);
+  }
+}
+
+/** Android's Back in a browser: the latest watcher hears it, if any. */
+function pressBrowserBack() {
+  const watcher = FakeCloseWatcher.active.pop();
+  watcher?.onclose?.();
+  return watcher !== undefined;
+}
+
+describe("Android Back in a browser", () => {
+  beforeEach(() => {
+    Object.assign(android, { handler: null, listening: 0, isAndroid: true, isTauri: false });
+    FakeCloseWatcher.active = [];
+    vi.stubGlobal("CloseWatcher", FakeCloseWatcher);
+  });
+  afterEach(() => {
+    android.isTauri = true;
+    vi.unstubAllGlobals();
+    document.querySelectorAll("[data-test-overlay]").forEach((el) => el.remove());
+  });
+
+  it("closes an open popup instead of stepping back through history", async () => {
+    renderStack();
+    act(() => void navigate("/holdings/AMD"));
+    const popup = openPopup();
+    await waitFor(() => expect(FakeCloseWatcher.active).toHaveLength(1));
+    const escapes = vi.fn();
+    document.addEventListener("keydown", (event) => event.key === "Escape" && escapes(), {
+      once: true,
+    });
+
+    act(() => void pressBrowserBack());
+    expect(escapes).toHaveBeenCalledTimes(1);
+    expect(pathname).toBe("/holdings/AMD");
+    // The popup was closed: Back is the browser's again.
+    act(() => popup.remove());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeCloseWatcher.active).toHaveLength(0);
+    expect(android.listening).toBe(0);
+  });
+
+  it("hears the next Back too while a popup still shows", async () => {
+    renderStack();
+    openPopup();
+    await waitFor(() => expect(FakeCloseWatcher.active).toHaveLength(1));
+
+    // A screen inside a sheet closed; the sheet itself still shows.
+    act(() => void pressBrowserBack());
+    await waitFor(() => expect(FakeCloseWatcher.active).toHaveLength(1));
+  });
+
+  it("leaves Back to the browser when no popup shows", async () => {
+    renderStack();
+    act(() => void navigate("/holdings/AMD"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeCloseWatcher.active).toHaveLength(0);
+  });
+
+  it("leaves Back to the browser where it has no CloseWatcher", async () => {
+    vi.unstubAllGlobals();
+    renderStack();
+    openPopup();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeCloseWatcher.active).toHaveLength(0);
+  });
+
+  it("leaves Back to the browser on other platforms", async () => {
+    android.isAndroid = false;
+    renderStack();
+    openPopup();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeCloseWatcher.active).toHaveLength(0);
   });
 });
 
