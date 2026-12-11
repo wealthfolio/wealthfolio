@@ -185,6 +185,7 @@ function RecordActivitiesToolUIContentImpl({
     return map;
   }, [localStatuses, parsed?.rowStatuses]);
 
+  const hasSavedRows = [...mergedStatuses.values()].some((row) => row.status === "submitted");
   const rows = parsed?.drafts ?? [];
   const pendingValidRows = rows.filter((row) => {
     if (!row.validation.isValid) return false;
@@ -434,7 +435,8 @@ function RecordActivitiesToolUIContentImpl({
           </div>
         )}
 
-        {markFailed ? (
+        {/* With no row saved, the chat has nothing a reopened card could save twice. */}
+        {markFailed && hasSavedRows ? (
           <div className="px-6">
             <ChatNotUpdated
               onRetry={() => void retryMark()}
