@@ -403,7 +403,8 @@ impl ChatRepositoryTrait for AiChatRepository {
                         })?;
                     tx.update(&db)?;
 
-                    return Ok(Some(message));
+                    // As stored: size enforcement may have truncated it.
+                    return db_to_message(&db).map(Some).map_err(ai_to_core_error);
                 }
                 Ok(None)
             })
