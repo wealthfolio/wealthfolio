@@ -17,6 +17,14 @@ import {
 } from "../context";
 import { useActivityImportMutations } from "../hooks/use-activity-import-mutations";
 import { ImportAlert } from "../components/import-alert";
+import { PhoneStepBar } from "../components/phone-step-bar";
+import {
+  PhoneSummaryGroup,
+  PhoneSummaryLead,
+  PhoneSummaryRow,
+} from "../components/phone-summary-rows";
+import { useAccounts } from "@/hooks/use-accounts";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { createAsset } from "@/adapters";
 import { draftToActivityImport } from "../utils/draft-utils";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
@@ -287,6 +295,20 @@ export function ConfirmStep() {
 
   const skippedTotal = summary.skipped + summary.errors;
 
+  const isPhone = useIsMobileViewport();
+  const { accounts } = useAccounts({ filterActive: false });
+  // The account the activities go to, when they all go to one.
+  const targetAccountName = useMemo(() => {
+    const targetIds = new Set(
+      state.draftActivities
+        .filter((d) => d.status === "valid" || d.status === "warning" || d.status === "duplicate")
+        .map((d) => d.accountId || state.accountId),
+    );
+    if (targetIds.size !== 1) return undefined;
+    const [targetId] = targetIds;
+    return accounts.find((account) => account.id === targetId)?.name;
+  }, [accounts, state.accountId, state.draftActivities]);
+
   const persistCreatedAssets = (assetIdByKey: Record<string, string>) => {
     const createdKeys = Object.keys(assetIdByKey);
     if (createdKeys.length === 0) {
@@ -421,6 +443,100 @@ export function ConfirmStep() {
             </Button>
           </div>
         </ImportAlert>
+      </div>
+    );
+  }
+
+  const importLabel = t("activity:import.confirm.importActivities", { count: summary.toImport });
+  const processingLabel = isPreparingAssets
+    ? t("activity:import.confirm.preparingAssets")
+    : t("activity:import.confirm.importing");
+  const progressIndicator = (
+    <ProgressIndicator
+      title={t("activity:import.confirm.progressTitle")}
+      description={t("activity:import.confirm.progressDescription")}
+      message={t("activity:import.confirm.progressMessage")}
+      isLoading={isProcessing}
+      open={isProcessing}
+    />
+  );
+  const sortedTypes = Object.entries(summary.byType).sort((a, b) => b[1] - a[1]);
+  const sortedSkipReasons = Object.entries(summary.bySkipReason).sort((a, b) => b[1] - a[1]);
+
+  // Phones: one number, the counts as stacked rows, and Import in the sticky bar.
+  if (isPhone) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PhoneSummaryLead
+          value={summary.toImport}
+          label={
+            targetAccountName
+              ? t("activity:import.phone.confirm.addedTo", {
+                  count: summary.toImport,
+                  account: targetAccountName,
+                })
+              : t("activity:import.phone.confirm.willBeAdded", { count: summary.toImport })
+          }
+          detail={t("activity:import.phone.confirm.fromRows", { count: summary.total })}
+        />
+
+        {summary.toImport === 0 ? (
+          <ImportAlert
+            variant="warning"
+            title={t("activity:import.confirm.noActivitiesTitle")}
+            description={t("activity:import.confirm.noActivitiesDescription")}
+          />
+        ) : summary.warnings > 0 ? (
+          <ImportAlert
+            variant="warning"
+            title={t("activity:import.confirm.warningsDescription", { count: summary.warnings })}
+          />
+        ) : summary.forcedDuplicates > 0 ? (
+          <ImportAlert
+            variant="warning"
+            title={t("activity:import.confirm.forcedDuplicatesDescription", {
+              count: summary.forcedDuplicates,
+            })}
+          />
+        ) : null}
+
+        {skippedTotal > 0 && (
+          <PhoneSummaryGroup
+            title={t("activity:import.phone.confirm.leftOut")}
+            total={skippedTotal}
+          >
+            {sortedSkipReasons.map(([reason, count]) => (
+              <PhoneSummaryRow key={reason} label={translateSkipReason(t, reason)} value={count} />
+            ))}
+          </PhoneSummaryGroup>
+        )}
+
+        {sortedTypes.length > 0 && (
+          <PhoneSummaryGroup title={t("activity:import.confirm.byActivityType")}>
+            {sortedTypes.map(([type, count]) => {
+              const config = getActivityTypeConfig(type);
+              const IconComponent = config.icon;
+              return (
+                <PhoneSummaryRow
+                  key={type}
+                  icon={<IconComponent className={`h-4 w-4 shrink-0 ${config.color}`} />}
+                  label={t(config.labelKey)}
+                  value={count}
+                />
+              );
+            })}
+          </PhoneSummaryGroup>
+        )}
+
+        {progressIndicator}
+
+        <PhoneStepBar
+          primaryLabel={importLabel}
+          onPrimary={() => void handleImport()}
+          primaryDisabled={summary.toImport === 0}
+          isLoading={isProcessing}
+          loadingLabel={processingLabel}
+        />
       </div>
     );
   }

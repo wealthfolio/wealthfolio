@@ -35,7 +35,10 @@ vi.mock("@/adapters", () => ({
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
-vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => platform }));
+vi.mock("@/hooks/use-platform", () => ({
+  usePlatform: () => platform,
+  useIsMobileViewport: () => false,
+}));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 vi.mock("@/components/account-selector", () => ({ AccountSelector: () => null }));
 vi.mock("@/components/account-selector-mobile", () => ({ AccountSelectorMobile: () => null }));

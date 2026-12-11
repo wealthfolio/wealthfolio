@@ -116,11 +116,11 @@ function NeedsFixingRow({
 
   return (
     <div
-      className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + count */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + count; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={item.draft?.instrumentExchangeMic}
@@ -138,7 +138,7 @@ function NeedsFixingRow({
             <span className="text-muted-foreground text-2xs truncate">{symbolName}</span>
           )}
         </div>
-        <Icons.ArrowRight className="text-warning ms-auto h-3.5 w-3.5 shrink-0 rtl:rotate-180" />
+        <Icons.ArrowRight className="text-warning ms-auto hidden h-3.5 w-3.5 shrink-0 sm:block rtl:rotate-180" />
       </div>
 
       {/* Col 2: search input with icon */}
@@ -176,9 +176,9 @@ function NeedsFixingRow({
         </Button>
       </div>
 
-      {/* Errors span all 3 columns */}
+      {/* Errors span all columns */}
       {meaningfulErrors.length > 0 && (
-        <p className="text-2xs text-destructive col-span-3 flex items-start gap-1.5">
+        <p className="text-2xs text-destructive col-span-full flex items-start gap-1.5">
           <Icons.AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
           {meaningfulErrors.join(" ")}
         </p>
@@ -224,11 +224,11 @@ function AutoResolvedRow({
 
   return (
     <div
-      className="hover:bg-muted/30 grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="hover:bg-muted/30 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + name */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + name; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={asset?.instrumentExchangeMic}
@@ -349,11 +349,11 @@ function ReadyAssetRow({
 
   return (
     <div
-      className="hover:bg-muted/30 grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="hover:bg-muted/30 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + name */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + name; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={asset?.instrumentExchangeMic}
@@ -724,11 +724,11 @@ export function AssetReviewStep({ isHoldingsMode = false }: AssetReviewStepProps
       {needsFixing.length > 0 && (
         <div className="border-warning-subtle-border bg-warning-subtle overflow-hidden rounded-lg border">
           {/* Section header */}
-          <div className="border-warning-subtle-border bg-warning-subtle flex items-center gap-3 border-b px-4 py-2.5">
-            {/* Left: icon + text — clicking collapses */}
+          <div className="border-warning-subtle-border bg-warning-subtle flex flex-wrap items-center gap-3 border-b px-4 py-2.5 sm:flex-nowrap">
+            {/* Left: icon + text — clicking collapses; a full line below sm */}
             <button
               type="button"
-              className="flex flex-1 items-start gap-2 text-start"
+              className="flex flex-1 basis-full items-start gap-2 text-start sm:basis-0"
               onClick={() => toggleSection("needsFixing")}
             >
               <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -741,8 +741,8 @@ export function AssetReviewStep({ isHoldingsMode = false }: AssetReviewStepProps
                 </p>
               </div>
             </button>
-            {/* Right: Mark All Custom + count + chevron */}
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Right: Mark All Custom + count + chevron; below sm, a line under the text */}
+            <div className="ms-5.5 flex flex-1 shrink-0 items-center gap-2 sm:ms-0 sm:flex-none">
               <Button
                 type="button"
                 size="sm"
@@ -758,6 +758,7 @@ export function AssetReviewStep({ isHoldingsMode = false }: AssetReviewStepProps
               </span>
               <button
                 type="button"
+                className="ms-auto sm:ms-0"
                 onClick={() => toggleSection("needsFixing")}
                 aria-label={t("activity:import.assets.needsFixing")}
                 aria-expanded={!collapsed.has("needsFixing")}

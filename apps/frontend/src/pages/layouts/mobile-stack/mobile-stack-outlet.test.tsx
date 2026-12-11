@@ -79,6 +79,8 @@ function outletFor(state: StackState, overrides: Partial<MobileStackContextValue
     popAnimated: null,
     guardScreen: () => () => undefined,
     guardedScreens: new Set(),
+    markUnsaved: () => undefined,
+    unsavedScreens: new Set(),
     ...overrides,
   };
   return (
@@ -116,6 +118,29 @@ describe("tabs kept mounted", () => {
     }
     expect(state.recentTabs).toEqual(["d", "c", "b", "a"]);
     expect(mountedScreens(state)).toEqual(["b:1", "c:2", "d:3"]);
+  });
+
+  it("also keeps a tab whose screen holds unsaved work, however long ago it was shown", () => {
+    const fourTabs: StackConfig = {
+      tabs: ["a", "b", "c", "d"].map((id) => ({ id, rootPath: `/${id}` })),
+      topLevelPaths: ["/a", "/b", "/c", "/d"],
+    };
+    const loc = (pathname: string) => ({
+      pathname,
+      search: "",
+      hash: "",
+      state: null,
+      key: pathname,
+    });
+    let state = coldStart(fourTabs, loc("/a"));
+    for (const tab of ["b", "c", "d"]) {
+      state = applyNavigation(state, { action: "PUSH", location: loc(`/${tab}`) }, fourTabs);
+    }
+    const { container } = render(outletFor(state, { unsavedScreens: new Set(["a:0"]) }));
+    const mounted = [...container.querySelectorAll("[data-stack-screen]")].map((el) =>
+      el.getAttribute("data-stack-screen"),
+    );
+    expect(mounted).toEqual(["a:0", "b:1", "c:2", "d:3"]);
   });
 });
 

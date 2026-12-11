@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DatePickerInput, PortalScope } from "@wealthfolio/ui";
+import { Activity } from "react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StackScreenContext } from "./mobile-stack-contexts";
@@ -391,7 +392,11 @@ describe("tabs in the Android app", () => {
 describe("a screen holding unsaved work", () => {
   beforeEach(() => Object.assign(android, { handler: null, listening: 0, isAndroid: true }));
 
-  function Wizard({ onAttempt }: { onAttempt: (proceed: () => void) => void }) {
+  function Wizard({
+    onAttempt,
+  }: {
+    onAttempt: (proceed: () => void, via: "back" | "tab") => void;
+  }) {
     useLeaveGuard(true, onAttempt);
     return null;
   }
@@ -413,6 +418,7 @@ describe("a screen holding unsaved work", () => {
 
     act(() => android.handler?.());
     expect(onAttempt).toHaveBeenCalledTimes(1);
+    expect(onAttempt).toHaveBeenCalledWith(expect.any(Function), "back");
     expect(pathname).toBe("/holdings/AMD");
   });
 
@@ -435,10 +441,51 @@ describe("a screen holding unsaved work", () => {
 
     act(() => openTab("holdings"));
     expect(onAttempt).toHaveBeenCalledTimes(1);
+    expect(onAttempt).toHaveBeenCalledWith(expect.any(Function), "tab");
     expect(pathname).toBe("/holdings/AMD");
 
     act(() => proceed?.());
     expect(pathname).toBe("/holdings");
+  });
+});
+
+describe("a screen holding unsaved work while hidden", () => {
+  let stack: ReturnType<typeof useMobileStack>;
+  function Marks() {
+    stack = useMobileStack();
+    return null;
+  }
+  function Wizard({ when }: { when: boolean }) {
+    useLeaveGuard(when, () => undefined);
+    return null;
+  }
+  function Screen({ hidden, when }: { hidden: boolean; when: boolean }) {
+    return (
+      <MemoryRouter initialEntries={["/holdings"]}>
+        <MobileStackProvider config={config}>
+          <Marks />
+          {/* Hidden screens sit in an Activity, as in the outlet: their effects are torn down. */}
+          <Activity mode={hidden ? "hidden" : "visible"}>
+            <StackScreenContext.Provider value="holdings:1">
+              <Wizard when={when} />
+            </StackScreenContext.Provider>
+          </Activity>
+        </MobileStackProvider>
+      </MemoryRouter>
+    );
+  }
+
+  it("stays marked unsaved once hidden, until the page says the work is gone", () => {
+    const { rerender } = render(<Screen hidden={false} when />);
+    expect(stack?.guardedScreens.has("holdings:1")).toBe(true);
+    expect(stack?.unsavedScreens.has("holdings:1")).toBe(true);
+
+    rerender(<Screen hidden when />);
+    expect(stack?.guardedScreens.has("holdings:1")).toBe(false);
+    expect(stack?.unsavedScreens.has("holdings:1")).toBe(true);
+
+    rerender(<Screen hidden={false} when={false} />);
+    expect(stack?.unsavedScreens.has("holdings:1")).toBe(false);
   });
 });
 

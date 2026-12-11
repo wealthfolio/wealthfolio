@@ -1,13 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/lib/types";
 import { ImporterMappingPanel } from "./importer-mapping-panel";
 
-const accounts = [
-  { id: "tfsa", name: "TFSA" },
-  { id: "rrsp", name: "RRSP" },
-] as Account[];
+const { accounts, isPhone } = vi.hoisted(() => ({
+  accounts: [
+    { id: "tfsa", name: "TFSA", accountType: "SECURITIES", currency: "CAD" },
+    { id: "rrsp", name: "RRSP", accountType: "SECURITIES", currency: "CAD" },
+  ] as Account[],
+  isPhone: { value: false },
+}));
+
+vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => isPhone.value }));
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
 
 vi.mock("@/components/account-selector", () => ({
   AccountSelector: ({
@@ -47,6 +53,10 @@ function renderPanel(recognized = true, readsAccounts = true) {
 }
 
 describe("ImporterMappingPanel", () => {
+  beforeEach(() => {
+    isPhone.value = false;
+  });
+
   it("assigns an account to each account in the file", () => {
     const onAccountChange = renderPanel();
 
@@ -69,5 +79,18 @@ describe("ImporterMappingPanel", () => {
 
     expect(screen.getByText("This file isn't a Wealthsimple export")).toBeInTheDocument();
     expect(screen.queryByText("WK0000001CAD")).toBeNull();
+  });
+
+  it("assigns an account from the phone account sheet", () => {
+    isPhone.value = true;
+    const onAccountChange = renderPanel();
+
+    expect(screen.queryByRole("button", { name: "Choose account" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Select an account" }));
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).getByText("WK0000002CAD")).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole("button", { name: /RRSP/ }));
+
+    expect(onAccountChange).toHaveBeenCalledWith("WK0000002CAD", "rrsp");
   });
 });

@@ -18,7 +18,7 @@ import {
   type Location,
 } from "react-router-dom";
 import { readHistoryIndex } from "./history-index";
-import { MobileStackContext } from "./mobile-stack-contexts";
+import { MobileStackContext, type LeaveAttempt } from "./mobile-stack-contexts";
 import {
   applyNavigation,
   coldStart,
@@ -117,8 +117,9 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
   } | null>(null);
   // Screens holding unsaved work: leaving them goes through the page instead,
   // with the leave to make once the user agrees.
-  const leaveGuards = useRef(new Map<string, (proceed: () => void) => void>());
+  const leaveGuards = useRef(new Map<string, (proceed: () => void, via: LeaveAttempt) => void>());
   const [guardedScreens, setGuardedScreens] = useState<ReadonlySet<string>>(() => new Set());
+  const [unsavedScreens, setUnsavedScreens] = useState<ReadonlySet<string>>(() => new Set());
 
   // Whether the browser animated a history step itself (a back swipe or back
   // preview), so the screens don't animate it a second time. Listening in the
@@ -202,7 +203,7 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
           }
         };
         const leaveGuard = leaveGuards.current.get(screens[screens.length - 1].id);
-        if (leaveGuard) leaveGuard(toFirstScreen);
+        if (leaveGuard) leaveGuard(toFirstScreen, "tab");
         else toFirstScreen();
         return;
       }
@@ -246,17 +247,30 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
     void navigate({ pathname, search, hash }, { replace: true, state: locationState });
   }, [location.key, navigate, navigationType, pendingTabSwitch, seenKey]);
 
-  const guardScreen = useCallback((screenId: string, onAttempt: (proceed: () => void) => void) => {
-    leaveGuards.current.set(screenId, onAttempt);
-    setGuardedScreens((current) => new Set(current).add(screenId));
-    return () => {
-      if (leaveGuards.current.get(screenId) === onAttempt) leaveGuards.current.delete(screenId);
-      setGuardedScreens((current) => {
-        const next = new Set(current);
-        next.delete(screenId);
-        return next;
-      });
-    };
+  const guardScreen = useCallback(
+    (screenId: string, onAttempt: (proceed: () => void, via: LeaveAttempt) => void) => {
+      leaveGuards.current.set(screenId, onAttempt);
+      setGuardedScreens((current) => new Set(current).add(screenId));
+      return () => {
+        if (leaveGuards.current.get(screenId) === onAttempt) leaveGuards.current.delete(screenId);
+        setGuardedScreens((current) => {
+          const next = new Set(current);
+          next.delete(screenId);
+          return next;
+        });
+      };
+    },
+    [],
+  );
+
+  const markUnsaved = useCallback((screenId: string, unsaved: boolean) => {
+    setUnsavedScreens((current) => {
+      if (current.has(screenId) === unsaved) return current;
+      const next = new Set(current);
+      if (unsaved) next.add(screenId);
+      else next.delete(screenId);
+      return next;
+    });
   }, []);
 
   // Android's Back closes an open popup first, then steps back through the tab
@@ -279,7 +293,7 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     } else if (canGoBack && leaveGuard) {
-      leaveGuard(back);
+      leaveGuard(back, "back");
     } else if (canGoBack) {
       back();
     } else if (atOtherTabRoot && config.homeTab) {
@@ -313,8 +327,21 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
       popAnimated,
       guardScreen,
       guardedScreens,
+      markUnsaved,
+      unsavedScreens,
     }),
-    [state, config, back, openTab, historyDriven, popAnimated, guardScreen, guardedScreens],
+    [
+      state,
+      config,
+      back,
+      openTab,
+      historyDriven,
+      popAnimated,
+      guardScreen,
+      guardedScreens,
+      markUnsaved,
+      unsavedScreens,
+    ],
   );
 
   return <MobileStackContext.Provider value={value}>{children}</MobileStackContext.Provider>;

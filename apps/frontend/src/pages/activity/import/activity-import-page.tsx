@@ -1,6 +1,5 @@
 import { getAccounts, logger } from "@/adapters";
-import { usePlatform } from "@/hooks/use-platform";
-import { shouldResolveImportAsset } from "@/lib/activity-utils";
+import { useIsMobileViewport, usePlatform } from "@/hooks/use-platform";
 import { canImportCSV } from "@/lib/activity-restrictions";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
@@ -32,9 +31,13 @@ import {
 import { interpretStatementDrafts } from "./utils/statement-drafts";
 import { importerForTemplate } from "./utils/statement-importers";
 import { createDefaultActivityMapping } from "./utils/default-activity-template";
+import { getMappingBlockers, hasMappingBlockers } from "./utils/mapping-blockers";
 
 // Components
 import { CancelConfirmationDialog } from "./components/cancel-confirmation-dialog";
+import { PhoneStepBar } from "./components/phone-step-bar";
+import { PhoneStepProgress } from "./components/phone-step-progress";
+import { ReviewFocusContext, type ReviewFocusRequest } from "./components/review-focus";
 import { StepNavigation } from "./components/step-navigation";
 import { WizardStepIndicator, type WizardStep } from "./components/wizard-step-indicator";
 import { ImportHelpPopover } from "./import-help";
@@ -63,14 +66,8 @@ import {
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
 import { buildStatementMapping, statementAccountsResolved } from "./utils/statement-accounts";
-import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./utils/draft-utils";
+import { isFieldMapped } from "./utils/draft-utils";
 import {
-  findMappedActivityType,
-  isinFallbackSymbol,
-  validateTickerSymbol,
-} from "./utils/validation-utils";
-import {
-  activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
   isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
@@ -159,165 +156,20 @@ export function useStepValidation(
             new Set((accounts ?? []).map((account) => account.id)),
           );
         }
-        // Rows skipped in this step don't need their values mapped
-        const skippedRows = new Set(state.skippedRowIndexes);
-        const keptRows = parsedRows.filter((_, rowIndex) => !skippedRows.has(rowIndex));
-        if (keptRows.length === 0) return false;
-        if (!state.accountId && !mapping.fieldMappings[ImportFormat.ACCOUNT]) {
-          return false;
-        }
-
-        if (mapping.fieldMappings[ImportFormat.ACCOUNT]) {
-          const accountCol = primaryHeader(mapping.fieldMappings[ImportFormat.ACCOUNT]);
-          const accountHeaderIndex = accountCol ? headers.lastIndexOf(accountCol) : -1;
-          if (accountHeaderIndex === -1) {
-            return false;
-          }
-
-          const validAccountIds = new Set((accounts ?? []).map((account) => account.id));
-          for (const row of keptRows) {
-            const rawAccount = row[accountHeaderIndex]?.trim();
-            if (!rawAccount) {
-              if (!state.accountId && !mapping.accountMappings?.[""]) {
-                return false;
-              }
-              continue;
-            }
-            if (!validAccountIds.has(rawAccount) && !mapping.accountMappings?.[rawAccount]) {
-              return false;
-            }
-          }
-        }
-
-        // A built-in importer reads the columns and types itself: it needs only
-        // accounts, and a file it recognizes.
-        const importer = importerForTemplate(state.selectedTemplateId);
-        if (importer) {
-          return state.detectedImporters.includes(importer);
-        }
-
-        const requiredFieldsMapped = importProfile.requiredMappingFields.every((field) =>
-          isFieldMapped(mapping.fieldMappings[field], headers),
+        // The same rules name what's missing on a phone (see getMappingBlockers).
+        return !hasMappingBlockers(
+          getMappingBlockers({
+            headers,
+            parsedRows,
+            mapping,
+            skippedRowIndexes: state.skippedRowIndexes,
+            accountId: state.accountId ?? "",
+            accountIds: new Set((accounts ?? []).map((account) => account.id)),
+            importProfile,
+            selectedTemplateId: state.selectedTemplateId,
+            detectedImporters: state.detectedImporters,
+          }),
         );
-        if (!requiredFieldsMapped) return false;
-
-        // Check if all activity types have mappings
-        const activityTypeMapping = mapping.fieldMappings[ImportFormat.ACTIVITY_TYPE];
-        if (activityTypeMapping) {
-          const activityMappings = isTransactionImportProfile(importProfile)
-            ? mergeActivityMappingsForImportProfile(mapping.activityMappings, importProfile)
-            : mapping.activityMappings || {};
-          // Build column indices for fallback resolution
-          const atHeaders = Array.isArray(activityTypeMapping)
-            ? activityTypeMapping
-            : [activityTypeMapping];
-          const atIndices = atHeaders.map((h) => headers.lastIndexOf(h)).filter((i) => i !== -1);
-
-          if (atIndices.length > 0) {
-            const uniqueValues = new Set<string>();
-            keptRows.forEach((row) => {
-              for (const idx of atIndices) {
-                const value = row[idx]?.trim();
-                if (value) {
-                  uniqueValues.add(value);
-                  break;
-                }
-              }
-            });
-
-            for (const value of uniqueValues) {
-              const mappedType = findMappedActivityType(value, activityMappings) as string | null;
-              if (
-                !mappedType ||
-                (mappedType !== ACTIVITY_SKIP &&
-                  !activityTypeAllowedForImportProfile(mappedType, importProfile))
-              ) {
-                return false;
-              }
-            }
-          }
-        }
-
-        // Check if all symbols are resolved (only for non-cash activities)
-        if (!importProfile.assetResolutionEnabled) {
-          return true;
-        }
-
-        const symbolColumn = primaryHeader(mapping.fieldMappings[ImportFormat.SYMBOL]);
-        if (symbolColumn) {
-          const symbolHeaderIndex = headers.lastIndexOf(symbolColumn);
-
-          // Activity type indices for per-row type resolution
-          const atMapping = mapping.fieldMappings[ImportFormat.ACTIVITY_TYPE];
-          const atCols = atMapping
-            ? (Array.isArray(atMapping) ? atMapping : [atMapping])
-                .map((h) => headers.lastIndexOf(h))
-                .filter((i) => i !== -1)
-            : [];
-          const subtypeMapping = mapping.fieldMappings[ImportFormat.SUBTYPE];
-          const subtypeCols = subtypeMapping
-            ? (Array.isArray(subtypeMapping) ? subtypeMapping : [subtypeMapping])
-                .map((h) => headers.lastIndexOf(h))
-                .filter((i) => i !== -1)
-            : [];
-          const isinMapping = mapping.fieldMappings[ImportFormat.ISIN];
-          const isinCols = isinMapping
-            ? (Array.isArray(isinMapping) ? isinMapping : [isinMapping])
-                .map((h) => headers.lastIndexOf(h))
-                .filter((i) => i !== -1)
-            : [];
-
-          if (symbolHeaderIndex !== -1) {
-            const symbolsNeedingResolution = new Set<string>();
-
-            keptRows.forEach((row) => {
-              const symbol = row[symbolHeaderIndex]?.trim();
-              if (!symbol) return;
-
-              // Resolve activity type using explicit mappings only
-              let csvActivityType: string | undefined;
-              for (const idx of atCols) {
-                const val = row[idx]?.trim();
-                if (val) {
-                  csvActivityType = val;
-                  break;
-                }
-              }
-              let csvSubtype: string | undefined;
-              for (const idx of subtypeCols) {
-                const val = row[idx]?.trim();
-                if (val) {
-                  csvSubtype = val;
-                  break;
-                }
-              }
-
-              if (csvActivityType) {
-                const mappedType = findMappedActivityType(
-                  csvActivityType,
-                  mapping.activityMappings || {},
-                );
-                if (mappedType && !shouldResolveImportAsset(mappedType, csvSubtype, symbol)) {
-                  return;
-                }
-              }
-
-              // A row whose Symbol isn't a symbol resolves by its valid ISIN instead
-              const isin = isinCols.map((idx) => row[idx]?.trim()).find(Boolean);
-              if (isinFallbackSymbol(symbol, isin)) return;
-
-              symbolsNeedingResolution.add(symbol);
-            });
-
-            for (const symbol of symbolsNeedingResolution) {
-              if (!mapping.symbolMappings?.[symbol] && !validateTickerSymbol(symbol)) {
-                return false;
-              }
-            }
-          }
-        }
-
-        return true;
       }
 
       case "assets":
@@ -361,6 +213,9 @@ function ImportWizardContent() {
   const goBack = useBackNavigation();
   const { t } = useTranslation();
   const { isMobile } = usePlatform();
+  // Phones get their own layout: one page scroll, a thin progress bar and the
+  // actions in a bar kept above the tab bar.
+  const isPhone = useIsMobileViewport();
 
   const STEPS: WizardStep[] = useMemo(
     () => [
@@ -412,11 +267,17 @@ function ImportWizardContent() {
   // as the page's own back and cancel buttons do; agreeing makes the leave they
   // asked for.
   const heldLeave = useRef<(() => void) | null>(null);
-  useLeaveGuard(state.step !== "upload" && state.step !== "result", (proceed) => {
+  // On a phone, Android's Back steps back through the wizard like the header's
+  // back arrow; only leaving it altogether asks first.
+  const stepBackRef = useRef<(() => boolean) | null>(null);
+  useLeaveGuard(state.step !== "upload" && state.step !== "result", (proceed, via) => {
+    if (via === "back" && stepBackRef.current?.()) return;
     heldLeave.current = proceed;
     setShowCancelDialog(true);
   });
   const [isNextLoading, setIsNextLoading] = useState(false);
+  // Continue with errors left asks the review step to show them.
+  const [reviewFocus, setReviewFocus] = useState<ReviewFocusRequest | null>(null);
 
   // Fetch accounts to determine tracking mode based on selected account
   const { data: accounts } = useQuery<Account[], Error>({
@@ -681,7 +542,17 @@ function ImportWizardContent() {
         setIsNextLoading(true);
         try {
           const result = await validateDrafts(state.draftActivities);
-          if (!result.ok || result.hasErrors) return;
+          if (!result.ok) return;
+          if (result.hasErrors) {
+            // Say why nothing happened, and show the rows that hold it up.
+            toast({
+              title: t("activity:import.review.continueBlockedTitle"),
+              description: t("activity:import.review.continueBlockedDescription"),
+              variant: "destructive",
+            });
+            setReviewFocus((current) => ({ nonce: (current?.nonce ?? 0) + 1 }));
+            return;
+          }
         } finally {
           setIsNextLoading(false);
         }
@@ -720,6 +591,15 @@ function ImportWizardContent() {
     }
   }, [dispatch, canGoBack]);
 
+  // A phone's back steps back through the wizard; false when there's no step to go back to.
+  stepBackRef.current = isPhone
+    ? () => {
+        if (!canGoBack) return false;
+        dispatch(prevStep());
+        return true;
+      }
+    : null;
+
   const handleCancelClick = useCallback(() => {
     // On first step or result step, just navigate back without confirmation
     if (state.step === "upload" || state.step === "result") {
@@ -730,6 +610,61 @@ function ImportWizardContent() {
       setShowCancelDialog(true);
     }
   }, [state.step, goBack]);
+
+  const handleHeaderBack = useCallback(() => {
+    if (isPhone && canGoBack) {
+      dispatch(prevStep());
+      return;
+    }
+    handleCancelClick();
+  }, [isPhone, canGoBack, dispatch, handleCancelClick]);
+
+  // Each step opens at its top, not where the last one was scrolled to.
+  const stepTopRef = useRef<HTMLDivElement>(null);
+  const shownStep = useRef(state.step);
+  useEffect(() => {
+    if (shownStep.current === state.step) return;
+    shownStep.current = state.step;
+    let element = stepTopRef.current?.parentElement ?? null;
+    while (element) {
+      if (/(auto|scroll)/.test(getComputedStyle(element).overflowY)) {
+        element.scrollTop = 0;
+        if (!isPhone) return;
+      }
+      element = element.parentElement;
+    }
+  }, [state.step, isPhone]);
+
+  // What the phone's action bar says about the step.
+  const reviewCounts = useMemo(() => {
+    let ready = 0;
+    let toFix = 0;
+    for (const draft of state.draftActivities) {
+      if (draft.status === "error") toFix += 1;
+      else if (draft.status === "valid" || draft.status === "warning") ready += 1;
+    }
+    return { ready, toFix };
+  }, [state.draftActivities]);
+  const assetsToFix = useMemo(
+    () => state.assetPreviewItems.filter((item) => item.status === "NEEDS_FIXING").length,
+    [state.assetPreviewItems],
+  );
+  const reviewValidated = state.lastValidatedRevision === state.draftRevision;
+  const phoneCaption =
+    state.step === "review" && !isHoldingsMode && state.draftActivities.length > 0
+      ? reviewCounts.toFix > 0
+        ? t("activity:import.phone.readyAndToFix", {
+            ready: reviewCounts.ready.toLocaleString(),
+            count: reviewCounts.toFix,
+          })
+        : t("activity:import.phone.ready", { count: reviewCounts.ready })
+      : state.step === "assets" && assetsToFix > 0
+        ? t("activity:import.phone.assetsToFix", { count: assetsToFix })
+        : undefined;
+  const phoneNextLabel =
+    state.step === "review" && !isHoldingsMode && reviewValidated && reviewCounts.toFix > 0
+      ? t("activity:import.phone.fixRows", { count: reviewCounts.toFix })
+      : undefined;
 
   const handleConfirmCancel = useCallback(() => {
     const leave = heldLeave.current ?? goBack;
@@ -799,7 +734,7 @@ function ImportWizardContent() {
     <Page>
       <PageHeader
         heading={pageTitle}
-        onBack={isMobile ? handleCancelClick : undefined}
+        onBack={isMobile || isPhone ? handleHeaderBack : undefined}
         actions={
           <div className="flex items-center gap-2">
             <ImportHelpPopover
@@ -823,55 +758,99 @@ function ImportWizardContent() {
 
       <PageContent withPadding={false}>
         <ErrorBoundary fallbackTitle={t("activity:import.page.somethingWentWrong")}>
-          <div className="px-2 pt-2 pb-6 sm:px-4 sm:pt-4 md:px-6 md:pt-6">
-            <Card className="flex max-h-[calc(100dvh-9rem)] w-full flex-col overflow-hidden">
-              {/* Step indicator — hidden on result step */}
-              {state.step !== "result" && (
-                <CardHeader className="shrink-0 border-b px-3 py-3 sm:px-6 sm:py-4">
-                  <WizardStepIndicator steps={steps} currentStep={state.step} />
-                </CardHeader>
-              )}
-
-              {/* Step content — scrollable */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={state.step}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    transition={{ duration: 0.3 }}
-                    className={cn(
-                      "p-3 sm:p-6",
-                      // The mapping step fits its previews to the space left in the step area
-                      CurrentStepComponent === MappingStepUnified && "flex min-h-0 flex-1 flex-col",
-                    )}
-                  >
-                    <CurrentStepComponent />
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-
-              {/* Navigation buttons — always visible */}
-              {showNavigation && (
-                <div className="shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
-                  <StepNavigation
-                    onNext={handleNext}
-                    onBack={handleBack}
-                    canGoBack={canGoBack}
-                    canGoNext={canGoNext}
-                    nextLabel={getNextLabel()}
-                    nextLoadingLabel={
-                      isHoldingsValidationLoading
-                        ? t("activity:import.holdings.validating")
+          <ReviewFocusContext.Provider value={reviewFocus}>
+            {isPhone ? (
+              // Phones: the step in the page's own scroll, no card around it.
+              <div className="px-4 pt-1 pb-6" data-testid="import-wizard-phone">
+                <div ref={stepTopRef} />
+                {state.step !== "result" && (
+                  <PhoneStepProgress
+                    steps={steps}
+                    currentStep={state.step}
+                    trailing={
+                      state.parsedRows.length > 0
+                        ? t("activity:import.phone.rows", { count: state.parsedRows.length })
                         : undefined
                     }
-                    isNextLoading={isNextLoading || isHoldingsValidationLoading}
                   />
-                </div>
-              )}
-            </Card>
-          </div>
+                )}
+                <motion.div
+                  key={state.step}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <CurrentStepComponent />
+                </motion.div>
+                {showNavigation && (
+                  <PhoneStepBar
+                    caption={phoneCaption}
+                    primaryLabel={phoneNextLabel ?? getNextLabel()}
+                    onPrimary={handleNext}
+                    primaryDisabled={!canGoNext}
+                    isLoading={isNextLoading || isHoldingsValidationLoading}
+                    loadingLabel={
+                      isHoldingsValidationLoading
+                        ? t("activity:import.holdings.validating")
+                        : t("activity:import.toolbar.processing")
+                    }
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="px-2 pt-2 pb-6 sm:px-4 sm:pt-4 md:px-6 md:pt-6">
+                <Card className="flex max-h-[calc(100dvh-9rem)] w-full flex-col overflow-hidden">
+                  {/* Step indicator — hidden on result step */}
+                  {state.step !== "result" && (
+                    <CardHeader className="shrink-0 border-b px-3 py-3 sm:px-6 sm:py-4">
+                      <WizardStepIndicator steps={steps} currentStep={state.step} />
+                    </CardHeader>
+                  )}
+
+                  {/* Step content — scrollable */}
+                  <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                    <div ref={stepTopRef} />
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={state.step}
+                        initial={{ opacity: 0, x: 20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -20 }}
+                        transition={{ duration: 0.3 }}
+                        className={cn(
+                          "p-3 sm:p-6",
+                          // The mapping step fits its previews to the space left in the step area
+                          CurrentStepComponent === MappingStepUnified &&
+                            "flex min-h-0 flex-1 flex-col",
+                        )}
+                      >
+                        <CurrentStepComponent />
+                      </motion.div>
+                    </AnimatePresence>
+                  </div>
+
+                  {/* Navigation buttons — always visible */}
+                  {showNavigation && (
+                    <div className="shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
+                      <StepNavigation
+                        onNext={handleNext}
+                        onBack={handleBack}
+                        canGoBack={canGoBack}
+                        canGoNext={canGoNext}
+                        nextLabel={getNextLabel()}
+                        nextLoadingLabel={
+                          isHoldingsValidationLoading
+                            ? t("activity:import.holdings.validating")
+                            : undefined
+                        }
+                        isNextLoading={isNextLoading || isHoldingsValidationLoading}
+                      />
+                    </div>
+                  )}
+                </Card>
+              </div>
+            )}
+          </ReviewFocusContext.Provider>
         </ErrorBoundary>
       </PageContent>
 

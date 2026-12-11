@@ -12,6 +12,9 @@ import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
 import { useImportContext, reset, setStep } from "../context";
 import { ImportAlert } from "../components/import-alert";
+import { PhoneStepBar } from "../components/phone-step-bar";
+import { PhoneSummaryGroup, PhoneSummaryRow } from "../components/phone-summary-rows";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { Spinner } from "@wealthfolio/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -101,6 +104,7 @@ export function ContextResultStep() {
   const { state, dispatch } = useImportContext();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const isPhone = useIsMobileViewport();
 
   const { importResult, accountId } = state;
 
@@ -145,6 +149,95 @@ export function ContextResultStep() {
   }
 
   const { success, stats, errorMessage } = importResult;
+  const viewResultLabel = isHoldingsMode
+    ? t("activity:import.result.viewHoldings")
+    : t("activity:import.result.viewActivities");
+  const connectAccountLink = showConnectAccountLink && (
+    <motion.p className="text-muted-foreground mt-6 text-sm" variants={itemVariants}>
+      {t("activity:import.result.syncAutomatically")}{" "}
+      <Link
+        to={connectPagePath("import_result")}
+        className="text-primary font-medium underline-offset-4 hover:underline"
+      >
+        {t("settings:accounts_connect_account")}
+      </Link>
+    </motion.p>
+  );
+
+  // Phones: the counts as stacked rows, and the actions in the sticky bar.
+  if (isPhone) {
+    if (!success) {
+      return (
+        <div className="flex flex-col gap-5">
+          <ImportAlert
+            variant="destructive"
+            title={t("activity:import.result.failedTitle")}
+            description={errorMessage ?? t("activity:import.result.failedDescription")}
+          />
+          <PhoneStepBar
+            primaryLabel={t("activity:import.result.tryAgain")}
+            onPrimary={() => dispatch(setStep("confirm"))}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <motion.div
+        className="flex flex-col gap-6 pt-4"
+        variants={containerVariants}
+        initial="hidden"
+        animate="visible"
+      >
+        <motion.div className="flex flex-col items-center text-center" variants={itemVariants}>
+          <div className="from-success/80 to-success shadow-success/25 mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br shadow-lg">
+            <Icons.Check className="h-8 w-8 text-white" aria-hidden="true" />
+          </div>
+          <h2 className="text-xl font-semibold tracking-tight">
+            {t("activity:import.result.completeTitle")}
+          </h2>
+          <p className="text-muted-foreground mt-1">
+            {isHoldingsMode
+              ? t("activity:import.result.holdingsSuccess")
+              : t("activity:import.result.activitiesSuccess")}
+          </p>
+        </motion.div>
+
+        <motion.div variants={itemVariants}>
+          <PhoneSummaryGroup>
+            <PhoneSummaryRow
+              label={t("activity:import.result.imported")}
+              value={stats.imported}
+              valueClassName="text-success font-semibold"
+            />
+            {stats.duplicates > 0 && (
+              <PhoneSummaryRow
+                label={t("activity:import.result.duplicates")}
+                value={stats.duplicates}
+              />
+            )}
+            <PhoneSummaryRow label={t("activity:import.result.skipped")} value={stats.skipped} />
+            <PhoneSummaryRow
+              label={t("activity:import.result.total")}
+              value={stats.total}
+              valueClassName="text-foreground"
+            />
+          </PhoneSummaryGroup>
+          {connectAccountLink && <div className="px-4 text-center">{connectAccountLink}</div>}
+        </motion.div>
+
+        <PhoneStepBar
+          primaryLabel={viewResultLabel}
+          onPrimary={handleViewResult}
+          secondary={
+            <Button variant="outline" className="shrink-0" onClick={handleImportAnother}>
+              {t("activity:import.result.importAnother")}
+            </Button>
+          }
+        />
+      </motion.div>
+    );
+  }
 
   if (!success) {
     return (
@@ -250,24 +343,12 @@ export function ContextResultStep() {
         </Button>
 
         <Button size="lg" onClick={handleViewResult}>
-          {isHoldingsMode
-            ? t("activity:import.result.viewHoldings")
-            : t("activity:import.result.viewActivities")}
+          {viewResultLabel}
           <Icons.ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" />
         </Button>
       </motion.div>
 
-      {showConnectAccountLink && (
-        <motion.p className="text-muted-foreground mt-6 text-sm" variants={itemVariants}>
-          {t("activity:import.result.syncAutomatically")}{" "}
-          <Link
-            to={connectPagePath("import_result")}
-            className="text-primary font-medium underline-offset-4 hover:underline"
-          >
-            {t("settings:accounts_connect_account")}
-          </Link>
-        </motion.p>
-      )}
+      {connectAccountLink}
     </motion.div>
   );
 }

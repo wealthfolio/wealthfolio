@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@wealthfolio/ui";
 
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import type { DraftActivity } from "@/pages/activity/import/context";
 import { ImportReviewGrid } from "@/pages/activity/import/components/import-review-grid";
+import { ImportReviewList } from "@/pages/activity/import/components/import-review-list";
 import type { ActivityImportProfile } from "@/pages/activity/import/utils/activity-import-profile";
 
 import type { ChatImportFilter, ChatImportStats } from "../../hooks/use-chat-import-session";
@@ -114,6 +116,7 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
   importProfile,
 }: ChatReviewGridProps) {
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const isPhone = useIsMobileViewport();
 
   const handleSelectionChange = useCallback((rows: number[]) => {
     setSelectedRows(rows);
@@ -146,19 +149,40 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
   return (
     <div className="space-y-2">
       <FilterPills filter={filter} onFilterChange={onFilterChange} stats={stats} />
-      <div className="flex min-w-0 flex-col overflow-hidden [&_*]:scrollbar-thin">
-        <ImportReviewGrid
-          drafts={filteredDrafts}
-          selectedRows={selectedRows}
-          onSelectionChange={handleSelectionChange}
-          onDraftUpdate={onDraftUpdate}
-          onBulkSkip={handleBulkSkip}
-          onBulkUnskip={handleBulkUnskip}
-          onBulkForceImport={handleBulkForceImport}
-          importProfile={importProfile}
-          gridHeight={400}
-        />
-      </div>
+      {isPhone ? (
+        // The chat thread is not a page the list can virtualize against, so the
+        // cards scroll in a box as tall as the desktop grid.
+        <div
+          data-virtual-scroll-parent
+          className="max-h-[400px] overflow-y-auto"
+          style={{ overflowAnchor: "none" }}
+        >
+          <ImportReviewList
+            drafts={filteredDrafts}
+            selectedRows={selectedRows}
+            onSelectionChange={handleSelectionChange}
+            onDraftUpdate={onDraftUpdate}
+            onBulkSkip={handleBulkSkip}
+            onBulkUnskip={handleBulkUnskip}
+            onBulkForceImport={handleBulkForceImport}
+            importProfile={importProfile}
+          />
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-col overflow-hidden [&_*]:scrollbar-thin">
+          <ImportReviewGrid
+            drafts={filteredDrafts}
+            selectedRows={selectedRows}
+            onSelectionChange={handleSelectionChange}
+            onDraftUpdate={onDraftUpdate}
+            onBulkSkip={handleBulkSkip}
+            onBulkUnskip={handleBulkUnskip}
+            onBulkForceImport={handleBulkForceImport}
+            importProfile={importProfile}
+            gridHeight={400}
+          />
+        </div>
+      )}
     </div>
   );
 });
