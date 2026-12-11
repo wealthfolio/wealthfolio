@@ -800,7 +800,7 @@ function ActivityTypeValues({ model }: { model: MappingStepModel }) {
 
 function AccountValues({ model }: { model: MappingStepModel }) {
   const { t } = useTranslation();
-  const { accounts, distinctAccountRows, keptData, getMappedValue, localMapping, state } = model;
+  const { accounts, accountRows, distinctAccountRows, getMappedValue, localMapping, state } = model;
   const handleAccountIdMapping = model.handleAccountIdMapping;
   // Inactive accounts are left out, unless a value is already mapped to one
   const mappedIds = new Set(Object.values(localMapping.accountMappings ?? {}));
@@ -809,7 +809,7 @@ function AccountValues({ model }: { model: MappingStepModel }) {
   );
   const items = accountPickerItems(pickable, t("dashboard:uncategorized"));
   const accountIds = new Set(accounts.map((account) => account.id));
-  const blankRows = keptData.filter(
+  const blankRows = accountRows.filter(
     (row: CsvRowData) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim(),
   ).length;
   const values = useNeedsChoiceFirst(
