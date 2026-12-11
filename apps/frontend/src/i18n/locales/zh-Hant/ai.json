@@ -319,7 +319,7 @@
     "retryCreate": "重試建立",
     "createRule": "建立規則",
     "notCreated": "規則尚未建立。重試時會使用新的草稿 ID。",
-    "chatNotUpdated": "規則已建立，但此對話無法更新。請重新整理規則後再從此草稿重試。"
+    "chatNotUpdated": "規則已建立，但此對話無法更新。"
   },
   "goals": {
     "fetched_one": "已取得 {{count}} 個目標",
@@ -530,6 +530,10 @@
     "fetching": "正在取得估值歷史…",
     "cancelled": "請求已取消。",
     "noHistory": "無可用的估值歷史。"
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "已儲存，但無法更新此對話。",
+    "retry": "重試"
   },
   "toolError": {
     "title": "錯誤",

@@ -1,4 +1,3 @@
-import { updateToolResult } from "@/adapters";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { localizeActivitySubtypeName, localizeActivityTypeName } from "@/lib/activity-utils";
@@ -33,10 +32,12 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { parse as dateFnsParse } from "date-fns";
 import type { TFunction } from "i18next";
+import type { ReactNode } from "react";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import { estimateDraftAmount } from "./shared";
 
 // ============================================================================
@@ -425,9 +426,11 @@ interface SuccessStateProps {
   draft: ActivityDraft;
   createdActivityId?: string;
   currency: string;
+  /** Shown under the link, such as a chat that couldn't be updated. */
+  children?: ReactNode;
 }
 
-function SuccessState({ draft, createdActivityId, currency }: SuccessStateProps) {
+function SuccessState({ draft, createdActivityId, currency, children }: SuccessStateProps) {
   const amountFormatting = useAmountFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
@@ -502,6 +505,7 @@ function SuccessState({ draft, createdActivityId, currency }: SuccessStateProps)
             {t("ai:recordActivity.viewInActivities")}
           </Link>
         </div>
+        {children}
       </CardContent>
     </Card>
   );
@@ -803,7 +807,10 @@ interface DraftFormProps {
   validation: ValidationResult;
   availableAccounts: AccountOption[];
   resolvedAsset?: ResolvedAsset;
-  toolCallId?: string;
+  /** Records the created activity in the chat. */
+  mark: (resultPatch: Record<string, unknown>) => Promise<boolean>;
+  /** The card's message is still streaming: nothing can be saved yet. */
+  isStreaming: boolean;
   onSuccess: (createdActivityId: string) => void;
 }
 
@@ -812,12 +819,11 @@ function DraftForm({
   validation,
   availableAccounts,
   resolvedAsset,
-  toolCallId,
+  mark,
+  isStreaming,
   onSuccess,
 }: DraftFormProps) {
   const { t } = useTranslation();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
   const { isBalanceHidden } = useBalancePrivacy();
   const { formatAmount } = useAmountFormatting();
   const [isEditing, setIsEditing] = useState(false);
@@ -890,28 +896,18 @@ function DraftForm({
 
         // Persist that this draft was acted on so the tool card flips to
         // "submitted" state next time the thread is loaded.
-        if (threadId && toolCallId) {
-          try {
-            await updateToolResult({
-              threadId,
-              toolCallId,
-              resultPatch: {
-                submitted: true,
-                createdActivityId: created.id,
-                createdAt: new Date().toISOString(),
-              },
-            });
-          } catch (e) {
-            console.error("Failed to update tool result:", e);
-          }
-        }
+        await mark({
+          submitted: true,
+          createdActivityId: created.id,
+          createdAt: new Date().toISOString(),
+        });
 
         onSuccess(created.id);
       } catch {
         // Error already surfaced via the mutation hook's toast handler.
       }
     },
-    [config, pickerType, draft.fxRate, threadId, toolCallId, onSuccess, addActivityMutation],
+    [config, pickerType, draft.fxRate, mark, onSuccess, addActivityMutation],
   );
 
   const handleConfirm = useCallback(() => {
@@ -983,7 +979,7 @@ function DraftForm({
           resolvedAsset={resolvedAsset}
           activityTypeDisplay={activityTypeDisplay}
           isLoading={addActivityMutation.isPending}
-          canConfirm={canConfirm}
+          canConfirm={canConfirm && !isStreaming}
           onConfirm={handleConfirm}
           onEdit={() => setIsEditing(true)}
         />
@@ -999,7 +995,7 @@ function DraftForm({
             defaultValues={defaultValues}
             onSubmit={handleFormSubmit}
             onCancel={() => setIsEditing(false)}
-            isLoading={addActivityMutation.isPending}
+            isLoading={addActivityMutation.isPending || isStreaming}
             isEditing
           />
         </CardContent>
@@ -1026,6 +1022,7 @@ function RecordActivityToolUIContentImpl({
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const parsed = useMemo(() => normalizeResult(result, baseCurrency), [baseCurrency, result]);
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const [successState, setSuccessState] = useState<{
     submitted: boolean;
     createdActivityId?: string;
@@ -1067,7 +1064,11 @@ function RecordActivityToolUIContentImpl({
         draft={parsed.draft}
         createdActivityId={parsed.createdActivityId ?? successState.createdActivityId}
         currency={parsed.draft.currency}
-      />
+      >
+        {markFailed ? (
+          <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+        ) : null}
+      </SuccessState>
     );
   }
 
@@ -1077,7 +1078,8 @@ function RecordActivityToolUIContentImpl({
       validation={parsed.validation}
       availableAccounts={parsed.availableAccounts}
       resolvedAsset={parsed.resolvedAsset}
-      toolCallId={toolCallId}
+      mark={mark}
+      isStreaming={isStreaming}
       onSuccess={(createdActivityId) => {
         setSuccessState({ submitted: true, createdActivityId });
       }}

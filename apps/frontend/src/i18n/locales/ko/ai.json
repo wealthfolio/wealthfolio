@@ -310,7 +310,7 @@
     "retryCreate": "다시 생성",
     "createRule": "규칙 생성",
     "notCreated": "규칙이 생성되지 않았습니다. 다시 시도하면 새 초안 ID를 사용합니다.",
-    "chatNotUpdated": "규칙이 생성되었지만 이 채팅은 업데이트되지 못했습니다. 이 초안에서 다시 시도하기 전에 규칙을 새로고침하세요."
+    "chatNotUpdated": "규칙이 생성되었지만 이 채팅은 업데이트되지 못했습니다."
   },
   "goals": {
     "fetched_one": "목표 {{count}}개를 가져왔습니다",
@@ -512,6 +512,10 @@
     "fetching": "평가 이력을 가져오는 중...",
     "cancelled": "요청이 취소되었습니다.",
     "noHistory": "사용 가능한 평가 이력이 없습니다."
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "저장했지만 이 채팅을 업데이트하지 못했습니다.",
+    "retry": "다시 시도"
   },
   "toolError": {
     "title": "오류",

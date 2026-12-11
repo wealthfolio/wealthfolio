@@ -1,4 +1,3 @@
-import { updateToolResult } from "@/adapters";
 import { useCategorizationRuleMutations } from "@/features/spending/hooks/use-categorization-rules";
 import { useCreatePayee } from "@/features/spending/hooks/use-payees";
 import type { ToolCallMessagePartProps } from "@assistant-ui/react";
@@ -7,7 +6,8 @@ import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Spinner } from
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import { unwrapSpendingResult } from "./spending-result-utils";
 import type { CreateCategorizationRuleArgs, CreateCategorizationRuleOutput } from "../../types";
 
@@ -97,12 +97,10 @@ export function CreateCategorizationRuleToolUIContentImpl({
     [rawResult],
   );
   const { t } = useTranslation();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const { create } = useCategorizationRuleMutations();
   const createPayee = useCreatePayee();
   const [localSubmitted, setLocalSubmitted] = useState(false);
-  const [persistError, setPersistError] = useState(false);
   const [createError, setCreateError] = useState(false);
   const [ruleIdOverride, setRuleIdOverride] = useState<string | null | undefined>(undefined);
   const resultRuleId = result?.rule?.id ?? null;
@@ -128,7 +126,6 @@ export function CreateCategorizationRuleToolUIContentImpl({
     t("ai:createRule.draftedRule", { pattern: rule.pattern, category: categoryPath });
 
   const handleCreate = async () => {
-    setPersistError(false);
     setCreateError(false);
 
     let created: Awaited<ReturnType<typeof create.mutateAsync>>;
@@ -149,27 +146,12 @@ export function CreateCategorizationRuleToolUIContentImpl({
     }
 
     setLocalSubmitted(true);
-
-    if (!threadId || !toolCallId) {
-      setPersistError(true);
-      return;
-    }
-
-    try {
-      await updateToolResult({
-        threadId,
-        toolCallId,
-        resultPatch: {
-          submitted: true,
-          draftStatus: "created",
-          ruleId: created.id,
-          submittedAt: new Date().toISOString(),
-        },
-      });
-    } catch (error) {
-      setPersistError(true);
-      console.error("Failed to update categorization rule tool result:", error);
-    }
+    await mark({
+      submitted: true,
+      draftStatus: "created",
+      ruleId: created.id,
+      submittedAt: new Date().toISOString(),
+    });
   };
 
   return (
@@ -226,7 +208,7 @@ export function CreateCategorizationRuleToolUIContentImpl({
           <Button
             size="sm"
             onClick={handleCreate}
-            disabled={isSubmitted || create.isPending || createPayee.isPending}
+            disabled={isSubmitted || isStreaming || create.isPending || createPayee.isPending}
           >
             {create.isPending || createPayee.isPending ? (
               <Spinner className="me-2 h-4 w-4" />
@@ -243,8 +225,12 @@ export function CreateCategorizationRuleToolUIContentImpl({
         {createError ? (
           <p className="text-destructive text-xs">{t("ai:createRule.notCreated")}</p>
         ) : null}
-        {persistError ? (
-          <p className="text-destructive text-xs">{t("ai:createRule.chatNotUpdated")}</p>
+        {markFailed ? (
+          <ChatNotUpdated
+            message={t("ai:createRule.chatNotUpdated")}
+            onRetry={() => void retryMark()}
+            isRetrying={isRetrying}
+          />
         ) : null}
       </CardContent>
     </Card>

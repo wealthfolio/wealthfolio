@@ -310,7 +310,7 @@
     "retryCreate": "作成を再試行",
     "createRule": "ルールを作成",
     "notCreated": "ルールは作成されませんでした。再試行時は新しい下書きIDを使用します。",
-    "chatNotUpdated": "ルールを作成しましたが、このチャットを更新できませんでした。この下書きから再試行する前に、ルールを再読み込みしてください。"
+    "chatNotUpdated": "ルールを作成しましたが、このチャットを更新できませんでした。"
   },
   "goals": {
     "fetched_one": "{{count}}件の目標を取得しました",
@@ -512,6 +512,10 @@
     "fetching": "評価額の履歴を取得中...",
     "cancelled": "リクエストはキャンセルされました。",
     "noHistory": "評価額の履歴がありません。"
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "保存しましたが、このチャットを更新できませんでした。",
+    "retry": "再試行"
   },
   "toolError": {
     "title": "エラー",

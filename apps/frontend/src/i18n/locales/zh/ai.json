@@ -310,7 +310,7 @@
     "retryCreate": "重试创建",
     "createRule": "创建规则",
     "notCreated": "规则未创建。重试将使用新的草稿 ID。",
-    "chatNotUpdated": "规则已创建，但此对话无法更新。请刷新规则后再从此草稿重试。"
+    "chatNotUpdated": "规则已创建，但此对话无法更新。"
   },
   "goals": {
     "fetched_one": "已获取 {{count}} 个目标",
@@ -512,6 +512,10 @@
     "fetching": "正在获取估值历史...",
     "cancelled": "请求已取消。",
     "noHistory": "无可用的估值历史。"
+  },
+  "toolResultMark": {
+    "chatNotUpdated": "已保存，但无法更新此对话。",
+    "retry": "重试"
   },
   "toolError": {
     "title": "错误",
