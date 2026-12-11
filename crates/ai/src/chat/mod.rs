@@ -38,8 +38,8 @@ use crate::title_generator::truncate_to_title;
 use crate::tools::constants::MAX_HISTORY_CHARS;
 use crate::tools::import_csv::find_csv_attachment;
 use crate::types::{
-    AiStreamEvent, ChatMessage, ChatMessagePart, ChatMessageRole, ChatThread, ChatThreadConfig,
-    ListThreadsRequest, MessageAttachment, SendMessageRequest, SimpleChatMessage, ThreadPage,
+    AiStreamEvent, ChatMessage, ChatMessageRole, ChatThread, ChatThreadConfig, ListThreadsRequest,
+    MessageAttachment, SendMessageRequest, SimpleChatMessage, ThreadPage,
 };
 
 /// Poll the bounded channel and its producer together, including when the
@@ -566,7 +566,6 @@ impl<E: AiEnvironment + 'static> ChatService<E> {
     ) -> Result<ChatMessage, AiError> {
         let repo = self.env.chat_repository();
 
-        let mut target_message: Option<ChatMessage> = None;
         // The frontend may patch a tool result before the streamed assistant message
         // has finished writing to storage.
         let retry_delays = [
@@ -578,68 +577,21 @@ impl<E: AiEnvironment + 'static> ChatService<E> {
         ];
 
         for attempt in 0..=retry_delays.len() {
-            let messages = repo.get_messages_by_thread(thread_id)?;
-            for msg in messages {
-                for part in &msg.content.parts {
-                    if let ChatMessagePart::ToolResult {
-                        tool_call_id: ref id,
-                        ..
-                    } = part
-                    {
-                        if id == tool_call_id {
-                            target_message = Some(msg);
-                            break;
-                        }
-                    }
-                }
-                if target_message.is_some() {
-                    break;
-                }
-            }
-            if target_message.is_some() {
-                break;
+            if let Some(message) = repo
+                .patch_tool_result(thread_id, tool_call_id, result_patch.clone())
+                .await?
+            {
+                return Ok(message);
             }
             if let Some(delay) = retry_delays.get(attempt) {
                 sleep(*delay).await;
             }
         }
 
-        let mut message = target_message.ok_or_else(|| {
-            AiError::InvalidInput(format!(
-                "Tool result not found for tool_call_id: {}",
-                tool_call_id
-            ))
-        })?;
-
-        // Find and update the tool result part
-        for part in &mut message.content.parts {
-            if let ChatMessagePart::ToolResult {
-                tool_call_id: ref id,
-                ref mut data,
-                ref mut meta,
-                ..
-            } = part
-            {
-                if id == tool_call_id {
-                    // Merge the patch into data
-                    if let serde_json::Value::Object(patch_obj) = &result_patch {
-                        if let serde_json::Value::Object(data_obj) = data {
-                            for (key, value) in patch_obj {
-                                data_obj.insert(key.clone(), value.clone());
-                            }
-                        }
-                        // Also store in meta for easier access
-                        for (key, value) in patch_obj {
-                            meta.insert(key.clone(), value.clone());
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-
-        // Save the updated message
-        repo.update_message(message).await
+        Err(AiError::InvalidInput(format!(
+            "Tool result not found for tool_call_id: {}",
+            tool_call_id
+        )))
     }
 }
 
