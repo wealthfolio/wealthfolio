@@ -16,6 +16,7 @@ import {
   type MobileStackContextValue,
 } from "@/pages/layouts/mobile-stack/mobile-stack-contexts";
 import { ActivityImportPageV2 } from "./activity-import-page";
+import { interpretStatementDrafts } from "./utils/statement-drafts";
 
 const { accounts } = vi.hoisted(() => ({
   accounts: [
@@ -44,6 +45,9 @@ vi.mock("@/adapters", () => ({
   listImportTemplates: vi.fn(),
   getAccountImportMapping: vi.fn(),
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
+  saveAccountImportMapping: vi.fn().mockResolvedValue(undefined),
+  saveImportTemplate: vi.fn().mockResolvedValue(undefined),
+  deleteImportTemplate: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
 vi.mock("@/hooks/use-platform", () => ({
@@ -52,6 +56,10 @@ vi.mock("@/hooks/use-platform", () => ({
 }));
 vi.mock("@/components/account-selector", () => ({ AccountSelector: () => null }));
 vi.mock("./components/csv-file-viewer", () => ({ CSVFileViewer: () => null }));
+vi.mock("./utils/statement-drafts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/statement-drafts")>()),
+  interpretStatementDrafts: vi.fn(),
+}));
 
 async function fakeParseStatement(file: File, config: ParseConfig) {
   const [headers, ...rows] = (await file.text())
@@ -105,5 +113,36 @@ describe("the import wizard on a phone, back on Upload with a file", () => {
     // There's no step to go back to: the header's Back asks, as Android's does
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByText("Cancel Import?")).toBeInTheDocument();
+  });
+});
+
+describe("the import wizard on a phone, Back while Continue works", () => {
+  it("stays on the step until the file is read, so the result can't land elsewhere", async () => {
+    let finish: (drafts: never[]) => void = () => undefined;
+    vi.mocked(interpretStatementDrafts).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { input } = renderPage();
+    const file = new File(
+      [
+        "date,symbol,quantity,activityType,unitPrice,currency,fee,amount\n2026-03-02,AAPL,3,BUY,180.5,USD,0,\n",
+      ],
+      "trades.csv",
+      { type: "text/csv" },
+    );
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Configure Mapping" }));
+    await screen.findByText(/Step 2 of 5/);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Review Assets" }));
+    await waitFor(() => expect(interpretStatementDrafts).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(screen.getByText(/Step 2 of 5/)).toBeInTheDocument();
+    expect(screen.queryByText("Cancel Import?")).toBeNull();
+    finish([]);
+    expect(await screen.findByText(/Step 3 of 5/)).toBeInTheDocument();
   });
 });

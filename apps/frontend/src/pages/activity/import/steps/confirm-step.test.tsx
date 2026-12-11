@@ -95,6 +95,11 @@ describe("ConfirmStep", () => {
     render(<ConfirmStep />);
 
     expect(screen.getByTestId("phone-summary-lead")).toHaveTextContent("2");
+    const bar = screen.getByTestId("phone-step-bar");
+    expect(within(bar).getByRole("button", { name: "Import 2 Activities" })).toBeInTheDocument();
+    // The dropped duplicate is left out, not imported with a warning.
+    expect(screen.getByText("Duplicates")).toBeInTheDocument();
+    expect(screen.queryByText(/will still be imported/)).toBeNull();
   });
 
   it("ends on the result once the write is done, wherever Back left the wizard", () => {

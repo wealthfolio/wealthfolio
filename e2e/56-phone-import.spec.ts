@@ -155,15 +155,30 @@ for (const { dir, width } of [
       mimeType: "text/csv",
       buffer: Buffer.from(`${CSV.replace("REINVEST", "BUY")}\n`),
     });
-    const overflow = () =>
-      page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(await overflow()).toBeLessThanOrEqual(0);
+    // The shell clips sideways overflow, so the page never scrolls: look for boxes
+    // past either side instead, and for an action bar under the tab bar.
+    const fits = () =>
+      page.evaluate(() => {
+        const outside = [...document.querySelectorAll("main *")].filter((element) => {
+          const box = element.getBoundingClientRect();
+          return box.width > 1 && (box.left < -1 || box.right > window.innerWidth + 1);
+        });
+        const bar = document.querySelector('[data-testid="phone-step-bar"]');
+        const tabBar = document.querySelector('nav[aria-label="Primary navigation"]');
+        const barBottom = bar?.getBoundingClientRect().bottom ?? Infinity;
+        const limit = tabBar?.getBoundingClientRect().top ?? window.innerHeight;
+        return {
+          outside: outside.map((element) => element.textContent?.slice(0, 40) ?? element.tagName),
+          barAboveTabBar: barBottom <= limit + 1,
+        };
+      });
+    expect(await fits()).toEqual({ outside: [], barAboveTabBar: true });
     await barButton(page, /Configure Mapping/i).click();
     await expect(stepLine(page)).toContainText("Mapping");
-    expect(await overflow()).toBeLessThanOrEqual(0);
+    expect(await fits()).toEqual({ outside: [], barAboveTabBar: true });
     await barButton(page, /Review Assets/i).click();
     await barButton(page, /Review Activities/i).click({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^NVDA/ })).toBeVisible({ timeout: 30_000 });
-    expect(await overflow()).toBeLessThanOrEqual(0);
+    expect(await fits()).toEqual({ outside: [], barAboveTabBar: true });
   });
 }

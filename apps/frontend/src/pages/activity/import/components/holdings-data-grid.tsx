@@ -299,7 +299,7 @@ const getHoldingsRowKey = (row: HoldingsRow) => row.rowIndex;
  */
 export function HoldingsReviewList({ rows, onDataChange, accountId }: HoldingsReviewListProps) {
   const { t } = useTranslation();
-  const { formatDate } = useDateFormatting();
+  const { formatCalendarDate } = useDateFormatting();
   const { formatQuantity } = useNumberFormatting();
   const { formatPrice } = useAmountFormatting();
   const { accounts } = useAccounts({ filterActive: true, includeArchived: false });
@@ -318,9 +318,11 @@ export function HoldingsReviewList({ rows, onDataChange, accountId }: HoldingsRe
       : quantity !== null && avgCost !== null
         ? quantity * avgCost
         : null;
-    const date = parseISO(row.date);
+    // A snapshot's date is a calendar day: no timezone may move it.
     const meta: ReactNode[] = [
-      isValid(date) ? formatDate(date, { dateStyle: "medium" }) : row.date,
+      isValid(parseISO(row.date))
+        ? formatCalendarDate(row.date, { dateStyle: "medium" })
+        : row.date,
     ];
     if (!row.isCash && row.quantity) {
       meta.push(
