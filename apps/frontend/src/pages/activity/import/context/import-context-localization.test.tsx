@@ -48,9 +48,10 @@ const draft: DraftActivity = {
   warnings: {},
 };
 let context: ReturnType<typeof useImportContext>;
+const fieldMappings = { date: "Date" };
 function Review() {
   context = useImportContext();
-  return <ReviewStep />;
+  return <ReviewStep fieldMappings={fieldMappings} />;
 }
 async function renderReview(errors: Record<string, string[]> = {}) {
   render(
@@ -71,7 +72,7 @@ async function renderReview(errors: Record<string, string[]> = {}) {
         accountId: "account-1",
         importType: "CSV_ACTIVITY",
         name: "Test import",
-        fieldMappings: { date: "Date" },
+        fieldMappings,
         activityMappings: {},
         symbolMappings: {},
         accountMappings: {},
