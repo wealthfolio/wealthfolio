@@ -8,7 +8,6 @@ import { DatabaseEncryptionSettings } from "./database-encryption-settings";
 import { ExchangeRatesSettings } from "./exchange-rates/exchange-rates-settings";
 import { LanguageRegionSettings } from "./language-region-settings";
 import { ReturnMethodSettings } from "./return-method-settings";
-import { RiskFreeRateSettings } from "./risk-free-rate-settings";
 
 export default function GeneralSettingsPage() {
   const { t } = useTranslation();
@@ -25,9 +24,6 @@ export default function GeneralSettingsPage() {
       <LanguageRegionSettings />
       <div className="pt-6">
         <ReturnMethodSettings />
-      </div>
-      <div className="pt-6">
-        <RiskFreeRateSettings />
       </div>
       <div className="pt-6">
         <ExchangeRatesSettings />

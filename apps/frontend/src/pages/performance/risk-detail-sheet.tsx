@@ -21,6 +21,7 @@ import {
 import { differenceInCalendarDays } from "date-fns";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { RiskFreeRateRow } from "./risk-free-rate-row";
 
 function numberOrNull(value: number | string | null | undefined): number | null {
   return value == null ? null : Number(value);
@@ -111,7 +112,6 @@ export function useRatioTexts(reference: PerformanceResult | null | undefined) {
       sortinoDescription: t("performance:risk.sortino_desc"),
       sortinoInfo: t("performance:metric_info.sortino"),
       mapHint: t("performance:risk.map_hint"),
-      note: t("performance:risk.note"),
     };
   }
   const shown = formatPercent(rate);
@@ -121,7 +121,6 @@ export function useRatioTexts(reference: PerformanceResult | null | undefined) {
     sortinoDescription: t("performance:risk.sortino_desc_rate"),
     sortinoInfo: t("performance:metric_info.sortino_rate"),
     mapHint: t("performance:risk.map_hint_rate"),
-    note: t("performance:risk.note_rate", { rate: shown }),
   };
 }
 
@@ -711,6 +710,7 @@ export function RiskDetailSheet({
             <div className="mt-3">
               <RiskReturnMap lines={lines} reference={reference} hint={texts.mapHint} />
             </div>
+            <RiskFreeRateRow />
             <div className="border-border/60 divide-border/60 mt-3 divide-y divide-dashed border-y">
               <RatioRow
                 label={t("performance:risk.sharpe")}
@@ -737,7 +737,9 @@ export function RiskDetailSheet({
                 others={others((other) => other.calmarRatio, false)}
               />
             </div>
-            <p className="text-muted-foreground mt-3 text-xs leading-relaxed">{texts.note}</p>
+            <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
+              {t("performance:risk.note")}
+            </p>
           </div>
         </div>
       </SheetContent>

@@ -846,7 +846,7 @@ function ComparedSeriesTable({
                 {t("performance:risk.sharpe")}
                 <RatioInfo label={t("performance:risk.sharpe")}>
                   <p>{ratioTexts.sharpeInfo}</p>
-                  <p className="text-muted-foreground">{ratioTexts.note}</p>
+                  <p className="text-muted-foreground">{t("performance:risk.note")}</p>
                 </RatioInfo>
               </span>
             </th>

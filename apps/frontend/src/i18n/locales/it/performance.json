@@ -231,6 +231,17 @@
     "days_other": "{{count}} giorni",
     "not_recovered": "Non ancora",
     "ratios_title": "Rendimento per unità di rischio",
+    "rate": {
+      "title": "Tasso privo di rischio",
+      "summary": "{{rate}} annuo · {{currency}}",
+      "description": "Gli indici di Sharpe e Sortino misurano il rendimento oltre questo tasso annuo. È quanto può fruttare la liquidità in {{currency}}, ad esempio in un conto di risparmio o su un deposito.",
+      "none": "Nessun tasso",
+      "none_description": "Confronta i rendimenti con lo 0%.",
+      "fixed": "Tasso annuo fisso",
+      "fixed_description": "Si usa lo stesso tasso ogni giorno. Gli indici di Sharpe e Sortino non sono mostrati per i benchmark in altre valute.",
+      "label": "Tasso annuo (%)",
+      "error": "Inserisci un tasso annuo maggiore di -100% e non superiore al 1000%, con al massimo due cifre decimali."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rendimento annuo per ogni 1% di volatilità",
     "sharpe_desc_rate": "Rendimento annuo oltre il tasso privo di rischio per ogni 1% di volatilità",
@@ -243,8 +254,7 @@
     "more_volatility": "Più volatilità",
     "map_hint": "Più la linea tratteggiata sale, maggiore è il rendimento per il rischio assunto.",
     "map_hint_rate": "La linea tratteggiata parte dal tasso privo di rischio. Più sale, maggiore è il rendimento per il rischio assunto.",
-    "note": "Il tasso privo di rischio è pari allo 0%. Puoi impostarlo nella sezione «Generale» delle impostazioni. Gli indici sono mostrati da un anno di storico, quando è possibile calcolarli.",
-    "note_rate": "Il tasso privo di rischio è pari al {{rate}} annuo, impostato nella sezione «Generale» delle impostazioni. Gli indici sono mostrati da un anno di storico, quando è possibile calcolarli.",
+    "note": "Gli indici sono mostrati da un anno di storico, quando è possibile calcolarli.",
     "unavailable": {
       "under_a_year": "Serve un anno di storico",
       "incomplete_history": "Mancano alcuni valori del periodo",
