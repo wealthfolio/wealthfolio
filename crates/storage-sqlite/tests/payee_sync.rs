@@ -593,11 +593,11 @@ async fn a_subscription_event_carries_whether_its_amount_varies() {
     assert!(varies(&device, "sub-1"));
 }
 
-/// Accepted limit: snapshots carry no delete tombstones, so an edit made
-/// offline before its device learned of the delete recreates the payee on the
-/// restored device only.
+/// Snapshots carry delete tombstones (`sync_entity_metadata`), so an edit made
+/// offline before its device learned of the delete does not recreate the payee
+/// on a restored device either.
 #[tokio::test]
-async fn a_late_edit_recreates_a_deleted_payee_only_after_a_restore() {
+async fn a_late_edit_does_not_recreate_a_deleted_payee_after_a_restore() {
     let source = Device::new();
     source
         .replay_pages(&[
@@ -627,6 +627,9 @@ async fn a_late_edit_recreates_a_deleted_payee_only_after_a_restore() {
     }
 
     assert!(source.payee_names().is_empty(), "the tombstone holds");
-    assert_eq!(restored.payee_names(), [(CAFE.into(), "Cafe Nero".into())]);
+    assert!(
+        restored.payee_names().is_empty(),
+        "restored snapshot preserves the tombstone"
+    );
     assert_eq!(restored.link(COFFEE), source.link(COFFEE));
 }
