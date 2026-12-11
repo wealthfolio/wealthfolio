@@ -100,14 +100,17 @@ pub fn category_gaps(
     categories
         .iter()
         .map(|category| {
-            let target_value =
-                Decimal::from(category.target_bps) / Decimal::from(10_000) * planning_total;
             (
                 category.category_id.clone(),
-                target_value - category.current_value,
+                target_value(category.target_bps, planning_total) - category.current_value,
             )
         })
         .collect()
+}
+
+/// A category's target value, T(c) in §4.2.
+fn target_value(target_bps: i32, planning_total: Decimal) -> Decimal {
+    Decimal::from(target_bps) / Decimal::from(10_000) * planning_total
 }
 
 /// Spreads one category's gap across the securities that carry it, in
@@ -125,6 +128,16 @@ pub fn split_gap(
     gap: Decimal,
     securities: &[SecurityInput],
 ) -> Result<Vec<Intent>, UnresolvedReason> {
+    split_gap_among(category_id, gap, securities.iter())
+}
+
+/// [`split_gap`] over borrowed securities, so a weighted category can run the
+/// rule over its rest alone.
+fn split_gap_among<'a>(
+    category_id: &str,
+    gap: Decimal,
+    securities: impl Iterator<Item = &'a SecurityInput>,
+) -> Result<Vec<Intent>, UnresolvedReason> {
     if gap == Decimal::ZERO {
         return Ok(Vec::new());
     }
@@ -136,7 +149,6 @@ pub fn split_gap(
     };
 
     let exposed: Vec<&SecurityInput> = securities
-        .iter()
         .filter(|security| security.value_in(category_id) > Decimal::ZERO)
         .collect();
     if exposed.is_empty() {
@@ -212,7 +224,14 @@ pub fn spread_gaps(
     planning_total: Decimal,
     securities: &[SecurityInput],
 ) -> (Vec<Intent>, Vec<UnresolvedCategoryAmount>) {
-    spread_gaps_where(categories, planning_total, securities, |_| true)
+    spread_gaps_where(
+        categories,
+        planning_total,
+        securities,
+        |_| true,
+        &ResolvedWeights::default(),
+        WeightedStep::Increases,
+    )
 }
 
 /// [`spread_gaps`], restricted to the gaps a pass is allowed to act on.
@@ -220,11 +239,17 @@ pub fn spread_gaps(
 /// The first pass only fills underweight categories, since cash cannot create
 /// a reduction. A gap the pass skips is not unresolved — it is simply not this
 /// pass's business.
+///
+/// A category with security weights is split by its parts instead
+/// ([`split_weighted_category`]); every other category goes through §4.2
+/// exactly as before.
 fn spread_gaps_where(
     categories: &[CategoryTarget],
     planning_total: Decimal,
     securities: &[SecurityInput],
     accept: impl Fn(Decimal) -> bool,
+    weights: &ResolvedWeights,
+    step: WeightedStep<'_>,
 ) -> (Vec<Intent>, Vec<UnresolvedCategoryAmount>) {
     let mut intents = Vec::new();
     let mut unresolved = Vec::new();
@@ -242,6 +267,25 @@ fn spread_gaps_where(
         // neither spread nor unresolved. Deploying less cash and raising more
         // through reductions is what moves it.
         if is_cash.get(category_id.as_str()).copied().unwrap_or(false) {
+            continue;
+        }
+        if let (Some(weighted), Some(category)) = (
+            weights.in_category(&category_id),
+            categories
+                .iter()
+                .find(|candidate| candidate.category_id == category_id),
+        ) {
+            let (placed, left) = split_weighted_category(
+                category,
+                gap,
+                planning_total,
+                securities,
+                weighted,
+                weights,
+                step,
+            );
+            intents.extend(placed);
+            unresolved.extend(left);
             continue;
         }
         match split_gap(&category_id, gap, securities) {
@@ -263,6 +307,639 @@ fn spread_gaps_where(
     }
 
     (intents, unresolved)
+}
+
+// ── Security weights ─────────────────────────────────────────────────────────
+//
+// Security-level targets, as the design note of PR #2600 describes them
+// (`docs/features/allocations/security-level-targets-design.md`, sections 3
+// and 4). A category may carry weights for some of its securities, in bps of
+// the category. Each weighted security, and the rest of the category, is a
+// part with its own target; only the split inside the category changes. The
+// category gaps, the passes and the limits of §4.6 stay as they are. A
+// category without weights would have a single part, the rest at 100 %, which
+// is §4.2; it is still split by `split_gap` directly.
+
+/// One security's weight inside one category of the target, in bps of that
+/// category rather than of the portfolio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecurityWeight {
+    pub category_id: String,
+    pub asset_id: String,
+    pub weight_bps: i32,
+}
+
+/// The security weights of a target, as the service hands them over.
+#[derive(Debug, Clone, Default)]
+pub struct SecurityWeights {
+    pub weights: Vec<SecurityWeight>,
+    /// The taxonomy assignment of each weighted security not held in scope,
+    /// as (category, share) pairs. A held security is projected by the values
+    /// it carries; one not held carries none, so its amount is projected by
+    /// this instead (note, section 4.1).
+    pub unheld_assignments: HashMap<String, Vec<(String, Decimal)>>,
+}
+
+/// Weights the calculation cannot work from.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecurityWeightError {
+    #[error("weight of {asset_id} in {category_id} is {weight_bps} bps, outside 0 to 10000")]
+    OutOfRange {
+        category_id: String,
+        asset_id: String,
+        weight_bps: i32,
+    },
+    #[error("{asset_id} is weighted more than once in {category_id}")]
+    Duplicate {
+        category_id: String,
+        asset_id: String,
+    },
+    #[error("weights in {category_id} add up to more than 10000 bps")]
+    AboveCategory { category_id: String },
+    #[error("{category_id} is not a category of the target")]
+    UnknownCategory { category_id: String },
+    #[error("{category_id} is the cash category, which no security carries")]
+    CashCategory { category_id: String },
+}
+
+/// Security weights checked against the target and the securities in scope,
+/// ready for [`run_weighted_sequence`]. Built by [`resolve_security_weights`];
+/// the default has no weights at all.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedWeights {
+    /// Category id → (asset id, weight as a fraction of the category), ordered
+    /// by asset id. Only categories with at least one applicable weight.
+    by_category: HashMap<String, Vec<(String, Decimal)>>,
+    /// Asset id → (category id, share), shares adding up to one.
+    unheld_assignments: HashMap<String, Vec<(String, Decimal)>>,
+}
+
+impl ResolvedWeights {
+    fn in_category(&self, category_id: &str) -> Option<&[(String, Decimal)]> {
+        self.by_category.get(category_id).map(Vec::as_slice)
+    }
+
+    /// The share of a security's amount that lands in a category: by the
+    /// values it carries when it is held, by its assignment when it is not.
+    fn share_of(&self, security: &SecurityInput, category_id: &str) -> Decimal {
+        let classified = classified_value(security);
+        if classified > Decimal::ZERO {
+            return security.value_in(category_id) / classified;
+        }
+        self.unheld_assignments
+            .get(&security.asset_id)
+            .and_then(|shares| shares.iter().find(|(id, _)| id == category_id))
+            .map(|(_, share)| *share)
+            .unwrap_or(Decimal::ZERO)
+    }
+}
+
+fn classified_value(security: &SecurityInput) -> Decimal {
+    security
+        .category_values
+        .iter()
+        .map(|(_, value)| *value)
+        .sum()
+}
+
+/// Checks the weights and keeps those that apply.
+///
+/// Inconsistent weights are an error: outside 0 to 10 000 bps, twice for the
+/// same security and category, more than 10 000 bps in one category (the rest
+/// would be negative), on a category the target does not have, or on its cash
+/// category. A weight on a security that is not in scope, or not classified in
+/// the category, does not apply and its share stays in the rest (note,
+/// section 3.1, rule 6).
+pub fn resolve_security_weights(
+    input: &SecurityWeights,
+    categories: &[CategoryTarget],
+    securities: &[SecurityInput],
+) -> Result<ResolvedWeights, SecurityWeightError> {
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut totals: HashMap<&str, i64> = HashMap::new();
+    for weight in &input.weights {
+        if !(0..=10_000).contains(&weight.weight_bps) {
+            return Err(SecurityWeightError::OutOfRange {
+                category_id: weight.category_id.clone(),
+                asset_id: weight.asset_id.clone(),
+                weight_bps: weight.weight_bps,
+            });
+        }
+        let Some(category) = categories
+            .iter()
+            .find(|category| category.category_id == weight.category_id)
+        else {
+            return Err(SecurityWeightError::UnknownCategory {
+                category_id: weight.category_id.clone(),
+            });
+        };
+        if category.is_cash {
+            return Err(SecurityWeightError::CashCategory {
+                category_id: weight.category_id.clone(),
+            });
+        }
+        if !seen.insert((&weight.category_id, &weight.asset_id)) {
+            return Err(SecurityWeightError::Duplicate {
+                category_id: weight.category_id.clone(),
+                asset_id: weight.asset_id.clone(),
+            });
+        }
+        let total = totals.entry(&weight.category_id).or_default();
+        *total += i64::from(weight.weight_bps);
+        if *total > 10_000 {
+            return Err(SecurityWeightError::AboveCategory {
+                category_id: weight.category_id.clone(),
+            });
+        }
+    }
+
+    let mut resolved = ResolvedWeights {
+        by_category: HashMap::new(),
+        unheld_assignments: input
+            .unheld_assignments
+            .iter()
+            .filter_map(|(asset_id, shares)| {
+                let total: Decimal = shares
+                    .iter()
+                    .map(|(_, share)| *share)
+                    .filter(|share| *share > Decimal::ZERO)
+                    .sum();
+                (total > Decimal::ZERO).then(|| {
+                    let normalized = shares
+                        .iter()
+                        .filter(|(_, share)| *share > Decimal::ZERO)
+                        .map(|(category_id, share)| (category_id.clone(), *share / total))
+                        .collect();
+                    (asset_id.clone(), normalized)
+                })
+            })
+            .collect(),
+    };
+
+    for weight in &input.weights {
+        let applies = securities
+            .iter()
+            .find(|security| security.asset_id == weight.asset_id)
+            .is_some_and(|security| {
+                resolved.share_of(security, &weight.category_id) > Decimal::ZERO
+            });
+        if applies {
+            resolved
+                .by_category
+                .entry(weight.category_id.clone())
+                .or_default()
+                .push((
+                    weight.asset_id.clone(),
+                    Decimal::from(weight.weight_bps) / Decimal::from(10_000),
+                ));
+        }
+    }
+    for weighted in resolved.by_category.values_mut() {
+        weighted.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+
+    Ok(resolved)
+}
+
+/// Which pass a weighted category is split for (§4.5).
+#[derive(Debug, Clone, Copy)]
+enum WeightedStep<'a> {
+    /// Invest cash, and Rebalance step 1: an underweight category is filled
+    /// toward the targets of its parts, never past them.
+    Increases,
+    /// Rebalance step 2, measured on the projection after step 1. `applied`
+    /// holds the amounts step 1 placed on each security.
+    Rebalance {
+        applied: &'a HashMap<String, Decimal>,
+    },
+}
+
+/// A weighted security of a category, or the rest of it (note, section 3.0).
+#[derive(Debug, Clone)]
+struct Part<'a> {
+    /// `None` for the rest: the securities of the category without a weight.
+    security: Option<&'a SecurityInput>,
+    /// Target value of the part minus the value it holds in the category.
+    gap: Decimal,
+    /// Whether the part can take an increase, and why not.
+    can_take: Result<(), UnresolvedReason>,
+    /// Whether the part can give a reduction, and why not.
+    can_give: Result<(), UnresolvedReason>,
+    /// What the part could actually sell, measured in the category.
+    reducible_value: Decimal,
+}
+
+/// What a security could sell, measured in one category.
+fn reducible_value(security: &SecurityInput, share: Decimal) -> Decimal {
+    security
+        .unit_price
+        .filter(|price| *price > Decimal::ZERO)
+        .map(|price| price * security.reducible_quantity() * share)
+        .unwrap_or(Decimal::ZERO)
+}
+
+/// The parts of a weighted category. The rest's gap is what the weighted
+/// parts leave of the category gap, so the parts' gaps always add up to the
+/// category gap of §4.2, whatever the category holds outside the securities in
+/// scope.
+fn category_parts<'a>(
+    category: &CategoryTarget,
+    category_gap: Decimal,
+    planning_total: Decimal,
+    securities: &'a [SecurityInput],
+    weighted: &[(String, Decimal)],
+    weights: &ResolvedWeights,
+    applied: Option<&HashMap<String, Decimal>>,
+) -> Vec<Part<'a>> {
+    let category_id = category.category_id.as_str();
+    let category_target = target_value(category.target_bps, planning_total);
+
+    let mut parts: Vec<Part<'a>> = weighted
+        .iter()
+        .filter_map(|(asset_id, fraction)| {
+            let security = securities
+                .iter()
+                .find(|security| &security.asset_id == asset_id)?;
+            let share = weights.share_of(security, category_id);
+            let placed = applied
+                .and_then(|applied| applied.get(asset_id))
+                .copied()
+                .unwrap_or(Decimal::ZERO);
+            let value = security.value_in(category_id) + placed * share;
+            Some(Part {
+                security: Some(security),
+                gap: *fraction * category_target - value,
+                // A weighted security takes its share whether or not it is
+                // held: with no holdings to split by, its part buys it.
+                can_take: if !security.is_eligible_for_increase {
+                    Err(UnresolvedReason::NoEligibleSecurity)
+                } else if !security
+                    .unit_price
+                    .is_some_and(|price| price > Decimal::ZERO)
+                {
+                    Err(UnresolvedReason::NoUsablePrice)
+                } else {
+                    Ok(())
+                },
+                can_give: split_gap_among(
+                    category_id,
+                    Decimal::NEGATIVE_ONE,
+                    std::iter::once(security),
+                )
+                .map(|_| ()),
+                reducible_value: reducible_value(security, share),
+            })
+        })
+        .collect();
+
+    let weighted_gaps: Decimal = parts.iter().map(|part| part.gap).sum();
+    let rest = rest_members(securities, weighted);
+    parts.push(Part {
+        security: None,
+        gap: category_gap - weighted_gaps,
+        can_take: split_gap_among(category_id, Decimal::ONE, rest.iter().copied()).map(|_| ()),
+        can_give: split_gap_among(category_id, Decimal::NEGATIVE_ONE, rest.iter().copied())
+            .map(|_| ()),
+        reducible_value: rest
+            .iter()
+            .filter(|security| security.value_in(category_id) > Decimal::ZERO)
+            .map(|security| reducible_value(security, weights.share_of(security, category_id)))
+            .sum(),
+    });
+    parts
+}
+
+/// The securities of a category's rest: every security without a weight in
+/// it. [`split_gap_among`] keeps only those that carry the category.
+fn rest_members<'a>(
+    securities: &'a [SecurityInput],
+    weighted: &[(String, Decimal)],
+) -> Vec<&'a SecurityInput> {
+    securities
+        .iter()
+        .filter(|security| !weighted.iter().any(|(id, _)| id == &security.asset_id))
+        .collect()
+}
+
+/// Amounts per part, and what the category could not place.
+#[derive(Debug, Clone)]
+struct PartFill {
+    amounts: Vec<Decimal>,
+    /// Signed like the category gap.
+    unresolved: Decimal,
+}
+
+/// Moves a category toward its target through its parts (note, section 3.3).
+///
+/// ```text
+/// E             = parts on the category's side of their target that can act
+/// f             = min(1, category_gap / Σ_{q∈E} gap(q))
+/// amount(p)     = f × gap(p)                 for p in E
+/// unresolved    = category_gap − Σ amount(p)
+/// ```
+///
+/// No part moves past its own target, and the category only moves toward its
+/// own. When a part cannot act, the others take its share up to their own
+/// targets and what is left is unresolved.
+fn fill_toward_targets(parts: &[Part], category_gap: Decimal) -> PartFill {
+    let mut amounts = vec![Decimal::ZERO; parts.len()];
+    if category_gap == Decimal::ZERO {
+        return PartFill {
+            amounts,
+            unresolved: Decimal::ZERO,
+        };
+    }
+
+    let increase = category_gap > Decimal::ZERO;
+    let acts = |part: &Part| {
+        if increase {
+            part.gap > Decimal::ZERO && part.can_take.is_ok()
+        } else {
+            part.gap < Decimal::ZERO && part.can_give.is_ok()
+        }
+    };
+    let room: Decimal = parts
+        .iter()
+        .filter(|part| acts(part))
+        .map(|part| part.gap)
+        .sum();
+
+    // f < 1: the acting parts share the whole category gap, nothing is left.
+    let factor = if room.abs() > category_gap.abs() {
+        category_gap / room
+    } else {
+        Decimal::ONE
+    };
+    for (amount, part) in amounts.iter_mut().zip(parts) {
+        if acts(part) {
+            *amount = part.gap * factor;
+        }
+    }
+    PartFill {
+        amounts,
+        unresolved: if factor < Decimal::ONE {
+            Decimal::ZERO
+        } else {
+            category_gap - room
+        },
+    }
+}
+
+/// Exchange between the parts of a category (note, section 3.3, step 2,
+/// second piece). Parts still above their target that can give a reduction,
+/// and parts still below it that can take an increase, exchange equal
+/// amounts, each side in proportion. A part above its target offers no more
+/// than it can actually sell, less what `moved` already reduces it by.
+fn exchange_between_parts(parts: &[Part], moved: &[Decimal]) -> Vec<Decimal> {
+    let after: Vec<Decimal> = parts
+        .iter()
+        .zip(moved)
+        .map(|(part, moved)| part.gap - *moved)
+        .collect();
+    let offers: Vec<Decimal> = parts
+        .iter()
+        .zip(&after)
+        .zip(moved)
+        .map(|((part, after), moved)| {
+            if *after < Decimal::ZERO && part.can_give.is_ok() {
+                (-*after)
+                    .min(part.reducible_value + (*moved).min(Decimal::ZERO))
+                    .max(Decimal::ZERO)
+            } else {
+                Decimal::ZERO
+            }
+        })
+        .collect();
+    let needs: Vec<Decimal> = parts
+        .iter()
+        .zip(&after)
+        .map(|(part, after)| {
+            if *after > Decimal::ZERO && part.can_take.is_ok() {
+                *after
+            } else {
+                Decimal::ZERO
+            }
+        })
+        .collect();
+
+    let offered: Decimal = offers.iter().copied().sum();
+    let needed: Decimal = needs.iter().copied().sum();
+    let exchanged = offered.min(needed);
+    if exchanged <= Decimal::ZERO {
+        return vec![Decimal::ZERO; parts.len()];
+    }
+    offers
+        .iter()
+        .zip(&needs)
+        .map(|(offer, need)| exchanged * *need / needed - exchanged * *offer / offered)
+        .collect()
+}
+
+/// Rebalance step 2 in a weighted category, with the class bound (default
+/// choice 1 of the S1 milestone, note section 3.3): a category move toward
+/// the category's own target, then an exchange between its parts. The
+/// category never moves away from its target before the limits.
+///
+/// To drop the bound, replace the one call to this function with a per-part
+/// move: every part that can act moves by its own gap.
+fn bounded_step_two(parts: &[Part], category_move: &PartFill) -> Vec<Decimal> {
+    exchange_between_parts(parts, &category_move.amounts)
+        .into_iter()
+        .zip(&category_move.amounts)
+        .map(|(exchanged, moved)| exchanged + *moved)
+        .collect()
+}
+
+/// The order unresolved reasons are reported in, one entry per reason.
+const REASON_ORDER: [UnresolvedReason; 3] = [
+    UnresolvedReason::NoRecordedSecurity,
+    UnresolvedReason::NoEligibleSecurity,
+    UnresolvedReason::NoUsablePrice,
+];
+
+/// Parts below their target that cannot take an increase, with the reason and
+/// how far below they are.
+fn blocked_below<'a>(parts: &'a [Part]) -> impl Iterator<Item = (&'a UnresolvedReason, Decimal)> {
+    parts.iter().filter_map(|part| match &part.can_take {
+        Err(reason) if part.gap > Decimal::ZERO => Some((reason, part.gap)),
+        _ => None,
+    })
+}
+
+/// Parts above their target that cannot give a reduction, with the reason and
+/// how far above they are.
+fn blocked_above<'a>(parts: &'a [Part]) -> impl Iterator<Item = (&'a UnresolvedReason, Decimal)> {
+    parts.iter().filter_map(|part| match &part.can_give {
+        Err(reason) if part.gap < Decimal::ZERO => Some((reason, -part.gap)),
+        _ => None,
+    })
+}
+
+/// Splits an unresolved amount between the reasons of the parts that left it,
+/// in proportion to how far each is from its target: one entry per reason.
+fn unresolved_by_reason<'a>(
+    category: &CategoryTarget,
+    amount: Decimal,
+    blocked: impl Iterator<Item = (&'a UnresolvedReason, Decimal)>,
+) -> Vec<UnresolvedCategoryAmount> {
+    if amount == Decimal::ZERO {
+        return Vec::new();
+    }
+    let mut by_reason = [Decimal::ZERO; REASON_ORDER.len()];
+    for (reason, distance) in blocked {
+        if let Some(index) = REASON_ORDER.iter().position(|known| known == reason) {
+            by_reason[index] += distance;
+        }
+    }
+    let total: Decimal = by_reason.iter().copied().sum();
+    let entry = |reason: &UnresolvedReason, amount: Decimal| UnresolvedCategoryAmount {
+        category_id: category.category_id.clone(),
+        category_name: category.category_name.clone(),
+        amount,
+        reason: reason.clone(),
+    };
+    // Every unresolved amount comes from a part that cannot act, so this only
+    // guards against an amount nobody could be blamed for being dropped.
+    if total <= Decimal::ZERO {
+        return vec![entry(&UnresolvedReason::NoRecordedSecurity, amount)];
+    }
+    REASON_ORDER
+        .iter()
+        .zip(by_reason)
+        .filter(|(_, distance)| *distance > Decimal::ZERO)
+        .map(|(reason, distance)| entry(reason, amount * distance / total))
+        .collect()
+}
+
+/// What a category could not place, as §4.4 reports it today: the part of the
+/// category gap its parts could not carry.
+fn category_unresolved(
+    category: &CategoryTarget,
+    parts: &[Part],
+    unresolved: Decimal,
+) -> Vec<UnresolvedCategoryAmount> {
+    if unresolved > Decimal::ZERO {
+        unresolved_by_reason(category, unresolved, blocked_below(parts))
+    } else {
+        unresolved_by_reason(category, unresolved, blocked_above(parts))
+    }
+}
+
+/// Unresolved parts (default choice 2 of the S1 milestone, note section 3.3):
+/// in Rebalance step 2, a part below its target that cannot take an increase
+/// is unresolved for its category by everything it is short of, even when the
+/// category as a whole is on target, so the user sees why the other parts did
+/// not move. A reduction the category could not place stays as
+/// [`category_unresolved`] reports it.
+///
+/// To drop the choice, call [`category_unresolved`] in its place.
+fn unresolved_parts(
+    category: &CategoryTarget,
+    parts: &[Part],
+    move_unresolved: Decimal,
+) -> Vec<UnresolvedCategoryAmount> {
+    let mut unresolved = if move_unresolved < Decimal::ZERO {
+        category_unresolved(category, parts, move_unresolved)
+    } else {
+        Vec::new()
+    };
+    let shortfall: Decimal = blocked_below(parts).map(|(_, gap)| gap).sum();
+    unresolved.extend(unresolved_by_reason(
+        category,
+        shortfall,
+        blocked_below(parts),
+    ));
+    unresolved
+}
+
+/// Splits one weighted category for a pass, and turns the parts' amounts into
+/// intents: a weighted security's amount goes to it, the rest's amount is
+/// spread over the rest by §4.2.
+fn split_weighted_category(
+    category: &CategoryTarget,
+    category_gap: Decimal,
+    planning_total: Decimal,
+    securities: &[SecurityInput],
+    weighted: &[(String, Decimal)],
+    weights: &ResolvedWeights,
+    step: WeightedStep<'_>,
+) -> (Vec<Intent>, Vec<UnresolvedCategoryAmount>) {
+    let applied = match step {
+        WeightedStep::Increases => None,
+        WeightedStep::Rebalance { applied } => Some(applied),
+    };
+    let parts = category_parts(
+        category,
+        category_gap,
+        planning_total,
+        securities,
+        weighted,
+        weights,
+        applied,
+    );
+    let category_move = fill_toward_targets(&parts, category_gap);
+    let (amounts, unresolved) = match step {
+        WeightedStep::Increases => (
+            category_move.amounts.clone(),
+            category_unresolved(category, &parts, category_move.unresolved),
+        ),
+        WeightedStep::Rebalance { .. } => (
+            bounded_step_two(&parts, &category_move),
+            unresolved_parts(category, &parts, category_move.unresolved),
+        ),
+    };
+
+    let category_id = category.category_id.as_str();
+    let rest = rest_members(securities, weighted);
+    let intents = parts
+        .iter()
+        .zip(amounts)
+        .filter(|(_, amount)| *amount != Decimal::ZERO)
+        .flat_map(|(part, amount)| match part.security {
+            Some(security) => vec![Intent {
+                asset_id: security.asset_id.clone(),
+                category_id: category_id.to_string(),
+                amount,
+            }],
+            // The rest only receives an amount on a side it can act on.
+            None => split_gap_among(category_id, amount, rest.iter().copied()).unwrap_or_default(),
+        })
+        .collect();
+    (intents, unresolved)
+}
+
+/// Adds to the projection what step 1 placed on weighted securities not held
+/// in scope. [`project_categories`] leaves them out, since they carry no value
+/// to spread by; their assignment says where the amount lands (note, section
+/// 4.1).
+fn project_unheld_weighted(
+    mut categories: Vec<CategoryTarget>,
+    securities: &[SecurityInput],
+    applied: &HashMap<String, Decimal>,
+    weights: &ResolvedWeights,
+) -> Vec<CategoryTarget> {
+    for security in securities {
+        if classified_value(security) > Decimal::ZERO {
+            continue;
+        }
+        let Some(amount) = applied.get(&security.asset_id).copied() else {
+            continue;
+        };
+        for (category_id, share) in weights
+            .unheld_assignments
+            .get(&security.asset_id)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(category) = categories
+                .iter_mut()
+                .find(|category| &category.category_id == category_id)
+            {
+                category.current_value += amount * *share;
+            }
+        }
+    }
+    categories
 }
 
 // ── Pass sequence (§4.5) ─────────────────────────────────────────────────────
@@ -376,6 +1053,13 @@ fn sorted_by_asset(amounts: HashMap<String, Decimal>) -> Vec<(String, Decimal)> 
 /// again after the second pass, and the number of passes never depends on the
 /// result.
 pub fn run_sequence(input: &SequenceInput) -> SequenceOutput {
+    run_weighted_sequence(input, &ResolvedWeights::default())
+}
+
+/// [`run_sequence`] for a target with security weights. Only the split inside
+/// a weighted category changes: the passes, the cash factor and their number
+/// stay as they are, and a category without weights is split as before.
+pub fn run_weighted_sequence(input: &SequenceInput, weights: &ResolvedWeights) -> SequenceOutput {
     // Pass 1 — deploy the selected cash against the gaps. Only underweight
     // categories are filled, since cash cannot create a reduction.
     let (intents, unresolved) = spread_gaps_where(
@@ -383,6 +1067,8 @@ pub fn run_sequence(input: &SequenceInput) -> SequenceOutput {
         input.planning_total,
         input.securities,
         |gap| gap > Decimal::ZERO,
+        weights,
+        WeightedStep::Increases,
     );
     let mut cash_intents = combine_intents(&intents);
 
@@ -428,8 +1114,17 @@ pub fn run_sequence(input: &SequenceInput) -> SequenceOutput {
             .as_deref()
             .map(|category_id| (category_id, deployed - input.external_total())),
     );
-    let (remaining_intents, remaining_unresolved) =
-        spread_gaps(&projected, input.planning_total, input.securities);
+    let projected = project_unheld_weighted(projected, input.securities, &cash_intents, weights);
+    let (remaining_intents, remaining_unresolved) = spread_gaps_where(
+        &projected,
+        input.planning_total,
+        input.securities,
+        |_| true,
+        weights,
+        WeightedStep::Rebalance {
+            applied: &cash_intents,
+        },
+    );
 
     let mut reductions = Vec::new();
     for (asset_id, amount) in sorted_by_asset(combine_intents(&remaining_intents)) {
@@ -2420,5 +3115,1116 @@ mod tests {
         assert_eq!(funding[0].remaining, dec!(1000));
         assert_eq!(funding[1].increases, dec!(700));
         assert_eq!(funding[1].remaining, dec!(-100));
+    }
+
+    // ── Security weights (design note of PR #2600) ───────────────────────────
+    //
+    // Each test reproduces an example of the note's sections 3 and 4. The
+    // planning total is what the securities hold plus the cash, with no cash
+    // sleeve, as in the note's examples.
+
+    const SPLIT: &[(&str, i32)] = &[("EQUITY", 6000), ("FIXED_INCOME", 4000)];
+
+    fn equity(id: &str, value: Decimal) -> SecurityInput {
+        holding(id, &[("EQUITY", value)])
+    }
+
+    fn fixed_income(id: &str, value: Decimal) -> SecurityInput {
+        holding(id, &[("FIXED_INCOME", value)])
+    }
+
+    /// A security the selected accounts do not hold. Its taxonomy assignment
+    /// comes with the weights ([`assigned`]).
+    fn unheld(id: &str) -> SecurityInput {
+        holding(id, &[])
+    }
+
+    fn categories_of(targets: &[(&str, i32)], securities: &[SecurityInput]) -> Vec<CategoryTarget> {
+        targets
+            .iter()
+            .map(|(id, bps)| {
+                category(
+                    id,
+                    *bps,
+                    securities
+                        .iter()
+                        .map(|security| security.value_in(id))
+                        .sum(),
+                )
+            })
+            .collect()
+    }
+
+    fn weighted(entries: &[(&str, &str, i32)]) -> SecurityWeights {
+        SecurityWeights {
+            weights: entries
+                .iter()
+                .map(|(category_id, asset_id, weight_bps)| SecurityWeight {
+                    category_id: category_id.to_string(),
+                    asset_id: asset_id.to_string(),
+                    weight_bps: *weight_bps,
+                })
+                .collect(),
+            unheld_assignments: HashMap::new(),
+        }
+    }
+
+    fn assigned(
+        mut weights: SecurityWeights,
+        asset_id: &str,
+        category_id: &str,
+    ) -> SecurityWeights {
+        weights.unheld_assignments.insert(
+            asset_id.to_string(),
+            vec![(category_id.to_string(), Decimal::ONE)],
+        );
+        weights
+    }
+
+    fn run_weighted(
+        mode: WorksheetMode,
+        targets: &[(&str, i32)],
+        securities: &[SecurityInput],
+        cash: Decimal,
+        weights: &SecurityWeights,
+    ) -> SequenceOutput {
+        let categories = categories_of(targets, securities);
+        let planning_total = categories
+            .iter()
+            .map(|category| category.current_value)
+            .sum::<Decimal>()
+            + cash;
+        let resolved = resolve_security_weights(weights, &categories, securities).unwrap();
+        run_weighted_sequence(
+            &SequenceInput {
+                mode,
+                categories: &categories,
+                securities,
+                planning_total,
+                cash,
+                external_cash: no_external_cash(),
+                cash_category_id: None,
+            },
+            &resolved,
+        )
+    }
+
+    /// One signed amount per security before the limits, to the cent.
+    fn net(output: &SequenceOutput) -> Vec<(String, Decimal)> {
+        let mut totals: HashMap<String, Decimal> = HashMap::new();
+        for increase in &output.increases {
+            *totals.entry(increase.asset_id.clone()).or_default() += increase.amount;
+        }
+        for reduction in &output.reductions {
+            *totals.entry(reduction.asset_id.clone()).or_default() -= reduction.amount;
+        }
+        let mut netted: Vec<(String, Decimal)> = totals
+            .into_iter()
+            .map(|(asset_id, amount)| (asset_id, amount.round_dp(2)))
+            .filter(|(_, amount)| *amount != Decimal::ZERO)
+            .collect();
+        netted.sort();
+        netted
+    }
+
+    fn amounts(entries: &[(&str, Decimal)]) -> Vec<(String, Decimal)> {
+        let mut amounts: Vec<(String, Decimal)> = entries
+            .iter()
+            .map(|(asset_id, amount)| (asset_id.to_string(), *amount))
+            .collect();
+        amounts.sort();
+        amounts
+    }
+
+    fn unresolved_of(output: &SequenceOutput) -> Vec<(String, Decimal, UnresolvedReason)> {
+        output
+            .unresolved
+            .iter()
+            .map(|entry| {
+                (
+                    entry.category_id.clone(),
+                    entry.amount.round_dp(2),
+                    entry.reason.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn limited_with(
+        output: SequenceOutput,
+        securities: &[SecurityInput],
+        cash: Decimal,
+        turnover_cap: Option<Decimal>,
+        whole_shares_only: bool,
+    ) -> LimitedAdjustments {
+        apply_limits(
+            output.increases,
+            output.reductions,
+            securities,
+            &LimitsInput {
+                tracked_cash: cash,
+                turnover_cap,
+                whole_shares_only,
+                ..limits()
+            },
+        )
+    }
+
+    fn line_amounts(limited: &LimitedAdjustments) -> Vec<(String, Decimal)> {
+        let mut lines: Vec<(String, Decimal)> = limited
+            .lines
+            .iter()
+            .map(|line| (line.asset_id.clone(), line.amount.round_dp(2)))
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    /// What a category holds once the lines are applied, each spread by its
+    /// security's own classification.
+    fn class_after(
+        securities: &[SecurityInput],
+        lines: &[LimitedLine],
+        category_id: &str,
+    ) -> Decimal {
+        let held: Decimal = securities
+            .iter()
+            .map(|security| security.value_in(category_id))
+            .sum();
+        let moved: Decimal = lines
+            .iter()
+            .filter_map(|line| {
+                let security = securities
+                    .iter()
+                    .find(|security| security.asset_id == line.asset_id)?;
+                let classified = classified_value(security);
+                (classified > Decimal::ZERO)
+                    .then(|| line.amount * security.value_in(category_id) / classified)
+            })
+            .sum();
+        (held + moved).round_dp(2)
+    }
+
+    #[test]
+    fn a_partial_category_fills_the_weighted_security_and_the_rest_toward_their_targets() {
+        // Section 3.1: Equity 60 000 against 40 000 held, VWCE 50 % of Equity.
+        let securities = vec![
+            equity("vwce", dec!(20000)),
+            equity("aapl", dec!(15000)),
+            equity("msft", dec!(5000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &weighted(&[("EQUITY", "vwce", 5000)]),
+        );
+
+        // VWCE +10 000 to its target; the rest's +10 000 split 15 : 5.
+        assert_eq!(
+            net(&result),
+            amounts(&[
+                ("aapl", dec!(7500)),
+                ("msft", dec!(2500)),
+                ("vwce", dec!(10000)),
+            ])
+        );
+        assert!(result.unresolved.is_empty());
+    }
+
+    #[test]
+    fn a_rest_without_a_security_leaves_the_category_gap_unresolved_in_invest_cash() {
+        // Section 3.1 with §4.4: VWCE alone in Equity at 40 000, weighted 50 %.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+        let weights = weighted(&[("EQUITY", "vwce", 5000)]);
+
+        let result = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &weights,
+        );
+
+        // VWCE is above its 30 000 target and the rest has nothing to carry its
+        // 30 000. Invest cash reports the category's 20 000, not the part's.
+        assert!(result.increases.is_empty());
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(20000),
+                UnresolvedReason::NoRecordedSecurity
+            )]
+        );
+        let limited = limited_with(result, &securities, dec!(20000), None, false);
+        assert_eq!(limited.remaining_cash, dec!(20000));
+
+        // Without the weight, §4.2 puts the 20 000 on VWCE.
+        let today = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &SecurityWeights::default(),
+        );
+        assert_eq!(net(&today), amounts(&[("vwce", dec!(20000))]));
+    }
+
+    #[test]
+    fn an_empty_rest_is_never_reduced_by_invest_cash_and_can_be_by_rebalance() {
+        // Section 3.1, rule 3: VWCE 100 % of Equity, so AAPL's target is 0.
+        let securities = vec![
+            equity("vwce", dec!(30000)),
+            equity("aapl", dec!(10000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+        let weights = weighted(&[("EQUITY", "vwce", 10000)]);
+
+        let invest = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &weights,
+        );
+        assert_eq!(net(&invest), amounts(&[("vwce", dec!(20000))]));
+
+        let rebalance = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &weights,
+        );
+        assert_eq!(
+            net(&rebalance),
+            amounts(&[("aapl", dec!(-10000)), ("vwce", dec!(30000))])
+        );
+    }
+
+    #[test]
+    fn an_explicit_zero_is_a_target_of_nothing_and_no_weight_is_the_rest() {
+        // Section 3.1, rule 4.
+        let securities = vec![
+            equity("vwce", dec!(20000)),
+            equity("aapl", dec!(20000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+
+        let zero = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &weighted(&[("EQUITY", "aapl", 0)]),
+        );
+        assert_eq!(net(&zero), amounts(&[("vwce", dec!(20000))]));
+
+        let no_weight = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(20000),
+            &SecurityWeights::default(),
+        );
+        assert_eq!(
+            net(&no_weight),
+            amounts(&[("aapl", dec!(10000)), ("vwce", dec!(10000))])
+        );
+    }
+
+    #[test]
+    fn the_split_goes_toward_each_part_target_rather_than_gap_times_weight() {
+        // Section 3.3: Equity +10 000 with VWCE 40 000 and AAPL 10 000, both
+        // weighted 50 %. Gap × weight would give +5 000 each, adding to VWCE
+        // while it is 10 000 above its target.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            equity("aapl", dec!(10000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]),
+        );
+        assert_eq!(net(&result), amounts(&[("aapl", dec!(10000))]));
+
+        let today = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &SecurityWeights::default(),
+        );
+        assert_eq!(
+            net(&today),
+            amounts(&[("aapl", dec!(2000)), ("vwce", dec!(8000))])
+        );
+    }
+
+    /// Section 4.1: Equity target 60 000, VWCE 50 %, AAPL 30 %, MSFT 20 %,
+    /// held 34 000 / 10 000 / 6 000.
+    fn three_weighted() -> (Vec<SecurityInput>, SecurityWeights) {
+        (
+            vec![
+                equity("vwce", dec!(34000)),
+                equity("aapl", dec!(10000)),
+                equity("msft", dec!(6000)),
+                fixed_income("bnd", dec!(40000)),
+            ],
+            weighted(&[
+                ("EQUITY", "vwce", 5000),
+                ("EQUITY", "aapl", 3000),
+                ("EQUITY", "msft", 2000),
+            ]),
+        )
+    }
+
+    #[test]
+    fn an_excluded_weighted_security_hands_its_share_on_only_up_to_the_other_targets() {
+        let (mut securities, weights) = three_weighted();
+
+        let every = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+        assert_eq!(
+            net(&every),
+            amounts(&[("aapl", dec!(5714.29)), ("msft", dec!(4285.71))])
+        );
+
+        securities[1].is_eligible_for_increase = false;
+        let capped = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+        // MSFT reaches its target, VWCE stays above its own, 4 000 is left.
+        assert_eq!(net(&capped), amounts(&[("msft", dec!(6000))]));
+        assert_eq!(
+            unresolved_of(&capped),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(4000),
+                UnresolvedReason::NoEligibleSecurity
+            )]
+        );
+
+        // §4.2 hands AAPL's share to the others without a ceiling.
+        let today = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &SecurityWeights::default(),
+        );
+        assert_eq!(
+            net(&today),
+            amounts(&[("msft", dec!(1500)), ("vwce", dec!(8500))])
+        );
+    }
+
+    #[test]
+    fn an_unpriced_weighted_security_hands_its_share_on_only_up_to_the_other_targets() {
+        let (mut securities, weights) = three_weighted();
+        securities[1].unit_price = None;
+
+        let result = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+
+        assert_eq!(net(&result), amounts(&[("msft", dec!(6000))]));
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(4000),
+                UnresolvedReason::NoUsablePrice
+            )]
+        );
+    }
+
+    #[test]
+    fn a_protected_weighted_security_gives_nothing_and_leaves_a_negative_amount() {
+        // Section 4.1, second point. Equity 70 000 against 60 000: VWCE 5 000
+        // and AAPL 12 000 above their targets, AAPL under a do-not-sell rule.
+        let mut securities = vec![
+            equity("vwce", dec!(35000)),
+            equity("aapl", dec!(30000)),
+            equity("msft", dec!(5000)),
+            fixed_income("bnd", dec!(30000)),
+        ];
+        securities[1].positions[0].can_reduce = false;
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[
+                ("EQUITY", "vwce", 5000),
+                ("EQUITY", "aapl", 3000),
+                ("EQUITY", "msft", 2000),
+            ]),
+        );
+
+        // VWCE comes down to its target and no further; AAPL takes no part in
+        // the exchange, so MSFT gets nothing from it.
+        assert_eq!(
+            net(&result),
+            amounts(&[("bnd", dec!(10000)), ("vwce", dec!(-5000))])
+        );
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(-5000),
+                UnresolvedReason::NoEligibleSecurity
+            )]
+        );
+    }
+
+    /// Section 3.3: Equity on target after the cash, split VWCE 40 000 /
+    /// AAPL 10 000 against 50 / 50, and 10 000 of cash.
+    fn uneven_equity() -> (Vec<SecurityInput>, SecurityWeights) {
+        (
+            vec![
+                equity("vwce", dec!(40000)),
+                equity("aapl", dec!(10000)),
+                fixed_income("bnd", dec!(40000)),
+            ],
+            weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]),
+        )
+    }
+
+    #[test]
+    fn rebalance_step_two_exchanges_between_the_parts_of_a_category_on_target() {
+        let (securities, weights) = uneven_equity();
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+
+        // Step 1 puts the cash on AAPL; step 2 exchanges 10 000 from VWCE to
+        // AAPL: 30 000 / 30 000 before limits.
+        assert_eq!(
+            net(&result),
+            amounts(&[("aapl", dec!(20000)), ("vwce", dec!(-10000))])
+        );
+    }
+
+    #[test]
+    fn a_turnover_cap_shortens_the_exchange_with_both_factors_stated() {
+        // Section 4.3: the same target with a 5 % cap.
+        let (securities, weights) = uneven_equity();
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+
+        let limited = limited_with(result, &securities, dec!(10000), Some(dec!(5000)), false);
+
+        assert_eq!(
+            line_amounts(&limited),
+            amounts(&[("aapl", dec!(15000)), ("vwce", dec!(-5000))])
+        );
+        assert_eq!(limited.scaling.reduction_factor, Some(dec!(0.5)));
+        assert_eq!(limited.scaling.increase_factor, Some(dec!(0.75)));
+        assert_eq!(
+            class_after(&securities, &limited.lines, "EQUITY"),
+            dec!(60000)
+        );
+    }
+
+    #[test]
+    fn rebalance_step_two_moves_the_category_then_exchanges_between_its_parts() {
+        // Equity 10 000 below target with VWCE 10 000 above its own: the
+        // category move fills AAPL by the category gap, the exchange does the
+        // rest.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            equity("aapl", dec!(10000)),
+            fixed_income("bnd", dec!(50000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]),
+        );
+
+        assert_eq!(
+            net(&result),
+            amounts(&[
+                ("aapl", dec!(20000)),
+                ("bnd", dec!(-10000)),
+                ("vwce", dec!(-10000)),
+            ])
+        );
+    }
+
+    #[test]
+    fn class_bound_leaves_an_overweight_part_alone_when_its_rest_cannot_take_anything() {
+        // Section 3.3, first example of the bound: VWCE alone in Equity at
+        // 40 000, weighted 50 %; Fixed income held at 50 000; 10 000 cash.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            fixed_income("bnd", dec!(50000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weighted(&[("EQUITY", "vwce", 5000)]),
+        );
+
+        // VWCE is not sold while Equity is 20 000 below target; Fixed income
+        // comes down to 40 000.
+        assert_eq!(net(&result), amounts(&[("bnd", dec!(-10000))]));
+        // With unresolved parts (choice 2) the rest reports all it is short of,
+        // 30 000. The note's 20 000 is Equity's gap, which is what
+        // `category_unresolved` would report without that choice.
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(30000),
+                UnresolvedReason::NoRecordedSecurity
+            )]
+        );
+    }
+
+    #[test]
+    fn class_bound_keeps_a_category_on_target_whose_rest_has_no_security() {
+        // Section 3.3, second example: AAPL and MSFT 10 % each of Equity, the
+        // other 80 % with no security. Lines on their own would sell 24 000 of
+        // each.
+        let securities = vec![
+            equity("aapl", dec!(30000)),
+            equity("msft", dec!(30000)),
+            fixed_income("bnd", dec!(40000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 1000), ("EQUITY", "msft", 1000)]),
+        );
+
+        assert!(net(&result).is_empty());
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(48000),
+                UnresolvedReason::NoRecordedSecurity
+            )]
+        );
+    }
+
+    #[test]
+    fn class_bound_does_not_sell_into_cash_what_no_part_of_the_class_can_take() {
+        // Section 3.3, third example: the stock picker, AAPL left out.
+        let mut securities = vec![equity("aapl", dec!(40000)), equity("msft", dec!(60000))];
+        securities[0].is_eligible_for_increase = false;
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            &[("EQUITY", 10000)],
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 5000), ("EQUITY", "msft", 5000)]),
+        );
+
+        assert!(net(&result).is_empty());
+        assert_eq!(
+            unresolved_of(&result),
+            vec![(
+                "EQUITY".to_string(),
+                dec!(10000),
+                UnresolvedReason::NoEligibleSecurity
+            )]
+        );
+    }
+
+    #[test]
+    fn unresolved_parts_are_reported_by_reason_in_a_category_on_target() {
+        // Choice 2: Equity on target, AAPL left out 10 000 below its target and
+        // a rest with no security 20 000 below its own.
+        let mut securities = vec![equity("aapl", dec!(30000)), equity("msft", dec!(70000))];
+        securities[0].is_eligible_for_increase = false;
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            &[("EQUITY", 10000)],
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 4000), ("EQUITY", "msft", 4000)]),
+        );
+
+        assert!(net(&result).is_empty());
+        assert_eq!(
+            unresolved_of(&result),
+            vec![
+                (
+                    "EQUITY".to_string(),
+                    dec!(20000),
+                    UnresolvedReason::NoRecordedSecurity
+                ),
+                (
+                    "EQUITY".to_string(),
+                    dec!(10000),
+                    UnresolvedReason::NoEligibleSecurity
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exchange_with_a_turnover_cap_leaves_the_class_above_its_target() {
+        // Section 3.4, cap example.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            equity("aapl", dec!(20000)),
+            fixed_income("bnd", dec!(30000)),
+        ];
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]),
+        );
+
+        let limited = limited_with(result, &securities, dec!(10000), Some(dec!(5000)), false);
+
+        assert_eq!(
+            line_amounts(&limited),
+            amounts(&[
+                ("aapl", dec!(7500)),
+                ("bnd", dec!(7500)),
+                ("vwce", dec!(-5000)),
+            ])
+        );
+        assert_eq!(
+            class_after(&securities, &limited.lines, "EQUITY"),
+            dec!(62500)
+        );
+        assert_eq!(
+            class_after(&securities, &limited.lines, "FIXED_INCOME"),
+            dec!(37500)
+        );
+    }
+
+    #[test]
+    fn an_exchange_with_short_funding_leaves_the_class_below_its_target() {
+        // Section 3.4, shortfall example: Gold under a do-not-sell rule.
+        let mut securities = vec![
+            equity("vwce", dec!(40000)),
+            equity("aapl", dec!(20000)),
+            fixed_income("bnd", dec!(20000)),
+            holding("gld", &[("GOLD", dec!(20000))]),
+        ];
+        securities[3].positions[0].can_reduce = false;
+        let targets = &[("EQUITY", 6000), ("FIXED_INCOME", 3000), ("GOLD", 1000)];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            targets,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]),
+        );
+        let limited = limited_with(result, &securities, Decimal::ZERO, None, false);
+
+        assert_eq!(
+            line_amounts(&limited),
+            amounts(&[
+                ("aapl", dec!(5000)),
+                ("bnd", dec!(5000)),
+                ("vwce", dec!(-10000)),
+            ])
+        );
+        assert_eq!(
+            class_after(&securities, &limited.lines, "EQUITY"),
+            dec!(55000)
+        );
+        assert_eq!(
+            class_after(&securities, &limited.lines, "FIXED_INCOME"),
+            dec!(25000)
+        );
+
+        // Without weights nothing happens: Fixed income has no funding.
+        let today = run_weighted(
+            WorksheetMode::Rebalance,
+            targets,
+            &securities,
+            Decimal::ZERO,
+            &SecurityWeights::default(),
+        );
+        let today = limited_with(today, &securities, Decimal::ZERO, None, false);
+        assert!(today.lines.is_empty());
+    }
+
+    fn priced(id: &str, category_id: &str, value: Decimal, price: Decimal) -> SecurityInput {
+        let mut security = holding(id, &[(category_id, value)]);
+        security.unit_price = Some(price);
+        security.positions[0].quantity = value / price;
+        security
+    }
+
+    #[test]
+    fn whole_units_give_the_same_results_within_one_unit() {
+        // The examples of sections 3.3, 4.3 and 3.4 with uneven prices.
+        let cases = [
+            (dec!(10000), dec!(10000), None),
+            (dec!(10000), dec!(10000), Some(dec!(5000))),
+            (dec!(20000), dec!(30000), Some(dec!(5000))),
+        ];
+        for (aapl, bnd, cap) in cases {
+            let securities = vec![
+                priced("vwce", "EQUITY", dec!(40000), dec!(97.31)),
+                priced("aapl", "EQUITY", aapl, dec!(183.17)),
+                priced("bnd", "FIXED_INCOME", bnd, dec!(71.5)),
+            ];
+            let weights = weighted(&[("EQUITY", "vwce", 5000), ("EQUITY", "aapl", 5000)]);
+            let run = || {
+                run_weighted(
+                    WorksheetMode::Rebalance,
+                    SPLIT,
+                    &securities,
+                    dec!(10000),
+                    &weights,
+                )
+            };
+
+            let fractional = limited_with(run(), &securities, dec!(10000), cap, false);
+            let whole = limited_with(run(), &securities, dec!(10000), cap, true);
+
+            for line in &fractional.lines {
+                let floored = whole
+                    .lines
+                    .iter()
+                    .find(|candidate| candidate.asset_id == line.asset_id)
+                    .map(|candidate| candidate.amount)
+                    .unwrap_or(Decimal::ZERO);
+                assert!(floored.abs() <= line.amount.abs(), "{}", line.asset_id);
+                assert!(
+                    line.amount.abs() - floored.abs() < line.unit_price,
+                    "{}",
+                    line.asset_id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unheld_weighted_security_is_bought_and_moves_its_category() {
+        // Section 4.1: MSFT 30 % of Equity, not held.
+        let securities = vec![
+            equity("vwce", dec!(50000)),
+            unheld("msft"),
+            fixed_income("bnd", dec!(40000)),
+        ];
+        let weights = assigned(weighted(&[("EQUITY", "msft", 3000)]), "msft", "EQUITY");
+
+        let invest = run_weighted(
+            WorksheetMode::InvestCash,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+        assert_eq!(net(&invest), amounts(&[("msft", dec!(10000))]));
+
+        // Step 1's 10 000 lands in Equity by MSFT's assignment, so step 2 sees
+        // Equity on target and only exchanges: MSFT ends at its 18 000.
+        let rebalance = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+        assert_eq!(
+            net(&rebalance),
+            amounts(&[("msft", dec!(18000)), ("vwce", dec!(-8000))])
+        );
+    }
+
+    /// Section 4.1, a class nothing is held in: Gold 10 %, carried by SGLN.
+    fn new_class(weight_bps: Option<i32>) -> (Vec<SecurityInput>, SecurityWeights) {
+        let securities = vec![
+            equity("vwce", dec!(60000)),
+            fixed_income("bnd", dec!(30000)),
+            unheld("sgln"),
+        ];
+        let weights = match weight_bps {
+            Some(bps) => assigned(weighted(&[("GOLD", "sgln", bps)]), "sgln", "GOLD"),
+            None => SecurityWeights::default(),
+        };
+        (securities, weights)
+    }
+
+    const WITH_GOLD: &[(&str, i32)] = &[("EQUITY", 5000), ("FIXED_INCOME", 4000), ("GOLD", 1000)];
+
+    fn gold_unresolved(amount: Decimal) -> Vec<(String, Decimal, UnresolvedReason)> {
+        vec![(
+            "GOLD".to_string(),
+            amount,
+            UnresolvedReason::NoRecordedSecurity,
+        )]
+    }
+
+    #[test]
+    fn a_weighted_security_carries_a_class_nothing_is_held_in() {
+        let run = |mode: WorksheetMode, weight_bps: Option<i32>| {
+            let (securities, weights) = new_class(weight_bps);
+            run_weighted(mode, WITH_GOLD, &securities, dec!(10000), &weights)
+        };
+
+        let today = run(WorksheetMode::InvestCash, None);
+        assert_eq!(net(&today), amounts(&[("bnd", dec!(10000))]));
+        assert_eq!(unresolved_of(&today), gold_unresolved(dec!(10000)));
+        let today = run(WorksheetMode::Rebalance, None);
+        assert_eq!(
+            net(&today),
+            amounts(&[("bnd", dec!(10000)), ("vwce", dec!(-10000))])
+        );
+        assert_eq!(unresolved_of(&today), gold_unresolved(dec!(10000)));
+
+        let full = run(WorksheetMode::InvestCash, Some(10000));
+        assert_eq!(
+            net(&full),
+            amounts(&[("bnd", dec!(5000)), ("sgln", dec!(5000))])
+        );
+        assert!(full.unresolved.is_empty());
+        let full = run(WorksheetMode::Rebalance, Some(10000));
+        assert_eq!(
+            net(&full),
+            amounts(&[
+                ("bnd", dec!(10000)),
+                ("sgln", dec!(10000)),
+                ("vwce", dec!(-10000)),
+            ])
+        );
+        assert!(full.unresolved.is_empty());
+
+        let partial = run(WorksheetMode::InvestCash, Some(6000));
+        assert_eq!(
+            net(&partial),
+            amounts(&[("bnd", dec!(6250)), ("sgln", dec!(3750))])
+        );
+        assert_eq!(unresolved_of(&partial), gold_unresolved(dec!(4000)));
+        let partial = run(WorksheetMode::Rebalance, Some(6000));
+        assert_eq!(
+            net(&partial),
+            amounts(&[
+                ("bnd", dec!(10000)),
+                ("sgln", dec!(6000)),
+                ("vwce", dec!(-10000)),
+            ])
+        );
+        assert_eq!(unresolved_of(&partial), gold_unresolved(dec!(4000)));
+        let (securities, _) = new_class(Some(6000));
+        let limited = limited_with(partial, &securities, dec!(10000), None, false);
+        assert_eq!(limited.remaining_cash, dec!(4000));
+    }
+
+    #[test]
+    fn rebalance_runs_two_passes_and_no_more_with_weights() {
+        // A 50/50 fund weighted 30 % of Equity: what it receives for Equity
+        // also lands in Fixed income. The second pass works from the first
+        // one's projection and nothing is recalculated after it, so Equity
+        // ends below its target rather than being chased by a third pass.
+        let securities = vec![
+            equity("vwce", dec!(40000)),
+            holding(
+                "bal",
+                &[("EQUITY", dec!(5000)), ("FIXED_INCOME", dec!(5000))],
+            ),
+            fixed_income("bnd", dec!(40000)),
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weighted(&[("EQUITY", "bal", 3000)]),
+        );
+
+        assert_eq!(
+            net(&result),
+            amounts(&[
+                ("bal", dec!(16296.30)),
+                ("bnd", dec!(-8296.30)),
+                ("vwce", dec!(2000)),
+            ])
+        );
+        let limited = limited_with(result, &securities, dec!(10000), None, false);
+        assert_eq!(
+            class_after(&securities, &limited.lines, "EQUITY"),
+            dec!(55148.15)
+        );
+    }
+
+    fn assert_same_sequence(left: &SequenceOutput, right: &SequenceOutput) {
+        assert_eq!(left.increases, right.increases);
+        assert_eq!(left.reductions, right.reductions);
+        assert_eq!(left.cash_factor, right.cash_factor);
+        let unresolved = |output: &SequenceOutput| -> Vec<(String, Decimal, UnresolvedReason)> {
+            output
+                .unresolved
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.category_id.clone(),
+                        entry.amount,
+                        entry.reason.clone(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(unresolved(left), unresolved(right));
+    }
+
+    #[test]
+    fn a_target_without_weights_gives_today_results() {
+        let (categories, securities) = tilted();
+        let blend_categories = vec![
+            category("EQUITY", 5000, dec!(6000)),
+            category("FIXED_INCOME", 5000, dec!(4000)),
+        ];
+        let blend = vec![holding(
+            "blend",
+            &[("EQUITY", dec!(6000)), ("FIXED_INCOME", dec!(4000))],
+        )];
+        let unplaceable = vec![
+            category("EQUITY", 8000, dec!(9000)),
+            category("COMMODITIES", 2000, dec!(1000)),
+        ];
+        let vti = vec![holding("vti", &[("EQUITY", dec!(9000))])];
+        // A weight on a security not classified in the category does not
+        // apply (section 3.1, rule 6), so it changes nothing either.
+        let stray = weighted(&[("EQUITY", "bnd", 5000)]);
+
+        for mode in [WorksheetMode::InvestCash, WorksheetMode::Rebalance] {
+            for (categories, securities, weights) in [
+                (&categories, &securities, SecurityWeights::default()),
+                (&categories, &securities, stray.clone()),
+                (&blend_categories, &blend, SecurityWeights::default()),
+                (&unplaceable, &vti, SecurityWeights::default()),
+            ] {
+                let input = sequence(mode.clone(), categories, securities, dec!(500));
+                let resolved = resolve_security_weights(&weights, categories, securities).unwrap();
+                assert!(resolved.by_category.is_empty());
+
+                assert_same_sequence(
+                    &run_weighted_sequence(&input, &resolved),
+                    &run_sequence(&input),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn weights_that_cannot_be_worked_from_are_refused() {
+        let mut categories = vec![
+            category("CASH", 0, dec!(1000)),
+            category("EQUITY", 10000, dec!(9000)),
+        ];
+        categories[0].is_cash = true;
+        let securities = vec![equity("vti", dec!(4500)), equity("vxus", dec!(4500))];
+        let refused = |entries: &[(&str, &str, i32)]| {
+            resolve_security_weights(&weighted(entries), &categories, &securities).unwrap_err()
+        };
+
+        assert!(matches!(
+            refused(&[("EQUITY", "vti", 10001)]),
+            SecurityWeightError::OutOfRange { .. }
+        ));
+        assert!(matches!(
+            refused(&[("EQUITY", "vti", -1)]),
+            SecurityWeightError::OutOfRange { .. }
+        ));
+        assert!(matches!(
+            refused(&[("EQUITY", "vti", 3000), ("EQUITY", "vti", 3000)]),
+            SecurityWeightError::Duplicate { .. }
+        ));
+        assert!(matches!(
+            refused(&[("EQUITY", "vti", 6000), ("EQUITY", "vxus", 5000)]),
+            SecurityWeightError::AboveCategory { .. }
+        ));
+        assert!(matches!(
+            refused(&[("BONDS", "vti", 5000)]),
+            SecurityWeightError::UnknownCategory { .. }
+        ));
+        assert!(matches!(
+            refused(&[("CASH", "vti", 5000)]),
+            SecurityWeightError::CashCategory { .. }
+        ));
+    }
+
+    #[test]
+    fn a_weight_that_does_not_apply_falls_into_the_rest() {
+        // Section 3.1, rule 6, and section 5.5: a security not in scope, not
+        // classified in the category, or not held and given no assignment.
+        let categories = vec![category("EQUITY", 10000, dec!(9000))];
+        let securities = vec![
+            equity("vti", dec!(9000)),
+            fixed_income("bnd", dec!(1000)),
+            unheld("msft"),
+        ];
+
+        let resolved = resolve_security_weights(
+            &weighted(&[
+                ("EQUITY", "gone", 2000),
+                ("EQUITY", "bnd", 2000),
+                ("EQUITY", "msft", 2000),
+                ("EQUITY", "vti", 2000),
+            ]),
+            &categories,
+            &securities,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolved.in_category("EQUITY"),
+            Some(&[("vti".to_string(), dec!(0.2))][..])
+        );
     }
 }
