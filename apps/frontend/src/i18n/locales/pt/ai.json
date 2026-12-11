@@ -760,5 +760,13 @@
       "over": "Acima do orçamento",
       "cashflow_negative": "Gastos maiores que a renda"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "Modelos de IA locais neste computador",
+    "groq": "API na nuvem com inferência rápida",
+    "google": "Modelos de IA generativa do Google",
+    "anthropic": "Modelos de IA Claude da Anthropic",
+    "openai": "Modelos ChatGPT e GPT da OpenAI",
+    "openrouter": "Acesso a vários modelos de IA via OpenRouter"
   }
 }

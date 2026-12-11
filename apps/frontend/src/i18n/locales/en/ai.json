@@ -716,5 +716,13 @@
       "over": "Over budget",
       "cashflow_negative": "Spending more than income"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "Local AI models on your machine",
+    "groq": "Fast inference cloud API",
+    "google": "Google Generative AI models",
+    "anthropic": "Claude AI models from Anthropic",
+    "openai": "ChatGPT and GPT models from OpenAI",
+    "openrouter": "Access to multiple AI models via OpenRouter"
   }
 }

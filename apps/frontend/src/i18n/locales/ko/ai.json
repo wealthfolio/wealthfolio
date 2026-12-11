@@ -698,5 +698,13 @@
       "over": "예산 초과",
       "cashflow_negative": "지출이 수입보다 많음"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "이 컴퓨터에서 실행되는 로컬 AI 모델",
+    "groq": "빠른 추론 클라우드 API",
+    "google": "Google 생성형 AI 모델",
+    "anthropic": "Anthropic의 Claude AI 모델",
+    "openai": "OpenAI의 ChatGPT 및 GPT 모델",
+    "openrouter": "OpenRouter를 통해 여러 AI 모델 이용"
   }
 }

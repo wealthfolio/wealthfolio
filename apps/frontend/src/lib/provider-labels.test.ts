@@ -7,7 +7,10 @@ import enAsset from "@/i18n/locales/en/asset.json";
 import zhAsset from "@/i18n/locales/zh/asset.json";
 import enHoldings from "@/i18n/locales/en/holdings.json";
 import zhHoldings from "@/i18n/locales/zh/holdings.json";
+import enAi from "@/i18n/locales/en/ai.json";
+import esAi from "@/i18n/locales/es/ai.json";
 import {
+  getAiProviderDescription,
   getProviderCoverage,
   getProviderDescription,
   getProviderName,
@@ -149,4 +152,21 @@ it("translates MOEX descriptions and receipt capabilities", () => {
   expect(getProviderInstruments(i18n.getFixedT("zh"), "Stocks • ETFs • DRs")).toBe(
     "股票 • ETF • 存托凭证",
   );
+});
+
+it("translates only the original built-in AI provider description", async () => {
+  const language = createInstance();
+  await language.init({
+    lng: "es",
+    fallbackLng: "en",
+    resources: { en: { ai: enAi }, es: { ai: esAi } },
+  });
+  for (const [id, description] of Object.entries(enAi.providerDescriptions)) {
+    expect(getAiProviderDescription(language.t, id, description)).toBe(
+      esAi.providerDescriptions[id as keyof typeof esAi.providerDescriptions],
+    );
+  }
+  const ollama = enAi.providerDescriptions.ollama;
+  expect(getAiProviderDescription(language.t, "custom", ollama)).toBe(ollama);
+  expect(getAiProviderDescription(language.t, "ollama", "My models")).toBe("My models");
 });

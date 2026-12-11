@@ -716,5 +716,13 @@
       "over": "超出預算",
       "cashflow_negative": "支出高於收入"
     }
+  },
+  "providerDescriptions": {
+    "ollama": "在本機執行的本地 AI 模型",
+    "groq": "快速推論雲端 API",
+    "google": "Google 生成式 AI 模型",
+    "anthropic": "Anthropic 的 Claude AI 模型",
+    "openai": "OpenAI 的 ChatGPT 與 GPT 模型",
+    "openrouter": "透過 OpenRouter 存取多種 AI 模型"
   }
 }

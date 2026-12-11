@@ -1,5 +1,6 @@
 import { ExternalLink } from "@/components/external-link";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
+import { getAiProviderDescription } from "@/lib/provider-labels";
 import type { ConnectionField } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -399,7 +400,7 @@ export function ProviderSettingsCard({
               )}
             </>
           }
-          meta={provider.description}
+          meta={getAiProviderDescription(t, provider.id, provider.description)}
           actions={
             <>
               <CollapsibleTrigger
