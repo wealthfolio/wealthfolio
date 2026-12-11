@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FormattingProvider } from "@wealthfolio/ui";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RiskFreeRateRow } from "./risk-free-rate-row";
 
@@ -106,6 +107,21 @@ describe("RiskFreeRateRow", () => {
 
     expect(updateSettings).toHaveBeenCalledWith({ riskFreeRatePercent: "" });
     await waitFor(() => expect(row()).toHaveTextContent("0% yearly · INR"));
+  });
+
+  // Strict Mode, as the app runs in development, detaches and attaches the
+  // field once more: that is no removal.
+  it("keeps focus in the field in Strict Mode", async () => {
+    saved = "6.5";
+    render(
+      <StrictMode>
+        <RiskFreeRateRow />
+      </StrictMode>,
+    );
+
+    await edit();
+
+    expect(screen.getByLabelText(LABEL)).toHaveFocus();
   });
 
   it("closes without saving when the rate is unchanged", async () => {

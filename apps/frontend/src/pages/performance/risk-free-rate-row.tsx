@@ -162,6 +162,8 @@ function RiskFreeRateEditor({
   const fieldLeftWithFocus = useRef(false);
   const fieldRef = useCallback((input: HTMLInputElement | null) => {
     inputRef.current = input;
+    // Attached again, as Strict Mode does after its trial cleanup: still here.
+    fieldLeftWithFocus.current = false;
     return () => {
       inputRef.current = null;
       fieldLeftWithFocus.current = input !== null && document.activeElement === input;
