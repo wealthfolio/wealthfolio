@@ -35,6 +35,7 @@ const ERROR_KEYS: Record<string, string> = {
   ALTERNATIVE_ASSET_NOT_IN_ACCOUNT: "common:backendErrors.alternativeAssetNotInAccount",
   SPREADSHEET_PASSWORD_PROTECTED: "common:backendErrors.spreadsheetPasswordProtected",
   SPREADSHEET_UNREADABLE: "common:backendErrors.spreadsheetUnreadable",
+  WEIGHTED_CATEGORY_MOVE: "common:backendErrors.weightedCategoryMove",
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
   RATE_LIMITED: "common:backendErrors.rateLimited",

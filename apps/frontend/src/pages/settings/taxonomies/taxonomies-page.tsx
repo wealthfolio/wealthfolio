@@ -20,6 +20,7 @@ import { useTaxonomies, useTaxonomy, useExportTaxonomy } from "@/hooks/use-taxon
 import { SettingsHeader } from "../settings-header";
 import { CategoryForm } from "./components/category-form";
 import { MigrationBanner } from "./migration-banner";
+import { canAddCategories, canRestructureCategory } from "./category-permissions";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -40,8 +41,7 @@ export default function TaxonomiesPage() {
   const activeTaxonomyId = selectedTaxonomyId ?? taxonomies[0]?.id ?? null;
   const activeTaxonomy = taxonomies.find((t) => t.id === activeTaxonomyId);
 
-  // Custom Groups is editable even though it's a system taxonomy
-  const isEditableTaxonomy = !activeTaxonomy?.isSystem || activeTaxonomyId === "custom_groups";
+  const canAdd = !!activeTaxonomy && canAddCategories(activeTaxonomy);
 
   const { data: taxonomyWithCategories, isLoading: isLoadingCategories } =
     useTaxonomy(activeTaxonomyId);
@@ -144,6 +144,7 @@ export default function TaxonomiesPage() {
           onValueChange={(value) => {
             setSelectedTaxonomyId(value);
             setSelectedCategoryId(null);
+            setIsCreatingCategory(false);
           }}
         >
           <div className="scrollbar-hide overflow-x-auto [-webkit-overflow-scrolling:touch]">
@@ -188,7 +189,7 @@ export default function TaxonomiesPage() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {isEditableTaxonomy && (
+              {canAdd && (
                 <Button variant="default" size="sm" onClick={handleAddCategory}>
                   <Icons.Plus className="me-2 h-4 w-4" />
                   {t("settings:tax_add_category")}
@@ -231,6 +232,7 @@ export default function TaxonomiesPage() {
                 <CategoryForm
                   taxonomyId={activeTaxonomyId}
                   taxonomyColor={activeTaxonomy?.color}
+                  categories={taxonomyWithCategories.categories}
                   onClose={() => setIsCreatingCategory(false)}
                   onCreate={handleCategoryCreated}
                 />
@@ -238,7 +240,10 @@ export default function TaxonomiesPage() {
                 <CategoryForm
                   category={selectedCategory}
                   taxonomyId={activeTaxonomyId}
-                  isSystem={!isEditableTaxonomy}
+                  isSystem={
+                    !activeTaxonomy || !canRestructureCategory(activeTaxonomy, selectedCategory.id)
+                  }
+                  categories={taxonomyWithCategories.categories}
                   onClose={() => setSelectedCategoryId(null)}
                   onDelete={() => setSelectedCategoryId(null)}
                 />

@@ -1846,6 +1846,7 @@
   "tax_create_category": "إنشاء فئة",
   "tax_creating": "جارٍ الإنشاء...",
   "tax_delete_category": "حذف الفئة",
+  "tax_delete_has_children": "انقل فئاتها الفرعية أو احذفها أولاً.",
   "tax_delete_confirm_desc": "هل أنت متأكد من رغبتك في حذف “{{name}}”؟ سيؤدي ذلك إلى إزالة جميع تعيينات الأصول لهذه الفئة. لا يمكن التراجع عن هذا الإجراء.",
   "tax_description_placeholder": "وصف اختياري لهذه الفئة",
   "tax_error_loading": "خطأ في تحميل التصنيف",

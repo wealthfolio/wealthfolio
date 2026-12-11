@@ -652,6 +652,7 @@
   "tax_create_category": "Crea categoria",
   "tax_save_changes": "Salva modifiche",
   "tax_delete_category": "Elimina categoria",
+  "tax_delete_has_children": "Sposta o elimina prima le sue sottocategorie.",
   "tax_error_loading": "Errore nel caricamento della tassonomia",
   "tax_no_categories_available": "Nessuna categoria disponibile",
   "tax_select_category_aria": "Seleziona una categoria",

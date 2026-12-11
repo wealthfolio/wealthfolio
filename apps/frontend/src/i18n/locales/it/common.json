@@ -735,6 +735,7 @@
     "quoteCurrencyRequired": "La valuta di quotazione è obbligatoria. Seleziona di nuovo il simbolo dai risultati di ricerca.",
     "duplicateActivity": "Esiste già un'attività corrispondente, quindi questa non è stata salvata.",
     "alternativeAssetNotInAccount": "Immobili, veicoli, oggetti da collezione, metalli preziosi, passività e altri asset personali contano a parte nel patrimonio netto e non possono essere detenuti in un conto. Per detenere un asset personalizzato in un conto, aggiungilo come investimento.",
+    "weightedCategoryMove": "Un obiettivo di allocazione assegna a questa categoria una quota superiore allo 0%, quindi deve restare al livello principale. Imposta prima la sua quota allo 0%.",
     "rateLimited": "Troppe richieste. Attendi un minuto e riprova.",
     "spreadsheetPasswordProtected": "Questo foglio di calcolo è protetto da password. Salvane una copia senza password e importa quella copia.",
     "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova."
