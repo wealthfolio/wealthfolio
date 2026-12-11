@@ -281,7 +281,9 @@ export function ConfirmStep() {
         }
       }
 
-      const frontendSkipped = summary.skipped + summary.errors;
+      // Rows never sent; dropped duplicates are sent, and the backend counts them itself.
+      const frontendSkipped =
+        summary.skipped + summary.errors - (summary.bySkipReason[DROPPED_DUPLICATE] ?? 0);
       dispatch(
         setImportResult({
           success: result.summary.success,
