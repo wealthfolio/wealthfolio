@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useIsSavingSettings } from "@/hooks/use-settings-mutation";
@@ -115,6 +115,10 @@ export function RiskFreeRateRow() {
   );
 }
 
+function focusChoice(group: HTMLElement | null) {
+  group?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+}
+
 /** None or a fixed yearly rate, saved for every line; Cancel or Escape leaves it as it was. */
 function RiskFreeRateEditor({
   titleId,
@@ -143,20 +147,30 @@ function RiskFreeRateEditor({
   // one waits for it, so the rate chosen last is the one kept.
   const settingsSaving = useIsSavingSettings();
   const locked = saving || settingsSaving;
-  const rootRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const errorId = useId();
 
-  // Focus the rate, or the choice when there is none: when the editor opens
-  // from Edit, and when a save still on its way removes the field with focus.
+  // Opened from Edit: focus the rate, or the choice when there is none.
   useEffect(() => {
-    if (rootRef.current?.contains(document.activeElement)) return;
-    (
-      inputRef.current ??
-      groupRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
-    )?.focus();
+    if (inputRef.current) inputRef.current.focus();
+    else focusChoice(groupRef.current);
+  }, []);
+  // A save still on its way can remove the field while it has focus: focus
+  // then moves to the choice. Checked as the field goes, still in the page.
+  const fieldLeftWithFocus = useRef(false);
+  const fieldRef = useCallback((input: HTMLInputElement | null) => {
+    inputRef.current = input;
+    return () => {
+      inputRef.current = null;
+      fieldLeftWithFocus.current = input !== null && document.activeElement === input;
+    };
+  }, []);
+  useEffect(() => {
+    if (!fieldLeftWithFocus.current) return;
+    fieldLeftWithFocus.current = false;
+    focusChoice(groupRef.current);
   }, [source]);
 
   async function save() {
@@ -202,7 +216,7 @@ function RiskFreeRateEditor({
       : t("performance:risk.rate.fixed_description");
 
   return (
-    <div ref={rootRef} className="space-y-3" onKeyDown={onKeyDown}>
+    <div className="space-y-3" onKeyDown={onKeyDown}>
       <div>
         <div id={titleId} className="text-sm font-medium">
           {t("performance:risk.rate.title")}
@@ -240,7 +254,7 @@ function RiskFreeRateEditor({
           <div className="relative">
             <Input
               id={inputId}
-              ref={inputRef}
+              ref={fieldRef}
               value={rate.inputProps.value}
               // Read-only, not disabled, while it saves, so it keeps focus;
               // Enter and Escape wait for the save.

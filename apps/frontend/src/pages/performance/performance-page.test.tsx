@@ -1140,6 +1140,10 @@ describe("PerformancePage comparisons", () => {
       expect(busy[0]).toHaveTextContent("More volatility");
       expect(busy[1]).toHaveTextContent("1.35");
       expect(busy[2]).toHaveTextContent("2.10");
+      // A dot's figures too, in its popup outside the map.
+      await userEvent.click(within(panel).getByRole("button", { name: /^Brokerage: / }));
+      const popup = await screen.findByRole("dialog", { name: "Brokerage" });
+      expect(within(popup).getByText("0.68").closest('[aria-busy="true"]')).not.toBeNull();
     });
 
     // A benchmark in another currency has ratios without a rate, and none
