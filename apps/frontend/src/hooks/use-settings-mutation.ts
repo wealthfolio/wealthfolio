@@ -33,9 +33,16 @@ export function useSettingsMutation(
         invalidatePerformanceCaches(queryClient);
       } else if ("riskFreeRatePercent" in variables) {
         // Sharpe and Sortino come with the performance results, measured
-        // against the rate when they are read.
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_HISTORY] });
-        queryClient.invalidateQueries({ queryKey: [QueryKeys.PERFORMANCE_SUMMARY] });
+        // against the rate when they are read. A read still on its way may
+        // have measured against the old rate, and would settle as fresh after
+        // the change: cancel it first, so the refetch reads the new one.
+        const performanceKeys = [[QueryKeys.PERFORMANCE_HISTORY], [QueryKeys.PERFORMANCE_SUMMARY]];
+        await Promise.all(
+          performanceKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })),
+        );
+        for (const queryKey of performanceKeys) {
+          queryClient.invalidateQueries({ queryKey });
+        }
       }
       if ("baseCurrency" in variables || "timezone" in variables) {
         // Spending responses carry amounts converted into the base currency,
