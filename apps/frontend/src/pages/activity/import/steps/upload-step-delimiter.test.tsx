@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAccountImportMapping, listImportTemplates, parseStatement } from "@/adapters";
+import { ImportFormat } from "@/lib/constants";
 import { ImportType } from "@/lib/types";
 import type { Account, ImportMappingData, ImportTemplateData, ParseConfig } from "@/lib/types";
 import { ImportProvider, useImportContext } from "../context";
@@ -85,7 +86,10 @@ const tabFile = () =>
 function StatementAccountsProbe() {
   const { state } = useImportContext();
   return (
-    <output data-testid="statement-accounts">{JSON.stringify(state.statementAccounts)}</output>
+    <>
+      <output data-testid="statement-accounts">{JSON.stringify(state.statementAccounts)}</output>
+      <output data-testid="mapping">{JSON.stringify(state.mapping)}</output>
+    </>
   );
 }
 
@@ -385,5 +389,39 @@ describe("UploadStep delimiter for a second file", () => {
     expect(delimiterParsedWith(second)).toBe(delimiter);
     expect(screen.getAllByText(`Delimiter: ${label}`).length).toBeGreaterThan(0);
     expect(previewHeaders()).toEqual(headers);
+  });
+});
+
+describe("UploadStep linked template", () => {
+  // Saved during an import into another account, where "" held that import's account.
+  const template: ImportTemplateData = {
+    ...createDefaultActivityTemplate(),
+    id: "saved-on-other-account",
+    name: "Portfolio Performance",
+    scope: "USER",
+    fieldMappings: {
+      [ImportFormat.DATE]: "Date",
+      [ImportFormat.SYMBOL]: "Symbol",
+      [ImportFormat.UNIT_PRICE]: "Quote",
+    },
+    accountMappings: { "": "account-0", "Old broker": "account-0" },
+  };
+
+  async function applyBeforeFile() {
+    vi.mocked(listImportTemplates).mockResolvedValue([template]);
+    vi.mocked(getAccountImportMapping).mockResolvedValue(savedMapping(template.id));
+    const { drop } = renderUploadStep();
+    await screen.findByText(template.id);
+    drop(new File(["Date,Symbol,Quote\n2026-01-02,AAA,10\n"], "export.csv", { type: "text/csv" }));
+    await screen.findByText("1 row");
+    return JSON.parse(screen.getByTestId("mapping").textContent ?? "") as ImportMappingData;
+  }
+
+  it("keeps its columns when applied before the file is dropped", async () => {
+    expect((await applyBeforeFile()).fieldMappings).toMatchObject(template.fieldMappings);
+  });
+
+  it("leaves out the account of the import it was saved in", async () => {
+    expect((await applyBeforeFile()).accountMappings).toEqual({ "Old broker": "account-0" });
   });
 });

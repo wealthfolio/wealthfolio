@@ -29,12 +29,32 @@ vi.mock("@/adapters", () => ({
 }));
 vi.mock("../components/mapping-table", () => ({ MappingTable: () => null }));
 vi.mock("../components/csv-file-viewer", () => ({ CSVFileViewer: () => null }));
-vi.mock("../components/template-picker", () => ({ TemplatePicker: () => null }));
+vi.mock("../components/template-picker", () => ({
+  TemplatePicker: ({
+    templates,
+    onSelect,
+  }: {
+    templates: ImportTemplateData[];
+    onSelect: (templateId: string) => void;
+  }) =>
+    templates.map((template) => (
+      <button key={template.id} onClick={() => onSelect(template.id)}>
+        Use {template.name}
+      </button>
+    )),
+}));
 
 const originalCrypto = globalThis.crypto;
 const existingId = "legacy-user-template";
+const noAccountMappings: Record<string, string> = {};
 
-function SeedMapping({ template }: { template?: ImportTemplateData }) {
+function SeedMapping({
+  template,
+  accountMappings = noAccountMappings,
+}: {
+  template?: ImportTemplateData;
+  accountMappings?: Record<string, string>;
+}) {
   const { state, dispatch } = useImportContext();
 
   useEffect(() => {
@@ -44,26 +64,30 @@ function SeedMapping({ template }: { template?: ImportTemplateData }) {
         name: "My CSV template",
         fieldMappings: { [ImportFormat.DATE]: "Date", [ImportFormat.AMOUNT]: "Amount" },
         symbolMappings: { "My symbol": "AAPL" },
+        accountMappings,
       }),
     );
     dispatch(setParsedData(["Date", "Amount"], [["2026-10-01", "100"]]));
     if (template) dispatch(setSelectedTemplate(template.id, template.scope));
-  }, [dispatch, template]);
+  }, [accountMappings, dispatch, template]);
 
   return state.parsedRows.length > 0 ? (
     <>
       <MappingStepUnified />
       <output data-testid="selected-template">{state.selectedTemplateId}</output>
+      <output data-testid="account-mappings">
+        {JSON.stringify(state.mapping?.accountMappings)}
+      </output>
     </>
   ) : null;
 }
 
-function renderMapping(template?: ImportTemplateData) {
+function renderMapping(template?: ImportTemplateData, accountMappings?: Record<string, string>) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <ImportProvider initialAccountId="account-1">
-        <SeedMapping template={template} />
+        <SeedMapping template={template} accountMappings={accountMappings} />
       </ImportProvider>
     </QueryClientProvider>,
   );
@@ -143,5 +167,46 @@ describe.each(["missing randomUUID", "missing crypto"])("template saving with %s
     expect(secondId).toMatch(/^[A-Za-z0-9_-]{21}$/);
     expect(secondId).not.toBe(firstId);
     expect(secondId).not.toBe(existingId);
+  });
+});
+
+// "" maps the rows that name no account: it is the account of the import a
+// template was saved in, not part of the file's format.
+describe("template accounts", () => {
+  beforeEach(() => {
+    vi.mocked(getAccounts).mockResolvedValue([]);
+    vi.mocked(listImportTemplates).mockResolvedValue([]);
+    vi.mocked(saveImportTemplate).mockReset();
+    vi.mocked(saveImportTemplate).mockImplementation(async (template) => template);
+  });
+
+  it("saves the file's account names but not the import's account", async () => {
+    const user = renderMapping(undefined, { "": "account-1", WK1: "account-1" });
+    await user.click(screen.getByRole("button", { name: "Save Template" }));
+
+    await waitFor(() => expect(saveImportTemplate).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(saveImportTemplate).mock.calls[0][0].accountMappings).toEqual({
+      WK1: "account-1",
+    });
+  });
+
+  it("keeps this import's account when a template saved in another is picked", async () => {
+    const template: ImportTemplateData = {
+      ...createDefaultActivityTemplate(),
+      id: "saved-on-other-account",
+      name: "Broker export",
+      scope: "USER",
+      accountMappings: { "": "account-0", "Old broker": "account-0" },
+    };
+    vi.mocked(listImportTemplates).mockResolvedValue([template]);
+    const user = renderMapping(undefined, { "": "account-1" });
+    await user.click(await screen.findByRole("button", { name: "Use Broker export" }));
+
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("account-mappings").textContent ?? "")).toEqual({
+        "": "account-1",
+        "Old broker": "account-0",
+      }),
+    );
   });
 });
