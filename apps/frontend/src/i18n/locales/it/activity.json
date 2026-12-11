@@ -1657,7 +1657,10 @@
         "fileLine": "Riga {{line}} come appare nel tuo file",
         "editTitle": "Modifica riga",
         "empty": "Nessuna riga qui",
-        "bulkActions": "Azioni per le righe selezionate"
+        "bulkActions": "Azioni per le righe selezionate",
+        "shares_one": "{{quantity}} azione",
+        "shares_many": "{{quantity}} azioni",
+        "shares_other": "{{quantity}} azioni"
       },
       "mapping": {
         "requiredFields": "Campi obbligatori",

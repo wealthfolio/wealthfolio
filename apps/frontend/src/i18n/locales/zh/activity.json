@@ -1563,7 +1563,9 @@
         "fileLine": "文件中的第 {{line}} 行原文",
         "editTitle": "编辑行",
         "empty": "此处没有行",
-        "bulkActions": "所选行的操作"
+        "bulkActions": "所选行的操作",
+        "shares_one": "{{quantity}} 股",
+        "shares_other": "{{quantity}} 股"
       },
       "mapping": {
         "requiredFields": "必填字段",

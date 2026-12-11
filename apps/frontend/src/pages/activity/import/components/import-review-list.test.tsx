@@ -135,6 +135,35 @@ describe("ImportReviewList", () => {
     expect(within(validCard).queryByText(/Duplicate|must be/)).not.toBeInTheDocument();
   });
 
+  it("titles a bank row by its payee, else its statement text, and counts one share as one", () => {
+    const cash = (rowIndex: number, fields: Partial<DraftActivity>) =>
+      makeDraft(rowIndex, {
+        activityType: "WITHDRAWAL",
+        symbol: undefined,
+        quantity: undefined,
+        unitPrice: undefined,
+        amount: "4.75",
+        ...fields,
+      });
+    render(
+      <Harness
+        drafts={[
+          cash(1, { payee: "Corner Cafe", description: "CARD 1234 CAFE" }),
+          cash(2, { description: "ATM WITHDRAWAL 4411" }),
+          cash(3, {}),
+          makeDraft(4, { symbol: "KO", quantity: "1" }),
+        ]}
+        importProfile={CASH_TRANSACTION_IMPORT_PROFILE}
+      />,
+    );
+
+    expect(screen.getByText("Corner Cafe")).toBeInTheDocument();
+    expect(screen.queryByText("CARD 1234 CAFE")).not.toBeInTheDocument();
+    expect(screen.getByText("ATM WITHDRAWAL 4411")).toBeInTheDocument();
+    expect(screen.getByText(i18n.t("activity:table.cash"))).toBeInTheDocument();
+    expect(screen.getByText("1 share")).toBeInTheDocument();
+  });
+
   it("leaves out the rows picked in select mode", () => {
     const onBulkSkip = vi.fn();
     render(<Harness onBulkSkip={onBulkSkip} />);
@@ -270,7 +299,7 @@ describe("ImportReviewList", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText(i18n.t("activity:table.cash")));
+    fireEvent.click(screen.getByText("Cafe"));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(i18n.t("activity:import.columns.payee")), {
       target: { value: "Corner Cafe" },

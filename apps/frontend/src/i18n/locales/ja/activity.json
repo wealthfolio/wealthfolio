@@ -1563,7 +1563,9 @@
         "fileLine": "ファイル内の{{line}}行目（原文）",
         "editTitle": "行を編集",
         "empty": "ここには行がありません",
-        "bulkActions": "選択した行の操作"
+        "bulkActions": "選択した行の操作",
+        "shares_one": "{{quantity}}株",
+        "shares_other": "{{quantity}}株"
       },
       "mapping": {
         "requiredFields": "必須項目",

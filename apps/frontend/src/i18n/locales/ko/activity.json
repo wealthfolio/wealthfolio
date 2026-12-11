@@ -1563,7 +1563,9 @@
         "fileLine": "파일에 기록된 {{line}}번째 줄",
         "editTitle": "행 편집",
         "empty": "여기에 행이 없습니다",
-        "bulkActions": "선택한 행 작업"
+        "bulkActions": "선택한 행 작업",
+        "shares_one": "{{quantity}}주",
+        "shares_other": "{{quantity}}주"
       },
       "mapping": {
         "requiredFields": "필수 필드",

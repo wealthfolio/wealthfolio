@@ -1582,7 +1582,9 @@
         "fileLine": "檔案中的第 {{line}} 行原文",
         "editTitle": "編輯列",
         "empty": "這裡沒有任何列",
-        "bulkActions": "所選列的操作"
+        "bulkActions": "所選列的操作",
+        "shares_one": "{{quantity}} 股",
+        "shares_other": "{{quantity}} 股"
       },
       "mapping": {
         "requiredFields": "必填欄位",

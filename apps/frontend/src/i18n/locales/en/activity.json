@@ -1587,7 +1587,9 @@
         "fileLine": "Line {{line}} as written in your file",
         "editTitle": "Edit row",
         "empty": "No rows here",
-        "bulkActions": "Actions for selected rows"
+        "bulkActions": "Actions for selected rows",
+        "shares_one": "{{quantity}} share",
+        "shares_other": "{{quantity}} shares"
       },
       "mapping": {
         "requiredFields": "Required fields",

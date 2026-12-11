@@ -1587,7 +1587,9 @@
         "fileLine": "Zeile {{line}}, wie sie in Ihrer Datei steht",
         "editTitle": "Zeile bearbeiten",
         "empty": "Hier gibt es keine Zeilen",
-        "bulkActions": "Aktionen für ausgewählte Zeilen"
+        "bulkActions": "Aktionen für ausgewählte Zeilen",
+        "shares_one": "{{quantity}} Anteil",
+        "shares_other": "{{quantity}} Anteile"
       },
       "mapping": {
         "requiredFields": "Pflichtfelder",

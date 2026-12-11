@@ -1361,7 +1361,13 @@
         "fileLine": "السطر {{line}} كما هو في ملفك",
         "editTitle": "تعديل الصف",
         "empty": "لا توجد صفوف هنا",
-        "bulkActions": "إجراءات الصفوف المحددة"
+        "bulkActions": "إجراءات الصفوف المحددة",
+        "shares_few": "{{quantity}} أسهم",
+        "shares_many": "{{quantity}} سهمًا",
+        "shares_one": "{{quantity}} سهم",
+        "shares_other": "{{quantity}} سهم",
+        "shares_two": "{{quantity}} سهمان",
+        "shares_zero": "{{quantity}} أسهم"
       },
       "mapping": {
         "requiredFields": "الحقول المطلوبة",

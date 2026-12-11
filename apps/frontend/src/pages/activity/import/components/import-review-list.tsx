@@ -99,7 +99,9 @@ export function ReviewRowCard({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <p className="flex min-w-0 items-center gap-1.5 font-semibold">
-            <span className="truncate">{title}</span>
+            <span dir="auto" className="truncate rtl:text-right">
+              {title}
+            </span>
           </p>
           <span className="shrink-0 text-sm font-semibold tabular-nums">{amount}</span>
         </div>
@@ -387,7 +389,10 @@ export function ImportReviewList({
     ];
     if (!isCash && quantity) {
       meta.push(
-        `${parsedQuantity !== null ? formatQuantity(parsedQuantity) : quantity} ${t("activity:date_list.shares")}`,
+        t("activity:import.phone.review.shares", {
+          count: parsedQuantity ?? 0,
+          quantity: parsedQuantity !== null ? formatQuantity(parsedQuantity) : quantity,
+        }),
       );
     }
 
@@ -396,7 +401,12 @@ export function ImportReviewList({
         avatarSymbol={isCash ? "$CASH" : (draft.symbol ?? "")}
         exchangeMic={draft.exchangeMic}
         instrumentType={draft.instrumentType}
-        title={isCash ? t("activity:table.cash") : draft.symbol}
+        // A bank row is told apart by who it was with, else by its statement text
+        title={
+          isCash
+            ? draft.payee?.trim() || draft.description?.trim() || t("activity:table.cash")
+            : draft.symbol
+        }
         amount={
           amount === null ? (
             <span className="text-muted-foreground">—</span>

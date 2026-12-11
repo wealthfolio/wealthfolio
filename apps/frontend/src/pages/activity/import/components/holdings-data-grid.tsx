@@ -326,7 +326,10 @@ export function HoldingsReviewList({ rows, onDataChange, accountId }: HoldingsRe
     ];
     if (!row.isCash && row.quantity) {
       meta.push(
-        `${quantity !== null ? formatQuantity(quantity) : row.quantity} ${t("activity:date_list.shares")}`,
+        t("activity:import.phone.review.shares", {
+          count: quantity ?? 0,
+          quantity: quantity !== null ? formatQuantity(quantity) : row.quantity,
+        }),
       );
     }
     if (!row.isCash && row.avgCost) {
