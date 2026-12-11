@@ -768,7 +768,6 @@ export function useMappingStepModel() {
         const template = asImporterTemplate(picked);
 
         setTemplateError(null);
-        const importAccountId = localMapping.accountMappings?.[""];
 
         let nextHeaders = headers;
         let nextRows = parsedRows;
@@ -796,6 +795,9 @@ export function useMappingStepModel() {
           template.fieldMappings,
           importProfile,
         );
+        // Rows that name no account go to this import's account, as when the
+        // upload step is left: never to the one the template was saved in.
+        const templateAccounts = templateAccountMappings(template.accountMappings);
 
         updateMapping(
           sanitizeImportMappingForProfile(
@@ -814,11 +816,9 @@ export function useMappingStepModel() {
                   nextFieldMappings[ImportFormat.ACCOUNT],
                 ),
                 accounts,
-                // This import keeps its own account for rows that name none.
-                {
-                  ...templateAccountMappings(template.accountMappings),
-                  ...(importAccountId ? { "": importAccountId } : {}),
-                },
+                !nextFieldMappings[ImportFormat.ACCOUNT] && accountId
+                  ? { ...templateAccounts, "": accountId }
+                  : templateAccounts,
               ),
               symbolMappingMeta: template.symbolMappingMeta || {},
               parseConfig: nextParseConfig,
@@ -840,7 +840,6 @@ export function useMappingStepModel() {
       dispatch,
       headers,
       importProfile,
-      localMapping.accountMappings,
       parsedRows,
       state.file,
       state.parseConfig,
