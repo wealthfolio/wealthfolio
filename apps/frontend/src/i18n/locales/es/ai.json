@@ -768,6 +768,7 @@
     "noPayees": "Ningún beneficiario coincide.",
     "recurringTitle": "Pagos recurrentes",
     "recurringSubtitle": "Activos por mes, en la moneda base",
+    "recurringSubtitleByCurrency": "Activos por mes, por moneda cuando falta un tipo de cambio",
     "noRecurring": "Aún no hay pagos recurrentes.",
     "perMonth": "{{amount}} al mes",
     "proposalsTitle": "Detectados, aún sin confirmar",

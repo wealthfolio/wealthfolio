@@ -705,6 +705,7 @@
     "noPayees": "일치하는 수취인이 없습니다.",
     "recurringTitle": "정기 결제",
     "recurringSubtitle": "활성 결제의 월 합계, 기준 통화",
+    "recurringSubtitleByCurrency": "활성 결제의 월 합계, 환율이 없으면 통화별",
     "noRecurring": "아직 정기 결제가 없습니다.",
     "perMonth": "월 {{amount}}",
     "proposalsTitle": "발견됨, 아직 확인 안 됨",
