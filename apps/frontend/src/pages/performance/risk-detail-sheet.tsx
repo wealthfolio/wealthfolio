@@ -72,6 +72,20 @@ function riskMeasured(result: PerformanceResult | null | undefined): boolean {
 }
 
 /**
+ * Whether a line's Sharpe and Sortino were measured against another rate than
+ * the one saved: read before a change of rate, until they are read again.
+ */
+function measuredAgainstAnotherRate(
+  result: PerformanceResult | null | undefined,
+  saved: string | null | undefined,
+): boolean {
+  if (!riskMeasured(result)) return false;
+  const measured = riskFreeRateOf(result) ?? 0;
+  const set = saved ? Number(saved) / 100 : 0;
+  return Math.abs(measured - set) > 1e-9;
+}
+
+/**
  * The result whose rate the Sharpe and Sortino comparisons follow: the line
  * being read when its risk was measured, otherwise the first line with a
  * Sharpe ratio, then with a Sortino ratio, then with any measured risk.
@@ -539,6 +553,7 @@ function RatioRow({
   ratio,
   reason,
   others,
+  updating = false,
 }: {
   label: string;
   description: string;
@@ -547,17 +562,22 @@ function RatioRow({
   /** Why the ratio is missing, shown only when it is. */
   reason?: RiskRatioNote | null;
   others: { line: RiskLine; ratio: number | string | null | undefined }[];
+  /** Measured against another rate than the one shown: dimmed until read again. */
+  updating?: boolean;
 }) {
   const { t } = useTranslation();
   const reasonKey = ratioNoteKey(reason);
   return (
-    <div className="py-4">
+    <div className="py-4" aria-busy={updating || undefined}>
       <div className="flex items-baseline justify-between gap-4">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
           {label}
           <RatioInfo label={label}>{info}</RatioInfo>
         </div>
-        <RiskRatioValue value={ratio} className="text-lg leading-none font-semibold" />
+        <RiskRatioValue
+          value={ratio}
+          className={cn("text-lg leading-none font-semibold", updating && "opacity-50")}
+        />
       </div>
       <div className="text-muted-foreground mt-1 flex items-baseline justify-between gap-4 text-xs">
         <span className="min-w-0">{description}</span>
@@ -566,7 +586,7 @@ function RatioRow({
         )}
       </div>
       {others.length > 0 && (
-        <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
+        <ul className={cn("mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5", updating && "opacity-50")}>
           {others.map((other) => (
             <li key={other.line.id} className="flex min-w-0 items-center gap-1.5 text-xs">
               <span
@@ -638,6 +658,9 @@ export function RiskDetailSheet({
       // A line without the ratio is left out, not listed as N/A.
       .filter((other) => other.ratio != null);
   const texts = useRatioTexts(reference);
+  const { settings } = useSettingsContext();
+  // Just after a change of rate, until the lines are read again.
+  const updating = measuredAgainstAnotherRate(reference, settings?.riskFreeRatePercent);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -719,6 +742,7 @@ export function RiskDetailSheet({
                 ratio={risk.sharpeRatio}
                 reason={risk.sharpeUnavailableReason}
                 others={others((other) => other.sharpeRatio)}
+                updating={updating}
               />
               <RatioRow
                 label={t("performance:risk.sortino")}
@@ -727,6 +751,7 @@ export function RiskDetailSheet({
                 ratio={risk.sortinoRatio}
                 reason={risk.sortinoUnavailableReason}
                 others={others((other) => other.sortinoRatio)}
+                updating={updating}
               />
               <RatioRow
                 label={t("performance:risk.calmar")}

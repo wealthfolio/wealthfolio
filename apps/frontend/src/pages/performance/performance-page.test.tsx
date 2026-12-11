@@ -1073,6 +1073,7 @@ describe("PerformancePage comparisons", () => {
     expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
       "6.5% yearly",
     );
+    expect(panel.querySelector('[aria-busy="true"]')).toBeNull();
 
     // The dashed line starts above the zero line, at 6.5%, and passes through
     // the dot of the line being read: its slope is that line's Sharpe.
@@ -1087,6 +1088,45 @@ describe("PerformancePage comparisons", () => {
       (at(sharpeLine, "x2") - at(sharpeLine, "x1")) * (dotY - at(sharpeLine, "y1")) -
       (at(sharpeLine, "y2") - at(sharpeLine, "y1")) * (dotX - at(sharpeLine, "x1"));
     expect(Math.abs(cross)).toBeLessThan(1e-6);
+  });
+
+  it("dims Sharpe and Sortino measured against the rate before it changed", async () => {
+    // Saved as 4% a moment ago; the line still shows what was read at 6.5%.
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      riskFreeRatePercent: "4",
+    } as unknown as typeof mocks.settings;
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+          risk: {
+            volatility: 0.1,
+            maxDrawdown: -0.05,
+            sharpeRatio: 1.35,
+            sortinoRatio: 2.1,
+            calmarRatio: 4,
+            riskFreeRate: 0.065,
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+      "4% yearly",
+    );
+    const busy = [...panel.querySelectorAll('[aria-busy="true"]')];
+    expect(busy).toHaveLength(2);
+    expect(busy[0]).toHaveTextContent("1.35");
+    expect(busy[1]).toHaveTextContent("2.10");
   });
 
   it("compares no Sharpe read before the rate changed with one read after", async () => {
