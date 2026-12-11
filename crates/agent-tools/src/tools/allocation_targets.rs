@@ -1,6 +1,8 @@
 //! Allocation targets tool: the user's allocation targets as they defined
 //! them, without reading holdings, prices or values.
 
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -114,6 +116,17 @@ fn sort_categories(categories: &mut [Category]) {
     });
 }
 
+/// The minimum trade amount as the rebalancing worksheet reads it: the
+/// decimal grammar target validation accepts, zero when unset or unreadable.
+fn min_trade_amount(target: &AllocationTarget) -> f64 {
+    target
+        .min_trade_amount
+        .parse::<Decimal>()
+        .ok()
+        .and_then(|amount| amount.max(Decimal::ZERO).to_f64())
+        .unwrap_or(0.0)
+}
+
 /// Reads `target`'s weights and names them from its taxonomy.
 fn target_dto(
     target: &AllocationTarget,
@@ -201,7 +214,7 @@ fn target_dto(
         rebalance_goal: target.rebalance_goal.as_str().to_string(),
         allow_sells: target.allow_sells,
         whole_shares_only: target.whole_shares_only,
-        min_trade_amount: target.min_trade_amount.trim().parse().unwrap_or(0.0),
+        min_trade_amount: min_trade_amount(target),
         max_turnover_pct: target.max_turnover_bps.map(pct_from_bps),
         total_target_pct: pct_from_bps(total_bps),
         categories: rows,
@@ -778,6 +791,21 @@ mod tests {
         // 25% of 80% beats the 3% floor; 25% of 10% does not.
         assert_eq!(target["categories"][0]["bandPct"], 20.0);
         assert_eq!(target["categories"][1]["bandPct"], 3.0);
+    }
+
+    #[tokio::test]
+    async fn min_trade_amount_uses_the_decimal_grammar_of_validation() {
+        // Target validation accepts digit separators, and the worksheet
+        // reads them; the tool must not report such an amount as zero.
+        let mut separated = target("t-1", "asset_classes");
+        separated.min_trade_amount = "1_000.50".to_string();
+        let env = TestEnv::new(vec![separated], Vec::new());
+
+        let output = call(env, serde_json::json!({ "targetId": "t-1" }))
+            .await
+            .expect("targets output");
+
+        assert_eq!(output["targets"][0]["minTradeAmount"], 1000.5);
     }
 
     #[tokio::test]
