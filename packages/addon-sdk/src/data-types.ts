@@ -1490,7 +1490,7 @@ export type RiskRatioNote =
   | 'TOTAL_LOSS'
   /** The risk-free rate is set for the base currency, and the line is in another. */
   | 'OTHER_CURRENCY'
-  /** Sortino with a risk-free rate: no return fell below its share of it. */
+  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
   | 'NONE_BELOW_RISK_FREE';
 
 export interface PerformanceRisk {

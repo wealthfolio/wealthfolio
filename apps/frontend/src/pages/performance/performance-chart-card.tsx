@@ -75,7 +75,6 @@ import {
   ratioNoteKey,
   ratioReference,
   RiskDetailSheet,
-  riskFreeRateOf,
   RiskRatioValue,
   sameRiskFreeRate,
   useRatioTexts,
@@ -822,7 +821,7 @@ function ComparedSeriesTable({
   const cellClass = "px-2 py-2 text-end text-sm tabular-nums";
   // The column names the rate the lines were measured against.
   const ratioResult = ratioReference(rows);
-  const ratioTexts = useRatioTexts(riskFreeRateOf(ratioResult));
+  const ratioTexts = useRatioTexts(ratioResult);
 
   return (
     <div>
