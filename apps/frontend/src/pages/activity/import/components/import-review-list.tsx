@@ -104,11 +104,12 @@ export function ReviewRowCard({
           <span className="shrink-0 text-sm font-semibold tabular-nums">{amount}</span>
         </div>
         {subtitle ? <p className="text-muted-foreground truncate text-xs">{subtitle}</p> : null}
-        <div className="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs">
+        {/* Wraps rather than cutting each item short: a holding has date, shares and cost */}
+        <div className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
           {meta.map((item, index) => (
             <span key={index} className="contents">
               {index > 0 && <span aria-hidden="true">•</span>}
-              <span className="min-w-0 truncate">{item}</span>
+              <span className="max-w-full truncate">{item}</span>
             </span>
           ))}
           <span className="ms-auto shrink-0 tabular-nums">
