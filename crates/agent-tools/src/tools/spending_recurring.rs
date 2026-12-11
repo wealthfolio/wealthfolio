@@ -84,8 +84,9 @@ fn overview_content(context: Value, as_of: NaiveDate, overview: &SubscriptionsOv
         .iter()
         .map(|p| {
             json!({"payee": {"id": p.payee.id, "name": p.payee.name}, "direction": p.direction,
-                "currency": p.currency, "cadence": p.cadence, "expectedAmount": p.expected_amount,
-                "nextDate": p.next_date, "paymentCount": p.payments.len()})
+                "currency": p.currency, "cadence": p.cadence, "anchorDate": p.anchor_date,
+                "expectedAmount": p.expected_amount, "nextDate": p.next_date,
+                "paymentCount": p.payments.len()})
         })
         .collect();
     json!({
@@ -146,10 +147,13 @@ impl AgentTool for GetRecurringPayments {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChangeArgs {
-    /// A proposal, by its payee, direction and currency.
+    /// A proposal, by its payee, direction and currency, and by its anchor
+    /// date and amount when the payee has several of those.
     payee_id: Option<String>,
     direction: Option<PaymentDirection>,
     currency: Option<String>,
+    anchor_date: Option<NaiveDate>,
+    expected_amount: Option<Decimal>,
     decision: Option<String>,
     /// A saved subscription.
     subscription_id: Option<String>,
@@ -183,6 +187,8 @@ fn change_args(change: &RecurringChange) -> Result<ChangeArgs, AgentToolError> {
             payee_id: Some(decision.payee_id.clone()),
             direction: Some(decision.direction),
             currency: Some(decision.currency.clone()),
+            anchor_date: Some(decision.anchor_date),
+            expected_amount: Some(decision.expected_amount),
             decision: Some(
                 match decision.status {
                     SubscriptionStatus::Active => "confirm",
@@ -203,6 +209,8 @@ fn change_args(change: &RecurringChange) -> Result<ChangeArgs, AgentToolError> {
             payee_id: None,
             direction: None,
             currency: None,
+            anchor_date: None,
+            expected_amount: None,
             decision: None,
             subscription_id: Some(subscription_id.clone()),
             status: patch.status,
@@ -227,10 +235,13 @@ fn recheck(
     Ok(())
 }
 
+/// The reviewed change, and what a reviewer needs to see of it: a summary,
+/// the payee and next date, a saved one's currency, and a proposal's payment
+/// count.
 fn review_change(
     overview: &SubscriptionsOverview,
     args: ChangeArgs,
-) -> Result<(RecurringChange, String), AgentToolError> {
+) -> Result<(RecurringChange, Value), AgentToolError> {
     if let Some(id) = args.subscription_id {
         if args.payee_id.is_some() || args.decision.is_some() {
             return Err(invalid(
@@ -277,7 +288,9 @@ fn review_change(
                 current_status: view.subscription.status,
                 current_amount: view.subscription.expected_amount,
             },
-            summary,
+            json!({"summary": summary, "payee": {"id": view.payee.id, "name": view.payee.name},
+                "direction": view.subscription.direction, "cadence": view.subscription.cadence,
+                "currency": view.subscription.currency, "nextDate": view.next_date}),
         ));
     }
     let (Some(payee_id), Some(decision)) = (args.payee_id, args.decision) else {
@@ -297,13 +310,15 @@ fn review_change(
             p.payee.id == payee_id
                 && args.direction.is_none_or(|d| d == p.direction)
                 && args.currency.as_deref().is_none_or(|c| c == p.currency)
+                && args.anchor_date.is_none_or(|d| d == p.anchor_date)
+                && args.expected_amount.is_none_or(|a| a == p.expected_amount)
         })
         .collect();
     let [proposal] = matches.as_slice() else {
         return Err(invalid(if matches.is_empty() {
             "No proposal for that payee; use one from get_recurring_payments"
         } else {
-            "Several proposals for that payee; give direction and currency"
+            "Several proposals for that payee; give direction, currency, anchorDate and expectedAmount"
         }));
     };
     let summary = format!(
@@ -323,14 +338,21 @@ fn review_change(
             anchor_date: proposal.anchor_date,
             expected_amount: proposal.expected_amount,
             status,
-            activity_ids: proposal
-                .payments
-                .iter()
-                .map(|p| p.activity_id.clone())
-                .collect(),
+            // What is confirmed keeps the payments it was found from, as on
+            // the Recurring page; a dismissed series keeps none.
+            activity_ids: if status == SubscriptionStatus::Active {
+                proposal
+                    .payments
+                    .iter()
+                    .map(|p| p.activity_id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            },
             varies: false,
         }),
-        summary,
+        json!({"summary": summary, "payee": {"id": proposal.payee.id, "name": proposal.payee.name},
+            "nextDate": proposal.next_date, "paymentCount": proposal.payments.len()}),
     ))
 }
 
@@ -342,13 +364,15 @@ impl AgentTool for PrepareRecurringPaymentChange {
         "prepare_recurring_payment_change"
     }
     fn description(&self) -> &'static str {
-        "Review a decision about recurring payments, from get_recurring_payments. For a proposal: payeeId and decision confirm (save it as an active subscription) or dismiss (it isn't one); add direction and currency when the payee has several. For a saved subscription: subscriptionId with status (active, paused, cancelled, dismissed) and/or acceptNewAmount:true to take its newAmount as the price. No writes."
+        "Review a decision about recurring payments, from get_recurring_payments. For a proposal: payeeId and decision confirm (save it as an active subscription) or dismiss (it isn't one); add direction, currency, anchorDate and expectedAmount, copied from the proposal, when the payee has several. For a saved subscription: subscriptionId with status (active, paused, cancelled, dismissed) and/or acceptNewAmount:true to take its newAmount as the price. No writes."
     }
     fn input_schema(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"properties":{
             "payeeId":{"type":"string"},
             "direction":{"type":"string","enum":["outflow","inflow"]},
             "currency":{"type":"string"},
+            "anchorDate":{"type":"string","description":"YYYY-MM-DD, the proposal's anchorDate."},
+            "expectedAmount":{"type":"number","description":"The proposal's expectedAmount."},
             "decision":{"type":"string","enum":["confirm","dismiss"]},
             "subscriptionId":{"type":"string"},
             "status":{"type":"string","enum":["active","paused","cancelled","dismissed"]},
@@ -375,10 +399,9 @@ impl AgentTool for PrepareRecurringPaymentChange {
             return Err(invalid("Spending is off or has no accounts"));
         }
         let (_, overview) = overview(env.as_ref()).await?;
-        let (change, summary) = review_change(&overview, args)?;
-        Ok(AgentToolResult {
-            content: json!({"change":change,"summary":summary}),
-        })
+        let (change, mut details) = review_change(&overview, args)?;
+        details["change"] = json!(change);
+        Ok(AgentToolResult { content: details })
     }
 }
 
@@ -579,6 +602,60 @@ mod tests {
             args(json!({"payeeId":"p-none","decision":"confirm"}))
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_dismissed_proposal_keeps_no_payments() {
+        let (change, _) = review_change(
+            &overview_with_proposal(),
+            args(json!({"payeeId":"p-gym","decision":"dismiss"})),
+        )
+        .unwrap();
+        let RecurringChange::Decide(decision) = change else {
+            panic!("expected a decision");
+        };
+        assert_eq!(decision.status, SubscriptionStatus::Dismissed);
+        assert!(decision.activity_ids.is_empty());
+    }
+
+    /// The gym proposal and a yearly one of the same payee, direction and
+    /// currency at another price.
+    fn overview_with_two_proposals() -> SubscriptionsOverview {
+        let mut overview = overview_with_proposal();
+        let mut yearly = overview.proposals[0].clone();
+        yearly.cadence = Cadence::Yearly;
+        yearly.anchor_date = date("2026-02-11");
+        yearly.expected_amount = Decimal::new(12999, 2);
+        yearly.payments[0].activity_id = "a-gym-yearly".into();
+        overview.proposals.push(yearly);
+        overview
+    }
+
+    #[test]
+    fn proposals_of_one_payee_are_told_apart_by_anchor_date_and_amount() {
+        let overview = overview_with_two_proposals();
+        assert!(review_change(
+            &overview,
+            args(json!({"payeeId":"p-gym","direction":"outflow","currency":"USD","decision":"confirm"}))
+        )
+        .is_err());
+        let (change, details) = review_change(
+            &overview,
+            args(json!({"payeeId":"p-gym","anchorDate":"2026-02-11","expectedAmount":129.99,"decision":"confirm"})),
+        )
+        .unwrap();
+        let RecurringChange::Decide(decision) = &change else {
+            panic!("expected a decision");
+        };
+        assert_eq!(decision.activity_ids, ["a-gym-yearly"]);
+        assert_eq!(details["payee"]["name"], "Gym");
+        assert_eq!(details["paymentCount"], 1);
+        // The commit's recheck finds the same one again, after the JSON trip.
+        let json = serde_json::to_value(&change).unwrap();
+        assert!(rechecked(&overview, json));
+        // The read gives what the selector needs.
+        let content = overview_content(json!({}), date("2026-12-10"), &overview);
+        assert_eq!(content["proposals"][1]["anchorDate"], "2026-02-11");
     }
 
     #[test]

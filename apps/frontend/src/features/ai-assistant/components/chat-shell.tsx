@@ -51,6 +51,11 @@ import {
   SpendingInsightToolUI,
   SpendingReportToolUI,
   SpendingTransactionsToolUI,
+  ListPayeesToolUI,
+  RecurringPaymentsToolUI,
+  PayeeChangeToolUI,
+  TransactionPayeesToolUI,
+  RecurringChangeToolUI,
 } from "./tool-uis";
 import { ChatModelProvider, useChatModelContext } from "../hooks/use-chat-model-context";
 import { useChatRuntime } from "../hooks/use-chat-runtime";
@@ -275,6 +280,11 @@ function ChatShellInner({ className }: ChatShellProps) {
         <SpendingTransactionsToolUI />
         <SpendingBudgetToolUI />
         <SpendingEventsToolUI />
+        <ListPayeesToolUI />
+        <RecurringPaymentsToolUI />
+        <PayeeChangeToolUI />
+        <TransactionPayeesToolUI />
+        <RecurringChangeToolUI />
 
         <InitialPromptSender />
 

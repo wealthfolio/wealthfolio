@@ -1,0 +1,54 @@
+---
+source: crates/ai/tests/tool_schemas.rs
+expression: snapshot
+---
+{
+  "name": "prepare_recurring_payment_change",
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "acceptNewAmount": {
+        "type": "boolean"
+      },
+      "anchorDate": {
+        "type": "string"
+      },
+      "currency": {
+        "type": "string"
+      },
+      "decision": {
+        "enum": [
+          "confirm",
+          "dismiss"
+        ],
+        "type": "string"
+      },
+      "direction": {
+        "enum": [
+          "outflow",
+          "inflow"
+        ],
+        "type": "string"
+      },
+      "expectedAmount": {
+        "type": "number"
+      },
+      "payeeId": {
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "active",
+          "paused",
+          "cancelled",
+          "dismissed"
+        ],
+        "type": "string"
+      },
+      "subscriptionId": {
+        "type": "string"
+      }
+    },
+    "type": "object"
+  }
+}

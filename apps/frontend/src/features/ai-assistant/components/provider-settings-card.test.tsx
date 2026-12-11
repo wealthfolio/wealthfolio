@@ -14,6 +14,9 @@ const SPENDING_TOOLS = [
   "get_event_spending_summaries",
   "list_payees",
   "get_recurring_payments",
+  "prepare_payee_change",
+  "prepare_transaction_payees",
+  "prepare_recurring_payment_change",
 ];
 
 function provider(toolsAllowlist: string[] | null): MergedProvider {
