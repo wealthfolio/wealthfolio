@@ -8,7 +8,7 @@ use wealthfolio_core::activities::{
     GenericMapperConfig, ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem,
     ImportMappingData, ImportTemplateData, InternalTransferPairRequest,
     InternalTransferPairResponse, InterpretStatementRequest, InterpretedStatement,
-    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedStatement, Sort,
+    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedStatement, Sort, SuppressedActivity,
     TransferMatchCandidate, TransferMatchCandidateRequest, TransferMatchReview,
     TransferPairLinkRequest,
 };
@@ -146,6 +146,35 @@ pub async fn delete_activity(
         .map_err(|e| e.to_string())?;
     context.health_service().clear_cache().await;
     Ok(deleted)
+}
+
+#[tauri::command]
+pub async fn list_suppressed_activities(
+    account_ids: Option<Vec<String>>,
+    state: ProfileAccess,
+) -> Result<Vec<SuppressedActivity>, String> {
+    let context = state.context()?;
+    debug!("Listing suppressed activities...");
+    context
+        .activity_service()
+        .list_suppressed_activities(account_ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_suppressed_activities(
+    deletion_ids: Vec<String>,
+    state: ProfileAccess,
+) -> Result<Vec<Activity>, String> {
+    let context = state.context()?;
+    debug!("Restoring suppressed activities...");
+    let restored = context
+        .activity_service()
+        .restore_suppressed_activities(deletion_ids)
+        .await
+        .map_err(|e| e.to_string())?;
+    context.health_service().clear_cache().await;
+    Ok(restored)
 }
 
 #[tauri::command]
