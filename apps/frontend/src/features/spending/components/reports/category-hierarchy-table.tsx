@@ -16,12 +16,12 @@ import type { BudgetCategoryRow, BudgetGroupRow } from "../../types/budget";
 import type { CategoryBreakdownRow } from "../../types/report";
 import { CategoryIcon } from "../category-chips";
 import {
-    buildGroupWeights,
-    buildTree,
-    formatDelta,
-    type CategorySort,
-    type GroupNode,
-    type NodeRow,
+  buildGroupWeights,
+  buildTree,
+  formatDelta,
+  type CategorySort,
+  type GroupNode,
+  type NodeRow,
 } from "./category-hierarchy/builders";
 
 export type { CategorySort };
@@ -362,7 +362,11 @@ function ProgressBar({ spent, budget }: { spent: number; budget: number }) {
       <div className="bg-foreground/10 relative h-1.5 min-w-15 flex-1 overflow-hidden rounded-full">
         <div
           className="h-full rounded-full transition-all"
-          style={{ width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: fillColor, opacity: 0.65 }}
+          style={{
+            width: `${Math.min(100, Math.max(0, pct))}%`,
+            backgroundColor: fillColor,
+            opacity: 0.65,
+          }}
         />
       </div>
       <span
