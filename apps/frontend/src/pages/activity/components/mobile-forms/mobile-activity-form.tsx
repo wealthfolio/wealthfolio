@@ -555,9 +555,16 @@ export function MobileActivityForm({
     form.reset(defaultValues);
     onClose?.();
   };
-  const handleOpenChange = (isOpen: boolean) => {
+  const handleOpenChange = (isOpen: boolean, details?: { reason: string; cancel: () => void }) => {
     if (isOpen) {
       onClose?.();
+      return;
+    }
+    // Escape (Android's Back) on the details step goes back to the type step, as
+    // the footer's Back does, instead of closing the sheet.
+    if (details?.reason === "escape-key" && currentStep > 1 && !shouldStartOnDetails) {
+      details.cancel();
+      handleBack();
       return;
     }
     // Picking the type of a new activity alone is not worth asking about; anything
