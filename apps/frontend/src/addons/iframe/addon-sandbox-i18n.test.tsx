@@ -1,6 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { useTranslation } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const FSI = "\u2068";
+const PDI = "\u2069";
 
 // i18next is a module-level singleton, so every case needs a fresh module graph.
 async function loadSandboxI18n() {
@@ -106,5 +109,49 @@ describe("addon sandbox i18n", () => {
 
     applySandboxDirection("rtl");
     expect(document.documentElement.getAttribute("dir")).toBe("rtl");
+  });
+
+  async function loadAddonRuntime(language: string) {
+    const sandbox = await loadSandboxI18n();
+    sandbox.initSandboxI18n(language);
+    sandbox.installAddonTranslationRuntime("bidi-addon");
+    const runtime = globalThis.__wealthfolioAddonI18n!;
+    runtime.registerTranslations({
+      en: { goal: "Goal {{name}} reached" },
+      ar: { goal: "تم تحقيق هدف {{name}}" },
+    });
+
+    function Goal({ name }: { name: string | number }) {
+      const { t } = runtime.useAddonTranslation();
+      return <p>{t("goal", { name })}</p>;
+    }
+
+    return { ...sandbox, Goal };
+  }
+
+  it("isolates left-to-right values in right-to-left addon strings", async () => {
+    const { Goal } = await loadAddonRuntime("ar");
+
+    const { container, rerender } = render(<Goal name="Example Bank" />);
+    expect(container.textContent).toBe(`تم تحقيق هدف ${FSI}Example Bank${PDI}`);
+
+    // A bare number and an Arabic value already read the sentence's way.
+    for (const name of [2024, "صندوق الطوارئ!"]) {
+      rerender(<Goal name={name} />);
+      expect(container.textContent).toBe(`تم تحقيق هدف ${name}`);
+    }
+  });
+
+  it("follows a host language change in addon strings", async () => {
+    const { Goal, setSandboxLanguage } = await loadAddonRuntime("en");
+
+    const { container } = render(<Goal name="Example Bank" />);
+    expect(container.textContent).toBe("Goal Example Bank reached");
+
+    act(() => setSandboxLanguage("ar"));
+    expect(container.textContent).toBe(`تم تحقيق هدف ${FSI}Example Bank${PDI}`);
+
+    act(() => setSandboxLanguage("en"));
+    expect(container.textContent).toBe("Goal Example Bank reached");
   });
 });
