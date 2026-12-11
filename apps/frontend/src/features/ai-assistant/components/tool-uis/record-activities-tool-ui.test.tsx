@@ -126,4 +126,20 @@ describe("a batch whose chat update failed after a partial save", () => {
     save.resolve();
     await waitFor(() => expect(screen.queryByText(NOT_UPDATED)).not.toBeInTheDocument());
   });
+
+  it("doesn't call a batch saved when every row was refused", async () => {
+    adapter.saveActivities.mockReset();
+    adapter.saveActivities.mockResolvedValueOnce({
+      created: [],
+      updated: [],
+      deleted: [],
+      createdMappings: [],
+      errors: [{ action: "create", message: "refused" }],
+    });
+    render(<>{toolUi.render?.({ result, toolCallId: "call" })}</>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Confirm 2 Activities" }));
+    await waitFor(() => expect(adapter.updateToolResult).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(NOT_UPDATED)).not.toBeInTheDocument();
+  });
 });
