@@ -25,10 +25,11 @@ export function useToolResultMark(
 
   const mark = useCallback(
     async (resultPatch: ResultPatch): Promise<boolean> => {
-      setFailedPatch(null);
       try {
         if (!threadId || !toolCallId) throw new Error("No chat to update");
         await send({ threadId, toolCallId, resultPatch });
+        // Cleared only now, so a retry keeps its notice and focused button.
+        setFailedPatch(null);
         return true;
       } catch (error) {
         console.error("Failed to update the tool result:", error);
@@ -40,14 +41,14 @@ export function useToolResultMark(
   );
 
   const retryMark = useCallback(async () => {
-    if (!failedPatch) return;
+    if (!failedPatch || isRetrying) return;
     setIsRetrying(true);
     try {
       await mark(failedPatch);
     } finally {
       setIsRetrying(false);
     }
-  }, [failedPatch, mark]);
+  }, [failedPatch, isRetrying, mark]);
 
   return { mark, retryMark, markFailed: failedPatch !== null, isRetrying, isStreaming };
 }
