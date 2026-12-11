@@ -182,13 +182,10 @@ enum RecurringChange {
 }
 
 impl RecurringChange {
-    /// Its `reviewId`, with a decision's payments in ID order.
+    /// Its `reviewId`. Payment IDs are hashed in their order: the commit's
+    /// recheck refuses them in another.
     fn review_id(&self) -> String {
-        let mut change = self.clone();
-        if let RecurringChange::Decide(decision) = &mut change {
-            decision.activity_ids.sort();
-        }
-        review_id(&change)
+        review_id(self)
     }
 }
 
@@ -200,10 +197,14 @@ fn reviewed_change(args: Value) -> Result<RecurringChange, AgentToolError> {
         change: RecurringChange,
         review_id: Option<String>,
     }
-    let Args { change, review_id } =
-        serde_json::from_value(args).map_err(|_| invalid("Invalid recurring payment change"))?;
+    let invalid_change = |_| invalid("Invalid recurring payment change");
+    let Args { change, review_id } = serde_json::from_value(args).map_err(invalid_change)?;
     check_review_id(change.review_id(), review_id.as_deref())?;
-    Ok(change)
+    // Amounts are hashed as JSON numbers; read the change back from the same
+    // JSON, so a decimal finer than that number isn't what gets saved.
+    serde_json::to_value(&change)
+        .and_then(serde_json::from_value)
+        .map_err(invalid_change)
 }
 
 /// The request a reviewed change came from, to review it again.
@@ -827,5 +828,48 @@ mod tests {
             }
             _ => *target = edit.clone(),
         }
+    }
+
+    #[test]
+    fn a_recurring_commit_saves_the_amount_it_hashed() {
+        let mut overview = overview_with_proposal();
+        overview.subscriptions[0].new_amount = Some(Decimal::from(18));
+        let (change, _) = review_change(
+            &overview,
+            args(json!({"subscriptionId":"s-1","acceptNewAmount":true})),
+        )
+        .unwrap();
+        let honest = json!({"change": change, "reviewId": change.review_id()});
+        // A decimal string that reads as the same number once hashed.
+        let mut finer = honest.clone();
+        finer["change"]["update"]["patch"]["expectedAmount"] = json!("18.000000000000001");
+        let amount = |change: RecurringChange| match change {
+            RecurringChange::Update { patch, .. } => patch.expected_amount,
+            RecurringChange::Decide(_) => None,
+        };
+        let finer = reviewed_change(finer).unwrap();
+        recheck(&overview, &finer).unwrap();
+        assert_eq!(amount(finer), Some(Decimal::from(18)));
+        assert_eq!(
+            amount(reviewed_change(honest).unwrap()),
+            Some(Decimal::from(18))
+        );
+    }
+
+    #[test]
+    fn reordered_payments_are_a_different_change() {
+        let mut overview = overview_with_proposal();
+        let mut second = overview.proposals[0].payments[0].clone();
+        second.activity_id = "a-gym-2".into();
+        overview.proposals[0].payments.push(second);
+        let (change, _) = review_change(
+            &overview,
+            args(json!({"payeeId":"p-gym","decision":"confirm"})),
+        )
+        .unwrap();
+        let mut commit = json!({"change": change, "reviewId": change.review_id()});
+        assert!(reviewed_change(commit.clone()).is_ok());
+        commit["change"]["decide"]["activityIds"] = json!(["a-gym-2", "a-gym"]);
+        assert!(refusal(reviewed_change(commit)).contains("differs from the one reviewed"));
     }
 }
