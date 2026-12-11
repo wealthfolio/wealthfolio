@@ -21,6 +21,7 @@ vi.mock("@/adapters", () => ({
 
 import {
   ADDON_REDIRECT_FLOW_TIMEOUT_MS,
+  ADDON_REDIRECT_KEEP_ALIVE_MS,
   ADDON_REDIRECT_POLL_INTERVAL_MS,
   assertAddonRedirectFlowsAvailable,
   cancelAddonRedirectFlow,
@@ -453,6 +454,50 @@ describe("addon redirect flows on the web build", () => {
     expect(previous.error?.message).toBe("Another sign-in replaced this one");
     expect(relay.release).toHaveBeenCalledExactlyOnceWith("flow-1");
     releaseAddonRedirectRelay(reserved);
+  });
+
+  it("sends a registration only once the previous one of the same addon is answered", async () => {
+    let finishFirst!: (flowId: string) => void;
+    relay.register.mockReturnValueOnce(new Promise<string>((resolve) => (finishFirst = resolve)));
+    // The user declines while the first registration is on its way.
+    releaseAddonRedirectRelay(reserveAddonRedirectRelay(ADDON, STATE));
+    const second = reserveAddonRedirectRelay(ADDON, "state-fedcba9876543210");
+    await tick();
+    expect(relay.register).toHaveBeenCalledTimes(1);
+
+    finishFirst("flow-old");
+    await tick();
+    expect(relay.register).toHaveBeenCalledTimes(2);
+    expect(relay.register).toHaveBeenLastCalledWith(ADDON, "state-fedcba9876543210");
+    expect(relay.release).toHaveBeenCalledExactlyOnceWith("flow-old");
+    await expect(second!.ready).resolves.toBeUndefined();
+    releaseAddonRedirectRelay(second);
+  });
+
+  it("keeps the relay alive while the user reads the dialog, until the flow starts", async () => {
+    const reserved = reserveAddonRedirectRelay(ADDON, STATE);
+    await reserved!.ready;
+
+    await vi.advanceTimersByTimeAsync(ADDON_REDIRECT_KEEP_ALIVE_MS * 3);
+    expect(relay.poll).toHaveBeenCalledTimes(3);
+    expect(relay.poll).toHaveBeenCalledWith("flow-1");
+
+    track(startAddonRedirectFlow(ADDON, STATE, SCOPE, reserved));
+    relay.poll.mockClear();
+    await vi.advanceTimersByTimeAsync(ADDON_REDIRECT_KEEP_ALIVE_MS);
+    // Only the flow's own polls remain.
+    expect(relay.poll).toHaveBeenCalledTimes(
+      ADDON_REDIRECT_KEEP_ALIVE_MS / ADDON_REDIRECT_POLL_INTERVAL_MS,
+    );
+  });
+
+  it("stops keeping a released relay alive", async () => {
+    const reserved = reserveAddonRedirectRelay(ADDON, STATE);
+    await reserved!.ready;
+    releaseAddonRedirectRelay(reserved);
+
+    await vi.advanceTimersByTimeAsync(ADDON_REDIRECT_KEEP_ALIVE_MS * 3);
+    expect(relay.poll).not.toHaveBeenCalled();
   });
 
   it("releases the relay when it times out", async () => {

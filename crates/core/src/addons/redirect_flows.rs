@@ -11,10 +11,11 @@
 //! `state`. An owner keeps one flow per addon: a new one replaces it. A flow
 //! accepts one callback, hands its result out once, and expires
 //! [`ADDON_REDIRECT_FLOW_TIMEOUT`] after it was last used, checked whenever it
-//! is read. The waiting tab keeps its flow alive by polling it, and ends it on
-//! its own 10-minute timeout, which starts only once the user confirms; a
-//! callback gets a full period to be collected, even in a background tab whose
-//! polls the browser slows down. A flow whose tab went away expires.
+//! is read. The waiting tab keeps its flow alive by polling it, even while its
+//! dialog is open, and ends it on its own 10-minute timeout, which starts only
+//! once the user confirms; a callback gets a full period to be collected, even
+//! in a background tab whose polls the browser slows down. A flow whose tab
+//! went away expires.
 //!
 //! Callbacks carry an authorization code: neither the query string, the code
 //! nor the state ever appears in an error, a log line or a `Debug` output.
