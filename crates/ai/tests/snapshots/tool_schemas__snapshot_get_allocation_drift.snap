@@ -1,0 +1,24 @@
+---
+source: crates/ai/tests/tool_schemas.rs
+assertion_line: 165
+expression: snapshot
+---
+{
+  "name": "get_allocation_drift",
+  "parameters": {
+    "properties": {
+      "includeHoldings": {
+        "default": false,
+        "type": "boolean"
+      },
+      "targetId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

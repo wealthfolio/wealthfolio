@@ -65,6 +65,8 @@ struct FakePorts {
     resumed_after_restore: AtomicUsize,
     key_version: StdMutex<i32>,
     published: StdMutex<Vec<RestoreOperation>>,
+    /// Schema version the download headers report instead of the listing's.
+    header_schema_version: StdMutex<Option<i32>>,
     scratch: PathBuf,
 }
 
@@ -103,6 +105,7 @@ impl FakePorts {
             resumed_after_restore: AtomicUsize::new(0),
             key_version: StdMutex::new(1),
             published: StdMutex::new(Vec::new()),
+            header_schema_version: StdMutex::new(None),
             scratch,
         }
     }
@@ -302,7 +305,11 @@ impl RestorePorts for FakePorts {
             .expect("known snapshot");
         Ok(Some((
             SnapshotDownloadHeaders {
-                schema_version: snapshot.meta.schema_version,
+                schema_version: self
+                    .header_schema_version
+                    .lock()
+                    .unwrap()
+                    .unwrap_or(snapshot.meta.schema_version),
                 covers_tables: snapshot.meta.covers_tables.clone(),
                 checksum: snapshot.meta.checksum.clone(),
             },
@@ -507,6 +514,44 @@ async fn empty_profile_skips_consent_and_is_ready_once_replaced() {
     assert!(phases.contains(&RestorePhase::Replacing));
     assert_eq!(ports.resumed_after_restore.load(Ordering::SeqCst), 1);
     assert_eq!(ports.portfolio_refreshes.load(Ordering::SeqCst), 1);
+}
+
+/// S3: a snapshot is restored only at the app's own schema version. An older
+/// or a newer one is refused before anything local changes, whether the
+/// listing or the downloaded headers report the version.
+#[tokio::test]
+async fn snapshots_at_another_schema_version_are_refused_with_local_data_untouched() {
+    let current = wealthfolio_core::sync::SNAPSHOT_SCHEMA_VERSION;
+    for (version, code) in [
+        (current - 1, RestoreErrorCode::SnapshotSchemaOlder),
+        (current + 1, RestoreErrorCode::SnapshotSchemaNewer),
+    ] {
+        // At selection: nothing is downloaded.
+        let ports = Arc::new(FakePorts::new(5));
+        ports.snapshots.lock().unwrap()[0].meta.schema_version = version;
+        let state = runtime();
+        start(&state, &ports, StartRestore::Recurring).await;
+        let failed = wait_for_phase(&state, RestorePhase::Failed).await;
+        let error = failed.error.expect("schema error");
+        assert_eq!(error.code, code, "listed version {version}");
+        assert_eq!(error.retry, RestoreRetry::NewAttempt);
+        assert!(ports.downloads().is_empty());
+        assert!(ports.replacements().is_empty());
+        assert_eq!(ports.backups.load(Ordering::SeqCst), 0);
+        assert!(!failed.replaced);
+
+        // After download, when the headers disagree with the listing.
+        let ports = Arc::new(FakePorts::new(5));
+        *ports.header_schema_version.lock().unwrap() = Some(version);
+        let state = runtime();
+        start(&state, &ports, StartRestore::Recurring).await;
+        let failed = wait_for_phase(&state, RestorePhase::Failed).await;
+        assert_eq!(failed.error.expect("schema error").code, code);
+        assert_eq!(ports.downloads(), ["snap-1"]);
+        assert!(ports.replacements().is_empty());
+        assert_eq!(ports.consent_prompts(), 0);
+        assert!(!failed.replaced);
+    }
 }
 
 #[tokio::test]

@@ -28,6 +28,7 @@ export type {
 
 // Host API interface
 export type {
+  AccountScope,
   ActivitySearchFilters,
   ActivitySort,
   HostAPI,
@@ -35,6 +36,9 @@ export type {
   NetworkAPI,
   NetworkRequest,
   NetworkResponse,
+  PerformanceQuery,
+  RedirectFlowOptions,
+  RedirectFlowResult,
   SnapshotsAPI,
   StorageAPI,
   ToastAPI,

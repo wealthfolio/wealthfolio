@@ -22,7 +22,7 @@ use wealthfolio_core::{
     },
     allocation::{AllocationHoldings, PortfolioAllocations},
     health::HealthServiceTrait,
-    holdings::{Holding, HoldingsListResponse, HoldingsScope},
+    holdings::{Holding, HoldingsListResponse, HoldingsScope, RealizedSales},
     income::IncomeSummary,
     lots::AssetLotView,
     performance::{
@@ -833,6 +833,38 @@ pub async fn calculate_performance_history(
             .await
             .map_err(|e| format!("Failed to calculate performance: {}", e))
     }
+}
+
+/// The sales in an account scope after `start_date` up to and including
+/// `end_date`, the convention performance periods use.
+#[tauri::command]
+pub async fn get_realized_sales(
+    state: ProfileAccess,
+    filter: AccountScopeInput,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<RealizedSales, String> {
+    let context = state.context()?;
+    let parse = |date: Option<String>| {
+        date.map(|text| {
+            NaiveDate::parse_from_str(&text, "%Y-%m-%d")
+                .map_err(|e| format!("Invalid date format '{}': {}", text, e))
+        })
+        .transpose()
+    };
+    let start = parse(start_date)?;
+    let end = parse(end_date)?;
+    let scope = resolve_performance_scope_accounts(context.as_ref(), filter)?;
+    context
+        .holdings_service()
+        .get_realized_sales(
+            &scope.account_ids,
+            &scope.resolved.base_currency,
+            start,
+            end,
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Calculates performance summary for a given item (account or symbol) over a given date range.

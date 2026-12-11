@@ -2,6 +2,8 @@ import { useTranslation } from "react-i18next";
 
 import { Button, Icons } from "@wealthfolio/ui";
 
+import type { PayeeValue } from "../types/payee";
+import { PayeePopover } from "./payee-picker";
 import { QuickCategorizePopover, type QuickCategorizeScope } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 
@@ -10,6 +12,9 @@ interface TransactionsBulkBarProps {
   categoryScope: QuickCategorizeScope | null;
   onCategorize: (taxonomyId: string, categoryId: string) => void;
   onTagEvent: (eventId: string | null) => void;
+  onSetPayee: (payee: PayeeValue | null) => void;
+  /** Offered when a selected transaction's payee was set by hand. */
+  onResumePayee?: () => void;
   onDelete: () => void;
   onClearSelection: () => void;
 }
@@ -19,6 +24,8 @@ export function TransactionsBulkBar({
   categoryScope,
   onCategorize,
   onTagEvent,
+  onSetPayee,
+  onResumePayee,
   onDelete,
   onClearSelection,
 }: TransactionsBulkBarProps) {
@@ -35,7 +42,7 @@ export function TransactionsBulkBar({
           {t("spending:transactions.selectedCount", { count: selectedCount })}
         </span>
       </div>
-      {/* Wraps: on a phone these four buttons do not fit beside the count, and
+      {/* Wraps: on a phone these five buttons do not fit beside the count, and
           without it the last one is cut off at the edge of the screen. */}
       <div className="flex flex-wrap items-center gap-2">
         {categoryScope ? (
@@ -61,6 +68,18 @@ export function TransactionsBulkBar({
             {t("spending:transactions.categorize")}
           </Button>
         )}
+        <PayeePopover
+          canCreate
+          onSelect={onSetPayee}
+          onClear={() => onSetPayee(null)}
+          onResume={onResumePayee}
+          trigger={
+            <Button size="sm" variant="outline">
+              <Icons.Store className="me-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              {t("spending:payees.set")}
+            </Button>
+          }
+        />
         <QuickEventPopover
           align="end"
           onSelect={(eventId) => onTagEvent(eventId)}

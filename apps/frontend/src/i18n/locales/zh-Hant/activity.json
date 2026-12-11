@@ -310,7 +310,7 @@
     "go_to_account": "前往帳戶"
   },
   "page": {
-    "import_from_csv": "從 CSV 匯入",
+    "import_from_csv": "從檔案匯入",
     "transfer_holdings": "移轉持有部位",
     "add_personal_asset": "新增個人資產",
     "connect_account": "連結帳戶",
@@ -380,6 +380,7 @@
     "withholding_tax": "預扣稅款",
     "fx_rate": "匯率",
     "account_currency": "帳戶幣別",
+    "description": "描述",
     "notes": "備註",
     "record_info": "紀錄資訊",
     "created": "建立於",
@@ -851,6 +852,7 @@
       "account": "帳戶",
       "currency": "幣別",
       "instrument": "金融工具",
+      "description": "描述",
       "comment": "備註",
       "external": "外部"
     },
@@ -884,7 +886,7 @@
     "loading": "載入中……",
     "no_activities": "沒有交易紀錄",
     "no_activities_filtered": "沒有符合你篩選條件的交易紀錄。",
-    "no_activities_desc": "新增你的第一筆交易紀錄以開始。",
+    "no_activities_desc": "新增你的第一筆交易紀錄，或從 CSV 或 Excel 檔案匯入交易紀錄。",
     "clear_filters": "清除篩選",
     "ratio": "比例",
     "premium": "權利金",
@@ -917,7 +919,8 @@
       "reviewActivities": "檢查交易紀錄",
       "reviewTransactions": "檢查交易",
       "reviewHoldings": "檢查持有部位",
-      "import": "匯入"
+      "import": "匯入",
+      "assignAccounts": "指派帳戶"
     },
     "page": {
       "titleActivities": "匯入交易紀錄",
@@ -947,11 +950,11 @@
       "selectAccount": "選取帳戶",
       "selectAccountHelp": "為匯入的交易紀錄選取預設帳戶。如果 CSV 包含有效帳戶 ID 的 Account 欄位，系統會優先套用各資料列中的帳戶。",
       "noAccountSelected": "未選取帳戶",
-      "uploadCsv": "上傳 CSV 檔案",
+      "uploadCsv": "上傳檔案",
       "uploadCsvHelp": "上傳後，請仔細檢查下方的解析設定，確認分隔符號、日期格式與略過的資料列數都符合檔案內容。",
       "selectFormat": "選取格式",
       "optional": "選填",
-      "csvPreview": "CSV 預覽",
+      "csvPreview": "檔案預覽",
       "rows_one": "{{count}} 列",
       "rows_other": "{{count}} 列",
       "parsed": "已解析",
@@ -960,10 +963,16 @@
       "processingFile": "正在處理檔案……",
       "clickToUpload": "點選上傳",
       "orDrop": "或拖放",
-      "csvOnly": "僅限 CSV",
+      "csvOrExcel": "CSV 或 Excel (.xlsx)",
       "removeFile": "移除檔案",
-      "failedToParse": "解析 CSV 檔案失敗",
-      "failedToReparse": "重新解析 CSV 失敗"
+      "failedToParse": "讀取檔案失敗",
+      "failedToReparse": "重新讀取檔案失敗",
+      "uploadStatementHelp": "CSV 和 Excel 檔案會逐欄對應，因此上傳後請檢查下方的剖析設定。銀行帳戶與信用卡的 OFX 和 QFX 對帳單會依原樣讀取。",
+      "csvExcelOrOfx": "CSV、Excel (.xlsx)、OFX 或 QFX",
+      "statementPreview": "對帳單預覽",
+      "ofxDetected": "OFX 對帳單",
+      "ofxDetectedHelp": "對帳單的欄位會依原樣讀取，因此沒有需要對應的欄。接下來，請為檔案中的每個帳戶選擇要匯入的帳戶。",
+      "statementNotForHoldings": "OFX 對帳單只能匯入記錄交易的帳戶。"
     },
     "parseSettings": {
       "title": "解析設定",
@@ -1030,6 +1039,25 @@
       "failedToSave": "儲存匯入範本失敗。",
       "failedToDelete": "刪除匯入範本失敗。"
     },
+    "importer": {
+      "mismatchTitle": "此檔案不是 {{name}} 匯出檔",
+      "mismatchDescription": "所選格式只讀取該匯出檔。請選取其他格式，或重新上傳匯出檔。",
+      "offerTitle": "這看起來是 {{name}} 匯出檔",
+      "offerDescription": "內建匯入工具會自動解讀類型、轉帳、股票分割和貨幣兌換。",
+      "offerAction": "使用 {{name}} 匯入工具",
+      "readByTitle": "由 {{name}} 匯入工具讀取",
+      "readByDescription": "匯入工具會將每一列轉為活動，包含類型、金額和日期。請為檔案中的每個帳戶選取對應帳戶；每一列都可以在審查時檢查。",
+      "accountsTitle": "檔案中的帳戶",
+      "readByDescriptionOneAccount": "匯入工具會將每一列轉為活動，包含類型、金額和日期，並匯入你選取的帳戶。每一列都可以在審查時檢查。",
+      "unsupportedDescription": "{{name}} 匯入器只讀取證券帳戶的交易歷史。請將該帳戶的歷史紀錄（History）匯出為 CSV，或自行對應此檔案的欄位。",
+      "unsupported": {
+        "schwabEquityAwards": "這是 Schwab 的 Equity Awards 匯出檔",
+        "schwabBank": "這是 Schwab Bank 帳戶的匯出檔",
+        "schwabPositions": "這是 Schwab 的持倉匯出檔",
+        "schwabRealizedGainLoss": "這是 Schwab 的已實現損益匯出檔",
+        "other": "匯入器無法讀取此匯出檔"
+      }
+    },
     "mapping": {
       "fields": "欄位",
       "activities": "交易紀錄",
@@ -1041,6 +1069,9 @@
       "filePreview": "檔案預覽",
       "totalRows_one": "共 {{count}} 列",
       "totalRows_other": "共 {{count}} 列",
+      "unusedColumns_one": "{{total}} 個欄位中有 {{count}} 個不會匯入",
+      "unusedColumns_other": "{{total}} 個欄位中有 {{count}} 個不會匯入",
+      "usedBy": "（已用於 {{fields}}）",
       "noCsvTitle": "沒有可用的 CSV 資料",
       "noCsvDescription": "請返回並上傳一個有效的檔案。",
       "accountAssignmentRequired": "必須指定帳戶",
@@ -1108,6 +1139,8 @@
       "fee": "手續費",
       "tax": "稅款",
       "fxRate": "匯率",
+      "payee": "收款方",
+      "description": "描述",
       "comment": "備註",
       "avgCost": "平均成本",
       "none": "無",
@@ -1497,6 +1530,13 @@
       "transfer": "預借現金 / 餘額代償",
       "refund": "退款",
       "interest": "利息"
+    },
+    "statementAccounts": {
+      "title": "此對帳單中的帳戶",
+      "statementAccount": "對帳單中的帳戶",
+      "importInto": "匯入至",
+      "transactions_one": "{{count}} 筆交易",
+      "transactions_other": "{{count}} 筆交易"
     }
   },
   "validation": {
@@ -1526,6 +1566,7 @@
     "amount_split_ratio_must_be_greater_than_0": "拆股比例必須大於 0。",
     "amount_is_required_for_credit_activities": "請輸入金額。",
     "activity_type_is_required": "請選擇活動類型",
+    "type_in_file_not_imported": "檔案中的類型為「{{type}}」，不會按原樣匯入。請為此列選擇類型，或略過此列。",
     "date_not_recognized": "無法辨識日期",
     "map_type": "請先對應 CSV 活動類型再繼續",
     "credit_card_types": "信用卡匯入僅支援消費、還款、轉出、退款、費用及利息",
@@ -1536,7 +1577,8 @@
     "fx_non_negative": "匯率不能為負數",
     "transfer_pair": "轉帳必須包含雙方紀錄；同一帳戶內的轉帳必須使用兩種幣別",
     "more": "（另有 {{remaining}} 項）",
-    "amount_is_required_for_deposit_withdrawal_activities": "請輸入金額。"
+    "amount_is_required_for_deposit_withdrawal_activities": "請輸入金額。",
+    "statement_correction": "此記錄用於更正或刪除對帳單中較早的一筆交易，但更正不會套用。請略過此列，然後手動編輯或刪除較早的那筆交易。"
   },
   "validationFields": {
     "external": "外部轉帳",

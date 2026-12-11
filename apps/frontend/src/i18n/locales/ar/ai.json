@@ -263,6 +263,8 @@
     "draftedRule": "مسودة قاعدة: سيُصنَّف كل ما يطابق \"{{pattern}}\" ضمن {{category}}.",
     "drafting": "جارٍ إعداد مسودة القاعدة...",
     "match": "مطابقة",
+    "payee": "المستفيد",
+    "setsPayee": "يعيّن المستفيد",
     "notCreated": "لم يتم إنشاء القاعدة. ستستخدم إعادة المحاولة معرّف مسودة جديدًا.",
     "pattern": "النمط",
     "retryCreate": "إعادة محاولة الإنشاء",
@@ -439,6 +441,7 @@
     "symbolTranslations": "ترجمات الرموز",
     "tab": "علامة الجدولة (Tab)",
     "usingSavedTemplate": "استخدام القالب المحفوظ",
+    "builtInImporter": "مستورد مدمج",
     "viewMapping": "عرض الربط"
   },
   "model": {
@@ -494,7 +497,7 @@
       "performanceLabel": "الأداء",
       "transactionsDescription": "عرض الأنشطة وصياغتها واستيرادها وتصنيفها",
       "spendingLabel": "الإنفاق",
-      "spendingDescription": "تقارير الإنفاق والميزانيات والمعاملات والأحداث",
+      "spendingDescription": "تقارير الإنفاق والميزانيات والمعاملات والأحداث والمستفيدون والدفعات المتكررة",
       "transactionsLabel": "المعاملات"
     },
     "dataAccessSubtitle": "البيانات التي يمكن للذكاء الاصطناعي الوصول إليها",

@@ -63,6 +63,7 @@ const UPDATE_FIELDS: &[&str] = &[
     "tax",
     "fxRate",
     "notes",
+    "description",
     "approve",
     "void",
 ];
@@ -136,6 +137,8 @@ struct UpdateRow {
     fx_rate: Option<Option<Value>>,
     #[serde(default, deserialize_with = "patch")]
     notes: Option<Option<String>>,
+    #[serde(default, deserialize_with = "patch")]
+    description: Option<Option<String>>,
     #[serde(default)]
     approve: Option<bool>,
     #[serde(default)]
@@ -219,8 +222,7 @@ fn parse_row(raw: &Value) -> Result<(String, UpdateRow), String> {
 }
 
 /// The core update for `row`: what the row names, and the stored value of
-/// each required field it omits. `notes` is filled too, because core stores
-/// the notes as given.
+/// each required field it omits.
 fn build_update(row: &UpdateRow, existing: &Activity) -> Result<ActivityUpdate, String> {
     let activity_type = match non_empty(&row.activity_type, "activityType")? {
         Some(activity_type) => validate_activity_type(&activity_type)
@@ -301,6 +303,11 @@ fn build_update(row: &UpdateRow, existing: &Activity) -> Result<ActivityUpdate, 
         Some(Some(notes)) if notes.trim().is_empty() => Some(None),
         Some(Some(notes)) => Some(Some(notes.trim().to_string())),
     };
+    // Core keeps an omitted description and clears a blank one.
+    let description = row
+        .description
+        .as_ref()
+        .map(|patch| patch.as_deref().unwrap_or_default().trim().to_string());
 
     Ok(ActivityUpdate {
         unlink_transfer_pair_id: None,
@@ -322,6 +329,7 @@ fn build_update(row: &UpdateRow, existing: &Activity) -> Result<ActivityUpdate, 
         status,
         needs_review,
         notes,
+        description,
         fx_rate: parse_decimal_patch(&row.fx_rate, "fxRate")?,
         metadata: None,
     })
@@ -388,6 +396,7 @@ pub(crate) fn stored_fields(activity: &Activity) -> Vec<(&'static str, Value)> {
         ("tax", decimal_value(activity.tax)),
         ("fxRate", decimal_value(activity.fx_rate)),
         ("notes", text_value(activity.notes.as_deref())),
+        ("description", text_value(activity.description.as_deref())),
         ("status", json!(activity.status)),
         ("needsReview", json!(activity.needs_review)),
     ]
@@ -411,6 +420,11 @@ fn proposed_fields(previewed: &PreviewedActivityUpdate) -> Vec<(&'static str, Va
         Some(asset) if asset.is_empty() => None,
         Some(asset) => asset.id.as_deref(),
     };
+    let description = match update.description.as_deref() {
+        None => existing.description.as_deref(),
+        Some(description) if description.trim().is_empty() => None,
+        Some(description) => Some(description),
+    };
     vec![
         ("date", json!(previewed.activity_date.to_rfc3339())),
         ("accountId", json!(update.account_id)),
@@ -428,6 +442,7 @@ fn proposed_fields(previewed: &PreviewedActivityUpdate) -> Vec<(&'static str, Va
             "notes",
             text_value(update.notes.as_ref().unwrap_or(&existing.notes).as_deref()),
         ),
+        ("description", text_value(description)),
         (
             "status",
             json!(update.status.as_ref().unwrap_or(&existing.status)),
@@ -687,6 +702,7 @@ fn updates_schema(action: &str) -> Value {
                         "tax": decimal_schema("Tax in the activity currency."),
                         "fxRate": decimal_schema("Activity currency to account currency rate."),
                         "notes": { "type": ["string", "null"] },
+                        "description": { "type": ["string", "null"], "description": "The bank's or source's statement text, as opposed to the user's notes." },
                         "splitReview": { "type": "array", "description": "Opaque effects returned by prepare_activity_updates. Copy unchanged after reviewing removedSplits and hasRetainedCategoryAssignment; stale state conflicts.", "items": { "type": "object", "properties": { "activityId": {"type":"string"}, "removedSplits": {"type":"integer", "minimum":0}, "hasRetainedCategoryAssignment": {"type":"boolean"}, "fingerprint": {"type":"string"}}, "required":["activityId","removedSplits","hasRetainedCategoryAssignment","fingerprint"], "additionalProperties":false } },
                         "approve": { "type": "boolean", "description": "true approves an activity waiting for review; a draft becomes posted." },
                         "void": { "type": "boolean", "description": "true voids a posted activity: it stays stored but no longer counts in holdings, cash or performance, leaves the review queue, and broker syncs keep it void. false posts a voided activity again. For one leg of a linked transfer, both legs must share a status." }
@@ -747,7 +763,7 @@ impl AgentTool for PrepareActivityUpdates {
     }
 
     fn description(&self) -> &'static str {
-        "Preview corrections to existing activities without writing anything. Each row names an activityId (find it with search_activities) and only the fields to change; omitted fields keep their stored value and null clears an optional one. The fields are those the activity grid edits: date, accountId, activityType, subtype, assetId, quantity, unitPrice, amount, currency, fee, tax, fxRate, notes, approve (approves an activity waiting for review; a draft becomes posted), and void (true voids a posted activity: it stays stored but no longer counts, and broker syncs keep it void; false posts it again). To remove an activity entirely, use prepare_activity_deletions. A bare YYYY-MM-DD date lands on that day in the configured timezone. Change an asset only by the assetId of an asset already stored; symbols are refused. For a security TRANSFER_IN, the cost basis is quantity x unitPrice, or amount without a unit price. Each ready row lists every field that would change with its current and proposed value, including values the app derives (a trade total recalculated from quantity and price, a cleared stale amount, the review flag); for one leg of a linked transfer, linkedChanges lists what the other leg receives (amount, approval and void; dates also mirror for same-account FX conversions or when neither leg has a source record ID; notes mirror only when neither leg has a source record ID). An invalid row gives its error: a missing activity, an invalid value, nothing to change, a change to the account, currency, type or asset of a linked transfer leg (or the quantity of a security transfer, or the fxRate of a cross-currency cash transfer; unlink the pair first with unlink_transfer_activities), or a void of a draft, a pending activity, or one leg of a linked transfer whose legs differ in status. Up to 100 rows. splitReview reports removed splits and whether existing category assignments are retained and may apply, including linked legs, without disclosing category details. Copy splitReview unchanged into the confirmed commit. Show the preview to the user, then apply the confirmed rows with commit_activity_updates."
+        "Preview corrections to existing activities without writing anything. Each row names an activityId (find it with search_activities) and only the fields to change; omitted fields keep their stored value and null clears an optional one. The fields are those the activity grid edits: date, accountId, activityType, subtype, assetId, quantity, unitPrice, amount, currency, fee, tax, fxRate, notes, description, approve (approves an activity waiting for review; a draft becomes posted), and void (true voids a posted activity: it stays stored but no longer counts, and broker syncs keep it void; false posts it again). To remove an activity entirely, use prepare_activity_deletions. A bare YYYY-MM-DD date lands on that day in the configured timezone. Change an asset only by the assetId of an asset already stored; symbols are refused. For a security TRANSFER_IN, the cost basis is quantity x unitPrice, or amount without a unit price. Each ready row lists every field that would change with its current and proposed value, including values the app derives (a trade total recalculated from quantity and price, a cleared stale amount, the review flag); for one leg of a linked transfer, linkedChanges lists what the other leg receives (amount, approval and void; dates also mirror for same-account FX conversions or when neither leg has a source record ID; notes mirror only when neither leg has a source record ID; a description never mirrors). An invalid row gives its error: a missing activity, an invalid value, nothing to change, a change to the account, currency, type or asset of a linked transfer leg (or the quantity of a security transfer, or the fxRate of a cross-currency cash transfer; unlink the pair first with unlink_transfer_activities), or a void of a draft, a pending activity, or one leg of a linked transfer whose legs differ in status. Up to 100 rows. splitReview reports removed splits and whether existing category assignments are retained and may apply, including linked legs, without disclosing category details. Copy splitReview unchanged into the confirmed commit. Show the preview to the user, then apply the confirmed rows with commit_activity_updates."
     }
 
     fn input_schema(&self) -> Value {
@@ -997,6 +1013,7 @@ mod tests {
     /// A BTC transfer in recorded before its cost was known.
     fn btc_transfer_in() -> Activity {
         Activity {
+            description: None,
             id: "btc-in".to_string(),
             account_id: "wallet".to_string(),
             asset_id: Some("btc-asset".to_string()),
@@ -1202,6 +1219,26 @@ mod tests {
         let blank =
             update_for(json!({ "activityId": "btc-in", "notes": "  " }), &existing).unwrap();
         assert_eq!(blank.notes, Some(None));
+        let mut described = existing.clone();
+        described.description = Some("SEPA STACKINSAT".to_string());
+        for (patch, sent, proposed) in [
+            (json!({ "notes": "x" }), None, json!("SEPA STACKINSAT")),
+            (json!({ "description": null }), Some(""), Value::Null),
+            (
+                json!({ "description": " Edited " }),
+                Some("Edited"),
+                json!("Edited"),
+            ),
+        ] {
+            let mut row = patch;
+            row["activityId"] = json!("btc-in");
+            let mut preview = previewed(described.clone());
+            preview.update = update_for(row, &described).unwrap();
+            assert_eq!(preview.update.description.as_deref(), sent);
+            let fields = proposed_fields(&preview);
+            let field = fields.iter().find(|(name, _)| *name == "description");
+            assert_eq!(field.map(|(_, value)| value), Some(&proposed));
+        }
         assert!(update_for(json!({ "activityId": "btc-in", "assetId": " " }), &existing).is_err());
         for invalid in ["", "EURO", "E1R"] {
             assert!(

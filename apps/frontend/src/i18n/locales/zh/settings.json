@@ -82,6 +82,7 @@
   "accounts_operations_edit": "编辑",
   "accounts_delete_title": "确定要删除此账户及相关活动吗？",
   "accounts_delete_description": "此操作无法撤销。",
+  "accounts_broker_delete_description": "券商同步会按券商提供的历史记录重新添加此账户。如需彻底移除，请在 Connect 中将其排除同步。",
   "accounts_form_update_title": "更新账户",
   "accounts_form_add_title": "添加账户",
   "accounts_form_update_description": "更新账户信息",
@@ -563,13 +564,19 @@
     "form_archive_label": "归档此账户",
     "form_archive_hint": "——从投资组合中移除，可稍后恢复",
     "mode_switch_title": "切换到交易模式",
-    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照将被删除。",
+    "mode_switch_description": "您的账户价值和表现历史将完全根据交易重新构建。现有的持仓快照会保留，但在账户按交易跟踪期间不会使用；切换回持仓模式后会再次使用。",
     "mode_switch_checklist_title": "请确保您的交易记录完整",
     "mode_switch_checklist_recorded": "所有买入、卖出、存入和取出均已记录",
     "mode_switch_checklist_accurate": "日期、数量和价格均准确无误",
     "mode_switch_checklist_gaps": "历史记录的空缺将导致余额和收益不正确",
     "mode_switch_keep_holdings": "保留持仓",
-    "mode_switch_confirm": "切换到交易"
+    "mode_switch_confirm": "切换到交易",
+    "form_institution_none": "无机构",
+    "form_institution_new": "新建机构…",
+    "form_institution_add": "添加",
+    "form_institution_synced": "由已连接的券商设置。",
+    "form_institution_create_failed": "无法创建机构。",
+    "form_institution_hint": "账户没有自己的 Logo 时，将显示机构的 Logo。"
   },
   "limits": {
     "day_left": "剩余 {{days}} 天"
@@ -1010,8 +1017,8 @@
     "back_to_settings": "返回设置",
     "back_to_tracker": "返回支出跟踪器",
     "breadcrumb_aria": "面包屑导航",
-    "import_prompt": "有信用卡或银行的 CSV 吗？导入历史活动以初始化跟踪器。",
-    "import_csv": "导入 CSV",
+    "import_prompt": "有信用卡或银行的 CSV 或 Excel 文件吗？导入历史活动以初始化跟踪器。",
+    "import_csv": "从文件导入",
     "section_sources": "来源",
     "section_sources_meta": "哪些账户提供数据给跟踪器",
     "section_budgets": "预算",
@@ -1019,7 +1026,7 @@
     "section_taxonomy": "分类法",
     "section_taxonomy_meta": "交易如何分类",
     "section_automation": "自动化",
-    "section_automation_meta": "按交易名称模式自动标记活动",
+    "section_automation_meta": "按文本或收款方自动标记活动",
     "module": {
       "tracker_status_aria": "跟踪器状态",
       "tracking_active": "跟踪已激活",
@@ -1117,10 +1124,10 @@
     "rules_overview": {
       "title": "分类规则",
       "load_error": "规则无法加载。",
-      "empty_description": "按交易名称模式自动标记交易。",
+      "empty_description": "按文本或收款方自动标记交易。",
       "setup_cta": "设置规则",
       "open_aria": "打开分类规则",
-      "description": "管理将商家名称匹配到类别的正则表达式模式。",
+      "description": "管理按文本或收款方标记交易的规则。",
       "stat_total": "规则总数",
       "stat_regions": "已安装的地区",
       "stat_custom": "自定义规则",
@@ -1209,7 +1216,7 @@
     },
     "rules": {
       "heading": "分类规则",
-      "text": "按交易名称模式自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
+      "text": "按文本或收款方自动标记活动。当多条规则匹配时，优先级较高的一条生效。",
       "load_error": "规则无法加载。",
       "rerun": "重新运行规则",
       "rerun_uncategorized": "对未分类项分类",
@@ -1832,7 +1839,9 @@
       "events_onUpdateError": "监测投资组合更新错误",
       "events_onSyncStart": "监测行情同步开始",
       "events_onSyncComplete": "监测行情同步完成",
-      "network_request": "发送代理网络请求"
+      "network_request": "发送代理网络请求",
+      "external-links_openExternal": "在浏览器中打开页面",
+      "external-links_startRedirectFlow": "打开登录页面并接收结果"
     },
     "categories": {
       "accounts": {
@@ -1914,6 +1923,10 @@
       "network": {
         "name": "网络访问",
         "description": "通过主机网络代理访问已声明的外部 HTTPS 主机"
+      },
+      "external-links": {
+        "name": "外部链接",
+        "description": "在浏览器中打开页面并接收在其中开始的登录结果，仅限已批准的网络主机"
       }
     }
   },

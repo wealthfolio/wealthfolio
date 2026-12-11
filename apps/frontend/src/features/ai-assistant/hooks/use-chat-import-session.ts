@@ -6,8 +6,9 @@ import {
   checkActivitiesImport,
   createAsset,
   importActivities,
+  linkAccountTemplate,
   logger,
-  parseCsv,
+  parseStatement,
   previewImportAssets,
   saveAccountImportMapping,
   updateToolResult,
@@ -20,7 +21,8 @@ import type {
   ImportMappingData,
   NewAsset,
   ParseConfig,
-  ParsedCsvResult,
+  ParsedStatement,
+  StatementMapping,
 } from "@/lib/types";
 import type { DraftActivity, DraftActivityStatus } from "@/pages/activity/import/context";
 import {
@@ -28,12 +30,19 @@ import {
   buildImportAssetCandidateFromDraft,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
-import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import { validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import { interpretStatementDrafts } from "@/pages/activity/import/utils/statement-drafts";
+import {
+  importerFieldMappings,
+  templateForImporter,
+} from "@/pages/activity/import/utils/statement-importers";
+import { ImportType } from "@/lib/types";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
   getActivityImportProfileForImportContext,
   getActivityImportProfileForAccountType,
   getActivityImportProfileForResolvedAccountIds,
+  isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
   sanitizeImportMappingForProfile,
   type ActivityImportProfile,
@@ -234,8 +243,22 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
 
 /**
  * Wrap a string of CSV content as a File so it flows through the existing
- * `parseCsv` adapter (which expects a File to cover both tauri + web paths).
+ * `parseStatement` adapter (which expects a File to cover both tauri + web paths).
  */
+/** The parts of a chat import's mapping the statement interpreter reads. */
+function statementMapping(
+  mapping: ImportMappingData,
+  importProfile: ActivityImportProfile,
+): StatementMapping {
+  return {
+    fieldMappings: mapping.fieldMappings,
+    activityMappings: mapping.activityMappings,
+    symbolMappings: mapping.symbolMappings,
+    symbolMappingMeta: mapping.symbolMappingMeta ?? {},
+    ignoreAssetFields: isTransactionImportProfile(importProfile),
+  };
+}
+
 function csvStringAsFile(csvContent: string, name = "import.csv"): File {
   return new File([csvContent], name, { type: "text/csv" });
 }
@@ -372,9 +395,16 @@ function applyBackendValidation(
   validated: ActivityImport[],
   accountTypeById: Map<string, string>,
 ): DraftActivity[] {
+  // The first result per line, as `find` would pick, without a scan per draft.
+  const validatedByLine = new Map<ActivityImport["lineNumber"], ActivityImport>();
+  for (const result of validated) {
+    if (!validatedByLine.has(result.lineNumber)) {
+      validatedByLine.set(result.lineNumber, result);
+    }
+  }
   return drafts.map((draft) => {
     const localValidation = validateDraft(draft, accountTypeById);
-    const backendResult = validated.find((v) => v.lineNumber === draft.rowIndex + 1);
+    const backendResult = validatedByLine.get(draft.rowIndex + 1);
     if (!backendResult) {
       return {
         ...draft,
@@ -477,11 +507,24 @@ function buildActivitiesToValidate(
             (draft.status === "duplicate" && !!draft.forceImport),
           lineNumber: draft.rowIndex + 1,
           comment: draft.comment,
+          description: draft.description,
+          payee: draft.payee,
           fxRate: draft.fxRate,
           subtype: draft.subtype,
           forceImport: draft.forceImport ?? false,
+          sourceRecordId: draft.sourceRecordId,
         }) satisfies Partial<ActivityImport>,
     ) as ActivityImport[];
+}
+
+/**
+ * Rows sent to the check and the import, as the import wizard sends them:
+ * duplicates too. A stored activity matches at most one incoming row, the
+ * first in file order, so leaving out the row that matched it would let a
+ * later row take that match and be skipped.
+ */
+function isDraftInImportBatch(draft: DraftActivity): boolean {
+  return isImportableDraft(draft) || draft.status === "duplicate";
 }
 
 function computeStats(drafts: DraftActivity[]): ChatImportStats {
@@ -644,7 +687,7 @@ export function useChatImportSession({
         // The tool already moved skipTopRows to the row holding the mapped headers.
         const parseConfig = normalizeParseConfig(mapping.parseConfig);
         const csvFile = csvStringAsFile(mapping.csvContent);
-        const parsed: ParsedCsvResult = await parseCsv(csvFile, parseConfig);
+        const parsed: ParsedStatement = await parseStatement(csvFile, parseConfig);
         if (cancelled) return;
 
         const aiFieldMappings = (applied.fieldMappings ?? {}) as Record<string, unknown>;
@@ -658,8 +701,11 @@ export function useChatImportSession({
         });
         const hits = countFieldMappingHits(aiFieldMappings, parsed.headers, importProfile);
 
-        const effectiveFieldMappings: Record<string, string | string[]> =
-          hits >= 2
+        // A built-in importer reads every column; only its account and type
+        // columns are kept, for review.
+        const effectiveFieldMappings: Record<string, string | string[]> = mapping.importer
+          ? importerFieldMappings(mapping.importer)
+          : hits >= 2
             ? computeFieldMappings(
                 parsed.headers,
                 aiFieldMappings as Record<string, string | string[]>,
@@ -693,22 +739,23 @@ export function useChatImportSession({
         );
         effectiveMappingRef.current = effectiveMapping;
 
-        const drafts = createDraftActivities(
-          parsed.rows,
-          parsed.headers,
-          {
-            fieldMappings: effectiveMapping.fieldMappings,
-            activityMappings: effectiveMapping.activityMappings,
-            symbolMappings: effectiveMapping.symbolMappings,
-            accountMappings: effectiveMapping.accountMappings ?? {},
-            symbolMappingMeta: effectiveMapping.symbolMappingMeta ?? {},
-          },
+        const drafts = await interpretStatementDrafts(
+          csvFile,
           effectiveParseConfig,
-          accountId,
-          validAccountIds,
-          accountTypeById,
-          { importProfile },
+          statementMapping(effectiveMapping, importProfile),
+          {
+            parsedRows: parsed.rows,
+            headers: parsed.headers,
+            fieldMappings: effectiveMapping.fieldMappings,
+            accountMappings: effectiveMapping.accountMappings ?? {},
+            defaultCurrency: effectiveParseConfig.defaultCurrency,
+            defaultAccountId: accountId,
+            validAccountIds,
+            accountTypeById,
+          },
+          mapping.importer,
         );
+        if (cancelled) return;
 
         if (drafts.length === 0) {
           dispatch({
@@ -917,16 +964,19 @@ export function useChatImportSession({
             const parseConfig = normalizeParseConfig(
               sourceMapping.parseConfig ?? current.parseConfig,
             );
-            const parsed = await parseCsv(csvStringAsFile(current.csvContent), parseConfig);
+            const csvFile = csvStringAsFile(current.csvContent);
+            const parsed = await parseStatement(csvFile, parseConfig);
             const accountMappings = normalizeAccountMappings(
               sourceMapping.accountMappings ?? {},
               current.availableAccounts,
             );
-            const fieldMappings = computeFieldMappings(
-              parsed.headers,
-              sourceMapping.fieldMappings as Record<string, string | string[]>,
-              nextProfile,
-            );
+            const fieldMappings = current.importer
+              ? importerFieldMappings(current.importer)
+              : computeFieldMappings(
+                  parsed.headers,
+                  sourceMapping.fieldMappings as Record<string, string | string[]>,
+                  nextProfile,
+                );
             const effectiveParseConfig = {
               ...parseConfig,
               dateFormat: parsed.detectedConfig.dateFormat ?? parseConfig.dateFormat ?? "auto",
@@ -956,21 +1006,21 @@ export function useChatImportSession({
             );
             effectiveMappingRef.current = effectiveMapping;
 
-            nextDrafts = createDraftActivities(
-              parsed.rows,
-              parsed.headers,
-              {
-                fieldMappings: effectiveMapping.fieldMappings,
-                activityMappings: effectiveMapping.activityMappings,
-                symbolMappings: effectiveMapping.symbolMappings,
-                accountMappings: effectiveMapping.accountMappings ?? {},
-                symbolMappingMeta: effectiveMapping.symbolMappingMeta ?? {},
-              },
+            nextDrafts = await interpretStatementDrafts(
+              csvFile,
               effectiveParseConfig,
-              accountId,
-              validAccountIds,
-              state.accountTypeById,
-              { importProfile: nextProfile },
+              statementMapping(effectiveMapping, nextProfile),
+              {
+                parsedRows: parsed.rows,
+                headers: parsed.headers,
+                fieldMappings: effectiveMapping.fieldMappings,
+                accountMappings: effectiveMapping.accountMappings ?? {},
+                defaultCurrency: effectiveParseConfig.defaultCurrency,
+                defaultAccountId: accountId,
+                validAccountIds,
+                accountTypeById: state.accountTypeById,
+              },
+              current.importer,
             );
             if (!nextProfile.assetResolutionEnabled) {
               shouldClearPreview = true;
@@ -1027,19 +1077,16 @@ export function useChatImportSession({
       // Step 1: re-run backend validation on importable drafts so we catch
       // any issues the local-only validateDraft missed (quoteCcy, asset
       // resolution, duplicates, etc.).
-      const locallyImportable = state.drafts.filter(
-        (d) =>
-          d.status === "valid" ||
-          d.status === "warning" ||
-          (d.status === "duplicate" && d.forceImport),
-      );
-      if (locallyImportable.length === 0) {
+      if (!state.drafts.some(isImportableDraft)) {
         dispatch({ type: "ERROR", payload: { key: "ai:importSessionErrors.nothing" } });
         return;
       }
 
       const defaultCurrency = current.parseConfig.defaultCurrency ?? "USD";
-      const toValidate = buildActivitiesToValidate(locallyImportable, defaultCurrency);
+      const toValidate = buildActivitiesToValidate(
+        state.drafts.filter(isDraftInImportBatch),
+        defaultCurrency,
+      );
       const validated = await checkActivitiesImport({ activities: toValidate });
 
       // Merge backend results back so the grid reflects the latest state.
@@ -1048,13 +1095,8 @@ export function useChatImportSession({
 
       // Step 2: filter again after backend validation — only import rows the
       // backend also considers valid.
-      const confirmedDrafts = mergedDrafts.filter(
-        (d) =>
-          d.status === "valid" ||
-          d.status === "warning" ||
-          (d.status === "duplicate" && d.forceImport),
-      );
-      if (confirmedDrafts.length === 0) {
+      const confirmedDrafts = mergedDrafts.filter(isDraftInImportBatch);
+      if (!confirmedDrafts.some(isImportableDraft)) {
         dispatch({
           type: "ERROR",
           payload: { key: "ai:importSessionErrors.allInvalid" },
@@ -1076,7 +1118,7 @@ export function useChatImportSession({
       }
 
       for (const draft of confirmedDrafts) {
-        if (draft.assetId) {
+        if (draft.assetId || !isImportableDraft(draft)) {
           continue;
         }
         const key = draft.importAssetKey || draft.assetCandidateKey;
@@ -1141,7 +1183,16 @@ export function useChatImportSession({
       invalidateSpendingCaches(queryClient);
 
       // Step 4: success path — save template + persist tool result.
-      if (state.accountId) {
+      // A file a built-in importer read links the account to the importer's
+      // template, as picking it in the import wizard does; no mapping is saved.
+      const importerTemplateId = current.importer && templateForImporter(current.importer);
+      if (state.accountId && importerTemplateId) {
+        try {
+          await linkAccountTemplate(state.accountId, importerTemplateId, ImportType.ACTIVITY);
+        } catch (err) {
+          logger.error("Failed to link the importer's template:", err);
+        }
+      } else if (state.accountId) {
         try {
           const accountName =
             current.availableAccounts.find((a) => a.id === state.accountId)?.name ?? "";

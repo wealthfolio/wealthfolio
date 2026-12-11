@@ -456,8 +456,25 @@ function useImportReviewColumns({
         meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
       },
 
-      // === Notes ===
-      // 14. Comment
+      // === Text ===
+      {
+        id: "payee",
+        accessorKey: "payee",
+        header: t("activity:import.columns.payee"),
+        size: 200,
+        enableSorting: false,
+        meta: { cell: { variant: "short-text" } },
+      },
+      // 14. The statement's text
+      {
+        id: "description",
+        accessorKey: "description",
+        header: t("activity:import.columns.description"),
+        size: 260,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
+      // 15. Comment (the user's notes)
       {
         id: "comment",
         accessorKey: "comment",
@@ -724,6 +741,8 @@ export function ImportReviewGrid({
             "subtype",
             "isExternal",
             "accountId",
+            "payee",
+            "description",
             "comment",
           ];
 

@@ -18,6 +18,9 @@ import type {
   ImportMappingData,
   ImportTemplateScope,
   NewAsset,
+  StatementAccount,
+  StatementFormat,
+  UnsupportedStatement,
 } from "@/lib/types";
 import {
   applyAssetResolution,
@@ -109,6 +112,11 @@ export interface DraftActivity {
   fee?: string | null;
   tax?: string | null;
   accountId: string;
+  /** The other party's name as the source gives it. */
+  payee?: string;
+  /** The source's statement text, stored as the activity's description. */
+  description?: string;
+  /** The user's notes. */
   comment?: string;
   subtype?: string;
   fxRate?: string | null;
@@ -116,6 +124,18 @@ export interface DraftActivity {
   isExternal?: boolean;
   /** Draft-only provenance used to safely recompute an inferred credit boundary. */
   boundaryInference?: "expense-reversal";
+  /** The statement's own id for the row (an OFX FITID scoped to its account). */
+  sourceRecordId?: string;
+  /**
+   * The id of the earlier record this one corrects or deletes. Corrections
+   * aren't applied, so the draft stays a review error until it is skipped.
+   */
+  correctionOf?: string;
+  /**
+   * The type the file states for a row the importer left without one, such
+   * as an action it doesn't import; review names it.
+   */
+  typeInFile?: string;
 
   isin?: string;
 
@@ -174,17 +194,28 @@ export interface ImportState {
   step: ImportStep;
   stepOrder: ImportStep[];
   file: File | null;
+  /** Set when the file is a typed statement (OFX) rather than a CSV. */
+  statementFormat: StatementFormat | null;
   parseConfig: ParseConfig;
   headers: string[];
   parsedRows: string[][];
   // Indexes into parsedRows left out of this import in Mapping; not part of the template
   skippedRowIndexes: number[];
+  // Built-in importers that recognize the parsed file
+  detectedImporters: string[];
+  // A built-in importer source's other export, which no importer reads
+  unsupportedStatement: UnsupportedStatement | null;
+  // A typed statement's accounts, as the parse reports them
+  statementAccounts: StatementAccount[];
   mapping: ImportMappingData | null;
   draftActivities: DraftActivity[];
   assetPreviewItems: ImportAssetPreviewItem[];
   pendingImportAssets: Record<string, PendingImportAsset>;
   selectedTemplateId: string | null;
   selectedTemplateScope: ImportTemplateScope | null;
+  /** The selected template is an importer picked for the file, by detection or
+   * the account's link, not by the user; it follows the file. */
+  selectedTemplateAutomatic: boolean;
   suppressLinkedTemplate: boolean;
   duplicates: Record<string, string>; // idempotencyKey -> existingActivityId
   importResult: ImportResult | null;
@@ -220,16 +251,21 @@ const INITIAL_STATE: ImportState = {
   step: "upload",
   stepOrder: ["upload", "mapping", "assets", "review", "confirm", "result"],
   file: null,
+  statementFormat: null,
   parseConfig: defaultParseConfig,
   headers: [],
   parsedRows: [],
   skippedRowIndexes: [],
+  detectedImporters: [],
+  unsupportedStatement: null,
+  statementAccounts: [],
   mapping: null,
   draftActivities: [],
   assetPreviewItems: [],
   pendingImportAssets: {},
   selectedTemplateId: null,
   selectedTemplateScope: null,
+  selectedTemplateAutomatic: false,
   suppressLinkedTemplate: false,
   duplicates: {},
   importResult: null,
@@ -250,9 +286,19 @@ const INITIAL_STATE: ImportState = {
 
 export type ImportAction =
   | { type: "SET_FILE"; payload: File }
+  | { type: "SET_STATEMENT_FORMAT"; payload: StatementFormat | null }
   | { type: "SET_ACCOUNT_ID"; payload: string }
   | { type: "SET_PARSE_CONFIG"; payload: Partial<ParseConfig> }
-  | { type: "SET_PARSED_DATA"; payload: { headers: string[]; rows: string[][] } }
+  | {
+      type: "SET_PARSED_DATA";
+      payload: {
+        headers: string[];
+        rows: string[][];
+        detectedImporters?: string[];
+        unsupportedStatement?: UnsupportedStatement;
+        statementAccounts?: StatementAccount[];
+      };
+    }
   | { type: "SET_SKIPPED_ROWS"; payload: number[] }
   | { type: "SET_MAPPING"; payload: ImportMappingData }
   | { type: "SET_DRAFT_ACTIVITIES"; payload: DraftActivity[] }
@@ -272,7 +318,7 @@ export type ImportAction =
   | { type: "CLEAR_PENDING_IMPORT_ASSETS" }
   | {
       type: "SET_SELECTED_TEMPLATE";
-      payload: { id: string | null; scope: ImportTemplateScope | null };
+      payload: { id: string | null; scope: ImportTemplateScope | null; automatic: boolean };
     }
   | { type: "SET_SUPPRESS_LINKED_TEMPLATE"; payload: boolean }
   | { type: "SET_DUPLICATES"; payload: Record<string, string> }
@@ -284,7 +330,7 @@ export type ImportAction =
   | { type: "PREV_STEP" }
   | { type: "SET_IS_VALIDATING"; payload: boolean }
   | { type: "SET_VALIDATION_ERROR"; payload: ImportValidationError | null }
-  | { type: "MARK_VALIDATED"; payload: number }
+  | { type: "MARK_VALIDATED"; payload: number | null }
   | {
       type: "START_ASSET_PREVIEW";
       payload: { revision: number; retry: boolean; progress: AssetPreviewProgress };
@@ -381,7 +427,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
 
   switch (action.type) {
     case "SET_FILE":
-      return { ...state, file: action.payload };
+      return { ...state, file: action.payload, statementFormat: null };
+
+    case "SET_STATEMENT_FORMAT":
+      return { ...state, statementFormat: action.payload };
 
     case "SET_ACCOUNT_ID":
       return { ...state, accountId: action.payload };
@@ -399,6 +448,9 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         parsedRows: action.payload.rows,
         // A new parse can renumber rows, so skips from the old rows no longer apply
         skippedRowIndexes: [],
+        detectedImporters: action.payload.detectedImporters ?? [],
+        unsupportedStatement: action.payload.unsupportedStatement ?? null,
+        statementAccounts: action.payload.statementAccounts ?? [],
       };
 
     case "SET_SKIPPED_ROWS":
@@ -468,7 +520,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         draftActivities: state.draftActivities.map((draft) =>
           indexSet.has(draft.rowIndex) ? { ...draft, ...updates } : draft,
         ),
-        // draftRevision intentionally NOT incremented — skip/unskip doesn't invalidate validation
+        // Skipping or unskipping needs a new check, as for a single row:
+        // unskipped rows come back unchecked, and skipping a row can change
+        // which rows are duplicates of others. "Import anyway" keeps it.
+        ...(updates.status !== undefined ? { draftRevision: state.draftRevision + 1 } : {}),
       };
     }
 
@@ -498,6 +553,7 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         ...state,
         selectedTemplateId: action.payload.id,
         selectedTemplateScope: action.payload.scope,
+        selectedTemplateAutomatic: action.payload.automatic,
       };
 
     case "SET_SUPPRESS_LINKED_TEMPLATE":
@@ -747,8 +803,11 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
                 isValid: draft.status === "valid" || draft.status === "warning",
                 lineNumber: draft.rowIndex + 1,
                 comment: draft.comment,
+                description: draft.description,
+                payee: draft.payee,
                 fxRate: draft.fxRate,
                 subtype: draft.subtype,
+                sourceRecordId: draft.sourceRecordId,
               }) satisfies Partial<ActivityImport>,
           ) as ActivityImport[];
 
@@ -759,8 +818,15 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
             return { ok: false, hasErrors: false };
           }
 
+          // The first result per line, as `find` would pick, without a scan per draft.
+          const validatedByLine = new Map<ActivityImport["lineNumber"], ActivityImport>();
+          for (const result of validated) {
+            if (!validatedByLine.has(result.lineNumber)) {
+              validatedByLine.set(result.lineNumber, result);
+            }
+          }
           updatedDrafts = drafts.map((draft) => {
-            const backendResult = validated.find((v) => v.lineNumber === draft.rowIndex + 1);
+            const backendResult = validatedByLine.get(draft.rowIndex + 1);
             if (!backendResult) {
               return {
                 ...draft,

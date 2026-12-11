@@ -256,11 +256,16 @@ impl PortfolioRepositoryTrait for PortfolioRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::AccountRepository;
     use crate::db::{
         create_pool, get_connection, run_migrations, write_actor::spawn_writer, TestDir,
     };
+    use crate::schema::sync_outbox;
+    use crate::sync::app_sync::AppSyncRepository;
     use diesel::sql_query;
     use diesel::sql_types::{Bool, Text};
+    use wealthfolio_core::accounts::{AccountRepositoryTrait, NewAccount, TrackingMode};
+    use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 
     fn setup() -> (PortfolioRepository, TestDir) {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
@@ -305,5 +310,145 @@ mod tests {
         let ids = repo.resolve_account_ids(&AccountScope::All).unwrap();
 
         assert_eq!(ids, vec!["active", "hidden"]);
+    }
+
+    type ReplayEvent = (
+        SyncEntity,
+        String,
+        SyncOperation,
+        String,
+        String,
+        i64,
+        serde_json::Value,
+    );
+
+    fn outbox_events(repo: &PortfolioRepository) -> Vec<ReplayEvent> {
+        let mut conn = get_connection(&repo.pool).unwrap();
+        sync_outbox::table
+            .select((
+                sync_outbox::entity,
+                sync_outbox::entity_id,
+                sync_outbox::op,
+                sync_outbox::event_id,
+                sync_outbox::payload,
+            ))
+            .order(sync_outbox::created_at.asc())
+            .load::<(String, String, String, String, String)>(&mut conn)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+            .map(|(seq, (entity, entity_id, op, event_id, payload))| {
+                (
+                    serde_json::from_value(serde_json::Value::String(entity)).unwrap(),
+                    entity_id,
+                    serde_json::from_value(serde_json::Value::String(op)).unwrap(),
+                    event_id,
+                    "2099-01-01T00:00:00Z".to_string(),
+                    seq as i64 + 1,
+                    serde_json::from_str(&payload).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    async fn create_broker_account(repo: &PortfolioRepository) -> String {
+        AccountRepository::new(repo.pool.clone(), repo.writer.clone())
+            .create(NewAccount {
+                id: None,
+                name: "Brokerage".to_string(),
+                account_type: "SECURITIES".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: Some("SNAPTRADE".to_string()),
+                provider_account_id: Some("broker-1".to_string()),
+                is_archived: false,
+                tracking_mode: TrackingMode::Holdings,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn portfolio_membership_of_a_broker_account_reaches_the_paired_device() {
+        // Each device's broker sync creates its own copy of the broker account.
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let broker_account = create_broker_account(&sender).await;
+        create_broker_account(&receiver).await;
+        // Broker account creates don't sync: older devices would make a second copy.
+        assert!(outbox_events(&sender).is_empty());
+
+        let portfolio = sender
+            .create(NewPortfolio {
+                name: "Family".to_string(),
+                description: None,
+                sort_order: 0,
+                account_ids: vec![broker_account],
+            })
+            .await
+            .unwrap();
+        AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone())
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            receiver
+                .resolve_account_ids(&AccountScope::Portfolio {
+                    portfolio_id: portfolio.id.clone(),
+                })
+                .unwrap(),
+            portfolio.account_ids
+        );
+    }
+
+    #[tokio::test]
+    async fn portfolio_membership_of_a_reimported_broker_account_reaches_the_paired_device() {
+        let (sender, _sender_dir) = setup();
+        let (receiver, _receiver_dir) = setup();
+        let deleted = create_broker_account(&sender).await;
+        create_broker_account(&receiver).await;
+        AccountRepository::new(sender.pool.clone(), sender.writer.clone())
+            .delete(&deleted)
+            .await
+            .unwrap();
+        let receiver_sync = AppSyncRepository::new(receiver.pool.clone(), receiver.writer.clone());
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        // Broker sync re-imports the deleted account on both devices.
+        let reimported = create_broker_account(&sender).await;
+        assert_eq!(create_broker_account(&receiver).await, reimported);
+
+        let portfolio = sender
+            .create(NewPortfolio {
+                name: "Family".to_string(),
+                description: None,
+                sort_order: 0,
+                account_ids: vec![reimported],
+            })
+            .await
+            .unwrap();
+        receiver_sync
+            .apply_remote_events_lww_batch(outbox_events(&sender))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            receiver
+                .resolve_account_ids(&AccountScope::Portfolio {
+                    portfolio_id: portfolio.id.clone(),
+                })
+                .unwrap(),
+            portfolio.account_ids
+        );
     }
 }

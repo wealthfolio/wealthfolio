@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import enHealth from "@/i18n/locales/en/health.json";
 import frHealth from "@/i18n/locales/fr/health.json";
 import type { EngineActivityIssue } from "@/lib/types";
-import { translateActivityReason } from "./translate-issue";
+import enSettings from "@/i18n/locales/en/settings.json";
+import frSettings from "@/i18n/locales/fr/settings.json";
+import { translateActivityReason, translateIssueText } from "./translate-issue";
 
 const activity = (code: string, params?: Record<string, string>): EngineActivityIssue => ({
   activityId: "buy-1",
@@ -18,7 +20,10 @@ async function translator(language = "en") {
   const instance = createInstance();
   await instance.init({
     lng: language,
-    resources: { en: { health: enHealth }, fr: { health: frHealth } },
+    resources: {
+      en: { health: enHealth, settings: enSettings },
+      fr: { health: frHealth, settings: frSettings },
+    },
   });
   return instance.getFixedT(language);
 }
@@ -82,4 +87,34 @@ describe("activity reason translations", () => {
       );
     },
   );
+});
+
+describe("turned-off provider issue", () => {
+  const issue = (count: number, providerId: string, provider: string) => ({
+    code: "quote_sync_provider_off",
+    params: { count, symbol: "119551", provider, providerId },
+    title: "fallback title",
+    message: "fallback message",
+  });
+
+  it("names the asset for one and counts them for more", async () => {
+    const t = await translator();
+    expect(translateIssueText(t, issue(1, "AMFI", "AMFI"), "title")).toBe(
+      "AMFI is turned off for 119551",
+    );
+    expect(translateIssueText(t, issue(2, "AMFI", "AMFI"), "title")).toBe(
+      "AMFI is turned off for 2 assets",
+    );
+  });
+
+  it("uses the provider name Market data settings shows", async () => {
+    const t = await translator("fr");
+    const message = translateIssueText(
+      t,
+      issue(1, "US_TREASURY_CALC", enSettings.market_data_page.us_treasury_name),
+      "message",
+    );
+    expect(message).toContain(frSettings.market_data_page.us_treasury_name);
+    expect(message).not.toContain(enSettings.market_data_page.us_treasury_name);
+  });
 });

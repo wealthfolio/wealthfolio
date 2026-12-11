@@ -453,7 +453,18 @@ get_asset_taxonomy_assignments
 get_portfolios
 get_net_worth
 get_contribution_limits
+get_allocation_drift
 ```
+
+`get_allocation_drift` compares each non-archived allocation target with the
+current holdings of the accounts the target covers, through the same
+`DriftServiceTrait` call as the app's targets page; the target's accounts come
+from `AllocationTarget::account_scope`, resolved for holdings. Hosts that do not
+expose the allocation target and drift services on `AgentEnvironment` report
+that the tool is unavailable. Holding-level drift needs a `targetId`, so one
+call stays bounded. Without a `targetId`, a target whose drift cannot be
+computed is reported in `failedTargets` with the reason and the other targets
+are still returned; a target asked for by id fails the call instead.
 
 `get_health_status` reads the Health Center's cached status. With
 `refresh: true` it first runs the full checks through
@@ -1050,7 +1061,8 @@ Read scopes:
 ```text
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
-                         get_valuation_history, get_income, get_net_worth,
+                         get_allocation_drift, get_valuation_history,
+                         get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,
                          get_exchange_rates
@@ -1086,7 +1098,10 @@ classification:suggest   prepare_asset_classification
 classification:write     commit_asset_classification_draft
                          (also requires classification:suggest)
 spending:write           commit_categorization_rule, commit_transaction_categories,
-                         rerun_categorization_rules (also requires spending:read)
+                         rerun_categorization_rules, commit_transaction_payees,
+                         commit_payee_suggestions, commit_payee_change,
+                         commit_recurring_payment_change
+                         (also requires spending:read)
 budget:write             budget management (also requires spending:read;
                          independent of spending:write)
 market-data:write        prepare_quote_import, commit_quote_import,

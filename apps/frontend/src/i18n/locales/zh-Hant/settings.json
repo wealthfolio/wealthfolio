@@ -82,6 +82,7 @@
   "accounts_operations_edit": "編輯",
   "accounts_delete_title": "確定要刪除此帳戶與相關交易紀錄嗎？",
   "accounts_delete_description": "此操作無法復原。",
+  "accounts_broker_delete_description": "券商同步會依券商提供的歷史記錄重新加入此帳戶。如需徹底移除，請在 Connect 中將其排除同步。",
   "accounts_form_update_title": "更新帳戶",
   "accounts_form_add_title": "新增帳戶",
   "accounts_form_update_description": "更新帳戶資訊",
@@ -563,13 +564,19 @@
     "form_archive_label": "封存此帳戶",
     "form_archive_hint": "從投資組合中移除，之後仍可還原",
     "mode_switch_title": "切換到交易模式",
-    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會被刪除。",
+    "mode_switch_description": "帳戶價值與績效歷史將完全根據交易重新建置，現有的持有部位快照會保留，但在帳戶按交易追蹤期間不會使用；切換回持有部位模式後會再次使用。",
     "mode_switch_checklist_title": "請確認交易紀錄完整",
     "mode_switch_checklist_recorded": "所有買入、賣出、存入與提領都已記錄",
     "mode_switch_checklist_accurate": "日期、數量與價格都正確無誤",
     "mode_switch_checklist_gaps": "歷史紀錄若有缺漏，餘額與報酬可能不正確",
     "mode_switch_keep_holdings": "保留持有部位",
-    "mode_switch_confirm": "切換到交易"
+    "mode_switch_confirm": "切換到交易",
+    "form_institution_none": "無機構",
+    "form_institution_new": "新增機構…",
+    "form_institution_add": "新增",
+    "form_institution_synced": "由已連線的券商設定。",
+    "form_institution_create_failed": "無法建立機構。",
+    "form_institution_hint": "帳戶沒有自己的 Logo 時，會顯示機構的 Logo。"
   },
   "limits": {
     "day_left": "剩餘 {{days}} 天"
@@ -1022,8 +1029,8 @@
     "back_to_settings": "回到設定",
     "back_to_tracker": "回到支出追蹤器",
     "breadcrumb_aria": "麵包屑導覽",
-    "import_prompt": "手上有信用卡或銀行的 CSV 嗎？匯入歷史交易紀錄，開始使用追蹤器。",
-    "import_csv": "匯入 CSV",
+    "import_prompt": "手上有信用卡或銀行的 CSV 或 Excel 檔案嗎？匯入歷史交易紀錄，開始使用追蹤器。",
+    "import_csv": "從檔案匯入",
     "section_sources": "來源",
     "section_sources_meta": "哪些帳戶提供資料給追蹤器",
     "section_budgets": "預算",
@@ -1031,7 +1038,7 @@
     "section_taxonomy": "分類法",
     "section_taxonomy_meta": "交易如何分類",
     "section_automation": "自動化",
-    "section_automation_meta": "依交易名稱模式自動標記交易紀錄",
+    "section_automation_meta": "依文字或收款方自動標記交易紀錄",
     "module": {
       "tracker_status_aria": "追蹤器狀態",
       "tracking_active": "追蹤已啟用",
@@ -1130,10 +1137,10 @@
     "rules_overview": {
       "title": "分類規則",
       "load_error": "規則無法載入。",
-      "empty_description": "按交易名稱模式自動標記交易。",
+      "empty_description": "按文字或收款方自動標記交易。",
       "setup_cta": "設定規則",
       "open_aria": "開啟分類規則",
-      "description": "管理將商家名稱比對到類別的正則表達式模式。",
+      "description": "管理依文字或收款方標記交易的規則。",
       "stat_total": "規則總數",
       "stat_regions": "已安裝的地區",
       "stat_custom": "自訂規則",
@@ -1226,7 +1233,7 @@
     },
     "rules": {
       "heading": "分類規則",
-      "text": "依交易名稱模式自動標記交易紀錄。多筆規則同時符合時，會套用優先順序較高的規則。",
+      "text": "依文字或收款方自動標記交易紀錄。多筆規則同時符合時，會套用優先順序較高的規則。",
       "load_error": "規則無法載入。",
       "rerun": "重新執行規則",
       "rerun_uncategorized": "對未分類項分類",
@@ -1859,7 +1866,9 @@
       "events_onUpdateError": "監測投資組合更新錯誤",
       "events_onSyncStart": "監測行情同步開始",
       "events_onSyncComplete": "監測行情同步完成",
-      "network_request": "傳送代理網路請求"
+      "network_request": "傳送代理網路請求",
+      "external-links_openExternal": "在瀏覽器中開啟頁面",
+      "external-links_startRedirectFlow": "開啟登入頁面並接收結果"
     },
     "categories": {
       "accounts": {
@@ -1941,6 +1950,10 @@
       "network": {
         "name": "網路存取",
         "description": "透過主機網路代理存取已宣告的外部 HTTPS 主機"
+      },
+      "external-links": {
+        "name": "外部連結",
+        "description": "在瀏覽器中開啟頁面並接收在其中開始的登入結果，僅限已核准的網路主機"
       }
     }
   },

@@ -1,0 +1,17 @@
+effective_date,effective_time,settlement_date,account_id,account_name,account_type,activity_type,activity_sub_type,description,direction,symbol,underlying symbol,name,currency,quantity,unit_price,commission,net_cash_amount
+2026-01-02,09:12:44,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,EFT,Deposit from linked bank,,,,,CAD,1500.00,,,1500.00
+2026-01-05,14:30:12,2026-01-06,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 10 shares of VFV,LONG,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,10,120.50,0,-1205.00
+2026-01-08,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 137.50 CAD to 100.00 USD,,,,,CAD,-137.50,,,-137.50
+2026-01-08,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 137.50 CAD to 100.00 USD,,,,,USD,100.00,,,100.00
+2026-01-12,15:45:00,2026-01-13,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 0.5 shares of AAPL,LONG,AAPL,AAPL,Apple Inc,USD,0.5,190.00,0,-95.00
+2026-01-15,08:00:00,,WK0000001CAD,My TFSA,TFSA,Dividend,-,Dividend from VFV,,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,4.20,,,4.20
+2026-01-15,08:00:00,,WK0000001CAD,My TFSA,TFSA,Dividend,-,Dividend from AAPL,,AAPL,AAPL,Apple Inc,USD,0.12,,,0.12
+2026-01-15,08:00:00,,WK0000001CAD,My TFSA,TFSA,Tax,NRT,Non-resident tax on AAPL dividend,,AAPL,AAPL,Apple Inc,USD,-0.02,,,-0.02
+2026-01-16,11:20:00,,WK0000002CAD,My RRSP,RRSP,MoneyMovement,EFT,Deposit from linked bank,,,,,CAD,2000.00,,,2000.00
+2026-01-19,13:05:31,2026-01-20,WK0000002CAD,My RRSP,RRSP,Trade,BUY,Bought 20 shares of ZWC,LONG,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,20,18.25,0,-365.00
+2026-01-20,06:30:00,,WK0000001CAD,My TFSA,TFSA,Interest,-,Interest earned,,,,,CAD,0.85,,,0.85
+2026-01-22,16:10:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,EFT,Withdrawal to linked bank,,,,,CAD,-200.00,,,-200.00
+2026-01-28,10:41:09,2026-01-29,WK0000001CAD,My TFSA,TFSA,Trade,SELL,Sold 2 shares of VFV,LONG,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,-2,125.00,0,250.00
+2026-01-30,00:00:00,,WK0000002CAD,My RRSP,RRSP,ReturnOfCapital,-,Return of capital ACB entry only,LONG,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,-1.50,,,-1.50
+2026-01-30,00:00:00,,WK0000002CAD,My RRSP,RRSP,NonCashDistribution,-,Non-cash distribution ACB entry only,LONG,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,2.25,,,2.25
+2026-01-31,07:00:00,,WK0000001CAD,My TFSA,TFSA,Dividend,-,Dividend from VFV,,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,1.10,,,1.10

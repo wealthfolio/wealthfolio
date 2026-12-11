@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity_assignments::ActivityTaxonomyAssignment;
 use crate::activity_splits::ActivitySplit;
+use crate::payees::{PayeeLinkState, PayeeSummary};
 use wealthfolio_core::activities::Activity;
 
 /// Filter for listing cash activities. All fields optional.
@@ -28,6 +29,12 @@ pub enum CashActivityStatusFilter {
     NeedsReview,
     Uncategorized,
     Categorized,
+    /// Spending and income whose payee was not found yet. One the user cleared
+    /// is not here.
+    NoPayee,
+    /// What needs the user: to review, uncategorized, or, once there are
+    /// payees, spending without one while another such row has the same text.
+    ToReview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +60,8 @@ pub enum SortDirection {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CashActivitySearchRequest {
-    /// Free-text search over notes (payee). Case-insensitive contains-match.
+    /// Free-text search over the notes, the description, the payee's name and
+    /// its imported name. Case-insensitive contains-match.
     pub search: Option<String>,
     /// Explicit rows, still intersected with eligible Spending accounts and other filters.
     pub activity_ids: Option<Vec<String>>,
@@ -68,7 +76,12 @@ pub struct CashActivitySearchRequest {
     pub subcategory_ids: Option<Vec<String>>,
     /// Filter to activities tagged with these events (uses Activity.event_id).
     pub event_ids: Option<Vec<String>>,
-    /// Status: All / NeedsReview / Uncategorized / Categorized.
+    /// Filter to activities with any of these payees. `__none__` is those
+    /// without one.
+    pub payee_ids: Option<Vec<String>>,
+    /// Filter to activities in any of these buckets.
+    #[serde(default)]
+    pub cash_flow_buckets: Option<Vec<CashFlowBucket>>,
     #[serde(default)]
     pub status: CashActivityStatusFilter,
     /// Date window — RFC3339 strings, inclusive.
@@ -155,6 +168,31 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_id: Option<String>,
+    /// The payee to show: merges are followed, and a payee this device does
+    /// not have is none.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee: Option<PayeeSummary>,
+    /// What the bank or file called the other party, which the user cannot
+    /// edit. Rules and search read it; it is not shown as the payee.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
+    /// True when the user set or cleared the payee by hand.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub payee_by_hand: bool,
+    /// The payee row as stored, none without one: what to send back to put
+    /// the payee back after the user cleared it.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee_link: Option<PayeeLinkState>,
+    /// The payee name proposed from the bank text, while no payee was found:
+    /// as a payee that already has it writes it, else as the text gives it.
+    /// Nothing creates it until the user picks it.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_payee_name: Option<String>,
     /// Transfer link state for TRANSFER_IN / TRANSFER_OUT rows. Distinguishes
     /// valid pairs from orphaned or malformed source groups.
     #[serde(default)]
@@ -194,6 +232,68 @@ pub struct CashActivity {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cash_balance_currency: Option<String>,
+}
+
+/// What a payee's transactions add up to, in the caller's base currency, each
+/// converted at its own date.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeUsage {
+    pub payee_id: String,
+    pub transaction_count: usize,
+    /// Spending less refunds, without excluded categories.
+    pub spent: f64,
+    pub income: f64,
+    /// The date of the newest transaction, RFC3339.
+    pub last_date: String,
+    /// The names sources gave this payee, most frequent first.
+    pub imported_names: Vec<String>,
+    /// True when an amount has no exchange rate and is left out.
+    pub missing_rates: bool,
+}
+
+/// A payee proposed for transactions that have none, grouped by the name
+/// their bank text gives.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeSuggestion {
+    /// What groups the transactions. Sent back to accept the suggestion.
+    pub key: String,
+    pub name: String,
+    /// The shown payee that already has this name.
+    pub payee_id: Option<String>,
+    pub transaction_count: usize,
+    /// The amounts, without their sign, in the caller's base currency, each
+    /// converted at its own date.
+    pub total: f64,
+    /// True when an amount has no exchange rate and is left out.
+    pub missing_rates: bool,
+    /// The bank texts, most frequent first, at most three.
+    pub texts: Vec<String>,
+    /// True when every one of its texts says money was moved: what it names
+    /// may be one of the user's own accounts, so it is not preselected.
+    pub transfer: bool,
+    /// The transactions it covers, newest first.
+    pub activity_ids: Vec<String>,
+}
+
+/// A suggestion the user accepted, maybe with another name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedPayeeSuggestion {
+    pub key: String,
+    pub name: String,
+}
+
+/// The payee an accepted suggestion set, and on which transactions. Sent back
+/// to undo it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedPayeeSuggestion {
+    pub payee_id: String,
+    /// True when accepting created the payee.
+    pub created: bool,
+    pub activity_ids: Vec<String>,
 }
 
 /// A signed net in one currency.

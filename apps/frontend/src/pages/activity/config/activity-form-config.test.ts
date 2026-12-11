@@ -316,3 +316,60 @@ describe("conversion defaults", () => {
     expect(defaults.activityDate.toISOString()).toBe(new Date(first).toISOString());
   });
 });
+
+describe("the description field", () => {
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "the %s form loads and saves it, and leaves one it did not load out",
+    (type) => {
+      const config = ACTIVITY_FORM_CONFIG[type];
+      const save = (description?: string) => {
+        const defaults = config.getDefaults(
+          {
+            id: "activity-1",
+            accountId: "account-1",
+            activityType: config.activityType as ActivityType,
+            date: new Date("2024-03-15T00:00:00Z"),
+            currency: "USD",
+            amount: "12.40",
+            quantity: "1",
+            unitPrice: "12.40",
+            comment: "Weekly shop",
+            description,
+          },
+          [],
+        ) as Record<string, unknown>;
+        expect(defaults.comment).toBe("Weekly shop");
+        return config.toPayload(defaults as never) as Record<string, unknown>;
+      };
+
+      expect(save("CARD TESCO 3021").description).toBe("CARD TESCO 3021");
+      // JSON leaves undefined out, so the stored description is kept.
+      expect(save().description).toBeUndefined();
+    },
+  );
+
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "the %s form opens without a note that repeats it, except on a linked row",
+    (type) => {
+      const config = ACTIVITY_FORM_CONFIG[type];
+      const note = (sourceGroupId?: string) =>
+        (
+          config.getDefaults(
+            {
+              id: "activity-1",
+              accountId: "account-1",
+              activityType: config.activityType as ActivityType,
+              date: new Date("2024-03-15T00:00:00Z"),
+              comment: "CARD TESCO 3021",
+              description: "CARD TESCO 3021",
+              sourceGroupId,
+            },
+            [],
+          ) as { comment?: string | null }
+        ).comment;
+
+      expect(note()).toBeNull();
+      expect(note("pair")).toBe("CARD TESCO 3021");
+    },
+  );
+});

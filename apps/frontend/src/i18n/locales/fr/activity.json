@@ -311,7 +311,7 @@
     "go_to_account": "Aller au compte"
   },
   "page": {
-    "import_from_csv": "Importer depuis un CSV",
+    "import_from_csv": "Importer depuis un fichier",
     "transfer_holdings": "Transférer des positions",
     "add_personal_asset": "Ajouter un actif personnel",
     "connect_account": "Connecter un compte",
@@ -382,6 +382,7 @@
     "withholding_tax": "Retenue à la source",
     "fx_rate": "Taux de change",
     "account_currency": "Devise du compte",
+    "description": "Description",
     "notes": "Notes",
     "record_info": "Informations sur l'enregistrement",
     "created": "Créé",
@@ -871,6 +872,7 @@
       "account": "Compte",
       "currency": "Devise",
       "instrument": "Instrument",
+      "description": "Description",
       "comment": "Commentaire",
       "external": "Externe"
     },
@@ -909,7 +911,7 @@
     "loading": "Chargement...",
     "no_activities": "Aucune activité",
     "no_activities_filtered": "Aucune activité ne correspond à vos filtres.",
-    "no_activities_desc": "Ajoutez votre première activité pour commencer.",
+    "no_activities_desc": "Ajoutez votre première activité ou importez des activités depuis un fichier CSV ou Excel.",
     "clear_filters": "Effacer les filtres",
     "ratio": "Ratio",
     "premium": "Prime",
@@ -943,7 +945,8 @@
       "reviewActivities": "Vérifier les activités",
       "reviewTransactions": "Vérifier les transactions",
       "reviewHoldings": "Vérifier les positions",
-      "import": "Importer"
+      "import": "Importer",
+      "assignAccounts": "Attribuer les comptes"
     },
     "page": {
       "titleActivities": "Importer des activités",
@@ -973,11 +976,11 @@
       "selectAccount": "Sélectionner un compte",
       "selectAccountHelp": "Choisissez le compte par défaut pour les activités importées. Si votre CSV contient une colonne Compte avec des identifiants de compte valides, ceux-ci seront prioritaires pour chaque ligne.",
       "noAccountSelected": "Aucun compte sélectionné",
-      "uploadCsv": "Téléverser un fichier CSV",
+      "uploadCsv": "Téléverser un fichier",
       "uploadCsvHelp": "Après le téléversement, vérifiez les paramètres d'analyse ci-dessous — assurez-vous que le séparateur, le format de date et les lignes à ignorer correspondent à votre fichier.",
       "selectFormat": "Sélectionner un format",
       "optional": "facultatif",
-      "csvPreview": "Aperçu du CSV",
+      "csvPreview": "Aperçu du fichier",
       "rows_one": "{{count}} ligne",
       "rows_other": "{{count}} lignes",
       "rows_many": "{{count}} lignes",
@@ -987,10 +990,16 @@
       "processingFile": "Traitement du fichier…",
       "clickToUpload": "Cliquez pour téléverser",
       "orDrop": "ou déposez",
-      "csvOnly": "CSV uniquement",
+      "csvOrExcel": "CSV ou Excel (.xlsx)",
       "removeFile": "Retirer le fichier",
-      "failedToParse": "Échec de l'analyse du fichier CSV",
-      "failedToReparse": "Échec de la ré-analyse du CSV"
+      "failedToParse": "Échec de la lecture du fichier",
+      "failedToReparse": "Échec de la relecture du fichier",
+      "uploadStatementHelp": "Les fichiers CSV et Excel sont associés colonne par colonne : vérifiez donc les paramètres d’analyse ci-dessous après le téléversement. Les relevés OFX et QFX de comptes bancaires et de cartes de crédit sont lus tels quels.",
+      "csvExcelOrOfx": "CSV, Excel (.xlsx), OFX ou QFX",
+      "statementPreview": "Aperçu du relevé",
+      "ofxDetected": "Relevé OFX",
+      "ofxDetectedHelp": "Les champs du relevé sont lus tels quels : il n’y a donc aucune colonne à associer. Choisissez ensuite le compte de chaque compte du fichier.",
+      "statementNotForHoldings": "Les relevés OFX ne peuvent être importés que dans des comptes qui suivent les transactions."
     },
     "parseSettings": {
       "title": "Paramètres d'analyse",
@@ -1059,6 +1068,25 @@
       "failedToSave": "Échec de l'enregistrement du modèle d'import.",
       "failedToDelete": "Échec de la suppression du modèle d'import."
     },
+    "importer": {
+      "mismatchTitle": "Ce fichier n'est pas un export {{name}}",
+      "mismatchDescription": "Le format choisi ne lit que cet export. Choisissez un autre format ou téléversez de nouveau l'export.",
+      "offerTitle": "Ce fichier ressemble à un export {{name}}",
+      "offerDescription": "L'importateur intégré interprète pour vous les types, les transferts, les fractionnements et les conversions de devises.",
+      "offerAction": "Utiliser l'importateur {{name}}",
+      "readByTitle": "Lu par l'importateur {{name}}",
+      "readByDescription": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date. Choisissez un compte pour chaque compte du fichier ; vous pourrez vérifier chaque ligne lors de la revue.",
+      "accountsTitle": "Comptes du fichier",
+      "readByDescriptionOneAccount": "L'importateur transforme chaque ligne en activité, avec son type, son montant et sa date, dans le compte choisi. Vous pourrez vérifier chaque ligne lors de la revue.",
+      "unsupportedDescription": "L'importateur {{name}} lit uniquement l'historique des transactions du compte de courtage. Exportez l'historique (History) du compte en CSV, ou associez vous-même les colonnes de ce fichier.",
+      "unsupported": {
+        "schwabEquityAwards": "Ceci est un export Equity Awards de Schwab",
+        "schwabBank": "Ceci est un export d'un compte Schwab Bank",
+        "schwabPositions": "Ceci est un export des positions Schwab",
+        "schwabRealizedGainLoss": "Ceci est un export des gains/pertes réalisés Schwab",
+        "other": "L'importateur ne lit pas cet export"
+      }
+    },
     "mapping": {
       "fields": "Champs",
       "activities": "Activités",
@@ -1071,6 +1099,10 @@
       "totalRows_one": "{{count}} ligne au total",
       "totalRows_other": "{{count}} lignes au total",
       "totalRows_many": "{{count}} lignes au total",
+      "unusedColumns_one": "{{count}} colonne sur {{total}} non importée",
+      "unusedColumns_many": "{{count}} colonnes sur {{total}} non importées",
+      "unusedColumns_other": "{{count}} colonnes sur {{total}} non importées",
+      "usedBy": "(utilisée par {{fields}})",
       "noCsvTitle": "Aucune donnée CSV disponible",
       "noCsvDescription": "Veuillez revenir en arrière et téléverser un fichier valide.",
       "accountAssignmentRequired": "Affectation de compte requise",
@@ -1142,6 +1174,8 @@
       "fee": "Frais",
       "tax": "Taxe",
       "fxRate": "Taux de change",
+      "payee": "Bénéficiaire",
+      "description": "Description",
       "comment": "Commentaire",
       "avgCost": "Coût moyen",
       "none": "Aucun",
@@ -1558,6 +1592,14 @@
       "transfer": "Avance de fonds / Transfert de solde",
       "refund": "Remboursement",
       "interest": "Intérêts"
+    },
+    "statementAccounts": {
+      "title": "Comptes de ce relevé",
+      "statementAccount": "Compte du relevé",
+      "importInto": "Importer dans",
+      "transactions_one": "{{count}} transaction",
+      "transactions_many": "{{count}} transactions",
+      "transactions_other": "{{count}} transactions"
     }
   },
   "validation": {
@@ -1587,6 +1629,7 @@
     "amount_split_ratio_must_be_greater_than_0": "Le ratio de fractionnement doit être supérieur à 0.",
     "amount_is_required_for_credit_activities": "Veuillez saisir un montant.",
     "activity_type_is_required": "Veuillez sélectionner un type d’activité",
+    "type_in_file_not_imported": "Le fichier indique « {{type}} », qui n'est pas importé tel quel. Choisissez un type pour cette ligne, ou ignorez-la.",
     "date_not_recognized": "Date non reconnue",
     "map_type": "Associez le type d’activité CSV avant de continuer",
     "credit_card_types": "Les imports de cartes de crédit acceptent uniquement les achats, paiements, virements sortants, remboursements, frais et intérêts",
@@ -1597,7 +1640,8 @@
     "fx_non_negative": "Le taux de change ne peut pas être négatif",
     "transfer_pair": "Un transfert nécessite ses deux côtés, dans deux devises s’ils partagent le même compte",
     "more": " (+{{remaining}} autres)",
-    "amount_is_required_for_deposit_withdrawal_activities": "Veuillez saisir un montant."
+    "amount_is_required_for_deposit_withdrawal_activities": "Veuillez saisir un montant.",
+    "statement_correction": "Cet enregistrement corrige ou supprime une transaction antérieure du relevé, et les corrections ne sont pas appliquées. Ignorez cette ligne, puis modifiez ou supprimez la transaction antérieure à la main."
   },
   "validationFields": {
     "external": "Transfert externe",

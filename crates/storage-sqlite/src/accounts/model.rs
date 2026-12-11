@@ -38,6 +38,9 @@ pub struct AccountDB {
     pub created_at: NaiveDateTime,
     #[diesel(skip_insertion)]
     pub updated_at: NaiveDateTime,
+    // The update resolves the institution before writing (stored one unless a
+    // manual account's update names one), so `None` is a cleared link.
+    #[diesel(treat_none_as_null = true)]
     pub platform_id: Option<String>,
     // The update resolves the number before writing, so `None` here is a
     // cleared number and must write NULL instead of being skipped.
@@ -138,7 +141,7 @@ impl From<AccountUpdate> for AccountDB {
             is_active: domain.is_active,
             created_at: NaiveDateTime::default(), // This will be filled from existing record
             updated_at: chrono::Utc::now().naive_utc(),
-            platform_id: domain.platform_id,
+            platform_id: domain.platform_id.flatten(),
             account_number: domain.account_number,
             meta: domain.meta,
             provider: domain.provider,

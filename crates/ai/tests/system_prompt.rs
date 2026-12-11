@@ -165,7 +165,18 @@ fn spending_questions_use_spending_reads_not_categorization() {
     assert!(lower.contains("where am i spending the most"));
     assert!(SYSTEM_PROMPT.contains("`get_spending_report`"));
     assert!(lower.contains("never answers a spending question"));
-    assert!(lower.contains("name only categories and amounts that a spending tool returned"));
+    assert!(
+        lower.contains("name only categories, payees and amounts that a spending tool returned")
+    );
+}
+
+#[test]
+fn merchant_questions_filter_the_insight_by_payee() {
+    let lower = SYSTEM_PROMPT.to_lowercase();
+    assert!(SYSTEM_PROMPT.contains("`list_payees`"));
+    assert!(SYSTEM_PROMPT.contains("`get_recurring_payments`"));
+    assert!(lower.contains("never fall back to an unfiltered total"));
+    assert!(lower.contains("not comparable with a budget"));
 }
 
 #[test]

@@ -619,10 +619,13 @@ for a scope that mixes holdings and transactions accounts).
 | `accounts`            | High       | Access and create accounts                   |
 | `snapshots`           | High       | Access and modify holdings snapshots         |
 | `network`             | High       | Request declared external HTTPS hosts        |
+| `external-links`      | High       | Open pages and sign-ins on approved hosts    |
 | `secrets`             | High       | Store and use secrets through the OS keyring |
 
-`ui`, `navigation`, `query`, `toast`, `logger`, and `storage` are baseline
-capabilities and must not be declared as permissions.
+`ui`, `navigation.navigate`, `query`, `toast`, `logger`, and `storage` are
+baseline capabilities and must not be declared as permissions.
+`navigation.openExternal` and `navigation.startRedirectFlow` are not: they
+require the `external-links` permission.
 
 ### Declaring Permissions
 
@@ -878,7 +881,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 
 | Method                                     | Description                                 | Permission Required   |
 | ------------------------------------------ | ------------------------------------------- | --------------------- |
-| `portfolio.getHoldings(accountId)`         | Get portfolio holdings for an account       | `portfolio`           |
+| `portfolio.getHoldings(scope)`             | Get holdings by account scope or account ID | `portfolio`           |
 | `portfolio.getHolding(accountId, assetId)` | Get a specific holding                      | `portfolio`           |
 | `performance.calculateSummary(params)`     | Calculate performance metrics               | `performance`         |
 | `accounts.getAll()`                        | Get all account information                 | `accounts`            |
@@ -898,6 +901,9 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
+| `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
+| `navigation.startRedirectFlow(options)`    | Sign in at a provider, desktop app only     | `external-links`      |
+| `navigation.getRedirectUri()`              | Get this addon's sign-in callback address   | None                  |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
 The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See

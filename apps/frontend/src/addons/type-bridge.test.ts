@@ -289,6 +289,123 @@ describe("Addon Type Bridge", () => {
       });
     });
 
+    it("requires the external-links permission to open external URLs", async () => {
+      const mockOpenExternalUrl = vi.fn().mockResolvedValue(undefined);
+      const internalAPI = {
+        openExternalUrl: mockOpenExternalUrl,
+        logError: vi.fn(),
+        logInfo: vi.fn(),
+        logWarn: vi.fn(),
+        logTrace: vi.fn(),
+        logDebug: vi.fn(),
+      } as unknown as InternalHostAPI;
+
+      const networkOnlyAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "network",
+            purpose: "Network access",
+            functions: [{ name: "request", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await expect(
+        networkOnlyAPI.navigation.openExternal("https://auth.example.com/"),
+      ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+
+      // Detected but undeclared usage is still denied.
+      const detectedOnlyAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Detected",
+            functions: [{ name: "openExternal", isDeclared: false, isDetected: true }],
+          },
+        ]),
+      );
+      await expect(
+        detectedOnlyAPI.navigation.openExternal("https://auth.example.com/"),
+      ).rejects.toMatchObject({ name: "AddonPermissionDenied" });
+      expect(mockOpenExternalUrl).not.toHaveBeenCalled();
+
+      const allowedAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Open the provider sign-in page",
+            functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await allowedAPI.navigation.openExternal("https://auth.example.com/");
+      expect(mockOpenExternalUrl).toHaveBeenCalledWith("https://auth.example.com/");
+    });
+
+    it("requires the startRedirectFlow permission, but not for the callback address", async () => {
+      const mockStartRedirectFlow = vi.fn().mockResolvedValue({ state: "s" });
+      const mockGetRedirectUri = vi
+        .fn()
+        .mockResolvedValue("wealthfolio://addon/test-addon/callback");
+      const internalAPI = {
+        startAddonRedirectFlow: mockStartRedirectFlow,
+        getAddonRedirectUri: mockGetRedirectUri,
+        logError: vi.fn(),
+        logInfo: vi.fn(),
+        logWarn: vi.fn(),
+        logTrace: vi.fn(),
+        logDebug: vi.fn(),
+      } as unknown as InternalHostAPI;
+      const flow = { url: "https://auth.example.com/", state: "state-0123456789abcdef" };
+
+      // Declaring openExternal alone does not allow redirect flows.
+      const linksOnlyAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Open pages",
+            functions: [{ name: "openExternal", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await expect(linksOnlyAPI.navigation.startRedirectFlow(flow)).rejects.toMatchObject({
+        name: "AddonPermissionDenied",
+      });
+      expect(mockStartRedirectFlow).not.toHaveBeenCalled();
+      await expect(linksOnlyAPI.navigation.getRedirectUri()).resolves.toBe(
+        "wealthfolio://addon/test-addon/callback",
+      );
+
+      const allowedAPI = createSDKHostAPIBridge(
+        internalAPI,
+        "test-addon",
+        createPermissionGuard("test-addon", [
+          {
+            category: "external-links",
+            purpose: "Sign in at the provider",
+            functions: [{ name: "startRedirectFlow", isDeclared: true, isDetected: false }],
+          },
+        ]),
+      );
+      await allowedAPI.navigation.startRedirectFlow(flow);
+      expect(mockStartRedirectFlow).toHaveBeenCalledWith(flow);
+    });
+
+    it("exposes external-links as a high-risk consent category", () => {
+      expect(isBaselineCategory("external-links")).toBe(false);
+      expect(getPermissionCategory("external-links")).toMatchObject({
+        functions: ["openExternal", "startRedirectFlow"],
+        riskLevel: "high",
+      });
+    });
+
     it("wires activities.* transfer methods to their internal implementations", () => {
       const mockGetTransferPair = vi.fn().mockResolvedValue({ transferOut: {}, transferIn: {} });
       const mockFindCandidates = vi.fn().mockResolvedValue([]);
@@ -547,6 +664,14 @@ describe("Addon Type Bridge", () => {
       const mockList = vi.fn().mockResolvedValue([
         { ...savedRule, id: ownId },
         { ...savedRule, id: otherAddonId },
+        // A rule the user changed to match a payee, which the SDK cannot show.
+        {
+          ...savedRule,
+          id: `${ownId}-payee`,
+          matchType: "payee",
+          pattern: "",
+          matchPayeeId: "payee-1",
+        },
         // A non-addon rule (e.g. from Wealthfolio's own rules UI) — excluded by prefix.
         { ...savedRule, id: "manual-rule" },
       ]);
@@ -779,6 +904,27 @@ describe("Spending integration grant separation", () => {
 });
 
 describe("addon activity update payload boundary", () => {
+  it("forwards description-only edits without adding notes", async () => {
+    const updateActivity = vi.fn();
+    const saveActivities = vi.fn();
+    const api = createSDKHostAPIBridge({
+      updateActivity,
+      saveActivities,
+    } as unknown as InternalHostAPI);
+    const update = {
+      id: "a",
+      accountId: "account",
+      activityType: "DEPOSIT",
+      activityDate: "2026-04-01",
+      currency: "USD",
+      description: "Corrected bank text",
+    };
+    await api.activities.update(update);
+    await api.activities.saveMany({ updates: [update] });
+    expect(updateActivity.mock.calls[0][0]).toStrictEqual(update);
+    expect(saveActivities.mock.calls[0][0]).toStrictEqual({ updates: [update] });
+  });
+
   it.each(["update", "array", "object"] as const)(
     "does not forward native controls through %s with only that method granted",
     async (shape) => {
@@ -807,6 +953,7 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
+        description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
         unlinkTransferPairId: "b",
@@ -838,6 +985,7 @@ describe("addon activity update payload boundary", () => {
         amount: "25",
         comment: "Edited",
         notes: "Legacy alias",
+        description: "Rewritten statement text",
         asset: {},
         metadata: { flow: { is_external: true } },
       });
@@ -877,6 +1025,7 @@ describe("addon import rows", () => {
       { ...base, comment: "Absent fields" },
       { ...base, sourceRecordId: null, metadata: null, comment: "Null fields" },
       { ...base, sourceRecordId: "empty-details", metadata: {} },
+      { ...base, sourceRecordId: "card-9", description: "CARD 1234 COFFEE", payee: "Coffee Club" },
     ];
 
     const checked = await api.activities.checkImport(rows as never);
@@ -894,6 +1043,12 @@ describe("addon import rows", () => {
         sourceRecordId: "addon:statement-importer:empty-details",
         metadata: { addons: { "statement-importer": {} } },
       },
+      {
+        ...base,
+        sourceRecordId: "addon:statement-importer:card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ];
     expect(checkActivitiesImport.mock.calls[0][0].activities).toEqual(sent);
     expect(checked).toEqual([
@@ -902,6 +1057,13 @@ describe("addon import rows", () => {
       { ...base, isValid: true, comment: "Absent fields" },
       { ...base, isValid: true, comment: "Null fields" },
       { ...base, isValid: true, sourceRecordId: "empty-details", metadata: {} },
+      {
+        ...base,
+        isValid: true,
+        sourceRecordId: "card-9",
+        description: "CARD 1234 COFFEE",
+        payee: "Coffee Club",
+      },
     ]);
 
     const result = await api.activities.import(checked);
@@ -916,14 +1078,15 @@ describe("addon import rows", () => {
 it("preserves SDK update values, legacy aliases, and bulk create/delete requests", async () => {
   const updateActivity = vi.fn().mockResolvedValue({ id: "a" });
   const saveActivities = vi.fn().mockResolvedValue({ updated: [] });
+  const createActivity = vi.fn().mockResolvedValue({ id: "c" });
   const api = createSDKHostAPIBridge(
-    { updateActivity, saveActivities } as unknown as InternalHostAPI,
+    { updateActivity, saveActivities, createActivity } as unknown as InternalHostAPI,
     "addon",
     createPermissionGuard("addon", [
       {
         category: "activities",
         purpose: "Manage transactions",
-        functions: ["update", "saveMany"].map((name) => ({
+        functions: ["create", "update", "saveMany"].map((name) => ({
           name,
           isDeclared: true,
           isDetected: false,
@@ -961,10 +1124,22 @@ it("preserves SDK update values, legacy aliases, and bulk create/delete requests
       activityDate: "2026-04-01",
       currency: "USD",
       amount: "5",
+      description: "CARD 1234 COFFEE CLUB",
+      payee: "Coffee Club",
     },
   ];
   await api.activities.saveMany({ creates, deleteIds: ["old"] });
   expect(saveActivities).toHaveBeenCalledExactlyOnceWith({ creates, deleteIds: ["old"] });
+  // Literal values, so a bridge that dropped them from the shared object fails.
+  expect(saveActivities.mock.calls[0][0].creates[0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
+  await api.activities.create({ ...creates[0] });
+  expect(createActivity.mock.calls[0][0]).toMatchObject({
+    description: "CARD 1234 COFFEE CLUB",
+    payee: "Coffee Club",
+  });
 });
 
 describe("allocationTargets namespace", () => {

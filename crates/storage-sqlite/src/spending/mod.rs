@@ -11,4 +11,6 @@ pub mod categorization_rules;
 pub mod category_merge;
 pub(crate) mod deterministic_ids;
 pub mod events;
+pub mod payees;
 pub mod settings;
+pub mod subscriptions;

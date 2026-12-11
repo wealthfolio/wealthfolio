@@ -32,7 +32,7 @@ export const useAssetProfileMutations = () => {
   const updateAssetProfileMutation = useMutation({
     mutationFn: updateAssetProfile,
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_LOGO_INDEX] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ENTITY_IMAGE_INDEX] });
       handleSuccess(i18n.t("asset:notifications.profile_updated"), result.id);
     },
     onError: (error) => {

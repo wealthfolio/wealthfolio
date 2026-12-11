@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Modifier",
   "accounts_delete_title": "Êtes-vous sûr de vouloir supprimer ce compte et les activités associées ?",
   "accounts_delete_description": "Cette action est irréversible.",
+  "accounts_broker_delete_description": "La synchronisation du courtier rajoutera ce compte avec l’historique fourni par votre courtier. Pour le supprimer définitivement, excluez-le de la synchronisation dans Connect.",
   "accounts_form_update_title": "Mettre à jour le compte",
   "accounts_form_add_title": "Ajouter un compte",
   "accounts_form_update_description": "Mettre à jour les informations du compte",
@@ -568,13 +569,19 @@
     "form_archive_label": "Archiver ce compte",
     "form_archive_hint": "— retiré du portefeuille, restaurable plus tard",
     "mode_switch_title": "Passer en mode Transactions",
-    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants seront supprimés.",
+    "mode_switch_description": "La valeur de votre compte et l'historique de performance seront entièrement reconstruits à partir des transactions. Les instantanés de positions existants sont conservés, mais ne sont pas utilisés tant que le compte suit les transactions ; revenir en mode Positions les réutilise.",
     "mode_switch_checklist_title": "Assurez-vous que vos transactions sont complètes",
     "mode_switch_checklist_recorded": "Tous les achats, ventes, dépôts et retraits sont enregistrés",
     "mode_switch_checklist_accurate": "Les dates, quantités et prix sont exacts",
     "mode_switch_checklist_gaps": "Les lacunes dans l'historique entraîneront des soldes et rendements incorrects",
     "mode_switch_keep_holdings": "Conserver les positions",
-    "mode_switch_confirm": "Passer aux transactions"
+    "mode_switch_confirm": "Passer aux transactions",
+    "form_institution_none": "Aucune institution",
+    "form_institution_new": "Nouvelle institution…",
+    "form_institution_add": "Ajouter",
+    "form_institution_synced": "Définie par le courtier connecté.",
+    "form_institution_create_failed": "L'institution n'a pas pu être créée.",
+    "form_institution_hint": "Son logo s'affiche pour ce compte lorsque le compte n'en a pas."
   },
   "limits": {
     "day_left": "{{days}}j restants"
@@ -1052,8 +1059,8 @@
     "back_to_settings": "Retour aux paramètres",
     "back_to_tracker": "Retour au suivi des dépenses",
     "breadcrumb_aria": "Fil d’Ariane",
-    "import_prompt": "Vous avez un CSV de carte de crédit ou bancaire ? Importez l’historique des activités pour alimenter le suivi.",
-    "import_csv": "Importer un CSV",
+    "import_prompt": "Vous avez un CSV ou Excel de carte de crédit ou bancaire ? Importez l’historique des activités pour alimenter le suivi.",
+    "import_csv": "Importer depuis un fichier",
     "section_sources": "Sources",
     "section_sources_meta": "Quels comptes alimentent le suivi",
     "section_budgets": "Budgets",
@@ -1061,7 +1068,7 @@
     "section_taxonomy": "Taxonomie",
     "section_taxonomy_meta": "Comment les transactions sont classées",
     "section_automation": "Automatisation",
-    "section_automation_meta": "Étiquetez automatiquement les activités par motifs de noms de transactions",
+    "section_automation_meta": "Étiquetez automatiquement les activités par leur texte ou leur bénéficiaire",
     "module": {
       "tracker_status_aria": "État du suivi",
       "tracking_active": "Suivi actif",
@@ -1166,10 +1173,10 @@
     "rules_overview": {
       "title": "Règles de catégorisation",
       "load_error": "Impossible de charger les règles.",
-      "empty_description": "Étiquetez automatiquement les transactions par motifs de noms.",
+      "empty_description": "Étiquetez automatiquement les transactions par leur texte ou leur bénéficiaire.",
       "setup_cta": "Configurer les règles",
       "open_aria": "Ouvrir les règles de catégorisation",
-      "description": "Gérez les motifs regex qui associent les noms de commerçants aux catégories.",
+      "description": "Gérez les règles qui étiquettent les transactions par leur texte ou leur bénéficiaire.",
       "stat_total": "Total des règles",
       "stat_regions": "Régions installées",
       "stat_custom": "Règles personnalisées",
@@ -1267,7 +1274,7 @@
     },
     "rules": {
       "heading": "Règles de catégorisation",
-      "text": "Étiquetez automatiquement les activités par motifs de noms de transactions. Lorsque plusieurs règles correspondent, celle de priorité supérieure l’emporte.",
+      "text": "Étiquetez automatiquement les activités par leur texte ou leur bénéficiaire. Lorsque plusieurs règles correspondent, celle de priorité supérieure l’emporte.",
       "load_error": "Impossible de charger les règles.",
       "rerun": "Réexécuter les règles",
       "rerun_uncategorized": "Catégoriser les non catégorisés",
@@ -1277,7 +1284,7 @@
       "add": "Ajouter une règle",
       "error_title": "Impossible de charger les règles",
       "empty_title": "Aucune règle",
-      "empty_description": "Choisissez un préréglage de pays ci-dessus pour amorcer des règles de commerçants courantes, ou créez vos propres règles pour attribuer automatiquement des catégories lors de l’import ou de la création d’activité.",
+      "empty_description": "Choisissez un préréglage de pays ci-dessus pour amorcer des règles pour les commerces courants, ou créez vos propres règles pour attribuer automatiquement des catégories lors de l’import ou de la création d’activité.",
       "add_manually": "Ajouter une règle manuellement",
       "search_placeholder": "Rechercher par nom de règle ou motif…",
       "search_aria": "Rechercher des règles",
@@ -1911,7 +1918,9 @@
       "events_onUpdateError": "Suivre les erreurs de mise à jour du portefeuille",
       "events_onSyncStart": "Suivre le démarrage de la synchronisation du marché",
       "events_onSyncComplete": "Suivre la fin de la synchronisation du marché",
-      "network_request": "Envoyer des requêtes réseau relayées"
+      "network_request": "Envoyer des requêtes réseau relayées",
+      "external-links_openExternal": "Ouvrir des pages dans votre navigateur",
+      "external-links_startRedirectFlow": "Ouvrir une page de connexion et en recevoir le résultat"
     },
     "categories": {
       "accounts": {
@@ -1993,6 +2002,10 @@
       "network": {
         "name": "Accès réseau",
         "description": "Accès aux hôtes HTTPS externes déclarés via le relais réseau de l’application hôte"
+      },
+      "external-links": {
+        "name": "Liens externes",
+        "description": "Ouvrir des pages dans votre navigateur et recevoir le résultat d’une connexion qui y a commencé, uniquement sur les hôtes réseau approuvés"
       }
     }
   },

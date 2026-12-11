@@ -18,6 +18,7 @@
 
 use rig::tool::Tool;
 use std::sync::Arc;
+use wealthfolio_agent_tools::tools::GetAllocationDrift;
 use wealthfolio_agent_tools::AgentTool;
 use wealthfolio_ai::env::test_env::MockEnvironment;
 use wealthfolio_ai::tools::{
@@ -155,6 +156,12 @@ async fn snapshot_get_holdings() {
 #[tokio::test]
 async fn snapshot_get_asset_allocation() {
     let snapshot = schema_snapshot_dyn(&adapted(GetAssetAllocation)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+
+#[tokio::test]
+async fn snapshot_get_allocation_drift() {
+    let snapshot = schema_snapshot_dyn(&adapted(GetAllocationDrift)).await;
     assert_sorted_json_snapshot!(snapshot);
 }
 

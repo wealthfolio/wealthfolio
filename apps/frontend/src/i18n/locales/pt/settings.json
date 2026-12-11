@@ -82,6 +82,7 @@
   "accounts_operations_edit": "Editar",
   "accounts_delete_title": "Tem certeza que deseja excluir esta conta e as atividades relacionadas?",
   "accounts_delete_description": "Esta ação não pode ser desfeita.",
+  "accounts_broker_delete_description": "A sincronização da corretora vai adicionar esta conta novamente com o histórico que a sua corretora fornecer. Para removê-la de vez, exclua-a da sincronização no Connect.",
   "accounts_form_update_title": "Atualizar conta",
   "accounts_form_add_title": "Adicionar conta",
   "accounts_form_update_description": "Atualizar as informações da conta",
@@ -566,13 +567,19 @@
     "form_archive_label": "Arquivar esta conta",
     "form_archive_hint": "— removida da carteira, pode ser restaurada depois",
     "mode_switch_title": "Mudar para o modo Transações",
-    "mode_switch_description": "O valor da sua conta e o histórico de desempenho serão reconstruídos completamente a partir das transações. Os instantâneos de posições existentes serão excluídos.",
+    "mode_switch_description": "O valor da sua conta e o histórico de desempenho serão reconstruídos completamente a partir das transações. Os instantâneos de posições existentes são mantidos, mas não são usados enquanto a conta acompanha transações; voltar para Posições os usa novamente.",
     "mode_switch_checklist_title": "Verifique se suas transações estão completas",
     "mode_switch_checklist_recorded": "Todas as compras, vendas, depósitos e saques estão registrados",
     "mode_switch_checklist_accurate": "As datas, quantidades e preços estão corretos",
     "mode_switch_checklist_gaps": "Lacunas no histórico causarão saldos e rentabilidades incorretos",
     "mode_switch_keep_holdings": "Manter posições",
-    "mode_switch_confirm": "Mudar para Transações"
+    "mode_switch_confirm": "Mudar para Transações",
+    "form_institution_none": "Sem instituição",
+    "form_institution_new": "Nova instituição…",
+    "form_institution_add": "Adicionar",
+    "form_institution_synced": "Definida pela corretora conectada.",
+    "form_institution_create_failed": "Não foi possível criar a instituição.",
+    "form_institution_hint": "O logotipo dela aparece nesta conta quando a conta não tem um próprio."
   },
   "limits": {
     "day_left": "{{days}} d restantes"
@@ -1049,8 +1056,8 @@
     "back_to_settings": "Voltar às Configurações",
     "back_to_tracker": "Voltar ao controle de gastos",
     "breadcrumb_aria": "Caminho de navegação",
-    "import_prompt": "Tem um CSV de cartão de crédito ou banco? Importe atividades históricas para alimentar o controle.",
-    "import_csv": "Importar CSV",
+    "import_prompt": "Tem um CSV ou Excel de cartão de crédito ou banco? Importe atividades históricas para alimentar o controle.",
+    "import_csv": "Importar de arquivo",
     "section_sources": "Fontes",
     "section_sources_meta": "Quais contas alimentam o controle",
     "section_budgets": "Orçamentos",
@@ -1058,7 +1065,7 @@
     "section_taxonomy": "Taxonomia",
     "section_taxonomy_meta": "Como as transações são classificadas",
     "section_automation": "Automação",
-    "section_automation_meta": "Rotule automaticamente as atividades por padrões de nome de transação",
+    "section_automation_meta": "Rotule automaticamente as atividades pelo texto ou beneficiário",
     "module": {
       "tracker_status_aria": "Status do controle",
       "tracking_active": "Controle ativo",
@@ -1163,10 +1170,10 @@
     "rules_overview": {
       "title": "Regras de categorização",
       "load_error": "Não foi possível carregar as regras.",
-      "empty_description": "Rotule automaticamente as transações por padrões de nome de transação.",
+      "empty_description": "Rotule automaticamente as transações pelo texto ou beneficiário.",
       "setup_cta": "Configurar regras",
       "open_aria": "Abrir as regras de categorização",
-      "description": "Gerencie padrões de expressões regulares que associam nomes de estabelecimentos a categorias.",
+      "description": "Gerencie as regras que rotulam as transações pelo texto ou beneficiário.",
       "stat_total": "Total de regras",
       "stat_regions": "Regiões instaladas",
       "stat_custom": "Regras personalizadas",
@@ -1264,7 +1271,7 @@
     },
     "rules": {
       "heading": "Regras de categorização",
-      "text": "Rotule automaticamente as atividades por padrões de nome de transação. Quando várias regras coincidem, a de maior prioridade prevalece.",
+      "text": "Rotule automaticamente as atividades pelo texto ou beneficiário. Quando várias regras coincidem, a de maior prioridade prevalece.",
       "load_error": "Não foi possível carregar as regras.",
       "rerun": "Executar regras novamente",
       "rerun_uncategorized": "Categorizar sem categoria",
@@ -1911,7 +1918,9 @@
       "events_onUpdateError": "Monitorar erros de atualização da carteira",
       "events_onSyncStart": "Monitorar o início da sincronização de mercado",
       "events_onSyncComplete": "Monitorar a conclusão da sincronização de mercado",
-      "network_request": "Enviar solicitações de rede intermediadas"
+      "network_request": "Enviar solicitações de rede intermediadas",
+      "external-links_openExternal": "Abrir páginas no seu navegador",
+      "external-links_startRedirectFlow": "Abrir uma página de login e receber o resultado"
     },
     "categories": {
       "accounts": {
@@ -1993,6 +2002,10 @@
       "network": {
         "name": "Acesso à rede",
         "description": "Acesso a hosts HTTPS externos declarados por meio do intermediário de rede do aplicativo hospedeiro"
+      },
+      "external-links": {
+        "name": "Links externos",
+        "description": "Abrir páginas no seu navegador e receber o resultado de um login iniciado nele, apenas em hosts de rede aprovados"
       }
     }
   },

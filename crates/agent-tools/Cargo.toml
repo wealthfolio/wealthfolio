@@ -22,6 +22,7 @@ uuid = { workspace = true }
 
 wealthfolio-core = { path = "../core" }
 wealthfolio-spending = { path = "../spending" }
+wealthfolio-statement-import = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }

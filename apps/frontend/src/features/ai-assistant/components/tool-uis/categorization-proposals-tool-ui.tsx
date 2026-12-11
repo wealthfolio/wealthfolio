@@ -1,3 +1,4 @@
+import { activityTexts } from "@/lib/activity-utils";
 import { getCategoryPathLabel } from "@/lib/taxonomy-labels";
 import { updateToolResult } from "@/adapters";
 import { QuickCategorizePopover } from "@/features/spending/components/quick-categorize-popover";
@@ -47,6 +48,7 @@ interface RowDraft {
   amount: number;
   currency: string;
   notes: string | null;
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -55,6 +57,32 @@ interface RowDraft {
   source: string;
   explanation: string;
   selected: boolean;
+}
+
+/** The statement's text, then the user's note when it differs. */
+function ActivityTextCell({
+  description,
+  notes,
+  emptyLabel,
+}: {
+  description?: string | null;
+  notes: string | null;
+  emptyLabel: string;
+}) {
+  const texts = activityTexts(description, notes);
+  const shown = texts.description ?? texts.note;
+  return (
+    <span
+      dir="auto"
+      className="flex-1 truncate"
+      title={[texts.description, texts.note].filter(Boolean).join(" · ")}
+    >
+      {shown ?? <span className="text-muted-foreground italic">{emptyLabel}</span>}
+      {texts.description && texts.note && (
+        <span className="text-muted-foreground"> · {texts.note}</span>
+      )}
+    </span>
+  );
 }
 
 function confidenceVariant(confidence: number) {
@@ -139,6 +167,7 @@ export function CategorizationProposalsContentImpl({
       amount: p.amount,
       currency: p.currency,
       notes: p.notes,
+      description: p.description,
       taxonomyId: p.taxonomyId,
       categoryId: p.categoryId,
       categoryPath: p.categoryPath,
@@ -357,13 +386,11 @@ export function CategorizationProposalsContentImpl({
                   row.currency || baseCurrency,
                 )}
               </span>
-              <span className="flex-1 truncate" title={row.notes ?? ""}>
-                {row.notes ?? (
-                  <span className="text-muted-foreground italic">
-                    {t("ai:categorization.noNotes")}
-                  </span>
-                )}
-              </span>
+              <ActivityTextCell
+                description={row.description}
+                notes={row.notes}
+                emptyLabel={t("ai:categorization.noNotes")}
+              />
               <QuickCategorizePopover
                 trigger={
                   <button
@@ -430,13 +457,11 @@ export function CategorizationProposalsContentImpl({
                       row.currency || baseCurrency,
                     )}
                   </span>
-                  <span className="flex-1 truncate" title={row.notes ?? ""}>
-                    {row.notes ?? (
-                      <span className="text-muted-foreground italic">
-                        {t("ai:categorization.noNotes")}
-                      </span>
-                    )}
-                  </span>
+                  <ActivityTextCell
+                    description={row.description}
+                    notes={row.notes}
+                    emptyLabel={t("ai:categorization.noNotes")}
+                  />
                   <QuickCategorizePopover
                     trigger={
                       <button
@@ -465,6 +490,7 @@ export function CategorizationProposalsContentImpl({
                           amount: row.amount,
                           currency: row.currency,
                           notes: row.notes,
+                          description: row.description,
                           taxonomyId,
                           categoryId,
                           categoryPath: cat?.path ?? "",

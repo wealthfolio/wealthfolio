@@ -6,7 +6,7 @@ import {
   logger,
   syncBrokerData as syncBrokerDataAdapter,
   getSyncedAccounts as getSyncedAccountsAdapter,
-  getPlatforms as getPlatformsAdapter,
+  getInstitutions as getInstitutionsAdapter,
   listBrokerConnections as listBrokerConnectionsAdapter,
   listBrokerAccounts as listBrokerAccountsAdapter,
   getSubscriptionPlans as getSubscriptionPlansAdapter,
@@ -15,7 +15,7 @@ import {
   getBrokerSyncStates as getBrokerSyncStatesAdapter,
   getImportRuns as getImportRunsAdapter,
 } from "@/adapters";
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import type {
   BrokerConnection,
   BrokerAccount,
@@ -48,9 +48,9 @@ export const getSyncedAccounts = async (): Promise<Account[]> => {
   }
 };
 
-export const getPlatforms = async (): Promise<Platform[]> => {
+export const getInstitutions = async (): Promise<Institution[]> => {
   try {
-    return await getPlatformsAdapter();
+    return await getInstitutionsAdapter();
   } catch (error) {
     logger.error("Error getting platforms.");
     throw error;

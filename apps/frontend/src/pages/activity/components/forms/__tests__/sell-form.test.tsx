@@ -138,6 +138,7 @@ vi.mock("../fields", async () => {
         </div>
       );
     },
+    DescriptionInput: () => null,
     NotesInput: ({ name, label }: { name: string; label: string }) => {
       const { register } = useFormContext();
 

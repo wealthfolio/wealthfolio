@@ -30,6 +30,7 @@ use crate::category_exclusions::{
     excluded_spending_native, split_spending_allocations, ExclusionIndex,
 };
 use crate::events::EventsService;
+use crate::payees::{ActivityPayees, PayeeRepositoryTrait};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -62,6 +63,7 @@ pub struct AnalyticsService {
     events_service: Arc<EventsService>,
     fx_service: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
     activity_events: Arc<dyn crate::activity_events::ActivityEventsRepositoryTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
 }
 
 impl AnalyticsService {
@@ -76,6 +78,7 @@ impl AnalyticsService {
         events_service: Arc<EventsService>,
         fx_service: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
         activity_events: Arc<dyn crate::activity_events::ActivityEventsRepositoryTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             activity_repo,
@@ -87,6 +90,7 @@ impl AnalyticsService {
             events_service,
             fx_service,
             activity_events,
+            payees,
         }
     }
 
@@ -1431,13 +1435,17 @@ impl AnalyticsService {
         tagged_activity_ids.dedup();
         let target_account_ids: HashSet<&str> =
             target_accounts.iter().map(String::as_str).collect();
-        let activities = self
+        let mut activities: Vec<Activity> = self
             .activity_repo
             .get_activities_by_ids(&tagged_activity_ids)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?
             .into_iter()
             .filter(|activity| target_account_ids.contains(activity.account_id.as_str()))
             .collect();
+        if let Some(filter) = req.payee_ids.as_deref().filter(|ids| !ids.is_empty()) {
+            let payees = ActivityPayees::load(self.payees.as_ref(), &tagged_activity_ids).await?;
+            activities.retain(|activity| payees.matches(&activity.id, filter));
+        }
         let mut by_event = group_activities_by_visible_event(
             activities,
             tag_map,
@@ -1836,6 +1844,7 @@ mod tests {
         crate::activity_assignments::ActivityTaxonomyAssignment,
     ) {
         let activity = Activity {
+            description: None,
             id: id.to_string(),
             account_id: "card-account".to_string(),
             asset_id: None,

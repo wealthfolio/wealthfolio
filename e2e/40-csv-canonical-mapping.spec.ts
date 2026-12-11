@@ -47,7 +47,8 @@ for (const dir of ["ltr", "rtl"]) {
     }
     await expect(preview.locator("tbody tr")).toHaveCount(1);
     await expect(preview.locator("tbody")).toContainText("Prepared comment");
-    await expect(preview.locator("tbody")).not.toContainText("Bank description");
+    // The bank's text has no prepared column, so it fills the description.
+    await expect(preview.locator("tbody")).toContainText("Bank description");
 
     await page.getByRole("button", { name: /Review Transactions/i }).click();
     const continueToImport = page.getByRole("button", { name: /Continue to Import/i });
@@ -69,11 +70,16 @@ for (const dir of ["ltr", "rtl"]) {
         date: string;
         amount: string | null;
         comment: string | null;
+        description: string | null;
       }>;
     };
     const rows = body.data.filter((row) => row.accountId === account.id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ activityType: "DEPOSIT", comment: "Prepared comment" });
+    expect(rows[0]).toMatchObject({
+      activityType: "DEPOSIT",
+      comment: "Prepared comment",
+      description: "Bank description",
+    });
     // A date-only value is imported as midnight in the browser's time zone.
     const localDate = await page.evaluate((iso) => {
       const date = new Date(iso);

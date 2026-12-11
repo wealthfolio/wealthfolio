@@ -69,6 +69,9 @@ pub struct TransferDto {
     pub asset_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// The bank's or source's statement text; `notes` is the user's note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,6 +139,7 @@ fn transfer_dto(activity: &Activity, account_names: &HashMap<String, String>) ->
         currency: activity.currency.clone(),
         asset_id: activity.asset_id.clone(),
         notes: activity.notes.clone(),
+        description: activity.description.clone(),
     }
 }
 
