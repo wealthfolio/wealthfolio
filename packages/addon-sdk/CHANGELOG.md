@@ -44,6 +44,10 @@ and this project adheres to
   scope could not be resolved to any account) leaves its `moneyWeighted` view
   empty with the reason code `BENCHMARK_REPLAY_UNAVAILABLE`; its `twr` view is
   still the price return.
+- `@wealthfolio/ui`: `HistoryChartMarkerShape`, `HistoryChartActiveDot` and
+  `lineColorAt`, the markers and hover dot of the host's account and asset
+  charts as Recharts shapes, so an addon chart can draw the same snapshot,
+  trade, split and activity markers.
 
 ### Breaking
 
