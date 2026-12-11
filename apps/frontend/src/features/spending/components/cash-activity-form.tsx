@@ -602,7 +602,19 @@ export function CashActivityForm({
   // Read during render so the form tracks them for the close check below.
   // A successful save closes the sheet itself; a failed one leaves the input to protect.
   const { dirtyFields } = form.formState;
-  const handleSheetOpenChange = (next: boolean) => {
+  const handleSheetOpenChange = (
+    next: boolean,
+    details?: { reason: string; cancel: () => void },
+  ) => {
+    // Escape (Android's Back) on a phone's details step goes back to the type
+    // step, as the footer's Back does, instead of closing the sheet.
+    const onDetailsStep =
+      isMobile && currentStep > 1 && !isEditing && !isQuickEntry && !saveMutation.isPending;
+    if (!next && details?.reason === "escape-key" && onDetailsStep) {
+      details.cancel();
+      setCurrentStep(1);
+      return;
+    }
     // Typed input is kept unless the user says to drop it. Picking the type of a new
     // entry is not input; changing an existing one's type, or its event, is.
     const hasUnsavedInput =

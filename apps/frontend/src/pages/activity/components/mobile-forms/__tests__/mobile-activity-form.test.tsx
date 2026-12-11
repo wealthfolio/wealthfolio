@@ -41,12 +41,19 @@ vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
   }: {
     children: ReactNode;
     open?: boolean;
-    onOpenChange?: (open: boolean) => void;
+    onOpenChange?: (open: boolean, details?: { reason: string; cancel: () => void }) => void;
   }) =>
     open ? (
       <>
         <button type="button" onClick={() => onOpenChange?.(false)}>
           Close sheet
+        </button>
+        {/* The sheet's Escape, which Android's Back sends. */}
+        <button
+          type="button"
+          onClick={() => onOpenChange?.(false, { reason: "escape-key", cancel: () => undefined })}
+        >
+          Escape sheet
         </button>
         {children}
       </>
@@ -278,6 +285,32 @@ describe("MobileActivityForm reclassification", () => {
       expect(screen.getByTestId("details-step")).toHaveTextContent(activityType);
     },
   );
+});
+
+describe("Escape on the steps of a new activity", () => {
+  it("goes back from the details step to the type step, keeping the sheet open", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    await screen.findByTestId("details-step");
+
+    await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+    expect(await screen.findByText("Select Transaction Type")).toBeInTheDocument();
+    expect(screen.queryByTestId("details-step")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes the sheet from the type step", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+
+    await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
 });
 
 describe("MobileActivityForm conversions", () => {

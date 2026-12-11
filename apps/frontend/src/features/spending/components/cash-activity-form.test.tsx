@@ -859,6 +859,44 @@ describe("CashActivityForm direct entry", () => {
     });
   });
 
+  describe("Escape on a phone's steps", () => {
+    const innerWidth = window.innerWidth;
+    beforeEach(() => {
+      platform.isMobile = true;
+      Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    });
+    afterEach(() => {
+      platform.isMobile = false;
+      Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
+    });
+
+    it("goes back from the details step to the type step, keeping the sheet open", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      render(<CashActivityForm open onOpenChange={onOpenChange} />, { wrapper });
+      await chooseAccount(user, /WS Visa Infinite/);
+      await user.click(screen.getAllByRole("radio")[0]);
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      const amount = await screen.findByRole("textbox", { name: "Amount" });
+      await waitFor(() => expect(amount).toHaveFocus());
+
+      await user.keyboard("{Escape}");
+      expect(await screen.findByRole("button", { name: "Next" })).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Amount" })).not.toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("closes the sheet from the type step", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      render(<CashActivityForm open onOpenChange={onOpenChange} />, { wrapper });
+      await user.click(screen.getAllByRole("radio")[0]);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    });
+  });
+
   it("still asks before discarding after a save fails", async () => {
     const user = userEvent.setup();
     vi.mocked(createActivity).mockRejectedValue(new Error("offline"));
