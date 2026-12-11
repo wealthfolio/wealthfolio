@@ -1657,7 +1657,10 @@
         "fileLine": "Ligne {{line}} telle qu'elle figure dans votre fichier",
         "editTitle": "Modifier la ligne",
         "empty": "Aucune ligne ici",
-        "bulkActions": "Actions pour les lignes sélectionnées"
+        "bulkActions": "Actions pour les lignes sélectionnées",
+        "shares_one": "{{quantity}} action",
+        "shares_other": "{{quantity}} actions",
+        "shares_many": "{{quantity}} actions"
       },
       "mapping": {
         "requiredFields": "Champs obligatoires",

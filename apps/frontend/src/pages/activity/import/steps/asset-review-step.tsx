@@ -299,6 +299,10 @@ function AutoResolvedRow({
           variant={isSearchOpen ? "secondary" : "ghost"}
           className="text-2xs h-7 gap-1 px-2"
           onClick={onToggleSearch}
+          // Below sm the button is only its icon
+          aria-label={
+            isSearchOpen ? t("activity:import.assets.cancel") : t("activity:import.assets.remap")
+          }
         >
           <Icons.Search className="h-3 w-3" />
           <span className="hidden sm:inline">
@@ -306,7 +310,13 @@ function AutoResolvedRow({
           </span>
         </Button>
         {!isSearchOpen && (
-          <Button size="sm" variant="ghost" className="text-2xs h-7 gap-1 px-2" onClick={onEdit}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-2xs h-7 gap-1 px-2"
+            onClick={onEdit}
+            aria-label={t("activity:import.assets.edit")}
+          >
             <Icons.Pencil className="h-3 w-3" />
             <span className="hidden sm:inline">{t("activity:import.assets.edit")}</span>
           </Button>
@@ -411,6 +421,10 @@ function ReadyAssetRow({
           variant={isSearchOpen ? "secondary" : "ghost"}
           className="text-2xs h-7 gap-1 px-2"
           onClick={onToggleSearch}
+          // Below sm the button is only its icon
+          aria-label={
+            isSearchOpen ? t("activity:import.assets.cancel") : t("activity:import.assets.remap")
+          }
         >
           <Icons.Search className="h-3 w-3" />
           <span className="hidden sm:inline">
@@ -418,7 +432,13 @@ function ReadyAssetRow({
           </span>
         </Button>
         {!isSearchOpen && (
-          <Button size="sm" variant="ghost" className="text-2xs h-7 gap-1 px-2" onClick={onEdit}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-2xs h-7 gap-1 px-2"
+            onClick={onEdit}
+            aria-label={t("activity:import.assets.edit")}
+          >
             <Icons.Pencil className="h-3 w-3" />
             <span className="hidden sm:inline">{t("activity:import.assets.edit")}</span>
           </Button>

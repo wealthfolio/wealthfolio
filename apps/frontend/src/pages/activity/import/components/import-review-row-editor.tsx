@@ -195,7 +195,8 @@ export function EditorCurrencyRow({
         onChange={onChange}
         valueDisplay="code"
         aria-label={label}
-        className="text-muted-foreground ms-auto h-auto w-auto min-w-0 border-0 bg-transparent px-0 text-base shadow-none dark:bg-transparent"
+        // Fills the rest of the row, so a tap anywhere past the label opens it
+        className="text-muted-foreground h-auto min-w-0 flex-1 justify-end border-0 bg-transparent px-0 text-base shadow-none dark:bg-transparent"
       />
     </div>
   );
