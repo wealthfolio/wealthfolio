@@ -73,9 +73,11 @@ require `spending:write` as well, except budget commits, which require
   commits require it and refuse a change that hashes otherwise, so a swapped
   merge target, another name, action or status, or other transactions need a new
   review. Nothing is stored. A caller that prepares again with new arguments
-  gets a new `reviewId`; the client's approval of the write is the last check.
-  `commit_payee_suggestions` is not bound: it only fills transactions that have
-  no payee, and the caller may choose the names.
+  gets a new `reviewId`. The `reviewId` is a public digest, not a secret: it
+  refuses edits sent under the original ID, and the client's approval of the
+  write is what records the user's consent. `commit_payee_suggestions` is not
+  bound: it only fills transactions that have no payee, and the caller may
+  choose the names.
 - Presets: `list_categorization_presets`, `prepare_categorization_preset`,
   `commit_categorization_preset`. Import upgrades native unmodified rules and
   preserves edits/deletion tracking; removal retains edited rules. Saving or

@@ -7228,6 +7228,19 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Bakery"}),
     )
     .await;
+    // The same change under another name is refused, and creates nothing.
+    let mut renamed = stale["change"].clone();
+    renamed["newPayeeName"] = serde_json::json!("Bakeshop");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_transaction_payees",
+        serde_json::json!({"change": renamed, "reviewId": stale["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakeshop").await.is_none());
     mcp_prepare_commit(
         &server,
         pat,
@@ -7248,8 +7261,33 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
     assert!(error.contains("changed since review"), "{error}");
     assert!(mcp_payee(&server, pat, session, "bakery").await.is_none());
 
-    // Merge Cafe Two into Corner Cafe.
+    // Merge Cafe Two into Corner Cafe. The reviewed merge sent with another
+    // target, under that target's current name, is refused first.
     let cafe_two = mcp_payee(&server, pat, session, "cafe two").await.unwrap();
+    let gym_club = mcp_payee(&server, pat, session, "gym").await.unwrap();
+    let merge = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        serde_json::json!({
+            "payeeId": cafe_two["id"], "action": "merge", "targetPayeeId": corner["id"]
+        }),
+    )
+    .await;
+    let mut swapped = merge["change"].clone();
+    swapped["targetPayeeId"] = gym_club["id"].clone();
+    swapped["expectedTargetName"] = gym_club["name"].clone();
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_payee_change",
+        serde_json::json!({"change": swapped, "reviewId": merge["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "cafe two").await.is_some());
     mcp_prepare_commit(
         &server,
         pat,
