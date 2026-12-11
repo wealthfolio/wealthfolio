@@ -166,7 +166,13 @@ export const FileDropzone = ({
                 type="button"
                 variant="ghost"
                 className="text-primary min-h-11 shrink-0 px-3"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => {
+                  const input = fileInputRef.current;
+                  if (!input) return;
+                  // Without this, picking the same file again (fixed since) fires no change
+                  input.value = "";
+                  input.click();
+                }}
               >
                 {t("activity:import.phone.upload.changeFile")}
               </Button>
