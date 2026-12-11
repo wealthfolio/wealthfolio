@@ -32,7 +32,10 @@ import {
 } from "../context";
 import { buildImportAssetCandidateFromDraft } from "../utils/asset-review-utils";
 import { reconcileExpenseReversalBoundary, validateDraft } from "../utils/draft-utils";
-import { getActivityImportProfileForResolvedAccountIds } from "../utils/activity-import-profile";
+import {
+  getActivityImportProfileForResolvedAccountIds,
+  sanitizeFieldMappingsForImportProfile,
+} from "../utils/activity-import-profile";
 import { analyzeMappedNumericColumns } from "../utils/numeric-format";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -110,17 +113,6 @@ export function ReviewStep() {
   const compareNames = useNameComparator();
   const { parsedRows, mapping, draftActivities } = state;
   const isValidating = state.isValidating;
-  const numericColumns = useMemo(
-    () =>
-      analyzeMappedNumericColumns(
-        state.headers,
-        draftActivities.map((draft) => draft.rawRow),
-        mapping?.fieldMappings ?? {},
-        state.parseConfig.decimalSeparator,
-        state.parseConfig.thousandsSeparator,
-      ),
-    [state.headers, draftActivities, mapping?.fieldMappings, state.parseConfig],
-  );
   const { accounts = [] } = useAccounts({ filterActive: true, includeArchived: false });
 
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
@@ -147,6 +139,17 @@ export function ReviewStep() {
           : draftActivities.map((draft) => draft.accountId).filter(Boolean),
       ),
     [accounts, draftActivities, state.accountId],
+  );
+  const numericColumns = useMemo(
+    () =>
+      analyzeMappedNumericColumns(
+        state.headers,
+        draftActivities.map((draft) => draft.rawRow),
+        sanitizeFieldMappingsForImportProfile(mapping?.fieldMappings, importProfile),
+        state.parseConfig.decimalSeparator,
+        state.parseConfig.thousandsSeparator,
+      ),
+    [state.headers, draftActivities, mapping?.fieldMappings, importProfile, state.parseConfig],
   );
 
   // Calculate filter stats (counts by status)

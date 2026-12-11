@@ -72,6 +72,7 @@ import {
   getActivityImportProfileForImportContext,
   isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
+  sanitizeFieldMappingsForImportProfile,
   sanitizeImportMappingForProfile,
   type ActivityImportProfile,
 } from "./utils/activity-import-profile";
@@ -467,6 +468,10 @@ function ImportWizardContent() {
         const accountTypeById = new Map<string, string>(
           (accounts ?? []).map((account) => [account.id, account.accountType]),
         );
+        const fieldMappings = sanitizeFieldMappingsForImportProfile(
+          state.mapping.fieldMappings,
+          importProfile,
+        );
         let drafts: DraftActivity[];
         setIsNextLoading(true);
         try {
@@ -474,7 +479,7 @@ function ImportWizardContent() {
             state.file,
             state.parseConfig,
             {
-              fieldMappings: state.mapping.fieldMappings,
+              fieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(
                     state.mapping.activityMappings,
@@ -489,7 +494,7 @@ function ImportWizardContent() {
             {
               parsedRows: state.parsedRows,
               headers: state.headers,
-              fieldMappings: state.mapping.fieldMappings,
+              fieldMappings,
               accountMappings: state.mapping.accountMappings || {},
               defaultCurrency: state.parseConfig.defaultCurrency,
               defaultAccountId: state.accountId,
