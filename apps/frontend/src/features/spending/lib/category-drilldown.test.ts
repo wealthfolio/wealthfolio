@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    computeCategoryDrilldown,
-    DIRECT_ROW_ID,
-    type DrilldownBucket,
+  computeCategoryDrilldown,
+  DIRECT_ROW_ID,
+  type DrilldownBucket,
 } from "./category-drilldown";
 import { descendantCategoryIds, type RollupMeta } from "./category-rollup";
 
