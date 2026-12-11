@@ -531,16 +531,18 @@ struct Part<'a> {
     can_take: Result<(), UnresolvedReason>,
     /// Whether the part can give a reduction, and why not.
     can_give: Result<(), UnresolvedReason>,
-    /// What the part could actually sell, measured in the category.
+    /// The largest sale the part can offer before §4.6 step 1 would cut it.
     reducible_value: Decimal,
 }
 
-/// What a security could sell, measured in one category.
-fn reducible_value(security: &SecurityInput, share: Decimal) -> Decimal {
+/// What a security could sell. Whole security rather than its share of one
+/// category: an intent is an amount on the security (§4.2), and §4.6 step 1
+/// caps the security's net amount against its whole reducible position.
+fn reducible_value(security: &SecurityInput) -> Decimal {
     security
         .unit_price
         .filter(|price| *price > Decimal::ZERO)
-        .map(|price| price * security.reducible_quantity() * share)
+        .map(|price| price * security.reducible_quantity())
         .unwrap_or(Decimal::ZERO)
 }
 
@@ -593,7 +595,7 @@ fn category_parts<'a>(
                     std::iter::once(security),
                 )
                 .map(|_| ()),
-                reducible_value: reducible_value(security, share),
+                reducible_value: reducible_value(security),
             })
         })
         .collect();
@@ -606,7 +608,7 @@ fn category_parts<'a>(
         can_take: split_gap_among(category_id, Decimal::ONE, rest.iter().copied()).map(|_| ()),
         can_give: split_gap_among(category_id, Decimal::NEGATIVE_ONE, rest.iter().copied())
             .map(|_| ()),
-        reducible_value: rest_reducible_value(category_id, &rest, weights),
+        reducible_value: rest_reducible_value(category_id, &rest),
     });
     parts
 }
@@ -615,11 +617,7 @@ fn category_parts<'a>(
 /// security a fixed share of the sale, so the sale stops when the first one
 /// runs out of what it can sell; offering more would let §4.6 step 1 cut the
 /// sale and not the purchase it pays for.
-fn rest_reducible_value(
-    category_id: &str,
-    rest: &[&SecurityInput],
-    weights: &ResolvedWeights,
-) -> Decimal {
+fn rest_reducible_value(category_id: &str, rest: &[&SecurityInput]) -> Decimal {
     let Ok(split) = split_gap_among(category_id, Decimal::NEGATIVE_ONE, rest.iter().copied())
     else {
         return Decimal::ZERO;
@@ -631,9 +629,7 @@ fn rest_reducible_value(
                 .iter()
                 .find(|security| security.asset_id == intent.asset_id)?;
             let share_of_sale = -intent.amount;
-            (share_of_sale > Decimal::ZERO).then(|| {
-                reducible_value(security, weights.share_of(security, category_id)) / share_of_sale
-            })
+            (share_of_sale > Decimal::ZERO).then(|| reducible_value(security) / share_of_sale)
         })
         .min()
         .unwrap_or(Decimal::ZERO)
@@ -4337,6 +4333,78 @@ mod tests {
                 ("vxus", dec!(-5000)),
             ])
         );
+        assert_eq!(limited.scaling.increase_factor, None);
+    }
+
+    /// Equity and Fixed income on target. BAL carries 40 000 of each but only
+    /// 10 000 of it may be sold; VTI carries 40 000 of Equity, all sellable.
+    fn half_sellable_blend() -> Vec<SecurityInput> {
+        let mut bal = holding(
+            "bal",
+            &[("EQUITY", dec!(40000)), ("FIXED_INCOME", dec!(40000))],
+        );
+        bal.positions[0].quantity = dec!(100);
+        bal.positions.push(PositionInput {
+            account_id: "acc-2".to_string(),
+            quantity: dec!(700),
+            can_reduce: false,
+        });
+        vec![
+            equity("aapl", dec!(20000)),
+            bal,
+            equity("vti", dec!(40000)),
+            fixed_income("bnd", dec!(20000)),
+        ]
+    }
+
+    const BLEND_SPLIT: &[(&str, i32)] = &[("EQUITY", 6250), ("FIXED_INCOME", 3750)];
+
+    #[test]
+    fn the_rest_offers_what_its_securities_can_sell_whole() {
+        // AAPL 20 000 below its 40 % target, the rest (BAL and VTI) 20 000
+        // above. The sale is split 50 / 50 and lands on each security whole,
+        // so BAL's 10 000 covers a 20 000 exchange; measuring it in Equity
+        // alone would have halved it.
+        let securities = half_sellable_blend();
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            BLEND_SPLIT,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 4000)]),
+        );
+        let expected = amounts(&[
+            ("aapl", dec!(20000)),
+            ("bal", dec!(-10000)),
+            ("vti", dec!(-10000)),
+        ]);
+        assert_eq!(net(&result), expected);
+
+        let limited = limited_with(result, &securities, Decimal::ZERO, None, false);
+        assert_eq!(line_amounts(&limited), expected);
+        assert_eq!(limited.scaling.increase_factor, None);
+    }
+
+    #[test]
+    fn a_weighted_security_offers_what_it_can_sell_whole() {
+        // BAL weighted 20 % of Equity, 20 000 above its target; AAPL 20 000
+        // below its 40 %. BAL can sell 10 000 of the whole security, and the
+        // exchange offers all of it.
+        let securities = half_sellable_blend();
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            BLEND_SPLIT,
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 4000), ("EQUITY", "bal", 2000)]),
+        );
+        let expected = amounts(&[("aapl", dec!(10000)), ("bal", dec!(-10000))]);
+        assert_eq!(net(&result), expected);
+
+        let limited = limited_with(result, &securities, Decimal::ZERO, None, false);
+        assert_eq!(line_amounts(&limited), expected);
         assert_eq!(limited.scaling.increase_factor, None);
     }
 }
