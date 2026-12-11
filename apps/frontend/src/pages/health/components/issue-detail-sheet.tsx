@@ -474,7 +474,10 @@ export function IssueDetailSheet({
         to={buildDiagnosticRoute(action)}
         key={key}
         className={cn(
-          buttonVariants({ variant: "outline", size: inFooter ? "default" : "sm" }),
+          buttonVariants({
+            variant: action.primary ? "default" : "outline",
+            size: inFooter ? "default" : "sm",
+          }),
           inFooter && "w-full",
         )}
       >
