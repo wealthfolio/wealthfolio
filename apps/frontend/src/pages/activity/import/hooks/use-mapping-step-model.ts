@@ -300,17 +300,35 @@ export function useMappingStepModel() {
     };
   }, [keptData, effectiveActivityMappings, getMappedValue, importProfile.assetResolutionEnabled]);
 
+  // A generic import doesn't assign accounts to rows whose activity type maps to Skip.
+  const accountRows = useMemo(() => {
+    if (
+      importer ||
+      !localMapping.fieldMappings[ImportFormat.ACCOUNT] ||
+      !effectiveActivityMappings?.[ACTIVITY_SKIP]?.length
+    ) {
+      return keptData;
+    }
+    return keptData.filter((row) => {
+      const csvType = getMappedValue(row, ImportFormat.ACTIVITY_TYPE).trim();
+      const mappedType = csvType
+        ? (findMappedActivityType(csvType, effectiveActivityMappings) as string | null)
+        : null;
+      return mappedType !== ACTIVITY_SKIP;
+    });
+  }, [effectiveActivityMappings, getMappedValue, importer, keptData, localMapping.fieldMappings]);
+
   // Account ID mappings
   const distinctAccountIds = useMemo(() => {
     if (!localMapping.fieldMappings[ImportFormat.ACCOUNT]) return [];
     return Array.from(
       new Set(
-        keptData
+        accountRows
           .map((row) => getMappedValue(row, ImportFormat.ACCOUNT)?.trim() || "")
           .filter(Boolean),
       ),
     );
-  }, [keptData, localMapping.fieldMappings, getMappedValue]);
+  }, [accountRows, localMapping.fieldMappings, getMappedValue]);
 
   const validAccountIds = useMemo(() => new Set(accounts.map((account) => account.id)), [accounts]);
   const invalidAccounts = useMemo(() => {
@@ -328,12 +346,12 @@ export function useMappingStepModel() {
       return 0;
     }
 
-    return keptData.reduce((count, row) => {
+    return accountRows.reduce((count, row) => {
       return getMappedValue(row, ImportFormat.ACCOUNT)?.trim() ? count : count + 1;
     }, 0);
   }, [
     accountId,
-    keptData,
+    accountRows,
     getMappedValue,
     localMapping.accountMappings,
     localMapping.fieldMappings,
@@ -348,10 +366,10 @@ export function useMappingStepModel() {
       return [];
     }
 
-    return keptData.filter((row) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim());
+    return accountRows.filter((row) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim());
   }, [
     accountId,
-    keptData,
+    accountRows,
     getMappedValue,
     localMapping.accountMappings,
     localMapping.fieldMappings,
@@ -515,7 +533,7 @@ export function useMappingStepModel() {
   const { distinctAccountRows } = useMemo(() => {
     const accountMap = new Map<string, { row: CsvRowData; count: number }>();
 
-    keptData.forEach((row) => {
+    accountRows.forEach((row) => {
       const account = getMappedValue(row, ImportFormat.ACCOUNT)?.trim() || "";
       if (!account) return;
 
@@ -536,7 +554,7 @@ export function useMappingStepModel() {
         mappedAccount: localMapping.accountMappings?.[account],
       })),
     };
-  }, [keptData, getMappedValue, invalidAccounts, localMapping.accountMappings]);
+  }, [accountRows, getMappedValue, invalidAccounts, localMapping.accountMappings]);
 
   const dataToMap = useMemo(() => {
     const rowsNeedingMapping = new Set<CsvRowData>();
