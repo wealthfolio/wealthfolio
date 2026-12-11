@@ -13,6 +13,7 @@ pub mod activity_import;
 pub mod activity_updates;
 pub mod allocation;
 pub mod allocation_drift;
+pub mod allocation_targets;
 pub mod alternative_assets;
 pub mod asset_classification;
 pub mod asset_lookup;
@@ -68,6 +69,10 @@ pub use allocation::{
 pub use allocation_drift::{
     DriftCategoryDto, DriftHoldingDto, FailedTargetDto, GetAllocationDrift, GetAllocationDriftArgs,
     GetAllocationDriftOutput, TargetDriftDto,
+};
+pub use allocation_targets::{
+    AllocationTargetDto, GetAllocationTargets, GetAllocationTargetsArgs,
+    GetAllocationTargetsOutput, TargetCategoryDto, UntargetedCategoryDto,
 };
 pub use asset_lookup::ResolvedAssetDto;
 pub use asset_taxonomies::{
@@ -218,6 +223,7 @@ pub fn v1_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(GetNetWorth),
         Arc::new(GetContributionLimits),
         Arc::new(GetAllocationDrift),
+        Arc::new(GetAllocationTargets),
     ]
 }
 
@@ -485,6 +491,7 @@ mod tests {
                 "get_net_worth",
                 "get_contribution_limits",
                 "get_allocation_drift",
+                "get_allocation_targets",
             ]
         );
     }
