@@ -302,6 +302,23 @@ describe("Escape on the steps of a new activity", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("does not go back a step while a save runs, closing as before", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    savePairMutation.isPending = true;
+    try {
+      render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+      await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+      await user.click(screen.getByRole("button", { name: /Next/i }));
+      await screen.findByTestId("details-step");
+
+      await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      savePairMutation.isPending = false;
+    }
+  });
+
   it("closes the sheet from the type step", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
