@@ -59,6 +59,8 @@ interface Relay extends AddonRedirectRelay {
   polling: boolean;
   /** The server forgot the flow, or will be told to. */
   released: boolean;
+  /** Set once the user confirmed; a poll answer goes to it, whenever sent. */
+  flow?: PendingFlow;
 }
 
 interface PendingFlow {
@@ -154,7 +156,7 @@ function keepRelayAlive(relay: Relay) {
     if (relay.released) {
       return;
     }
-    void relay.flowId.then(pollAddonRedirectFlow).catch(() => undefined);
+    void pollRelay(relay);
     keepRelayAlive(relay);
   }, ADDON_REDIRECT_KEEP_ALIVE_MS);
 }
@@ -191,7 +193,7 @@ function schedulePoll(flow: PendingFlow, delay = ADDON_REDIRECT_POLL_INTERVAL_MS
     return;
   }
   clearTimeout(relay.timer);
-  relay.timer = setTimeout(() => void pollRelay(flow), delay);
+  relay.timer = setTimeout(() => void pollRelay(relay), delay);
 }
 
 // The server answers 404 once it no longer holds the flow: it expired, or
@@ -205,9 +207,12 @@ function isFinalPollError(error: unknown) {
   );
 }
 
-async function pollRelay(flow: PendingFlow) {
-  const relay = flow.relay;
-  if (!relay || relay.released || relay.polling || !isWaiting(flow)) {
+// One poll at a time per relay, whether it keeps the relay alive while the
+// dialog is open or waits for the callback. Its answer goes to the flow
+// started meanwhile, if any: a poll sent just before the user confirmed can
+// reach the server after the callback and carry the result.
+async function pollRelay(relay: Relay) {
+  if (relay.released || relay.polling) {
     return;
   }
   relay.polling = true;
@@ -216,6 +221,10 @@ async function pollRelay(flow: PendingFlow) {
     status = await pollAddonRedirectFlow(await relay.flowId);
   } catch (error) {
     relay.polling = false;
+    const flow = relay.flow;
+    if (!flow || !isWaiting(flow)) {
+      return;
+    }
     // A relay that was never registered has nothing to poll.
     const unregistered = await relay.ready.then(
       () => false,
@@ -230,7 +239,8 @@ async function pollRelay(flow: PendingFlow) {
     return;
   }
   relay.polling = false;
-  if (!isWaiting(flow)) {
+  const flow = relay.flow;
+  if (!flow || !isWaiting(flow)) {
     return;
   }
   if (status.status !== "completed") {
@@ -262,7 +272,7 @@ export function pollAddonRedirectRelaysNow() {
   for (const flow of flows.values()) {
     if (flow.relay && !flow.relay.polling) {
       clearTimeout(flow.relay.timer);
-      void pollRelay(flow);
+      void pollRelay(flow.relay);
     }
   }
 }
@@ -322,6 +332,9 @@ export function startAddonRedirectFlow(
     ...(relay && { relay: relay as Relay }),
   };
   flows.set(addonId, flow);
+  if (flow.relay) {
+    flow.relay.flow = flow;
+  }
   schedulePoll(flow);
   return result;
 }

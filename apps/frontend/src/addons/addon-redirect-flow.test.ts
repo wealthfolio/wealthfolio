@@ -491,6 +491,26 @@ describe("addon redirect flows on the web build", () => {
     );
   });
 
+  it("delivers the result a keep-alive poll brings back after the user confirmed", async () => {
+    const reserved = reserveAddonRedirectRelay(ADDON, STATE);
+    await reserved!.ready;
+    let answerKeepAlive!: (status: ReturnType<typeof completed>) => void;
+    relay.poll.mockReturnValueOnce(new Promise((resolve) => (answerKeepAlive = resolve)));
+    await vi.advanceTimersByTimeAsync(ADDON_REDIRECT_KEEP_ALIVE_MS);
+    expect(relay.poll).toHaveBeenCalledTimes(1);
+
+    // The user confirms while that poll is on its way, and the callback
+    // reaches the server before it does.
+    const outcome = track(startAddonRedirectFlow(ADDON, STATE, SCOPE, reserved));
+    await vi.advanceTimersByTimeAsync(ADDON_REDIRECT_POLL_INTERVAL_MS);
+    answerKeepAlive(completed({ code: CODE, state: STATE }));
+    await tick();
+
+    expect(outcome.value).toEqual({ code: CODE, state: STATE });
+    expect(relay.poll).toHaveBeenCalledTimes(1);
+    expect(relay.release).not.toHaveBeenCalled();
+  });
+
   it("stops keeping a released relay alive", async () => {
     const reserved = reserveAddonRedirectRelay(ADDON, STATE);
     await reserved!.ready;
