@@ -214,6 +214,20 @@ pub fn detect(
     (memberships, candidates)
 }
 
+/// The saved subscription, as a position in `saved`, that counts the payment
+/// at `index` as one of its members, as [`detect`] gives them.
+pub fn member_of(
+    payments: &[Payment],
+    saved: &[SavedSchedule],
+    unit: Decimal,
+    index: usize,
+) -> Option<usize> {
+    let linked = linked_to(payments, saved);
+    allocate_members(payments, saved, &linked, unit)
+        .iter()
+        .position(|membership| membership.members.values().any(|member| *member == index))
+}
+
 /// The saved subscription each payment is kept with, as a position in `saved`.
 fn linked_to(payments: &[Payment], saved: &[SavedSchedule]) -> Vec<Option<usize>> {
     payments

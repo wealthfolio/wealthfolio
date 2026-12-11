@@ -8,7 +8,7 @@ mod schedule;
 mod service;
 mod traits;
 
-pub use detector::Payment;
+pub use detector::{member_of, Payment, SavedSchedule};
 pub use model::{
     resolve_subscriptions, CurrencyRunRate, LatePayment, MonthProgress, NewSubscription,
     PayeePayment, PaymentDirection, PriceChange, RecurringPayments, ResolvedSubscription,
