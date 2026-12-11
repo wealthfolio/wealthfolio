@@ -109,11 +109,7 @@ describe("buildTree refund handling", () => {
   });
 
   it("includes a refund-only category that has a budget allocation", () => {
-    const nodes = tree(
-      [row("groceries", -50)],
-      [],
-      [budgetRow("groceries", 500)],
-    );
+    const nodes = tree([row("groceries", -50)], [], [budgetRow("groceries", 500)]);
 
     expect(nodes.some((n) => n.id === "groceries")).toBe(true);
   });
@@ -128,8 +124,7 @@ describe("buildTree refund handling", () => {
 
 describe("formatDelta", () => {
   const fmt: Parameters<typeof formatDelta>[2] = {
-    formatPercent: (v, opts) =>
-      `${(((v as number) ?? 0) * 100).toFixed(opts?.digits ?? 0)}%`,
+    formatPercent: (v, opts) => `${(((v as number) ?? 0) * 100).toFixed(opts?.digits ?? 0)}%`,
   };
 
   it("returns — for no change", () => {
