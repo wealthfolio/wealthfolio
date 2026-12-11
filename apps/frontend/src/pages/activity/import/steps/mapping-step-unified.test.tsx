@@ -190,7 +190,7 @@ describe("template accounts", () => {
     });
   });
 
-  it("keeps this import's account when a template saved in another is picked", async () => {
+  it("imports rows without an account into the selected account when a template is picked", async () => {
     const template: ImportTemplateData = {
       ...createDefaultActivityTemplate(),
       id: "saved-on-other-account",
@@ -199,7 +199,8 @@ describe("template accounts", () => {
       accountMappings: { "": "account-0", "Old broker": "account-0" },
     };
     vi.mocked(listImportTemplates).mockResolvedValue([template]);
-    const user = renderMapping(undefined, { "": "account-1" });
+    // This import's rows without an account were set to another account first.
+    const user = renderMapping(undefined, { "": "account-2" });
     await user.click(await screen.findByRole("button", { name: "Use Broker export" }));
 
     await waitFor(() =>

@@ -1127,29 +1127,28 @@ export function UploadStep() {
       }
       if (applyTicket !== latestApplyRef.current) return false;
 
+      const mapping = sanitizeImportMappingForProfile(
+        {
+          accountId: state.accountId || "",
+          importType,
+          name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
+          fieldMappings: computeFieldMappings(headers, template.fieldMappings, importProfile),
+          activityMappings: isTransactionImportProfile(importProfile)
+            ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
+            : template.activityMappings,
+          symbolMappings: template.symbolMappings,
+          accountMappings: templateAccountMappings(template.accountMappings),
+          symbolMappingMeta: template.symbolMappingMeta || {},
+          parseConfig: template.parseConfig,
+        },
+        importProfile,
+      );
+      // Before a file there are no headers to check the template's columns
+      // against, and maybe no account to give its type: leaving this step
+      // checks them against both.
       dispatch(
         setMapping(
-          sanitizeImportMappingForProfile(
-            {
-              accountId: state.accountId || "",
-              importType,
-              name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
-              // Before a file there are no headers to keep the template's columns
-              // against; leaving this step computes them from the file's.
-              fieldMappings:
-                headers.length > 0
-                  ? computeFieldMappings(headers, template.fieldMappings, importProfile)
-                  : template.fieldMappings,
-              activityMappings: isTransactionImportProfile(importProfile)
-                ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
-                : template.activityMappings,
-              symbolMappings: template.symbolMappings,
-              accountMappings: templateAccountMappings(template.accountMappings),
-              symbolMappingMeta: template.symbolMappingMeta || {},
-              parseConfig: template.parseConfig,
-            },
-            importProfile,
-          ),
+          headers.length > 0 ? mapping : { ...mapping, fieldMappings: template.fieldMappings },
         ),
       );
       if (selectTemplate) {
