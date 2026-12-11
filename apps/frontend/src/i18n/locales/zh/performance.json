@@ -229,6 +229,17 @@
     "days_other": "{{count}} 天",
     "not_recovered": "尚未恢复",
     "ratios_title": "单位风险回报",
+    "rate": {
+      "title": "无风险利率",
+      "summary": "每年 {{rate}} · {{currency}}",
+      "description": "夏普比率和索提诺比率衡量超过此年利率的回报。这个利率可以参考 {{currency}} 储蓄账户或定期存款的利率。",
+      "none": "无",
+      "none_description": "以 0% 为基准衡量回报。",
+      "fixed": "固定年利率",
+      "fixed_description": "每天使用相同的利率。其他货币的基准不显示夏普比率或索提诺比率。",
+      "label": "年利率 (%)",
+      "error": "请输入大于 -100% 且不超过 1000% 的年利率，最多可输入两位小数。"
+    },
     "sharpe": "夏普",
     "sharpe_desc": "每 1% 波动率对应的年化回报",
     "sharpe_desc_rate": "每 1% 波动率对应的年化超额回报（以无风险利率为基准）",
@@ -241,8 +252,7 @@
     "more_volatility": "波动更大",
     "map_hint": "虚线上升得越高，承担单位风险获得的回报越高。",
     "map_hint_rate": "虚线从无风险利率开始。虚线上升得越高，承担单位风险获得的回报越高。",
-    "note": "无风险利率为 0%。可在设置的「常规」中设定。有一年历史数据且可计算时显示。",
-    "note_rate": "无风险利率为每年 {{rate}}，取自设置中「常规」的设定值。有一年历史数据且可计算时显示。",
+    "note": "比率在有一年历史数据且可计算时显示。",
     "unavailable": {
       "under_a_year": "需要一年的历史数据",
       "incomplete_history": "此期间缺少部分数值",

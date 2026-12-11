@@ -231,6 +231,17 @@
     "days_other": "{{count}} dias",
     "not_recovered": "Ainda não",
     "ratios_title": "Rentabilidade por unidade de risco",
+    "rate": {
+      "title": "Taxa livre de risco",
+      "summary": "{{rate}} ao ano · {{currency}}",
+      "description": "Os índices de Sharpe e Sortino medem o retorno acima dessa taxa anual. Ela representa quanto o dinheiro em {{currency}} rende, por exemplo, em uma conta poupança ou em um depósito.",
+      "none": "Sem taxa",
+      "none_description": "Compara os retornos com 0%.",
+      "fixed": "Taxa anual fixa",
+      "fixed_description": "A mesma taxa vale para todos os dias. Os índices de Sharpe e Sortino não são exibidos para índices de referência em outras moedas.",
+      "label": "Taxa anual (%)",
+      "error": "Insira uma taxa anual maior que -100% e de no máximo 1000%, com até duas casas decimais."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rentabilidade anual por cada 1% de volatilidade",
     "sharpe_desc_rate": "Rentabilidade anual acima da taxa livre de risco por cada 1% de volatilidade",
@@ -243,8 +254,7 @@
     "more_volatility": "Mais volatilidade",
     "map_hint": "Quanto mais a linha tracejada sobe, maior a rentabilidade pelo risco assumido.",
     "map_hint_rate": "A linha tracejada começa na taxa livre de risco. Quanto mais sobe, maior a rentabilidade pelo risco assumido.",
-    "note": "A taxa livre de risco é de 0%. Você pode defini-la na seção Geral das configurações. Os índices são mostrados a partir de um ano de histórico, quando podem ser calculados.",
-    "note_rate": "A taxa livre de risco é de {{rate}} ao ano, conforme definido na seção Geral das configurações. Os índices são mostrados a partir de um ano de histórico, quando podem ser calculados.",
+    "note": "Os índices são mostrados a partir de um ano de histórico, quando podem ser calculados.",
     "unavailable": {
       "under_a_year": "Precisa de um ano de histórico",
       "incomplete_history": "Faltam alguns valores do período",

@@ -229,6 +229,17 @@
     "days_other": "{{count}} days",
     "not_recovered": "Not yet",
     "ratios_title": "Return per unit of risk",
+    "rate": {
+      "title": "Risk-free rate",
+      "summary": "{{rate}} yearly · {{currency}}",
+      "description": "Sharpe and Sortino measure returns above this yearly rate: what cash in {{currency}} earns, such as a savings account or a deposit.",
+      "none": "None",
+      "none_description": "Measure returns against 0%.",
+      "fixed": "Fixed yearly rate",
+      "fixed_description": "One rate for every day. Benchmarks in other currencies show no Sharpe or Sortino.",
+      "label": "Yearly rate (%)",
+      "error": "Enter a yearly rate above -100% and at most 1000%, with up to two decimals."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Yearly return for each 1% of volatility",
     "sharpe_desc_rate": "Yearly return above the risk-free rate for each 1% of volatility",
@@ -241,8 +252,7 @@
     "more_volatility": "More volatility",
     "map_hint": "The higher the dashed line climbs, the more return for the risk taken.",
     "map_hint_rate": "The dashed line starts at the risk-free rate. The higher it climbs, the more return for the risk taken.",
-    "note": "Risk-free rate 0%; you can set one in General settings. Shown from a year of history, when it can be computed.",
-    "note_rate": "Risk-free rate {{rate}} a year, set in General settings. Shown from a year of history, when it can be computed.",
+    "note": "Ratios are shown from a year of history, when they can be computed.",
     "unavailable": {
       "under_a_year": "Needs a year of history",
       "incomplete_history": "Some values in this period are missing",

@@ -231,6 +231,17 @@
     "days_other": "{{count}} jours",
     "not_recovered": "Pas encore",
     "ratios_title": "Rendement par unité de risque",
+    "rate": {
+      "title": "Taux sans risque",
+      "summary": "{{rate}} par an · {{currency}}",
+      "description": "Les ratios de Sharpe et de Sortino mesurent le rendement au-delà de ce taux annuel. Il correspond à ce que rapportent les liquidités en {{currency}}, par exemple sur un compte d’épargne ou un dépôt.",
+      "none": "Aucun taux",
+      "none_description": "Compare les rendements à 0 %.",
+      "fixed": "Taux annuel fixe",
+      "fixed_description": "Le même taux s’applique chaque jour. Les ratios de Sharpe et de Sortino ne sont pas affichés pour les indices de référence dans d’autres devises.",
+      "label": "Taux annuel (%)",
+      "error": "Saisissez un taux annuel supérieur à -100 % et inférieur ou égal à 1000 %, avec au maximum deux décimales."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rendement annuel pour chaque 1 % de volatilité",
     "sharpe_desc_rate": "Rendement annuel au-delà du taux sans risque pour chaque 1 % de volatilité",
@@ -243,8 +254,7 @@
     "more_volatility": "Plus de volatilité",
     "map_hint": "Plus la ligne pointillée monte, plus le rendement est élevé pour le risque pris.",
     "map_hint_rate": "La ligne pointillée part du taux sans risque. Plus elle monte, plus le rendement est élevé pour le risque pris.",
-    "note": "Le taux sans risque est de 0 %. Vous pouvez le définir dans la section « Général » des paramètres. Les ratios s’affichent à partir d’un an d’historique, lorsqu’ils peuvent être calculés.",
-    "note_rate": "Le taux sans risque est de {{rate}} par an, défini dans la section « Général » des paramètres. Les ratios s’affichent à partir d’un an d’historique, lorsqu’ils peuvent être calculés.",
+    "note": "Les ratios s’affichent à partir d’un an d’historique, lorsqu’ils peuvent être calculés.",
     "unavailable": {
       "under_a_year": "Nécessite un an d'historique",
       "incomplete_history": "Des valeurs de la période manquent",

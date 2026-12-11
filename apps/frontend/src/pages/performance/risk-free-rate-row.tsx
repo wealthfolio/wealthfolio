@@ -1,27 +1,21 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSettingsContext } from "@/lib/settings-provider";
-import { cn } from "@/lib/utils";
 import {
+  Button,
+  Input,
+  Label,
   normalizeLocalizedDigits,
   parseLocalizedDecimalString,
   RadioGroup,
   RadioGroupItem,
   resolveFormattingLocale,
   useLocalizationSettings,
+  useNumberFormatting,
   useNumericDraft,
 } from "@wealthfolio/ui";
-import { Button } from "@wealthfolio/ui/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@wealthfolio/ui/components/ui/card";
-import { Input } from "@wealthfolio/ui/components/ui/input";
-import { Label } from "@wealthfolio/ui/components/ui/label";
+import { cn } from "@/lib/utils";
 
 type RiskFreeSource = "none" | "fixed";
 
@@ -53,169 +47,226 @@ export function ratePercentFromText(text: string, locale: string): string | unde
   return rate > -100 && rate <= 1000 ? percent : undefined;
 }
 
-/** The yearly rate Sharpe and Sortino measure returns above, for cash in the base currency. */
-export function RiskFreeRateSettings() {
+/**
+ * The yearly rate Sharpe and Sortino measure returns above, for cash in the
+ * base currency, with Edit to change it in place. One rate, saved in settings,
+ * for every line and page.
+ */
+export function RiskFreeRateRow() {
+  const { t } = useTranslation();
+  const { formatPercent } = useNumberFormatting();
+  const { settings } = useSettingsContext();
+  const [editing, setEditing] = useState(false);
+  // Focus goes back to Edit when the editor closes.
+  const returnFocus = useRef(false);
+  const titleId = useId();
+  const saved = settings?.riskFreeRatePercent ?? "";
+  const currency = settings?.baseCurrency ?? "";
+  // The rate as saved, to the decimals it was saved with: 6.5%, or 0% for none.
+  const shown = formatPercent(saved ? Number(saved) / 100 : 0, {
+    digits: saved.split(".")[1]?.length ?? 0,
+  });
+
+  return (
+    <div
+      role="group"
+      aria-labelledby={titleId}
+      className="bg-muted/40 border-border/60 mt-4 rounded-lg border px-3 py-2.5"
+    >
+      {editing ? (
+        <RiskFreeRateEditor
+          titleId={titleId}
+          currency={currency}
+          onClose={() => {
+            returnFocus.current = true;
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+            <span id={titleId} className="font-medium">
+              {t("performance:risk.rate.title")}
+            </span>
+            <span className="text-muted-foreground tabular-nums">
+              {t("performance:risk.rate.summary", { rate: shown, currency })}
+            </span>
+          </div>
+          <Button
+            ref={(button: HTMLButtonElement | null) => {
+              if (button && returnFocus.current) {
+                returnFocus.current = false;
+                button.focus();
+              }
+            }}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setEditing(true)}
+          >
+            {t("common:edit")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** None or a fixed yearly rate, saved for every line; Cancel or Escape leaves it as it was. */
+function RiskFreeRateEditor({
+  titleId,
+  currency,
+  onClose,
+}: {
+  titleId: string;
+  currency: string;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const { settings, updateSettings } = useSettingsContext();
   const { locale } = useLocalizationSettings();
   const saved = settings?.riskFreeRatePercent ?? "";
-  // The field follows the saved rate, and the number format, until it is
-  // edited. A rate being typed is the app's usual number draft: a change of
-  // format rewrites it in the new one, and a rate saved elsewhere leaves it.
+  const [source, setSource] = useState<RiskFreeSource>(saved ? "fixed" : "none");
   const rate = useNumericDraft(saved ? Number(saved) : undefined, {
     onEnter: () => void save(),
-    onEscape: () => {
-      setTyped(null);
-      setInvalid(false);
-    },
   });
-  // The rate as last typed, in the number format it was typed in, until it is
-  // saved or Escape drops it.
-  const [typed, setTyped] = useState<{ text: string; locale: string } | null>(null);
-  const [chosenSource, setChosenSource] = useState<RiskFreeSource | null>(null);
-  // A fixed rate being typed stays shown, even if the rate is cleared elsewhere.
-  const source = chosenSource ?? (saved || typed ? "fixed" : "none");
-  // Text its own number format refused ($6.5, or 7,25 in US format) stays as
-  // typed through a change of format, rather than shown as a rate the new
-  // format would read, until it is edited.
-  const shownText =
-    typed && typed.locale !== locale && ratePercentFromText(typed.text, typed.locale) === undefined
-      ? typed.text
-      : rate.inputProps.value;
   const [invalid, setInvalid] = useState(false);
   const [saving, setSaving] = useState(false);
   // A second Save while one is on its way is ignored, even within one event.
   const savingRef = useRef(false);
+  const groupRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const errorId = useId();
 
+  // Opened from Edit: focus the rate, or the choice when there is none.
+  useEffect(() => {
+    (
+      inputRef.current ??
+      groupRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
+    )?.focus();
+  }, []);
+
   async function save() {
     if (savingRef.current) return;
-    // An empty rate removes it.
-    let percent: string | undefined = "";
-    if (source === "fixed") {
-      // The shown text, read exactly. After a change of number format, the
-      // text as typed must also read as the same rate in the format it was
-      // typed in, so nothing the old format refused (7,25 in US format, $6.5)
-      // is saved because the new one reads it.
-      percent = ratePercentFromText(shownText, locale);
-      if (typed && ratePercentFromText(typed.text, typed.locale) !== percent) {
-        percent = undefined;
-      }
-      if (percent === undefined) {
-        setInvalid(true);
-        inputRef.current?.focus();
-        return;
-      }
+    // The text shown, read exactly; an empty rate removes it.
+    const percent = source === "fixed" ? ratePercentFromText(rate.inputProps.value, locale) : "";
+    if (percent === undefined) {
+      setInvalid(true);
+      inputRef.current?.focus();
+      return;
+    }
+    if (percent === saved) {
+      onClose();
+      return;
     }
     savingRef.current = true;
     setSaving(true);
     try {
       await updateSettings({ riskFreeRatePercent: percent });
     } catch {
-      // The settings mutation already reports the failure; the draft stays.
+      // The settings mutation already reports the failure; the rate stays as typed.
       return;
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
-    // Saved: the field shows the saved rate again. The controls were locked
-    // while it saved, so nothing typed since is lost.
-    rate.reset();
-    setTyped(null);
-    setChosenSource(null);
+    onClose();
   }
 
+  // Escape closes the editor, not the sheet it is in; it waits for a save.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    if (!saving) onClose();
+  };
+
   const sourceLabel = (option: RiskFreeSource) =>
-    option === "none" ? t("settings:risk_free_rate_none") : t("settings:risk_free_rate_fixed");
+    option === "none" ? t("performance:risk.rate.none") : t("performance:risk.rate.fixed");
   const sourceDescription = (option: RiskFreeSource) =>
     option === "none"
-      ? t("settings:risk_free_rate_none_description")
-      : t("settings:risk_free_rate_fixed_description");
+      ? t("performance:risk.rate.none_description")
+      : t("performance:risk.rate.fixed_description");
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-lg">{t("settings:risk_free_rate_title")}</CardTitle>
-        <CardDescription>
-          {t("settings:risk_free_rate_description", { currency: settings?.baseCurrency ?? "" })}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <RadioGroup
-          value={source}
-          onValueChange={(value) => {
-            setChosenSource(value as RiskFreeSource);
-            setInvalid(false);
-          }}
-          aria-label={t("settings:risk_free_rate_title")}
-          disabled={saving}
-          className="grid gap-3 sm:grid-cols-2"
-        >
-          {SOURCES.map((option) => (
-            <label
-              key={option}
-              data-testid={`risk-free-rate-${option}`}
-              className={cn(
-                "hover:bg-accent/50 bg-card dark:bg-muted/20 dark:hover:bg-muted/30 relative flex cursor-pointer gap-3 rounded-xl border p-4 transition-colors",
-                source === option
-                  ? "border-primary bg-primary/5 dark:border-foreground/60 dark:bg-secondary/30"
-                  : "border-border",
-              )}
+    <div className="space-y-3" onKeyDown={onKeyDown}>
+      <div>
+        <div id={titleId} className="text-sm font-medium">
+          {t("performance:risk.rate.title")}
+        </div>
+        <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+          {t("performance:risk.rate.description", { currency })}
+        </p>
+      </div>
+      <RadioGroup
+        ref={groupRef}
+        value={source}
+        onValueChange={(value) => {
+          setSource(value as RiskFreeSource);
+          setInvalid(false);
+        }}
+        aria-labelledby={titleId}
+        disabled={saving}
+        className="gap-2.5"
+      >
+        {SOURCES.map((option) => (
+          <label key={option} className="flex cursor-pointer items-start gap-2.5">
+            <RadioGroupItem value={option} className="mt-0.5" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm">{sourceLabel(option)}</span>
+              <span className="text-muted-foreground text-xs">{sourceDescription(option)}</span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
+      {source === "fixed" && (
+        <div className="grid w-[min(100%,12rem)] grid-cols-1 content-start gap-2">
+          <Label htmlFor={inputId} className={cn(invalid && "text-destructive")}>
+            {t("performance:risk.rate.label")}
+          </Label>
+          <div className="relative">
+            <Input
+              id={inputId}
+              ref={inputRef}
+              value={rate.inputProps.value}
+              // Read-only, not disabled, while it saves, so it keeps focus;
+              // Enter and Escape wait for the save.
+              readOnly={saving}
+              onKeyDown={saving ? undefined : rate.inputProps.onKeyDown}
+              onChange={(event) => {
+                rate.inputProps.onChange(event);
+                setInvalid(false);
+              }}
+              inputMode="decimal"
+              placeholder="0"
+              aria-invalid={invalid}
+              aria-describedby={invalid ? errorId : undefined}
+              className="pe-8"
+            />
+            {/* The label names the unit for screen readers. */}
+            <span
+              aria-hidden
+              className="text-muted-foreground pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-sm"
             >
-              <RadioGroupItem value={option} className="mt-0.5" />
-              <div className="flex flex-col gap-0.5">
-                <span className="text-sm font-medium">{sourceLabel(option)}</span>
-                <span className="text-muted-foreground text-xs">{sourceDescription(option)}</span>
-              </div>
-            </label>
-          ))}
-        </RadioGroup>
-        {source === "fixed" && (
-          <div className="grid w-[min(100%,12rem)] grid-cols-1 content-start gap-2">
-            <Label htmlFor={inputId} className={cn(invalid && "text-destructive")}>
-              {t("settings:risk_free_rate_label")}
-            </Label>
-            <div className="relative">
-              <Input
-                id={inputId}
-                ref={inputRef}
-                value={shownText}
-                // Read-only, not disabled, while it saves, so it keeps focus;
-                // Enter and Escape wait for the save.
-                readOnly={saving}
-                onKeyDown={saving ? undefined : rate.inputProps.onKeyDown}
-                onChange={(event) => {
-                  rate.inputProps.onChange(event);
-                  setTyped({ text: event.currentTarget.value, locale });
-                  setInvalid(false);
-                }}
-                inputMode="decimal"
-                placeholder="0"
-                aria-invalid={invalid}
-                aria-describedby={invalid ? errorId : undefined}
-                className="pe-8"
-              />
-              {/* The label names the unit for screen readers. */}
-              <span
-                aria-hidden
-                className="text-muted-foreground pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-sm"
-              >
-                %
-              </span>
-            </div>
-            {invalid && (
-              <p id={errorId} className="text-destructive text-xs font-light">
-                {t("settings:risk_free_rate_error")}
-              </p>
-            )}
+              %
+            </span>
           </div>
-        )}
-        <Button type="button" onClick={() => void save()} disabled={saving}>
-          {t("settings:risk_free_rate_save")}
+          {invalid && (
+            <p id={errorId} className="text-destructive text-xs font-light">
+              {t("performance:risk.rate.error")}
+            </p>
+          )}
+        </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+          {t("common:cancel")}
         </Button>
-      </CardContent>
-    </Card>
+        <Button type="button" size="sm" onClick={() => void save()} disabled={saving}>
+          {t("common:save")}
+        </Button>
+      </div>
+    </div>
   );
 }

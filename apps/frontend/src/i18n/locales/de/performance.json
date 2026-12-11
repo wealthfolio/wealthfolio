@@ -229,6 +229,17 @@
     "days_other": "{{count}} Tage",
     "not_recovered": "Noch nicht",
     "ratios_title": "Rendite pro Risikoeinheit",
+    "rate": {
+      "title": "Risikofreier Zins",
+      "summary": "{{rate}} jährlich · {{currency}}",
+      "description": "Sharpe- und Sortino-Ratio messen die Rendite oberhalb dieses Jahreszinses. Er entspricht dem Zinssatz für Guthaben in {{currency}}, etwa auf einem Sparkonto oder als Festgeld.",
+      "none": "Keiner",
+      "none_description": "Die Rendite wird mit 0 % verglichen.",
+      "fixed": "Fester Jahreszins",
+      "fixed_description": "Für alle Tage gilt derselbe Zins. Bei Benchmarks in anderen Währungen werden keine Sharpe- oder Sortino-Ratios angezeigt.",
+      "label": "Jahreszins (%)",
+      "error": "Gib einen Jahreszins von mehr als -100 % und höchstens 1000 % ein. Verwende höchstens zwei Nachkommastellen."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Jahresrendite je 1 % Volatilität",
     "sharpe_desc_rate": "Jahresrendite über dem risikofreien Zins je 1 % Volatilität",
@@ -241,8 +252,7 @@
     "more_volatility": "Mehr Volatilität",
     "map_hint": "Je höher die gestrichelte Linie steigt, desto mehr Rendite für das eingegangene Risiko.",
     "map_hint_rate": "Die gestrichelte Linie beginnt beim risikofreien Zins. Je höher sie steigt, desto mehr Rendite für das eingegangene Risiko.",
-    "note": "Der risikofreie Zins beträgt 0 %. Du kannst ihn in den Einstellungen unter „Allgemein“ festlegen. Die Kennzahlen werden ab einem Jahr Historie angezeigt, sofern sie berechenbar sind.",
-    "note_rate": "Der risikofreie Zins von {{rate}} pro Jahr ist in den Einstellungen unter „Allgemein“ festgelegt. Die Kennzahlen werden ab einem Jahr Historie angezeigt, sofern sie berechenbar sind.",
+    "note": "Die Kennzahlen werden ab einem Jahr Historie angezeigt, sofern sie berechenbar sind.",
     "unavailable": {
       "under_a_year": "Braucht ein Jahr Historie",
       "incomplete_history": "Einige Werte im Zeitraum fehlen",

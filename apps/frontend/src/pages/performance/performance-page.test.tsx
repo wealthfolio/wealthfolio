@@ -1005,10 +1005,16 @@ describe("PerformancePage comparisons", () => {
     expect(within(panel).getByText("Jul 21, 2025")).toBeInTheDocument();
     expect(within(panel).getByText("36 days")).toBeInTheDocument();
     expect(within(panel).getByText("104 days")).toBeInTheDocument();
-    expect(within(panel).getByText(/Risk-free rate 0%/)).toBeInTheDocument();
+    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+      "0% yearly",
+    );
   });
 
   it("measures Sharpe above the risk-free rate set, and draws its line from the rate", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      riskFreeRatePercent: "6.5",
+    } as unknown as typeof mocks.settings;
     const line = (id: string, name: string, risk: Record<string, unknown>) => ({
       ...resultWithWarning,
       id,
@@ -1064,7 +1070,9 @@ describe("PerformancePage comparisons", () => {
     expect(
       within(panel).getByText("Counts only the shortfalls below the risk-free rate"),
     ).toBeInTheDocument();
-    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
+    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+      "6.5% yearly",
+    );
 
     // The dashed line starts above the zero line, at 6.5%, and passes through
     // the dot of the line being read: its slope is that line's Sharpe.
@@ -1216,7 +1224,9 @@ describe("PerformancePage comparisons", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
     const panel = await screen.findByRole("dialog", { name: "Risk" });
     expect(within(panel).getByText(/-2\.50/)).toBeInTheDocument();
-    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
+    expect(
+      within(panel).getByText("Counts only the shortfalls below the risk-free rate"),
+    ).toBeInTheDocument();
   });
 
   describe("a benchmark in another currency", () => {
@@ -1315,7 +1325,7 @@ describe("PerformancePage comparisons", () => {
       riskFreeRatePercent: "6.5",
     } as unknown as typeof mocks.settings;
     // A mixed portfolio has no risk figures, so no line says what rate it was
-    // measured against: the note names the one set, not 0%.
+    // measured against: the texts follow the one set, not 0%.
     mocks.performance.mockReturnValue({
       data: [
         {
@@ -1333,8 +1343,12 @@ describe("PerformancePage comparisons", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
     const panel = await screen.findByRole("dialog", { name: "Risk" });
-    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
-    expect(within(panel).queryByText(/^Risk-free rate 0%/)).toBeNull();
+    expect(
+      within(panel).getByText("Yearly return above the risk-free rate for each 1% of volatility"),
+    ).toBeInTheDocument();
+    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+      "6.5% yearly",
+    );
   });
 
   it("says a line in another currency than the rate's has no Sharpe", async () => {
