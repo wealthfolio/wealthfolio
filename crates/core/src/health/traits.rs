@@ -323,7 +323,7 @@ pub trait HealthServiceTrait: Send + Sync {
     ///
     /// # Arguments
     ///
-    /// * `base_currency` - The user's base currency
+    /// * `read_settings` - Reads the base currency and configured timezone after capturing the cache generation
     /// * `account_service` - Service for accessing accounts
     /// * `holdings_service` - Service for accessing holdings
     /// * `quote_service` - Service for accessing quotes
@@ -333,12 +333,11 @@ pub trait HealthServiceTrait: Send + Sync {
     /// * `snapshot_service` - Service for accessing generated holdings snapshots
     /// * `activity_service` - Service for accessing activities
     /// * `lot_repository` - Repository for accessing lot disposal records
-    /// * `configured_timezone` - App-configured timezone from settings
     /// * `client_timezone` - Client/browser timezone from request context
     #[allow(clippy::too_many_arguments)]
     async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -348,7 +347,6 @@ pub trait HealthServiceTrait: Send + Sync {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus>;
 }

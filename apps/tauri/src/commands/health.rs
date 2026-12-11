@@ -33,8 +33,7 @@ pub async fn get_health_status(
     }
 
     // Run fresh checks
-    let base_currency = context.get_base_currency();
-    run_health_checks_internal(&context, &base_currency, client_timezone.as_deref()).await
+    run_health_checks_internal(&context, client_timezone.as_deref()).await
 }
 
 /// Run health checks and return fresh status.
@@ -45,21 +44,18 @@ pub async fn run_health_checks(
 ) -> Result<HealthStatus, String> {
     let context = state.context()?;
     debug!("Running health checks...");
-    let base_currency = context.get_base_currency();
-    run_health_checks_internal(&context, &base_currency, client_timezone.as_deref()).await
+    run_health_checks_internal(&context, client_timezone.as_deref()).await
 }
 
 /// Internal function to run health checks.
 async fn run_health_checks_internal(
     state: &Arc<ServiceContext>,
-    base_currency: &str,
     client_timezone: Option<&str>,
 ) -> Result<HealthStatus, String> {
-    let configured_timezone = state.get_timezone();
     state
         .health_service()
         .run_full_checks(
-            base_currency,
+            &|| (state.get_base_currency(), Some(state.get_timezone())),
             state.account_service(),
             state.holdings_service(),
             state.quote_service(),
@@ -69,7 +65,6 @@ async fn run_health_checks_internal(
             state.snapshot_service(),
             state.activity_service(),
             state.lots_repository.clone(),
-            Some(configured_timezone.as_str()),
             client_timezone,
         )
         .await
