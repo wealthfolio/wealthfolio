@@ -68,10 +68,10 @@ require `spending:write` as well, except budget commits, which require
   a new price).
 - Review binding for payees and recurring payments: `prepare_payee_change`,
   `prepare_transaction_payees` and `prepare_recurring_payment_change` return a
-  `reviewId`, the first 16 hex characters of a SHA-256 of the typed change
-  (transaction payee names trimmed, ID lists sorted). The matching commits
-  require it and refuse a change that hashes otherwise, so a swapped merge
-  target, another name, action or status, or other transactions need a new
+  `reviewId`, the first 16 hex characters of a SHA-256 of the typed change (a
+  transaction change's new name trimmed and rows in ID order). The matching
+  commits require it and refuse a change that hashes otherwise, so a swapped
+  merge target, another name, action or status, or other transactions need a new
   review. Nothing is stored. A caller that prepares again with new arguments
   gets a new `reviewId`; the client's approval of the write is the last check.
   `commit_payee_suggestions` is not bound: it only fills transactions that have
