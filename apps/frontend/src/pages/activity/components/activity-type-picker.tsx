@@ -89,6 +89,11 @@ interface ActivityTypePickerProps {
   allowedTypes?: readonly string[];
   /** Also offer ADJUSTMENT, for an unclassified row being reclassified. */
   includeReclassificationTypes?: boolean;
+  /**
+   * The pick retypes one stored row, so a conversion (always two rows) is not
+   * offered.
+   */
+  editsOneRow?: boolean;
 }
 
 type ViewMode = "carousel" | "grid";
@@ -305,6 +310,7 @@ export function ActivityTypePicker({
   onSelect,
   allowedTypes,
   includeReclassificationTypes = false,
+  editsOneRow = false,
 }: ActivityTypePickerProps) {
   const { t } = useTranslation();
   const [viewMode, setViewMode] = useState<ViewMode>("carousel");
@@ -313,13 +319,14 @@ export function ActivityTypePicker({
     setViewMode((prev) => (prev === "carousel" ? "grid" : "carousel"));
   }, []);
 
-  // Reclassifying edits one stored row; a conversion is two rows.
+  // Reclassifying or retyping edits one stored row; a conversion is two rows.
+  const singleRowTypes =
+    includeReclassificationTypes || editsOneRow
+      ? ALL_ACTIVITY_TYPES.filter((type) => type.value !== "CONVERSION")
+      : ALL_ACTIVITY_TYPES;
   const availableTypes: ActivityTypeConfig<ActivityType>[] = includeReclassificationTypes
-    ? [
-        ...ALL_ACTIVITY_TYPES.filter((type) => type.value !== "CONVERSION"),
-        ...RECLASSIFICATION_ACTIVITY_TYPES,
-      ]
-    : ALL_ACTIVITY_TYPES;
+    ? [...singleRowTypes, ...RECLASSIFICATION_ACTIVITY_TYPES]
+    : singleRowTypes;
 
   // Filter types if allowedTypes is provided
   const filteredTypes = allowedTypes
