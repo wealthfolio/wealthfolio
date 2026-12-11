@@ -893,6 +893,9 @@ function DraftForm({
         } as unknown as NewActivityFormValues;
 
         const created = await addActivityMutation.mutateAsync(submitData);
+        // Saved: show it now, so the draft can't be confirmed again while
+        // the chat is updated.
+        onSuccess(created.id);
 
         // Persist that this draft was acted on so the tool card flips to
         // "submitted" state next time the thread is loaded.
@@ -901,8 +904,6 @@ function DraftForm({
           createdActivityId: created.id,
           createdAt: new Date().toISOString(),
         });
-
-        onSuccess(created.id);
       } catch {
         // Error already surfaced via the mutation hook's toast handler.
       }
