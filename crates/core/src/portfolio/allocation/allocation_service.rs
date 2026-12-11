@@ -3408,12 +3408,21 @@ mod tests {
         let bond = make_typed_holding("BOND", "BOND", dec!(1));
         let untyped = make_holding("UNTYPED", dec!(1));
         let cash = make_cash_holding("USD", dec!(1));
+        // A property manually classified as an ETF is still an alternative asset.
+        let mut property = make_typed_holding("HOUSE", "ETF", dec!(1));
+        property.holding_type = HoldingType::AlternativeAsset;
 
         let filter = equities_only();
         assert!(filter.matches(&stock));
         assert!(!filter.matches(&bond));
         assert!(!filter.matches(&untyped));
         assert!(!filter.matches(&cash));
+
+        let etfs = HoldingTypeFilter {
+            asset_types: vec!["ETF".to_string()],
+            include_cash: true,
+        };
+        assert!(!etfs.matches(&property));
 
         let cash_only = HoldingTypeFilter {
             asset_types: vec![],

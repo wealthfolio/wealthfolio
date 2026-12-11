@@ -7,6 +7,8 @@ use crate::portfolio::holdings::{Holding, HoldingType};
 
 /// Narrows an allocation read to some holdings by instrument type, the way the Holdings page's
 /// type filter does. Cash positions carry no instrument type, so they are chosen separately.
+/// Alternative assets are never kept: the filter chooses among investments and cash, as the
+/// Insights overview does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HoldingTypeFilter {
@@ -19,10 +21,13 @@ pub struct HoldingTypeFilter {
 }
 
 impl HoldingTypeFilter {
-    /// Whether `holding` passes the filter. A non-cash holding with no instrument type never does.
+    /// Whether `holding` passes the filter. An alternative asset, or a non-cash holding with no
+    /// instrument type, never does.
     pub fn matches(&self, holding: &Holding) -> bool {
-        if holding.holding_type == HoldingType::Cash {
-            return self.include_cash;
+        match holding.holding_type {
+            HoldingType::Cash => return self.include_cash,
+            HoldingType::AlternativeAsset => return false,
+            HoldingType::Security => {}
         }
         holding
             .instrument
