@@ -6,6 +6,7 @@ use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 use crate::tools::spending_payees::spending_available;
 use crate::tools::spending_reads::{context, execution_error, timezone};
+use crate::tools::{check_review_id, review_id};
 use chrono::{Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -178,6 +179,31 @@ enum RecurringChange {
         current_status: SubscriptionStatus,
         current_amount: Decimal,
     },
+}
+
+impl RecurringChange {
+    /// Its `reviewId`, with a decision's payments in ID order.
+    fn review_id(&self) -> String {
+        let mut change = self.clone();
+        if let RecurringChange::Decide(decision) = &mut change {
+            decision.activity_ids.sort();
+        }
+        review_id(&change)
+    }
+}
+
+/// The change a commit was given, refused unless it is the one reviewed.
+fn reviewed_change(args: Value) -> Result<RecurringChange, AgentToolError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Args {
+        change: RecurringChange,
+        review_id: Option<String>,
+    }
+    let Args { change, review_id } =
+        serde_json::from_value(args).map_err(|_| invalid("Invalid recurring payment change"))?;
+    check_review_id(change.review_id(), review_id.as_deref())?;
+    Ok(change)
 }
 
 /// The request a reviewed change came from, to review it again.
@@ -364,7 +390,7 @@ impl AgentTool for PrepareRecurringPaymentChange {
         "prepare_recurring_payment_change"
     }
     fn description(&self) -> &'static str {
-        "Review a decision about recurring payments, from get_recurring_payments. For a proposal: payeeId and decision confirm (save it as an active subscription) or dismiss (it isn't one); add direction, currency, anchorDate and expectedAmount, copied from the proposal, when the payee has several. For a saved subscription: subscriptionId with status (active, paused, cancelled, dismissed) and/or acceptNewAmount:true to take its newAmount as the price. No writes."
+        "Review a decision about recurring payments, from get_recurring_payments. For a proposal: payeeId and decision confirm (save it as an active subscription) or dismiss (it isn't one); add direction, currency, anchorDate and expectedAmount, copied from the proposal, when the payee has several. For a saved subscription: subscriptionId with status (active, paused, cancelled, dismissed) and/or acceptNewAmount:true to take its newAmount as the price. Returns the change and its reviewId for commit_recurring_payment_change. No writes."
     }
     fn input_schema(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"properties":{
@@ -400,6 +426,7 @@ impl AgentTool for PrepareRecurringPaymentChange {
         }
         let (_, overview) = overview(env.as_ref()).await?;
         let (change, mut details) = review_change(&overview, args)?;
+        details["reviewId"] = json!(change.review_id());
         details["change"] = json!(change);
         Ok(AgentToolResult { content: details })
     }
@@ -413,11 +440,12 @@ impl AgentTool for CommitRecurringPaymentChange {
         "commit_recurring_payment_change"
     }
     fn description(&self) -> &'static str {
-        "MUTATES data. Apply the change from prepare_recurring_payment_change, copied unchanged, as the app's Recurring page does. Refused when the payment changed since the review; prepare again then."
+        "MUTATES data. Apply the change from prepare_recurring_payment_change with its reviewId, both copied unchanged, as the app's Recurring page does. Refused when the change differs from the one reviewed, or the payment changed since the review; prepare again then."
     }
     fn input_schema(&self) -> Value {
         json!({"type":"object","additionalProperties":false,"properties":{"change":{"type":"object",
-            "description":"Copy change from prepare_recurring_payment_change unchanged."}},"required":["change"]})
+            "description":"Copy change from prepare_recurring_payment_change unchanged."},
+            "reviewId":{"type":"string","description":"The reviewId prepare_recurring_payment_change returned with this change."}},"required":["change","reviewId"]})
     }
     fn required_scopes(&self) -> &'static [AgentScope] {
         &[AgentScope::SpendingRead, AgentScope::SpendingWrite]
@@ -433,13 +461,7 @@ impl AgentTool for CommitRecurringPaymentChange {
         env: Arc<dyn AgentEnvironment>,
         args: Value,
     ) -> Result<AgentToolResult, AgentToolError> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            change: RecurringChange,
-        }
-        let Args { change } = serde_json::from_value(args)
-            .map_err(|_| invalid("Invalid recurring payment change"))?;
+        let change = reviewed_change(args)?;
         if !spending_available(&context(env.as_ref()).await?) {
             return Err(invalid("Spending is off or has no accounts"));
         }
@@ -722,5 +744,88 @@ mod tests {
         let mut confirm = reviewed(json!({"payeeId":"p-gym","decision":"confirm"}));
         confirm["decide"]["activityIds"] = json!(["a-gym", "a-other"]);
         assert!(!rechecked(&overview_with_proposal(), confirm));
+    }
+
+    /// What prepare_recurring_payment_change returns for the commit, for
+    /// this request, and the change it holds.
+    fn prepared(request: Value) -> (Value, Value) {
+        let (change, _) = review_change(&overview_with_proposal(), args(request)).unwrap();
+        let json = serde_json::to_value(&change).unwrap();
+        (
+            json!({"change": json, "reviewId": change.review_id()}),
+            json,
+        )
+    }
+
+    fn refusal(result: Result<RecurringChange, AgentToolError>) -> String {
+        match result {
+            Err(AgentToolError::InvalidInput(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_reviewed_recurring_change_commits_as_returned() {
+        for request in [
+            json!({"subscriptionId":"s-1","status":"paused"}),
+            json!({"subscriptionId":"s-1","acceptNewAmount":true}),
+            json!({"payeeId":"p-gym","decision":"confirm"}),
+            json!({"payeeId":"p-gym","decision":"dismiss"}),
+        ] {
+            let (commit, json) = prepared(request.clone());
+            let change = reviewed_change(commit).unwrap();
+            assert_eq!(serde_json::to_value(&change).unwrap(), json, "{request}");
+            recheck(&overview_with_proposal(), &change).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_recurring_change_edited_after_review_is_refused() {
+        // Each edit is one reviewing it again finds nothing wrong with.
+        let edits = [
+            // paused made cancelled
+            (
+                json!({"subscriptionId":"s-1","status":"paused"}),
+                json!({"update":{"patch":{"status":"cancelled"}}}),
+            ),
+            // a new price taken with the pause
+            (
+                json!({"subscriptionId":"s-1","status":"paused"}),
+                json!({"update":{"patch":{"expectedAmount":17.99}}}),
+            ),
+            // the confirmation made a dismissal
+            (
+                json!({"payeeId":"p-gym","decision":"confirm"}),
+                json!({"decide":{"status":"dismissed","activityIds":[]}}),
+            ),
+        ];
+        for (request, edit) in edits {
+            let (mut commit, _) = prepared(request);
+            merge(&mut commit["change"], &edit);
+            let change: RecurringChange = serde_json::from_value(commit["change"].clone()).unwrap();
+            assert!(
+                recheck(&overview_with_proposal(), &change).is_ok(),
+                "{edit}"
+            );
+            assert!(
+                refusal(reviewed_change(commit)).contains("differs from the one reviewed"),
+                "{edit}"
+            );
+        }
+        let (mut commit, _) = prepared(json!({"subscriptionId":"s-1","status":"paused"}));
+        commit.as_object_mut().unwrap().remove("reviewId");
+        assert!(refusal(reviewed_change(commit)).contains("reviewId is required"));
+    }
+
+    /// Sets each field of `edit` in `target`, recursively.
+    fn merge(target: &mut Value, edit: &Value) {
+        match edit {
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    merge(&mut target[key], value);
+                }
+            }
+            _ => *target = edit.clone(),
+        }
     }
 }

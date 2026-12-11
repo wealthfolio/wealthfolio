@@ -7100,7 +7100,8 @@ async fn internal_transfer_pair_reviews_match_commits_and_reject_stale_legs_atom
     }
 }
 
-/// Calls a prepare tool, then its commit with the reviewed change unchanged.
+/// Calls a prepare tool, then its commit with the reviewed change and its
+/// reviewId unchanged.
 async fn mcp_prepare_commit(
     server: &TestServer,
     pat: &str,
@@ -7115,7 +7116,7 @@ async fn mcp_prepare_commit(
         pat,
         session,
         commit,
-        serde_json::json!({"change": prepared["change"]}),
+        serde_json::json!({"change": prepared["change"], "reviewId": prepared["reviewId"]}),
     )
     .await
 }
@@ -7241,7 +7242,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_transaction_payees",
-        serde_json::json!({"change": stale["change"]}),
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since review"), "{error}");
@@ -7301,6 +7302,18 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
     )
     .await;
+    // The reviewed pause made a cancellation is refused.
+    let mut cancel = pause["change"].clone();
+    cancel["update"]["patch"]["status"] = serde_json::json!("cancelled");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_recurring_payment_change",
+        serde_json::json!({"change": cancel, "reviewId": pause["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
     // Cancelled meanwhile: the reviewed pause is refused.
     mcp_prepare_commit(
         &server,
@@ -7316,7 +7329,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_recurring_payment_change",
-        serde_json::json!({"change": pause["change"]}),
+        serde_json::json!({"change": pause["change"], "reviewId": pause["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since the review"), "{error}");
@@ -7377,7 +7390,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_payee_change",
-        serde_json::json!({"change": stale["change"]}),
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since review"), "{error}");
