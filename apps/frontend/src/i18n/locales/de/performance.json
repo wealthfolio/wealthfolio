@@ -231,21 +231,27 @@
     "ratios_title": "Rendite pro Risikoeinheit",
     "sharpe": "Sharpe",
     "sharpe_desc": "Jahresrendite je 1 % Volatilität",
+    "sharpe_desc_rate": "Jahresrendite über dem risikofreien Zins je 1 % Volatilität",
     "sortino": "Sortino",
     "sortino_desc": "Zählt nur die Rückgänge",
+    "sortino_desc_rate": "Berücksichtigt nur Unterschreitungen des risikofreien Zinses",
     "calmar": "Calmar",
     "calmar_desc": "Jahresrendite je 1 % des größten Rückgangs",
     "more_return": "Mehr Rendite",
     "more_volatility": "Mehr Volatilität",
     "map_hint": "Je höher die gestrichelte Linie steigt, desto mehr Rendite für das eingegangene Risiko.",
-    "note": "Risikofreier Zins 0 %. Ab einem Jahr Historie angezeigt, sofern berechenbar.",
+    "map_hint_rate": "Die gestrichelte Linie beginnt beim risikofreien Zins. Je höher sie steigt, desto mehr Rendite für das eingegangene Risiko.",
+    "note": "Der risikofreie Zins beträgt 0 %. Du kannst ihn in den Einstellungen unter „Allgemein“ festlegen. Die Kennzahlen werden ab einem Jahr Historie angezeigt, sofern sie berechenbar sind.",
+    "note_rate": "Der risikofreie Zins von {{rate}} pro Jahr ist in den Einstellungen unter „Allgemein“ festgelegt. Die Kennzahlen werden ab einem Jahr Historie angezeigt, sofern sie berechenbar sind.",
     "unavailable": {
       "under_a_year": "Braucht ein Jahr Historie",
       "incomplete_history": "Einige Werte im Zeitraum fehlen",
       "no_drawdown": "Kein Rückgang zum Messen",
       "no_volatility": "Der Wert hat sich nicht bewegt",
       "no_losses": "Keine Verluste zum Messen",
-      "total_loss": "Nach einem Verlust von 100 % nicht definiert"
+      "total_loss": "Nach einem Verlust von 100 % nicht definiert",
+      "other_currency": "Der risikofreie Zins gilt für die Basiswährung",
+      "none_below_risk_free": "Keine Rendite unter dem risikofreien Zins"
     }
   },
   "metric_info": {
@@ -261,7 +267,9 @@
     "holdings_volatility": "Volatilität der Kontowertänderungen. Sie basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen und zeigt, wie stark der Marktwert schwankt.",
     "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen.",
     "sharpe": "Sharpe-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die jährliche Volatilität, mit einem risikofreien Zins von 0 %. Ein höherer Wert bedeutet mehr Rendite für die eingegangenen Schwankungen.",
+    "sharpe_rate": "Für die Sharpe-Ratio wird von der jährlichen zeitgewichteten Rendite der risikofreie Zins von {{rate}} abgezogen. Das Ergebnis wird durch die jährliche Volatilität geteilt. Ein höherer Wert bedeutet mehr Rendite für die eingegangenen Schwankungen.",
     "sortino": "Sortino-Ratio: wie Sharpe, teilt aber nur durch die Volatilität der Verlusttage, sodass Anstiege nicht als Risiko zählen. Ein höherer Wert bedeutet mehr Rendite für die erlittenen Rückgänge.",
+    "sortino_rate": "Für die Sortino-Ratio wird von der jährlichen zeitgewichteten Rendite der risikofreie Zins abgezogen. Das Ergebnis wird durch die annualisierte Abwärtsabweichung geteilt. Je Periode zählt, um wie viel die Rendite den auf diese Periode entfallenden Anteil des risikofreien Jahreszinses unterschreitet. Erreicht oder übersteigt die Rendite diesen Anteil, zählt die Periode mit null. Die Abwärtsabweichung beruht auf der Quadratwurzel aus dem Mittelwert der quadrierten Unterschreitungen über alle Perioden. Ein höherer Wert bedeutet mehr Rendite im Verhältnis zu den Unterschreitungen.",
     "calmar": "Calmar-Ratio: die jährliche zeitgewichtete Rendite geteilt durch die Tiefe des größten Rückgangs im Zeitraum. Ein höherer Wert bedeutet mehr Rendite für den tiefsten Rückgang."
   },
   "compare_over_time": "Kontoentwicklung im Zeitverlauf vergleichen",

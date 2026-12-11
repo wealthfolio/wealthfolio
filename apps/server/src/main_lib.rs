@@ -761,6 +761,7 @@ async fn initialize_profile_state(
             fact_sources.clone(),
             valuation_repository.clone(),
             lots_repository.clone(),
+            settings_service.clone(),
         ),
     );
 

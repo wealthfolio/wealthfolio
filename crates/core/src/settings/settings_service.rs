@@ -2,10 +2,11 @@ use super::SettingsRepositoryTrait;
 use crate::errors::{DatabaseError, Error, Result};
 use crate::fx::currency::get_normalization_rule;
 use crate::fx::FxServiceTrait;
-use crate::settings::{Settings, SettingsUpdate, GAIN_COLORS};
+use crate::settings::{risk_free_rate_from_percent, Settings, SettingsUpdate, GAIN_COLORS};
 use crate::utils::time_utils::canonicalize_timezone;
 use async_trait::async_trait;
 use log::{debug, error};
+use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -101,6 +102,21 @@ fn validate_formatting_region(region: &str) -> Result<()> {
             "Unsupported formatting region: {region}"
         )))
     }
+}
+
+/// A rate in percent, normalised ("6.50" saves as "6.5"); empty removes it.
+fn normalize_risk_free_rate_percent(percent: &str) -> Result<String> {
+    if percent.trim().is_empty() {
+        return Ok(String::new());
+    }
+    risk_free_rate_from_percent(percent)
+        .map(|rate| (rate * Decimal::ONE_HUNDRED).normalize().to_string())
+        .ok_or_else(|| {
+            Error::InvalidConfigValue(format!(
+                "Risk-free rate must be a percentage above -100 and at most 1000, \
+                 with at most two decimals: {percent}"
+            ))
+        })
 }
 
 fn validate_gain_colors(gain_colors: &str) -> Result<()> {
@@ -238,6 +254,10 @@ impl SettingsServiceTrait for SettingsService {
             normalize_formatting_region(&settings.language, &settings.formatting_region);
         normalize_currency_formatting_regions(&mut settings.currency_formatting_regions);
         settings.language = normalize_ui_language(&settings.language);
+        // A rate the performance reads cannot use is shown as none.
+        settings.risk_free_rate_percent = settings
+            .risk_free_rate_percent
+            .filter(|percent| risk_free_rate_from_percent(percent).is_some());
         Ok(settings)
     }
 
@@ -257,6 +277,10 @@ impl SettingsServiceTrait for SettingsService {
         }
         if let Some(ref gain_colors) = normalized_settings.gain_colors {
             validate_gain_colors(gain_colors)?;
+        }
+        if let Some(ref percent) = normalized_settings.risk_free_rate_percent {
+            normalized_settings.risk_free_rate_percent =
+                Some(normalize_risk_free_rate_percent(percent)?);
         }
         if let Some(ref region) = normalized_settings.formatting_region {
             validate_formatting_region(region)?;

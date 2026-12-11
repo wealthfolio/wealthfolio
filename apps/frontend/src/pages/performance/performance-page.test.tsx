@@ -1008,6 +1008,336 @@ describe("PerformancePage comparisons", () => {
     expect(within(panel).getByText(/Risk-free rate 0%/)).toBeInTheDocument();
   });
 
+  it("measures Sharpe above the risk-free rate set, and draws its line from the rate", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk,
+    });
+    // Both lines return 20% a year: Sharpe is (20% - 6.5%) over each volatility.
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          volatility: 0.1,
+          maxDrawdown: -0.05,
+          sharpeRatio: 1.35,
+          sortinoRatio: 2.1,
+          calmarRatio: 4,
+          riskFreeRate: 0.065,
+        }),
+        line("a", "Brokerage", {
+          volatility: 0.2,
+          maxDrawdown: -0.1,
+          sharpeRatio: 0.675,
+          sortinoRatio: 1,
+          calmarRatio: 2,
+          riskFreeRate: 0.065,
+        }),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    const sharpeHeader = within(table).getByRole("columnheader", { name: /^Sharpe/ });
+    await userEvent.click(
+      within(sharpeHeader).getByRole("button", { name: "More info about Sharpe" }),
+    );
+    expect(
+      await screen.findByText(
+        /less the risk-free rate of 6\.50%, divided by the yearly volatility/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(
+      within(panel).getByText("Yearly return above the risk-free rate for each 1% of volatility"),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText("Counts only the shortfalls below the risk-free rate"),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
+
+    // The dashed line starts above the zero line, at 6.5%, and passes through
+    // the dot of the line being read: its slope is that line's Sharpe.
+    const [, zeroLine, sharpeLine] = Array.from(panel.querySelectorAll("svg line"));
+    const at = (element: Element, name: string) => Number(element.getAttribute(name));
+    expect(at(sharpeLine, "x1")).toBe(0);
+    expect(at(sharpeLine, "y1")).toBeLessThan(at(zeroLine, "y1"));
+    const dot = within(panel).getByRole("button", { name: /^All Portfolio:/ });
+    const dotX = parseFloat(dot.style.left);
+    const dotY = parseFloat(dot.style.top);
+    const cross =
+      (at(sharpeLine, "x2") - at(sharpeLine, "x1")) * (dotY - at(sharpeLine, "y1")) -
+      (at(sharpeLine, "y2") - at(sharpeLine, "y1")) * (dotX - at(sharpeLine, "x1"));
+    expect(Math.abs(cross)).toBeLessThan(1e-6);
+  });
+
+  it("compares no Sharpe read before the rate changed with one read after", async () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk,
+    });
+    // The portfolio is read again under 6.5%; the account still shows its
+    // result from before, at 0%.
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
+          volatility: 0.1,
+          maxDrawdown: -0.05,
+          sharpeRatio: 1.35,
+          sortinoRatio: 2.1,
+          calmarRatio: 4,
+          riskFreeRate: 0.065,
+        }),
+        line("a", "Brokerage", {
+          volatility: 0.2,
+          maxDrawdown: -0.1,
+          sharpeRatio: 1,
+          sortinoRatio: 1.5,
+          calmarRatio: 2,
+        }),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    const [portfolioRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
+    expect(within(portfolioRow).getByText("1.35")).toBeInTheDocument();
+    expect(within(brokerageRow).queryByText("1.00")).toBeNull();
+    expect(within(brokerageRow).getByText("N/A")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    // No map with a single comparable dot, no Sharpe or Sortino for the
+    // account, and its Calmar, which has no rate in it, still listed.
+    expect(within(panel).queryByRole("button", { name: /^Brokerage:/ })).toBeNull();
+    expect(within(panel).queryByText("1.00")).toBeNull();
+    expect(within(panel).queryByText("1.50")).toBeNull();
+    expect(within(panel).getByText("2.00")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["has no risk figures", {}],
+    ["has no result", null],
+  ])("follows the measured lines' rate when the line being read %s", async (_case, risk) => {
+    const line = (id: string, name: string, lineRisk: Record<string, unknown> | null) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk: lineRisk,
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        risk === null ? null : line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, risk),
+        line("a", "Brokerage", {
+          volatility: 0.1,
+          maxDrawdown: -0.05,
+          sharpeRatio: 1.37,
+          riskFreeRate: 0.065,
+        }),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    const brokerageRow = within(table)
+      .getAllByRole("row")
+      .find((row) => within(row).queryByText("Brokerage"));
+    expect(within(brokerageRow!).getByText("1.37")).toBeInTheDocument();
+    const sharpeHeader = within(table).getByRole("columnheader", { name: /^Sharpe/ });
+    await userEvent.click(
+      within(sharpeHeader).getByRole("button", { name: "More info about Sharpe" }),
+    );
+    expect(await screen.findByText(/less the risk-free rate of 6\.50%/)).toBeInTheDocument();
+  });
+
+  it("follows a comparison's rate when it has a Sortino but no Sharpe", async () => {
+    // The line being read has no risk figures (a mixed portfolio). The
+    // account's value did not move: no volatility, so no Sharpe, and every
+    // period fell short of its share of 6.5%, so a negative Sortino.
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+          risk: {},
+        },
+        {
+          ...resultWithWarning,
+          id: "a",
+          name: "Brokerage",
+          dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+          returns: {
+            twr: { period: 0, annualized: 0, series: [{ date: "2026-01-01", value: 0 }] },
+            moneyWeighted: {},
+            returnOnCost: {},
+          },
+          risk: {
+            volatility: 0,
+            maxDrawdown: 0,
+            sharpeUnavailableReason: "NO_VOLATILITY",
+            sortinoRatio: -2.5,
+            periodCount: 365,
+            riskFreeRate: 0.065,
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByText(/-2\.50/)).toBeInTheDocument();
+    expect(within(panel).getByText(/^Risk-free rate 6\.50% a year/)).toBeInTheDocument();
+  });
+
+  describe("a benchmark in another currency", () => {
+    const benchmark: TrackedItem = { id: "EWG", type: "symbol", name: "EWG" };
+    const line = (
+      id: string,
+      type: string,
+      name: string,
+      currency: string,
+      risk: Record<string, unknown>,
+    ) => ({
+      ...resultWithWarning,
+      id,
+      type,
+      name,
+      scope: { id, currency },
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk,
+    });
+    const foreign = line("EWG", "symbol", "EWG", "EUR", {
+      volatility: 0.2,
+      maxDrawdown: -0.3,
+      calmarRatio: 0.5,
+      periodCount: 365,
+      riskFreeRate: 0.065,
+      sharpeUnavailableReason: "OTHER_CURRENCY",
+      sortinoUnavailableReason: "OTHER_CURRENCY",
+    });
+    const reasonsIn = (table: HTMLElement, name: string) =>
+      within(
+        within(table)
+          .getAllByRole("row")
+          .find((row) => within(row).queryByText(name))!,
+      )
+        .getAllByRole("cell")
+        .map((cell) => cell.getAttribute("title"))
+        .filter(Boolean);
+
+    it("says why it has no Sharpe when the line being read has no risk figures", async () => {
+      mocks.performance.mockReturnValue({
+        data: [line(ALL_PORTFOLIO_ITEM.id, "account", ALL_PORTFOLIO_ITEM.name, "USD", {}), foreign],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+        displayDateRange: "",
+      });
+      saveFirstChart([ALL_PORTFOLIO_ITEM, benchmark], ALL_PORTFOLIO_ITEM.id);
+      renderPage();
+
+      const table = await screen.findByRole("table", { name: "Compared series" });
+      expect(reasonsIn(table, "EWG")).toEqual(["The risk-free rate is for the base currency"]);
+    });
+
+    it("leaves out its reason from before, under a line now measured with no rate", async () => {
+      // The portfolio was read again with no rate set: it has no ratios of its
+      // own, but its risk was measured, so the comparisons follow it rather
+      // than the lines still showing results read under 6.5%.
+      mocks.performance.mockReturnValue({
+        data: [
+          line(ALL_PORTFOLIO_ITEM.id, "account", ALL_PORTFOLIO_ITEM.name, "USD", {
+            volatility: 0,
+            maxDrawdown: 0,
+            periodCount: 365,
+          }),
+          line("a", "account", "Brokerage", "USD", {
+            volatility: 0.1,
+            maxDrawdown: -0.05,
+            sharpeRatio: 1.37,
+            periodCount: 365,
+            riskFreeRate: 0.065,
+          }),
+          foreign,
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+        displayDateRange: "",
+      });
+      saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem, benchmark], ALL_PORTFOLIO_ITEM.id);
+      renderPage();
+
+      const table = await screen.findByRole("table", { name: "Compared series" });
+      expect(reasonsIn(table, "EWG")).toEqual([]);
+      expect(within(table).queryByText("1.37")).toBeNull();
+      const sharpeHeader = within(table).getByRole("columnheader", { name: /^Sharpe/ });
+      await userEvent.click(
+        within(sharpeHeader).getByRole("button", { name: "More info about Sharpe" }),
+      );
+      expect(await screen.findByText(/with a 0% risk-free rate/)).toBeInTheDocument();
+    });
+  });
+
+  it("says a line in another currency than the rate's has no Sharpe", async () => {
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          risk: {
+            volatility: 0.2,
+            maxDrawdown: -0.3,
+            calmarRatio: 0.5,
+            riskFreeRate: 0.065,
+            sharpeUnavailableReason: "OTHER_CURRENCY",
+            sortinoUnavailableReason: "OTHER_CURRENCY",
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getAllByText("The risk-free rate is for the base currency")).toHaveLength(
+      2,
+    );
+  });
+
   it("says a worst drop has not recovered, and why the engine sent no ratio", async () => {
     mocks.performance.mockReturnValue({
       data: [

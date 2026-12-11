@@ -9,8 +9,8 @@ use crate::value::{aggregate_scope, has_started, Window};
 use super::money_weighted::{money_weighted_return, opening_index, opening_money, Opening};
 use super::twr::{annualize, annualize_from, period_flows, ratio_return, risk_from_samples};
 use super::{
-    build_result, check_window, data_quality, empty_response, MeasureInputs, RiskSample,
-    MIN_ANNUALIZATION_DAYS,
+    build_result, check_window, data_quality, empty_response, MeasureInputs, RiskFreeRate,
+    RiskSample, MIN_ANNUALIZATION_DAYS,
 };
 
 /// A price series has closes on trading days only, so a year asked from a
@@ -56,11 +56,13 @@ fn price_returns(
 /// Symbol performance from a price series (legacy
 /// `calculate_symbol_performance`): chained daily price returns, no cash
 /// flows, so only the value return and risk are meaningful. `points` must be
-/// sorted by date with one close per day.
+/// sorted by date with one close per day. `risk_free` is the rate Sharpe and
+/// Sortino measure against, for the series' `currency`.
 pub fn measure_price_series(
     scope: &str,
     currency: &Currency,
     points: &[(NaiveDate, Decimal)],
+    risk_free: RiskFreeRate,
 ) -> PerformanceResult {
     let requested_start = points.first().map(|(d, _)| *d);
     let requested_end = points.last().map(|(d, _)| *d);
@@ -158,6 +160,7 @@ pub fn measure_price_series(
                     MIN_ANNUALIZATION_DAYS - PRICE_SERIES_YEAR_SLACK_DAYS,
                 )
             },
+            risk_free,
         ),
         data_quality(vec![QualityNote::SymbolPriceOnly], Vec::new(), false),
         false,
@@ -321,8 +324,9 @@ pub fn measure_price_series_replayed(
     points: &[(NaiveDate, Decimal)],
     earlier: Option<(NaiveDate, Decimal)>,
     cash: &ScopeCashFlows,
+    risk_free: RiskFreeRate,
 ) -> PerformanceResult {
-    let mut result = measure_price_series(scope, currency, points);
+    let mut result = measure_price_series(scope, currency, points, risk_free);
     if result.returns.twr.period.is_none() {
         return result;
     }
@@ -369,8 +373,9 @@ pub fn measure_price_series_unreplayed(
     scope: &str,
     currency: &Currency,
     points: &[(NaiveDate, Decimal)],
+    risk_free: RiskFreeRate,
 ) -> PerformanceResult {
-    let mut result = measure_price_series(scope, currency, points);
+    let mut result = measure_price_series(scope, currency, points, risk_free);
     if result.returns.twr.period.is_some() {
         result.returns.money_weighted =
             ReturnView::unavailable(QualityNote::BenchmarkReplayUnavailable);

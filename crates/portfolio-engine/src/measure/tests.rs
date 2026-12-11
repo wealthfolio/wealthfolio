@@ -122,6 +122,7 @@ fn an_excluded_day_does_not_change_the_annualisation_around_it() {
             MeasureProfile::Full,
             true,
             &currency,
+            RiskFreeRate::Zero,
         )
         .risk
         .volatility
@@ -187,7 +188,15 @@ fn measured_from(
 ) -> PerformanceResult {
     let currency = Currency::parse("USD").unwrap();
     performance_core(
-        history, false, None, baseline, true, profile, true, &currency,
+        history,
+        false,
+        None,
+        baseline,
+        true,
+        profile,
+        true,
+        &currency,
+        RiskFreeRate::Zero,
     )
 }
 
@@ -665,7 +674,14 @@ fn a_benchmark_replays_the_scopes_deposits_and_withdrawals() {
         ),
     ];
     for (name, flows, expected) in cases {
-        let result = measure_price_series_replayed("SPY", &currency, &rally, None, &flows);
+        let result = measure_price_series_replayed(
+            "SPY",
+            &currency,
+            &rally,
+            None,
+            &flows,
+            RiskFreeRate::Zero,
+        );
         assert_eq!(
             result.returns.twr.period,
             Some(dec!(1)),
@@ -691,6 +707,7 @@ fn a_replay_without_quotes_after_the_opening_says_why() {
         &before,
         None,
         &cash("2026-02-01", "2026-02-10", dec!(1000), &[]),
+        RiskFreeRate::Zero,
     );
     assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
     assert_eq!(result.returns.money_weighted.period, None);
@@ -704,7 +721,7 @@ fn a_replay_without_quotes_after_the_opening_says_why() {
 fn a_replay_with_no_money_to_replay_withholds_the_money_weighted_view() {
     let currency = Currency::parse("USD").unwrap();
     let prices = quotes(&[("2026-01-01", dec!(100)), ("2026-01-02", dec!(110))]);
-    let result = measure_price_series_unreplayed("SPY", &currency, &prices);
+    let result = measure_price_series_unreplayed("SPY", &currency, &prices, RiskFreeRate::Zero);
     // The price return stays; it is not presented as the scope's money.
     assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
     assert_eq!(result.returns.money_weighted.period, None);
@@ -715,7 +732,7 @@ fn a_replay_with_no_money_to_replay_withholds_the_money_weighted_view() {
     );
     // Without a scope to replay, a benchmark is one sum invested at the
     // first close: both views are its price return.
-    let plain = measure_price_series("SPY", &currency, &prices);
+    let plain = measure_price_series("SPY", &currency, &prices, RiskFreeRate::Zero);
     assert_eq!(plain.returns.money_weighted.period, Some(dec!(0.1)));
 }
 
@@ -745,6 +762,7 @@ fn a_replay_counts_the_first_days_money_in_and_out_apart() {
             &prices,
             Some(earlier),
             &opening(money_in, money_out),
+            RiskFreeRate::Zero,
         );
         // The price return keeps its own window.
         assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
@@ -773,6 +791,7 @@ fn a_replay_counts_the_first_days_money_in_and_out_apart() {
         &prices,
         None,
         &opening(dec!(1000), dec!(800)),
+        RiskFreeRate::Zero,
     );
     assert_eq!(netted.returns.money_weighted.period, Some(dec!(0.1)));
 }
@@ -853,6 +872,7 @@ fn a_replay_matches_an_account_holding_the_benchmark_across_weekends() {
             invested_before_opening: true,
             flows: vec![(monday_deposit, dec!(10000), Decimal::ZERO)],
         },
+        RiskFreeRate::Zero,
     );
 
     assert_eq!(
@@ -899,7 +919,14 @@ fn a_replay_does_not_carry_a_stale_benchmark_past_a_holiday_gap() {
         dec!(1000),
         &[("2025-06-01", dec!(5000), Decimal::ZERO)],
     );
-    let result = measure_price_series_replayed("DELIST", &currency, &stale_prices, None, &flows);
+    let result = measure_price_series_replayed(
+        "DELIST",
+        &currency,
+        &stale_prices,
+        None,
+        &flows,
+        RiskFreeRate::Zero,
+    );
     // Stops at the benchmark's own last quote instead of carrying flat for 17 months.
     assert_eq!(
         result.returns.money_weighted.series.last().map(|p| p.date),
@@ -914,8 +941,14 @@ fn a_replay_does_not_carry_a_stale_benchmark_past_a_holiday_gap() {
         ("2025-01-10", dec!(110)),
         ("2026-06-02", dec!(120)),
     ]);
-    let bounded =
-        measure_price_series_replayed("DELIST", &currency, &prices_with_later_quote, None, &flows);
+    let bounded = measure_price_series_replayed(
+        "DELIST",
+        &currency,
+        &prices_with_later_quote,
+        None,
+        &flows,
+        RiskFreeRate::Zero,
+    );
     assert_eq!(
         bounded.returns.money_weighted.series.last().map(|p| p.date),
         Some("2025-01-10".parse().unwrap())
@@ -937,7 +970,14 @@ fn a_replay_requires_more_than_one_day() {
         invested_before_opening: true,
         flows: vec![],
     };
-    let result = measure_price_series_replayed("SPY", &currency, &prices, Some(earlier), &one_day);
+    let result = measure_price_series_replayed(
+        "SPY",
+        &currency,
+        &prices,
+        Some(earlier),
+        &one_day,
+        RiskFreeRate::Zero,
+    );
     assert_eq!(result.returns.money_weighted.period, None);
     assert_eq!(
         result.returns.money_weighted.unavailable_reason,
@@ -970,7 +1010,8 @@ fn a_replay_never_opens_short() {
     assert!(history
         .iter()
         .all(|day| !day.total_value_base.is_sign_negative()));
-    let result = measure_price_series_replayed("SPY", &currency, &prices, None, &flows);
+    let result =
+        measure_price_series_replayed("SPY", &currency, &prices, None, &flows, RiskFreeRate::Zero);
     // 1000 bought at the Jan 1 close (100), worth 1210 on Jan 3.
     assert_eq!(history[2].total_value_base, dec!(1210));
     assert!(result.returns.money_weighted.period.is_some());
@@ -995,6 +1036,7 @@ fn a_holdings_window_ending_unvalued_has_no_time_weighted_return() {
         MeasureProfile::Full,
         true,
         &currency,
+        RiskFreeRate::Zero,
     );
     let twr = &result.returns.twr;
     assert_eq!(twr.period, None);
@@ -1062,7 +1104,8 @@ fn a_replay_sells_no_more_than_it_holds() {
         dec!(1000),
         &[("2026-01-02", Decimal::ZERO, dec!(900))],
     );
-    let result = measure_price_series_replayed("SPY", &currency, &prices, None, &flows);
+    let result =
+        measure_price_series_replayed("SPY", &currency, &prices, None, &flows, RiskFreeRate::Zero);
     assert_eq!(result.returns.twr.period, Some(Decimal::ZERO));
     // 1000 in, 500 out halfway, nothing left: 1000 (1+R) = 500 (1+R)^(1/2),
     // so (1+R)^(1/2) = 1/2. A zero close after a withdrawal still solves.
@@ -1208,6 +1251,7 @@ fn holdings_measured(history: &[DailyValuation], start: Option<&str>) -> Perform
         MeasureProfile::Full,
         true,
         &currency,
+        RiskFreeRate::Zero,
     )
 }
 
@@ -1401,6 +1445,7 @@ fn with_stamped_outflow(source: FlowSource) -> PerformanceResult {
         MeasureProfile::Full,
         true,
         &currency,
+        RiskFreeRate::Zero,
     )
 }
 
@@ -1439,6 +1484,11 @@ fn date(value: &str) -> NaiveDate {
 /// Risk over samples whose window opens on `opening_date` and ends on the
 /// last sample, with the annualised return such a window reports.
 fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
+    risk_against(samples, opening_date, RiskFreeRate::Zero)
+}
+
+/// `risk_of`, with Sharpe and Sortino measured against `risk_free`.
+fn risk_against(samples: &[RiskSample], opening_date: NaiveDate, risk_free: RiskFreeRate) -> Risk {
     let end = samples.last().map_or(opening_date, |sample| sample.date);
     let growth = samples.iter().fold(Decimal::ONE, |growth, sample| {
         growth * (Decimal::ONE + sample.simple_return)
@@ -1452,6 +1502,7 @@ fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
             end,
             MIN_ANNUALIZATION_DAYS,
         ),
+        risk_free,
     )
 }
 
@@ -1600,6 +1651,197 @@ fn sortino_needs_a_loss_to_divide_by() {
     assert_eq!(risk.sortino_unavailable_reason, Some(RatioNote::NoLosses));
 }
 
+/// Two returns half a year apart over a year: 1.2 then 0.9, as in the
+/// Calmar case.
+fn half_years() -> Vec<RiskSample> {
+    vec![
+        RiskSample {
+            date: date("2025-07-01"),
+            simple_return: dec!(0.2),
+            period_days: 181,
+        },
+        RiskSample {
+            date: date("2026-01-01"),
+            simple_return: dec!(-0.1),
+            period_days: 184,
+        },
+    ]
+}
+
+#[test]
+fn sharpe_and_sortino_measure_the_return_above_a_yearly_risk_free_rate() {
+    let none = risk_of(&half_years(), date("2025-01-01"));
+    let risk = risk_against(
+        &half_years(),
+        date("2025-01-01"),
+        RiskFreeRate::Yearly(dec!(0.05)),
+    );
+
+    assert_eq!(none.risk_free_rate, None);
+    assert_eq!(risk.risk_free_rate, Some(dec!(0.05)));
+    // The volatility and Calmar have no rate in them.
+    assert_eq!(risk.volatility, none.volatility);
+    assert_eq!(risk.calmar_ratio, none.calmar_ratio);
+    // Sharpe: (8.005693% - 5%) / 28.778058%.
+    assert_eq!(risk.sharpe_ratio.unwrap().round_dp(6), dec!(0.104444));
+    // Sortino's target is each period's share of ln 1.05, by its days: the
+    // fall to 0.9 is measured from 0.0246 rather than from zero, a downside
+    // deviation of 12.998376% a year rather than 10.539659%.
+    assert_eq!(risk.sortino_ratio.unwrap().round_dp(6), dec!(0.231236));
+    assert_eq!(ratio_reasons(&risk), [None; 3]);
+}
+
+#[test]
+fn a_zero_rate_set_measures_as_none_does() {
+    let none = risk_of(&half_years(), date("2025-01-01"));
+    let zero = risk_against(
+        &half_years(),
+        date("2025-01-01"),
+        RiskFreeRate::Yearly(Decimal::ZERO),
+    );
+
+    assert_eq!(zero.risk_free_rate, Some(Decimal::ZERO));
+    assert_eq!(zero.sharpe_ratio, none.sharpe_ratio);
+    assert_eq!(zero.sortino_ratio, none.sortino_ratio);
+}
+
+#[test]
+fn a_rate_for_another_currency_withholds_sharpe_and_sortino() {
+    let risk = risk_against(
+        &half_years(),
+        date("2025-01-01"),
+        RiskFreeRate::OtherCurrency(dec!(0.05)),
+    );
+
+    assert_eq!(risk.risk_free_rate, Some(dec!(0.05)));
+    assert!(risk.calmar_ratio.is_some());
+    assert_eq!(risk.sharpe_ratio, None);
+    assert_eq!(risk.sortino_ratio, None);
+    assert_eq!(
+        ratio_reasons(&risk),
+        [
+            None,
+            Some(RatioNote::OtherCurrency),
+            Some(RatioNote::OtherCurrency),
+        ]
+    );
+}
+
+#[test]
+fn a_window_under_a_year_says_so_before_the_rate_is_read() {
+    let samples = risk_samples_from(&[dec!(0.01), dec!(-0.01)], date("2026-01-01"));
+
+    let risk = risk_against(
+        &samples,
+        date("2026-01-01"),
+        RiskFreeRate::OtherCurrency(dec!(0.05)),
+    );
+
+    assert_eq!(ratio_reasons(&risk), [Some(RatioNote::UnderAYear); 3]);
+}
+
+#[test]
+fn sortino_against_a_rate_counts_returns_below_their_share_of_it() {
+    // A year of gains of 0.1% and 0.2% a day: no loss, so no Sortino at 0%.
+    let returns: Vec<Decimal> = (0..365)
+        .map(|day| {
+            if day % 2 == 0 {
+                dec!(0.001)
+            } else {
+                dec!(0.002)
+            }
+        })
+        .collect();
+    let samples = risk_samples_from(&returns, date("2025-01-01"));
+    let at = |rate| risk_against(&samples, date("2025-01-01"), RiskFreeRate::Yearly(rate));
+
+    // 5% a year is 0.0134% a day: every day beat it.
+    let low = at(dec!(0.05));
+    assert_eq!(low.sortino_ratio, None);
+    assert_eq!(
+        low.sortino_unavailable_reason,
+        Some(RatioNote::NoneBelowRiskFree)
+    );
+    assert!(low.sharpe_ratio.is_some());
+    // 50% a year is 0.111% a day: the 0.1% days fall short of it.
+    let high = at(dec!(0.5));
+    assert!(high.sortino_ratio.is_some());
+    assert_eq!(high.sortino_unavailable_reason, None);
+}
+
+#[test]
+fn a_longer_period_owes_more_of_the_rate() {
+    // Gains of 0.07% and 0.08% beat a day's share of 20% a year (0.05%),
+    // but not a three-day weekend's (0.15%).
+    let opening = date("2025-01-01");
+    let returns = [dec!(0.0007), dec!(0.0008)];
+    let series = |weekend: i64| -> Vec<RiskSample> {
+        (0..400u64)
+            .map(|index| {
+                let days = if index % 5 == 4 { weekend } else { 1 };
+                RiskSample {
+                    date: opening + chrono::Days::new(index + 1),
+                    simple_return: returns[(index % 2) as usize],
+                    period_days: days,
+                }
+            })
+            .collect()
+    };
+    let at = |weekend| {
+        let samples = series(weekend);
+        risk_against(&samples, opening, RiskFreeRate::Yearly(dec!(0.2)))
+    };
+
+    assert_eq!(
+        at(1).sortino_unavailable_reason,
+        Some(RatioNote::NoneBelowRiskFree)
+    );
+    assert!(at(3).sortino_ratio.is_some());
+}
+
+#[test]
+fn a_flat_year_falls_short_of_even_the_smallest_rate() {
+    // 0.01% a year, the smallest step the setting takes: every flat day
+    // falls short of its share, and the shortfalls are measured, not lost to
+    // rounding.
+    let samples = risk_samples_from(&[Decimal::ZERO; 366], date("2025-01-01"));
+
+    let risk = risk_against(
+        &samples,
+        date("2025-01-01"),
+        RiskFreeRate::Yearly(dec!(0.0001)),
+    );
+
+    let sortino = risk.sortino_ratio.expect("a shortfall every day");
+    assert!(sortino < Decimal::ZERO, "{sortino}");
+    assert_eq!(risk.sortino_unavailable_reason, None);
+    // Nothing moved, so Sharpe still has no volatility to divide.
+    assert_eq!(
+        risk.sharpe_unavailable_reason,
+        Some(RatioNote::NoVolatility)
+    );
+}
+
+#[test]
+fn a_yearly_rate_keeps_its_log_at_either_end_of_its_range() {
+    // A rate too small for `1 + rate` to tell apart from 1 as a float.
+    let tiny = yearly_log_rate(dec!(0.000000000000000001)).unwrap();
+    assert!(tiny > Decimal::ZERO, "{tiny}");
+    // Rates just above -100%: the first rounds to -1 as a float, the second
+    // to a float that is 1e-16 further from it.
+    let steep = yearly_log_rate(dec!(-0.999999999999999999)).unwrap();
+    assert!(steep < dec!(-40) && steep > dec!(-42), "{steep}");
+    let near = yearly_log_rate(dec!(-0.9999999999999997)).unwrap();
+    let expected = Decimal::from_f64(3e-16_f64.ln()).unwrap();
+    assert!(
+        (near - expected).abs() < dec!(0.000001),
+        "{near} vs {expected}"
+    );
+    // -100% itself has none.
+    assert_eq!(yearly_log_rate(dec!(-1)), None);
+    assert_eq!(yearly_log_rate(Decimal::ZERO), Some(Decimal::ZERO));
+}
+
 /// Calmar and Sharpe are the reported annualised return over the drawdown
 /// depth and the volatility, so they can only disagree with it if they
 /// annualise over different days.
@@ -1627,9 +1869,10 @@ fn assert_ratios_divide_the_reported_annualized_return(result: &PerformanceResul
         .risk
         .sharpe_ratio
         .expect("a year of returns has a Sharpe ratio");
+    let excess = annualized - result.risk.risk_free_rate.unwrap_or_default();
     assert!(
-        (sharpe * volatility - annualized).abs() < dec!(0.000001),
-        "sharpe {sharpe} x volatility {volatility} != annualized {annualized}"
+        (sharpe * volatility - excess).abs() < dec!(0.000001),
+        "sharpe {sharpe} x volatility {volatility} != excess return {excess}"
     );
 }
 
@@ -1714,10 +1957,51 @@ fn price_series_ratios_divide_the_return_it_reports() {
         ("2026-01-02", dec!(108)),
     ]);
 
-    let result = measure_price_series("X", &currency, &prices);
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
 
     assert_ratios_divide_the_reported_annualized_return(&result);
     assert!(result.risk.sortino_ratio.is_some());
+}
+
+#[test]
+fn price_series_ratios_measure_the_return_above_the_rate() {
+    let currency = Currency::parse("USD").unwrap();
+    let prices = quotes(&[
+        ("2025-01-01", dec!(100)),
+        ("2025-04-01", dec!(120)),
+        ("2025-07-01", dec!(90)),
+        ("2026-01-02", dec!(108)),
+    ]);
+    let rate = RiskFreeRate::Yearly(dec!(0.04));
+
+    let plain = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
+    let result = measure_price_series("X", &currency, &prices, rate);
+
+    assert_eq!(result.risk.risk_free_rate, Some(dec!(0.04)));
+    assert_ratios_divide_the_reported_annualized_return(&result);
+    assert!(result.risk.sharpe_ratio < plain.risk.sharpe_ratio);
+    assert!(result.risk.sortino_ratio < plain.risk.sortino_ratio);
+    // A benchmark replaying a scope's money keeps the same ratios.
+    let replayed = measure_price_series_replayed(
+        "X",
+        &currency,
+        &prices,
+        None,
+        &cash("2025-01-01", "2026-01-02", dec!(1000), &[]),
+        rate,
+    );
+    assert_eq!(replayed.risk, result.risk);
+    let unreplayed = measure_price_series_unreplayed(
+        "X",
+        &currency,
+        &prices,
+        RiskFreeRate::OtherCurrency(dec!(0.04)),
+    );
+    assert_eq!(unreplayed.risk.sharpe_ratio, None);
+    assert_eq!(
+        unreplayed.risk.sharpe_unavailable_reason,
+        Some(RatioNote::OtherCurrency)
+    );
 }
 
 #[test]
@@ -1732,7 +2016,7 @@ fn a_price_series_annualizes_a_year_asked_from_a_weekend() {
         ("2026-11-30", dec!(108)),
     ]);
 
-    let result = measure_price_series("X", &currency, &year);
+    let result = measure_price_series("X", &currency, &year, RiskFreeRate::Zero);
 
     assert_ratios_divide_the_reported_annualized_return(&result);
     assert!(result.risk.sortino_ratio.is_some());
@@ -1745,7 +2029,7 @@ fn a_price_series_annualizes_a_year_asked_from_a_weekend() {
         ("2026-11-30", dec!(108)),
     ]);
 
-    let result = measure_price_series("X", &currency, &week_short);
+    let result = measure_price_series("X", &currency, &week_short, RiskFreeRate::Zero);
 
     assert_ratios_divide_the_reported_annualized_return(&result);
 
@@ -1757,7 +2041,7 @@ fn a_price_series_annualizes_a_year_asked_from_a_weekend() {
         ("2026-11-30", dec!(108)),
     ]);
 
-    let result = measure_price_series("X", &currency, &short);
+    let result = measure_price_series("X", &currency, &short, RiskFreeRate::Zero);
 
     assert_eq!(result.returns.twr.annualized, None);
     assert_eq!(result.risk.sharpe_ratio, None);
@@ -1781,7 +2065,7 @@ fn price_series_ratios_are_withheld_when_a_bad_close_breaks_the_samples() {
         ("2026-01-02", dec!(45)),
     ]);
 
-    let result = measure_price_series("X", &currency, &prices);
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
 
     assert!(result.returns.twr.annualized.is_some());
     assert!(result.risk.volatility.is_some());
@@ -1805,7 +2089,7 @@ fn sortino_divides_a_downside_deviation_too_small_to_report() {
         ("2026-01-02", dec!(1499.999999)),
     ]);
 
-    let result = measure_price_series("X", &currency, &prices);
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
 
     assert!(result.risk.sortino_ratio.is_some());
 }
@@ -1848,7 +2132,7 @@ fn calmar_divides_the_drawdown_depth_it_reports() {
         ("2026-01-02", dec!(1499.999999)),
     ]);
 
-    let result = measure_price_series("X", &currency, &prices);
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
 
     assert_eq!(result.risk.max_drawdown, Some(Decimal::ZERO));
     assert_eq!(result.risk.calmar_ratio, None);
@@ -1882,7 +2166,7 @@ fn sharpe_and_sortino_say_values_are_missing_with_a_single_return() {
     // be taken from it, yet the value moved and lost.
     let prices = quotes(&[("2025-01-01", dec!(100)), ("2026-01-02", dec!(90))]);
 
-    let result = measure_price_series("X", &currency, &prices);
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Zero);
 
     assert!(result.risk.calmar_ratio.is_some());
     assert_eq!(

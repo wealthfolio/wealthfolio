@@ -598,6 +598,7 @@ async fn build_context(
         fact_sources.clone(),
         valuation_repository.clone(),
         lots_repository.clone(),
+        settings_service.clone(),
     ));
 
     let classification_service =

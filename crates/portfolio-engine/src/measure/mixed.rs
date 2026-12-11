@@ -186,6 +186,7 @@ pub(super) fn mixed_scope_performance(
                 component_profile,
                 inputs.account_is_base(&component.account),
                 base,
+                inputs.risk_free,
             );
             component_result.scope = component.account.as_str().to_string();
             // The bounded series measures changes from the opening close; it

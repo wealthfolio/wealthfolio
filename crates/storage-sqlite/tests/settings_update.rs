@@ -153,3 +153,66 @@ async fn saved_invalid_base_currency_is_rejected_when_sent_again() {
     assert_eq!(settings.base_currency, "usd");
     assert_eq!(settings.timezone, "UTC");
 }
+
+#[tokio::test]
+async fn risk_free_rate_saves_in_percent_and_clears_when_empty() {
+    let fixture = fixture().await;
+    let saved = || {
+        fixture
+            .settings
+            .get_settings()
+            .unwrap()
+            .risk_free_rate_percent
+    };
+    assert_eq!(saved(), None);
+
+    for (sent, stored) in [(" 6.50 ", "6.5"), ("-0.75", "-0.75"), ("1000", "1000")] {
+        let accepted = update(json!({"riskFreeRatePercent": sent}));
+        fixture.settings.update_settings(&accepted).await.unwrap();
+        assert_eq!(saved().as_deref(), Some(stored), "{sent:?}");
+    }
+
+    // -100% has no log return, past 1000% is not a rate cash earns, and the
+    // field and the Risk panel go to hundredths of a percent.
+    for invalid in [
+        "six",
+        "-100",
+        "1000.01",
+        "6.5%",
+        "6.555",
+        "0.0000000001",
+        // More digits than a decimal holds: refused, not rounded to 1000 or 0.
+        "1000.00000000000000000000000000001",
+        "0.00000000000000000000000000001",
+    ] {
+        let rejected = update(json!({"riskFreeRatePercent": invalid}));
+        assert!(
+            fixture.settings.update_settings(&rejected).await.is_err(),
+            "{invalid:?} was accepted"
+        );
+    }
+    assert_eq!(saved().as_deref(), Some("1000"));
+
+    let cleared = update(json!({"riskFreeRatePercent": ""}));
+    fixture.settings.update_settings(&cleared).await.unwrap();
+    assert_eq!(saved(), None);
+}
+
+#[tokio::test]
+async fn saved_risk_free_rate_the_ratios_cannot_use_reads_as_none() {
+    let fixture = fixture().await;
+    fixture
+        .settings
+        .set_setting_value("risk_free_rate_percent", "-150")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fixture
+            .settings
+            .get_settings()
+            .unwrap()
+            .risk_free_rate_percent,
+        None
+    );
+}
