@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/compon
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
+import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indicator";
 
 import { useMemo, useCallback, useState } from "react";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
@@ -426,6 +427,9 @@ export function HoldingsConfirmStep() {
   }, [goBack]);
 
   const isImporting = isImportPending || isPreparingAssets;
+  const loadingLabel = isPreparingAssets
+    ? t("activity:import.holdings.preparingAssets")
+    : t("activity:import.holdings.importing");
   const totalPositions = snapshots.reduce((sum, s) => sum + s.positions.length, 0);
   const totalCashEntries = snapshots.reduce(
     (sum, s) => sum + Object.keys(s.cashBalances).length,
@@ -486,16 +490,15 @@ export function HoldingsConfirmStep() {
 
         {prepareErrorAlert}
 
+        {/* As in the activity confirm: covers the header's Back, and Android's, until the write ends */}
+        <ProgressIndicator isLoading={isImporting} open={isImporting} message={loadingLabel} />
+
         <PhoneStepBar
           primaryLabel={t("activity:import.holdings.importSnapshots", { count: snapshots.length })}
           onPrimary={handleImport}
           primaryDisabled={snapshots.length === 0}
           isLoading={isImporting}
-          loadingLabel={
-            isPreparingAssets
-              ? t("activity:import.holdings.preparingAssets")
-              : t("activity:import.holdings.importing")
-          }
+          loadingLabel={loadingLabel}
         />
       </div>
     );

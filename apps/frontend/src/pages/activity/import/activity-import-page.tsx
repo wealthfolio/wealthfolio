@@ -376,7 +376,8 @@ function ImportWizardContent() {
     [state.step, steps],
   );
 
-  const canGoBack = currentStepIndex > 0 && state.step !== "result";
+  // Not while Continue is still working: its result would land on the step Back opened.
+  const canGoBack = currentStepIndex > 0 && state.step !== "result" && !isNextLoading;
   const canGoNext = canProceed;
 
   // Show navigation buttons only on certain steps
@@ -598,6 +599,7 @@ function ImportWizardContent() {
   // A phone's back steps back through the wizard; false when there's no step to go back to.
   stepBackRef.current = isPhone
     ? () => {
+        if (isNextLoading) return true;
         if (!canGoBack) return false;
         dispatch(prevStep());
         return true;
@@ -616,6 +618,7 @@ function ImportWizardContent() {
   }, [state.step, goBack]);
 
   const handleHeaderBack = useCallback(() => {
+    if (isPhone && isNextLoading) return;
     if (isPhone && canGoBack) {
       dispatch(prevStep());
       return;
@@ -627,7 +630,7 @@ function ImportWizardContent() {
       return;
     }
     handleCancelClick();
-  }, [isPhone, canGoBack, holdsWork, dispatch, handleCancelClick]);
+  }, [isPhone, isNextLoading, canGoBack, holdsWork, dispatch, handleCancelClick]);
 
   // Each step opens at its top, not where the last one was scrolled to.
   const stepTopRef = useRef<HTMLDivElement>(null);
@@ -746,7 +749,8 @@ function ImportWizardContent() {
               defaultTab={isHoldingsMode ? "holdings" : "activities"}
               transactionImport={isTransactionImport}
             />
-            {!isMobile && (
+            {/* Phones leave through the header's Back, which asks when work would be lost */}
+            {!isMobile && !isPhone && (
               <Button
                 variant="ghost"
                 size="sm"

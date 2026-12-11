@@ -40,8 +40,6 @@ interface ImportSummary {
   skipped: number;
   duplicates: number;
   forcedDuplicates: number;
-  /** Duplicates not marked to import anyway, which the backend leaves out. */
-  droppedDuplicates: number;
   errors: number;
   warnings: number;
   byType: Record<string, number>;
@@ -65,14 +63,23 @@ function hasDuplicateWarning(draft: DraftActivity): boolean {
 // Helper Functions
 // ─────────────────────────────────────────────────────────────────────────────
 
-function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
+/** Left-out reason for a duplicate not marked "import anyway": the backend drops it. */
+const DROPPED_DUPLICATE = "DroppedDuplicate";
+
+/**
+ * `dropDuplicates` counts only what the import adds: a duplicate not marked
+ * "import anyway" is left out, as the backend does.
+ */
+function computeSummary(
+  draftActivities: DraftActivity[],
+  { dropDuplicates = false }: { dropDuplicates?: boolean } = {},
+): ImportSummary {
   const summary: ImportSummary = {
     total: draftActivities.length,
     toImport: 0,
     skipped: 0,
     duplicates: 0,
     forcedDuplicates: 0,
-    droppedDuplicates: 0,
     errors: 0,
     warnings: 0,
     byType: {},
@@ -106,13 +113,18 @@ function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
         break;
       }
       case "duplicate": {
+        if (dropDuplicates && !draft.forceImport) {
+          summary.skipped++;
+          summary.bySkipReason[DROPPED_DUPLICATE] =
+            (summary.bySkipReason[DROPPED_DUPLICATE] ?? 0) + 1;
+          break;
+        }
         summary.toImport++;
         summary.duplicates++;
         if (draft.forceImport) {
           summary.forcedDuplicates++;
         } else {
           summary.warnings++;
-          summary.droppedDuplicates++;
         }
         const duplicateType = draft.activityType ?? "UNKNOWN";
         summary.byType[duplicateType] = (summary.byType[duplicateType] ?? 0) + 1;
@@ -224,6 +236,8 @@ function translateSkipReason(t: TFunction, reason: string): string {
       return t("activity:import.confirm.validationError");
     case "Skipped":
       return t("activity:import.review.skipReason");
+    case DROPPED_DUPLICATE:
+      return t("activity:import.review.statusDuplicates");
     default:
       return reason;
   }
@@ -295,11 +309,15 @@ export function ConfirmStep() {
 
   const isProcessing = confirmImportMutation.isPending || isPreparingAssets;
 
-  const summary = useMemo(() => computeSummary(state.draftActivities), [state.draftActivities]);
+  const isPhone = useIsMobileViewport();
+  // Phones count what the import adds; the desktop tiles keep their counts.
+  const summary = useMemo(
+    () => computeSummary(state.draftActivities, { dropDuplicates: isPhone }),
+    [state.draftActivities, isPhone],
+  );
 
   const skippedTotal = summary.skipped + summary.errors;
 
-  const isPhone = useIsMobileViewport();
   const { accounts } = useAccounts({ filterActive: false });
   // The account the activities go to, when they all go to one.
   const targetAccountName = useMemo(() => {
@@ -469,18 +487,17 @@ export function ConfirmStep() {
 
   // Phones: one number, the counts as stacked rows, and Import in the sticky bar.
   if (isPhone) {
-    const toAdd = summary.toImport - summary.droppedDuplicates;
     return (
       <div className="flex flex-col gap-5">
         <PhoneSummaryLead
-          value={toAdd}
+          value={summary.toImport}
           label={
             targetAccountName
               ? t("activity:import.phone.confirm.addedTo", {
-                  count: toAdd,
+                  count: summary.toImport,
                   account: targetAccountName,
                 })
-              : t("activity:import.phone.confirm.willBeAdded", { count: toAdd })
+              : t("activity:import.phone.confirm.willBeAdded", { count: summary.toImport })
           }
           detail={t("activity:import.phone.confirm.fromRows", { count: summary.total })}
         />
