@@ -130,7 +130,6 @@ export function buildTree({
       if (Math.abs(node.spent) > CENT || node.priorSpent !== 0 || node.budgeted > 0) {
         parent.children.push({
           ...node,
-          priorSpent: Math.max(0, node.priorSpent),
           children: [],
         });
       }
@@ -152,7 +151,6 @@ export function buildTree({
         children: [],
       });
     }
-    node.priorSpent = Math.max(0, node.priorSpent);
   }
 
   const compare =
