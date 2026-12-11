@@ -1370,6 +1370,21 @@ mod tests {
         for change in [other_payee, created, cleared, more, fewer, swapped] {
             assert!(edited(&refusal(commit(&change))), "{change:?}");
         }
+        // Only one row's payee as reviewed.
+        let mut expected = reviewed.clone();
+        expected.expected[0].payee_id = Some("p-new".into());
+        assert!(edited(&refusal(commit(&expected))));
+        // Only the name of a payee the commit creates.
+        let create = TransactionPayeesChange {
+            payee_id: None,
+            new_payee_name: Some("Bakery & Co".into()),
+            ..reviewed.clone()
+        };
+        let mut renamed = create.clone();
+        renamed.new_payee_name = Some("Bakery Ltd".into());
+        assert!(edited(&refusal(reviewed_transaction_payees(
+            json!({"change": renamed, "reviewId": create.review_id()})
+        ))));
         assert!(
             refusal(reviewed_transaction_payees(json!({"change": reviewed})))
                 .contains("reviewId is required")
