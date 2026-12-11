@@ -233,6 +233,40 @@ impl<'a, R: ReplayStore + ?Sized> CycleContext<'a, R> {
             dead_letter_count: 0,
         })
     }
+
+    async fn fail_terminal(&self, status: &str, message: String) -> SyncCycleResult {
+        if let Err(err) = self.replay_store.mark_engine_error(message).await {
+            warn!(
+                "[DeviceSync] Failed to record engine error for terminal status {}: {}",
+                status, err
+            );
+        }
+        if let Err(err) = self
+            .replay_store
+            .mark_cycle_outcome(
+                status.to_string(),
+                self.started_at.elapsed().as_millis() as i64,
+                None,
+            )
+            .await
+        {
+            warn!(
+                "[DeviceSync] Failed to record cycle outcome for terminal status {}: {}",
+                status, err
+            );
+        }
+        SyncCycleResult {
+            status: status.to_string(),
+            lock_version: self.lock_version,
+            pushed_count: self.pushed_count,
+            pulled_count: self.pulled_count,
+            cursor: self.local_cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        }
+    }
 }
 
 pub async fn run_sync_cycle<P>(ports: &P, post_bootstrap: bool) -> Result<SyncCycleResult, String>
@@ -381,7 +415,7 @@ where
             }
             if err.is_device_revoked() {
                 ports.persist_device_config(&identity, "untrusted").await;
-                return ctx.fail("device_revoked", err.to_string(), None).await;
+                return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
             }
             if err.is_device_not_ready() {
                 ports.persist_device_config(&identity, "untrusted").await;
@@ -703,7 +737,7 @@ where
                 }
                 if err.is_device_revoked() {
                     ports.persist_device_config(&identity, "untrusted").await;
-                    return ctx.fail("device_revoked", err.to_string(), None).await;
+                    return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
                 }
                 if err.is_device_not_ready() {
                     ports.persist_device_config(&identity, "untrusted").await;
@@ -865,7 +899,7 @@ where
                     }
                     if err.is_device_revoked() {
                         ports.persist_device_config(&identity, "untrusted").await;
-                        return ctx.fail("device_revoked", err.to_string(), None).await;
+                        return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
                     }
                     if err.is_device_not_ready() {
                         ports.persist_device_config(&identity, "untrusted").await;
@@ -3941,6 +3975,28 @@ mod tests {
             ports.cycle_outcomes.lock().await.as_slice(),
             ["device_revoked"]
         );
+        assert_eq!(
+            ports.persisted_trust_states.lock().await.as_slice(),
+            ["untrusted"]
+        );
+    }
+
+    #[tokio::test]
+    async fn background_loop_stops_on_device_revoked_even_when_outcome_persist_fails() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.fail_mark_cycle_outcome = true;
+        ports.reconcile_error = Some(TransportError {
+            message: "Device has been revoked".to_string(),
+            retry_class: ApiRetryClass::Permanent,
+            error_code: Some(crate::error::DEVICE_REVOKED.to_string()),
+            details: None,
+        });
+        let ports = Arc::new(ports);
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+
+        runtime.ensure_background_started(Arc::clone(&ports)).await;
+        wait_for_background_stopped(runtime.as_ref(), 2_000).await;
+
         assert_eq!(
             ports.persisted_trust_states.lock().await.as_slice(),
             ["untrusted"]
