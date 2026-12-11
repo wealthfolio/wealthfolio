@@ -48,7 +48,8 @@ function Harness() {
         ...createDefaultActivityMapping("account-1"),
         // Quantity is left for the user to map
         fieldMappings: {
-          [ImportFormat.DATE]: "Date",
+          // A fallback list: the file has only its second column
+          [ImportFormat.DATE]: ["Trade Date", "Date"],
           [ImportFormat.ACTIVITY_TYPE]: "Action",
           [ImportFormat.SYMBOL]: "Ticker",
           [ImportFormat.UNIT_PRICE]: "Price",

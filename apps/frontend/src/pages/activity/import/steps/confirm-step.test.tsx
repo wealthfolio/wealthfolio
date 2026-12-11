@@ -115,6 +115,40 @@ describe("ConfirmStep", () => {
     expect(dispatch).toHaveBeenLastCalledWith(setStep("result"));
   });
 
+  it("counts a dropped duplicate once in the result: the backend reports it", () => {
+    const dispatch = vi.fn();
+    useImportContext.mockReturnValue({
+      dispatch,
+      state: {
+        accountId: "broker",
+        draftActivities: [
+          draft(0),
+          draft(1, { status: "duplicate" }),
+          draft(2, { status: "skipped", skipReason: "Manual" }),
+        ],
+        assetPreviewItems: [],
+        pendingImportAssets: {},
+      },
+    });
+    render(<ConfirmStep />);
+
+    mutationOptions.current?.onSuccess?.([], {
+      activities: [],
+      importRunId: "run-1",
+      summary: { success: true, imported: 1, skipped: 1, duplicates: 1 },
+    });
+    const [[action]] = dispatch.mock.calls.filter(
+      ([call]) => (call as { type: string }).type === "SET_IMPORT_RESULT",
+    ) as [[{ payload: { stats: Record<string, number> } }]];
+    // The backend's dropped duplicate, plus the row never sent
+    expect(action.payload.stats).toMatchObject({
+      total: 3,
+      imported: 1,
+      skipped: 2,
+      duplicates: 1,
+    });
+  });
+
   it("keeps the tiles and its own Back and Import buttons on wider screens", () => {
     isPhone.value = false;
     render(<ConfirmStep />);

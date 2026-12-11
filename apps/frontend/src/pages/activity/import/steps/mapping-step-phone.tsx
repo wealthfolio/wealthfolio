@@ -41,7 +41,7 @@ import { CSVFileViewer } from "../components/csv-file-viewer";
 import { TemplatePicker } from "../components/template-picker";
 import type { MappingStepModel } from "../hooks/use-mapping-step-model";
 import { isDefaultActivityTemplateId } from "../utils/default-activity-template";
-import { ACTIVITY_SKIP, primaryHeader } from "../utils/draft-utils";
+import { ACTIVITY_SKIP } from "../utils/draft-utils";
 import type { MappingBlockers } from "../utils/mapping-blockers";
 import {
   columnSampleValues,
@@ -100,8 +100,8 @@ export function MappingStepPhone({ model }: MappingStepPhoneProps) {
   const optionalFields = importProfile.visibleMappingFields.filter(
     (field) => !requiredFields.includes(field),
   );
-  const mappedOptionalCount = optionalFields.filter((field) =>
-    isMapped(localMapping.fieldMappings[field], headers),
+  const mappedOptionalCount = optionalFields.filter(
+    (field) => readColumn(localMapping.fieldMappings[field], headers) !== undefined,
   ).length;
 
   const blockerText = useBlockerText(blockers);
@@ -277,9 +277,10 @@ function hasFallback(field: ImportFormat) {
   return field === ImportFormat.CURRENCY || field === ImportFormat.ACCOUNT;
 }
 
-function isMapped(value: string | string[] | undefined, headers: string[]) {
-  const header = primaryHeader(value);
-  return header !== undefined && headers.includes(header);
+/** The column a field reads: the first it lists that the file has, fallback columns included. */
+function readColumn(value: string | string[] | undefined, headers: string[]) {
+  if (!value) return undefined;
+  return (Array.isArray(value) ? value : [value]).find((header) => headers.includes(header));
 }
 
 /** "Map Quantity and choose a type for “Reinvest”": what is left to do, or null. */
@@ -534,8 +535,8 @@ interface FieldRowProps {
 function FieldRow({ model, field, required, onOpen }: FieldRowProps) {
   const { t } = useTranslation();
   const { headers, data, getMappedValue, localMapping } = model;
-  const column = primaryHeader(localMapping.fieldMappings[field]);
-  const mapped = isMapped(localMapping.fieldMappings[field], headers);
+  const column = readColumn(localMapping.fieldMappings[field], headers);
+  const mapped = column !== undefined;
   const samples = useMemo(() => {
     if (!mapped) return [];
     const values: string[] = [];
@@ -607,8 +608,8 @@ function ColumnOptions({ model, field, onChosen, inScreen = false }: ColumnOptio
   const { t, i18n } = useTranslation();
   const { headers, data, localMapping, headerFields, importProfile, handleColumnMapping } = model;
   const required = importProfile.requiredMappingFields.includes(field);
-  const current = primaryHeader(localMapping.fieldMappings[field]);
-  const currentMapped = current !== undefined && headers.includes(current);
+  const current = readColumn(localMapping.fieldMappings[field], headers);
+  const currentMapped = current !== undefined;
   const itemClassName = cn("flex items-center gap-3", !inScreen && "min-h-12 text-base");
   const check = (
     <Icons.Check

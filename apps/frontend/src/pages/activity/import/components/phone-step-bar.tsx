@@ -40,7 +40,8 @@ export function PhoneStepBar({
       )}
       data-testid={testId}
     >
-      <div className="flex items-center gap-3">
+      {/* Wraps when long labels can't share one line, as in German */}
+      <div className="flex flex-wrap items-center justify-end gap-3">
         {caption ? (
           <span className="text-muted-foreground min-w-0 flex-1 text-xs" aria-live="polite">
             {caption}
