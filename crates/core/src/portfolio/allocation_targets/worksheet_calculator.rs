@@ -269,12 +269,12 @@ fn spread_gaps_where(
         if is_cash.get(category_id.as_str()).copied().unwrap_or(false) {
             continue;
         }
-        if let (Some(weighted), Some(category)) = (
-            weights.in_category(&category_id),
+        if let Some((weighted, category)) = weights.in_category(&category_id).and_then(|weighted| {
             categories
                 .iter()
-                .find(|candidate| candidate.category_id == category_id),
-        ) {
+                .find(|candidate| candidate.category_id == category_id)
+                .map(|category| (weighted, category))
+        }) {
             let (placed, left) = split_weighted_category(
                 category,
                 gap,
@@ -465,11 +465,17 @@ pub fn resolve_security_weights(
                     .filter(|share| *share > Decimal::ZERO)
                     .sum();
                 (total > Decimal::ZERO).then(|| {
-                    let normalized = shares
-                        .iter()
-                        .filter(|(_, share)| *share > Decimal::ZERO)
-                        .map(|(category_id, share)| (category_id.clone(), *share / total))
-                        .collect();
+                    // One share per category, so the projection and
+                    // `share_of` read the same figure.
+                    let mut normalized: Vec<(String, Decimal)> = Vec::new();
+                    for (category_id, share) in
+                        shares.iter().filter(|(_, share)| *share > Decimal::ZERO)
+                    {
+                        match normalized.iter_mut().find(|(id, _)| id == category_id) {
+                            Some((_, merged)) => *merged += *share / total,
+                            None => normalized.push((category_id.clone(), *share / total)),
+                        }
+                    }
                     (asset_id.clone(), normalized)
                 })
             })
@@ -600,13 +606,37 @@ fn category_parts<'a>(
         can_take: split_gap_among(category_id, Decimal::ONE, rest.iter().copied()).map(|_| ()),
         can_give: split_gap_among(category_id, Decimal::NEGATIVE_ONE, rest.iter().copied())
             .map(|_| ()),
-        reducible_value: rest
-            .iter()
-            .filter(|security| security.value_in(category_id) > Decimal::ZERO)
-            .map(|security| reducible_value(security, weights.share_of(security, category_id)))
-            .sum(),
+        reducible_value: rest_reducible_value(category_id, &rest, weights),
     });
     parts
+}
+
+/// What the rest can sell once its sale is split by §4.2. The split gives each
+/// security a fixed share of the sale, so the sale stops when the first one
+/// runs out of what it can sell; offering more would let §4.6 step 1 cut the
+/// sale and not the purchase it pays for.
+fn rest_reducible_value(
+    category_id: &str,
+    rest: &[&SecurityInput],
+    weights: &ResolvedWeights,
+) -> Decimal {
+    let Ok(split) = split_gap_among(category_id, Decimal::NEGATIVE_ONE, rest.iter().copied())
+    else {
+        return Decimal::ZERO;
+    };
+    split
+        .iter()
+        .filter_map(|intent| {
+            let security = rest
+                .iter()
+                .find(|security| security.asset_id == intent.asset_id)?;
+            let share_of_sale = -intent.amount;
+            (share_of_sale > Decimal::ZERO).then(|| {
+                reducible_value(security, weights.share_of(security, category_id)) / share_of_sale
+            })
+        })
+        .min()
+        .unwrap_or(Decimal::ZERO)
 }
 
 /// The securities of a category's rest: every security without a weight in
@@ -4226,5 +4256,87 @@ mod tests {
             resolved.in_category("EQUITY"),
             Some(&[("vti".to_string(), dec!(0.2))][..])
         );
+    }
+
+    #[test]
+    fn an_assignment_naming_a_category_twice_projects_like_one_naming_it_once() {
+        // The weighted part and the category projection must read the same
+        // share, or step 2 sees Equity on target with MSFT still short and
+        // buys it past its 18 000 target.
+        let securities = vec![
+            equity("vwce", dec!(50000)),
+            unheld("msft"),
+            fixed_income("bnd", dec!(40000)),
+        ];
+        let mut weights = weighted(&[("EQUITY", "msft", 3000)]);
+        weights.unheld_assignments.insert(
+            "msft".to_string(),
+            vec![
+                ("EQUITY".to_string(), Decimal::ONE),
+                ("EQUITY".to_string(), Decimal::ONE),
+            ],
+        );
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            SPLIT,
+            &securities,
+            dec!(10000),
+            &weights,
+        );
+
+        assert_eq!(
+            net(&result),
+            amounts(&[("msft", dec!(18000)), ("vwce", dec!(-8000))])
+        );
+    }
+
+    #[test]
+    fn the_rest_offers_no_more_than_its_split_can_sell() {
+        // Equity on target: AAPL 20 000 below its 40 % target, the rest 20 000
+        // above. VXUS holds 40 000 but only 5 000 of it may be sold, and the
+        // rest's sale is split 50 / 50 by holdings, so the rest can raise
+        // 10 000 before VXUS runs out. Offering 20 000 would let the held
+        // quantity cut the sale while AAPL was still bought for 20 000.
+        let mut vxus = equity("vxus", dec!(40000));
+        vxus.positions[0].quantity = dec!(50);
+        vxus.positions.push(PositionInput {
+            account_id: "acc-2".to_string(),
+            quantity: dec!(350),
+            can_reduce: false,
+        });
+        let securities = vec![
+            equity("aapl", dec!(20000)),
+            equity("vti", dec!(40000)),
+            vxus,
+        ];
+
+        let result = run_weighted(
+            WorksheetMode::Rebalance,
+            &[("EQUITY", 10000)],
+            &securities,
+            Decimal::ZERO,
+            &weighted(&[("EQUITY", "aapl", 4000)]),
+        );
+        assert_eq!(
+            net(&result),
+            amounts(&[
+                ("aapl", dec!(10000)),
+                ("vti", dec!(-5000)),
+                ("vxus", dec!(-5000)),
+            ])
+        );
+
+        // The exchange delivers what it planned: nothing is cut or scaled.
+        let limited = limited_with(result, &securities, Decimal::ZERO, None, false);
+        assert_eq!(
+            line_amounts(&limited),
+            amounts(&[
+                ("aapl", dec!(10000)),
+                ("vti", dec!(-5000)),
+                ("vxus", dec!(-5000)),
+            ])
+        );
+        assert_eq!(limited.scaling.increase_factor, None);
     }
 }
