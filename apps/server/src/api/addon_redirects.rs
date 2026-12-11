@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::{get, post},
     Extension, Json, Router,
 };
@@ -72,15 +73,16 @@ async fn poll_flow(
     Extension(root): Extension<Arc<WebProfiles>>,
     Extension(access): Extension<ProfileAccess>,
     Path(flow_id): Path<Uuid>,
-) -> ApiResult<Json<FlowStatus>> {
+) -> ApiResult<impl IntoResponse> {
     let callback = root
         .addon_redirects
         .poll(&access.owner, access.session.scope_id, flow_id)
         .map_err(api_error)?;
-    Ok(Json(match callback {
+    let status = match callback {
         Some(result) => FlowStatus::Completed { result },
         None => FlowStatus::Pending,
-    }))
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(status)))
 }
 
 async fn cancel_flow(
@@ -337,6 +339,7 @@ mod tests {
         let (status, body) = poll(&test, &browser, &flow_id).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.ends_with(r#"{"status":"pending"}"#), "{body}");
+        assert!(body.contains(r#""cache-control": "no-store""#), "{body}");
 
         let (status, body) = send(
             &test,
@@ -357,6 +360,7 @@ mod tests {
 
         let (status, body) = poll(&test, &browser, &flow_id).await;
         assert_eq!(status, StatusCode::OK);
+        assert!(body.contains(r#""cache-control": "no-store""#), "{body}");
         let json: Value = serde_json::from_str(body.lines().last().unwrap()).unwrap();
         assert_eq!(
             json,
