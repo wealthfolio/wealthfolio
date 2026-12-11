@@ -78,6 +78,7 @@ import {
   mergeActivityMappingsForImportProfile,
   sanitizeImportMappingForProfile,
 } from "../utils/activity-import-profile";
+import { templateAccountMappings } from "../utils/account-matching";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
 import {
   asImporterTemplate,
@@ -1133,12 +1134,17 @@ export function UploadStep() {
               accountId: state.accountId || "",
               importType,
               name: isDefaultActivityTemplateId(template.id) || isImporter ? "" : template.name,
-              fieldMappings: computeFieldMappings(headers, template.fieldMappings, importProfile),
+              // Before a file there are no headers to keep the template's columns
+              // against; leaving this step computes them from the file's.
+              fieldMappings:
+                headers.length > 0
+                  ? computeFieldMappings(headers, template.fieldMappings, importProfile)
+                  : template.fieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
                 : template.activityMappings,
               symbolMappings: template.symbolMappings,
-              accountMappings: template.accountMappings || {},
+              accountMappings: templateAccountMappings(template.accountMappings),
               symbolMappingMeta: template.symbolMappingMeta || {},
               parseConfig: template.parseConfig,
             },
