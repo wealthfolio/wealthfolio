@@ -145,9 +145,14 @@ describe("RiskFreeRateRow", () => {
     expect(row()).toHaveTextContent("6.5% yearly · INR");
   });
 
-  it("leaves an input method's Escape to it", async () => {
+  it("leaves an input method's Escape to it, and to nothing around it", async () => {
     saved = "6.5";
-    renderRow();
+    const outside = vi.fn();
+    render(
+      <div onKeyDown={(event) => outside(event.key)}>
+        <RiskFreeRateRow />
+      </div>,
+    );
     await edit();
     const input = screen.getByLabelText(LABEL);
 
@@ -155,6 +160,7 @@ describe("RiskFreeRateRow", () => {
     fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
 
     expect(screen.getByLabelText(LABEL)).toBeInTheDocument();
+    expect(outside).not.toHaveBeenCalledWith("Escape");
   });
 
   it("waits for a save still on its way from an editor closed with its sheet", async () => {
@@ -169,11 +175,14 @@ describe("RiskFreeRateRow", () => {
     await userEvent.type(input, "{Enter}");
     expect(updateSettings).not.toHaveBeenCalled();
 
-    // That save chose none: the choice follows it until one is made here.
+    // That save chose none: the choice follows it until one is made here, and
+    // focus moves from the field it removed to the choice.
+    expect(input).toHaveFocus();
     saved = undefined;
     settingsSaving = false;
     rerender(<RiskFreeRateRow />);
     expect(screen.getByRole("radio", { name: /^None/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^None/ })).toHaveFocus();
     await userEvent.click(screen.getByRole("radio", { name: /^Fixed yearly rate/ }));
     await userEvent.type(screen.getByLabelText(LABEL), "4");
     await save();

@@ -1090,43 +1090,70 @@ describe("PerformancePage comparisons", () => {
     expect(Math.abs(cross)).toBeLessThan(1e-6);
   });
 
-  it("dims Sharpe and Sortino measured against the rate before it changed", async () => {
-    // Saved as 4% a moment ago; the line still shows what was read at 6.5%.
-    mocks.settings = {
-      timezone: "Asia/Shanghai",
-      riskFreeRatePercent: "4",
-    } as unknown as typeof mocks.settings;
-    mocks.performance.mockReturnValue({
-      data: [
-        {
-          ...resultWithWarning,
-          dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
-          risk: {
-            volatility: 0.1,
-            maxDrawdown: -0.05,
+  describe("just after a change of rate", () => {
+    const line = (id: string, name: string, risk: Record<string, unknown>) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk: { volatility: 0.1, maxDrawdown: -0.05, calmarRatio: 4, ...risk },
+    });
+    const showRead = (rate: number | undefined) =>
+      mocks.performance.mockReturnValue({
+        data: [
+          line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, {
             sharpeRatio: 1.35,
             sortinoRatio: 2.1,
-            calmarRatio: 4,
-            riskFreeRate: 0.065,
-          },
-        },
-      ],
-      isLoading: false,
-      hasErrors: false,
-      errorMessages: [],
-      displayDateRange: "",
-    });
-    renderPage();
+            riskFreeRate: rate,
+          }),
+          line("a", "Brokerage", { volatility: 0.2, sharpeRatio: 0.675, riskFreeRate: rate }),
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+        displayDateRange: "",
+      });
+    const saveRate = (percent: string) => {
+      mocks.settings = {
+        timezone: "Asia/Shanghai",
+        riskFreeRatePercent: percent,
+      } as unknown as typeof mocks.settings;
+    };
+    async function openRisk() {
+      saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+      renderPage();
+      await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
+      return screen.findByRole("dialog", { name: "Risk" });
+    }
 
-    await userEvent.click(await screen.findByRole("button", { name: "Volatility" }));
-    const panel = await screen.findByRole("dialog", { name: "Risk" });
-    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
-      "4% yearly",
-    );
-    const busy = [...panel.querySelectorAll('[aria-busy="true"]')];
-    expect(busy).toHaveLength(2);
-    expect(busy[0]).toHaveTextContent("1.35");
-    expect(busy[1]).toHaveTextContent("2.10");
+    it("dims the map, Sharpe and Sortino measured against the rate before it", async () => {
+      // Saved as 4% a moment ago; the lines still show what was read at 6.5%.
+      saveRate("4");
+      showRead(0.065);
+      const panel = await openRisk();
+
+      expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+        "4% yearly",
+      );
+      const busy = [...panel.querySelectorAll('[aria-busy="true"]')];
+      expect(busy).toHaveLength(3);
+      expect(busy[0]).toHaveTextContent("More volatility");
+      expect(busy[1]).toHaveTextContent("1.35");
+      expect(busy[2]).toHaveTextContent("2.10");
+    });
+
+    // A benchmark in another currency has ratios without a rate, and none
+    // with one, even 0%.
+    it.each([
+      ["a fixed 0% over none", "0", undefined],
+      ["none over a fixed 0%", "", 0],
+    ])("tells %s apart", async (_case, percent, rate) => {
+      saveRate(percent);
+      showRead(rate);
+      const panel = await openRisk();
+
+      expect(panel.querySelectorAll('[aria-busy="true"]')).toHaveLength(3);
+    });
   });
 
   it("compares no Sharpe read before the rate changed with one read after", async () => {

@@ -73,16 +73,18 @@ function riskMeasured(result: PerformanceResult | null | undefined): boolean {
 
 /**
  * Whether a line's Sharpe and Sortino were measured against another rate than
- * the one saved: read before a change of rate, until they are read again.
+ * the one saved: read before a change of rate, until they are read again. None
+ * and a fixed 0% differ, as a benchmark in another currency has ratios only
+ * without a rate.
  */
 function measuredAgainstAnotherRate(
   result: PerformanceResult | null | undefined,
   saved: string | null | undefined,
 ): boolean {
   if (!riskMeasured(result)) return false;
-  const measured = riskFreeRateOf(result) ?? 0;
-  const set = saved ? Number(saved) / 100 : 0;
-  return Math.abs(measured - set) > 1e-9;
+  const measured = riskFreeRateOf(result);
+  if (measured == null || !saved) return measured != null || !!saved;
+  return Math.abs(measured - Number(saved) / 100) > 1e-9;
 }
 
 /**
@@ -379,10 +381,13 @@ function RiskReturnMap({
   lines,
   reference,
   hint,
+  updating,
 }: {
   lines: RiskLine[];
   reference: PerformanceResult | null;
   hint: string;
+  /** Measured against another rate than the one shown: dimmed until read again. */
+  updating: boolean;
 }) {
   const { t } = useTranslation();
   const { formatPercent } = useNumberFormatting();
@@ -430,7 +435,7 @@ function RiskReturnMap({
   return (
     <div>
       {/* A plot: it keeps its left-to-right axes in every language, like the charts. */}
-      <div dir="ltr">
+      <div dir="ltr" aria-busy={updating || undefined} className={cn(updating && "opacity-50")}>
         {/* The axis captions sit outside the plot, clear of the dots. */}
         <div className="text-muted-foreground text-2xs">{t("performance:risk.more_return")}</div>
         <div className="relative mx-2 my-2 h-32">
@@ -731,7 +736,12 @@ export function RiskDetailSheet({
           <div className="py-4">
             <div className={SECTION_LABEL_CLASS}>{t("performance:risk.ratios_title")}</div>
             <div className="mt-3">
-              <RiskReturnMap lines={lines} reference={reference} hint={texts.mapHint} />
+              <RiskReturnMap
+                lines={lines}
+                reference={reference}
+                hint={texts.mapHint}
+                updating={updating}
+              />
             </div>
             <RiskFreeRateRow />
             <div className="border-border/60 divide-border/60 mt-3 divide-y divide-dashed border-y">
