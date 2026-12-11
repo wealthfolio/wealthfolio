@@ -1108,7 +1108,9 @@
         "currency": "통화",
         "fee": "수수료",
         "tax": "세금",
-        "comment": "메모",
+        "description": "설명",
+        "payee": "수취인",
+        "notes": "메모",
         "fxRate": "환율",
         "subtype": "하위 유형",
         "instrumentType": "상품 유형"

@@ -1118,7 +1118,9 @@
         "currency": "Currency",
         "fee": "Fee",
         "tax": "Tax",
-        "comment": "Comment",
+        "description": "Description",
+        "payee": "Payee",
+        "notes": "Notes",
         "fxRate": "FX rate",
         "subtype": "Subtype",
         "instrumentType": "Instrument type"

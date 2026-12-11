@@ -924,7 +924,9 @@
         "currency": "العملة",
         "fee": "الرسوم",
         "tax": "الضريبة",
-        "comment": "تعليق",
+        "description": "الوصف",
+        "payee": "المستفيد",
+        "notes": "ملاحظات",
         "fxRate": "سعر الصرف",
         "subtype": "النوع الفرعي",
         "instrumentType": "نوع الأداة"

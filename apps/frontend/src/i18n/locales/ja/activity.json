@@ -1108,7 +1108,9 @@
         "currency": "通貨",
         "fee": "手数料",
         "tax": "税金",
-        "comment": "コメント",
+        "description": "説明",
+        "payee": "支払先",
+        "notes": "メモ",
         "fxRate": "為替レート",
         "subtype": "サブタイプ",
         "instrumentType": "商品の種類"
