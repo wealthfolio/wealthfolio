@@ -1,10 +1,26 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DataGrid, useDataGrid, type SymbolSearchResult } from "@wealthfolio/ui";
+import { isValid, parseISO } from "date-fns";
+import {
+  AmountDisplay,
+  Button,
+  DataGrid,
+  FormRowGroup,
+  Icons,
+  useAmountFormatting,
+  useDataGrid,
+  useDateFormatting,
+  useNumberFormatting,
+  type SymbolSearchResult,
+} from "@wealthfolio/ui";
 import { searchTicker } from "@/adapters";
 import { CreateCustomAssetDialog } from "@/components/create-custom-asset-dialog";
+import { useAccounts } from "@/hooks/use-accounts";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { ReviewRowCard, VirtualReviewCards } from "./import-review-list";
+import { parseDraftNumber } from "./import-review-list-utils";
+import { EditorCurrencyRow, EditorNumberRow, ReviewEditorSheet } from "./import-review-row-editor";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -261,6 +277,153 @@ export function HoldingsDataGrid({
         }
       />
     </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phone list
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface HoldingsReviewListProps {
+  rows: HoldingsRow[];
+  onDataChange: (nextRows: HoldingsRow[]) => void;
+  /** The account the snapshot goes into, named on each card. */
+  accountId?: string | null;
+}
+
+const getHoldingsRowKey = (row: HoldingsRow) => row.rowIndex;
+
+/**
+ * The holdings grid as phone cards. A tap edits what the grid edits: quantity,
+ * average cost and currency.
+ */
+export function HoldingsReviewList({ rows, onDataChange, accountId }: HoldingsReviewListProps) {
+  const { t } = useTranslation();
+  const { formatDate } = useDateFormatting();
+  const { formatQuantity } = useNumberFormatting();
+  const { formatPrice } = useAmountFormatting();
+  const { accounts } = useAccounts({ filterActive: true, includeArchived: false });
+  const accountName = accounts.find((account) => account.id === accountId)?.name;
+  const [editor, setEditor] = useState<{ row: HoldingsRow | null; open: boolean; key: number }>({
+    row: null,
+    open: false,
+    key: 0,
+  });
+
+  const renderCard = (row: HoldingsRow) => {
+    const quantity = parseDraftNumber(row.quantity);
+    const avgCost = parseDraftNumber(row.avgCost);
+    const amount = row.isCash
+      ? quantity
+      : quantity !== null && avgCost !== null
+        ? quantity * avgCost
+        : null;
+    const date = parseISO(row.date);
+    const meta: ReactNode[] = [
+      isValid(date) ? formatDate(date, { dateStyle: "medium" }) : row.date,
+    ];
+    if (!row.isCash && row.quantity) {
+      meta.push(
+        `${quantity !== null ? formatQuantity(quantity) : row.quantity} ${t("activity:date_list.shares")}`,
+      );
+    }
+    if (!row.isCash && row.avgCost) {
+      meta.push(
+        `${t("activity:import.columns.avgCost")} ${avgCost !== null ? formatPrice(avgCost, row.currency) : row.avgCost}`,
+      );
+    }
+    return (
+      <ReviewRowCard
+        avatarSymbol={row.isCash ? "$CASH" : row.symbol}
+        title={row.isCash ? t("activity:table.cash") : row.symbol}
+        amount={
+          amount === null ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <AmountDisplay value={amount} currency={row.currency} />
+          )
+        }
+        subtitle={accountName}
+        meta={meta}
+        line={row.rowIndex + 1}
+        onOpen={() => setEditor((current) => ({ row, open: true, key: current.key + 1 }))}
+      />
+    );
+  };
+
+  return (
+    <>
+      <VirtualReviewCards items={rows} getKey={getHoldingsRowKey} renderItem={renderCard} />
+      <HoldingsRowEditor
+        key={editor.key}
+        row={editor.row}
+        open={editor.open}
+        onOpenChange={(open) => setEditor((current) => ({ ...current, open }))}
+        onSave={(edited) =>
+          onDataChange(rows.map((row) => (row.rowIndex === edited.rowIndex ? edited : row)))
+        }
+      />
+    </>
+  );
+}
+
+function HoldingsRowEditor({
+  row,
+  open,
+  onOpenChange,
+  onSave,
+}: {
+  row: HoldingsRow | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSave: (row: HoldingsRow) => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(row);
+  if (!row || !draft) return null;
+
+  const handleSave = () => {
+    if (
+      draft.quantity !== row.quantity ||
+      draft.avgCost !== row.avgCost ||
+      draft.currency !== row.currency
+    ) {
+      onSave(draft);
+    }
+    onOpenChange(false);
+  };
+
+  return (
+    <ReviewEditorSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("activity:import.phone.review.editTitle")}
+      description={`${row.isCash ? t("activity:table.cash") : row.symbol} · ${t("activity:import.phone.review.line", { line: row.rowIndex + 1 })}`}
+      footer={
+        <Button type="button" className="flex-1 font-medium" onClick={handleSave}>
+          <Icons.Check className="me-2 h-4 w-4" aria-hidden="true" />
+          {t("common:save")}
+        </Button>
+      }
+    >
+      <FormRowGroup>
+        <EditorNumberRow
+          label={t("activity:import.columns.quantity")}
+          value={draft.quantity}
+          onChange={(quantity) => setDraft({ ...draft, quantity })}
+        />
+        <EditorNumberRow
+          label={t("activity:import.columns.avgCost")}
+          value={draft.avgCost}
+          onChange={(avgCost) => setDraft({ ...draft, avgCost })}
+        />
+        <EditorCurrencyRow
+          label={t("activity:import.columns.currency")}
+          value={draft.currency}
+          onChange={(currency) => setDraft({ ...draft, currency })}
+        />
+      </FormRowGroup>
+    </ReviewEditorSheet>
   );
 }
 

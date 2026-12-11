@@ -4,10 +4,22 @@ import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indica
 import { FacetedFilter } from "@wealthfolio/ui";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useNameComparator } from "@/hooks/use-name-comparator";
-import { useCallback, useMemo, useState } from "react";
+import { useIsMobileViewport } from "@/hooks/use-platform";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
 import { ImportReviewGrid } from "../components/import-review-grid";
+import {
+  ImportReviewFixBanner,
+  ImportReviewList,
+  ImportReviewPhoneFilter,
+} from "../components/import-review-list";
+import {
+  countReviewPhoneFilters,
+  filterReviewDraftsForPhone,
+  type ReviewPhoneFilter,
+} from "../components/import-review-list-utils";
+import { useReviewFocusRequest } from "../components/review-focus";
 import { NumericFormatAlert } from "../components/numeric-format-alert";
 import {
   bulkForceImportDrafts,
@@ -113,6 +125,12 @@ export function ReviewStep() {
 
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
+  const isPhone = useIsMobileViewport();
+  // Phones: null until the user picks a segment, so it opens on what needs a look.
+  const [phoneFilterChoice, setPhoneFilterChoice] = useState<ReviewPhoneFilter | null>(null);
+  const [phoneScrollRequest, setPhoneScrollRequest] = useState(0);
+  const phoneListTopRef = useRef<HTMLDivElement>(null);
+  const phoneScrolledRequestRef = useRef(0);
   const [typeFilter, setTypeFilter] = useState<Set<string>>(new Set());
   const [accountFilter, setAccountScope] = useState<Set<string>>(new Set());
   const [symbolFilter, setSymbolFilter] = useState<Set<string>>(new Set());
@@ -144,6 +162,50 @@ export function ReviewStep() {
     }
     return counts;
   }, [draftActivities]);
+
+  const phoneCounts = useMemo(() => countReviewPhoneFilters(draftActivities), [draftActivities]);
+  // Once the last row to fix is fixed or left out, an empty To fix gives way to All.
+  const phoneFilter =
+    phoneFilterChoice === "fix" && phoneCounts.fix === 0
+      ? "all"
+      : (phoneFilterChoice ?? (phoneCounts.fix > 0 ? "fix" : "all"));
+  const phoneDrafts = useMemo(
+    () => filterReviewDraftsForPhone(draftActivities, phoneFilter),
+    [draftActivities, phoneFilter],
+  );
+  const errorRowIndexes = useMemo(
+    () => draftActivities.filter((d) => d.status === "error").map((d) => d.rowIndex),
+    [draftActivities],
+  );
+
+  const choosePhoneFilter = useCallback((filter: ReviewPhoneFilter) => {
+    setPhoneFilterChoice(filter);
+    setSelectedRows([]);
+  }, []);
+
+  // Continue was blocked by errors: show the rows that hold it up.
+  const focusRequest = useReviewFocusRequest();
+  const [handledFocusNonce, setHandledFocusNonce] = useState(focusRequest?.nonce);
+  if (focusRequest && focusRequest.nonce !== handledFocusNonce) {
+    setHandledFocusNonce(focusRequest.nonce);
+    if (isPhone) {
+      choosePhoneFilter("fix");
+      setPhoneScrollRequest((request) => request + 1);
+    } else {
+      setStatusFilter(new Set(["error"]));
+    }
+  }
+
+  // Scrolling is the one part that touches the page. The list may still be
+  // hidden behind validation, so this waits for it; the ref keeps a request
+  // from scrolling twice when the step is shown again.
+  useEffect(() => {
+    if (phoneScrollRequest === phoneScrolledRequestRef.current) return;
+    const listTop = phoneListTopRef.current;
+    if (!listTop) return;
+    phoneScrolledRequestRef.current = phoneScrollRequest;
+    listTop.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  });
 
   // Faceted filter options — derived from draft data
   const facetedOptions = useMemo(() => {
@@ -430,35 +492,83 @@ export function ReviewStep() {
   const isStale = state.lastValidatedRevision !== state.draftRevision;
   const warningCount = filterStats.warnings + filterStats.duplicates;
 
+  // Validation that failed or is out of date comes first on every screen size.
+  const validationAlert = state.validationError ? (
+    <ImportAlert
+      variant="destructive"
+      title={t("activity:import.review.backendFailedTitle")}
+      description={
+        typeof state.validationError === "string"
+          ? state.validationError
+          : t(state.validationError.key)
+      }
+    />
+  ) : isStale ? (
+    <ImportAlert
+      variant="warning"
+      title={t("activity:import.review.outOfDateTitle")}
+      description={t("activity:import.review.outOfDateDescription")}
+    >
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-2"
+        onClick={() => void validateDrafts(draftActivities)}
+      >
+        {t("activity:import.review.revalidate")}
+      </Button>
+    </ImportAlert>
+  ) : null;
+
+  if (isPhone) {
+    const phoneSummary =
+      phoneFilter === "fix"
+        ? t("activity:import.phone.review.rowsToFix", { count: phoneDrafts.length })
+        : phoneFilter === "duplicates"
+          ? t("activity:import.review.duplicatesBadge", { count: phoneDrafts.length })
+          : t("activity:import.review.activitiesCount", { count: phoneDrafts.length });
+
+    return (
+      <div className="flex flex-col gap-3">
+        <NumericFormatAlert columns={numericColumns} fieldMappings={mapping.fieldMappings} />
+        {validationAlert ?? (
+          <ImportReviewFixBanner
+            count={errorRowIndexes.length}
+            onLeaveOut={() => handleBulkSkip(errorRowIndexes)}
+          />
+        )}
+        <ImportReviewPhoneFilter
+          value={phoneFilter}
+          counts={phoneCounts}
+          onValueChange={choosePhoneFilter}
+        />
+        <div ref={phoneListTopRef} className="scroll-mt-3">
+          <ImportReviewList
+            // A new segment starts outside select mode.
+            key={phoneFilter}
+            drafts={phoneDrafts}
+            onDraftUpdate={handleDraftUpdate}
+            selectedRows={selectedRows}
+            onSelectionChange={setSelectedRows}
+            onBulkSkip={handleBulkSkip}
+            onBulkUnskip={handleBulkUnskip}
+            onBulkForceImport={handleBulkForceImport}
+            onBulkSetCurrency={handleBulkSetCurrency}
+            onBulkSetAccount={handleBulkSetAccount}
+            importProfile={importProfile}
+            summary={phoneSummary}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <NumericFormatAlert columns={numericColumns} fieldMappings={mapping.fieldMappings} />
       {/* Summary alert */}
-      {state.validationError ? (
-        <ImportAlert
-          variant="destructive"
-          title={t("activity:import.review.backendFailedTitle")}
-          description={
-            typeof state.validationError === "string"
-              ? state.validationError
-              : t(state.validationError.key)
-          }
-        />
-      ) : isStale ? (
-        <ImportAlert
-          variant="warning"
-          title={t("activity:import.review.outOfDateTitle")}
-          description={t("activity:import.review.outOfDateDescription")}
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            onClick={() => void validateDrafts(draftActivities)}
-          >
-            {t("activity:import.review.revalidate")}
-          </Button>
-        </ImportAlert>
+      {validationAlert ? (
+        validationAlert
       ) : hasIssues ? (
         <ImportAlert
           variant={hasErrors ? "destructive" : "warning"}

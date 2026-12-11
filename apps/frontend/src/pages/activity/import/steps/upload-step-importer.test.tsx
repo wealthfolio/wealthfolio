@@ -38,7 +38,10 @@ vi.mock("@/adapters", () => ({
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
-vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => ({ isMobile: false }) }));
+vi.mock("@/hooks/use-platform", () => ({
+  usePlatform: () => ({ isMobile: false }),
+  useIsMobileViewport: () => false,
+}));
 vi.mock("@/components/account-selector", () => ({ AccountSelector: () => null }));
 vi.mock("@/components/account-selector-mobile", () => ({ AccountSelectorMobile: () => null }));
 vi.mock("../components/template-picker", () => ({
