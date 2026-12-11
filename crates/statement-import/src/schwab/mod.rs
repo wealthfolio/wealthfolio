@@ -30,10 +30,11 @@
 //!   An expired contract is an `OPTION_EXPIRY` adjustment. So is an assigned
 //!   or exercised one, as the Wealthsimple importer reads an exercise: the
 //!   contract leaves with no cash, and its shares come on their own row, a
-//!   trade at the strike. One whose row carries cash, as a cash-settled
-//!   contract's would, stays in review, since the adjustment books none. A
-//!   contract whose root carries a digit (`XYZ1`) was adjusted and no longer
-//!   covers 100 shares, so its rows stay in review too.
+//!   trade at the strike. A contract row that carries cash or a fee, as a
+//!   cash-settled contract's would, stays in review, since the adjustment
+//!   books none, and so does one without units. A contract whose root
+//!   carries a digit (`XYZ1`) was adjusted and no longer covers 100 shares,
+//!   so its rows stay in review too.
 //! - **Bonds:** a security named by its CUSIP is a `BOND`. Schwab quotes a
 //!   bond per $100 of face value; when the row's own numbers show it, the
 //!   price is stated per $1 of face value, the unit its quantity counts.
@@ -372,6 +373,18 @@ enum Sign {
     Negative,
 }
 
+/// Whether a cash cell holds anything but zero. Text that doesn't read as a
+/// number counts, since what it moves is unknown.
+fn holds_cash(columns: &Columns, row: &[String], column: &str) -> bool {
+    if columns.text(row, column).is_empty() {
+        return false;
+    }
+    match columns.signed(row, column) {
+        Some(value) => sign(Some(&value)).is_some(),
+        None => true,
+    }
+}
+
 fn sign(value: Option<&str>) -> Option<Sign> {
     let number = js::number(value?)?;
     if number == 0.0 {
@@ -586,10 +599,14 @@ fn interpret_row(
                 {
                     return None;
                 }
-                // The shares of an exercise move on their own row. Cash here
-                // would settle the contract itself, which the adjustment
-                // doesn't book.
-                if rule == Rule::Exercise && amount_sign.is_some() {
+                // The contract leaves with no cash; an exercise's shares move
+                // on their own row. Cash or a fee here would settle the
+                // contract itself, which the adjustment doesn't book, and
+                // without units it closes nothing.
+                if holds_cash(columns, row, "Amount")
+                    || holds_cash(columns, row, "Fees & Comm")
+                    || sign(signed_quantity.as_deref()).is_none()
+                {
                     return None;
                 }
                 subtype = Some(OPTION_EXPIRY.to_string());
