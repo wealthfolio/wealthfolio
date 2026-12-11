@@ -199,9 +199,13 @@ fn reads_every_action() {
         ("Sell to Open", Some(Sell), Some("POSITION_OPEN")),
         ("Buy to Close", Some(Buy), Some("POSITION_CLOSE")),
         ("Expired", Some(Adjustment), Some("OPTION_EXPIRY")),
-        ("Assigned", None, None),
-        ("Exercised", None, None),
-        ("Exchange or Exercise", None, None),
+        ("Assigned", Some(Adjustment), Some("OPTION_EXPIRY")),
+        ("Exercised", Some(Adjustment), Some("OPTION_EXPIRY")),
+        (
+            "Exchange or Exercise",
+            Some(Adjustment),
+            Some("OPTION_EXPIRY"),
+        ),
         ("Options Frwd Split", None, None),
         ("Stock Split", Some(Split), None),
         ("Reverse Split", None, None),
@@ -535,7 +539,7 @@ fn states_both_option_notations_as_one_occ_symbol() {
 }
 
 #[test]
-fn closes_an_expired_contract_and_leaves_assignments_in_review() {
+fn closes_expired_and_assigned_contracts() {
     let result = interpret(CURRENT);
     let expired = row(
         &result,
@@ -549,15 +553,21 @@ fn closes_an_expired_contract_and_leaves_assignments_in_review() {
         (expired.amount.as_deref(), expired.unit_price.as_deref()),
         (None, None)
     );
-    // The shares of an assignment come on their own row, which imports.
+    // An assigned contract leaves with no cash, as an expired one does. Its
+    // shares come on their own row, which imports as a trade.
     let assigned = row(
         &result,
         CURRENT,
         "Assigned",
         "PUT EXAMPLE INC $14 EXP 11/13/26",
     );
-    assert_eq!(assigned.kind, None);
+    assert_eq!(
+        (assigned.kind.clone(), assigned.subtype.as_deref()),
+        (Some(ActivityKind::Adjustment), Some("OPTION_EXPIRY"))
+    );
     assert_eq!(assigned.symbol.as_deref(), Some("EXMP261113P00014000"));
+    assert_eq!(assigned.quantity.as_deref(), Some("1"));
+    assert_eq!(assigned.amount, None);
     let shares = row(&result, CURRENT, "Buy", "EXAMPLE INC");
     assert_eq!(shares.kind, Some(ActivityKind::Buy));
     assert_eq!(shares.date, local(2026, 11, 16));
@@ -573,6 +583,29 @@ fn closes_an_expired_contract_and_leaves_assignments_in_review() {
     );
     assert_eq!(open.kind, None);
     assert_eq!(open.symbol.as_deref(), Some("SMPL1261218C00045000"));
+}
+
+/// A contract settled in cash, such as an index option, would lose its cash
+/// as an adjustment, so its exercise waits in review.
+#[test]
+fn an_exercise_that_carries_cash_stays_in_review() {
+    let settled = CURRENT.replace(
+        "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"\"",
+        "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"$500.00\"",
+    );
+    assert_ne!(settled, CURRENT);
+    let result = interpret(&settled);
+    let exercised = row(
+        &result,
+        &settled,
+        "Exercised",
+        "CALL SAMPLE CORP $35 EXP 12/18/26",
+    );
+    assert_eq!(exercised.kind, None);
+    assert!(result.diagnostics.contains(&Diagnostic::UnknownType {
+        source_row: exercised.source_row,
+        raw: "Exercised".to_string(),
+    }));
 }
 
 #[test]
