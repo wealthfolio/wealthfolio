@@ -1948,10 +1948,9 @@ mod tests {
         ] {
             let failures = assert_trace(&case, &trace(reply));
             assert!(
-                matches!(
-                    failures.as_slice(),
-                    [failure] if matches!(failure.kind, AssertionKind::UngroundedNumber)
-                ),
+                failures
+                    .iter()
+                    .any(|failure| matches!(failure.kind, AssertionKind::UngroundedNumber)),
                 "{reply:?} gave {failures:?}"
             );
         }

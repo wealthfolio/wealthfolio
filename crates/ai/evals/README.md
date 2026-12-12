@@ -195,11 +195,13 @@ grounds `5.23%`). Numbers inside strings count, so a tool's `2026-01-01`
 grounds `2026`. Signs are ignored, and whole numbers below 10 are skipped,
 since replies count rows and number list items. An empty reply fails.
 
-The check is deterministic and needs no judge, but it is opt-in: a total the
-model adds up from tool figures fails it, and so do abbreviated amounts (`5.8K`),
-which are read as 5.8. It shows a figure was not invented, not that it is the right
-one (`395.20` may be in a result and still answer the wrong question), so
-keep an `expected_response` rubric alongside it.
+The check is deterministic and needs no judge, but it is opt-in, because
+some honest replies fail it: a total the model adds up from tool figures, an
+abbreviated amount (`5.8K` is read as 5.8), and a number that is part of a
+name or a date in prose (`S&P 500`, `401k`, `December 11`) unless a source
+holds it. It shows a figure was not invented, not that it is the right one
+(`395.20` may be in a result and still answer the wrong question), so keep
+an `expected_response` rubric alongside it.
 
 ### CSV import grid
 
