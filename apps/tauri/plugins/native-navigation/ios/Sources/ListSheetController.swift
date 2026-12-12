@@ -126,10 +126,13 @@ final class ListSheetController: UIViewController {
       subview.translatesAutoresizingMaskIntoConstraints = false
     }
     applyDirection(to: view)
+    // Clear of the camera in landscape, as UIKit keeps the rows and the search field.
+    let safeArea = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: view.topAnchor, constant: Metrics.headerTop),
-      header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Metrics.sideInset),
-      header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+      header.leadingAnchor.constraint(
+        equalTo: safeArea.leadingAnchor, constant: Metrics.sideInset),
+      header.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -16),
       header.heightAnchor.constraint(equalToConstant: scaled(Metrics.headerHeight)),
       tableView.topAnchor.constraint(equalTo: listTop, constant: Metrics.headerGap),
       tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -275,10 +278,11 @@ extension ListSheetController: UITableViewDataSource, UITableViewDelegate {
     let header = UIView()
     header.addSubview(label)
     applyDirection(to: header)
+    let safeArea = header.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
-      label.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: Metrics.sideInset),
+      label.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor, constant: Metrics.sideInset),
       label.trailingAnchor.constraint(
-        lessThanOrEqualTo: header.trailingAnchor, constant: -Metrics.sideInset),
+        lessThanOrEqualTo: safeArea.trailingAnchor, constant: -Metrics.sideInset),
       label.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
     ])
     return header
