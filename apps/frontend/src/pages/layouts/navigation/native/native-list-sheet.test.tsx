@@ -1,0 +1,158 @@
+import { nativeNavigation } from "@/test/fake-native-navigation";
+import { act, render, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NativeListSheet, type NativeListSheetSection } from "./native-list-sheet";
+
+vi.mock("@/adapters", async () => {
+  return (await import("@/test/fake-native-navigation")).fakeNativeNavigationAdapter;
+});
+vi.mock("./draw-icon", async () => (await import("@/test/fake-native-navigation")).fakeDrawIcon);
+
+const onSelect = vi.fn();
+const sections: NativeListSheetSection[] = [
+  {
+    rows: [
+      {
+        id: "profile",
+        title: "Personal",
+        icon: <svg data-icon="face" />,
+        isAvatar: true,
+        accessibilityLabel: "Profile menu for Personal",
+      },
+    ],
+  },
+  { title: "Empty", rows: [] },
+  {
+    title: "Holdings",
+    rows: [
+      {
+        id: "AAPL",
+        title: "AAPL",
+        subtitle: "Apple",
+        icon: <svg data-icon="trend" />,
+        iconKey: "holding",
+        isActive: true,
+        onSelect,
+      },
+      { id: "MSFT", title: "MSFT", icon: <svg data-icon="trend" />, iconKey: "holding" },
+      { id: "loading", title: "Loading…", isDisabled: true },
+    ],
+  },
+];
+const props = {
+  title: "Quick launch",
+  closeLabel: "Close",
+  sections,
+  onClose: vi.fn(),
+  onUnavailable: vi.fn(),
+};
+
+beforeEach(() => {
+  nativeNavigation.reset();
+  vi.clearAllMocks();
+});
+
+describe("NativeListSheet", () => {
+  it("presents its rows in sections, with each icon once", async () => {
+    render(<NativeListSheet {...props} showsChevrons />);
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+
+    const plain = { isAvatar: false, isActive: false, isDisabled: false };
+    expect(nativeNavigation.sheet).toMatchObject({
+      title: "Quick launch",
+      closeLabel: "Close",
+      showsChevrons: true,
+      rtl: false,
+      dark: false,
+      content: {
+        sections: [
+          {
+            rows: [
+              {
+                ...plain,
+                id: "profile",
+                title: "Personal",
+                iconKey: "profile",
+                isAvatar: true,
+                accessibilityLabel: "Profile menu for Personal",
+              },
+            ],
+          },
+          {
+            title: "Holdings",
+            rows: [
+              {
+                ...plain,
+                id: "AAPL",
+                title: "AAPL",
+                subtitle: "Apple",
+                iconKey: "holding",
+                isActive: true,
+              },
+              { ...plain, id: "MSFT", title: "MSFT", iconKey: "holding" },
+              { ...plain, id: "loading", title: "Loading…", isDisabled: true },
+            ],
+          },
+        ],
+        icons: { profile: "avatar:face", holding: "icon:trend" },
+      },
+    });
+    expect(nativeNavigation.sheet?.search).toBeUndefined();
+  });
+
+  it("runs the tapped row's action", async () => {
+    render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+
+    nativeNavigation.tapRow("AAPL");
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on its search text, and shows the rows that change in the same sheet", async () => {
+    const search = { placeholder: "Search", emptyText: "Nothing found", onChange: vi.fn() };
+    const view = render(<NativeListSheet {...props} search={search} />);
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+    expect(nativeNavigation.sheet?.search).toEqual({
+      placeholder: "Search",
+      emptyText: "Nothing found",
+    });
+
+    nativeNavigation.search("ms");
+    expect(search.onChange).toHaveBeenCalledWith("ms");
+
+    const matches = [{ title: "Holdings", rows: [sections[2].rows[1]] }];
+    view.rerender(<NativeListSheet {...props} search={search} sections={matches} />);
+    await waitFor(() => expect(nativeNavigation.rowIds()).toEqual(["MSFT"]));
+    expect(nativeNavigation.sheet?.content.icons).toEqual({ holding: "icon:trend" });
+    expect(nativeNavigation.presentations).toBe(1);
+  });
+
+  it("shows rows that changed while it was opening", async () => {
+    const view = render(<NativeListSheet {...props} />);
+    view.rerender(<NativeListSheet {...props} sections={[sections[0]]} />);
+    await waitFor(() => expect(nativeNavigation.rowIds()).toEqual(["profile"]));
+  });
+
+  it("closes when unmounted, also before it was presented", async () => {
+    const view = render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+    view.unmount();
+    expect(nativeNavigation.sheet).toBeNull();
+
+    render(<NativeListSheet {...props} />).unmount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(nativeNavigation.presentations).toBe(1);
+  });
+
+  it("says when it can't be presented", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    nativeNavigation.isSheetBroken = true;
+    render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(props.onUnavailable).toHaveBeenCalledTimes(1));
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+});
