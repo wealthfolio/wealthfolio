@@ -34,6 +34,7 @@ const dialogBackdropStore = vi.hoisted(() => {
 
 const manager = vi.hoisted(() => ({
   getDialogBackdrop: vi.fn(() => dialogBackdropStore.get()),
+  dismissDialogBackdrop: vi.fn(() => dialogBackdropStore.set(null)),
   subscribeDialogBackdrop: dialogBackdropStore.subscribe,
   hasRuntime: vi.fn<() => boolean>(() => true),
   attachRoute: vi.fn(),
@@ -218,14 +219,15 @@ describe("AddonIframeRoute dialog backdrop", () => {
     expect(findVeil()).toBeNull();
   });
 
-  it("ignores clicks on the veil", async () => {
+  it("drops the veil on a click without touching the addon route", async () => {
     render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
     await waitFor(() => expect(manager.attachRoute).toHaveBeenCalled());
     act(() => dialogBackdropStore.set(box));
 
     fireEvent.click(findVeil()!);
 
-    expect(findVeil()).not.toBeNull();
+    expect(manager.dismissDialogBackdrop).toHaveBeenCalledWith("test-addon");
+    expect(findVeil()).toBeNull();
     expect(manager.detachRoute).not.toHaveBeenCalled();
     expect(manager.retryRoute).not.toHaveBeenCalled();
   });

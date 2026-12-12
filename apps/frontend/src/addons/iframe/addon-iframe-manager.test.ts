@@ -1284,6 +1284,31 @@ describe("AddonIframeManager dialog backdrop", () => {
     await manager.stopAllAddons();
   });
 
+  it("lets a click on the veil drop it for good while the route stays shown", async () => {
+    const manager = new AddonIframeManager();
+    const { container, iframe, postMessage } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+    postMessage.mockClear();
+
+    manager.dismissDialogBackdrop(input.addonId);
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    // The addon's dialog is left alone.
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // Reporting the dialog closed and reopened cannot raise the veil again.
+    dispatchFromSandbox(iframe, "dialogState", { open: false });
+    dispatchFromSandbox(iframe, "dialogState", { open: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+
+    // A later visit to the route dims again while the dialog is still open.
+    manager.detachRoute(input.addonId, container);
+    manager.attachRoute(input.addonId, container);
+    expect(manager.getDialogBackdrop(input.addonId)).toEqual(frameBox);
+    await manager.stopAllAddons();
+  });
+
   it("stops dimming as soon as the addon starts stopping", async () => {
     const manager = new AddonIframeManager();
     const { iframe } = await startShownAddon(manager);

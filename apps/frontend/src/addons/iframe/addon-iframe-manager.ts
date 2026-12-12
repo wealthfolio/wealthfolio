@@ -93,6 +93,8 @@ interface Runtime {
   frameBox?: AddonDialogBackdrop;
   /** Whether the sandbox reports an open modal dialog. */
   dialogOpen: boolean;
+  /** Set by a click on the host veil; holds until the route is hidden. */
+  dialogBackdropDismissed?: boolean;
   activeRoute?: {
     location: AddonRouteLocation;
     routeId: string;
@@ -679,12 +681,27 @@ export class AddonIframeManager {
     const runtime = this.runtimes.get(addonId);
     if (
       !runtime?.dialogOpen ||
+      runtime.dialogBackdropDismissed ||
       !runtime.activeContainer ||
       runtime.iframe.style.visibility !== "visible"
     ) {
       return null;
     }
     return runtime.frameBox ?? null;
+  }
+
+  /**
+   * Drops the host veil until the route is hidden, without touching the
+   * addon's dialog. The addon cannot raise it again by reporting its dialog
+   * closed and reopened, so the host can never be trapped behind it.
+   */
+  dismissDialogBackdrop(addonId: string) {
+    const runtime = this.runtimes.get(addonId);
+    if (!runtime || runtime.dialogBackdropDismissed) {
+      return;
+    }
+    runtime.dialogBackdropDismissed = true;
+    this.notifyDialogBackdrop();
   }
 
   subscribeDialogBackdrop = (listener: () => void) => {
@@ -745,6 +762,7 @@ export class AddonIframeManager {
     runtime.containerResizeObserver?.disconnect();
     runtime.containerResizeObserver = undefined;
     runtime.activeContainer = undefined;
+    runtime.dialogBackdropDismissed = undefined;
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
     this.hideFrame(runtime);

@@ -151,7 +151,13 @@ export function AddonIframeRoute({ addonId, routeId }: AddonIframeRouteProps) {
         <AddonRouteError addonId={addonId} error={errorMessage} onRetry={handleRetry} />
       ) : null}
       {dialogBackdrop
-        ? createPortal(<AddonDialogBackdropVeil box={dialogBackdrop} />, document.body)
+        ? createPortal(
+            <AddonDialogBackdropVeil
+              box={dialogBackdrop}
+              onDismiss={() => addonIframeManager.dismissDialogBackdrop(addonId)}
+            />,
+            document.body,
+          )
         : null}
     </div>
   );
@@ -160,9 +166,17 @@ export function AddonIframeRoute({ addonId, routeId }: AddonIframeRouteProps) {
 // Dims the host while the addon shows a modal dialog, like the host's own
 // dialog backdrop. The addon's backdrop already covers its frame, so the veil
 // leaves a hole there: the frame stays reachable and is not dimmed twice.
-// Clicks on the veil are ignored; they never close the addon's dialog.
+// A click on the veil only drops the veil: it reaches nothing underneath and
+// leaves the addon's dialog open, so a dialog that never reports closing
+// cannot lock the host, even without a keyboard.
 // The box is in viewport coordinates, which have no reading direction.
-function AddonDialogBackdropVeil({ box }: { box: AddonDialogBackdrop }) {
+function AddonDialogBackdropVeil({
+  box,
+  onDismiss,
+}: {
+  box: AddonDialogBackdrop;
+  onDismiss: () => void;
+}) {
   const right = box.left + box.width;
   const bottom = box.top + box.height;
   const hole = [
@@ -176,6 +190,7 @@ function AddonDialogBackdropVeil({ box }: { box: AddonDialogBackdrop }) {
     <div
       aria-hidden="true"
       data-addon-dialog-backdrop=""
+      onClick={onDismiss}
       className="animate-in fade-in-0 fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs"
       style={{ clipPath: `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole})` }}
     />
