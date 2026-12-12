@@ -144,10 +144,11 @@ mod mobile {
             let _ = handle.plugin(tauri_plugin_web_auth::init());
         }
 
-        // iOS-only native share sheet.
+        // iOS-only native share sheet, tab bar and list sheets.
         #[cfg(target_os = "ios")]
         {
             let _ = handle.plugin(tauri_plugin_mobile_share::init());
+            let _ = handle.plugin(tauri_plugin_native_navigation::init());
         }
     }
 

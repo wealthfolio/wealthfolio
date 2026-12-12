@@ -1,0 +1,17 @@
+[package]
+name = "tauri-plugin-native-navigation"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "UIKit tab bar and list sheets for the Wealthfolio iOS app"
+publish = false
+links = "tauri-plugin-native-navigation"
+
+[dependencies]
+tauri = { version = "2.13.0", default-features = false, features = ["wry"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2.8", default-features = false, features = ["build"] }
+
+[lints]
+workspace = true
