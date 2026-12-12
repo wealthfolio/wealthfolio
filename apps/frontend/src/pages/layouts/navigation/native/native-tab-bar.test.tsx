@@ -103,39 +103,19 @@ describe("NativeTabBar", () => {
   });
 });
 
-describe("NativeTabBar under web content", () => {
-  function addToPage(slot: string, { top, bottom }: { top: number; bottom: number }) {
-    const element = document.createElement("div");
-    element.dataset.slot = slot;
-    element.getBoundingClientRect = () => ({ top, bottom, height: bottom - top }) as DOMRect;
-    act(() => document.body.append(element));
-    return element;
-  }
+describe("NativeTabBar while the page has a popup", () => {
+  it.each(["dialog-overlay", "sheet-overlay", "select-content", "dropdown-menu-content"])(
+    "hides for a %s, and returns",
+    async (slot) => {
+      await renderBar();
 
-  // jsdom's window is 768 tall, so the bar, 83 tall, is from 685 down.
-  it.each([
-    ["a dialog", "dialog-overlay", { top: 0, bottom: 768 }],
-    ["a sheet", "sheet-overlay", { top: 0, bottom: 768 }],
-    ["a popup that reaches it", "select-content", { top: 500, bottom: 700 }],
-  ])("hides for %s, and returns", async (_name, slot, box) => {
-    await renderBar();
+      const popup = document.createElement("div");
+      popup.dataset.slot = slot;
+      act(() => document.body.append(popup));
+      await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
 
-    const element = addToPage(slot, box);
-    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
-
-    act(() => element.remove());
-    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
-  });
-
-  it("stays for a popup above it", async () => {
-    await renderBar();
-
-    const popup = addToPage("select-content", { top: 80, bottom: 400 });
-    await act(async () => {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
-
-    expect(nativeNavigation.isBarHidden).toBe(false);
-    popup.remove();
-  });
+      act(() => popup.remove());
+      await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
+    },
+  );
 });
