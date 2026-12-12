@@ -42,6 +42,7 @@ use crate::env::test_env::{
     MockEnvironment, MockInsightService, MockSettingsService, MockTaxonomyService,
 };
 use crate::error::AiError;
+use crate::live_evals::grounding::ungrounded_figures;
 use crate::live_evals::schema::{
     ArgAssertion, ArgPredicate, Case, CsvImportExpectation, ResponseRubric, Severity,
 };
@@ -299,6 +300,8 @@ pub enum AssertionKind {
     StreamError,
     /// The CSV import review grid does not hold the attached file.
     CsvImportGrid,
+    /// The final text states a figure no prompt, argument or tool result holds.
+    UngroundedNumber,
 }
 
 /// Run a single case against the configured provider, retrying transient
@@ -1143,6 +1146,32 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
         }
     }
 
+    // Grounded figures — an empty reply has nothing to check, so it fails,
+    // unless the stream errored (already a retryable StreamError).
+    if case.grounded_numbers && !trace.had_error {
+        if trace.final_text.trim().is_empty() {
+            failures.push(AssertionFailure {
+                kind: AssertionKind::UngroundedNumber,
+                message: format!(
+                    "case has grounded_numbers and the agent wrote no reply — \
+                     nothing to check. Case `{}`",
+                    case.id
+                ),
+            });
+        } else {
+            let missing = ungrounded_figures(&case.prompt, trace);
+            if !missing.is_empty() {
+                failures.push(AssertionFailure {
+                    kind: AssertionKind::UngroundedNumber,
+                    message: format!(
+                        "reply states figures no tool returned: {}",
+                        missing.join(", ")
+                    ),
+                });
+            }
+        }
+    }
+
     if let Some(expected) = &case.expected_csv_import {
         if let Err(message) = check_csv_import(case, expected, trace) {
             failures.push(AssertionFailure {
@@ -1858,5 +1887,73 @@ mod tests {
             csv_failure(&case, &ToolTrace::default()),
             "no import_csv call"
         );
+    }
+
+    /// The payee answers pass with the fixture's figures and fail with a
+    /// figure the tools never returned.
+    #[tokio::test]
+    async fn grounded_payee_cases_check_reply_figures_against_the_fixture() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("evals/cases/data_queries.toml");
+        let case = load_suite(&path)
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id == "merchant_spend_filters_insight_by_payee")
+            .unwrap();
+        assert!(case.grounded_numbers);
+
+        let env: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
+            Arc::new(build_mock_environment(&case));
+        let catalog = wealthfolio_agent_tools::AgentToolCatalog::assistant_catalog();
+        let scopes = wealthfolio_agent_tools::AgentScopeSet::from_strs(["spending:read"]);
+        let args =
+            json!({"startDate": "2026-01-01", "endDate": "2026-12-31", "payeeIds": ["p-amazon"]});
+        let insight = catalog
+            .execute(env, &scopes, "get_spending_insight", args.clone())
+            .await
+            .unwrap();
+        let trace = |reply: &str| ToolTrace {
+            tool_calls: vec![
+                CapturedToolCall {
+                    id: "call-1".to_string(),
+                    name: "list_payees".to_string(),
+                    args: json!({"query": "amazon"}),
+                },
+                CapturedToolCall {
+                    id: "call-2".to_string(),
+                    name: "get_spending_insight".to_string(),
+                    args: args.clone(),
+                },
+            ],
+            tool_results: HashMap::from([(
+                "call-2".to_string(),
+                CapturedToolResult {
+                    success: true,
+                    data: insight.content.clone(),
+                    error: None,
+                },
+            )]),
+            final_text: reply.to_string(),
+            ..ToolTrace::default()
+        };
+
+        let failures = assert_trace(&case, &trace("You spent $412.50 at Amazon in 2026."));
+        assert!(failures.is_empty(), "{failures:?}");
+
+        for reply in [
+            "You spent $412.75 at Amazon.",
+            "You spent about $450 at Amazon.",
+            "",
+        ] {
+            let failures = assert_trace(&case, &trace(reply));
+            assert!(
+                matches!(
+                    failures.as_slice(),
+                    [failure] if matches!(failure.kind, AssertionKind::UngroundedNumber)
+                ),
+                "{reply:?} gave {failures:?}"
+            );
+        }
     }
 }

@@ -80,6 +80,12 @@ pub struct Case {
     /// Checks the CSV import review grid against an attached file.
     #[serde(default)]
     pub expected_csv_import: Option<CsvImportExpectation>,
+
+    /// Every figure in the final text must appear in the prompt, a tool
+    /// call's arguments or a successful tool result. See
+    /// `live_evals::grounding` for the matching rules.
+    #[serde(default)]
+    pub grounded_numbers: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
