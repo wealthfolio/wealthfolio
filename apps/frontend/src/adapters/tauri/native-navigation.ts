@@ -1,23 +1,37 @@
 // The iOS app's UIKit tab bar and list sheets (apps/tauri/plugins/native-navigation).
 // See docs/architecture/ios-native-navigation.md.
-import { addPluginListener, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
   NativeSheetConfig,
   NativeSheetContent,
   NativeSheetHandlers,
   NativeTabBarConfig,
-  UnlistenFn,
+  NativeTabBarHandlers,
 } from "../types";
 
-async function listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-  const listener = await addPluginListener<T>("native-navigation", event, handler);
-  return () => listener.unregister();
-}
+type TabBarEvent = { type: "selected"; id: string } | { type: "heightChanged"; height: number };
 
-/** Shows the tab bar with these tabs. Resolves with its height in CSS pixels. */
-export const setNativeTabBar = (config: NativeTabBarConfig): Promise<{ height: number }> =>
-  invoke("plugin:native-navigation|set_tab_bar", { ...config });
+type SheetEvent =
+  | { type: "rowSelected"; id: string }
+  | { type: "searchChanged"; text: string }
+  | { type: "dismissed" };
+
+/**
+ * Shows the tab bar with these tabs. Resolves with its height in CSS pixels. The
+ * handlers replace those of an earlier call.
+ */
+export const setNativeTabBar = (
+  config: NativeTabBarConfig,
+  handlers: NativeTabBarHandlers,
+): Promise<{ height: number }> => {
+  // A channel counts its messages from each call it is sent with, so it can't be reused.
+  const onEvent = new Channel<TabBarEvent>((event) => {
+    if (event.type === "selected") handlers.onSelected(event.id);
+    else handlers.onHeightChanged(event.height);
+  });
+  return invoke("plugin:native-navigation|set_tab_bar", { ...config, onEvent });
+};
 
 /** Marks the current route's tab, or none. */
 export const selectNativeTab = (id: string | null): Promise<void> =>
@@ -26,16 +40,18 @@ export const selectNativeTab = (id: string | null): Promise<void> =>
 export const setNativeTabBarHidden = (hidden: boolean): Promise<void> =>
   invoke("plugin:native-navigation|set_tab_bar_hidden", { hidden });
 
-export const listenNativeTabSelected = (handler: (id: string) => void): Promise<UnlistenFn> =>
-  listen<{ id: string }>("tabSelected", ({ id }) => handler(id));
-
-/** The bar's height changed, for example on rotation. */
-export const listenNativeTabBarHeight = (handler: (height: number) => void): Promise<UnlistenFn> =>
-  listen<{ height: number }>("tabBarHeightChanged", ({ height }) => handler(height));
-
 /** Rejects if the sheet can't be presented, for the caller to show a web one. */
-export const presentNativeSheet = (config: NativeSheetConfig): Promise<void> =>
-  invoke("plugin:native-navigation|present_sheet", { ...config });
+export const presentNativeSheet = (
+  config: NativeSheetConfig,
+  handlers: NativeSheetHandlers,
+): Promise<void> => {
+  const onEvent = new Channel<SheetEvent>((event) => {
+    if (event.type === "rowSelected") handlers.onRowSelected(event.id);
+    else if (event.type === "searchChanged") handlers.onSearchChanged(event.text);
+    else handlers.onDismissed();
+  });
+  return invoke("plugin:native-navigation|present_sheet", { ...config, onEvent });
+};
 
 /** Replaces the rows of a sheet, if it is still shown. */
 export const updateNativeSheet = (sheetId: string, content: NativeSheetContent): Promise<void> =>
@@ -44,24 +60,3 @@ export const updateNativeSheet = (sheetId: string, content: NativeSheetContent):
 /** Closes a sheet, if it is still shown. */
 export const dismissNativeSheet = (sheetId: string): Promise<void> =>
   invoke("plugin:native-navigation|dismiss_sheet", { sheetId });
-
-/** Listens to one sheet's events. */
-export const listenNativeSheet = async (
-  sheetId: string,
-  handlers: NativeSheetHandlers,
-): Promise<UnlistenFn> => {
-  const listenSheet = <T>(event: string, handler: (payload: T) => void) =>
-    listen<T & { sheetId: string }>(event, (payload) => {
-      if (payload.sheetId === sheetId) handler(payload);
-    });
-  const unlisteners = await Promise.all([
-    listenSheet<{ id: string }>("sheetRowSelected", ({ id }) => handlers.onRowSelected(id)),
-    listenSheet<{ text: string }>("sheetSearchChanged", ({ text }) =>
-      handlers.onSearchChanged(text),
-    ),
-    listenSheet("sheetDismissed", () => handlers.onDismissed()),
-  ]);
-  return async () => {
-    await Promise.all(unlisteners.map((unlisten) => unlisten()));
-  };
-};

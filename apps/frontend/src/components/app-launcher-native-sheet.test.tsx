@@ -6,6 +6,7 @@ import { AppLauncher } from "./app-launcher";
 
 const state = vi.hoisted(() => ({
   platform: { isIOS: true, isTauri: true },
+  isMobileViewport: true,
   isHoldingsLoading: false,
   updatePortfolio: vi.fn(),
 }));
@@ -19,7 +20,7 @@ vi.mock(
 );
 vi.mock("@/hooks/use-platform", () => ({
   usePlatform: () => state.platform,
-  useIsMobileViewport: () => true,
+  useIsMobileViewport: () => state.isMobileViewport,
 }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({ isEnabled: false }),
@@ -72,11 +73,11 @@ function RouterProbe() {
   return null;
 }
 
-function renderLauncher() {
+function renderLauncher({ isPhoneLayout = true } = {}) {
   render(
     <MemoryRouter initialEntries={["/dashboard"]}>
       <RouterProbe />
-      <AppLauncher />
+      <AppLauncher isPhoneLayout={isPhoneLayout} />
     </MemoryRouter>,
   );
 }
@@ -108,6 +109,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => {
   nativeNavigation.reset();
   state.platform = { isIOS: true, isTauri: true };
+  state.isMobileViewport = true;
   state.isHoldingsLoading = false;
   localStorage.clear();
   vi.clearAllMocks();
@@ -168,6 +170,22 @@ describe("AppLauncher in the iOS app", () => {
     ]);
   });
 
+  it("stays native on a landscape phone, wider than the phone breakpoint", async () => {
+    state.isMobileViewport = false;
+    renderLauncher();
+    await openNativeLauncher();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the search when the native sheet fails halfway", async () => {
+    renderLauncher();
+    await openNativeLauncher();
+    nativeNavigation.isUpdateBroken = true;
+    nativeNavigation.search("appl");
+    expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox")).toHaveValue("appl");
+  });
+
   it("says that the holdings are loading", async () => {
     state.isHoldingsLoading = true;
     renderLauncher();
@@ -196,6 +214,13 @@ describe("AppLauncher outside the iOS app", () => {
   ])("keeps the web sheet %s", async (_where, platform) => {
     state.platform = platform;
     renderLauncher();
+    pressShortcut();
+    expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
+    expect(nativeNavigation.presentations).toBe(0);
+  });
+
+  it("keeps the web sheet in a narrow iPad window, which has no phone layout", async () => {
+    renderLauncher({ isPhoneLayout: false });
     pressShortcut();
     expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
     expect(nativeNavigation.presentations).toBe(0);

@@ -1,3 +1,4 @@
+import Tauri
 import UIKit
 
 // What the web app sends. The same shapes are typed in
@@ -10,6 +11,8 @@ struct TabBarArgs: Decodable {
   let dark: Bool
   /// The colour of the icons.
   let tint: String?
+  /// Gets {type: "selected", id} and {type: "heightChanged", height}.
+  let onEvent: Channel
 }
 
 struct TabArgs: Decodable {
@@ -32,7 +35,7 @@ struct SetTabBarHiddenArgs: Decodable {
 }
 
 struct PresentSheetArgs: Decodable {
-  /// Names the sheet in its events and in later commands.
+  /// Names the sheet in later commands.
   let sheetId: String
   let title: String
   let closeLabel: String
@@ -45,6 +48,9 @@ struct PresentSheetArgs: Decodable {
   /// The app's text size, as a multiple of the default.
   let textScale: CGFloat
   let colors: SheetColorsArgs
+  /// Gets {type: "rowSelected", id}, {type: "searchChanged", text} and
+  /// {type: "dismissed"}.
+  let onEvent: Channel
 }
 
 struct UpdateSheetArgs: Decodable {
@@ -74,6 +80,8 @@ struct SheetRowArgs: Decodable {
   let iconKey: String?
   /// The icon keeps its own colours, in a circle; others are tinted with the text.
   let isAvatar: Bool
+  /// A dot on the icon: "warning" or "error".
+  let badge: String?
   /// The current destination.
   let isActive: Bool
   let isDisabled: Bool
@@ -93,6 +101,17 @@ struct SheetColorsArgs: Decodable {
   let background: String?
   let activeText: String?
   let separator: String?
+  let warning: String?
+  let error: String?
+}
+
+extension Channel {
+  /// Sends an event of this type to the web app.
+  func sendEvent(_ type: String, _ fields: JsonObject = [:]) {
+    var event = fields
+    event["type"] = type
+    send(event)
+  }
 }
 
 extension UIColor {

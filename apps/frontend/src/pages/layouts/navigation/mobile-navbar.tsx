@@ -4,6 +4,7 @@ import { useProfile } from "@/features/profiles/profile-context";
 import { MobileProfileMenu } from "@/features/profiles/mobile-profile-menu";
 import { SyncStatusIcon } from "@/features/wealthfolio-connect/components/sync-status-icon";
 import { useAggregatedSyncStatus } from "@/features/wealthfolio-connect/hooks";
+import type { AggregatedSyncStatus } from "@/features/wealthfolio-connect/types";
 import { useHapticFeedback } from "@/hooks/use-haptic-feedback";
 import { usePlatform } from "@/hooks/use-platform";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { createPath, Link, useLocation, useNavigate } from "react-router-dom";
 import { useMobileStack } from "../mobile-stack/use-mobile-stack";
 import { type NavLink, type NavigationProps, isPathActive } from "./app-navigation";
 import { NativeListSheet, type NativeListSheetRow } from "./native/native-list-sheet";
@@ -28,6 +29,13 @@ import { resolveNavigationIcon } from "./navigation-icons";
 
 const SEARCH_ID = "#search";
 const MORE_ID = "#more";
+const CONNECT_HREF = "/connect";
+
+/** The dot that `SyncStatusIcon` has for a status, for the native menu to draw. */
+const SYNC_BADGES: Partial<Record<AggregatedSyncStatus, NativeListSheetRow["badge"]>> = {
+  needs_review: "warning",
+  failed: "error",
+};
 
 interface MobileNavBarProps {
   navigation: NavigationProps;
@@ -198,31 +206,37 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
     ...secondaryItems,
     {
       title: t("common:connect"),
-      href: "/connect",
+      href: CONNECT_HREF,
       icon: <SyncStatusIcon status={syncStatus} className="size-6" />,
     },
   ];
   const moreItems = [...standardMenuItems, ...addonItems];
   const hasMenu = moreItems.length > 0;
 
+  const openNativeDestination = (href: string) => {
+    if (openDestination(href, isItemActive(href))) return;
+    // As a Link would, from a page under the destination, such as an add-on's.
+    if (createPath(location) !== href) navigate(href);
+  };
   const handleNativeTabSelect = (id: string) => {
     if (id === SEARCH_ID) openSearch();
     else if (id === MORE_ID) openMenu();
-    else openDestination(id, isItemActive(id));
+    else openNativeDestination(id);
   };
-  const toNativeMenuRow = (item: NavLink): NativeListSheetRow => {
-    const isActive = isItemActive(item.href);
-    return {
-      id: item.href,
-      title: item.title,
-      icon: renderIcon(item.icon),
-      isActive,
-      onSelect: () => {
-        openDestination(item.href, isActive);
-        closeMenu();
-      },
-    };
-  };
+  const toNativeMenuRow = (item: NavLink): NativeListSheetRow => ({
+    id: item.href,
+    title: item.title,
+    icon: renderIcon(item.icon),
+    ...(item.href === CONNECT_HREF && {
+      iconKey: `connect:${syncStatus}`,
+      badge: SYNC_BADGES[syncStatus],
+    }),
+    isActive: isItemActive(item.href),
+    onSelect: () => {
+      openNativeDestination(item.href);
+      closeMenu();
+    },
+  });
   const profile = profileContext?.profile;
   const nativeProfileRow: NativeListSheetRow | undefined = profile && {
     id: "#profile",

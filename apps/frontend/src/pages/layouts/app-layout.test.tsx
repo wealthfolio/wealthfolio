@@ -51,7 +51,13 @@ vi.mock("./navigation/mobile-navbar", () => ({
   },
 }));
 vi.mock("./mobile-navigation-container", () => ({ MobileNavigationContainer: () => null }));
-vi.mock("@/components/app-launcher", () => ({ default: () => null }));
+const launcher = vi.hoisted(() => ({ isPhoneLayout: undefined as boolean | undefined }));
+vi.mock("@/components/app-launcher", () => ({
+  default: ({ isPhoneLayout }: { isPhoneLayout?: boolean }) => {
+    launcher.isPhoneLayout = isPhoneLayout;
+    return null;
+  },
+}));
 vi.mock("@/components/update-dialog", () => ({ UpdateDialog: () => null }));
 vi.mock("@/components/mobile-loading-indicator", () => ({ MobileLoadingIndicator: () => null }));
 vi.mock("@/use-global-event-listener", () => ({ default: () => true }));
@@ -101,7 +107,7 @@ describe("AppLayout window drag strip", () => {
   });
 });
 
-describe("AppLayout bottom clearance", () => {
+describe("AppLayout phone layout", () => {
   const appShell = () => {
     const { container } = render(
       <MemoryRouter initialEntries={["/dashboard"]}>
@@ -118,6 +124,16 @@ describe("AppLayout bottom clearance", () => {
   beforeEach(() => {
     Object.assign(state, { isTauri: true, info: phone });
     nativeTabBar.height = null;
+  });
+
+  it("is the launcher's too, but not on an iPad", () => {
+    appShell();
+    expect(launcher.isPhoneLayout).toBe(true);
+
+    const userAgent = vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("iPad");
+    appShell();
+    expect(launcher.isPhoneLayout).toBe(false);
+    userAgent.mockRestore();
   });
 
   it("follows the native tab bar's height in the iOS app", () => {

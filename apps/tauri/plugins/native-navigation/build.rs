@@ -5,8 +5,6 @@ const COMMANDS: &[&str] = &[
     "present_sheet",
     "update_sheet",
     "dismiss_sheet",
-    "register_listener",
-    "remove_listener",
 ];
 
 /// The app's minimum iOS version, as in `gen/apple/project.yml` and `ios/Package.swift`.

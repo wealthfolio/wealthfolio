@@ -46,6 +46,12 @@ export interface NativeTabBarConfig {
   tint: string;
 }
 
+export interface NativeTabBarHandlers {
+  onSelected: (id: string) => void;
+  /** The bar's height in CSS pixels changed, for example on rotation. */
+  onHeightChanged: (height: number) => void;
+}
+
 export interface NativeSheetRow {
   id: string;
   title: string;
@@ -54,6 +60,8 @@ export interface NativeSheetRow {
   iconKey?: string;
   /** The icon keeps its own colours, in a circle; others are tinted with the text. */
   isAvatar: boolean;
+  /** A dot on the icon. */
+  badge?: "warning" | "error";
   /** The current destination. */
   isActive: boolean;
   isDisabled: boolean;
@@ -68,7 +76,7 @@ export interface NativeSheetContent {
 }
 
 export interface NativeSheetConfig {
-  /** Names the sheet in its events and in later calls. */
+  /** Names the sheet in later calls. */
   sheetId: string;
   title: string;
   closeLabel: string;
@@ -87,6 +95,8 @@ export interface NativeSheetConfig {
     background: string;
     activeText: string;
     separator: string;
+    warning: string;
+    error: string;
   };
 }
 
