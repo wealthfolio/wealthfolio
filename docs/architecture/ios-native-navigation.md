@@ -1,0 +1,82 @@
+# iOS native navigation
+
+In the iOS app, three pieces of the phone layout are UIKit views over the web
+view instead of web elements:
+
+| Piece          | Native view                 | Web equivalent                          |
+| -------------- | --------------------------- | --------------------------------------- |
+| Navigation bar | `UITabBar`                  | The glass bar in `mobile-navbar.tsx`    |
+| More menu      | A system sheet with a list  | The bottom sheet in `mobile-navbar.tsx` |
+| Quick launch   | The same, with a search bar | The bottom sheet in `app-launcher.tsx`  |
+
+Everything else is the web app: pages, routing, the data, and the profile page
+that the More menu opens. Android, the desktop app, and browsers (including
+Safari on an iPhone) don't use any of this.
+
+## Who does what
+
+React keeps all the state. It decides what the rows are, filters them, and
+handles taps with React Router. The native side draws what it is sent and
+reports what the user did; it stores nothing and reads no data of its own.
+
+```
+mobile-navbar.tsx            app-launcher.tsx
+      │                            │
+NativeTabBar, NativeListSheet      │  apps/frontend/src/pages/layouts/navigation/native/
+      └──────────┬─────────────────┘
+adapters/tauri/native-navigation.ts   commands ↓   events ↑
+                 │
+NativeNavigationPlugin.swift          apps/tauri/plugins/native-navigation/
+```
+
+`NativeTabBar` and `NativeListSheet` are declarative: the native view is on
+screen while the component is mounted, follows its props, and goes away when it
+unmounts.
+
+| Command              | Event                 | Payload           |
+| -------------------- | --------------------- | ----------------- |
+| `set_tab_bar`        | `tabSelected`         | `id`              |
+| `select_tab`         | `tabBarHeightChanged` | `height`          |
+| `set_tab_bar_hidden` |                       |                   |
+| `present_sheet`      | `sheetRowSelected`    | `sheetId`, `id`   |
+| `update_sheet`       | `sheetSearchChanged`  | `sheetId`, `text` |
+| `dismiss_sheet`      | `sheetDismissed`      | `sheetId`         |
+
+A command has to be in four places: the adapter, the Swift plugin, `COMMANDS` in
+`build.rs`, and `permissions/default.toml`.
+`adapters/tauri/native-navigation.test.ts` compares them, and the event names.
+The types in `adapters/types.ts` and `CommandArguments.swift` are kept in step
+by hand.
+
+## Behaviour to know about
+
+- **Fallback.** If a command fails, the web version shows instead. The bar stays
+  a web one until the page reloads; the sheets are tried again at each opening.
+- **Nothing in the page can cover the bar.** It is above the whole web view, so
+  it hides while a dialog or sheet is open, while a popup reaches it, and while
+  the keyboard is up. `use-content-over-tab-bar.ts` finds these by their
+  `data-slot`: a new kind of overlay in `@wealthfolio/ui` has to be added there.
+  Popups inside an add-on's frame can't be detected.
+- **Clearance.** The bar reports its height, and `app-layout.tsx` sets
+  `--mobile-nav-total-offset` to it. Use that variable, as for the web bar.
+- **Page reloads.** Locking the app and switching profiles reload the page
+  without unmounting React. The plugin watches the web view and clears the bar
+  and any open sheet when a load starts.
+- **Icons and colours** come from the page. The components render their icons
+  hidden, `draw-icon.ts` draws them as images, and the native side tints them
+  with the theme's colours. They follow theme changes.
+- **Languages.** All text is sent translated, with the app's direction and text
+  size, which can differ from the phone's. Nothing is localized in Swift.
+- **VoiceOver** reads the same labels as in the web versions.
+
+## Changing it
+
+- The sources target iOS 16, the app's minimum. `build.rs` sets it, since the
+  Tauri CLI and `cargo check` ask for an older one.
+- The crate is empty on other platforms, but Cargo still needs its manifest
+  there: the `Dockerfile` copies `apps/tauri/plugins` for that reason.
+- `cargo check --locked -p wealthfolio-app --target aarch64-apple-ios-sim`
+  compiles the Swift sources.
+- The tests replace the native side with `src/test/fake-native-navigation.ts`.
+  They can't see the native views: check layout, dark mode, a right-to-left
+  language and VoiceOver on a simulator or a phone.
