@@ -46,6 +46,12 @@ export type {
   Logger,
   MarketDataProviderSetting,
   McpServerStatus,
+  NativeSheetConfig,
+  NativeSheetContent,
+  NativeSheetHandlers,
+  NativeSheetRow,
+  NativeTab,
+  NativeTabBarConfig,
   Permission,
   PlatformCapabilities,
   PlatformInfo,
@@ -567,3 +573,16 @@ export {
   type CloudBackupOperation,
 } from "../shared/cloud-backups";
 export { downloadCloudBackup, previewCloudBackupRestore } from "./cloud-backups";
+
+// Native navigation (the iOS app's tab bar and list sheets)
+export {
+  dismissNativeSheet,
+  listenNativeSheet,
+  listenNativeTabBarHeight,
+  listenNativeTabSelected,
+  presentNativeSheet,
+  selectNativeTab,
+  setNativeTabBar,
+  setNativeTabBarHidden,
+  updateNativeSheet,
+} from "./native-navigation";
