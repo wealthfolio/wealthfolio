@@ -332,6 +332,13 @@ impl OutboxStore for ServerEnginePorts {
     async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
         self.db.next_outbox_retry_at().await
     }
+
+    async fn known_outbox_event_ids(
+        &self,
+        event_ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        self.db.known_outbox_event_ids(event_ids).await
+    }
 }
 
 #[async_trait]

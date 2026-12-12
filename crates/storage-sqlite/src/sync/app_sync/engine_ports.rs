@@ -78,6 +78,15 @@ impl OutboxStore for SqliteSyncEngineDbPorts {
             .next_outbox_retry_at()
             .map_err(|e| e.to_string())
     }
+
+    async fn known_outbox_event_ids(
+        &self,
+        event_ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        self.repository
+            .known_outbox_event_ids(&event_ids)
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[async_trait]

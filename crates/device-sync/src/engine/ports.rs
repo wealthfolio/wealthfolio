@@ -126,6 +126,13 @@ pub trait OutboxStore: Send + Sync {
     async fn has_pending_outbox(&self) -> Result<bool, String>;
     /// Earliest retry deadline among unsent pending rows, including rows still in backoff.
     async fn next_outbox_retry_at(&self) -> Result<Option<String>, String>;
+    /// Subset of `event_ids` still present in the local outbox.
+    /// Self-originated events absent from the outbox (e.g. after restoring an
+    /// older snapshot) must still be replayed instead of skipped.
+    async fn known_outbox_event_ids(
+        &self,
+        event_ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, String>;
 }
 
 #[async_trait]
