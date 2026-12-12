@@ -59,12 +59,12 @@ hand.
 
 - **Fallback.** If a command fails, the web version shows instead. The bar stays
   a web one until the page reloads; the sheets are tried again at each opening.
-- **Nothing in the page can cover the bar.** It is above the whole web view, so
-  it hides while a dialog or sheet is open, while a popup reaches it, and while
-  the keyboard is up. Popups of a screen kept out of sight don't count.
-  `use-content-over-tab-bar.ts` finds these by their `data-slot`: a new kind of
-  overlay in `@wealthfolio/ui` has to be added there. Popups inside an add-on's
-  frame can't be detected.
+- **Nothing in the page can cover the bar**, and a tap on it isn't a tap outside
+  a popup, which would close it. So it hides while a dialog, menu or other popup
+  is open, and while the keyboard is up. Popups of a screen kept out of sight
+  don't count. `use-is-popup-open.ts` finds them by their `data-slot`: a new
+  kind of popup in `@wealthfolio/ui` has to be added there. Popups inside an
+  add-on's frame can't be detected.
 - **Clearance.** The bar reports its height, and `app-layout.tsx` sets
   `--mobile-nav-total-offset` to it. Use that variable, as for the web bar.
   Outside the app shell, as the toasts are, there is `--native-tab-bar-height`.

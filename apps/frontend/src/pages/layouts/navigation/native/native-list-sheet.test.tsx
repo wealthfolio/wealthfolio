@@ -1,5 +1,6 @@
 import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
 import { act, render, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NativeListSheet, type NativeListSheetSection } from "./native-list-sheet";
 
@@ -179,6 +180,17 @@ describe("NativeListSheet", () => {
     view.unmount();
     present();
     await waitFor(() => expect(nativeNavigation.presentations).toBe(1));
+    await waitFor(() => expect(nativeNavigation.sheet).toBeNull());
+  });
+
+  it("stays open in strict mode, which mounts it twice", async () => {
+    const dismissNativeSheet = vi.spyOn(fakeNativeNavigationAdapter, "dismissNativeSheet");
+    const view = render(<NativeListSheet {...props} />, { wrapper: StrictMode });
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+    expect(nativeNavigation.presentations).toBe(1);
+    expect(dismissNativeSheet).not.toHaveBeenCalled();
+
+    view.unmount();
     await waitFor(() => expect(nativeNavigation.sheet).toBeNull());
   });
 
