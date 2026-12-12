@@ -70,6 +70,8 @@ export function NativeListSheet({
   // What the open sheet shows, or null before it opens.
   const [shownKey, setShownKey] = useState<string | null>(null);
   const isUpdatingRef = useRef(false);
+  // Every row it was sent: the user can tap one that a new search has just ruled out.
+  const sentRowsRef = useRef(new Map<string, NativeListSheetRow>());
   // The sheet outlives this component while it slides away: nothing it says then is for it.
   const isMountedRef = useRef(false);
 
@@ -99,6 +101,7 @@ export function NativeListSheet({
   const contentKey = JSON.stringify(content);
 
   const drawContent = useEffectEvent(async (): Promise<NativeSheetContent> => {
+    for (const row of rows) sentRowsRef.current.set(row.id, row);
     const drawn: Record<string, string> = {};
     await Promise.all(
       Array.from(iconsRef.current?.children ?? [], async (element) => {
@@ -137,7 +140,9 @@ export function NativeListSheet({
     if (!isCancelled()) setShownKey(key);
   });
   const handleRowSelected = useEffectEvent((id: string) => {
-    if (isMountedRef.current) rows.find((row) => row.id === id)?.onSelect?.();
+    if (!isMountedRef.current) return;
+    const row = rows.find((candidate) => candidate.id === id) ?? sentRowsRef.current.get(id);
+    row?.onSelect?.();
   });
   const handleSearchChanged = useEffectEvent((text: string) => {
     if (isMountedRef.current) search?.onChange(text);
@@ -153,11 +158,12 @@ export function NativeListSheet({
   useEffect(() => {
     let cancelled = false;
     isMountedRef.current = true;
-    present(() => cancelled).catch((error: unknown) => giveUp(error));
+    const presentation = present(() => cancelled).catch((error: unknown) => giveUp(error));
     return () => {
       cancelled = true;
       isMountedRef.current = false;
-      void dismissNativeSheet(sheetId).catch(warn);
+      // After it: one that is still on its way would miss its dismissal, and stay.
+      void presentation.then(() => dismissNativeSheet(sheetId)).catch(warn);
     };
   }, [sheetId]);
 

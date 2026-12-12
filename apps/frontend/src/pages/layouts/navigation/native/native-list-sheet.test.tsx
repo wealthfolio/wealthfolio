@@ -1,4 +1,4 @@
-import { nativeNavigation } from "@/test/fake-native-navigation";
+import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NativeListSheet, type NativeListSheetSection } from "./native-list-sheet";
@@ -160,13 +160,35 @@ describe("NativeListSheet", () => {
     const view = render(<NativeListSheet {...props} />);
     await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
     view.unmount();
-    expect(nativeNavigation.sheet).toBeNull();
+    await waitFor(() => expect(nativeNavigation.sheet).toBeNull());
 
     render(<NativeListSheet {...props} />).unmount();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve));
     });
     expect(nativeNavigation.presentations).toBe(1);
+  });
+
+  it("closes when unmounted while it is being presented", async () => {
+    let present = () => undefined as void;
+    nativeNavigation.presentationGate = new Promise((resolve) => (present = resolve));
+    const presentNativeSheet = vi.spyOn(fakeNativeNavigationAdapter, "presentNativeSheet");
+    const view = render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(presentNativeSheet).toHaveBeenCalled());
+
+    view.unmount();
+    present();
+    await waitFor(() => expect(nativeNavigation.presentations).toBe(1));
+    await waitFor(() => expect(nativeNavigation.sheet).toBeNull());
+  });
+
+  it("opens the row that was on screen when a search is about to remove it", async () => {
+    const view = render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(nativeNavigation.sheet).not.toBeNull());
+
+    view.rerender(<NativeListSheet {...props} sections={[sections[0]]} />);
+    nativeNavigation.tapRow("AAPL");
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("says when it can't be presented", async () => {

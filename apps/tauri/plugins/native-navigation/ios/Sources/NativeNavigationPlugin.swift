@@ -6,13 +6,15 @@ import WebKit
 /// UIKit navigation over the web app: a tab bar and list sheets. The commands below are
 /// called from `apps/frontend/src/adapters/tauri/native-navigation.ts`.
 ///
-/// Events go to the channel that came with the command. Tauri's plugin listeners would
-/// not do: commands that add and remove them run on another queue than UIKit's events,
-/// on the same unguarded dictionary.
+/// Events go to the channel that the web app opens with `listen`. Tauri's plugin
+/// listeners would not do: commands that add and remove them run on another queue than
+/// UIKit's events, on the same unguarded dictionary.
 final class NativeNavigationPlugin: Plugin {
   private weak var webview: WKWebView?
   private var tabBar: TabBarOverlay?
   private weak var sheet: ListSheetController?
+  /// The current page's, used on the main queue.
+  private var events: Channel?
   private var pageLoads: NSKeyValueObservation?
 
   @objc public override func load(webview: WKWebView) {
@@ -23,6 +25,16 @@ final class NativeNavigationPlugin: Plugin {
       guard change.newValue == true else { return }
       self?.tabBar?.reset()
       self?.sheet?.dismiss(animated: false)
+    }
+  }
+
+  /// Opens the channel for the events below. Once per page: Tauri keeps every channel
+  /// that it is sent.
+  @objc public func listen(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ListenArgs.self)
+    DispatchQueue.main.async {
+      self.events = args.onEvent
+      invoke.resolve()
     }
   }
 
@@ -38,8 +50,6 @@ final class NativeNavigationPlugin: Plugin {
         return
       }
       self.tabBar = tabBar
-      tabBar.onSelect = { args.onEvent.sendEvent("selected", ["id": $0]) }
-      tabBar.onHeightChange = { args.onEvent.sendEvent("heightChanged", ["height": Double($0)]) }
       invoke.resolve(["height": Double(tabBar.show(args))])
     }
   }
@@ -63,7 +73,12 @@ final class NativeNavigationPlugin: Plugin {
 
   private func makeTabBar() -> TabBarOverlay? {
     guard let host = manager.viewController?.view ?? webview?.superview else { return nil }
-    return TabBarOverlay(host: host)
+    let tabBar = TabBarOverlay(host: host)
+    tabBar.onSelect = { [weak self] id in self?.events?.sendEvent("tabSelected", ["id": id]) }
+    tabBar.onHeightChange = { [weak self] height in
+      self?.events?.sendEvent("tabBarHeightChanged", ["height": Double(height)])
+    }
+    return tabBar
   }
 
   // MARK: Sheets
@@ -76,7 +91,7 @@ final class NativeNavigationPlugin: Plugin {
         invoke.reject("The sheet can't be presented now")
         return
       }
-      let sheet = ListSheetController(args: args)
+      let sheet = ListSheetController(args: args, events: self.events)
       self.sheet = sheet
       presenter.present(sheet, animated: true)
       invoke.resolve()

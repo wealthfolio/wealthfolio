@@ -1,4 +1,5 @@
 const COMMANDS: &[&str] = &[
+    "listen",
     "set_tab_bar",
     "select_tab",
     "set_tab_bar_hidden",
