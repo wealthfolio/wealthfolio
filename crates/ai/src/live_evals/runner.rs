@@ -1050,7 +1050,7 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
         failures.push(AssertionFailure {
             kind: AssertionKind::ExpectedToolMissing,
             message: format!(
-                "case has only forbidden_tools and the agent did nothing — \
+                "case has only forbidden_tools or max_tool_calls and the agent did nothing — \
                  add at least one `expected_tools` entry to prevent trivial pass. \
                  Case `{}`",
                 case.id
