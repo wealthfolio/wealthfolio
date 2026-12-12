@@ -73,7 +73,12 @@ export interface LauncherActionItem {
   searchOnly?: boolean;
 }
 
-export function AppLauncher() {
+interface AppLauncherProps {
+  /** The app has its phone layout, which a landscape phone does and a narrow iPad doesn't. */
+  isPhoneLayout?: boolean;
+}
+
+export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
   const { t } = useTranslation();
   const compareNames = useNameComparator();
   const navigate = useNavigate();
@@ -99,7 +104,7 @@ export function AppLauncher() {
   // The iOS app shows a system sheet, and the web one if it can't be presented.
   const { isTauri, isIOS } = usePlatform();
   const [nativeSheetUnavailable, setNativeSheetUnavailable] = useState(false);
-  const usesNativeSheet = isTauri && isIOS && isMobileViewport && !nativeSheetUnavailable;
+  const usesNativeSheet = isTauri && isIOS && isPhoneLayout && !nativeSheetUnavailable;
   const iconClassName = isMobileViewport
     ? "text-muted-foreground me-3 h-5 w-5"
     : "text-muted-foreground me-2 h-4 w-4";

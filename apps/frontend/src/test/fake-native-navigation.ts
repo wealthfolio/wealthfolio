@@ -3,6 +3,7 @@ import type {
   NativeSheetContent,
   NativeSheetHandlers,
   NativeTabBarConfig,
+  NativeTabBarHandlers,
 } from "@/adapters";
 import { act } from "@testing-library/react";
 
@@ -18,14 +19,13 @@ const initialState = {
   // Set to have the native side refuse.
   isBarBroken: false,
   isSheetBroken: false,
+  isUpdateBroken: false,
+  /** Sheet updates are shown, but not acknowledged until this resolves. */
+  updateGate: Promise.resolve(),
 };
 
-let tabHandler: ((id: string) => void) | null = null;
-let heightHandler: ((height: number) => void) | null = null;
-const sheetHandlers = new Map<string, NativeSheetHandlers>();
-
-const stopped = () => Promise.resolve();
-const openSheetHandlers = () => sheetHandlers.get(nativeNavigation.sheet?.sheetId ?? "");
+let barHandlers: NativeTabBarHandlers | null = null;
+let sheetHandlers: NativeSheetHandlers | null = null;
 
 /** What the iOS app's native bar and sheets would show, and the user's taps on them. */
 export const nativeNavigation = {
@@ -33,24 +33,20 @@ export const nativeNavigation = {
 
   reset() {
     Object.assign(nativeNavigation, initialState);
-    tabHandler = null;
-    heightHandler = null;
-    sheetHandlers.clear();
+    barHandlers = null;
+    sheetHandlers = null;
   },
-  isListeningToTabs: () => tabHandler !== null,
-  tapTab: (id: string) => act(() => tabHandler?.(id)),
-  resizeBar: (height: number) => act(() => heightHandler?.(height)),
+  tapTab: (id: string) => act(() => barHandlers?.onSelected(id)),
+  resizeBar: (height: number) => act(() => barHandlers?.onHeightChanged(height)),
   /** The sheet closes by itself after a row's tap. */
   tapRow(id: string) {
-    const handlers = openSheetHandlers();
-    act(() => handlers?.onRowSelected(id));
+    act(() => sheetHandlers?.onRowSelected(id));
     nativeNavigation.dismissSheet();
   },
-  search: (text: string) => act(() => openSheetHandlers()?.onSearchChanged(text)),
+  search: (text: string) => act(() => sheetHandlers?.onSearchChanged(text)),
   dismissSheet() {
-    const handlers = openSheetHandlers();
     nativeNavigation.sheet = null;
-    act(() => handlers?.onDismissed());
+    act(() => sheetHandlers?.onDismissed());
   },
   rowIds: () =>
     nativeNavigation.sheet?.content.sections.flatMap(({ rows }) => rows.map(({ id }) => id)),
@@ -58,13 +54,15 @@ export const nativeNavigation = {
 
 /** The native navigation functions of `@/adapters`, for `vi.mock`. */
 export const fakeNativeNavigationAdapter = {
-  setNativeTabBar(config: NativeTabBarConfig) {
+  setNativeTabBar(config: NativeTabBarConfig, handlers: NativeTabBarHandlers) {
     if (nativeNavigation.isBarBroken) return Promise.reject(new Error("No tab bar"));
     nativeNavigation.bar = config;
+    barHandlers = handlers;
     nativeNavigation.selectedId = config.selectedId;
     return Promise.resolve({ height: 83 });
   },
   selectNativeTab(id: string | null) {
+    if (nativeNavigation.isBarBroken) return Promise.reject(new Error("No tab bar"));
     nativeNavigation.selectedId = id;
     return Promise.resolve();
   },
@@ -72,38 +70,22 @@ export const fakeNativeNavigationAdapter = {
     nativeNavigation.isBarHidden = hidden;
     return Promise.resolve();
   },
-  listenNativeTabSelected(handler: (id: string) => void) {
-    tabHandler = handler;
-    return Promise.resolve(() => {
-      if (tabHandler === handler) tabHandler = null;
-      return stopped();
-    });
-  },
-  listenNativeTabBarHeight(handler: (height: number) => void) {
-    heightHandler = handler;
-    return Promise.resolve(stopped);
-  },
-  presentNativeSheet(config: NativeSheetConfig) {
+  presentNativeSheet(config: NativeSheetConfig, handlers: NativeSheetHandlers) {
     if (nativeNavigation.isSheetBroken) return Promise.reject(new Error("No sheet"));
     nativeNavigation.sheet = config;
+    sheetHandlers = handlers;
     nativeNavigation.presentations += 1;
     return Promise.resolve();
   },
   updateNativeSheet(sheetId: string, content: NativeSheetContent) {
+    if (nativeNavigation.isUpdateBroken) return Promise.reject(new Error("No update"));
     const { sheet } = nativeNavigation;
     if (sheet?.sheetId === sheetId) nativeNavigation.sheet = { ...sheet, content };
-    return Promise.resolve();
+    return nativeNavigation.updateGate;
   },
   dismissNativeSheet(sheetId: string) {
     if (nativeNavigation.sheet?.sheetId === sheetId) nativeNavigation.sheet = null;
     return Promise.resolve();
-  },
-  listenNativeSheet(sheetId: string, handlers: NativeSheetHandlers) {
-    sheetHandlers.set(sheetId, handlers);
-    return Promise.resolve(() => {
-      sheetHandlers.delete(sheetId);
-      return stopped();
-    });
   },
 };
 

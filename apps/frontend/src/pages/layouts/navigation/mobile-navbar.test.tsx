@@ -5,6 +5,8 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileStackProvider } from "../mobile-stack/mobile-stack-provider";
 import { stackTabsFor } from "../mobile-stack/stack-config";
+import { topScreen } from "../mobile-stack/stack-model";
+import { useRequiredMobileStack } from "../mobile-stack/use-mobile-stack";
 import type { NavigationProps } from "./app-navigation";
 import { MobileNavBar } from "./mobile-navbar";
 
@@ -12,6 +14,7 @@ const state = vi.hoisted(() => ({
   platform: { isAndroid: false, isIOS: true, isTauri: true },
   profile: null as null | { name: string; avatarId: string },
   triggerHaptic: vi.fn(),
+  syncStatus: "idle",
 }));
 
 vi.mock("@/adapters", async () => ({
@@ -37,7 +40,7 @@ vi.mock("@/features/wealthfolio-connect/components/sync-status-icon", () => ({
   SyncStatusIcon: () => <svg data-icon="sync" />,
 }));
 vi.mock("@/features/wealthfolio-connect/hooks", () => ({
-  useAggregatedSyncStatus: () => ({ status: "idle" }),
+  useAggregatedSyncStatus: () => ({ status: state.syncStatus }),
 }));
 vi.mock("@/components/liquid-glass", () => ({
   LiquidGlass: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -68,7 +71,9 @@ const stackConfig = {
 
 let navigate: ReturnType<typeof useNavigate> = () => undefined;
 let pathname = "";
+let topScreenId = "";
 function RouterProbe() {
+  topScreenId = topScreen(useRequiredMobileStack().state)?.id ?? "";
   navigate = useNavigate();
   pathname = useLocation().pathname;
   return null;
@@ -76,16 +81,15 @@ function RouterProbe() {
 
 const onHeightChange = vi.fn();
 
-function renderBar(start = "/dashboard") {
-  return render(
-    <MemoryRouter initialEntries={[start]}>
-      <MobileStackProvider config={stackConfig}>
-        <RouterProbe />
-        <MobileNavBar navigation={navigation} onNativeTabBarHeightChange={onHeightChange} />
-      </MobileStackProvider>
-    </MemoryRouter>,
-  );
-}
+const bar = (start: string) => (
+  <MemoryRouter initialEntries={[start]}>
+    <MobileStackProvider config={stackConfig}>
+      <RouterProbe />
+      <MobileNavBar navigation={navigation} onNativeTabBarHeightChange={onHeightChange} />
+    </MobileStackProvider>
+  </MemoryRouter>
+);
+const renderBar = (start = "/dashboard") => render(bar(start));
 
 async function renderNativeBar(start?: string) {
   const view = renderBar(start);
@@ -102,6 +106,7 @@ beforeEach(() => {
   nativeNavigation.reset();
   state.platform = { isAndroid: false, isIOS: true, isTauri: true };
   state.profile = null;
+  state.syncStatus = "idle";
   vi.clearAllMocks();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -148,6 +153,26 @@ describe("MobileNavBar's native bar in the iOS app", () => {
 
     act(() => void navigate(-1));
     await waitFor(() => expect(nativeNavigation.selectedId).toBe("/holdings"));
+  });
+
+  it("shows again on a screen over one kept with its dialog open", async () => {
+    await renderNativeBar("/holdings");
+    const overlay = (scope: string) => {
+      const element = document.createElement("div");
+      element.dataset.portalScope = scope;
+      element.innerHTML = '<div data-slot="dialog-overlay"></div>';
+      document.body.append(element);
+      return element;
+    };
+    act(() => void navigate("/holdings/AAPL"));
+    await waitFor(() => expect(pathname).toBe("/holdings/AAPL"));
+    const dialog = overlay(topScreenId);
+    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
+
+    nativeNavigation.tapTab("/dashboard");
+    await waitFor(() => expect(pathname).toBe("/dashboard"));
+    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
+    dialog.remove();
   });
 
   it("opens search without leaving the page", async () => {
@@ -227,6 +252,25 @@ describe("MobileNavBar's native menu in the iOS app", () => {
     await openNativeMenu();
   });
 
+  it("returns to an add-on's first page from one inside it", async () => {
+    await renderNativeBar("/addons/swingfolio/trades");
+    await openNativeMenu();
+    nativeNavigation.tapRow("/addons/swingfolio");
+    await waitFor(() => expect(pathname).toBe("/addons/swingfolio"));
+  });
+
+  it("marks Connect while syncing needs attention", async () => {
+    const connectBadge = () =>
+      nativeNavigation.sheet?.content.sections[0].rows.find(({ id }) => id === "/connect")?.badge;
+    const view = await renderNativeBar();
+    await openNativeMenu();
+    expect(connectBadge()).toBeUndefined();
+
+    state.syncStatus = "failed";
+    view.rerender(bar("/dashboard"));
+    await waitFor(() => expect(connectBadge()).toBe("error"));
+  });
+
   it("opens again after it was dragged down", async () => {
     await renderNativeBar();
     await openNativeMenu();
@@ -281,7 +325,6 @@ describe("MobileNavBar outside the iOS app", () => {
     expect(await screen.findByRole("dialog", { name: "More" })).toBeInTheDocument();
 
     expect(nativeNavigation.bar).toBeNull();
-    expect(nativeNavigation.isListeningToTabs()).toBe(false);
     expect(nativeNavigation.presentations).toBe(0);
     expect(onHeightChange).not.toHaveBeenCalled();
   });

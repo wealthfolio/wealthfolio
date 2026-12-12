@@ -79,14 +79,27 @@ describe("NativeTabBar", () => {
     view.unmount();
     expect(props.onHeightChange).toHaveBeenLastCalledWith(null);
     expect(nativeNavigation.isBarHidden).toBe(true);
-    expect(nativeNavigation.isListeningToTabs()).toBe(false);
+
+    nativeNavigation.tapTab("#search");
+    nativeNavigation.resizeBar(83);
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(props.onHeightChange).toHaveBeenLastCalledWith(null);
   });
 
   it("says when it can't be set up", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     nativeNavigation.isBarBroken = true;
     render(<NativeTabBar {...props} />);
-    await waitFor(() => expect(props.onUnavailable).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(props.onUnavailable).toHaveBeenCalled());
+  });
+
+  it("says when it stops working", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = await renderBar();
+    expect(props.onUnavailable).not.toHaveBeenCalled();
+    nativeNavigation.isBarBroken = true;
+    view.rerender(<NativeTabBar {...props} selectedId={null} />);
+    await waitFor(() => expect(props.onUnavailable).toHaveBeenCalled());
   });
 });
 

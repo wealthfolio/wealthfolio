@@ -174,7 +174,7 @@ const AppLayoutContent = () => {
           <FloatingNavigationBar navigation={navigation} />
         )}
 
-        <AppLauncher />
+        <AppLauncher isPhoneLayout={shouldUseMobileNavigation} />
         <UpdateDialog />
       </ApplicationShell>
     </ErrorBoundary>

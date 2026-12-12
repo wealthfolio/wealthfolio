@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Lets the web app show the native tab bar and list sheets, and hear their events."
+description = "Lets the web app show the native tab bar and list sheets."
 permissions = [
   "allow-set-tab-bar",
   "allow-select-tab",
@@ -9,6 +9,4 @@ permissions = [
   "allow-present-sheet",
   "allow-update-sheet",
   "allow-dismiss-sheet",
-  "allow-register-listener",
-  "allow-remove-listener",
 ]

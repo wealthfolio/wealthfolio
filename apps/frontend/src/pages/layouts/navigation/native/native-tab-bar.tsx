@@ -1,11 +1,4 @@
-import {
-  listenNativeTabBarHeight,
-  listenNativeTabSelected,
-  selectNativeTab,
-  setNativeTabBar,
-  setNativeTabBarHidden,
-  type UnlistenFn,
-} from "@/adapters";
+import { selectNativeTab, setNativeTabBar, setNativeTabBarHidden } from "@/adapters";
 import { useDirection } from "@wealthfolio/ui";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { drawIcon, toHexColor } from "./draw-icon";
@@ -26,7 +19,7 @@ interface NativeTabBarProps {
   onSelect: (id: string) => void;
   /** The bar's height in CSS pixels, or null once it is gone. */
   onHeightChange?: (height: number | null) => void;
-  /** The bar can't be set up: show a web one instead. */
+  /** The bar doesn't work: show a web one instead. */
   onUnavailable: () => void;
 }
 
@@ -49,35 +42,27 @@ export function NativeTabBar({
   const { dark, tint } = useAppearance(iconsRef);
   const isCovered = useContentOverTabBar(height);
 
-  const handleSelect = useEffectEvent((id: string) => onSelect(id));
+  // The native bar outlives this component, hidden: nothing it says after is for it.
+  const isMountedRef = useRef(false);
+  const handleSelect = useEffectEvent((id: string) => {
+    if (isMountedRef.current) onSelect(id);
+  });
   const changeHeight = useEffectEvent((next: number | null) => {
+    if (!isMountedRef.current) return;
     setHeight(next);
     onHeightChange?.(next);
   });
   const giveUp = useEffectEvent((error: unknown) => {
     warn(error);
-    onUnavailable();
+    if (isMountedRef.current) onUnavailable();
   });
 
   useEffect(() => {
-    let disposed = false;
-    const unlisteners: UnlistenFn[] = [];
-    const keep = (unlisten: UnlistenFn) => {
-      if (disposed) void unlisten().catch(warn);
-      else unlisteners.push(unlisten);
-    };
-    // Without its taps the bar would be a dead end.
-    listenNativeTabSelected((id) => handleSelect(id))
-      .then(keep)
-      .catch((error: unknown) => giveUp(error));
-    listenNativeTabBarHeight((next) => changeHeight(next))
-      .then(keep)
-      .catch(warn);
+    isMountedRef.current = true;
     return () => {
-      disposed = true;
-      unlisteners.forEach((unlisten) => void unlisten().catch(warn));
       void setNativeTabBarHidden(true).catch(warn);
       changeHeight(null);
+      isMountedRef.current = false;
     };
   }, []);
 
@@ -102,13 +87,19 @@ export function NativeTabBar({
         ),
       );
       if (cancelled) return;
-      const bar = await setNativeTabBar({
-        tabs: tabs.map((tab, index) => ({ ...tab, icon: drawn[index] })),
-        selectedId: readSelectedId(),
-        rtl,
-        dark,
-        tint,
-      });
+      const bar = await setNativeTabBar(
+        {
+          tabs: tabs.map((tab, index) => ({ ...tab, icon: drawn[index] })),
+          selectedId: readSelectedId(),
+          rtl,
+          dark,
+          tint,
+        },
+        {
+          onSelected: (id) => handleSelect(id),
+          onHeightChanged: (next) => changeHeight(next),
+        },
+      );
       if (!cancelled) changeHeight(bar.height);
     };
     show().catch((error: unknown) => {
@@ -120,11 +111,11 @@ export function NativeTabBar({
   }, [tabsKey, rtl, dark, tint]);
 
   useEffect(() => {
-    void selectNativeTab(selectedId).catch(warn);
+    selectNativeTab(selectedId).catch((error: unknown) => giveUp(error));
   }, [selectedId]);
 
   useEffect(() => {
-    void setNativeTabBarHidden(isCovered).catch(warn);
+    setNativeTabBarHidden(isCovered).catch((error: unknown) => giveUp(error));
   }, [isCovered]);
 
   return (

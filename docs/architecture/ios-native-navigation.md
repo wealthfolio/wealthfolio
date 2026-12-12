@@ -33,20 +33,24 @@ NativeNavigationPlugin.swift          apps/tauri/plugins/native-navigation/
 screen while the component is mounted, follows its props, and goes away when it
 unmounts.
 
-| Command              | Event                 | Payload           |
-| -------------------- | --------------------- | ----------------- |
-| `set_tab_bar`        | `tabSelected`         | `id`              |
-| `select_tab`         | `tabBarHeightChanged` | `height`          |
-| `set_tab_bar_hidden` |                       |                   |
-| `present_sheet`      | `sheetRowSelected`    | `sheetId`, `id`   |
-| `update_sheet`       | `sheetSearchChanged`  | `sheetId`, `text` |
-| `dismiss_sheet`      | `sheetDismissed`      | `sheetId`         |
+| Command              | Events                                                  |
+| -------------------- | ------------------------------------------------------- |
+| `set_tab_bar`        | `selected` (id), `heightChanged` (height)               |
+| `select_tab`         |                                                         |
+| `set_tab_bar_hidden` |                                                         |
+| `present_sheet`      | `rowSelected` (id), `searchChanged` (text), `dismissed` |
+| `update_sheet`       |                                                         |
+| `dismiss_sheet`      |                                                         |
+
+Events come back through a Tauri `Channel` sent with the command. Tauri's plugin
+listeners (`addPluginListener`) aren't used: they are added and removed on
+another queue than UIKit's events, on the same unguarded dictionary.
 
 A command has to be in four places: the adapter, the Swift plugin, `COMMANDS` in
 `build.rs`, and `permissions/default.toml`.
-`adapters/tauri/native-navigation.test.ts` compares them, and the event names.
-The types in `adapters/types.ts` and `CommandArguments.swift` are kept in step
-by hand.
+`adapters/tauri/native-navigation.test.ts` compares them, and the events. The
+types in `adapters/types.ts` and `CommandArguments.swift` are kept in step by
+hand.
 
 ## Behaviour to know about
 
@@ -54,9 +58,10 @@ by hand.
   a web one until the page reloads; the sheets are tried again at each opening.
 - **Nothing in the page can cover the bar.** It is above the whole web view, so
   it hides while a dialog or sheet is open, while a popup reaches it, and while
-  the keyboard is up. `use-content-over-tab-bar.ts` finds these by their
-  `data-slot`: a new kind of overlay in `@wealthfolio/ui` has to be added there.
-  Popups inside an add-on's frame can't be detected.
+  the keyboard is up. Popups of a screen kept out of sight don't count.
+  `use-content-over-tab-bar.ts` finds these by their `data-slot`: a new kind of
+  overlay in `@wealthfolio/ui` has to be added there. Popups inside an add-on's
+  frame can't be detected.
 - **Clearance.** The bar reports its height, and `app-layout.tsx` sets
   `--mobile-nav-total-offset` to it. Use that variable, as for the web bar.
 - **Page reloads.** Locking the app and switching profiles reload the page
@@ -64,7 +69,7 @@ by hand.
   and any open sheet when a load starts.
 - **Icons and colours** come from the page. The components render their icons
   hidden, `draw-icon.ts` draws them as images, and the native side tints them
-  with the theme's colours. They follow theme changes.
+  with the theme's colours. The dot on Connect is a `badge`, drawn natively.
 - **Languages.** All text is sent translated, with the app's direction and text
   size, which can differ from the phone's. Nothing is localized in Swift.
 - **VoiceOver** reads the same labels as in the web versions.
