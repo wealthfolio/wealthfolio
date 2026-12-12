@@ -1,13 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { NativeSheetConfig } from "../types";
-import * as nativeNavigation from "./native-navigation";
+import type { NativeSheetConfig, NativeSheetHandlers } from "../types";
 
 const tauri = vi.hoisted(() => ({
-  invoke: vi.fn((_command: string, _args: { onEvent: { send: (event: unknown) => void } }) =>
-    Promise.resolve(),
-  ),
+  invoke: vi.fn((_command: string, _args: Record<string, unknown>) => Promise.resolve()),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -28,8 +25,13 @@ const swift = readdirSync(swiftDir)
   .map((file) => readFileSync(path.join(swiftDir, file), "utf8"))
   .join("\n");
 
-beforeEach(() => {
-  tauri.invoke.mockClear();
+let nativeNavigation: typeof import("./native-navigation");
+
+beforeEach(async () => {
+  tauri.invoke.mockReset().mockResolvedValue(undefined);
+  // As after a page load: no channel yet.
+  vi.resetModules();
+  nativeNavigation = await import("./native-navigation");
 });
 
 // Nothing else checks these names against each other: a wrong one fails only on a phone.
@@ -49,41 +51,77 @@ describe("the native navigation plugin", () => {
 
   it("sends the events handled here", () => {
     const handled = matches(adapter, /\{ type: "(\w+)"/g);
-    expect(matches(swift, /\.sendEvent\("(\w+)"/g).sort()).toEqual(handled.sort());
+    expect(matches(swift, /\bsendEvent\("(\w+)"/g).sort()).toEqual(handled.sort());
   });
 });
 
-/** Sends an event as the native side does, through the channel of the last call. */
-const send = (event: unknown) => tauri.invoke.mock.lastCall![1].onEvent.send(event);
+const LISTEN = "plugin:native-navigation|listen";
+const listenCalls = () => tauri.invoke.mock.calls.filter(([command]) => command === LISTEN);
+
+/** Sends an event as the native side does. */
+function send(event: unknown) {
+  const { onEvent } = listenCalls().at(-1)![1] as { onEvent: { send: (event: unknown) => void } };
+  onEvent.send(event);
+}
+
+const barConfig = { tabs: [], selectedId: null, rtl: false, dark: false, tint: "#000000ff" };
+const barHandlers = () => ({ onSelected: vi.fn(), onHeightChanged: vi.fn() });
+const sheetHandlers = () => ({
+  onRowSelected: vi.fn(),
+  onSearchChanged: vi.fn(),
+  onDismissed: vi.fn(),
+});
+const presentSheet = (sheetId: string, handlers: NativeSheetHandlers) =>
+  nativeNavigation.presentNativeSheet({ sheetId } as NativeSheetConfig, handlers);
+
+describe("the events' channel", () => {
+  it("is opened once, before the first command that has events", async () => {
+    await Promise.all([
+      nativeNavigation.setNativeTabBar(barConfig, barHandlers()),
+      presentSheet("a", sheetHandlers()),
+    ]);
+    await presentSheet("b", sheetHandlers());
+    expect(listenCalls()).toHaveLength(1);
+    expect(tauri.invoke.mock.calls[0][0]).toBe(LISTEN);
+  });
+
+  it("fails the command if it can't be opened, and is tried again", async () => {
+    tauri.invoke.mockRejectedValueOnce(new Error("No channel"));
+    await expect(presentSheet("a", sheetHandlers())).rejects.toThrow("No channel");
+    await expect(presentSheet("b", sheetHandlers())).resolves.toBeUndefined();
+    expect(listenCalls()).toHaveLength(2);
+  });
+});
 
 describe("setNativeTabBar", () => {
-  it("passes the bar's events on, with a channel of its own for each call", async () => {
-    const config = { tabs: [], selectedId: null, rtl: false, dark: false, tint: "#000000ff" };
-    const handlers = { onSelected: vi.fn(), onHeightChanged: vi.fn() };
-    await nativeNavigation.setNativeTabBar(config, handlers);
-    await nativeNavigation.setNativeTabBar(config, handlers);
-    const [first, second] = tauri.invoke.mock.calls.map(([, args]) => args.onEvent);
-    expect(first).not.toBe(second);
+  it("passes the bar's events on to the last handlers", async () => {
+    const [replaced, handlers] = [barHandlers(), barHandlers()];
+    await nativeNavigation.setNativeTabBar(barConfig, replaced);
+    await nativeNavigation.setNativeTabBar(barConfig, handlers);
 
-    send({ type: "selected", id: "/holdings" });
+    send({ type: "tabSelected", id: "/holdings" });
     expect(handlers.onSelected).toHaveBeenCalledWith("/holdings");
     expect(handlers.onHeightChanged).not.toHaveBeenCalled();
-    send({ type: "heightChanged", height: 53 });
+    send({ type: "tabBarHeightChanged", height: 53 });
     expect(handlers.onHeightChanged).toHaveBeenCalledWith(53);
+    expect(replaced.onSelected).not.toHaveBeenCalled();
   });
 });
 
 describe("presentNativeSheet", () => {
-  it("passes the sheet's events on", async () => {
-    const handlers = { onRowSelected: vi.fn(), onSearchChanged: vi.fn(), onDismissed: vi.fn() };
-    await nativeNavigation.presentNativeSheet({} as NativeSheetConfig, handlers);
+  it("passes each sheet's events on, until it is dismissed", async () => {
+    const [handlers, other] = [sheetHandlers(), sheetHandlers()];
+    await presentSheet("a", handlers);
+    await presentSheet("b", other);
 
-    send({ type: "rowSelected", id: "row" });
+    send({ type: "sheetRowSelected", sheetId: "a", id: "row" });
     expect(handlers.onRowSelected).toHaveBeenCalledWith("row");
-    send({ type: "searchChanged", text: "aapl" });
+    send({ type: "sheetSearchChanged", sheetId: "a", text: "aapl" });
     expect(handlers.onSearchChanged).toHaveBeenCalledWith("aapl");
     expect(handlers.onDismissed).not.toHaveBeenCalled();
-    send({ type: "dismissed" });
+    send({ type: "sheetDismissed", sheetId: "a" });
+    send({ type: "sheetDismissed", sheetId: "a" });
     expect(handlers.onDismissed).toHaveBeenCalledTimes(1);
+    for (const handler of Object.values(other)) expect(handler).not.toHaveBeenCalled();
   });
 });

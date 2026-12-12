@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { MobileNavigationContainer } from "@/pages/layouts/mobile-navigation-container";
 import useGlobalEventListener from "@/use-global-event-listener";
 import { ApplicationShell, ErrorBoundary, PageScrollContainer } from "@wealthfolio/ui";
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useNavigation } from "./navigation/app-navigation";
 import { AppSidebar } from "./navigation/app-sidebar";
@@ -70,6 +70,15 @@ const AppLayoutContent = () => {
   // The iOS app's native tab bar takes the web bar's place. Its height includes the
   // home indicator's.
   const [nativeTabBarHeight, setNativeTabBarHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (nativeTabBarHeight === null) return;
+    // On the root for the toasts, which are outside the app shell.
+    const { style } = document.documentElement;
+    style.setProperty("--native-tab-bar-height", `${nativeTabBarHeight}px`);
+    return () => {
+      style.removeProperty("--native-tab-bar-height");
+    };
+  }, [nativeTabBarHeight]);
   const isAppShellReady = !!settings?.onboardingCompleted;
   const spendingBackgroundLocation = shouldUseMobileNavigation
     ? undefined

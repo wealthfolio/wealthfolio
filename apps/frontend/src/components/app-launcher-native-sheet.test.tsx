@@ -184,6 +184,14 @@ describe("AppLauncher in the iOS app", () => {
     nativeNavigation.search("appl");
     expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toHaveValue("appl");
+
+    // The native sheet's search field is empty the next time, and so is the search.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    nativeNavigation.isUpdateBroken = false;
+    nativeNavigation.sheet = null;
+    await openNativeLauncher();
+    expect(nativeNavigation.rowIds()).toContain("account:acc-1");
   });
 
   it("says that the holdings are loading", async () => {

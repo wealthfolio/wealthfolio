@@ -20,6 +20,8 @@ const initialState = {
   isBarBroken: false,
   isSheetBroken: false,
   isUpdateBroken: false,
+  /** Sheets are not presented until this resolves. */
+  presentationGate: Promise.resolve(),
   /** Sheet updates are shown, but not acknowledged until this resolves. */
   updateGate: Promise.resolve(),
 };
@@ -70,12 +72,12 @@ export const fakeNativeNavigationAdapter = {
     nativeNavigation.isBarHidden = hidden;
     return Promise.resolve();
   },
-  presentNativeSheet(config: NativeSheetConfig, handlers: NativeSheetHandlers) {
-    if (nativeNavigation.isSheetBroken) return Promise.reject(new Error("No sheet"));
+  async presentNativeSheet(config: NativeSheetConfig, handlers: NativeSheetHandlers) {
+    await nativeNavigation.presentationGate;
+    if (nativeNavigation.isSheetBroken) throw new Error("No sheet");
     nativeNavigation.sheet = config;
     sheetHandlers = handlers;
     nativeNavigation.presentations += 1;
-    return Promise.resolve();
   },
   updateNativeSheet(sheetId: string, content: NativeSheetContent) {
     if (nativeNavigation.isUpdateBroken) return Promise.reject(new Error("No update"));

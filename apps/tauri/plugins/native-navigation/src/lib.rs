@@ -2,7 +2,7 @@
 //!
 //! The web app owns the content, the translations and the routing. It sends what to
 //! draw through the plugin's commands, and hears taps, search text and dismissals
-//! through the channels it sends with them. See `docs/architecture/ios-native-navigation.md`.
+//! through the channel it opens first. See `docs/architecture/ios-native-navigation.md`.
 #![cfg(target_os = "ios")]
 
 use tauri::{

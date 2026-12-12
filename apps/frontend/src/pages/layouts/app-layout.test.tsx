@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { useEffect, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -157,6 +157,11 @@ describe("AppLayout phone layout", () => {
   it("follows the native tab bar's height in the iOS app", () => {
     nativeTabBar.height = 83;
     expect(appShell()?.style.getPropertyValue("--mobile-nav-total-offset")).toBe("83px");
+    // For the toasts, which are outside the app shell.
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue("--native-tab-bar-height")).toBe("83px");
+    cleanup();
+    expect(root.getPropertyValue("--native-tab-bar-height")).toBe("");
   });
 
   it("keeps the web bar's clearance without a native bar", () => {

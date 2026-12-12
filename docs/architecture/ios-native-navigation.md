@@ -33,18 +33,21 @@ NativeNavigationPlugin.swift          apps/tauri/plugins/native-navigation/
 screen while the component is mounted, follows its props, and goes away when it
 unmounts.
 
-| Command              | Events                                                  |
-| -------------------- | ------------------------------------------------------- |
-| `set_tab_bar`        | `selected` (id), `heightChanged` (height)               |
-| `select_tab`         |                                                         |
-| `set_tab_bar_hidden` |                                                         |
-| `present_sheet`      | `rowSelected` (id), `searchChanged` (text), `dismissed` |
-| `update_sheet`       |                                                         |
-| `dismiss_sheet`      |                                                         |
+| Command              | Events                                                     |
+| -------------------- | ---------------------------------------------------------- |
+| `listen`             | Opens the channel for all of them                          |
+| `set_tab_bar`        | `tabSelected`, `tabBarHeightChanged`                       |
+| `select_tab`         |                                                            |
+| `set_tab_bar_hidden` |                                                            |
+| `present_sheet`      | `sheetRowSelected`, `sheetSearchChanged`, `sheetDismissed` |
+| `update_sheet`       |                                                            |
+| `dismiss_sheet`      |                                                            |
 
-Events come back through a Tauri `Channel` sent with the command. Tauri's plugin
-listeners (`addPluginListener`) aren't used: they are added and removed on
-another queue than UIKit's events, on the same unguarded dictionary.
+Events come back through one Tauri `Channel` per page, which the adapter opens
+before the first command that needs it. There is only one because Tauri keeps
+every channel it is sent until the app quits. Its plugin listeners
+(`addPluginListener`) aren't used: they are added and removed on another queue
+than UIKit's events, on the same unguarded dictionary.
 
 A command has to be in four places: the adapter, the Swift plugin, `COMMANDS` in
 `build.rs`, and `permissions/default.toml`.
@@ -64,6 +67,7 @@ hand.
   frame can't be detected.
 - **Clearance.** The bar reports its height, and `app-layout.tsx` sets
   `--mobile-nav-total-offset` to it. Use that variable, as for the web bar.
+  Outside the app shell, as the toasts are, there is `--native-tab-bar-height`.
 - **Page reloads.** Locking the app and switching profiles reload the page
   without unmounting React. The plugin watches the web view and clears the bar
   and any open sheet when a load starts.

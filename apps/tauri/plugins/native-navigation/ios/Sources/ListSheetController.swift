@@ -1,3 +1,4 @@
+import Tauri
 import UIKit
 
 /// A list in a system sheet: a title and a close button, an optional search field, then
@@ -5,6 +6,7 @@ import UIKit
 final class ListSheetController: UIViewController {
   let sheetId: String
   private let args: PresentSheetArgs
+  private let events: Channel?
   private var sections: [SheetSectionArgs] = []
   private var icons: [String: UIImage] = [:]
 
@@ -35,9 +37,10 @@ final class ListSheetController: UIViewController {
     static let badgeSize: CGFloat = 7
   }
 
-  init(args: PresentSheetArgs) {
+  init(args: PresentSheetArgs, events: Channel?) {
     sheetId = args.sheetId
     self.args = args
+    self.events = events
     let color = { (hex: String?, fallback: UIColor) in
       hex.flatMap(UIColor.init(hexRGBA:)) ?? fallback
     }
@@ -63,6 +66,10 @@ final class ListSheetController: UIViewController {
     icons = content.icons.compactMapValues(UIImage.init(base64PNG:))
     emptyLabel.isHidden = !sections.allSatisfy { $0.rows.isEmpty }
     tableView.reloadData()
+  }
+
+  private func sendEvent(_ type: String, _ fields: JsonObject = [:]) {
+    events?.sendEvent(type, fields.merging(["sheetId": sheetId]) { $1 })
   }
 
   private func configurePresentation() {
@@ -155,7 +162,7 @@ final class ListSheetController: UIViewController {
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     // Dragged down, closed, after a row's tap, or by the web app.
-    if isBeingDismissed { args.onEvent.sendEvent("dismissed") }
+    if isBeingDismissed { sendEvent("sheetDismissed") }
   }
 
   /// The app's direction, which may not be the phone's. Views don't inherit it.
@@ -234,7 +241,7 @@ final class ListSheetController: UIViewController {
 
 extension ListSheetController: UISearchBarDelegate {
   func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-    args.onEvent.sendEvent("searchChanged", ["text": searchText])
+    sendEvent("sheetSearchChanged", ["text": searchText])
   }
 
   func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
@@ -310,7 +317,7 @@ extension ListSheetController: UITableViewDataSource, UITableViewDelegate {
 
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    args.onEvent.sendEvent("rowSelected", ["id": row(at: indexPath).id])
+    sendEvent("sheetRowSelected", ["id": row(at: indexPath).id])
     dismiss(animated: true)
   }
 
