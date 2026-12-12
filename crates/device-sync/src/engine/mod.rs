@@ -989,10 +989,35 @@ where
                 }
             }
 
+            let self_event_ids: Vec<String> = pull_response
+                .events
+                .iter()
+                .filter(|event| event.device_id == device_id)
+                .map(|event| event.event_id.clone())
+                .collect();
+            let known_self_event_ids = if self_event_ids.is_empty() {
+                std::collections::HashSet::new()
+            } else {
+                match ports.known_outbox_event_ids(self_event_ids).await {
+                    Ok(ids) => ids,
+                    Err(err) => {
+                        return ctx
+                            .fail(
+                                "replay_error",
+                                format!("Failed to check local outbox for self events: {err}"),
+                                Some(10),
+                            )
+                            .await;
+                    }
+                }
+            };
+
             let mut decoded_events: Vec<ReplayEvent> =
                 Vec::with_capacity(pull_response.events.len());
             for remote_event in pull_response.events {
-                if remote_event.device_id == device_id {
+                if remote_event.device_id == device_id
+                    && known_self_event_ids.contains(&remote_event.event_id)
+                {
                     continue;
                 }
                 let local_entity = match sync_entity_from_remote(&remote_event.entity) {
@@ -1638,6 +1663,19 @@ mod tests {
                 })
                 .filter_map(|event| event.next_retry_at.clone())
                 .min())
+        }
+
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            let outbox = self.pending_outbox.lock().await;
+            let known: std::collections::HashSet<&str> =
+                outbox.iter().map(|event| event.event_id.as_str()).collect();
+            Ok(event_ids
+                .into_iter()
+                .filter(|id| known.contains(id.as_str()))
+                .collect())
         }
     }
 
@@ -3542,6 +3580,12 @@ mod tests {
         async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
             self.0.next_outbox_retry_at().await
         }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.0.known_outbox_event_ids(event_ids).await
+        }
     }
 
     #[async_trait]
@@ -3726,6 +3770,12 @@ mod tests {
         }
         async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
             self.inner.next_outbox_retry_at().await
+        }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.inner.known_outbox_event_ids(event_ids).await
         }
     }
 
@@ -4001,5 +4051,63 @@ mod tests {
             ports.persisted_trust_states.lock().await.as_slice(),
             ["untrusted"]
         );
+    }
+
+    #[tokio::test]
+    async fn replays_self_originated_events_missing_from_local_outbox_and_skips_known_ones() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 100;
+        ports.reconcile_response.action = "PULL_TAIL".to_string();
+        ports.reconcile_response.cursor = Some(102);
+
+        // Simulate one event still in local outbox (normal cycle) and one absent
+        // (lost when restoring an older snapshot at seq 100).
+        let mut known_sent = outbox_event("evt-self-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        ports.pending_outbox.lock().await.push(known_sent);
+
+        let mut self_known_remote = pull_event(
+            "evt-self-known",
+            "account",
+            "account.update.v8",
+            "acc-known",
+            101,
+            r#"{"id":"acc-known","name":"Already local"}"#,
+        );
+        self_known_remote.device_id = "device-local".to_string();
+
+        let mut self_after_restore = pull_event(
+            "evt-self-lost",
+            "account",
+            "account.update.v8",
+            "acc-lost",
+            102,
+            r#"{"id":"acc-lost","name":"Recovered after restore"}"#,
+        );
+        self_after_restore.device_id = "device-local".to_string();
+
+        ports
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 100,
+                to: 102,
+                next_cursor: 102,
+                has_more: false,
+                events: vec![self_known_remote, self_after_restore],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: Some(100),
+            });
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 102);
+        assert_eq!(result.pulled_count, 1);
+
+        let applied = ports.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, "evt-self-lost");
     }
 }

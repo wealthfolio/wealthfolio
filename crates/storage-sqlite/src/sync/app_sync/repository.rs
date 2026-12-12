@@ -3788,6 +3788,23 @@ impl AppSyncRepository {
         Ok(retry_at)
     }
 
+    pub fn known_outbox_event_ids(&self, event_ids: &[String]) -> Result<HashSet<String>> {
+        if event_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut conn = get_connection(&self.pool)?;
+        let mut found = HashSet::new();
+        for chunk in event_ids.chunks(500) {
+            let rows = sync_outbox::table
+                .filter(sync_outbox::event_id.eq_any(chunk))
+                .select(sync_outbox::event_id)
+                .load::<String>(&mut conn)
+                .map_err(StorageError::from)?;
+            found.extend(rows);
+        }
+        Ok(found)
+    }
+
     pub async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<()> {
         if event_ids.is_empty() {
             return Ok(());
@@ -14442,5 +14459,62 @@ mod tests {
 
         assert_eq!(count_account_rows(&pool, "acc-b"), 0);
         assert_eq!(count_account_rows(&pool, "acc-a"), 1);
+    }
+
+    #[tokio::test]
+    async fn known_outbox_event_ids_clears_on_snapshot_restore() {
+        let (source_pool, source_writer, _source_dir) = setup_db();
+        let source_repo = AppSyncRepository::new(source_pool, source_writer);
+        let (snapshot_bytes, cursor) = source_repo
+            .export_snapshot_sqlite_image_with_cursor(Vec::new())
+            .await
+            .expect("export snapshot");
+
+        let snap_dir = tempdir().expect("tempdir");
+        let snap_file = snap_dir.path().join("snap.sqlite");
+        std::fs::write(&snap_file, &snapshot_bytes).expect("write snapshot");
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool, writer.clone());
+        let event_id = "evt-local-sent-1".to_string();
+        let event_id_for_insert = event_id.clone();
+        writer
+            .exec(move |conn| {
+                let mut request = OutboxWriteRequest::new(
+                    SyncEntity::Account,
+                    "acc-local-1",
+                    SyncOperation::Create,
+                    serde_json::json!({ "id": "acc-local-1", "name": "Local" }),
+                );
+                request.event_id = Some(event_id_for_insert);
+                insert_outbox_event(conn, request)?;
+                Ok(())
+            })
+            .await
+            .expect("insert outbox");
+        repo.mark_outbox_sent(vec![event_id.clone()])
+            .await
+            .expect("mark sent");
+
+        let before = repo
+            .known_outbox_event_ids(&[event_id.clone(), "evt-other".to_string()])
+            .expect("query before restore");
+        assert!(before.contains(&event_id));
+        assert!(!before.contains("evt-other"));
+
+        repo.restore_snapshot_tables_from_file(
+            snap_file.to_string_lossy().to_string(),
+            Vec::new(),
+            cursor,
+            "device-local".to_string(),
+            Some(1),
+        )
+        .await
+        .expect("restore snapshot");
+
+        let after = repo
+            .known_outbox_event_ids(&[event_id])
+            .expect("query after restore");
+        assert!(after.is_empty());
     }
 }
