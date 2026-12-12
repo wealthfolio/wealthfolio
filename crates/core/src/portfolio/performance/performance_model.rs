@@ -310,16 +310,22 @@ pub struct PerformanceRisk {
     /// Annualised return divided by the depth of the maximum drawdown as
     /// reported.
     pub calmar_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised volatility, with a zero
-    /// risk-free rate. The return is the compounded one reported beside it,
-    /// not the mean of the period returns, and the volatility is of log
-    /// returns, so it can be negative while the mean period return is
-    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// volatility. The return is the compounded one reported beside it, not
+    /// the mean of the period returns, and the volatility is of log returns,
+    /// so it can be negative while the mean period return is positive.
+    /// Absent, with Sortino, when a loss of 100% or more leaves the
     /// volatility without one of the returns.
     pub sharpe_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised downside deviation: losses
-    /// below zero only, the target a zero risk-free rate implies.
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// downside deviation: each period's shortfall below its share of the
+    /// risk-free rate (below zero without one).
     pub sortino_ratio: Option<Decimal>,
+    /// The yearly risk-free rate set for the base currency when the figures
+    /// were read (0.065 for 6.5%); without one Sharpe and Sortino measure
+    /// against 0%. A series in another currency reports it but has no Sharpe
+    /// or Sortino (`OtherCurrency`).
+    pub risk_free_rate: Option<Decimal>,
     /// Why each ratio above is absent, as a code the frontend localises.
     pub calmar_unavailable_reason: Option<RiskRatioNote>,
     pub sharpe_unavailable_reason: Option<RiskRatioNote>,
@@ -381,6 +387,11 @@ pub enum RiskRatioNote {
     NoLosses,
     /// Sharpe and Sortino: a loss of 100% or more.
     TotalLoss,
+    /// Sharpe and Sortino: the risk-free rate is for the base currency, and
+    /// the series is in another.
+    OtherCurrency,
+    /// Sortino with a risk-free rate: no return fell below its share of it.
+    NoneBelowRiskFree,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

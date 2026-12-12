@@ -1,13 +1,13 @@
 import { updateSettings } from "@/adapters";
 import type { Settings } from "@/lib/types";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import i18n from "i18next";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryKeys } from "@/lib/query-keys";
-import { useSettingsMutation } from "./use-settings-mutation";
+import { useIsSavingSettings, useSettingsMutation } from "./use-settings-mutation";
 
 vi.mock("@/adapters", () => ({
   logger: { error: vi.fn() },
@@ -130,6 +130,115 @@ describe("useSettingsMutation", () => {
     expect(invalidated).toContain(QueryKeys.ALTERNATIVE_HOLDINGS);
     expect(invalidated).toContain(QueryKeys.ASSET_DATA);
     expect(invalidated).toContain(QueryKeys.ACTIVITIES);
+  });
+
+  /**
+   * Sharpe and Sortino come with the performance results, measured against the
+   * rate when they are read; the rate travels in no request and no query key.
+   */
+  it("marks performance stale, not holdings or spending, when the risk-free rate changes", async () => {
+    vi.mocked(updateSettings).mockResolvedValue({
+      riskFreeRatePercent: "6.5",
+      onboardingCompleted: true,
+    } as Settings);
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useSettingsMutation(vi.fn(), vi.fn()), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ riskFreeRatePercent: "6.5" });
+    });
+
+    const invalidated = invalidate.mock.calls.flatMap((call) => call[0]?.queryKey ?? []);
+    expect(invalidated).toEqual(
+      expect.arrayContaining([QueryKeys.PERFORMANCE_HISTORY, QueryKeys.PERFORMANCE_SUMMARY]),
+    );
+    expect(invalidated).not.toContain(QueryKeys.HOLDINGS);
+    expect(invalidated).not.toContain(QueryKeys.SPENDING_TRANSACTIONS);
+  });
+
+  /**
+   * A read sent before the save can measure against the old rate and settle
+   * afterwards. Marking it stale alone would not refetch it: a first read with
+   * no data yet is joined, not restarted, and its result then counts as fresh.
+   */
+  it("drops a performance read still on its way when the risk-free rate changes", async () => {
+    vi.mocked(updateSettings).mockResolvedValue({
+      riskFreeRatePercent: "6.5",
+      onboardingCompleted: true,
+    } as Settings);
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    let finishOldRead!: (value: string) => void;
+    const read = vi
+      .fn<() => Promise<string>>()
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishOldRead = resolve;
+        }),
+      )
+      .mockResolvedValue("read at 6.5%");
+    const queryKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"];
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        history: useQuery({ queryKey, queryFn: read }),
+        mutation: useSettingsMutation(vi.fn(), vi.fn()),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await result.current.mutation.mutateAsync({ riskFreeRatePercent: "6.5" });
+    });
+    // The read sent before the save settles after it.
+    await act(async () => {
+      finishOldRead("read at 0%");
+    });
+
+    await waitFor(() => expect(result.current.history.data).toBe("read at 6.5%"));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("says a save is on its way to whoever asks, until it settles", async () => {
+    let finish!: () => void;
+    vi.mocked(updateSettings).mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve({ riskFreeRatePercent: "4", onboardingCompleted: true } as Settings);
+      }),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({ saving: useIsSavingSettings(), mutation: useSettingsMutation(vi.fn(), vi.fn()) }),
+      { wrapper },
+    );
+    expect(result.current.saving).toBe(false);
+
+    let mutation!: Promise<Settings>;
+    act(() => {
+      mutation = result.current.mutation.mutateAsync({ riskFreeRatePercent: "4" });
+    });
+    await waitFor(() => expect(result.current.saving).toBe(true));
+    await act(async () => {
+      finish();
+      await mutation;
+    });
+
+    await waitFor(() => expect(result.current.saving).toBe(false));
   });
 
   it("leaves spending caches alone for an unrelated setting", async () => {

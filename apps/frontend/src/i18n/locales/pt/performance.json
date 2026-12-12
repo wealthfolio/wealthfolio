@@ -231,23 +231,39 @@
     "days_other": "{{count}} dias",
     "not_recovered": "Ainda não",
     "ratios_title": "Rentabilidade por unidade de risco",
+    "rate": {
+      "title": "Taxa livre de risco",
+      "summary": "{{rate}} ao ano · {{currency}}",
+      "description": "Os índices de Sharpe e Sortino medem o retorno acima dessa taxa anual. Ela representa quanto o dinheiro em {{currency}} rende, por exemplo, em uma conta poupança ou em um depósito.",
+      "none": "Sem taxa",
+      "none_description": "Compara os retornos com 0%.",
+      "fixed": "Taxa anual fixa",
+      "fixed_description": "A mesma taxa vale para todos os dias. Os índices de Sharpe e Sortino não são exibidos para índices de referência em outras moedas.",
+      "label": "Taxa anual (%)",
+      "error": "Insira uma taxa anual maior que -100% e de no máximo 1000%, com até duas casas decimais."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rentabilidade anual por cada 1% de volatilidade",
+    "sharpe_desc_rate": "Rentabilidade anual acima da taxa livre de risco por cada 1% de volatilidade",
     "sortino": "Sortino",
     "sortino_desc": "Conta apenas as quedas",
+    "sortino_desc_rate": "Conta apenas quanto o retorno ficou abaixo da taxa livre de risco",
     "calmar": "Calmar",
     "calmar_desc": "Rentabilidade anual por cada 1% da maior queda",
     "more_return": "Mais rentabilidade",
     "more_volatility": "Mais volatilidade",
     "map_hint": "Quanto mais a linha tracejada sobe, maior a rentabilidade pelo risco assumido.",
-    "note": "Taxa sem risco de 0%. Mostrado a partir de um ano de histórico, quando pode ser calculado.",
+    "map_hint_rate": "A linha tracejada começa na taxa livre de risco. Quanto mais sobe, maior a rentabilidade pelo risco assumido.",
+    "note": "Os índices são mostrados a partir de um ano de histórico, quando podem ser calculados.",
     "unavailable": {
       "under_a_year": "Precisa de um ano de histórico",
       "incomplete_history": "Faltam alguns valores do período",
       "no_drawdown": "Nenhuma queda para medir",
       "no_volatility": "O valor não se moveu",
       "no_losses": "Nenhuma perda para medir",
-      "total_loss": "Não definido após uma perda de 100%"
+      "total_loss": "Não definido após uma perda de 100%",
+      "other_currency": "A taxa livre de risco se aplica à moeda base",
+      "none_below_risk_free": "Nenhum retorno abaixo da taxa livre de risco"
     }
   },
   "metric_info": {
@@ -263,7 +279,9 @@
     "holdings_volatility": "Volatilidade das variações do valor da conta. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos. Reflete a dimensão das oscilações do valor de mercado.",
     "holdings_max_drawdown": "Maior queda do valor da conta entre um pico e um mínimo. Baseia-se nas avaliações diárias sem ajustes por depósitos ou levantamentos.",
     "sharpe": "Índice de Sharpe: o retorno anual ponderado no tempo dividido pela volatilidade anual, com taxa livre de risco de 0%. Um valor mais alto significa mais retorno pelas altas e baixas assumidas.",
+    "sharpe_rate": "O índice de Sharpe é calculado subtraindo a taxa livre de risco de {{rate}} do retorno anual ponderado no tempo e dividindo o resultado pela volatilidade anual. Quanto maior o índice, maior o retorno em relação às oscilações assumidas.",
     "sortino": "Índice de Sortino: como o Sharpe, mas divide apenas pela volatilidade dos dias de perda, então as altas não contam como risco. Um valor mais alto significa mais retorno pelas quedas assumidas.",
+    "sortino_rate": "O índice de Sortino é calculado subtraindo a taxa livre de risco do retorno anual ponderado no tempo e dividindo o resultado pelo desvio negativo anualizado. Em cada período, mede-se quanto faltou para o retorno atingir a parcela da taxa livre de risco anual correspondente a esse período. Se o retorno atingir ou superar essa parcela, a diferença é zero. O desvio é obtido a partir da raiz quadrada da média dos quadrados dessas diferenças em todos os períodos. Quanto maior o índice, maior o retorno em relação a essas diferenças.",
     "calmar": "Índice de Calmar: o retorno anual ponderado no tempo dividido pela profundidade da pior queda do período. Um valor mais alto significa mais retorno pela queda mais profunda."
   },
   "compare_over_time": "Comparar o desempenho das contas ao longo do tempo",

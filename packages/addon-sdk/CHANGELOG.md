@@ -44,6 +44,20 @@ and this project adheres to
   scope could not be resolved to any account) leaves its `moneyWeighted` view
   empty with the reason code `BENCHMARK_REPLAY_UNAVAILABLE`; its `twr` view is
   still the price return.
+- `PerformanceRisk.riskFreeRate`: the yearly risk-free rate set for the base
+  currency when the risk figures were read (`0.065` for 6.5%); missing when none
+  is set, and `sharpeRatio` and `sortinoRatio` then measure against 0%. With a
+  rate, they measure the return above it, and Sortino's downside deviation is
+  taken below each period's share of it. With a rate set, a benchmark quoted in
+  another currency has no Sharpe or Sortino. It reports `OTHER_CURRENCY` when
+  its price return can be annualized and at least two return samples cover that
+  window. Otherwise its history's reason comes first: `UNDER_A_YEAR` for a short
+  window, `INCOMPLETE_HISTORY` for a single return or invalid closes that break
+  the samples. A Sortino that is otherwise available, with a nonzero rate and no
+  return below it, has the reason `NONE_BELOW_RISK_FREE`; with a fixed 0% it has
+  `NO_LOSSES`, as without a rate. `Settings.riskFreeRatePercent` is the rate as
+  saved, in percent with up to two decimals (`"6.5"`); updating it to `""`
+  removes it.
 
 ### Breaking
 

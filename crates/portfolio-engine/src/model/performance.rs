@@ -221,18 +221,24 @@ pub struct Risk {
     /// reported.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub calmar_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised volatility, with a zero
-    /// risk-free rate. The return is the compounded one reported beside it,
-    /// not the mean of the period returns, and the volatility is of log
-    /// returns, so it can be negative while the mean period return is
-    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// volatility. The return is the compounded one reported beside it, not
+    /// the mean of the period returns, and the volatility is of log returns,
+    /// so it can be negative while the mean period return is positive.
+    /// Absent, with Sortino, when a loss of 100% or more leaves the
     /// volatility without one of the returns.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub sharpe_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised downside deviation: losses
-    /// below zero only, the target a zero risk-free rate implies.
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// downside deviation: each period's shortfall below its share of the
+    /// risk-free rate (below zero without one).
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub sortino_ratio: Option<Decimal>,
+    /// The yearly rate of the `RiskFreeRate` the measurement was given, when
+    /// one is set; without one Sharpe and Sortino measure against 0%. A rate
+    /// for another currency is reported too, with the ratios withheld.
+    #[serde(default, with = "crate::model::decimal_serde::option")]
+    pub risk_free_rate: Option<Decimal>,
     /// Why each ratio above is absent. Set whenever the risk figures were
     /// computed and the ratio was not.
     #[serde(default)]
@@ -266,6 +272,13 @@ pub enum RatioNote {
     /// Sharpe and Sortino: a loss of 100% or more has no log return, so the
     /// deviations cannot include it.
     TotalLoss,
+    /// Sharpe and Sortino: the risk-free rate is set for another currency
+    /// than the series is in, so it says nothing about what cash in the
+    /// series' currency earns.
+    OtherCurrency,
+    /// Sortino with a nonzero risk-free rate: no return fell below its share
+    /// of it. A zero rate keeps `NoLosses`.
+    NoneBelowRiskFree,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

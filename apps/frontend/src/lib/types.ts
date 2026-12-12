@@ -1222,6 +1222,8 @@ export interface Settings {
   baseCurrency: string;
   /** Return method shown across the app; legacy "valueReturn" reads as money-weighted. */
   defaultReturnMetric: "twr" | "irr" | "valueReturn";
+  /** Yearly risk-free rate for the base currency, in percent ("6.5"); missing without one. */
+  riskFreeRatePercent?: string | null;
   timezone: string;
   onboardingCompleted: boolean;
   autoUpdateCheckEnabled: boolean;
@@ -1720,7 +1722,11 @@ export type RiskRatioNote =
   | "NO_DRAWDOWN"
   | "NO_VOLATILITY"
   | "NO_LOSSES"
-  | "TOTAL_LOSS";
+  | "TOTAL_LOSS"
+  /** The risk-free rate is set for the base currency, and the line is in another. */
+  | "OTHER_CURRENCY"
+  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
+  | "NONE_BELOW_RISK_FREE";
 
 export interface PerformanceRisk {
   volatility?: number | null;
@@ -1731,10 +1737,12 @@ export interface PerformanceRisk {
   drawdownDurationDays?: number | null;
   /** Yearly time-weighted return over the max drawdown; from one year of history. */
   calmarRatio?: number | null;
-  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  /** Yearly time-weighted return less the risk-free rate, over volatility. */
   sharpeRatio?: number | null;
-  /** Yearly time-weighted return over the volatility of the losses only. */
+  /** Yearly time-weighted return less the risk-free rate, over the downside deviation below each period's share of it. */
   sortinoRatio?: number | null;
+  /** Yearly risk-free rate set for the base currency when the risk figures were read (0.065 for 6.5%); missing without one. Sharpe and Sortino use it for a line in the base currency. */
+  riskFreeRate?: number | null;
   /** Why each ratio is missing, when the risk figures were computed. */
   calmarUnavailableReason?: RiskRatioNote | null;
   sharpeUnavailableReason?: RiskRatioNote | null;

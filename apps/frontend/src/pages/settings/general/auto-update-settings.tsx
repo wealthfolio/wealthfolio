@@ -38,10 +38,9 @@ export function AutoUpdateSettings() {
   const handleAutoUpdateToggle = (enabled: boolean) => {
     if (!settings) return;
 
-    updateSettingsMutation.mutate({
-      ...settings,
-      autoUpdateCheckEnabled: enabled,
-    });
+    // Only the switch: the settings read here can be older than a save still on
+    // its way, such as the risk-free rate, and would write that back.
+    updateSettingsMutation.mutate({ autoUpdateCheckEnabled: enabled });
   };
 
   if (!settings) {

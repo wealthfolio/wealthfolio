@@ -231,23 +231,39 @@
     "days_other": "{{count}} giorni",
     "not_recovered": "Non ancora",
     "ratios_title": "Rendimento per unità di rischio",
+    "rate": {
+      "title": "Tasso privo di rischio",
+      "summary": "{{rate}} annuo · {{currency}}",
+      "description": "Gli indici di Sharpe e Sortino misurano il rendimento oltre questo tasso annuo. È quanto può fruttare la liquidità in {{currency}}, ad esempio in un conto di risparmio o su un deposito.",
+      "none": "Nessun tasso",
+      "none_description": "Confronta i rendimenti con lo 0%.",
+      "fixed": "Tasso annuo fisso",
+      "fixed_description": "Si usa lo stesso tasso ogni giorno. Gli indici di Sharpe e Sortino non sono mostrati per i benchmark in altre valute.",
+      "label": "Tasso annuo (%)",
+      "error": "Inserisci un tasso annuo maggiore di -100% e non superiore al 1000%, con al massimo due cifre decimali."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rendimento annuo per ogni 1% di volatilità",
+    "sharpe_desc_rate": "Rendimento annuo oltre il tasso privo di rischio per ogni 1% di volatilità",
     "sortino": "Sortino",
     "sortino_desc": "Conta solo i ribassi",
+    "sortino_desc_rate": "Conta solo gli scostamenti al di sotto del tasso privo di rischio",
     "calmar": "Calmar",
     "calmar_desc": "Rendimento annuo per ogni 1% del ribasso massimo",
     "more_return": "Più rendimento",
     "more_volatility": "Più volatilità",
     "map_hint": "Più la linea tratteggiata sale, maggiore è il rendimento per il rischio assunto.",
-    "note": "Tasso privo di rischio 0%. Mostrato da un anno di storico, quando è calcolabile.",
+    "map_hint_rate": "La linea tratteggiata parte dal tasso privo di rischio. Più sale, maggiore è il rendimento per il rischio assunto.",
+    "note": "Gli indici sono mostrati da un anno di storico, quando è possibile calcolarli.",
     "unavailable": {
       "under_a_year": "Serve un anno di storico",
       "incomplete_history": "Mancano alcuni valori del periodo",
       "no_drawdown": "Nessun calo da misurare",
       "no_volatility": "Il valore non si è mosso",
       "no_losses": "Nessuna perdita da misurare",
-      "total_loss": "Non definito dopo una perdita del 100%"
+      "total_loss": "Non definito dopo una perdita del 100%",
+      "other_currency": "Il tasso privo di rischio si applica alla valuta base",
+      "none_below_risk_free": "Nessun rendimento inferiore al tasso privo di rischio"
     }
   },
   "metric_info": {
@@ -263,7 +279,9 @@
     "holdings_volatility": "Volatilità delle variazioni del valore del conto. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi. Riflette l’entità delle oscillazioni del valore di mercato.",
     "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi.",
     "sharpe": "Indice di Sharpe: il rendimento annuo ponderato nel tempo diviso per la volatilità annua, con un tasso privo di rischio dello 0%. Un valore più alto significa più rendimento per i rialzi e i ribassi subiti.",
+    "sharpe_rate": "L’indice di Sharpe si calcola sottraendo il tasso privo di rischio del {{rate}} dal rendimento annuo ponderato nel tempo e dividendo il risultato per la volatilità annua. Un valore più alto indica un rendimento maggiore a fronte delle oscillazioni subite.",
     "sortino": "Indice di Sortino: come Sharpe, ma divide solo per la volatilità dei giorni in perdita, quindi i rialzi non contano come rischio. Un valore più alto significa più rendimento per i ribassi subiti.",
+    "sortino_rate": "L’indice di Sortino si calcola sottraendo il tasso privo di rischio dal rendimento annuo ponderato nel tempo e dividendo il risultato per la deviazione al ribasso annualizzata. Per ogni periodo si misura di quanto il rendimento è inferiore alla quota del tasso annuo privo di rischio corrispondente a quel periodo. Se il rendimento raggiunge o supera tale quota, lo scostamento è zero. La deviazione si ricava dalla radice quadrata della media dei quadrati degli scostamenti di tutti i periodi. Un valore più alto indica un rendimento maggiore a fronte degli scostamenti subiti.",
     "calmar": "Indice di Calmar: il rendimento annuo ponderato nel tempo diviso per la profondità del calo peggiore del periodo. Un valore più alto significa più rendimento per il calo più profondo."
   },
   "compare_over_time": "Confronta l’andamento della performance dei conti",
