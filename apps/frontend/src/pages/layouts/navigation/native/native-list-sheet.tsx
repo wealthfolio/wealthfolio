@@ -114,10 +114,11 @@ export function NativeListSheet({
     return { ...content, icons: drawn };
   });
 
-  const present = useEffectEvent(async (isCancelled: () => boolean) => {
+  /** Whether it got as far as presenting the sheet. */
+  const present = useEffectEvent(async (isCancelled: () => boolean): Promise<boolean> => {
     const key = contentKey;
     const drawnContent = await drawContent();
-    if (isCancelled()) return;
+    if (isCancelled()) return false;
     await presentNativeSheet(
       {
         sheetId,
@@ -138,6 +139,7 @@ export function NativeListSheet({
       },
     );
     if (!isCancelled()) setShownKey(key);
+    return true;
   });
   const handleRowSelected = useEffectEvent((id: string) => {
     if (!isMountedRef.current) return;
@@ -158,12 +160,18 @@ export function NativeListSheet({
   useEffect(() => {
     let cancelled = false;
     isMountedRef.current = true;
-    const presentation = present(() => cancelled).catch((error: unknown) => giveUp(error));
+    const presentation = present(() => cancelled).catch((error: unknown) => {
+      giveUp(error);
+      return false;
+    });
+    // After it: one that is still on its way would miss its dismissal, and stay.
+    const dismiss = async () => {
+      if (await presentation) await dismissNativeSheet(sheetId);
+    };
     return () => {
       cancelled = true;
       isMountedRef.current = false;
-      // After it: one that is still on its way would miss its dismissal, and stay.
-      void presentation.then(() => dismissNativeSheet(sheetId)).catch(warn);
+      dismiss().catch(warn);
     };
   }, [sheetId]);
 

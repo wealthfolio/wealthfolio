@@ -45,11 +45,10 @@ final class NativeNavigationPlugin: Plugin {
   @objc public func setTabBar(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(TabBarArgs.self)
     DispatchQueue.main.async {
-      guard let tabBar = self.tabBar ?? self.makeTabBar() else {
+      guard let tabBar = self.makeTabBarIfNeeded() else {
         invoke.reject("There is no view to show the tab bar in")
         return
       }
-      self.tabBar = tabBar
       invoke.resolve(["height": Double(tabBar.show(args))])
     }
   }
@@ -66,18 +65,21 @@ final class NativeNavigationPlugin: Plugin {
   @objc public func setTabBarHidden(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(SetTabBarHiddenArgs.self)
     DispatchQueue.main.async {
-      self.tabBar?.setHiddenByWeb(args.hidden)
+      // Also before the bar has tabs, for it to stay hidden once it gets them.
+      self.makeTabBarIfNeeded()?.setHiddenByWeb(args.hidden)
       invoke.resolve()
     }
   }
 
-  private func makeTabBar() -> TabBarOverlay? {
+  private func makeTabBarIfNeeded() -> TabBarOverlay? {
+    if let tabBar { return tabBar }
     guard let host = manager.viewController?.view ?? webview?.superview else { return nil }
     let tabBar = TabBarOverlay(host: host)
     tabBar.onSelect = { [weak self] id in self?.events?.sendEvent("tabSelected", ["id": id]) }
     tabBar.onHeightChange = { [weak self] height in
       self?.events?.sendEvent("tabBarHeightChanged", ["height": Double(height)])
     }
+    self.tabBar = tabBar
     return tabBar
   }
 

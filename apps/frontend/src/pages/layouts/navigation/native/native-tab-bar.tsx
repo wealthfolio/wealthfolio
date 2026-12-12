@@ -2,7 +2,7 @@ import { selectNativeTab, setNativeTabBar, setNativeTabBarHidden } from "@/adapt
 import { useDirection } from "@wealthfolio/ui";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { drawIcon, toHexColor } from "./draw-icon";
-import { useContentOverTabBar } from "./use-content-over-tab-bar";
+import { useIsPopupOpen } from "./use-is-popup-open";
 
 export interface NativeTabBarItem {
   id: string;
@@ -37,10 +37,9 @@ export function NativeTabBar({
   onUnavailable,
 }: NativeTabBarProps) {
   const iconsRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | null>(null);
   const rtl = useDirection() === "rtl";
   const { dark, tint } = useAppearance(iconsRef);
-  const isCovered = useContentOverTabBar(height);
+  const isPopupOpen = useIsPopupOpen();
 
   // The native bar outlives this component, hidden: nothing it says after is for it.
   const isMountedRef = useRef(false);
@@ -48,9 +47,7 @@ export function NativeTabBar({
     if (isMountedRef.current) onSelect(id);
   });
   const changeHeight = useEffectEvent((next: number | null) => {
-    if (!isMountedRef.current) return;
-    setHeight(next);
-    onHeightChange?.(next);
+    if (isMountedRef.current) onHeightChange?.(next);
   });
   const giveUp = useEffectEvent((error: unknown) => {
     warn(error);
@@ -115,8 +112,8 @@ export function NativeTabBar({
   }, [selectedId]);
 
   useEffect(() => {
-    setNativeTabBarHidden(isCovered).catch((error: unknown) => giveUp(error));
-  }, [isCovered]);
+    setNativeTabBarHidden(isPopupOpen).catch((error: unknown) => giveUp(error));
+  }, [isPopupOpen]);
 
   return (
     <div ref={iconsRef} aria-hidden="true" className="text-foreground hidden">
