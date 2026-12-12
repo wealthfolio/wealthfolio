@@ -1129,6 +1129,269 @@ describe("AddonIframeManager", () => {
   });
 });
 
+describe("AddonIframeManager dialog backdrop", () => {
+  const routeLocation = { hash: "", params: {}, pathname: "/addons/test-addon", search: "" };
+  const frameBox = { height: 600, left: 240, top: 48, width: 800 };
+
+  beforeEach(() => {
+    resetAddonSandboxRuntimeAssetsForTest();
+    vi.stubGlobal("fetch", successfulRuntimeFetch());
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(() => {
+    document.getElementById("addon-sandbox-parking")?.remove();
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+  });
+
+  function createRouteContainer() {
+    const container = document.createElement("div");
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      ...frameBox,
+      bottom: frameBox.top + frameBox.height,
+      right: frameBox.left + frameBox.width,
+      x: frameBox.left,
+      y: frameBox.top,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(container);
+    return container;
+  }
+
+  // Boots a runtime, shows its route in a container and acknowledges the render.
+  async function startShownAddon(manager: AddonIframeManager) {
+    const starting = manager.startAddon(input);
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    const iframe = getSandboxFrame();
+    const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {});
+    dispatchFromSandbox(iframe, "bootstrapReady");
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "loadRuntime" }),
+        "*",
+      ),
+    );
+    dispatchFromSandbox(iframe, "ready", { runtimeProtocolVersion: 1 });
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "loadAddon" }), "*"),
+    );
+    dispatchFromSandbox(iframe, "loaded");
+    await starting;
+
+    const container = createRouteContainer();
+    manager.attachRoute(input.addonId, container);
+    manager.updateRoute(input.addonId, "main", routeLocation);
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "renderRoute" }),
+        "*",
+      ),
+    );
+    const renderRequest = postMessage.mock.calls
+      .map(([message]) => message as { type?: string; requestId?: string })
+      .find((message) => message.type === "renderRoute");
+    dispatchFromSandbox(iframe, "routeRendered", { requestId: renderRequest?.requestId });
+    await vi.waitFor(() => expect(iframe.style.visibility).toBe("visible"));
+    return { container, iframe, postMessage };
+  }
+
+  async function openDialog(iframe: HTMLIFrameElement, manager: AddonIframeManager) {
+    dispatchFromSandbox(iframe, "dialogState", { open: true });
+    await vi.waitFor(() => expect(manager.getDialogBackdrop(input.addonId)).not.toBeNull());
+  }
+
+  it("dims around the shown frame while the sandbox reports an open dialog", async () => {
+    const manager = new AddonIframeManager();
+    const listener = vi.fn();
+    manager.subscribeDialogBackdrop(listener);
+    const { iframe } = await startShownAddon(manager);
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+
+    await openDialog(iframe, manager);
+    expect(manager.getDialogBackdrop(input.addonId)).toEqual(frameBox);
+    expect(listener).toHaveBeenCalled();
+    // Snapshots stay one object while nothing changes (useSyncExternalStore).
+    expect(manager.getDialogBackdrop(input.addonId)).toBe(manager.getDialogBackdrop(input.addonId));
+
+    dispatchFromSandbox(iframe, "dialogState", { open: false });
+    await vi.waitFor(() => expect(manager.getDialogBackdrop(input.addonId)).toBeNull());
+    await manager.stopAllAddons();
+  });
+
+  it.each([
+    ["a string", { open: "true" }],
+    ["a number", { open: 1 }],
+    ["null", { open: null }],
+    ["no flag", {}],
+  ])("ignores a dialog state carrying %s", async (_label, payload) => {
+    const manager = new AddonIframeManager();
+    const { iframe } = await startShownAddon(manager);
+
+    dispatchFromSandbox(iframe, "dialogState", payload);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await manager.stopAllAddons();
+  });
+
+  it("ignores a dialog state with a wrong nonce or from another window", async () => {
+    const manager = new AddonIframeManager();
+    const { iframe } = await startShownAddon(manager);
+
+    dispatchFromSandbox(iframe, "dialogState", { open: true }, window);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          addonId: input.addonId,
+          channel: CHANNEL,
+          nonce: "wrong-nonce",
+          open: true,
+          type: "dialogState",
+        },
+        source: iframe.contentWindow,
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await manager.stopAllAddons();
+  });
+
+  it("stops dimming when the host navigates away from a dialog that never closes", async () => {
+    const manager = new AddonIframeManager();
+    const { container, iframe } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+
+    // The addon never reports the dialog closed; leaving the route is enough.
+    manager.detachRoute(input.addonId, container);
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+
+    // While its route is not shown, the addon cannot dim the host.
+    dispatchFromSandbox(iframe, "dialogState", { open: false });
+    dispatchFromSandbox(iframe, "dialogState", { open: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await manager.stopAllAddons();
+  });
+
+  it("lets a click on the veil drop it for good while the route stays shown", async () => {
+    const manager = new AddonIframeManager();
+    const { container, iframe, postMessage } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+    postMessage.mockClear();
+
+    manager.dismissDialogBackdrop(input.addonId);
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    // The addon's dialog is left alone.
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // Reporting the dialog closed and reopened cannot raise the veil again.
+    dispatchFromSandbox(iframe, "dialogState", { open: false });
+    dispatchFromSandbox(iframe, "dialogState", { open: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+
+    // A later visit to the route dims again while the dialog is still open.
+    manager.detachRoute(input.addonId, container);
+    manager.attachRoute(input.addonId, container);
+    expect(manager.getDialogBackdrop(input.addonId)).toEqual(frameBox);
+    await manager.stopAllAddons();
+  });
+
+  it("stops dimming as soon as the addon starts stopping", async () => {
+    const manager = new AddonIframeManager();
+    const { iframe } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+
+    // The disable acknowledgement is never sent, so teardown waits out its timeout.
+    const stopping = manager.stopAddon(input.addonId);
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    dispatchFromSandbox(iframe, "dialogState", { open: false });
+    dispatchFromSandbox(iframe, "dialogState", { open: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await stopping;
+  });
+
+  it("stops dimming when the addon crashes while loading again", async () => {
+    const manager = new AddonIframeManager();
+    const { iframe } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+
+    dispatchFromSandbox(iframe, "loadError", { error: "broken build" });
+    await vi.waitFor(() => expect(manager.hasRuntime(input.addonId)).toBe(false));
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+  });
+
+  it("stops dimming when the sandbox reloads, also once the route shows again", async () => {
+    const manager = new AddonIframeManager();
+    const { iframe, postMessage } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+
+    postMessage.mockClear();
+    dispatchFromSandbox(iframe, "ready", { runtimeProtocolVersion: 1 });
+    await vi.waitFor(() => expect(manager.getDialogBackdrop(input.addonId)).toBeNull());
+
+    // The reloaded document has no dialog open: showing the route again must
+    // not bring back the backdrop of the document it replaced.
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "loadAddon" }), "*"),
+    );
+    dispatchFromSandbox(iframe, "loaded");
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "renderRoute" }),
+        "*",
+      ),
+    );
+    const requestId = postMessage.mock.calls
+      .map(([message]) => message as { type?: string; requestId?: string })
+      .find((message) => message.type === "renderRoute")?.requestId;
+    dispatchFromSandbox(iframe, "routeRendered", { requestId });
+    await vi.waitFor(() => expect(iframe.style.visibility).toBe("visible"));
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await manager.stopAllAddons();
+  });
+
+  it("stops dimming when the shown route fails to render", async () => {
+    const manager = new AddonIframeManager();
+    const { iframe, postMessage } = await startShownAddon(manager);
+    await openDialog(iframe, manager);
+
+    postMessage.mockClear();
+    manager.updateRoute(input.addonId, "other", { ...routeLocation, pathname: "/addons/x" });
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "renderRoute" }),
+        "*",
+      ),
+    );
+    const requestId = (postMessage.mock.calls[0][0] as { requestId?: string }).requestId;
+    dispatchFromSandbox(iframe, "routeRenderError", { error: "boom", requestId });
+
+    await vi.waitFor(() => expect(manager.getDialogBackdrop(input.addonId)).toBeNull());
+
+    // Retrying renders cold behind the skeleton: the frame is laid out but
+    // hidden, so the host must not dim around it yet.
+    manager.retryRoute(input.addonId);
+    expect(iframe.style.visibility).toBe("hidden");
+    expect(manager.getDialogBackdrop(input.addonId)).toBeNull();
+    await manager.stopAllAddons();
+  });
+});
+
 describe("ALLOWED_API_METHODS", () => {
   // `events.*` is brokered through the separate three-level ALLOWED_EVENT_METHODS
   // set and exercised elsewhere — not a gap in this one.
