@@ -1,4 +1,4 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddonIframeRoute } from "./addon-iframe-route";
 
@@ -16,7 +16,25 @@ vi.mock("react-router-dom", () => ({
 
 const IDLE_STATUS = { status: "idle" as const };
 
+const dialogBackdropStore = vi.hoisted(() => {
+  let box: { left: number; top: number; width: number; height: number } | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => box,
+    set: (next: typeof box) => {
+      box = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+
 const manager = vi.hoisted(() => ({
+  getDialogBackdrop: vi.fn(() => dialogBackdropStore.get()),
+  subscribeDialogBackdrop: dialogBackdropStore.subscribe,
   hasRuntime: vi.fn<() => boolean>(() => true),
   attachRoute: vi.fn(),
   detachRoute: vi.fn(),
@@ -160,5 +178,68 @@ describe("AddonIframeRoute self-healing", () => {
     await waitFor(() =>
       expect(activateView.mock.calls.length).toBeGreaterThan(activationsAfterMount),
     );
+  });
+});
+
+describe("AddonIframeRoute dialog backdrop", () => {
+  const box = { height: 600, left: 240, top: 48, width: 800 };
+  const findVeil = () => document.body.querySelector("[data-addon-dialog-backdrop]");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    manager.hasRuntime.mockReturnValue(true);
+    manager.getRouteStatus.mockReturnValue(IDLE_STATUS);
+    activateView.mockResolvedValue(true);
+    activationEpochStore.reset();
+    dialogBackdropStore.set(null);
+  });
+
+  it("dims the whole window like a host dialog, leaving the frame uncovered", async () => {
+    const { container } = render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
+    await waitFor(() => expect(manager.attachRoute).toHaveBeenCalled());
+    expect(findVeil()).toBeNull();
+
+    act(() => dialogBackdropStore.set(box));
+
+    const veil = findVeil() as HTMLElement | null;
+    expect(veil).not.toBeNull();
+    // Portaled to the document so it covers the sidebar, not just the route.
+    expect(container.contains(veil)).toBe(false);
+    expect(manager.getDialogBackdrop).toHaveBeenCalledWith("test-addon");
+    expect(veil?.className).toContain("fixed inset-0");
+    expect(veil?.className).toContain("z-50 bg-black/10");
+    expect(veil?.className).toContain("backdrop-blur-xs");
+    expect(veil?.getAttribute("aria-hidden")).toBe("true");
+    expect(veil?.style.clipPath).toBe(
+      "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 240px 48px, 1040px 48px, 1040px 648px, 240px 648px, 240px 48px)",
+    );
+
+    act(() => dialogBackdropStore.set(null));
+    expect(findVeil()).toBeNull();
+  });
+
+  it("ignores clicks on the veil", async () => {
+    render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
+    await waitFor(() => expect(manager.attachRoute).toHaveBeenCalled());
+    act(() => dialogBackdropStore.set(box));
+
+    fireEvent.click(findVeil()!);
+
+    expect(findVeil()).not.toBeNull();
+    expect(manager.detachRoute).not.toHaveBeenCalled();
+    expect(manager.retryRoute).not.toHaveBeenCalled();
+  });
+
+  it("drops the veil when the route unmounts, as on navigation or profile lock", async () => {
+    const { unmount } = render(<AddonIframeRoute addonId="test-addon" routeId="test" />);
+    await waitFor(() => expect(manager.attachRoute).toHaveBeenCalled());
+    act(() => dialogBackdropStore.set(box));
+    expect(findVeil()).not.toBeNull();
+
+    // The addon never reports its dialog closed.
+    unmount();
+
+    expect(findVeil()).toBeNull();
+    expect(manager.detachRoute).toHaveBeenCalledWith("test-addon", expect.any(HTMLElement));
   });
 });

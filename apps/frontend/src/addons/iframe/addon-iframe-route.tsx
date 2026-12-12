@@ -1,8 +1,13 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useParams } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { activationCoordinator } from "@/addons/activation-coordinator";
-import { addonIframeManager, type AddonRouteRenderStatus } from "./addon-iframe-manager";
+import {
+  addonIframeManager,
+  type AddonDialogBackdrop,
+  type AddonRouteRenderStatus,
+} from "./addon-iframe-manager";
 import { useTranslation } from "react-i18next";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 
@@ -27,6 +32,11 @@ export function AddonIframeRoute({ addonId, routeId }: AddonIframeRouteProps) {
     activationCoordinator.subscribeToActivationEpoch,
     activationCoordinator.getPublishedActivationEpoch,
     activationCoordinator.getPublishedActivationEpoch,
+  );
+  const dialogBackdrop = useSyncExternalStore(
+    addonIframeManager.subscribeDialogBackdrop,
+    () => addonIframeManager.getDialogBackdrop(addonId),
+    () => null,
   );
 
   // Mount: ensure the addon runtime is activated (lazy addons boot here on
@@ -140,7 +150,35 @@ export function AddonIframeRoute({ addonId, routeId }: AddonIframeRouteProps) {
       {isError ? (
         <AddonRouteError addonId={addonId} error={errorMessage} onRetry={handleRetry} />
       ) : null}
+      {dialogBackdrop
+        ? createPortal(<AddonDialogBackdropVeil box={dialogBackdrop} />, document.body)
+        : null}
     </div>
+  );
+}
+
+// Dims the host while the addon shows a modal dialog, like the host's own
+// dialog backdrop. The addon's backdrop already covers its frame, so the veil
+// leaves a hole there: the frame stays reachable and is not dimmed twice.
+// Clicks on the veil are ignored; they never close the addon's dialog.
+// The box is in viewport coordinates, which have no reading direction.
+function AddonDialogBackdropVeil({ box }: { box: AddonDialogBackdrop }) {
+  const right = box.left + box.width;
+  const bottom = box.top + box.height;
+  const hole = [
+    `${box.left}px ${box.top}px`,
+    `${right}px ${box.top}px`,
+    `${right}px ${bottom}px`,
+    `${box.left}px ${bottom}px`,
+    `${box.left}px ${box.top}px`,
+  ].join(", ");
+  return (
+    <div
+      aria-hidden="true"
+      data-addon-dialog-backdrop=""
+      className="animate-in fade-in-0 fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs"
+      style={{ clipPath: `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole})` }}
+    />
   );
 }
 

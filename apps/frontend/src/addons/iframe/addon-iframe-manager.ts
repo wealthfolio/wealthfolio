@@ -65,6 +65,14 @@ export type AddonRouteRenderStatus =
 
 type AddonRouteStatusListener = (status: AddonRouteRenderStatus) => void;
 
+/** Viewport box of an addon frame whose open dialog the host dims around. */
+export interface AddonDialogBackdrop {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export interface AddonRuntimeHandle {
   disable(): Promise<void>;
 }
@@ -81,6 +89,10 @@ interface Runtime {
   api: unknown;
   activeContainer?: HTMLElement;
   containerResizeObserver?: ResizeObserver;
+  /** Last frame box shown on screen; kept as one object while it is unchanged. */
+  frameBox?: AddonDialogBackdrop;
+  /** Whether the sandbox reports an open modal dialog. */
+  dialogOpen: boolean;
   activeRoute?: {
     location: AddonRouteLocation;
     routeId: string;
@@ -128,6 +140,7 @@ interface SandboxMessage {
   exchangeMic?: string;
   instrumentType?: string;
   assetId?: string;
+  open?: unknown;
 }
 
 function createNonce() {
@@ -485,6 +498,7 @@ export class AddonIframeManager {
   private themeObserver?: MutationObserver;
   private themeUpdateFrame?: number;
   private localizationUnsubscribe?: () => void;
+  private dialogBackdropListeners = new Set<() => void>();
 
   async startAddon(input: StartAddonInput): Promise<AddonRuntimeHandle> {
     if (input.isCurrent?.() === false) {
@@ -543,6 +557,7 @@ export class AddonIframeManager {
         assets: new Map((input.assets ?? []).map((asset) => [asset.id, asset])),
         assetLoads: new Map(),
         code: input.code,
+        dialogOpen: false,
         files: input.files ?? [],
         iframe,
         isLoaded: false,
@@ -655,6 +670,36 @@ export class AddonIframeManager {
     };
   }
 
+  /**
+   * The box to dim around while this addon's route shows an open dialog, or
+   * null. Only a frame that is attached, rendered and visible qualifies, so a
+   * hidden route, a failed render or a stopped addon never dims the host.
+   */
+  getDialogBackdrop(addonId: string): AddonDialogBackdrop | null {
+    const runtime = this.runtimes.get(addonId);
+    if (
+      !runtime?.dialogOpen ||
+      !runtime.activeContainer ||
+      runtime.iframe.style.visibility !== "visible"
+    ) {
+      return null;
+    }
+    return runtime.frameBox ?? null;
+  }
+
+  subscribeDialogBackdrop = (listener: () => void) => {
+    this.dialogBackdropListeners.add(listener);
+    return () => {
+      this.dialogBackdropListeners.delete(listener);
+    };
+  };
+
+  private notifyDialogBackdrop() {
+    for (const listener of this.dialogBackdropListeners) {
+      listener();
+    }
+  }
+
   retryRoute(addonId: string) {
     const runtime = this.runtimes.get(addonId);
     if (runtime) {
@@ -731,6 +776,8 @@ export class AddonIframeManager {
 
   private async stopRuntime(runtime: Runtime) {
     this.clearLoadTimeout(runtime);
+    runtime.dialogOpen = false;
+    this.notifyDialogBackdrop();
     cancelAddonExternalUrlConfirmation(runtime.addonId);
     cancelAddonRedirectFlow(runtime.addonId);
     runtime.activeRouteRequestId = undefined;
@@ -798,7 +845,9 @@ export class AddonIframeManager {
     runtime.lastRenderedRouteKey = undefined;
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
+    runtime.dialogOpen = false;
     runtime.iframe.style.visibility = "hidden";
+    this.notifyDialogBackdrop();
     await this.clearSubscriptions(runtime);
     clearAddonRegistrations(runtime.addonId);
   }
@@ -857,6 +906,8 @@ export class AddonIframeManager {
       visibility: "hidden",
       width: "0",
     });
+    runtime.frameBox = undefined;
+    this.notifyDialogBackdrop();
   }
 
   private hideFailedRoute(runtime: Runtime) {
@@ -886,6 +937,17 @@ export class AddonIframeManager {
       top: `${rect.top}px`,
       width: `${width}px`,
     });
+    const box = runtime.frameBox;
+    if (
+      box?.left !== rect.left ||
+      box.top !== rect.top ||
+      box.width !== width ||
+      box.height !== height
+    ) {
+      runtime.frameBox =
+        width > 0 && height > 0 ? { height, left: rect.left, top: rect.top, width } : undefined;
+    }
+    this.notifyDialogBackdrop();
   }
 
   private ensureListener() {
@@ -1012,6 +1074,9 @@ export class AddonIframeManager {
           break;
         case "router.remove":
           this.handleRouterRemove(runtime, message);
+          break;
+        case "dialogState":
+          this.handleDialogState(runtime, message);
           break;
         default:
           break;
@@ -1184,6 +1249,20 @@ export class AddonIframeManager {
     }
     removeAddonRoute(runtime.addonId, message.routeId);
     this.respond(runtime, message.requestId, true, undefined);
+  }
+
+  // A display flag only: the host dims its own UI around the frame while the
+  // addon shows a modal dialog. Anything but a boolean is ignored, and a
+  // stopping addon cannot raise it again.
+  private handleDialogState(runtime: Runtime, message: SandboxMessage) {
+    if (typeof message.open !== "boolean" || runtime.stopPromise !== undefined) {
+      return;
+    }
+    if (runtime.dialogOpen === message.open) {
+      return;
+    }
+    runtime.dialogOpen = message.open;
+    this.notifyDialogBackdrop();
   }
 
   private handleRouteRendered(runtime: Runtime, message: SandboxMessage) {

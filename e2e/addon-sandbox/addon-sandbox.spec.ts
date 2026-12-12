@@ -668,3 +668,121 @@ test("follows the host's reading direction, including a live switch", async ({ b
     { document: "ltr", context: "ltr", amount: "-$1.00" },
   ]);
 });
+
+const DIALOG_ADDON_CODE = `
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@wealthfolio/ui";
+
+function DialogProbe() {
+  const [open, setOpen] = React.useState(true);
+  React.useEffect(() => {
+    const close = (event) => {
+      if (event.source === parent && event.data?.type === "closeProbeDialog") setOpen(false);
+    };
+    window.addEventListener("message", close);
+    return () => window.removeEventListener("message", close);
+  }, []);
+  return React.createElement(
+    Dialog,
+    { open, onOpenChange: setOpen },
+    React.createElement(
+      DialogContent,
+      null,
+      React.createElement(DialogTitle, null, "Probe"),
+      React.createElement(DialogDescription, null, "Private account details"),
+    ),
+  );
+}
+
+export function enable(context) {
+  createRoot(context.ui.root).render(React.createElement(DialogProbe));
+}
+`;
+
+test("tells the host, as a bare flag, while an addon dialog is open", async ({ baseURL, page }) => {
+  const harnessUrl = new URL("/__addon-sandbox-dialog-test__", baseURL).toString();
+  await page.route(harnessUrl, (route) =>
+    route.fulfill({
+      body: HARNESS_HTML,
+      contentType: "text/html",
+    }),
+  );
+  await page.goto(harnessUrl);
+
+  const reports = await page.evaluate(async (addonCode) => {
+    const addonId = "sandbox-dialog-test";
+    const channel = "wealthfolio:addon-sandbox:v1";
+    const nonce = crypto.randomUUID();
+    const [script, stylesheet, sandboxHtml] = await Promise.all([
+      fetch("/__generated__/addon-sandbox-runtime.js").then((response) => response.blob()),
+      fetch("/__generated__/addon-sandbox-runtime.css").then((response) => response.blob()),
+      fetch("/addon-sandbox.html").then((response) => response.text()),
+    ]);
+
+    return new Promise<unknown[]>((resolve, reject) => {
+      const iframe = document.createElement("iframe");
+      iframe.setAttribute("sandbox", "allow-scripts");
+      // Wide enough for the desktop dialog rather than the mobile sheet.
+      Object.assign(iframe.style, { height: "768px", width: "1024px" });
+      iframe.name = new URLSearchParams({
+        addonId,
+        hostBaseUrl: new URL("/", window.location.href).toString(),
+        locale: "en-US",
+        uiLocale: "en",
+        nonce,
+      }).toString();
+      iframe.srcdoc = sandboxHtml;
+      const seen: unknown[] = [];
+      const timer = window.setTimeout(
+        () => reject(new Error(`Dialog state was not reported twice: ${JSON.stringify(seen)}`)),
+        15_000,
+      );
+      const post = (type: string, payload: Record<string, unknown> = {}) => {
+        iframe.contentWindow?.postMessage({ addonId, channel, nonce, type, ...payload }, "*");
+      };
+      window.addEventListener("message", function onMessage(event) {
+        const message = event.data;
+        if (event.source !== iframe.contentWindow || message?.addonId !== addonId) return;
+        if (message.type === "bootstrapReady") {
+          post("loadRuntime", { protocolVersion: 1, script, stylesheet });
+        } else if (message.type === "ready") {
+          post("loadAddon", {
+            code: addonCode,
+            localization: { locale: "en-US", uiLocale: "en" },
+          });
+        } else if (message.type === "dialogState") {
+          seen.push(message);
+          if (seen.length === 1) {
+            iframe.contentWindow?.postMessage({ type: "closeProbeDialog" }, "*");
+          } else {
+            window.clearTimeout(timer);
+            window.removeEventListener("message", onMessage);
+            resolve(seen);
+          }
+        } else if (message.type === "loadError") {
+          reject(new Error(`${message.phase || "load"}: ${message.error || "unknown error"}`));
+        }
+      });
+      document.body.appendChild(iframe);
+    });
+  }, DIALOG_ADDON_CODE);
+
+  // Only the flag crosses to the host, never the dialog's content.
+  expect(reports).toEqual([
+    {
+      addonId: "sandbox-dialog-test",
+      channel: "wealthfolio:addon-sandbox:v1",
+      nonce: expect.any(String),
+      open: true,
+      type: "dialogState",
+    },
+    {
+      addonId: "sandbox-dialog-test",
+      channel: "wealthfolio:addon-sandbox:v1",
+      nonce: expect.any(String),
+      open: false,
+      type: "dialogState",
+    },
+  ]);
+});
