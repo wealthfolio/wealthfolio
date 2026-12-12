@@ -10,8 +10,8 @@ description = "get_holdings / get_performance / search_activities / etc."
 # ----------------------------------------------------------------------------
 
 [[case]]
-id = "holdings_total_uses_total_account_id"
-description = "Asking 'show me my holdings' without account → accountId='TOTAL'"
+id = "holdings_total_omits_account_id"
+description = "Asking 'show me my holdings' without account → get_holdings with no accountId"
 prompt = "Show me my holdings"
 severity = "P1"
 tags = ["smoke", "data"]
@@ -19,7 +19,7 @@ tags = ["smoke", "data"]
 [[case.expected_tools]]
 name = "get_holdings"
 [case.expected_tools.args]
-accountId = "TOTAL"
+accountId = "absent_or_empty"
 
 # ----------------------------------------------------------------------------
 
