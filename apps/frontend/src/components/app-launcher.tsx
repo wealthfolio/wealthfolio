@@ -156,7 +156,11 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
       // Prevent browser's default Cmd/Ctrl+K and Cmd/Ctrl+P behavior
       event.preventDefault();
       event.stopPropagation();
-      setNativeSheetUnavailable(false);
+      if (nativeSheetUnavailable) {
+        // The native sheet is tried again. Its search field always starts empty.
+        setNativeSheetUnavailable(false);
+        setSearch("");
+      }
       setOpen((prev) => !prev);
     };
 
@@ -165,7 +169,7 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, []);
+  }, [nativeSheetUnavailable]);
 
   useEffect(() => {
     setOpen(false);

@@ -4,6 +4,10 @@ import UIKit
 // What the web app sends. The same shapes are typed in
 // `apps/frontend/src/adapters/types.ts`; colours are #rrggbbaa, icons base64 PNGs at 3x.
 
+struct ListenArgs: Decodable {
+  let onEvent: Channel
+}
+
 struct TabBarArgs: Decodable {
   let tabs: [TabArgs]
   let selectedId: String?
@@ -11,8 +15,6 @@ struct TabBarArgs: Decodable {
   let dark: Bool
   /// The colour of the icons.
   let tint: String?
-  /// Gets {type: "selected", id} and {type: "heightChanged", height}.
-  let onEvent: Channel
 }
 
 struct TabArgs: Decodable {
@@ -48,9 +50,6 @@ struct PresentSheetArgs: Decodable {
   /// The app's text size, as a multiple of the default.
   let textScale: CGFloat
   let colors: SheetColorsArgs
-  /// Gets {type: "rowSelected", id}, {type: "searchChanged", text} and
-  /// {type: "dismissed"}.
-  let onEvent: Channel
 }
 
 struct UpdateSheetArgs: Decodable {

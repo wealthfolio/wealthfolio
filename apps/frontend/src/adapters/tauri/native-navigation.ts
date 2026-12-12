@@ -10,27 +10,61 @@ import type {
   NativeTabBarHandlers,
 } from "../types";
 
-type TabBarEvent = { type: "selected"; id: string } | { type: "heightChanged"; height: number };
+type NativeEvent =
+  | { type: "tabSelected"; id: string }
+  | { type: "tabBarHeightChanged"; height: number }
+  | { type: "sheetRowSelected"; sheetId: string; id: string }
+  | { type: "sheetSearchChanged"; sheetId: string; text: string }
+  | { type: "sheetDismissed"; sheetId: string };
 
-type SheetEvent =
-  | { type: "rowSelected"; id: string }
-  | { type: "searchChanged"; text: string }
-  | { type: "dismissed" };
+let tabBarHandlers: NativeTabBarHandlers | null = null;
+const sheetHandlers = new Map<string, NativeSheetHandlers>();
+
+function handleEvent(event: NativeEvent) {
+  switch (event.type) {
+    case "tabSelected":
+      tabBarHandlers?.onSelected(event.id);
+      break;
+    case "tabBarHeightChanged":
+      tabBarHandlers?.onHeightChanged(event.height);
+      break;
+    case "sheetRowSelected":
+      sheetHandlers.get(event.sheetId)?.onRowSelected(event.id);
+      break;
+    case "sheetSearchChanged":
+      sheetHandlers.get(event.sheetId)?.onSearchChanged(event.text);
+      break;
+    case "sheetDismissed":
+      sheetHandlers.get(event.sheetId)?.onDismissed();
+      sheetHandlers.delete(event.sheetId);
+      break;
+  }
+}
+
+let listening: Promise<void> | null = null;
+
+/** Opens the events' channel, once: Tauri never lets go of a channel that it was sent. */
+function listen(): Promise<void> {
+  listening ??= invoke<void>("plugin:native-navigation|listen", {
+    onEvent: new Channel<NativeEvent>(handleEvent),
+  }).catch((error: unknown) => {
+    listening = null;
+    throw error;
+  });
+  return listening;
+}
 
 /**
  * Shows the tab bar with these tabs. Resolves with its height in CSS pixels. The
  * handlers replace those of an earlier call.
  */
-export const setNativeTabBar = (
+export const setNativeTabBar = async (
   config: NativeTabBarConfig,
   handlers: NativeTabBarHandlers,
 ): Promise<{ height: number }> => {
-  // A channel counts its messages from each call it is sent with, so it can't be reused.
-  const onEvent = new Channel<TabBarEvent>((event) => {
-    if (event.type === "selected") handlers.onSelected(event.id);
-    else handlers.onHeightChanged(event.height);
-  });
-  return invoke("plugin:native-navigation|set_tab_bar", { ...config, onEvent });
+  tabBarHandlers = handlers;
+  await listen();
+  return invoke("plugin:native-navigation|set_tab_bar", { ...config });
 };
 
 /** Marks the current route's tab, or none. */
@@ -41,16 +75,18 @@ export const setNativeTabBarHidden = (hidden: boolean): Promise<void> =>
   invoke("plugin:native-navigation|set_tab_bar_hidden", { hidden });
 
 /** Rejects if the sheet can't be presented, for the caller to show a web one. */
-export const presentNativeSheet = (
+export const presentNativeSheet = async (
   config: NativeSheetConfig,
   handlers: NativeSheetHandlers,
 ): Promise<void> => {
-  const onEvent = new Channel<SheetEvent>((event) => {
-    if (event.type === "rowSelected") handlers.onRowSelected(event.id);
-    else if (event.type === "searchChanged") handlers.onSearchChanged(event.text);
-    else handlers.onDismissed();
-  });
-  return invoke("plugin:native-navigation|present_sheet", { ...config, onEvent });
+  sheetHandlers.set(config.sheetId, handlers);
+  try {
+    await listen();
+    await invoke("plugin:native-navigation|present_sheet", { ...config });
+  } catch (error) {
+    sheetHandlers.delete(config.sheetId);
+    throw error;
+  }
 };
 
 /** Replaces the rows of a sheet, if it is still shown. */
