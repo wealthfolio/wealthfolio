@@ -4,8 +4,11 @@ import UIKit
 import WebKit
 
 /// UIKit navigation over the web app: a tab bar and list sheets. The commands below are
-/// called from `apps/frontend/src/adapters/tauri/native-navigation.ts`, which also
-/// listens to the events.
+/// called from `apps/frontend/src/adapters/tauri/native-navigation.ts`.
+///
+/// Events go to the channel that came with the command. Tauri's plugin listeners would
+/// not do: commands that add and remove them run on another queue than UIKit's events,
+/// on the same unguarded dictionary.
 final class NativeNavigationPlugin: Plugin {
   private weak var webview: WKWebView?
   private var tabBar: TabBarOverlay?
@@ -26,8 +29,7 @@ final class NativeNavigationPlugin: Plugin {
   // MARK: Tab bar
 
   /// Shows the tab bar with these tabs, and answers with its height, for the web app to
-  /// keep its content clear of it. Events: `tabSelected` {id} and
-  /// `tabBarHeightChanged` {height}.
+  /// keep its content clear of it.
   @objc public func setTabBar(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(TabBarArgs.self)
     DispatchQueue.main.async {
@@ -36,6 +38,8 @@ final class NativeNavigationPlugin: Plugin {
         return
       }
       self.tabBar = tabBar
+      tabBar.onSelect = { args.onEvent.sendEvent("selected", ["id": $0]) }
+      tabBar.onHeightChange = { args.onEvent.sendEvent("heightChanged", ["height": Double($0)]) }
       invoke.resolve(["height": Double(tabBar.show(args))])
     }
   }
@@ -59,20 +63,11 @@ final class NativeNavigationPlugin: Plugin {
 
   private func makeTabBar() -> TabBarOverlay? {
     guard let host = manager.viewController?.view ?? webview?.superview else { return nil }
-    let tabBar = TabBarOverlay(host: host)
-    tabBar.onSelect = { [weak self] id in
-      self?.trigger("tabSelected", data: ["id": id] as JSObject)
-    }
-    tabBar.onHeightChange = { [weak self] height in
-      self?.trigger("tabBarHeightChanged", data: ["height": Double(height)] as JSObject)
-    }
-    return tabBar
+    return TabBarOverlay(host: host)
   }
 
   // MARK: Sheets
 
-  /// Presents a list sheet. Its events carry its `sheetId`: `sheetRowSelected` {id},
-  /// `sheetSearchChanged` {text} and `sheetDismissed`.
   @objc public func presentSheet(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(PresentSheetArgs.self)
     DispatchQueue.main.async {
@@ -81,9 +76,7 @@ final class NativeNavigationPlugin: Plugin {
         invoke.reject("The sheet can't be presented now")
         return
       }
-      let sheet = ListSheetController(args: args) { [weak self] event in
-        self?.send(event, of: args.sheetId)
-      }
+      let sheet = ListSheetController(args: args)
       self.sheet = sheet
       presenter.present(sheet, animated: true)
       invoke.resolve()
@@ -112,17 +105,6 @@ final class NativeNavigationPlugin: Plugin {
 
   private func sheet(withId id: String) -> ListSheetController? {
     sheet?.sheetId == id ? sheet : nil
-  }
-
-  private func send(_ event: ListSheetController.Event, of sheetId: String) {
-    switch event {
-    case .rowSelected(let id):
-      trigger("sheetRowSelected", data: ["sheetId": sheetId, "id": id] as JSObject)
-    case .searchChanged(let text):
-      trigger("sheetSearchChanged", data: ["sheetId": sheetId, "text": text] as JSObject)
-    case .dismissed:
-      trigger("sheetDismissed", data: ["sheetId": sheetId] as JSObject)
-    }
   }
 }
 

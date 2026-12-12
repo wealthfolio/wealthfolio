@@ -1,10 +1,8 @@
 import {
   dismissNativeSheet,
-  listenNativeSheet,
   presentNativeSheet,
   updateNativeSheet,
   type NativeSheetContent,
-  type UnlistenFn,
 } from "@/adapters";
 import { useDirection } from "@wealthfolio/ui";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
@@ -19,6 +17,8 @@ export interface NativeListSheetRow {
   iconKey?: string;
   /** The icon is a profile avatar, which keeps its colours. */
   isAvatar?: boolean;
+  /** A dot on the icon, in the theme's colour for it. */
+  badge?: "warning" | "error";
   /** The current destination. */
   isActive?: boolean;
   isDisabled?: boolean;
@@ -43,7 +43,7 @@ interface NativeListSheetProps {
   showsChevrons?: boolean;
   /** The sheet is gone, however it was closed. */
   onClose: () => void;
-  /** The sheet can't be presented: show a web one instead. */
+  /** The sheet doesn't work: show a web one instead. */
   onUnavailable: () => void;
 }
 
@@ -69,6 +69,9 @@ export function NativeListSheet({
   const rtl = useDirection() === "rtl";
   // What the open sheet shows, or null before it opens.
   const [shownKey, setShownKey] = useState<string | null>(null);
+  const isUpdatingRef = useRef(false);
+  // The sheet outlives this component while it slides away: nothing it says then is for it.
+  const isMountedRef = useRef(false);
 
   const rows = sections.flatMap((section) => section.rows);
   const icons = new Map(
@@ -85,6 +88,7 @@ export function NativeListSheet({
           subtitle: row.subtitle,
           iconKey: row.icon ? (row.iconKey ?? row.id) : undefined,
           isAvatar: row.isAvatar ?? false,
+          badge: row.badge,
           isActive: row.isActive ?? false,
           isDisabled: row.isDisabled ?? false,
           accessibilityLabel: row.accessibilityLabel,
@@ -111,69 +115,63 @@ export function NativeListSheet({
     const key = contentKey;
     const drawnContent = await drawContent();
     if (isCancelled()) return;
-    await presentNativeSheet({
-      sheetId,
-      title,
-      closeLabel,
-      content: drawnContent,
-      search: search && { placeholder: search.placeholder, emptyText: search.emptyText },
-      showsChevrons,
-      rtl,
-      dark: document.documentElement.classList.contains("dark"),
-      textScale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16,
-      colors: readColors(colorsRef.current!),
-    });
+    await presentNativeSheet(
+      {
+        sheetId,
+        title,
+        closeLabel,
+        content: drawnContent,
+        search: search && { placeholder: search.placeholder, emptyText: search.emptyText },
+        showsChevrons,
+        rtl,
+        dark: document.documentElement.classList.contains("dark"),
+        textScale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16,
+        colors: readColors(colorsRef.current!),
+      },
+      {
+        onRowSelected: (id) => handleRowSelected(id),
+        onSearchChanged: (text) => handleSearchChanged(text),
+        onDismissed: () => handleDismissed(),
+      },
+    );
     if (!isCancelled()) setShownKey(key);
   });
   const handleRowSelected = useEffectEvent((id: string) => {
-    rows.find((row) => row.id === id)?.onSelect?.();
+    if (isMountedRef.current) rows.find((row) => row.id === id)?.onSelect?.();
   });
-  const handleSearchChanged = useEffectEvent((text: string) => search?.onChange(text));
-  const handleDismissed = useEffectEvent(() => onClose());
+  const handleSearchChanged = useEffectEvent((text: string) => {
+    if (isMountedRef.current) search?.onChange(text);
+  });
+  const handleDismissed = useEffectEvent(() => {
+    if (isMountedRef.current) onClose();
+  });
   const giveUp = useEffectEvent((error: unknown) => {
     warn(error);
-    onUnavailable();
+    if (isMountedRef.current) onUnavailable();
   });
 
   useEffect(() => {
     let cancelled = false;
-    let unlisten: UnlistenFn | undefined;
-    const open = async () => {
-      const stop = await listenNativeSheet(sheetId, {
-        onRowSelected: (id) => handleRowSelected(id),
-        onSearchChanged: (text) => handleSearchChanged(text),
-        onDismissed: () => handleDismissed(),
-      });
-      if (cancelled) {
-        void stop().catch(warn);
-        return;
-      }
-      unlisten = stop;
-      await present(() => cancelled);
-    };
-    open().catch((error: unknown) => {
-      if (!cancelled) giveUp(error);
-    });
+    isMountedRef.current = true;
+    present(() => cancelled).catch((error: unknown) => giveUp(error));
     return () => {
       cancelled = true;
-      void unlisten?.().catch(warn);
+      isMountedRef.current = false;
       void dismissNativeSheet(sheetId).catch(warn);
     };
   }, [sheetId]);
 
+  // One update at a time: if the rows change meanwhile, even back to what they were, the
+  // new `shownKey` runs this again.
   useEffect(() => {
-    if (shownKey === null || shownKey === contentKey) return;
-    let cancelled = false;
+    if (shownKey === null || shownKey === contentKey || isUpdatingRef.current) return;
+    isUpdatingRef.current = true;
     const update = async () => {
-      const drawnContent = await drawContent();
-      if (cancelled) return;
-      await updateNativeSheet(sheetId, drawnContent);
-      if (!cancelled) setShownKey(contentKey);
+      await updateNativeSheet(sheetId, await drawContent());
+      isUpdatingRef.current = false;
+      setShownKey(contentKey);
     };
-    update().catch(warn);
-    return () => {
-      cancelled = true;
-    };
+    update().catch((error: unknown) => giveUp(error));
   }, [sheetId, shownKey, contentKey]);
 
   return (
@@ -191,6 +189,8 @@ export function NativeListSheet({
         <span className="text-background" />
         <span className="text-primary" />
         <span className="text-border/70" />
+        <span className="text-warning" />
+        <span className="text-destructive" />
       </div>
     </div>
   );
@@ -198,9 +198,9 @@ export function NativeListSheet({
 
 /** The theme's colours, from the swatches above. */
 function readColors(swatches: HTMLElement) {
-  const [text, mutedText, background, activeText, separator] = Array.from(
+  const [text, mutedText, background, activeText, separator, warning, error] = Array.from(
     swatches.children,
     (swatch) => toHexColor(getComputedStyle(swatch).color),
   );
-  return { text, mutedText, background, activeText, separator };
+  return { text, mutedText, background, activeText, separator, warning, error };
 }

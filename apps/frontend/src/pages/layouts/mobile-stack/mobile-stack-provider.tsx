@@ -19,6 +19,7 @@ import {
 } from "react-router-dom";
 import { readHistoryIndex } from "./history-index";
 import { MobileStackContext, type LeaveAttempt } from "./mobile-stack-contexts";
+import { isPopupOfShownScreen } from "./popup-scope";
 import {
   applyNavigation,
   coldStart,
@@ -40,11 +41,9 @@ const OPEN_OVERLAY_SELECTOR = [
 
 /** Whether a popup the user can see is open: one of the screen on top, or of no screen. */
 function isPopupShown(topScreenId: string | undefined) {
-  return [...document.querySelectorAll(OPEN_OVERLAY_SELECTOR)].some((popup) => {
-    // A screen kept out of sight keeps its open popups, hidden with it.
-    const scope = popup.closest("[data-portal-scope]")?.getAttribute("data-portal-scope");
-    return scope === undefined || scope === topScreenId;
-  });
+  return [...document.querySelectorAll(OPEN_OVERLAY_SELECTOR)].some((popup) =>
+    isPopupOfShownScreen(popup, topScreenId),
+  );
 }
 
 /** Calls `onChange` whenever a popup may have opened or closed. */

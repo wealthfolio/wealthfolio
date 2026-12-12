@@ -1,3 +1,6 @@
+import { isPopupOfShownScreen } from "@/pages/layouts/mobile-stack/popup-scope";
+import { topScreen } from "@/pages/layouts/mobile-stack/stack-model";
+import { useMobileStack } from "@/pages/layouts/mobile-stack/use-mobile-stack";
 import { useEffect, useState } from "react";
 
 // A modal sheet or dialog: its backdrop covers the whole page.
@@ -16,14 +19,14 @@ const POPUPS = [
   .map((name) => `[data-slot="${name}-content"]`)
   .join();
 
-function isContentOverTabBar(barHeight: number) {
-  if (document.querySelector(BACKDROPS)) return true;
+function isContentOverTabBar(barHeight: number, topScreenId: string | undefined) {
+  const shown = (selector: string) =>
+    Array.from(document.querySelectorAll(selector)).filter((popup) =>
+      isPopupOfShownScreen(popup, topScreenId),
+    );
+  if (shown(BACKDROPS).length > 0) return true;
   const barTop = window.innerHeight - barHeight;
-  return Array.from(document.querySelectorAll(POPUPS)).some((popup) => {
-    const rect = popup.getBoundingClientRect();
-    // A popup of a screen kept under the current one has no box.
-    return rect.height > 0 && rect.bottom > barTop;
-  });
+  return shown(POPUPS).some((popup) => popup.getBoundingClientRect().bottom > barTop);
 }
 
 /**
@@ -33,13 +36,15 @@ function isContentOverTabBar(barHeight: number) {
  */
 export function useContentOverTabBar(barHeight: number | null) {
   const [isCovered, setIsCovered] = useState(false);
+  const stack = useMobileStack();
+  const topScreenId = stack ? topScreen(stack.state)?.id : undefined;
 
   useEffect(() => {
     if (barHeight === null) return;
     let frame = 0;
     const check = () => {
       frame = 0;
-      setIsCovered(isContentOverTabBar(barHeight));
+      setIsCovered(isContentOverTabBar(barHeight, topScreenId));
     };
     const scheduleCheck = () => {
       frame ||= requestAnimationFrame(check);
@@ -56,7 +61,7 @@ export function useContentOverTabBar(barHeight: number | null) {
       window.removeEventListener("resize", scheduleCheck);
       cancelAnimationFrame(frame);
     };
-  }, [barHeight]);
+  }, [barHeight, topScreenId]);
 
   return isCovered;
 }
