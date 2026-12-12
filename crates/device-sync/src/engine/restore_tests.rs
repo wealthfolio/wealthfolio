@@ -208,6 +208,9 @@ impl SyncTransport for FakePorts {
             action: self.reconcile_action.lock().unwrap().clone(),
             cursor: Some(42),
             latest_snapshot: None,
+            generation: Some(1),
+            user_id: None,
+            team_id: None,
         })
     }
 }
@@ -1142,11 +1145,30 @@ async fn optional_empty_snapshot_inspection_failure_still_requires_replacement_c
 
 #[tokio::test]
 async fn restore_domain_denials_stop_before_download_or_replacement() {
-    for (code, expected) in [(
-        "SUBSCRIPTION_CANCELED",
-        RestoreErrorCode::SubscriptionRequired,
-    )] {
+    for (code, expected, needs_bootstrap, request) in [
+        (
+            "SUBSCRIPTION_CANCELED",
+            RestoreErrorCode::SubscriptionRequired,
+            true,
+            StartRestore::Recurring,
+        ),
+        (
+            "DEVICE_REVOKED",
+            RestoreErrorCode::DeviceNotReady,
+            false,
+            StartRestore::NewAttempt,
+        ),
+        (
+            "SYNC_KEY_VERSION_MISMATCH",
+            RestoreErrorCode::DeviceNotReady,
+            false,
+            StartRestore::NewAttempt,
+        ),
+    ] {
         let ports = Arc::new(FakePorts::new(5));
+        ports
+            .needs_bootstrap
+            .store(needs_bootstrap, Ordering::SeqCst);
         *ports.reconcile_error.lock().unwrap() = Some(TransportError {
             message: "Request denied".into(),
             retry_class: ApiRetryClass::Permanent,
@@ -1154,7 +1176,7 @@ async fn restore_domain_denials_stop_before_download_or_replacement() {
             details: None,
         });
         let runtime = runtime();
-        start(&runtime, &ports, StartRestore::Recurring).await;
+        start(&runtime, &ports, request).await;
         let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
         assert_eq!(failed.error.unwrap().code, expected);
         assert!(ports.downloads().is_empty());

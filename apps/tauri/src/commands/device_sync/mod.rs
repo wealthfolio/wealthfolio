@@ -269,6 +269,44 @@ pub struct SyncEngineStatusResult {
     pub last_cycle_duration_ms: Option<i64>,
     pub background_running: bool,
     pub bootstrap_required: bool,
+    pub busy: bool,
+    pub last_successful_check_at: Option<String>,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncUnresolvedActionResult {
+    pub outgoing_retried: usize,
+}
+
+/// Strictly allowlisted, privacy-safe diagnostic report (zero tokens, URLs, or financial data).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDiagnosticReport {
+    pub generated_at: String,
+    pub app_version: String,
+    pub os: String,
+    pub sync_schema_version: i32,
+    pub device_id_prefix: Option<String>,
+    pub paused: bool,
+    pub busy: bool,
+    pub background_running: bool,
+    pub bootstrap_required: bool,
+    pub cursor: i64,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub consecutive_failures: i32,
+    pub last_cycle_status: Option<String>,
+    pub last_successful_check_at: Option<String>,
+    pub last_push_at: Option<String>,
+    pub last_pull_at: Option<String>,
+    pub next_retry_at: Option<String>,
+    pub recent_cycles: Vec<wealthfolio_device_sync::engine::SyncCycleReportEntry>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -482,6 +520,7 @@ pub async fn sync_engine_status(state: ConnectAccess) -> Result<SyncEngineStatus
     };
     let runtime = context.device_sync_runtime();
     let background_running = runtime.is_background_running().await;
+    let busy = runtime.is_busy();
 
     Ok(SyncEngineStatusResult {
         cursor: status.cursor,
@@ -494,12 +533,95 @@ pub async fn sync_engine_status(state: ConnectAccess) -> Result<SyncEngineStatus
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running,
         bootstrap_required,
+        busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
     })
 }
 
 pub async fn sync_trigger_cycle(state: ConnectAccess) -> Result<SyncCycleResult, String> {
     let context = state.context()?;
     engine::run_sync_cycle(Arc::clone(&context), false).await
+}
+
+#[tauri::command]
+pub async fn device_sync_set_paused(
+    state: ConnectAccess,
+    paused: bool,
+) -> Result<SyncEngineStatusResult, String> {
+    let context = state.context()?;
+    context
+        .app_sync_repository()
+        .set_sync_paused(paused)
+        .await
+        .map_err(|e| e.to_string())?;
+    if paused {
+        ensure_background_engine_stopped(Arc::clone(&context)).await?;
+    } else {
+        let _ = ensure_background_engine_started(Arc::clone(&context)).await;
+        context.device_sync_runtime().notify_sync_work_available();
+    }
+    sync_engine_status(state).await
+}
+
+#[tauri::command]
+pub async fn device_sync_retry_unresolved(
+    state: ConnectAccess,
+) -> Result<SyncUnresolvedActionResult, String> {
+    let context = state.context()?;
+    let sync_repo = context.app_sync_repository();
+    let outgoing_retried = sync_repo
+        .retry_unresolved_outgoing()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !sync_repo.is_sync_paused().unwrap_or(false) {
+        context.device_sync_runtime().notify_sync_work_available();
+    }
+    Ok(SyncUnresolvedActionResult { outgoing_retried })
+}
+
+#[tauri::command]
+pub async fn device_sync_dismiss_unresolved(state: ConnectAccess) -> Result<usize, String> {
+    let context = state.context()?;
+    context
+        .app_sync_repository()
+        .dismiss_unresolved()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn device_sync_get_report(state: ConnectAccess) -> Result<SyncDiagnosticReport, String> {
+    let context = state.context()?;
+    let status = sync_engine_status(state).await?;
+    let device_id_prefix =
+        get_device_id_from_store(&context).map(|id| id.chars().take(8).collect::<String>());
+    let recent_cycles = context.device_sync_runtime().recent_cycle_history();
+    Ok(SyncDiagnosticReport {
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        sync_schema_version: wealthfolio_core::sync::SNAPSHOT_SCHEMA_VERSION,
+        device_id_prefix,
+        paused: status.paused,
+        busy: status.busy,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        cursor: status.cursor,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        consecutive_failures: status.consecutive_failures,
+        last_cycle_status: status.last_cycle_status,
+        last_successful_check_at: status.last_successful_check_at,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        next_retry_at: status.next_retry_at,
+        recent_cycles,
+    })
 }
 
 #[tauri::command]

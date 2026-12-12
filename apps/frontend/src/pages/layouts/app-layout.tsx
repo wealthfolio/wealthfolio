@@ -5,6 +5,8 @@ import AppLauncher from "@/components/app-launcher";
 import { MobileLoadingIndicator } from "@/components/mobile-loading-indicator";
 import { UpdateDialog } from "@/components/update-dialog";
 import { PortfolioSyncProvider } from "@/context/portfolio-sync-context";
+import { MobileSyncAttentionBanner } from "@/features/devices-sync/components";
+import { useLocalDeviceSyncStatus } from "@/features/devices-sync/hooks";
 import { useActiveAppSyncTrigger } from "@/features/devices-sync/hooks/use-active-app-sync-trigger";
 import { usePostLoginConnectSync } from "@/features/wealthfolio-connect/hooks";
 import { useIsMobileViewport, usePlatform } from "@/hooks/use-platform";
@@ -88,7 +90,12 @@ const AppLayoutContent = () => {
   }, [tabsKey, addonsKey]);
 
   const areGlobalEventsReady = useGlobalEventListener();
-  useActiveAppSyncTrigger({ enabled: isTauri, requireWindowFocusForInterval: !isMobile });
+  const { paused: isDeviceSyncPaused } = useLocalDeviceSyncStatus();
+  useActiveAppSyncTrigger({
+    enabled: isTauri,
+    paused: isDeviceSyncPaused,
+    requireWindowFocusForInterval: !isMobile,
+  });
   usePostLoginConnectSync({ enabled: areGlobalEventsReady && isAppShellReady });
 
   if (!settings?.onboardingCompleted && location.pathname !== "/onboarding") {
@@ -128,6 +135,7 @@ const AppLayoutContent = () => {
                   className="draggable pointer-events-auto absolute inset-x-0 top-0 z-50 h-6 cursor-grab opacity-0"
                 ></div>
               )}
+              {shouldUseMobileNavigation && <MobileSyncAttentionBanner />}
               {shouldUseMobileNavigation ? (
                 <MobileNavigationContainer />
               ) : (

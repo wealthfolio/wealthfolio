@@ -2,14 +2,17 @@
 //!
 //! This client uses the REST API endpoints for device synchronization.
 
-use crate::transfer::{ConnectTransferTransport, TransferDescriptor};
+use crate::transfer::{decode_gzip_bounded, ConnectTransferTransport, TransferDescriptor};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use log::debug;
 use rand::RngExt;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
@@ -18,6 +21,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::error::{DeviceSyncError, Result};
+use crate::limits::{MAX_DECODED_EVENT_SEGMENT_BYTES, MAX_ENCRYPTED_EVENT_SEGMENT_BYTES};
 use crate::types::*;
 
 /// Default timeout for API requests.
@@ -173,10 +177,25 @@ fn fallback_api_error_message(body: &str) -> String {
     }
 }
 
+fn parse_retry_after_seconds(headers: &HeaderMap) -> Option<u64> {
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    if let Ok(seconds) = raw.parse::<u64>() {
+        return Some(seconds.clamp(1, 24 * 60 * 60));
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(raw) {
+        let diff = (dt.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
+        if diff > 0 {
+            return Some((diff as u64).min(24 * 60 * 60));
+        }
+    }
+    None
+}
+
 fn details_with_request_metadata(
     details: Option<serde_json::Value>,
     context: &CloudRequestContext,
     server_request_id: Option<&str>,
+    retry_after_seconds: Option<u64>,
 ) -> Option<serde_json::Value> {
     let mut metadata = serde_json::Map::new();
     metadata.insert(
@@ -187,6 +206,12 @@ fn details_with_request_metadata(
         metadata.insert(
             "requestId".to_string(),
             serde_json::Value::String(request_id.to_string()),
+        );
+    }
+    if let Some(retry_after) = retry_after_seconds {
+        metadata.insert(
+            "retryAfterSeconds".to_string(),
+            serde_json::Value::Number(serde_json::Number::from(retry_after)),
         );
     }
 
@@ -397,6 +422,13 @@ impl DeviceSyncClient {
             headers.insert("x-wf-device-id", device_id_value);
         }
 
+        if let Ok(app_version) = HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
+            headers.insert("x-wf-app-version", app_version);
+        }
+        if let Ok(os_version) = HeaderValue::from_str(std::env::consts::OS) {
+            headers.insert("x-wf-os-version", os_version);
+        }
+
         Ok(headers)
     }
 
@@ -457,6 +489,7 @@ impl DeviceSyncClient {
     ) -> Result<T> {
         let status = response.status();
         let request_id = server_request_id(response.headers());
+        let retry_after = parse_retry_after_seconds(response.headers());
         let body = response.text().await.map_err(|err| {
             log_failed_cloud_request(
                 context,
@@ -486,17 +519,24 @@ impl DeviceSyncClient {
                     status.as_u16(),
                     code,
                     with_request_metadata(error.message, context, request_id.as_deref()),
-                    details_with_request_metadata(error.details, context, request_id.as_deref()),
+                    details_with_request_metadata(
+                        error.details,
+                        context,
+                        request_id.as_deref(),
+                        retry_after,
+                    ),
                 ));
             }
             log_failed_cloud_request(context, Some(status), request_id.as_deref(), "http", None);
-            return Err(DeviceSyncError::api(
+            return Err(DeviceSyncError::api_structured(
                 status.as_u16(),
+                String::new(),
                 with_request_metadata(
                     fallback_api_error_message(&body),
                     context,
                     request_id.as_deref(),
                 ),
+                details_with_request_metadata(None, context, request_id.as_deref(), retry_after),
             ));
         }
 
@@ -749,19 +789,388 @@ impl DeviceSyncClient {
 
     /// Get the reconcile-ready-state for this device.
     ///
-    /// GET /api/v1/sync/events/reconcile-ready-state
+    /// GET /api/v1/sync/events/reconcile-ready-state[?since={cursor}]
     pub async fn get_reconcile_ready_state(
         &self,
         token: &str,
         device_id: &str,
     ) -> Result<ReconcileReadyStateResponse> {
-        self.send_json_no_body(
-            Method::GET,
-            "/api/v1/sync/events/reconcile-ready-state".to_string(),
+        self.get_reconcile_ready_state_since(token, device_id, None)
+            .await
+    }
+
+    pub async fn get_reconcile_ready_state_since(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+    ) -> Result<ReconcileReadyStateResponse> {
+        let path = match since {
+            Some(cursor) => format!("/api/v1/sync/events/reconcile-ready-state?since={cursor}"),
+            None => "/api/v1/sync/events/reconcile-ready-state".to_string(),
+        };
+        self.send_json_no_body(Method::GET, path, token, Some(device_id))
+            .await
+    }
+
+    /// Fetch ordered event manifest with direct R2 GET descriptors.
+    ///
+    /// GET /api/v1/sync/events/manifest?since={cursor}&limit={n}
+    pub async fn get_events_manifest(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        limit: Option<i32>,
+    ) -> Result<SyncEventsManifestResponse> {
+        let mut path = "/api/v1/sync/events/manifest".to_string();
+        let mut query = Vec::new();
+        if let Some(value) = since {
+            query.push(format!("since={value}"));
+        }
+        if let Some(value) = limit {
+            query.push(format!("limit={value}"));
+        }
+        if !query.is_empty() {
+            path = format!("{path}?{}", query.join("&"));
+        }
+        self.send_json_no_body(Method::GET, path, token, Some(device_id))
+            .await
+    }
+
+    /// Acknowledge explicitly applied sync progress after local SQLite commit.
+    ///
+    /// POST /api/v1/sync/events/ack
+    pub async fn ack_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: SyncEventsAckRequest,
+    ) -> Result<SyncEventsAckResponse> {
+        self.send_json_body(
+            Method::POST,
+            "/api/v1/sync/events/ack".to_string(),
             token,
             Some(device_id),
+            &req,
         )
         .await
+    }
+
+    /// Prepare a direct-to-R2 event segment upload.
+    ///
+    /// POST /api/v1/sync/events/prepare-push
+    pub async fn prepare_push_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: SyncPreparePushRequest,
+    ) -> Result<SyncPreparePushResponse> {
+        self.send_json_body(
+            Method::POST,
+            "/api/v1/sync/events/prepare-push".to_string(),
+            token,
+            Some(device_id),
+            &req,
+        )
+        .await
+    }
+
+    /// Verify and commit a direct-to-R2 event segment upload.
+    ///
+    /// POST /api/v1/sync/events/complete-push
+    pub async fn complete_push_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        ticket: String,
+    ) -> Result<SyncPushResponse> {
+        self.send_json_body(
+            Method::POST,
+            "/api/v1/sync/events/complete-push".to_string(),
+            token,
+            Some(device_id),
+            &SyncCompletePushRequest { ticket },
+        )
+        .await
+    }
+
+    /// Push events directly to R2 (`prepare-push` -> R2 `PUT` -> `complete-push`),
+    /// falling back to legacy `POST /events/push` ONLY when the server does not
+    /// support direct event transfers (HTTP 404/501) or stream IDs are unavailable.
+    pub async fn push_events_direct_or_legacy(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: SyncPushRequest,
+        stream_ids: Option<(&str, &str)>,
+    ) -> Result<SyncPushResponse> {
+        let Some((team_id, user_id)) = stream_ids else {
+            return self.push_events(token, device_id, req).await;
+        };
+        let Ok(transport) = ConnectTransferTransport::configured_for_event_segments() else {
+            return self.push_events(token, device_id, req).await;
+        };
+
+        let envelope = SegmentEnvelopeV1 {
+            version: 1,
+            team_id: team_id.to_string(),
+            user_id: user_id.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            events: req
+                .events
+                .iter()
+                .map(|event| SegmentStoredEvent {
+                    event_id: event.event_id.clone(),
+                    device_id: event.device_id.clone(),
+                    event_type: event.event_type.clone(),
+                    entity: serde_json::to_string(&event.entity)
+                        .unwrap_or_default()
+                        .trim_matches('"')
+                        .to_string(),
+                    entity_id: event.entity_id.clone(),
+                    client_timestamp: event.client_timestamp.clone(),
+                    payload: event.payload.clone(),
+                    payload_key_version: event.payload_key_version,
+                })
+                .collect(),
+        };
+        let raw_json = serde_json::to_vec(&envelope)?;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(&raw_json)
+            .map_err(|_| DeviceSyncError::invalid_request("Failed to compress sync segment"))?;
+        let compressed = encoder.finish().map_err(|_| {
+            DeviceSyncError::invalid_request("Failed to finish segment compression")
+        })?;
+        if compressed.len() > MAX_ENCRYPTED_EVENT_SEGMENT_BYTES {
+            return Err(DeviceSyncError::invalid_request(
+                "Compressed event segment exceeds maximum size",
+            ));
+        }
+        let checksum = compute_sha256_checksum(&compressed);
+        let size_bytes = compressed.len();
+        let prepare_req = SyncPreparePushRequest {
+            request_id: Uuid::new_v4().to_string(),
+            compression: "gzip".to_string(),
+            size_bytes,
+            checksum,
+            events: req
+                .events
+                .iter()
+                .map(|event| SyncEventMetadataRequest {
+                    event_id: event.event_id.clone(),
+                    device_id: event.device_id.clone(),
+                    event_type: event.event_type.clone(),
+                    entity: event.entity,
+                    entity_id: event.entity_id.clone(),
+                    client_timestamp: event.client_timestamp.clone(),
+                    payload_key_version: event.payload_key_version,
+                })
+                .collect(),
+        };
+
+        match self
+            .prepare_push_events(token, device_id, prepare_req)
+            .await
+        {
+            Ok(SyncPreparePushResponse::Published { published }) => Ok(published),
+            Ok(SyncPreparePushResponse::Transfer { ticket, transfer }) => {
+                match transport.upload(&transfer, compressed).await {
+                    Ok(()) => self.complete_push_events(token, device_id, ticket).await,
+                    Err(DeviceSyncError::InvalidRequest(msg)) => {
+                        // Local transport configuration/URL issue — never dead-letter user edits.
+                        Err(DeviceSyncError::api_structured(
+                            503,
+                            "TRANSFER_UPLOAD_UNAVAILABLE",
+                            msg,
+                            None,
+                        ))
+                    }
+                    Err(upload_err) => {
+                        // Mirror upload_snapshot_direct: a dropped HTTP 200 followed by an
+                        // if-none-match: * retry yields HTTP 412 even though R2 already holds
+                        // the segment. Attempt complete-push before reporting failure.
+                        match self.complete_push_events(token, device_id, ticket).await {
+                            Ok(published) => Ok(published),
+                            Err(complete_err) => {
+                                if complete_err.error_code() == Some("TRANSFER_OBJECT_MISSING") {
+                                    Err(upload_err)
+                                } else {
+                                    Err(complete_err)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) if matches!(err.status_code(), Some(404 | 501)) => {
+                debug!(
+                    "[DeviceSync] Direct-R2 prepare-push unavailable (status {:?}); falling back to legacy push",
+                    err.status_code()
+                );
+                self.push_events(token, device_id, req).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Pull events via `GET /events/manifest` + direct R2 file-based downloads,
+    /// falling back to legacy `GET /events/pull` ONLY on HTTP 404/501.
+    pub async fn pull_events_direct_or_legacy(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        limit: Option<i32>,
+    ) -> Result<SyncPullResponse> {
+        let Ok(transport) = ConnectTransferTransport::configured_for_event_segments() else {
+            return self.pull_events(token, device_id, since, limit).await;
+        };
+
+        let manifest = match self
+            .get_events_manifest(token, device_id, since, limit)
+            .await
+        {
+            Ok(m) => m,
+            Err(err) if matches!(err.status_code(), Some(404 | 501)) => {
+                debug!(
+                    "[DeviceSync] Direct-R2 manifest unavailable (status {:?}); falling back to legacy pull",
+                    err.status_code()
+                );
+                return self.pull_events(token, device_id, since, limit).await;
+            }
+            Err(err) => return Err(err),
+        };
+
+        if manifest.events.is_empty() {
+            return Ok(SyncPullResponse {
+                from: manifest.from,
+                to: manifest.to,
+                next_cursor: manifest.next_cursor,
+                has_more: manifest.has_more,
+                events: Vec::new(),
+                gc_watermark: Some(manifest.gc_watermark),
+                latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+            });
+        }
+
+        let mut envelopes: HashMap<String, SegmentEnvelopeV1> =
+            HashMap::with_capacity(manifest.segments.len());
+        for segment in &manifest.segments {
+            let compressed_bytes = transport
+                .download(&segment.transfer, segment.size_bytes, &segment.checksum)
+                .await
+                .map_err(|err| {
+                    if err.status_code() == Some(404) {
+                        DeviceSyncError::api_structured(
+                            400,
+                            crate::error::SYNC_SEGMENT_OBJECT_MISSING,
+                            "Sync segment object missing in direct storage",
+                            None,
+                        )
+                    } else if matches!(
+                        &err,
+                        DeviceSyncError::InvalidRequest(msg)
+                            if msg == "Transfer size mismatch"
+                                || msg == "Transfer integrity verification failed"
+                    ) {
+                        DeviceSyncError::api_structured(
+                            400,
+                            crate::error::SYNC_SEGMENT_CHECKSUM_MISMATCH,
+                            "Sync segment failed integrity verification in direct storage",
+                            None,
+                        )
+                    } else {
+                        err
+                    }
+                })?;
+
+            let decoded_bytes = if segment.compression == "gzip" {
+                decode_gzip_bounded(
+                    std::io::Cursor::new(compressed_bytes),
+                    MAX_DECODED_EVENT_SEGMENT_BYTES,
+                )?
+            } else {
+                if compressed_bytes.len() > MAX_DECODED_EVENT_SEGMENT_BYTES {
+                    return Err(DeviceSyncError::invalid_request(
+                        "Segment exceeds maximum decoded size",
+                    ));
+                }
+                compressed_bytes
+            };
+
+            let envelope: SegmentEnvelopeV1 =
+                serde_json::from_slice(&decoded_bytes).map_err(|_| {
+                    DeviceSyncError::api_structured(
+                        400,
+                        crate::error::SYNC_SEGMENT_CHECKSUM_MISMATCH,
+                        "Invalid segment envelope JSON",
+                        None,
+                    )
+                })?;
+            if envelope.version != 1 {
+                return Err(DeviceSyncError::api_structured(
+                    409,
+                    crate::error::SYNC_UPDATE_REQUIRED,
+                    "Unsupported segment envelope version",
+                    None,
+                ));
+            }
+            envelopes.insert(segment.segment_id.clone(), envelope);
+        }
+
+        let mut events = Vec::with_capacity(manifest.events.len());
+        for item in manifest.events {
+            let envelope = envelopes.get(&item.segment_id).ok_or_else(|| {
+                DeviceSyncError::api_structured(
+                    400,
+                    crate::error::SYNC_SEGMENT_OBJECT_MISSING,
+                    "Manifest event references missing segment",
+                    None,
+                )
+            })?;
+            let stored = envelope.events.get(item.segment_offset).ok_or_else(|| {
+                DeviceSyncError::api_structured(
+                    400,
+                    crate::error::SYNC_SEGMENT_OFFSET_INVALID,
+                    "Manifest segment offset out of bounds",
+                    None,
+                )
+            })?;
+            if stored.event_id != item.event_id {
+                return Err(DeviceSyncError::api_structured(
+                    400,
+                    crate::error::SYNC_EVENT_INDEX_MISMATCH,
+                    "Manifest event_id does not match segment offset",
+                    None,
+                ));
+            }
+            events.push(SyncEvent {
+                event_id: item.event_id,
+                device_id: item.device_id,
+                event_type: item.event_type,
+                entity: item.entity,
+                entity_id: item.entity_id,
+                client_timestamp: item.client_timestamp,
+                payload: stored.payload.clone(),
+                payload_key_version: item.payload_key_version,
+                seq: item.seq,
+                user_id: envelope.user_id.clone(),
+                team_id: envelope.team_id.clone(),
+                server_timestamp: item.server_timestamp,
+            });
+        }
+
+        Ok(SyncPullResponse {
+            from: manifest.from,
+            to: manifest.to,
+            next_cursor: manifest.next_cursor,
+            has_more: manifest.has_more,
+            events,
+            gc_watermark: Some(manifest.gc_watermark),
+            latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+        })
     }
 
     /// Get lightweight current server cursor.

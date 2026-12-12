@@ -196,4 +196,8 @@ impl ReplayStore for SqliteSyncEngineDbPorts {
             .get_engine_status()
             .map_err(|e| e.to_string())
     }
+
+    async fn is_sync_paused(&self) -> Result<bool, String> {
+        self.repository.is_sync_paused().map_err(|e| e.to_string())
+    }
 }

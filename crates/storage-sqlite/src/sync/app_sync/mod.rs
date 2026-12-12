@@ -10,7 +10,7 @@ mod repository;
 pub use engine_ports::SqliteSyncEngineDbPorts;
 pub use model::{
     SyncAppliedEventDB, SyncCursorDB, SyncDeviceConfigDB, SyncEngineStateDB, SyncEntityMetadataDB,
-    SyncOutboxEventDB, SyncTableStateDB,
+    SyncOutboxEventDB, SyncPendingBrokerPatchDB, SyncTableStateDB,
 };
 pub(crate) use outbox_projector::{flush_projected_outbox, ProjectedChange};
 pub(crate) use repository::stamp_category_merge_write;

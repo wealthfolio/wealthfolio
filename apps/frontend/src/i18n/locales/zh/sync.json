@@ -212,7 +212,8 @@
       "replace": "替换数据",
       "backupLabel": "先备份此配置文件",
       "backupAndReplace": "备份并替换",
-      "descriptionEmpty": "另一台设备的投资组合为空。继续将用该空投资组合替换此设备上的投资组合。"
+      "descriptionEmpty": "另一台设备的投资组合为空。继续将用该空投资组合替换此设备上的投资组合。",
+      "unsentChangesWarning_other": "您有 {{count}} 项尚未同步的本地更改。除非先备份，否则替换操作将会覆盖它们。"
     },
     "backingUp": {
       "title": "正在备份此配置文件",
@@ -297,5 +298,53 @@
       "replace": "替换此设备上的数据",
       "backup": "备份此配置文件"
     }
+  },
+  "quietStatus": {
+    "upToDate": "已是最新",
+    "syncing": "正在同步…",
+    "pausedDescription": "此设备上的同步已暂停。您可以随时恢复以共享更改。",
+    "offline": "离线 — 等待重新连接",
+    "offlineDescription": "您的更改仍保存在此设备上，重新联网后将自动同步。",
+    "updateNeeded": "更新 Wealthfolio 以继续同步",
+    "updateNeededDescription": "另一台设备正在使用更新版本的 Wealthfolio。请更新此应用以继续同步。",
+    "unresolvedChanges": "部分更改无法同步",
+    "unresolvedChangesDescription_other": "有 {{count}} 项更改暂未成功同步。请重试或复制同步报告发给支持团队。",
+    "needsReconnect": "此设备需要重新连接",
+    "needsReconnectDescription": "打开设备同步设置以重新连接此设备。",
+    "restoreNeeded": "同步需要完成设置",
+    "restoreNeededDescription": "打开设备同步设置以完成此设备的设置。",
+    "errorDescription": "Wealthfolio 暂时无法同步，系统会自动继续重试。"
+  },
+  "unresolved": {
+    "retrying": "正在重试…",
+    "retryingToast": "正在重试未能同步的更改",
+    "retryFailed": "无法重试这些更改",
+    "dismiss": "忽略",
+    "dismissing": "正在忽略…",
+    "dismissedToast": "已忽略未同步的更改",
+    "dismissFailed": "无法忽略这些更改",
+    "nothingToRetryToast": "无法重试这些更改。你可以忽略它们或复制同步报告。"
+  },
+  "peerProgress": {
+    "upToDate": "已收到您的全部更改",
+    "catchUp": "在此设备上打开 Wealthfolio 以同步最新更改",
+    "catchUpDated": "在此设备上打开 Wealthfolio 以同步最新更改（最新 {{time}}）"
+  },
+  "report": {
+    "action": "复制同步报告",
+    "title": "同步报告",
+    "privacyNote": "仅包含安全的同步状态详情，绝不包含账户、余额、交易、密码或加密密钥。",
+    "copy": "复制报告",
+    "copied": "已复制同步报告",
+    "copyFailed": "无法复制同步报告",
+    "download": "下载 JSON"
+  },
+  "troubleshooting": {
+    "heading": "如果同步问题无法修复",
+    "description": "当支持团队需要报告或您需要从头重新开始同步时，请使用这些选项。",
+    "uploadFreshCopy": "上传新副本",
+    "resetSync": "重置此账户的同步",
+    "resetConfirmTitle": "重置此账户的同步？",
+    "resetConfirmDescription": "这将断开所有设备的同步连接以便重新开始。您在此设备上的本地数据不会被删除。"
   }
 }

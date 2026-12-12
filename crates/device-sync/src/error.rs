@@ -17,6 +17,11 @@ pub enum ApiRetryClass {
 pub const SYNC_CURSOR_TOO_OLD: &str = "SYNC_CURSOR_TOO_OLD";
 /// The next change comes from a newer app; this one must update to read on.
 pub const SYNC_UPDATE_REQUIRED: &str = "SYNC_UPDATE_REQUIRED";
+pub const SYNC_KEY_VERSION_MISMATCH: &str = "SYNC_KEY_VERSION_MISMATCH";
+pub const KEY_VERSION_MISMATCH: &str = "KEY_VERSION_MISMATCH";
+pub const DEVICE_REVOKED: &str = "DEVICE_REVOKED";
+pub const DEVICE_NOT_FOUND: &str = "DEVICE_NOT_FOUND";
+pub const DEVICE_NOT_TRUSTED: &str = "DEVICE_NOT_TRUSTED";
 pub const SYNC_SEGMENT_OBJECT_MISSING: &str = "SYNC_SEGMENT_OBJECT_MISSING";
 pub const SYNC_SEGMENT_OFFSET_INVALID: &str = "SYNC_SEGMENT_OFFSET_INVALID";
 pub const SYNC_SEGMENT_CHECKSUM_MISMATCH: &str = "SYNC_SEGMENT_CHECKSUM_MISMATCH";
@@ -149,6 +154,22 @@ impl DeviceSyncError {
         self.error_code() == Some(SYNC_CURSOR_TOO_OLD)
     }
 
+    /// Returns true when the cloud indicates a newer app version is required to read the next change.
+    pub fn is_update_required(&self) -> bool {
+        self.error_code() == Some(SYNC_UPDATE_REQUIRED)
+    }
+
+    /// Optional server-supplied Retry-After wait in seconds (carried in `details.retryAfterSeconds`).
+    pub fn retry_after_seconds(&self) -> Option<u64> {
+        match self {
+            Self::Api { details, .. } => details
+                .as_deref()
+                .and_then(|v| v.get("retryAfterSeconds"))
+                .and_then(|v| v.as_u64()),
+            _ => None,
+        }
+    }
+
     /// Domain denials must be handled before generic HTTP status policy.
     pub fn retry_class(&self) -> ApiRetryClass {
         if self.error_code().is_some_and(|code| {
@@ -156,13 +177,22 @@ impl DeviceSyncError {
                 || code == "PLAN_UPGRADE_REQUIRED"
                 || code == "BACKUP_SUBSCRIPTION_REQUIRED"
                 || code == "BACKUP_READ_GRACE_EXPIRED"
+                || code == SYNC_UPDATE_REQUIRED
         }) {
             return ApiRetryClass::Permanent;
+        }
+        if self.error_code().is_some_and(|code| {
+            matches!(
+                code,
+                "TRANSFER_OBJECT_MISSING" | "TRANSFER_ATTEMPT_EXPIRED" | "TRANSFER_PENDING_LIMIT"
+            )
+        }) {
+            return ApiRetryClass::Retryable;
         }
         match self {
             Self::Api { status, .. } => match *status {
                 401 | 403 => ApiRetryClass::ReauthRequired,
-                402 | 408 | 409 | 423 | 425 | 429 => ApiRetryClass::Retryable,
+                402 | 408 | 409 | 412 | 423 | 425 | 429 => ApiRetryClass::Retryable,
                 500..=599 => ApiRetryClass::Retryable,
                 _ => ApiRetryClass::Permanent,
             },

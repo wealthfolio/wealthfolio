@@ -20,8 +20,9 @@ use crate::activities::{
 use crate::errors::StorageError;
 use crate::schema::{
     activities, spending_activity_splits, sync_applied_events, sync_entity_metadata,
+    sync_pending_broker_patches,
 };
-use crate::sync::app_sync::{SyncAppliedEventDB, SyncEntityMetadataDB};
+use crate::sync::app_sync::{SyncAppliedEventDB, SyncEntityMetadataDB, SyncPendingBrokerPatchDB};
 use crate::sync::OutboxWriteRequest;
 
 const ENTITY_ID_PREFIX: &str = "broker_activity_patch:";
@@ -319,6 +320,44 @@ pub(crate) fn parse_broker_activity_user_patch_payload(
     Ok(parsed)
 }
 
+fn pending_broker_patch_fields_tx(
+    conn: &mut SqliteConnection,
+    pending: &BrokerActivityPatchQueue,
+    entity_id: &str,
+) -> Result<(Option<BrokerActivityUserEconomics>, Option<String>)> {
+    let (mut economics, mut description) = {
+        let guard = pending
+            .0
+            .lock()
+            .expect("pending broker activity patch lock poisoned");
+        match guard.get(entity_id) {
+            Some(entry) => (
+                entry.payload.overlay.economics.clone(),
+                entry.payload.overlay.description.clone(),
+            ),
+            None => (None, None),
+        }
+    };
+    if economics.is_none() || description.is_none() {
+        let db_row = sync_pending_broker_patches::table
+            .find(entity_id)
+            .first::<SyncPendingBrokerPatchDB>(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if let Some(parsed) = db_row.and_then(|row| {
+            serde_json::from_str::<BrokerActivityUserPatchPayload>(&row.payload).ok()
+        }) {
+            if economics.is_none() {
+                economics = parsed.overlay.economics;
+            }
+            if description.is_none() {
+                description = parsed.overlay.description;
+            }
+        }
+    }
+    Ok((economics, description))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_broker_activity_user_patch_tx(
     conn: &mut SqliteConnection,
@@ -330,7 +369,17 @@ pub(crate) fn apply_broker_activity_user_patch_tx(
     seq: i64,
     op: SyncOperation,
 ) -> Result<BrokerActivityUserPatchApplyOutcome> {
-    let payload = parse_broker_activity_user_patch_payload(payload_json)?;
+    let mut payload = parse_broker_activity_user_patch_payload(payload_json)?;
+    if payload.overlay.economics.is_none() || payload.overlay.description.is_none() {
+        let (pending_economics, pending_description) =
+            pending_broker_patch_fields_tx(conn, pending, entity_id)?;
+        if payload.overlay.economics.is_none() {
+            payload.overlay.economics = pending_economics;
+        }
+        if payload.overlay.description.is_none() {
+            payload.overlay.description = pending_description;
+        }
+    }
     let outcome = apply_broker_activity_user_patch_payload_tx(
         conn,
         entity_id,
@@ -338,7 +387,8 @@ pub(crate) fn apply_broker_activity_user_patch_tx(
         client_timestamp,
     )?;
     if outcome == BrokerActivityUserPatchApplyOutcome::MissingTarget {
-        defer_broker_activity_user_patch(
+        defer_broker_activity_user_patch_tx(
+            conn,
             pending,
             entity_id,
             event_id,
@@ -346,7 +396,14 @@ pub(crate) fn apply_broker_activity_user_patch_tx(
             client_timestamp,
             seq,
             op,
-        );
+        )?;
+    } else {
+        let _ = diesel::delete(sync_pending_broker_patches::table.find(entity_id)).execute(conn);
+        pending
+            .0
+            .lock()
+            .expect("pending broker activity patch lock poisoned")
+            .remove(entity_id);
     }
     Ok(outcome)
 }
@@ -355,16 +412,58 @@ pub(crate) fn apply_pending_broker_activity_user_patches_tx(
     conn: &mut SqliteConnection,
     queue: &BrokerActivityPatchQueue,
 ) -> Result<usize> {
-    let pending = {
+    let mut merged: HashMap<String, PendingBrokerActivityUserPatch> = HashMap::new();
+
+    // Load durable pending patches from SQLite first so patches survive app restarts / mobile kills.
+    let db_rows = sync_pending_broker_patches::table
+        .load::<SyncPendingBrokerPatchDB>(conn)
+        .map_err(StorageError::from)?;
+    for row in db_rows {
+        let Ok(payload) = serde_json::from_str::<BrokerActivityUserPatchPayload>(&row.payload)
+        else {
+            continue;
+        };
+        let op = match row.op.as_str() {
+            "create" => SyncOperation::Create,
+            "delete" => SyncOperation::Delete,
+            _ => SyncOperation::Update,
+        };
+        merged.insert(
+            row.entity_id.clone(),
+            PendingBrokerActivityUserPatch {
+                entity_id: row.entity_id,
+                event_id: row.event_id,
+                payload,
+                client_timestamp: row.client_timestamp,
+                seq: row.seq,
+                op,
+            },
+        );
+    }
+
+    // Merge any in-memory entries (e.g. queued in the same process before flush).
+    {
         let guard = queue
             .0
             .lock()
             .expect("pending broker activity patch lock poisoned");
-        guard.values().cloned().collect::<Vec<_>>()
-    };
+        for (entity_id, patch) in guard.iter() {
+            let replace = merged.get(entity_id).is_none_or(|existing| {
+                should_apply_lww(
+                    &existing.client_timestamp,
+                    &existing.event_id,
+                    &patch.client_timestamp,
+                    &patch.event_id,
+                )
+            });
+            if replace {
+                merged.insert(entity_id.clone(), patch.clone());
+            }
+        }
+    }
 
     let mut applied_entity_ids = Vec::new();
-    for patch in pending {
+    for patch in merged.into_values() {
         if apply_broker_activity_user_patch_payload_tx(
             conn,
             &patch.entity_id,
@@ -373,6 +472,9 @@ pub(crate) fn apply_pending_broker_activity_user_patches_tx(
         )? == BrokerActivityUserPatchApplyOutcome::Applied
         {
             record_applied_broker_activity_patch_tx(conn, &patch)?;
+            diesel::delete(sync_pending_broker_patches::table.find(&patch.entity_id))
+                .execute(conn)
+                .map_err(StorageError::from)?;
             applied_entity_ids.push(patch.entity_id);
         }
     }
@@ -503,7 +605,9 @@ fn apply_broker_activity_user_patch_payload_tx(
     Ok(BrokerActivityUserPatchApplyOutcome::Applied)
 }
 
-fn defer_broker_activity_user_patch(
+#[allow(clippy::too_many_arguments)]
+fn defer_broker_activity_user_patch_tx(
+    conn: &mut SqliteConnection,
     queue: &BrokerActivityPatchQueue,
     entity_id: &str,
     event_id: &str,
@@ -511,36 +615,90 @@ fn defer_broker_activity_user_patch(
     client_timestamp: &str,
     seq: i64,
     op: SyncOperation,
-) {
+) -> Result<()> {
+    let existing_db = sync_pending_broker_patches::table
+        .find(entity_id)
+        .first::<SyncPendingBrokerPatchDB>(conn)
+        .optional()
+        .map_err(StorageError::from)?;
+
     let mut guard = queue
         .0
         .lock()
         .expect("pending broker activity patch lock poisoned");
-    let should_replace = guard.get(entity_id).is_none_or(|existing| {
-        should_apply_lww(
+    let existing_ram = guard.get(entity_id);
+
+    let mut existing_economics = existing_ram.and_then(|e| e.payload.overlay.economics.clone());
+    let mut existing_description = existing_ram.and_then(|e| e.payload.overlay.description.clone());
+    if let Some(ref db_row) = existing_db {
+        if !should_apply_lww(
+            &db_row.client_timestamp,
+            &db_row.event_id,
+            client_timestamp,
+            event_id,
+        ) {
+            return Ok(());
+        }
+        if existing_economics.is_none() || existing_description.is_none() {
+            if let Ok(parsed) =
+                serde_json::from_str::<BrokerActivityUserPatchPayload>(&db_row.payload)
+            {
+                if existing_economics.is_none() {
+                    existing_economics = parsed.overlay.economics;
+                }
+                if existing_description.is_none() {
+                    existing_description = parsed.overlay.description;
+                }
+            }
+        }
+    }
+    if let Some(existing) = existing_ram {
+        if !should_apply_lww(
             &existing.client_timestamp,
             &existing.event_id,
             client_timestamp,
             event_id,
-        )
-    });
-    if !should_replace {
-        return;
+        ) {
+            return Ok(());
+        }
     }
+
     // A newer edit that left the amounts alone keeps the ones still waiting.
     let mut payload = payload;
     if payload.overlay.economics.is_none() {
-        payload.overlay.economics = guard
-            .get(entity_id)
-            .and_then(|existing| existing.payload.overlay.economics.clone());
+        payload.overlay.economics = existing_economics;
     }
     // A patch without a description keeps the one before it, as it would on
     // the row.
     if payload.overlay.description.is_none() {
-        payload.overlay.description = guard
-            .get(entity_id)
-            .and_then(|existing| existing.payload.overlay.description.clone());
+        payload.overlay.description = existing_description;
     }
+
+    let op_db = sync_enum_to_db(&op)?;
+    let payload_str = serde_json::to_string(&payload)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    diesel::insert_into(sync_pending_broker_patches::table)
+        .values(SyncPendingBrokerPatchDB {
+            entity_id: entity_id.to_string(),
+            event_id: event_id.to_string(),
+            payload: payload_str.clone(),
+            client_timestamp: client_timestamp.to_string(),
+            seq,
+            op: op_db.clone(),
+            created_at: now.clone(),
+        })
+        .on_conflict(sync_pending_broker_patches::entity_id)
+        .do_update()
+        .set((
+            sync_pending_broker_patches::event_id.eq(event_id.to_string()),
+            sync_pending_broker_patches::payload.eq(payload_str),
+            sync_pending_broker_patches::client_timestamp.eq(client_timestamp.to_string()),
+            sync_pending_broker_patches::seq.eq(seq),
+            sync_pending_broker_patches::op.eq(op_db),
+            sync_pending_broker_patches::created_at.eq(now),
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
 
     guard.insert(
         entity_id.to_string(),
@@ -553,6 +711,7 @@ fn defer_broker_activity_user_patch(
             op,
         },
     );
+    Ok(())
 }
 
 fn record_applied_broker_activity_patch_tx(

@@ -16,15 +16,17 @@ use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::portfolio::snapshot::Position;
 use wealthfolio_core::sync::{
     should_apply_lww, SyncEngineStatus, SyncEntity, SyncEntityMetadata, SyncOperation,
-    SyncOutboxEvent, SyncOutboxStatus, APP_SYNC_TABLES,
+    SyncOutboxEvent, SyncOutboxStatus, APP_SYNC_TABLES, DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+    DEVICE_SYNC_PAUSED_SETTING_KEY,
 };
 
 use crate::addons::addon_storage_id;
 use crate::db::{get_connection, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::{
-    activities, addon_storage, spending_preset_rule_deletions, sync_applied_events, sync_cursor,
-    sync_device_config, sync_engine_state, sync_entity_metadata, sync_outbox, sync_table_state,
+    activities, addon_storage, app_settings, spending_preset_rule_deletions, sync_applied_events,
+    sync_cursor, sync_device_config, sync_engine_state, sync_entity_metadata, sync_outbox,
+    sync_pending_broker_patches, sync_table_state,
 };
 use crate::spending::deterministic_ids::preset_rule_deletion_id;
 use crate::sync::broker_activity_patch::{
@@ -1442,6 +1444,40 @@ fn replay_checked_table(entity: &SyncEntity) -> Option<(&'static str, &'static s
     }
 }
 
+fn is_transient_sqlite_error(err: &Error) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("database is locked")
+        || msg.contains("database table is locked")
+        || msg.contains("sqlite_busy")
+        || msg.contains("sqlite_locked")
+        || msg.contains("disk i/o error")
+        || msg.contains("database or disk is full")
+        || msg.contains("no space left")
+}
+
+fn read_device_setting(conn: &mut SqliteConnection, key: &str) -> Result<Option<String>> {
+    app_settings::table
+        .filter(app_settings::setting_key.eq(key))
+        .select(app_settings::setting_value)
+        .first::<String>(conn)
+        .optional()
+        .map_err(|e| Error::from(StorageError::from(e)))
+}
+
+fn upsert_device_setting(conn: &mut SqliteConnection, key: &str, value: &str) -> Result<()> {
+    diesel::insert_into(app_settings::table)
+        .values((
+            app_settings::setting_key.eq(key),
+            app_settings::setting_value.eq(value),
+        ))
+        .on_conflict(app_settings::setting_key)
+        .do_update()
+        .set(app_settings::setting_value.eq(value))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    Ok(())
+}
+
 /// Applies the page's events in order, except the skipped ones, then checks
 /// foreign keys. Runs inside a savepoint, so an error rolls back this attempt.
 fn apply_replay_attempt_tx(
@@ -1472,6 +1508,9 @@ fn apply_replay_attempt_tx(
         ) {
             Ok(applied) => wrote[index] = applied,
             Err(err) => {
+                if is_transient_sqlite_error(&err) {
+                    return Err(ReplayAttemptError::Failed(err));
+                }
                 let err = replay_apply_error(*entity, entity_id, *op, event_id, *seq, err);
                 if entity.requires_atomic_replay(payload) {
                     return Err(ReplayAttemptError::Failed(err));
@@ -1890,6 +1929,53 @@ pub(crate) fn stamp_category_merge_write(
     upsert_entity_metadata_tx(conn, entity, id, event_id, timestamp, op, seq)
 }
 
+fn causal_client_timestamp_tx(
+    conn: &mut SqliteConnection,
+    entity: SyncEntity,
+    entity_id: &str,
+    candidate: &str,
+) -> Result<String> {
+    let mut best = DateTime::parse_from_rfc3339(candidate)
+        .map(|dt| dt.with_timezone(&Utc))
+        .ok();
+    let Some(mut best_dt) = best.take() else {
+        return Ok(candidate.to_string());
+    };
+
+    let entities_to_check: Vec<SyncEntity> = if entity == SyncEntity::ContributionLimitV2 {
+        vec![entity, entity.conflict_entity()]
+    } else {
+        vec![entity]
+    };
+
+    let mut bumped = false;
+    for check_entity in entities_to_check {
+        let entity_db = enum_to_db(&check_entity)?;
+        let existing_ts = sync_entity_metadata::table
+            .filter(sync_entity_metadata::entity.eq(&entity_db))
+            .filter(sync_entity_metadata::entity_id.eq(entity_id))
+            .select(sync_entity_metadata::last_client_timestamp)
+            .first::<String>(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if let Some(existing_str) = existing_ts {
+            if let Ok(existing_dt) = DateTime::parse_from_rfc3339(&existing_str) {
+                let existing_utc = existing_dt.with_timezone(&Utc);
+                if best_dt.timestamp_millis() <= existing_utc.timestamp_millis() {
+                    best_dt = existing_utc + Duration::milliseconds(1);
+                    bumped = true;
+                }
+            }
+        }
+    }
+
+    if bumped {
+        Ok(best_dt.to_rfc3339())
+    } else {
+        Ok(candidate.to_string())
+    }
+}
+
 pub(in crate::sync::app_sync) fn insert_outbox_event(
     conn: &mut SqliteConnection,
     request: OutboxWriteRequest,
@@ -1907,11 +1993,17 @@ pub(in crate::sync::app_sync) fn insert_outbox_event(
     let event_id = event_id.unwrap_or_else(|| Uuid::now_v7().to_string());
     let semantic_merge = entity == SyncEntity::CustomTaxonomy
         && payload.get("merge_operation").and_then(|v| v.as_bool()) == Some(true);
+    let client_timestamp = if semantic_merge {
+        client_timestamp
+    } else {
+        causal_client_timestamp_tx(conn, entity, &entity_id, &client_timestamp)?
+    };
     let payload = serde_json::to_string(&normalize_outbox_payload(payload)?)?;
     let now = Utc::now().to_rfc3339();
 
     let payload_key_version = resolve_payload_key_version(conn, payload_key_version)?;
     let device_id = resolve_local_device_id(conn);
+
     let row = SyncOutboxEventDB {
         event_id: event_id.clone(),
         entity: enum_to_db(&entity)?,
@@ -2622,16 +2714,6 @@ fn apply_custom_taxonomy_event(
     Ok(())
 }
 
-fn contribution_limit_metadata_filter() -> Result<String> {
-    Ok(format!(
-        "entity IN ({})",
-        sql_string_list(&[
-            enum_to_db(&SyncEntity::ContributionLimit)?,
-            enum_to_db(&SyncEntity::ContributionLimitV2)?,
-        ])
-    ))
-}
-
 /// Validate the versioned row, then leave only ordinary fields for the row clock.
 fn take_contribution_limit_settings(
     conn: &mut SqliteConnection,
@@ -3213,12 +3295,47 @@ impl AppSyncRepository {
 
     pub fn get_engine_status(&self) -> Result<SyncEngineStatus> {
         let mut conn = get_connection(&self.pool)?;
-        let cursor = self.get_cursor()?;
+        let cursor = sync_cursor::table
+            .find(1)
+            .first::<SyncCursorDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .map(|row| row.cursor)
+            .unwrap_or(0);
         let engine = sync_engine_state::table
             .find(1)
             .first::<SyncEngineStateDB>(&mut conn)
             .optional()
             .map_err(StorageError::from)?;
+
+        let pending_status = enum_to_db(&SyncOutboxStatus::Pending)?;
+        let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+        let waiting_to_send: i64 = sync_outbox::table
+            .filter(
+                sync_outbox::status
+                    .eq(&pending_status)
+                    .and(sync_outbox::sent.eq(0)),
+            )
+            .count()
+            .get_result(&mut conn)
+            .map_err(StorageError::from)?;
+        let unresolved_outgoing: i64 = sync_outbox::table
+            .filter(sync_outbox::status.eq(&dead_status))
+            .filter(
+                sync_outbox::last_error_code
+                    .is_null()
+                    .or(sync_outbox::last_error_code.ne("dismissed")),
+            )
+            .count()
+            .get_result(&mut conn)
+            .map_err(StorageError::from)?;
+
+        let paused = read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let last_successful_check_at =
+            read_device_setting(&mut conn, DEVICE_SYNC_LAST_CHECK_SETTING_KEY)?;
+        let last_cycle_status = engine.as_ref().and_then(|s| s.last_cycle_status.clone());
+        let update_needed = last_cycle_status.as_deref() == Some("update_required");
 
         Ok(SyncEngineStatus {
             cursor,
@@ -3227,9 +3344,73 @@ impl AppSyncRepository {
             last_error: engine.as_ref().and_then(|s| s.last_error.clone()),
             consecutive_failures: engine.as_ref().map(|s| s.consecutive_failures).unwrap_or(0),
             next_retry_at: engine.as_ref().and_then(|s| s.next_retry_at.clone()),
-            last_cycle_status: engine.as_ref().and_then(|s| s.last_cycle_status.clone()),
+            last_cycle_status,
             last_cycle_duration_ms: engine.and_then(|s| s.last_cycle_duration_ms),
+            last_successful_check_at,
+            waiting_to_send,
+            unresolved_outgoing,
+            update_needed,
+            paused,
         })
+    }
+
+    pub fn is_sync_paused(&self) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        Ok(
+            read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+        )
+    }
+
+    pub async fn set_sync_paused(&self, paused: bool) -> Result<()> {
+        let value = if paused { "true" } else { "false" }.to_string();
+        self.writer
+            .exec(move |conn| upsert_device_setting(conn, DEVICE_SYNC_PAUSED_SETTING_KEY, &value))
+            .await
+    }
+
+    pub async fn retry_unresolved_outgoing(&self) -> Result<usize> {
+        self.writer
+            .exec(move |conn| {
+                let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let pending_status = enum_to_db(&SyncOutboxStatus::Pending)?;
+                let updated = diesel::update(
+                    sync_outbox::table
+                        .filter(sync_outbox::status.eq(dead_status))
+                        .filter(
+                            sync_outbox::last_error_code
+                                .is_null()
+                                .or(sync_outbox::last_error_code
+                                    .ne("dismissed")
+                                    .and(sync_outbox::last_error_code.ne("permanent"))),
+                        ),
+                )
+                .set((
+                    sync_outbox::status.eq(pending_status),
+                    sync_outbox::retry_count.eq(0),
+                    sync_outbox::next_retry_at.eq::<Option<String>>(None),
+                    sync_outbox::last_error.eq::<Option<String>>(None),
+                    sync_outbox::last_error_code.eq::<Option<String>>(None),
+                ))
+                .execute(conn)
+                .map_err(StorageError::from)?;
+                Ok(updated)
+            })
+            .await
+    }
+
+    pub async fn dismiss_unresolved(&self) -> Result<usize> {
+        self.writer
+            .exec(move |conn| {
+                let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let marked =
+                    diesel::update(sync_outbox::table.filter(sync_outbox::status.eq(dead_status)))
+                        .set(sync_outbox::last_error_code.eq(Some("dismissed".to_string())))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                Ok(marked)
+            })
+            .await
     }
 
     pub fn needs_bootstrap(&self, device_id: &str) -> Result<bool> {
@@ -3370,6 +3551,7 @@ impl AppSyncRepository {
     }
 
     async fn reset_sync_session(&self, detach_connect: bool) -> Result<()> {
+        let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
                 if detach_connect {
@@ -3388,12 +3570,26 @@ impl AppSyncRepository {
                 diesel::delete(sync_applied_events::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
+                diesel::delete(sync_pending_broker_patches::table)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
                 diesel::delete(sync_table_state::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
                 diesel::delete(sync_device_config::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
+                diesel::delete(
+                    crate::schema::app_settings::table.filter(
+                        crate::schema::app_settings::setting_key.eq_any([
+                            DEVICE_SYNC_PAUSED_SETTING_KEY,
+                            DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                        ]),
+                    ),
+                )
+                .execute(conn)
+                .map_err(StorageError::from)?;
+                sync_state.broker_activity_patches.clear();
 
                 diesel::insert_into(sync_cursor::table)
                     .values(SyncCursorDB {
@@ -3820,8 +4016,8 @@ impl AppSyncRepository {
                                 for (index, error) in culprits {
                                     let (entity, entity_id, op, event_id, _, seq, _) =
                                         &events[index];
-                                    log::error!(
-                                        "[DeviceSync] Dead-lettering replay event due to apply error: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
+                                    log::warn!(
+                                        "[DeviceSync] Skipping replay event after non-transient apply failure: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
                                         entity,
                                         entity_id,
                                         op,
@@ -4054,9 +4250,12 @@ impl AppSyncRepository {
                 .execute(conn)
                 .map_err(StorageError::from)?;
 
+                // Never silently prune unresolved outgoing Dead rows; only prune
+                // Dead rows the user explicitly dismissed once older than dead_before.
                 let dead_deleted = diesel::delete(
                     sync_outbox::table
                         .filter(sync_outbox::status.eq(dead_status))
+                        .filter(sync_outbox::last_error_code.eq(Some("dismissed")))
                         .filter(sync_outbox::created_at.lt(dead_cutoff)),
                 )
                 .execute(conn)
@@ -4154,6 +4353,8 @@ impl AppSyncRepository {
                         ))
                         .execute(conn)
                         .map_err(StorageError::from)?;
+                    let now = Utc::now().to_rfc3339();
+                    upsert_device_setting(conn, DEVICE_SYNC_LAST_CHECK_SETTING_KEY, &now)?;
                 }
                 Ok(())
             })
@@ -4189,8 +4390,21 @@ impl AppSyncRepository {
     }
 
     pub async fn export_snapshot_sqlite_image(&self, tables: Vec<String>) -> Result<Vec<u8>> {
+        let (bytes, _) = self
+            .export_snapshot_sqlite_image_with_cursor(tables)
+            .await?;
+        Ok(bytes)
+    }
+
+    /// Exports the synced tables AND full LWW metadata + pending broker patches
+    /// while reading `sync_cursor` inside the same `IMMEDIATE` transaction so
+    /// the snapshot bytes and their cursor anchor can never drift.
+    pub async fn export_snapshot_sqlite_image_with_cursor(
+        &self,
+        tables: Vec<String>,
+    ) -> Result<(Vec<u8>, i64)> {
         let pool = Arc::clone(&self.pool);
-        tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64)> {
             let mut conn = get_connection(&pool)?;
             let table_set = if tables.is_empty() {
                 APP_SYNC_TABLES
@@ -4218,7 +4432,15 @@ impl AppSyncRepository {
                 "ATTACH DATABASE '{}' AS {} KEY ''",
                 escaped_path, snapshot_alias
             );
-            let tx_result = conn.immediate_transaction::<_, StorageError, _>(|tx| {
+            let tx_result = conn.immediate_transaction::<i64, StorageError, _>(|tx| {
+                let cursor_anchor = sync_cursor::table
+                    .find(1)
+                    .select(sync_cursor::cursor)
+                    .first::<i64>(tx)
+                    .optional()
+                    .map_err(StorageError::from)?
+                    .unwrap_or(0);
+
                 diesel::sql_query(attach_sql.clone())
                     .execute(tx)
                     .map_err(StorageError::from)?;
@@ -4239,26 +4461,117 @@ impl AppSyncRepository {
                             .execute(tx)
                             .map_err(StorageError::from)?;
                     }
-                    if table_set.iter().any(|table| table == "contribution_limits") {
-                        // Schema 5 carries the limit clocks with the rows, so a
-                        // delayed legacy edit cannot erase recurrence after pairing.
-                        let filter = contribution_limit_metadata_filter()?;
-                        diesel::sql_query(format!(
+                    // Export LWW conflict metadata (tombstones + clocks) for all
+                    // exported tables (full table when exporting all sync tables)
+                    // so newly paired / re-bootstrapped devices converge identically.
+                    let all_tables = table_set.len() >= APP_SYNC_TABLES.len();
+                    let metadata_sql = if all_tables {
+                        format!(
                             "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
-                             SELECT * FROM main.sync_entity_metadata WHERE {filter}"
-                        )).execute(tx).map_err(StorageError::from)?;
-                    }
+                             SELECT * FROM main.sync_entity_metadata"
+                        )
+                    } else {
+                        let table_lookup: HashSet<&str> =
+                            table_set.iter().map(String::as_str).collect();
+                        let mut matching_entities: Vec<String> = Vec::new();
+                        for entity in [
+                            SyncEntity::Account,
+                            SyncEntity::Asset,
+                            SyncEntity::Quote,
+                            SyncEntity::AssetTaxonomyAssignment,
+                            SyncEntity::Activity,
+                            SyncEntity::BrokerActivityUserPatch,
+                            SyncEntity::ActivityImportProfile,
+                            SyncEntity::ImportTemplate,
+                            SyncEntity::Goal,
+                            SyncEntity::GoalPlan,
+                            SyncEntity::GoalsAllocation,
+                            SyncEntity::AiThread,
+                            SyncEntity::AiMessage,
+                            SyncEntity::AiThreadTag,
+                            SyncEntity::ContributionLimit,
+                            SyncEntity::ContributionLimitV2,
+                            SyncEntity::Platform,
+                            SyncEntity::Snapshot,
+                            SyncEntity::CustomProvider,
+                            SyncEntity::CustomTaxonomy,
+                            SyncEntity::ImportRun,
+                            SyncEntity::Portfolio,
+                            SyncEntity::PortfolioAccount,
+                            SyncEntity::AllocationTarget,
+                            SyncEntity::AllocationTargetWeight,
+                            SyncEntity::AllocationTargetConstraint,
+                            SyncEntity::SpendingSetting,
+                            SyncEntity::AppPreference,
+                            SyncEntity::ActivityTaxonomyAssignment,
+                            SyncEntity::SpendingActivitySplit,
+                            SyncEntity::SpendingActivityEvent,
+                            SyncEntity::SpendingCategorizationRule,
+                            SyncEntity::SpendingPresetRuleDeletion,
+                            SyncEntity::SpendingEvent,
+                            SyncEntity::SpendingEventType,
+                            SyncEntity::SpendingPayee,
+                            SyncEntity::SpendingActivityPayee,
+                            SyncEntity::SpendingPayeeMerge,
+                            SyncEntity::SpendingSubscription,
+                            SyncEntity::BudgetGroup,
+                            SyncEntity::BudgetGroupAssignment,
+                            SyncEntity::BudgetTarget,
+                            SyncEntity::BudgetRolloverSetting,
+                            SyncEntity::AddonStorage,
+                            SyncEntity::AssetLogo,
+                            SyncEntity::EntityImage,
+                        ] {
+                            let table_match = match entity {
+                                SyncEntity::BrokerActivityUserPatch => {
+                                    table_lookup.contains("activities")
+                                }
+                                SyncEntity::CustomTaxonomy => table_lookup.contains("taxonomies"),
+                                _ => entity_storage_mapping(&entity)
+                                    .is_some_and(|(table, _)| table_lookup.contains(table)),
+                            };
+                            if table_match {
+                                matching_entities.push(enum_to_db(&entity)?);
+                            }
+                        }
+                        if matching_entities.is_empty() {
+                            format!(
+                                "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
+                                 SELECT * FROM main.sync_entity_metadata WHERE 1 = 0"
+                            )
+                        } else {
+                            let list = sql_string_list(&matching_entities);
+                            format!(
+                                "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
+                                 SELECT * FROM main.sync_entity_metadata WHERE entity IN ({list})"
+                            )
+                        }
+                    };
+                    diesel::sql_query(metadata_sql)
+                        .execute(tx)
+                        .map_err(StorageError::from)?;
+                    diesel::sql_query(format!(
+                        "CREATE TABLE {snapshot_alias}.sync_pending_broker_patches AS \
+                         SELECT * FROM main.sync_pending_broker_patches"
+                    ))
+                    .execute(tx)
+                    .map_err(StorageError::from)?;
                     Ok(())
                 })();
 
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(tx);
-                run_export.map_err(StorageError::from)
+                run_export
+                    .map(|()| cursor_anchor)
+                    .map_err(StorageError::from)
             });
-            if let Err(err) = tx_result {
-                let _ = std::fs::remove_file(&snapshot_path);
-                return Err(Error::from(err));
-            }
+            let cursor_anchor = match tx_result {
+                Ok(cursor) => cursor,
+                Err(err) => {
+                    let _ = std::fs::remove_file(&snapshot_path);
+                    return Err(Error::from(err));
+                }
+            };
 
             // Remove the snapshot on every exit path, not just the success one.
             let payload = std::fs::read(&snapshot_path);
@@ -4269,7 +4582,7 @@ impl AppSyncRepository {
                     e
                 )))
             })?;
-            Ok(payload)
+            Ok((payload, cursor_anchor))
         })
         .await
         .map_err(|e| {
@@ -4288,6 +4601,7 @@ impl AppSyncRepository {
         device_id_value: String,
         key_version_value: Option<i32>,
     ) -> Result<()> {
+        let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
                 let table_set = canonical_sync_table_set(tables)?;
@@ -4320,6 +4634,9 @@ impl AppSyncRepository {
                         .execute(conn)
                         .map_err(StorageError::from)?;
                     diesel::delete(sync_applied_events::table)
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                    diesel::delete(sync_pending_broker_patches::table)
                         .execute(conn)
                         .map_err(StorageError::from)?;
                     diesel::delete(sync_table_state::table)
@@ -4400,7 +4717,6 @@ impl AppSyncRepository {
                         });
                     }
 
-                    let has_plan = |name: &str| restore_plans.iter().any(|plan| plan.table == name);
                     for plan in restore_plans.iter().rev() {
                         diesel::sql_query(&plan.clear_sql)
                             .execute(conn)
@@ -4438,16 +4754,30 @@ impl AppSyncRepository {
                             .execute(conn)
                             .map_err(StorageError::from)?;
                     }
-                    if has_plan("contribution_limits") && !load_table_columns(
-                        conn, &snapshot_alias, "sync_entity_metadata"
-                    )?.is_empty() {
-                        let filter = contribution_limit_metadata_filter()?;
+                    if !load_table_columns(conn, &snapshot_alias, "sync_entity_metadata")?
+                        .is_empty()
+                    {
                         diesel::sql_query(format!(
-                            "INSERT INTO main.sync_entity_metadata \
+                            "INSERT OR REPLACE INTO main.sync_entity_metadata \
                              (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq) \
                              SELECT entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq \
-                             FROM {snapshot_alias}.sync_entity_metadata WHERE {filter}"
-                        )).execute(conn).map_err(StorageError::from)?;
+                             FROM {snapshot_alias}.sync_entity_metadata"
+                        ))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                    }
+
+                    if !load_table_columns(conn, &snapshot_alias, "sync_pending_broker_patches")?
+                        .is_empty()
+                    {
+                        diesel::sql_query(format!(
+                            "INSERT OR REPLACE INTO main.sync_pending_broker_patches \
+                             (entity_id, event_id, payload, client_timestamp, seq, op, created_at) \
+                             SELECT entity_id, event_id, payload, client_timestamp, seq, op, created_at \
+                             FROM {snapshot_alias}.sync_pending_broker_patches"
+                        ))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
                     }
 
                     // Seeded categories are preserved by the snapshot filter.
@@ -4530,6 +4860,9 @@ impl AppSyncRepository {
 
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(conn);
+                if restore_result.is_ok() {
+                    sync_state.broker_activity_patches.clear();
+                }
                 restore_result
             })
             .await
@@ -4683,7 +5016,7 @@ mod tests {
         assert_eq!(
             events.len(),
             12,
-            "create, edit, and exclusion writes emit compatible and versioned rows"
+            "create, edit, and exclusion writes emit both compatible and versioned rows"
         );
         for (index, event) in events.iter().enumerate() {
             let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
@@ -8416,6 +8749,26 @@ mod tests {
         )
         .await;
 
+        // Unresolved dead rows are preserved until explicitly dismissed; mark one dismissed.
+        insert_outbox_row_for_prune_test(
+            &repo,
+            &writer,
+            "dead-dis-0001",
+            SyncOutboxStatus::Dead,
+            now - chrono::Duration::days(31),
+        )
+        .await;
+        writer
+            .exec(|conn| {
+                diesel::update(sync_outbox::table.find("dead-dis-0001"))
+                    .set(sync_outbox::last_error_code.eq(Some("dismissed".to_string())))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+            .expect("mark dismissed");
+
         let deleted = repo
             .prune_sync_outbox(
                 now - chrono::Duration::days(7),
@@ -8436,10 +8789,204 @@ mod tests {
             remaining_ids,
             vec![
                 "dead-new-0001".to_string(),
+                "dead-old-0001".to_string(),
                 "pending-old1".to_string(),
                 "sent-new-0001".to_string(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn local_outbox_bumps_causal_timestamp_monotonically() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let entity_id = "019cb093-06a8-7534-8677-111111111111".to_string();
+
+        // Simulate a future remote metadata timestamp on this record.
+        let future_ts = (Utc::now() + Duration::seconds(60)).to_rfc3339();
+        repo.upsert_entity_metadata(SyncEntityMetadata {
+            entity: SyncEntity::Account,
+            entity_id: entity_id.clone(),
+            last_event_id: "evt-remote".to_string(),
+            last_client_timestamp: future_ts.clone(),
+            last_op: SyncOperation::Create,
+            last_seq: 10,
+        })
+        .await
+        .expect("seed metadata");
+
+        // Two rapid pending updates stay append-only (preserving causal/FK order)
+        // and each gets a strictly increasing millisecond-aligned causal timestamp.
+        let eid1 = entity_id.clone();
+        let eid2 = entity_id.clone();
+        writer
+            .exec(move |conn| {
+                insert_outbox_event(
+                    conn,
+                    OutboxWriteRequest::new(
+                        SyncEntity::Account,
+                        eid1,
+                        SyncOperation::Update,
+                        serde_json::json!({ "id": "acc-1", "name": "First" }),
+                    ),
+                )?;
+                insert_outbox_event(
+                    conn,
+                    OutboxWriteRequest::new(
+                        SyncEntity::Account,
+                        eid2,
+                        SyncOperation::Update,
+                        serde_json::json!({ "id": "acc-1", "name": "Second" }),
+                    ),
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("insert consecutive updates");
+
+        let pending = repo.list_pending_outbox(10).expect("list pending");
+        assert_eq!(pending.len(), 2);
+        assert!(pending[0].payload.contains("First"));
+        assert!(pending[1].payload.contains("Second"));
+        assert!(
+            pending[0].client_timestamp > future_ts,
+            "first causal timestamp {} must exceed previous {}",
+            pending[0].client_timestamp,
+            future_ts
+        );
+        assert!(
+            pending[1].client_timestamp > pending[0].client_timestamp,
+            "second causal timestamp {} must exceed first {}",
+            pending[1].client_timestamp,
+            pending[0].client_timestamp
+        );
+        let metadata = repo
+            .get_entity_metadata(SyncEntity::Account, &entity_id)
+            .expect("read metadata")
+            .expect("metadata exists");
+        assert_eq!(
+            metadata.last_event_id, pending[1].event_id,
+            "metadata last_event_id must match the latest outbox event_id"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_exports_and_restores_full_entity_metadata_with_atomic_cursor() {
+        let (pool_a, writer_a, _dir_a) = setup_db();
+        let repo_a = AppSyncRepository::new(pool_a, writer_a);
+        repo_a.set_cursor(77).await.expect("set cursor");
+        repo_a
+            .upsert_entity_metadata(SyncEntityMetadata {
+                entity: SyncEntity::Account,
+                entity_id: "deleted-acc-tombstone".to_string(),
+                last_event_id: "evt-del-1".to_string(),
+                last_client_timestamp: "2026-06-01T00:00:00Z".to_string(),
+                last_op: SyncOperation::Delete,
+                last_seq: 77,
+            })
+            .await
+            .expect("seed account tombstone");
+
+        let (bytes, cursor) = repo_a
+            .export_snapshot_sqlite_image_with_cursor(Vec::new())
+            .await
+            .expect("export with cursor");
+        assert_eq!(cursor, 77);
+
+        let dir_b = tempdir().expect("tempdir");
+        let snap_file = dir_b.path().join("snap.sqlite");
+        std::fs::write(&snap_file, &bytes).expect("write snapshot");
+
+        let (pool_b, writer_b, _dir_b2) = setup_db();
+        let repo_b = AppSyncRepository::new(pool_b, writer_b);
+        repo_b
+            .restore_snapshot_tables_from_file(
+                snap_file.to_string_lossy().to_string(),
+                Vec::new(),
+                cursor,
+                "device-b".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore");
+
+        let meta = repo_b
+            .get_entity_metadata(SyncEntity::Account, "deleted-acc-tombstone")
+            .expect("read restored metadata")
+            .expect("tombstone metadata preserved across snapshot restore");
+        assert_eq!(meta.last_op, SyncOperation::Delete);
+        assert_eq!(meta.last_event_id, "evt-del-1");
+        assert_eq!(repo_b.get_cursor().expect("cursor"), 77);
+    }
+
+    #[tokio::test]
+    async fn unresolved_outgoing_retry_skips_permanent_and_dismiss_clears() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+
+        let now = Utc::now().to_rfc3339();
+        let now_clone = now.clone();
+        writer
+            .exec(move |conn| {
+                let dead = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let entity = enum_to_db(&SyncEntity::Account)?;
+                let op = enum_to_db(&SyncOperation::Update)?;
+                diesel::insert_into(sync_outbox::table)
+                    .values(vec![
+                        SyncOutboxEventDB {
+                            event_id: "dead-retryable-1".to_string(),
+                            entity: entity.clone(),
+                            entity_id: "acc-retry".to_string(),
+                            op: op.clone(),
+                            client_timestamp: now_clone.clone(),
+                            payload: "{}".to_string(),
+                            payload_key_version: 1,
+                            sent: 0,
+                            status: dead.clone(),
+                            retry_count: 5,
+                            next_retry_at: None,
+                            last_error: Some("network exhausted".to_string()),
+                            last_error_code: Some("retry_exhausted".to_string()),
+                            device_id: None,
+                            created_at: now_clone.clone(),
+                        },
+                        SyncOutboxEventDB {
+                            event_id: "dead-permanent-1".to_string(),
+                            entity,
+                            entity_id: "acc-perm".to_string(),
+                            op,
+                            client_timestamp: now_clone.clone(),
+                            payload: "{}".to_string(),
+                            payload_key_version: 1,
+                            sent: 0,
+                            status: dead,
+                            retry_count: 1,
+                            next_retry_at: None,
+                            last_error: Some("400 bad payload".to_string()),
+                            last_error_code: Some("permanent".to_string()),
+                            device_id: None,
+                            created_at: now_clone,
+                        },
+                    ])
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+            .expect("seed dead outbox rows");
+
+        let status = repo.get_engine_status().expect("status");
+        assert_eq!(status.unresolved_outgoing, 2);
+
+        let retried = repo.retry_unresolved_outgoing().await.expect("retry");
+        assert_eq!(retried, 1);
+        let status_after_retry = repo.get_engine_status().expect("status after retry");
+        assert_eq!(status_after_retry.unresolved_outgoing, 1);
+        assert_eq!(status_after_retry.waiting_to_send, 1);
+
+        repo.dismiss_unresolved().await.expect("dismiss");
+        let status_after_dismiss = repo.get_engine_status().expect("status after dismiss");
+        assert_eq!(status_after_dismiss.unresolved_outgoing, 0);
     }
 
     #[test]

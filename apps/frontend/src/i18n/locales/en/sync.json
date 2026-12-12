@@ -216,7 +216,9 @@
       "replace": "Replace data",
       "backupLabel": "Back up this profile first",
       "backupAndReplace": "Back up and replace",
-      "descriptionEmpty": "Your other device has an empty portfolio. Continuing will replace the portfolio on this device with that empty portfolio."
+      "descriptionEmpty": "Your other device has an empty portfolio. Continuing will replace the portfolio on this device with that empty portfolio.",
+      "unsentChangesWarning_one": "You have {{count}} local change that hasn't been synced yet. Replacing will overwrite it unless you back up first.",
+      "unsentChangesWarning_other": "You have {{count}} local changes that haven't been synced yet. Replacing will overwrite them unless you back up first."
     },
     "backingUp": {
       "title": "Backing up this profile",
@@ -301,5 +303,54 @@
       "replace": "Replace the data on this device",
       "backup": "Back up this profile"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Up to date",
+    "syncing": "Syncing…",
+    "pausedDescription": "Sync is paused on this device. Resume anytime to share changes.",
+    "offline": "Offline — waiting to reconnect",
+    "offlineDescription": "Your changes stay saved on this device and will sync automatically when you're back online.",
+    "updateNeeded": "Update Wealthfolio to continue syncing",
+    "updateNeededDescription": "Another device is using a newer version of Wealthfolio. Update this app to keep syncing.",
+    "unresolvedChanges": "Some changes couldn't sync",
+    "unresolvedChangesDescription_one": "{{count}} change couldn't be synced yet. Try again or copy a sync report for support.",
+    "unresolvedChangesDescription_other": "{{count}} changes couldn't be synced yet. Try again or copy a sync report for support.",
+    "needsReconnect": "This device needs to reconnect",
+    "needsReconnectDescription": "Open Device Sync settings to reconnect this device.",
+    "restoreNeeded": "Sync needs to finish setting up",
+    "restoreNeededDescription": "Open Device Sync settings to finish setting up this device.",
+    "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically."
+  },
+  "unresolved": {
+    "retrying": "Retrying…",
+    "retryingToast": "Retrying changes that couldn't sync",
+    "retryFailed": "Could not retry those changes",
+    "dismiss": "Dismiss",
+    "dismissing": "Dismissing…",
+    "dismissedToast": "Dismissed unsynced changes",
+    "dismissFailed": "Couldn’t dismiss those changes",
+    "nothingToRetryToast": "These changes couldn’t be retried. You can dismiss them or copy the sync report."
+  },
+  "peerProgress": {
+    "upToDate": "Has received all your changes",
+    "catchUp": "Open Wealthfolio on this device to catch up",
+    "catchUpDated": "Open Wealthfolio on this device to catch up (latest {{time}})"
+  },
+  "report": {
+    "action": "Copy sync report",
+    "title": "Sync report",
+    "privacyNote": "Only safe sync status details are included. No accounts, balances, transactions, passwords, or encryption keys are ever shared.",
+    "copy": "Copy report",
+    "copied": "Sync report copied",
+    "copyFailed": "Could not copy sync report",
+    "download": "Download JSON"
+  },
+  "troubleshooting": {
+    "heading": "If sync can't be fixed",
+    "description": "Use these options if support asks for a report or if you need to restart sync from scratch.",
+    "uploadFreshCopy": "Upload fresh copy",
+    "resetSync": "Reset sync on this account",
+    "resetConfirmTitle": "Reset sync on this account?",
+    "resetConfirmDescription": "This disconnects all devices from sync so you can start fresh. Your local data on this device will not be deleted."
   }
 }

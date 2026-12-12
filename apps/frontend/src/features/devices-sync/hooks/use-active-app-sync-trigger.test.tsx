@@ -296,4 +296,45 @@ describe("useActiveAppSyncTrigger", () => {
     expect(storageMocks.syncStorage.getRootKey).toHaveBeenCalledTimes(1);
     expect(adapterMocks.syncTriggerCycle).not.toHaveBeenCalled();
   });
+
+  it("does not trigger sync while paused", async () => {
+    renderHook(() => useActiveAppSyncTrigger({ enabled: true, paused: true }));
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await flushLifecycleTrigger();
+    expect(adapterMocks.syncTriggerCycle).not.toHaveBeenCalled();
+  });
+
+  it("backs off focus/interval triggers after quiet non-ok statuses like update_required or paused", async () => {
+    adapterMocks.syncTriggerCycle.mockResolvedValue({ status: "update_required" });
+    renderHook(() => useActiveAppSyncTrigger({ enabled: true }));
+
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flushLifecycleTrigger();
+    expect(adapterMocks.syncTriggerCycle).toHaveBeenCalledTimes(1);
+
+    // Focus/interval events inside the 10-minute backoff window are suppressed.
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flushLifecycleTrigger();
+    expect(adapterMocks.syncTriggerCycle).toHaveBeenCalledTimes(1);
+
+    // After 10 minutes, triggers resume.
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flushLifecycleTrigger();
+    expect(adapterMocks.syncTriggerCycle).toHaveBeenCalledTimes(2);
+  });
 });
