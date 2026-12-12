@@ -22,13 +22,20 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useMobileStack } from "../mobile-stack/use-mobile-stack";
 import { type NavLink, type NavigationProps, isPathActive } from "./app-navigation";
+import { NativeListSheet, type NativeListSheetRow } from "./native/native-list-sheet";
+import { NativeTabBar } from "./native/native-tab-bar";
 import { resolveNavigationIcon } from "./navigation-icons";
+
+const SEARCH_ID = "#search";
+const MORE_ID = "#more";
 
 interface MobileNavBarProps {
   navigation: NavigationProps;
+  /** The iOS app's native tab bar height in CSS pixels, or null while a web bar shows. */
+  onNativeTabBarHeightChange?: (height: number | null) => void;
 }
 
-export function MobileNavBar({ navigation }: MobileNavBarProps) {
+export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileNavBarProps) {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -47,6 +54,7 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
   }, []);
 
   const profileContext = useProfile();
+  const menuSheetRef = useRef<HTMLDivElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const profileButtonRef = useRef<HTMLButtonElement>(null);
   const showProfileView = (show: boolean) => {
@@ -65,8 +73,16 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
   const uniqueId = useId();
   const { status: syncStatus } = useAggregatedSyncStatus();
   const stack = useMobileStack();
-  // Android gets a Material navigation bar; iOS keeps the floating glass bar.
-  const { isAndroid } = usePlatform();
+  // Android gets a Material navigation bar, the iOS app a native one, and a browser the
+  // floating glass bar. If the native bar or menu can't be shown, the web one is.
+  const { isAndroid, isIOS, isTauri } = usePlatform();
+  const [nativeBarUnavailable, setNativeBarUnavailable] = useState(false);
+  const [nativeMenuUnavailable, setNativeMenuUnavailable] = useState(false);
+  const usesNativeBar = isTauri && isIOS && !nativeBarUnavailable;
+  const usesNativeMenu = usesNativeBar && !nativeMenuUnavailable;
+  const nativeMenuOpen = usesNativeMenu && mobileMenuOpen && !profileView;
+  // Next to the native menu, the web sheet has only the profile page.
+  const showsProfilePage = profileView || usesNativeMenu;
 
   const containerClassName = "pointer-events-none fixed inset-x-0 bottom-0 z-50";
   const buttonClassName =
@@ -86,24 +102,27 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
       isActive ? "font-semibold" : "text-muted-foreground font-medium",
     );
 
-  const handleNavigation = useCallback(
-    (event: MouseEvent, href: string, isActive: boolean) => {
+  /** Returns false if the page is already open. */
+  const openDestination = useCallback(
+    (href: string, isActive: boolean) => {
       // A stacked tab opens on the screen it was left on.
       const stackedTab = stack?.config.tabs.find((tab) => tab.rootPath === href);
-      if (stackedTab) {
-        event.preventDefault();
-        triggerHaptic();
-        stack?.openTab(stackedTab.id);
-        return;
-      }
-      if (isActive) return;
-      // The Link would navigate again after this handler, adding a second
-      // history entry for the same tap.
-      event.preventDefault();
+      if (!stackedTab && isActive) return false;
       triggerHaptic();
-      navigate(href);
+      if (stackedTab) stack?.openTab(stackedTab.id);
+      else navigate(href);
+      return true;
     },
     [triggerHaptic, navigate, stack],
+  );
+
+  const handleNavigation = useCallback(
+    (event: MouseEvent, href: string, isActive: boolean) => {
+      // The Link would navigate again after this handler, adding a second
+      // history entry for the same tap.
+      if (openDestination(href, isActive)) event.preventDefault();
+    },
+    [openDestination],
   );
 
   // A stacked tab is current while its stack is shown, whatever screen is on
@@ -117,12 +136,7 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
 
   const renderIcon = useCallback((icon?: ReactNode) => resolveNavigationIcon(icon, "size-6"), []);
 
-  const handleBarItemClick = (event: MouseEvent, href: string, isActive: boolean) => {
-    if (href !== "#search") {
-      handleNavigation(event, href, isActive);
-      return;
-    }
-    event.preventDefault();
+  const openSearch = () => {
     triggerHaptic();
     document.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -138,9 +152,19 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
     );
   };
 
+  const handleBarItemClick = (event: MouseEvent, href: string, isActive: boolean) => {
+    if (href !== SEARCH_ID) {
+      handleNavigation(event, href, isActive);
+      return;
+    }
+    event.preventDefault();
+    openSearch();
+  };
+
   const openMenu = () => {
     triggerHaptic();
     setProfileView(false);
+    setNativeMenuUnavailable(false);
     setMobileMenuOpen(true);
   };
 
@@ -153,7 +177,7 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
 
   const searchItem = {
     title: t("common:search"),
-    href: "#search",
+    href: SEARCH_ID,
     icon: <Icons.Search2 className="size-6" />,
   };
 
@@ -181,9 +205,79 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
   const moreItems = [...standardMenuItems, ...addonItems];
   const hasMenu = moreItems.length > 0;
 
+  const handleNativeTabSelect = (id: string) => {
+    if (id === SEARCH_ID) openSearch();
+    else if (id === MORE_ID) openMenu();
+    else openDestination(id, isItemActive(id));
+  };
+  const toNativeMenuRow = (item: NavLink): NativeListSheetRow => {
+    const isActive = isItemActive(item.href);
+    return {
+      id: item.href,
+      title: item.title,
+      icon: renderIcon(item.icon),
+      isActive,
+      onSelect: () => {
+        openDestination(item.href, isActive);
+        closeMenu();
+      },
+    };
+  };
+  const profile = profileContext?.profile;
+  const nativeProfileRow: NativeListSheetRow | undefined = profile && {
+    id: "#profile",
+    title: profile.name,
+    icon: <ProfileAvatar id={profile.avatarId} animated={false} />,
+    isAvatar: true,
+    accessibilityLabel: t("common:profiles.menuLabel", { name: profile.name }),
+    onSelect: () => setProfileView(true),
+  };
+
   return (
     <div className={containerClassName}>
-      {isAndroid ? (
+      {nativeMenuOpen && (
+        <NativeListSheet
+          title={t("common:layout.more")}
+          closeLabel={t("common:layout.close_more_menu")}
+          sections={[
+            { rows: nativeProfileRow ? [nativeProfileRow] : [] },
+            { rows: standardMenuItems.map(toNativeMenuRow) },
+            { title: t("common:addons"), rows: addonItems.map(toNativeMenuRow) },
+          ]}
+          showsChevrons
+          onClose={closeMenu}
+          onUnavailable={() => setNativeMenuUnavailable(true)}
+        />
+      )}
+      {usesNativeBar ? (
+        <NativeTabBar
+          items={[
+            ...visibleItems.map((item) => ({
+              id: item.href,
+              title: item.title,
+              icon: renderIcon(item.icon),
+              isAction: item.href === SEARCH_ID,
+            })),
+            ...(hasMenu
+              ? [
+                  {
+                    id: MORE_ID,
+                    title: t("common:layout.more_options"),
+                    icon: <Icons.CirclesFour className="size-6" />,
+                    isAction: true,
+                  },
+                ]
+              : []),
+          ]}
+          selectedId={
+            visibleItems.find((item) => isItemActive(item.href))?.href ??
+            (moreItems.some((item) => isItemActive(item.href)) ? MORE_ID : null)
+          }
+          onSelect={handleNativeTabSelect}
+          onHeightChange={onNativeTabBarHeightChange}
+          onUnavailable={() => setNativeBarUnavailable(true)}
+        />
+      ) : isAndroid ? (
         // Material 3 navigation bar: flush with the bottom edge and running under the
         // gesture area, labelled destinations, a pill behind the current one.
         // The hairline is drawn over the bar, so the bar is exactly as tall as the
@@ -320,19 +414,23 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
         </div>
       )}
 
-      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+      <Sheet open={mobileMenuOpen && !nativeMenuOpen} onOpenChange={setMobileMenuOpen}>
         <SheetContent
+          ref={menuSheetRef}
+          // The page doesn't see taps on native views, and would show a keyboard focus
+          // ring on the first button: focus the sheet itself, as after a touch.
+          initialFocus={usesNativeBar ? menuSheetRef : undefined}
           side="bottom"
           showCloseButton={false}
           fillSafeArea={false}
           // A card floating as far from the bottom edge as from the sides; the home
           // indicator sits over its bottom padding.
-          className="bg-background inset-x-2 bottom-[calc(0.5rem-var(--sheet-safe-bottom,0px))] flex flex-col gap-0 overflow-hidden rounded-[2rem] border-0 px-0 pt-0 pb-[max(1.25rem,var(--sheet-safe-bottom,0px))] shadow-2xl [--overlay-max-height:min(82dvh,45rem)]"
+          className="bg-background inset-x-2 bottom-[calc(0.5rem-var(--sheet-safe-bottom,0px))] flex flex-col gap-0 overflow-hidden rounded-[2rem] border-0 px-0 pt-0 pb-[max(1.25rem,var(--sheet-safe-bottom,0px))] shadow-2xl outline-none [--overlay-max-height:min(82dvh,45rem)]"
         >
           <div className="bg-muted mx-auto mt-4 h-1.5 w-14 shrink-0 rounded-full" />
           <div className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
             <div className="flex min-w-0 items-center gap-3">
-              {profileView && (
+              {showsProfilePage && (
                 <button
                   ref={backButtonRef}
                   type="button"
@@ -344,9 +442,9 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
                 </button>
               )}
               <SheetTitle
-                className={cn("truncate font-semibold", profileView ? "text-lg" : "text-2xl")}
+                className={cn("truncate font-semibold", showsProfilePage ? "text-lg" : "text-2xl")}
               >
-                {profileView ? t("common:profiles.yourProfile") : t("common:layout.more")}
+                {showsProfilePage ? t("common:profiles.yourProfile") : t("common:layout.more")}
               </SheetTitle>
             </div>
             <button
@@ -360,7 +458,7 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
           </div>
 
           <div className="scrollbar-hide min-h-0 overflow-y-auto px-6">
-            {profileView ? (
+            {showsProfilePage ? (
               <MobileProfileMenu onAction={closeMenu} />
             ) : (
               <>

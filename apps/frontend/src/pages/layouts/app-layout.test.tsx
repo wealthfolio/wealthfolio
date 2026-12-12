@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppLayout } from "./app-layout";
@@ -9,6 +9,8 @@ interface PlatformState {
   info: { is_mobile: boolean; is_desktop: boolean } | null;
 }
 const state = vi.hoisted((): PlatformState => ({ isTauri: false, info: null }));
+// The height the iOS app's native tab bar reports through MobileNavBar, if any.
+const nativeTabBar = vi.hoisted(() => ({ height: null as number | null }));
 
 // Mirrors usePlatform's defaults: until the lookup resolves, it reports a desktop.
 vi.mock("@/hooks/use-platform", () => ({
@@ -35,7 +37,19 @@ vi.mock("./navigation/app-navigation", () => ({ useNavigation: () => ({ primary:
 vi.mock("@/app-screen-routes", () => ({ AppScreenRoutes: () => null }));
 vi.mock("./navigation/app-sidebar", () => ({ AppSidebar: () => null }));
 vi.mock("./navigation/floating-navigation-bar", () => ({ FloatingNavigationBar: () => null }));
-vi.mock("./navigation/mobile-navbar", () => ({ MobileNavBar: () => null }));
+vi.mock("./navigation/mobile-navbar", () => ({
+  MobileNavBar: ({
+    onNativeTabBarHeightChange,
+  }: {
+    onNativeTabBarHeightChange?: (height: number | null) => void;
+  }) => {
+    useEffect(
+      () => onNativeTabBarHeightChange?.(nativeTabBar.height),
+      [onNativeTabBarHeightChange],
+    );
+    return null;
+  },
+}));
 vi.mock("./mobile-navigation-container", () => ({ MobileNavigationContainer: () => null }));
 vi.mock("@/components/app-launcher", () => ({ default: () => null }));
 vi.mock("@/components/update-dialog", () => ({ UpdateDialog: () => null }));
@@ -67,7 +81,7 @@ const renderAppLayout = () =>
 
 const dragStrip = () => renderAppLayout().querySelector("main > [data-tauri-drag-region]");
 
-const appShell = () => renderAppLayout().querySelector(".app-shell");
+const appShell = () => renderAppLayout().querySelector<HTMLElement>(".app-shell");
 
 const desktop = { is_mobile: false, is_desktop: true };
 const phone = { is_mobile: true, is_desktop: false };
@@ -115,5 +129,21 @@ describe("AppLayout viewport height", () => {
     const shell = appShell();
     expect(shell).toHaveClass("h-screen");
     expect(shell).not.toHaveClass("supports-[height:100dvh]:h-dvh");
+  });
+});
+
+describe("AppLayout bottom clearance", () => {
+  beforeEach(() => {
+    Object.assign(state, { isTauri: true, info: phone });
+    nativeTabBar.height = null;
+  });
+
+  it("follows the native tab bar's height in the iOS app", () => {
+    nativeTabBar.height = 83;
+    expect(appShell()?.style.getPropertyValue("--mobile-nav-total-offset")).toBe("83px");
+  });
+
+  it("keeps the web bar's clearance without a native bar", () => {
+    expect(appShell()?.style.getPropertyValue("--mobile-nav-total-offset")).toBe("");
   });
 });
