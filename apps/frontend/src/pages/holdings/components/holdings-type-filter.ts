@@ -7,6 +7,13 @@ import type { TFunction } from "i18next";
 // instrument_type taxonomy key ("CASH" is the key of the "Cash Balance" category).
 export const CASH_HOLDING_TYPE_KEY = "__CASH__";
 
+// Assets created before 3.14.0 keep the narrower type; new ones get the broader
+// one. Both filter by the narrower, which saved table filters already name.
+const GROUPED_TYPES: Record<string, string> = {
+  EQUITY_SECURITY: "STOCK_COMMON",
+  DIGITAL_ASSET: "CRYPTO_NATIVE",
+};
+
 export interface HoldingTypeFilterOption {
   value: string;
   label: string;
@@ -17,7 +24,8 @@ export function getHoldingTypeFilterValue(holding: Holding): string | undefined 
     return CASH_HOLDING_TYPE_KEY;
   }
 
-  return holding.instrument?.classifications?.assetType?.key;
+  const key = holding.instrument?.classifications?.assetType?.key;
+  return key && (GROUPED_TYPES[key] ?? key);
 }
 
 export function getHoldingTypeFilterOption(
@@ -31,9 +39,10 @@ export function getHoldingTypeFilterOption(
   const assetType = holding.instrument?.classifications?.assetType;
   if (!assetType) return undefined;
 
+  const value = GROUPED_TYPES[assetType.key] ?? assetType.key;
   return {
-    value: assetType.key,
-    label: t(`holdings:instrument_types.${assetType.key}`, {
+    value,
+    label: t(`holdings:instrument_types.${value}`, {
       defaultValue: getCategoryLabel(t, assetType.taxonomyId, assetType.id, assetType.name),
     }),
   };
