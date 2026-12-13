@@ -17,6 +17,7 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
+  pruneHoldingTypes,
   toHoldingTypeFilter,
 } from "./holdings-type-filter";
 
@@ -133,6 +134,19 @@ describe("holdings type filters", () => {
       includeCash: true,
     });
     expect(toHoldingTypeFilter(["CASH"])).toEqual({ assetTypes: ["CASH"], includeCash: false });
+  });
+
+  it("drops saved types the holdings no longer include", () => {
+    const options = [
+      { value: "STOCK", label: "Stock" },
+      { value: CASH_HOLDING_TYPE_KEY, label: "Cash" },
+    ];
+
+    expect(pruneHoldingTypes(["STOCK", "OPTION", CASH_HOLDING_TYPE_KEY], options)).toEqual([
+      "STOCK",
+      CASH_HOLDING_TYPE_KEY,
+    ]);
+    expect(pruneHoldingTypes(["OPTION"], options)).toEqual([]);
   });
 
   it("keeps cash balances distinct from securities classified as Cash Balance", () => {

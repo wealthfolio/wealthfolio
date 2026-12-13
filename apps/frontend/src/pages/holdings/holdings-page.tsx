@@ -9,7 +9,7 @@ import {
   EmptyDescription,
   EmptyContent,
 } from "@wealthfolio/ui";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
@@ -54,6 +54,7 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
+  pruneHoldingTypes,
 } from "./components/holdings-type-filter";
 import {
   AlternativeAssetQuickAddModal,
@@ -126,7 +127,10 @@ export const HoldingsPage = () => {
     useAlternativeHoldings();
 
   // Mobile filter state
-  const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+  const [selectedTypes, setSelectedTypes] = usePersistentState<string[]>(
+    "holdings-holding-types",
+    [],
+  );
   const [isAlternativeAssetModalOpen, setIsAlternativeAssetModalOpen] = useState(false);
   const [sortBy, setSortBy] = usePersistentState<"symbol" | "marketValue">(
     "holdings-sort-by",
@@ -361,7 +365,7 @@ export const HoldingsPage = () => {
   );
 
   // Process investment holdings
-  const { filteredHoldings, availableTypeOptions } = useMemo(() => {
+  const { filteredHoldings, availableTypeOptions, activeTypes } = useMemo(() => {
     const allHoldings = holdings ?? [];
 
     let scopedHoldings = allHoldings;
@@ -385,9 +389,12 @@ export const HoldingsPage = () => {
         typeOptions.push(option);
       }
     }
+    // A saved type the scope doesn't hold would filter out everything with no option to clear
+    // it. Keep the selection until the scope's holdings arrive complete.
+    const activeTypes = isComplete ? pruneHoldingTypes(selectedTypes, typeOptions) : selectedTypes;
 
     let filtered = filterHoldingsByVisibility(scopedHoldings, effectiveVisibilityFilters);
-    filtered = filterHoldingsByType(filtered, selectedTypes);
+    filtered = filterHoldingsByType(filtered, activeTypes);
 
     // Health-center deep-link filters.
     if (healthFilter === "negative") {
@@ -399,8 +406,21 @@ export const HoldingsPage = () => {
     return {
       filteredHoldings: filtered,
       availableTypeOptions: typeOptions,
+      activeTypes,
     };
-  }, [holdings, effectiveVisibilityFilters, selectedTypes, investmentsFilter, healthFilter, t]);
+  }, [
+    holdings,
+    isComplete,
+    effectiveVisibilityFilters,
+    selectedTypes,
+    investmentsFilter,
+    healthFilter,
+    t,
+  ]);
+  // Drop saved types the scope no longer holds, as Insights does.
+  useEffect(() => {
+    if (activeTypes.length !== selectedTypes.length) setSelectedTypes(activeTypes);
+  }, [activeTypes, selectedTypes, setSelectedTypes]);
 
   // Combined loading state
   const isDataLoading = isLoading || isAccountsLoading || isAlternativeHoldingsLoading;
@@ -539,7 +559,7 @@ export const HoldingsPage = () => {
             <HoldingsTableMobile
               holdings={filteredHoldings ?? []}
               isLoading={isDataLoading}
-              selectedTypes={selectedTypes}
+              selectedTypes={activeTypes}
               setSelectedTypes={setSelectedTypes}
               accountFilter={accountFilter}
               onAccountScopeChange={handleAccountScopeChange}

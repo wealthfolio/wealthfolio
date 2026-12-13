@@ -3,11 +3,13 @@ import { SwipablePage, SwipablePageView } from "@/components/page";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import SpendingInsightsPage from "@/features/spending/pages/spending-insights-page";
 import { useHoldings } from "@/hooks/use-holdings";
+import { usePersistentState } from "@/hooks/use-persistent-state";
 
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { isAlternativeAssetKind } from "@/lib/constants";
 import {
   getHoldingTypeFilterOption,
+  pruneHoldingTypes,
   type HoldingTypeFilterOption,
 } from "@/pages/holdings/components/holdings-type-filter";
 import IncomePage from "@/pages/income/income-page";
@@ -57,12 +59,11 @@ export default function PortfolioInsightsPage() {
   const [customizeAction, setCustomizeAction] = useState<ReactNode | null>(null);
   const { isEnabled: spendingEnabled } = useSpendingSettings();
 
-  const {
-    holdings,
-    isLoading: holdingsLoading,
-    isError: holdingsError,
-  } = useHoldings(accountFilter);
-  const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+  const { holdings, isComplete: holdingsComplete } = useHoldings(accountFilter);
+  const [selectedTypes, setSelectedTypes] = usePersistentState<string[]>(
+    "insights-holding-types",
+    [],
+  );
   const typeOptions = useMemo(() => {
     const options = new Map<string, HoldingTypeFilterOption>();
     for (const holding of holdings ?? []) {
@@ -73,18 +74,15 @@ export default function PortfolioInsightsPage() {
     return [...options.values()];
   }, [holdings, t]);
   // A type the scope doesn't hold would filter out everything with no chip to clear it. Keep the
-  // selection while the scope's holdings load or fail: the list is empty until they arrive.
+  // saved selection until the scope's holdings arrive complete: the list is partial until then.
   const activeTypes = useMemo(
-    () =>
-      holdingsLoading || holdingsError
-        ? selectedTypes
-        : selectedTypes.filter((type) => typeOptions.some((option) => option.value === type)),
-    [holdingsError, holdingsLoading, selectedTypes, typeOptions],
+    () => (holdingsComplete ? pruneHoldingTypes(selectedTypes, typeOptions) : selectedTypes),
+    [holdingsComplete, selectedTypes, typeOptions],
   );
   // Drop such types for good, so they don't come back in a later scope that holds them.
   useEffect(() => {
     if (activeTypes.length !== selectedTypes.length) setSelectedTypes(activeTypes);
-  }, [activeTypes, selectedTypes]);
+  }, [activeTypes, selectedTypes, setSelectedTypes]);
 
   const holdingsActions = useMemo(
     () =>

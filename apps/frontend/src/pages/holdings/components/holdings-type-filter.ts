@@ -58,3 +58,15 @@ export function toHoldingTypeFilter(selectedTypes: string[]): HoldingTypeFilter 
     includeCash: selectedTypes.includes(CASH_HOLDING_TYPE_KEY),
   };
 }
+
+/**
+ * Drops selected types the current holdings don't include. A saved type that is no longer held
+ * would otherwise filter out everything, with no option left to clear it.
+ */
+export function pruneHoldingTypes(
+  selectedTypes: string[],
+  options: HoldingTypeFilterOption[],
+): string[] {
+  const available = new Set(options.map((option) => option.value));
+  return selectedTypes.filter((type) => available.has(type));
+}
