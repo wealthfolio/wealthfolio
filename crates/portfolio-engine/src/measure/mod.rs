@@ -29,7 +29,7 @@ mod tests;
 use attribution::{finalize_attribution, gate_breakdown, scoped_unrealized_effects};
 use mixed::mixed_scope_performance;
 use money_weighted::{
-    funded_opening, money_weighted_return, opening_money, MoneyWeighted, Opening,
+    funded_opening, money_weighted_return, opening_capital, opening_money, MoneyWeighted, Opening,
 };
 pub use replay::{
     measure_price_series, measure_price_series_replayed, measure_price_series_unreplayed,
@@ -133,8 +133,10 @@ impl MeasureInputs<'_> {
     /// its first day brought, which the first row holds only as a net
     /// contribution: 1,000 in and 800 out reads as 200 in. The day's
     /// deposits and withdrawals come from its activities, as every later
-    /// day's do, and are kept when they add up to that net amount (to within
-    /// a cent of rounding, the withdrawals as priced). A day with a flow of
+    /// day's do. When they add up to that net amount (to within a cent of
+    /// rounding, the withdrawals as priced), the deposits take what is left
+    /// of it; otherwise they stay as priced, as for shares moved in, which
+    /// contribute their cost and not their value. A day with a flow of
     /// unknown amount keeps the net contribution.
     pub(super) fn stamp_opening_flow(
         &self,
@@ -151,17 +153,15 @@ impl MeasureInputs<'_> {
         let Some(flow) = day_flow(&self.effects, scope, first.date) else {
             return;
         };
-        if flow.source.is_unavailable_for_returns() || flow.outflow_base.is_zero() {
+        if flow.source.is_unavailable_for_returns() {
             return;
         }
         let inflow = first.net_contribution_base + flow.outflow_base;
-        if inflow.is_sign_negative() || (flow.inflow_base - inflow).abs() > OPENING_FLOW_TOLERANCE {
-            return;
-        }
+        let matches = !inflow.is_sign_negative()
+            && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE;
         first.flow = DailyFlow {
-            inflow_base: inflow,
-            outflow_base: flow.outflow_base,
-            source: flow.source,
+            inflow_base: if matches { inflow } else { flow.inflow_base },
+            ..flow
         };
     }
 
@@ -516,10 +516,22 @@ pub fn measure_scope(
         return Ok(result);
     }
 
-    let unrealized = scoped_unrealized_effects(inputs, &result, scope, baseline);
     let mut seed = Seed::default();
+    let mut unrealized = scoped_unrealized_effects(inputs, &result, scope, baseline);
     if unrealized.complete {
         seed.include_base_market_movement = false;
+        if has_holdings {
+            // A holdings scope's gain is its value change less the inferred
+            // flows: counting an account that starts mid-period from its cost
+            // would add what its shares had gained before. Only the FX part
+            // is taken from here.
+            let fx_effect = unrealized.effects.iter().map(|e| e.fx_effect).sum();
+            unrealized.effects = vec![Effect {
+                unrealized: result.attribution.pnl() - fx_effect,
+                fx_effect,
+                ..Effect::default()
+            }];
+        }
         seed.effects.extend(unrealized.effects);
     }
     seed.warnings.extend(unrealized.warnings);
@@ -1199,9 +1211,9 @@ pub(super) fn period_amounts(
     let (money_in, money_out) = if knowledge == FlowKnowledge::Missing {
         (None, None)
     } else if opening == Opening::Contribution {
-        let (money_in, money_out) =
-            flows_for_attribution(measured_flows, first, Baseline::Inception);
-        (Some(money_in), Some(money_out))
+        let (opened_in, opened_out) = opening_capital(first);
+        let (money_in, money_out) = total_flows(measured_flows);
+        (Some(money_in + opened_in), Some(money_out + opened_out))
     } else {
         let (money_in, money_out) = total_flows(measured_flows);
         (Some(money_in), Some(money_out))
