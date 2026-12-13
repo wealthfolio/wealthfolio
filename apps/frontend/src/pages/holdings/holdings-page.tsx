@@ -51,7 +51,6 @@ import {
   type HoldingsVisibilityFilter,
 } from "./components/holdings-visibility";
 import {
-  filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
   pruneHoldingTypes,
@@ -393,8 +392,9 @@ export const HoldingsPage = () => {
     // it. Keep the selection until the scope's holdings arrive complete.
     const activeTypes = isComplete ? pruneHoldingTypes(selectedTypes, typeOptions) : selectedTypes;
 
+    // The type selection belongs to the mobile list, which applies it itself; the desktop table
+    // keeps its own Type filter.
     let filtered = filterHoldingsByVisibility(scopedHoldings, effectiveVisibilityFilters);
-    filtered = filterHoldingsByType(filtered, activeTypes);
 
     // Health-center deep-link filters.
     if (healthFilter === "negative") {

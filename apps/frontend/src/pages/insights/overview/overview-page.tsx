@@ -203,6 +203,14 @@ export function OverviewPage({
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [selectedAllocation, setSelectedAllocation] = useState<TaxonomyAllocation | undefined>();
   const [initialCategoryId, setInitialCategoryId] = useState<string | null>(null);
+  // The sheet keeps the allocation it opened with, so close it when the type selection changes
+  // (another tab can change the saved selection while it is open).
+  const sheetTypesKey = selectedTypes.join(",");
+  const [openedWithTypesKey, setOpenedWithTypesKey] = useState(sheetTypesKey);
+  if (openedWithTypesKey !== sheetTypesKey) {
+    setOpenedWithTypesKey(sheetTypesKey);
+    setIsSheetOpen(false);
+  }
 
   function openAllocationSheet(allocation: TaxonomyAllocation | undefined, categoryId?: string) {
     if (!allocation) return;
