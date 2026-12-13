@@ -80,7 +80,21 @@ const cash = holding("cash", HoldingType.CASH);
 describe("holdings type filters", () => {
   it("maps holdings to stable system taxonomy keys", () => {
     expect(getHoldingTypeFilterValue(cash)).toBe(CASH_HOLDING_TYPE_KEY);
-    expect(getHoldingTypeFilterValue(stock)).toBe("STOCK_COMMON");
+    expect(getHoldingTypeFilterValue(etf)).toBe("ETF");
+  });
+
+  it("lists stocks added before and after 3.14.0 as one type", () => {
+    const newStock = holding("new", HoldingType.SECURITY, {
+      key: "EQUITY_SECURITY",
+      name: "Stocks",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterOption(stock, t)).toEqual(getHoldingTypeFilterOption(newStock, t));
+    // A table filter saved by 3.13.1 still names the old type.
+    expect(filterHoldingsByType([stock, newStock, etf], ["STOCK_COMMON"])).toEqual([
+      stock,
+      newStock,
+    ]);
   });
 
   it("uses existing holdings labels", () => {
