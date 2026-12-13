@@ -1043,7 +1043,7 @@
       "mismatchTitle": "Diese Datei ist kein {{name}}-Export",
       "mismatchDescription": "Das gewählte Format liest nur diesen Export. Wählen Sie ein anderes Format oder laden Sie den Export erneut hoch.",
       "offerTitle": "Diese Datei sieht wie ein {{name}}-Export aus",
-      "offerDescription": "Der integrierte Importer liest Typen, Überträge, Splits und Währungsumrechnungen für Sie aus.",
+      "offerDescription": "Es müssen keine Spalten zugeordnet werden: Der integrierte Importer liest diese Datei für Sie.",
       "offerAction": "{{name}}-Importer verwenden",
       "readByTitle": "Gelesen vom {{name}}-Importer",
       "readByDescription": "Der Importer macht aus jeder Zeile eine Aktivität mit Typ, Betrag und Datum. Wählen Sie für jedes Konto in der Datei ein Konto aus; jede Zeile können Sie in der Überprüfung kontrollieren.",

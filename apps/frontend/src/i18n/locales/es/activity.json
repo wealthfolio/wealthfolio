@@ -1072,7 +1072,7 @@
       "mismatchTitle": "Este archivo no es una exportación de {{name}}",
       "mismatchDescription": "El formato elegido solo lee esa exportación. Elige otro formato o vuelve a subir la exportación.",
       "offerTitle": "Parece una exportación de {{name}}",
-      "offerDescription": "El importador integrado interpreta por ti los tipos, las transferencias, los desdoblamientos y las conversiones de divisas.",
+      "offerDescription": "No hay que asignar columnas: el importador integrado lee este archivo por ti.",
       "offerAction": "Usar el importador de {{name}}",
       "readByTitle": "Leído por el importador de {{name}}",
       "readByDescription": "El importador convierte cada fila en una actividad, con su tipo, importe y fecha. Elige una cuenta para cada cuenta del archivo; podrás revisar cada fila en la revisión.",
