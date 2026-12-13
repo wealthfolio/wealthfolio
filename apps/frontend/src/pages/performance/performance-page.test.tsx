@@ -1488,6 +1488,53 @@ describe("PerformancePage comparisons", () => {
     expect(within(panel).queryByRole("button", { name: /Annualized/ })).toBeNull();
   });
 
+  it("says a holdings account has no ratios over its full history, not that values are missing", async () => {
+    const risk = {
+      volatility: 0.2,
+      maxDrawdown: -0.1,
+      sharpeUnavailableReason: "INCOMPLETE_HISTORY",
+      sortinoUnavailableReason: "INCOMPLETE_HISTORY",
+      calmarUnavailableReason: "INCOMPLETE_HISTORY",
+    };
+    const line = (id: string, name: string, twrReason: string) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      returns: {
+        twr: { unavailableReasonCode: twrReason },
+        moneyWeighted: {},
+        returnOnCost: { period: 0.3 },
+      },
+      risk,
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, "HOLDINGS_TWR_NOT_APPLICABLE"),
+        // This one does lack values.
+        line("a", "Brokerage", "TWR_COVERAGE_UNAVAILABLE"),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    const fullHistory = /^Not available over the full history of an account tracked by holdings/;
+    const missing = "Some values in this period are missing";
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    const [holdingsRow, brokerageRow] = within(table).getAllByRole("row").slice(1);
+    expect(within(holdingsRow).getByTitle(fullHistory)).toBeInTheDocument();
+    expect(within(brokerageRow).getByTitle(missing)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getAllByText(fullHistory)).toHaveLength(3);
+    expect(within(panel).queryByText(missing)).toBeNull();
+  });
+
   it("reads a ratio beside the other lines' and draws them on the risk map", async () => {
     const line = (id: string, name: string, risk: Record<string, unknown>) => ({
       ...resultWithWarning,

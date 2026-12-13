@@ -39,7 +39,17 @@ const RATIO_NOTE_KEYS = {
 } as const satisfies Record<RiskRatioNote, string>;
 
 /** The translation key for why the engine left a ratio out, if it said. */
-export function ratioNoteKey(note: RiskRatioNote | null | undefined) {
+export function ratioNoteKey(
+  note: RiskRatioNote | null | undefined,
+  result: PerformanceResult | null | undefined,
+) {
+  // Nothing is missing here: the return the ratio divides doesn't exist.
+  if (
+    note === "INCOMPLETE_HISTORY" &&
+    result?.returns.twr.unavailableReasonCode === "HOLDINGS_TWR_NOT_APPLICABLE"
+  ) {
+    return "performance:return_view.reason.holdings_full_history";
+  }
   return note ? RATIO_NOTE_KEYS[note] : undefined;
 }
 
@@ -556,7 +566,7 @@ function RatioRow({
   description,
   info,
   ratio,
-  reason,
+  reasonKey,
   others,
   updating = false,
 }: {
@@ -565,13 +575,12 @@ function RatioRow({
   info: string;
   ratio: number | string | null | undefined;
   /** Why the ratio is missing, shown only when it is. */
-  reason?: RiskRatioNote | null;
+  reasonKey?: ReturnType<typeof ratioNoteKey>;
   others: { line: RiskLine; ratio: number | string | null | undefined }[];
   /** Measured against another rate than the one shown: dimmed until read again. */
   updating?: boolean;
 }) {
   const { t } = useTranslation();
-  const reasonKey = ratioNoteKey(reason);
   return (
     <div className="py-4" aria-busy={updating || undefined}>
       <div className="flex items-baseline justify-between gap-4">
@@ -750,7 +759,7 @@ export function RiskDetailSheet({
                 description={texts.sharpeDescription}
                 info={texts.sharpeInfo}
                 ratio={risk.sharpeRatio}
-                reason={risk.sharpeUnavailableReason}
+                reasonKey={ratioNoteKey(risk.sharpeUnavailableReason, result)}
                 others={others((other) => other.sharpeRatio)}
                 updating={updating}
               />
@@ -759,7 +768,7 @@ export function RiskDetailSheet({
                 description={texts.sortinoDescription}
                 info={texts.sortinoInfo}
                 ratio={risk.sortinoRatio}
-                reason={risk.sortinoUnavailableReason}
+                reasonKey={ratioNoteKey(risk.sortinoUnavailableReason, result)}
                 others={others((other) => other.sortinoRatio)}
                 updating={updating}
               />
@@ -768,7 +777,7 @@ export function RiskDetailSheet({
                 description={t("performance:risk.calmar_desc")}
                 info={t("performance:metric_info.calmar")}
                 ratio={risk.calmarRatio}
-                reason={risk.calmarUnavailableReason}
+                reasonKey={ratioNoteKey(risk.calmarUnavailableReason, result)}
                 others={others((other) => other.calmarRatio, false)}
               />
             </div>
