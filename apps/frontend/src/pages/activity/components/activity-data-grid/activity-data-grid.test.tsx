@@ -292,6 +292,26 @@ describe("ActivityDataGrid symbol pick", () => {
     expect(row(duplicateId)?.pendingInstrumentType).toBeUndefined();
   });
 
+  it.each([
+    ["DEPOSIT", true],
+    ["BUY", false],
+  ] as const)("sends a duplicated %s row's amount: %s", async (activityType, sent) => {
+    renderGrid([{ ...SAVED_MSFT, activityType, amount: "250" }]);
+
+    await act(() => grid.onDuplicate(row(SAVED_MSFT.id)!));
+
+    expect(rows()[0]).toMatchObject({ isNew: true, amount: "250", _amountEdited: sent });
+  });
+
+  it("keeps a trade total typed before the row is duplicated", async () => {
+    renderGrid([{ ...SAVED_MSFT, amount: "250" }]);
+    act(() => editRow(SAVED_MSFT.id, { amount: "260" }));
+
+    await act(() => grid.onDuplicate(row(SAVED_MSFT.id)!));
+
+    expect(rows()[0]).toMatchObject({ isNew: true, amount: "260", _amountEdited: true });
+  });
+
   it("drops a saved row's stored instrument type when only the symbol is pasted", () => {
     renderGrid([
       { ...SAVED_MSFT, assetSymbol: "BTC", exchangeMic: undefined, instrumentType: "CRYPTO" },

@@ -302,6 +302,18 @@ function applySplitDefaults(transaction: LocalTransaction): LocalTransaction {
   };
 }
 
+/** Whether a row's amount follows from its other fields rather than being typed. */
+export function hasAutomaticAmount(
+  activityType: string | undefined,
+  subtype: string | null | undefined,
+): boolean {
+  return (
+    activityType === ActivityType.BUY ||
+    activityType === ActivityType.SELL ||
+    isAssetBackedIncomeSubtype(activityType ?? "", subtype)
+  );
+}
+
 /**
  * Fills the amount cell with a preview. The multiplier here is the row's
  * creation-time seed falling back to the instrument default - an approximation
@@ -448,10 +460,7 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
     const nextSubtype = isSubtypeAllowedForActivityType(nextActivityType, updated.subtype)
       ? updated.subtype
       : undefined;
-    const nextHasAutomaticAmount =
-      nextActivityType === ActivityType.BUY ||
-      nextActivityType === ActivityType.SELL ||
-      isAssetBackedIncomeSubtype(nextActivityType, nextSubtype);
+    const nextHasAutomaticAmount = hasAutomaticAmount(nextActivityType, nextSubtype);
 
     updated = {
       ...updated,
