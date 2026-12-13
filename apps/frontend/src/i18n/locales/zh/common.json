@@ -709,7 +709,12 @@
     "alternativeAssetNotInAccount": "房产、车辆、收藏品、贵金属、负债和其他个人资产单独计入净资产，不能在账户中持有。要在账户中持有自定义资产，请将其添加为投资。",
     "rateLimited": "请求过多。请稍等一分钟后重试。",
     "spreadsheetPasswordProtected": "此电子表格受密码保护。请保存一份不带密码的副本，然后导入该副本。",
-    "spreadsheetUnreadable": "无法读取此电子表格。请将其另存为 Excel 工作簿 (.xlsx) 或 CSV 文件后重试。"
+    "spreadsheetUnreadable": "无法读取此电子表格。请将其另存为 Excel 工作簿 (.xlsx) 或 CSV 文件后重试。",
+    "spreadsheetEmpty": "此电子表格的第一个可见工作表是空的。请将数据移到该工作表后重试。",
+    "ofxNotAStatement": "此文件不是 OFX 对账单。请从银行重新下载，或改为导出 CSV 文件。",
+    "ofxInvestmentStatement": "此 OFX 文件包含投资账户对账单。目前只能从 OFX 导入银行账户和信用卡对账单；请改为将账户活动导出为 CSV。",
+    "ofxNoStatement": "此 OFX 文件中没有可导入的银行账户或信用卡对账单。",
+    "ofxNoTransactions": "此 OFX 对账单中没有交易。"
   },
   "image": {
     "title_asset": "资产 Logo",
