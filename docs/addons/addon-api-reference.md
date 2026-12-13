@@ -633,8 +633,8 @@ required activity fields and omit `comment`. An omitted description is
 preserved. Passing `null` or a blank description clears it.
 
 Wealthfolio 3.13.1 clears the note when an update omits `comment`. Add-ons that
-rely on preservation should set `minWealthfolioVersion` to a release containing
-the fix for #2817.
+rely on preservation should set `minWealthfolioVersion` to 3.14.0, the first
+release with the fix.
 
 ```typescript
 const updated = await ctx.api.activities.update({
@@ -1066,7 +1066,7 @@ Import `AccountScope` from `@wealthfolio/addon-sdk` to select the accounts for a
 portfolio or performance query.
 
 If your add-on uses these scoped calls, set `minWealthfolioVersion` in its
-manifest to the first Wealthfolio release that includes them. Wealthfolio 3.13.1
+manifest to 3.14.0, the first release that includes them. Wealthfolio 3.13.1
 ignores the scope on `getIncomeSummary` and returns income across accounts.
 
 | Scope                                | Accounts                        |
