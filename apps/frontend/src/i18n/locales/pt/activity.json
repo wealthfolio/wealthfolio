@@ -1072,7 +1072,7 @@
       "mismatchTitle": "Este arquivo não é uma exportação do {{name}}",
       "mismatchDescription": "O formato escolhido lê apenas essa exportação. Escolha outro formato ou envie a exportação novamente.",
       "offerTitle": "Parece uma exportação do {{name}}",
-      "offerDescription": "O importador integrado interpreta para você tipos, transferências, desdobramentos e conversões de moeda.",
+      "offerDescription": "Não é preciso mapear colunas: o importador integrado lê este arquivo para você.",
       "offerAction": "Usar o importador do {{name}}",
       "readByTitle": "Lido pelo importador do {{name}}",
       "readByDescription": "O importador transforma cada linha em uma atividade, com tipo, valor e data. Escolha uma conta para cada conta do arquivo; você pode conferir cada linha na revisão.",

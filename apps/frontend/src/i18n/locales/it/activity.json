@@ -1072,7 +1072,7 @@
       "mismatchTitle": "Questo file non è un'esportazione {{name}}",
       "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
       "offerTitle": "Sembra un'esportazione {{name}}",
-      "offerDescription": "L'importatore integrato interpreta per te tipi, trasferimenti, frazionamenti e conversioni di valuta.",
+      "offerDescription": "Non serve mappare le colonne: l'importatore integrato legge questo file per te.",
       "offerAction": "Usa l'importatore {{name}}",
       "readByTitle": "Letto dall'importatore {{name}}",
       "readByDescription": "L'importatore trasforma ogni riga in un'attività, con tipo, importo e data. Scegli un conto per ogni conto del file; potrai controllare ogni riga nella revisione.",

@@ -303,7 +303,7 @@ export const AccountSelector = forwardRef<HTMLButtonElement, AccountSelectorProp
                       >
                         <p className="text-xs font-medium">{selectedAccount.name}</p>
                         <p className="text-muted-foreground text-xs">
-                          {selectedAccount.accountType}
+                          {accountTypeGroupLabel(selectedAccount.accountType, t)}
                         </p>
                       </motion.div>
                     ) : (
