@@ -941,3 +941,89 @@ activities:
     assert_eq!(after.returns.twr.period, Some(dec!(0)));
     assert_eq!(after.amounts.flows, FlowKnowledge::Confirmed);
 }
+
+#[test]
+fn an_account_opened_by_a_share_transfer_measures_from_its_value_that_day() {
+    // 100 shares bought at 100 arrive when worth 126 and end at 132.
+    let p = pipeline(
+        r#"
+id: OPENED-BY-TRANSFER
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-30T07:12:00Z, amount: 10000 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-30T07:12:00Z, asset: vt, quantity: 100, unit_price: 100, amount: 10000 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
+quotes:
+  - { asset: vt, day: 2026-01-30, close: 100 }
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-10-30, close: 132 }
+"#,
+    );
+    let result = account(&p, "b", window(None));
+    assert_eq!(
+        result.returns.money_weighted.period.unwrap().round_dp(4),
+        dec!(0.0476)
+    );
+    assert_eq!(result.amounts.gain, Some(dec!(600)));
+}
+
+#[test]
+fn holdings_accounts_together_gain_the_sum_of_their_gains() {
+    // `late` starts inside the period: its first snapshot's 130 gain came before.
+    let p = pipeline(
+        r#"
+id: HOLDINGS-SCOPE-GAIN
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: early, currency: USD, tracking_mode: HOLDINGS }
+  - { id: late, currency: USD, tracking_mode: HOLDINGS }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities: []
+quotes:
+  - { asset: vt, day: 2025-06-01, close: 100 }
+  - { asset: vt, day: 2025-12-31, close: 110 }
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-10-30, close: 132 }
+observed_snapshots:
+  - { account: early, date: 2025-06-01, positions: [{ asset: vt, quantity: 10, average_cost: 100 }], cash: {} }
+  - { account: late, date: 2026-05-29, positions: [{ asset: vt, quantity: 5, average_cost: 100 }], cash: {} }
+"#,
+    );
+    let year = window(Some("2026-01-01"));
+    assert_eq!(account(&p, "early", year).summary.amount, Some(dec!(220)));
+    assert_eq!(account(&p, "late", year).summary.amount, Some(dec!(30)));
+    let both = scope(&p, &["early", "late"], year);
+    assert_eq!(both.summary.amount, Some(dec!(250)));
+    assert_eq!(both.amounts.gain, Some(dec!(250)));
+}
+
+#[test]
+fn foreign_cash_alone_gains_in_a_holdings_scope() {
+    let p = pipeline(
+        r#"
+id: HOLDINGS-SCOPE-CASH
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: a, currency: CAD, tracking_mode: HOLDINGS }
+  - { id: b, currency: CAD, tracking_mode: HOLDINGS }
+assets: []
+activities: []
+fx_rates:
+  - { from: CAD, to: USD, day: 2025-06-01, rate: 0.7 }
+  - { from: CAD, to: USD, day: 2026-10-30, rate: 0.8 }
+quotes: []
+observed_snapshots:
+  - { account: a, date: 2025-06-01, positions: [], cash: { CAD: 1000 } }
+  - { account: b, date: 2025-06-01, positions: [], cash: { CAD: 1000 } }
+"#,
+    );
+    let both = scope(&p, &["a", "b"], window(Some("2026-01-01")));
+    assert_eq!(both.summary.amount, Some(dec!(200)));
+}

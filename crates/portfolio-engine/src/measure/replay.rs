@@ -6,7 +6,7 @@ use crate::error::EngineError;
 use crate::model::*;
 use crate::value::{aggregate_scope, has_started, Window};
 
-use super::money_weighted::{money_weighted_return, opening_index, opening_money, Opening};
+use super::money_weighted::{money_weighted_return, opening_capital, opening_index, Opening};
 use super::twr::{annualize, annualize_from, period_flows, ratio_return, risk_from_samples};
 use super::{
     build_result, check_window, data_quality, empty_response, MeasureInputs, RiskFreeRate,
@@ -245,7 +245,7 @@ pub fn scope_cash_flows(
     };
     let first = &history[start_index];
     let (opening_capital, opening_outflow) = match opening {
-        Opening::Contribution => opening_money(first),
+        Opening::Contribution => opening_capital(first),
         Opening::Close => (first.total_value_base, Decimal::ZERO),
     };
     // A flow without a known amount leaves the scope's own money-weighted

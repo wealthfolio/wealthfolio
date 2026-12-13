@@ -217,6 +217,20 @@ pub(super) fn opening_money(first: &DailyValuation) -> (Decimal, Decimal) {
     }
 }
 
+/// The money a period's returns open with from inception, in and out:
+/// [`opening_money`], but a first day whose flows are known at another value
+/// than they contributed opens at that value. Shares moved in contribute
+/// what they cost and come in at what they are worth that day, as a later
+/// transfer does.
+pub(super) fn opening_capital(first: &DailyValuation) -> (Decimal, Decimal) {
+    let flow = first.flow;
+    if flow.source.has_known_amount() && !flow.inflow_base.is_zero() {
+        (flow.inflow_base, flow.outflow_base)
+    } else {
+        opening_money(first)
+    }
+}
+
 /// The close a money-weighted period opens on, and with what: the funded
 /// opening, moved on from a negative close (pre-funding history) to the
 /// first valued close with at least one base unit; opening with the
@@ -283,7 +297,10 @@ fn dietz_points_with_opening(
     let first = &scoped[0];
     let opening_value = match opening {
         Opening::Close => first.total_value_base,
-        Opening::Contribution => first.net_contribution_base,
+        Opening::Contribution => {
+            let (money_in, money_out) = opening_capital(first);
+            money_in - money_out
+        }
     };
     let days_since = |date: NaiveDate| Decimal::from((date - first.date).num_days());
 
@@ -361,7 +378,7 @@ pub(super) fn money_weighted_return(
     let (origin, opening_capital, opening_outflow) = match opening {
         Opening::Close => (first.date, first.total_value_base, Decimal::ZERO),
         Opening::Contribution => {
-            let (money_in, money_out) = opening_money(first);
+            let (money_in, money_out) = opening_capital(first);
             (
                 first.date.pred_opt().unwrap_or(first.date),
                 money_in,
