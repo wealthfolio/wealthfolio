@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
-use crate::fx::{normalize_amount, normalize_currency_code};
+use crate::fx::{get_normalization_rule, normalize_amount, normalize_currency_code};
 use crate::quotes::{search_result_matches_query, QuoteServiceTrait, SymbolSearchResult};
 use crate::taxonomies::TaxonomyServiceTrait;
 use crate::utils::isin::looks_like_isin;
@@ -1722,10 +1722,12 @@ impl AssetService {
             existing_asset.instrument_exchange_mic.as_deref(),
             Some(provider_profile.currency.as_str()),
         );
-        // Profiles carry no currency, so `canonical` holds the exchange's. It only
-        // fixes the unit (GBP to GBp): CSPX on XLON trades in USD and stays USD.
+        // `canonical` holds the listing's currency when Yahoo gave it, else the
+        // exchange's. It only fixes the unit (GBP to GBp, never back): CSPX on XLON
+        // trades in USD and stays USD.
         let resolved_quote_ccy = canonical
             .quote_ccy
+            .filter(|_| get_normalization_rule(&existing_asset.quote_ccy).is_none())
             .filter(|ccy| {
                 existing_asset.quote_ccy.trim().is_empty()
                     || normalize_currency_code(ccy)
@@ -7115,13 +7117,22 @@ mod tests {
             listing("cspx", "CSPX", "USD"),
             listing("vod", "VOD", "GBP"),
             listing("lloy", "LLOY", "gbp"),
+            listing("vusa", "VUSA", "GBP"),
+            listing("vuke", "VUKE", "GBp"),
         ]));
         let quotes = TestQuoteService::default();
-        for symbol in ["CSPX", "VOD", "LLOY"] {
+        for (symbol, currency) in [
+            ("CSPX", ""),
+            ("VOD", ""),
+            ("LLOY", "GBp"),
+            ("VUSA", "GBP"),
+            ("VUKE", "GBP"),
+        ] {
             quotes.profiles.lock().unwrap().insert(
                 symbol.to_string(),
                 ProviderProfile {
                     symbol: symbol.to_string(),
+                    currency: currency.to_string(),
                     data_source: "YAHOO".to_string(),
                     ..Default::default()
                 },
@@ -7132,10 +7143,15 @@ mod tests {
         service.enrich_asset_profile("cspx").await.unwrap();
         service.enrich_asset_profile("vod").await.unwrap();
         service.enrich_asset_profile("lloy").await.unwrap();
+        service.enrich_asset_profile("vusa").await.unwrap();
+        service.enrich_asset_profile("vuke").await.unwrap();
 
         assert_eq!(repo.get_by_id("cspx").unwrap().quote_ccy, "USD");
         assert_eq!(repo.get_by_id("vod").unwrap().quote_ccy, "GBp");
         assert_eq!(repo.get_by_id("lloy").unwrap().quote_ccy, "GBp");
+        assert_eq!(repo.get_by_id("vusa").unwrap().quote_ccy, "GBP");
+        // A unit already in pence stays.
+        assert_eq!(repo.get_by_id("vuke").unwrap().quote_ccy, "GBp");
     }
 
     /// #2265: a profile without a name (Yahoo has none for some funds, AMFI never
