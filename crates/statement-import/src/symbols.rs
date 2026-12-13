@@ -135,7 +135,7 @@ fn looks_like_isin(value: &str) -> bool {
 }
 
 /// `looksLikeOccSymbol`: `{underlying}{YYMMDD}{C|P}{strike ×1000, 8 digits}`.
-fn looks_like_occ_symbol(value: &str) -> bool {
+pub(crate) fn looks_like_occ_symbol(value: &str) -> bool {
     let chars: Vec<char> = js::trim(value).chars().collect();
     let len = chars.len();
     if !(15..=21).contains(&len) {
