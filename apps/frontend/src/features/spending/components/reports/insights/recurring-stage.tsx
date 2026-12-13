@@ -979,7 +979,8 @@ function ProposalRow({
   oneLine?: boolean;
 }) {
   const { t } = useTranslation();
-  const { shortDate } = useSubscriptionText();
+  const text = useSubscriptionText();
+  const today = useToday();
   const { decide } = useSubscriptionMutations();
   const { payee, payments, direction, currency, cadence, anchorDate, expectedAmount } = proposal;
   const save = (status: "active" | "dismissed") =>
@@ -1000,7 +1001,13 @@ function ProposalRow({
       series={proposal}
       note={
         last &&
-        t("spending:subscriptions.found", { count: payments.length, date: shortDate(last.date) })
+        t("spending:subscriptions.found", {
+          count: payments.length,
+          // A yearly payment's last one is in another year: name it.
+          date: last.date.startsWith(today.slice(0, 4))
+            ? text.shortDate(last.date)
+            : text.date(last.date),
+        })
       }
       pending={decide.isPending}
       oneLine={oneLine}
