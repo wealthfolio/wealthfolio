@@ -40,7 +40,7 @@ let package = Package(
             dependencies: ["WealthfolioBridge"],
             path: "Sources/WealthfolioKit",
             swiftSettings: [
-                // Not compiled yet: strict concurrency as warnings until it is.
+                // Strict concurrency as warnings until the move to Swift 6.
                 .swiftLanguageMode(.v5),
                 .enableUpcomingFeature("StrictConcurrency"),
             ]

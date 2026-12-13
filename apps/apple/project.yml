@@ -13,9 +13,8 @@ options:
 
 settings:
   base:
-    # Swift 5 mode with complete concurrency checking reported as warnings:
-    # this code has not been compiled yet (see README). Move to Swift 6 once
-    # it builds cleanly.
+    # Swift 5 mode with complete concurrency checking reported as warnings,
+    # until the move to Swift 6 (docs/architecture/native-apple-app.md).
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "3.13.1"
