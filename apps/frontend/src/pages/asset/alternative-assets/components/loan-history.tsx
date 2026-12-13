@@ -467,6 +467,7 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                     );
                   const { icon, label, badge, detail, amount } = describe(item);
                   const onEdit = edit(item);
+                  const isBalance = item.kind === "balance";
                   const identity =
                     "index" in item
                       ? item.index
@@ -481,6 +482,8 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                       className={cn(
                         ROW_GRID,
                         "border-t py-2.5",
+                        isBalance &&
+                          "grid-cols-[4.5rem_minmax(0,1fr)_2rem] gap-x-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_max-content_2rem]",
                         item.kind !== "payment" && "bg-muted/20",
                       )}
                     >
@@ -506,7 +509,7 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                           </span>
                         )}
                       </span>
-                      <span className="text-end tabular-nums">{amount}</span>
+                      {!isBalance && <span className="text-end tabular-nums">{amount}</span>}
                       <span className="hidden text-end tabular-nums sm:block">
                         {item.balance != null && money(item.balance)}
                       </span>
