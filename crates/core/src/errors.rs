@@ -197,6 +197,9 @@ impl Error {
             Self::Validation(ValidationError::SpreadsheetUnreadable) => {
                 PublicError::new(SPREADSHEET_UNREADABLE, SPREADSHEET_UNREADABLE_MESSAGE)
             }
+            Self::Validation(ValidationError::SpreadsheetEmpty) => {
+                PublicError::new(SPREADSHEET_EMPTY, SPREADSHEET_EMPTY_MESSAGE)
+            }
             Self::Validation(_) => PublicError::invalid_input(),
             // The activity form names this refusal; only the static text is compared.
             Self::Activity(ActivityError::InvalidData(message))
@@ -256,6 +259,9 @@ pub const SPREADSHEET_PASSWORD_PROTECTED_MESSAGE: &str =
 pub const SPREADSHEET_UNREADABLE: &str = "SPREADSHEET_UNREADABLE";
 pub const SPREADSHEET_UNREADABLE_MESSAGE: &str =
     "This spreadsheet can't be read. Save it as an .xlsx workbook or a CSV file and try again.";
+pub const SPREADSHEET_EMPTY: &str = "SPREADSHEET_EMPTY";
+pub const SPREADSHEET_EMPTY_MESSAGE: &str =
+    "The first visible sheet of this spreadsheet is empty. Move your data there and try again.";
 
 /// The activity refusal for a security saved without a quote currency.
 pub const QUOTE_CURRENCY_REQUIRED_MESSAGE: &str =
@@ -473,6 +479,10 @@ pub enum ValidationError {
     /// An import file looks like a spreadsheet but isn't a readable .xlsx workbook.
     #[error("{SPREADSHEET_UNREADABLE_MESSAGE}")]
     SpreadsheetUnreadable,
+
+    /// An Excel workbook has nothing on its first visible sheet, or no such sheet.
+    #[error("{SPREADSHEET_EMPTY_MESSAGE}")]
+    SpreadsheetEmpty,
 
     /// A loan action refused by the loan rules; the message is a stable code.
     #[error("{0}")]
@@ -758,6 +768,13 @@ mod public_error_tests {
         let error = Error::from(crate::activities::OfxRefusal::InvestmentStatement).public_error();
         assert_eq!(error.error_code, "OFX_INVESTMENT_STATEMENT");
         assert!(error.message.contains("investment statement"));
+        // Desktop commands that return String errors pass the code.
+        assert_eq!(
+            String::from(Error::from(
+                crate::activities::OfxRefusal::InvestmentStatement
+            )),
+            "OFX_INVESTMENT_STATEMENT"
+        );
     }
 
     #[test]

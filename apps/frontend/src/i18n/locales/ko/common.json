@@ -709,7 +709,12 @@
     "alternativeAssetNotInAccount": "부동산, 차량, 수집품, 귀금속, 부채 등 개인 자산은 순자산에 별도로 반영되며 계좌에 보유할 수 없습니다. 맞춤 자산을 계좌에 보유하려면 투자로 추가하세요.",
     "rateLimited": "요청이 너무 많습니다. 1분 후에 다시 시도하세요.",
     "spreadsheetPasswordProtected": "이 스프레드시트는 암호로 보호되어 있습니다. 암호 없이 사본을 저장한 뒤 그 사본을 가져오세요.",
-    "spreadsheetUnreadable": "이 스프레드시트를 읽을 수 없습니다. Excel 통합 문서(.xlsx) 또는 CSV 파일로 저장한 뒤 다시 시도하세요."
+    "spreadsheetUnreadable": "이 스프레드시트를 읽을 수 없습니다. Excel 통합 문서(.xlsx) 또는 CSV 파일로 저장한 뒤 다시 시도하세요.",
+    "spreadsheetEmpty": "이 스프레드시트의 첫 번째 표시 시트가 비어 있습니다. 데이터를 그 시트로 옮긴 뒤 다시 시도하세요.",
+    "ofxNotAStatement": "이 파일은 OFX 명세서가 아닙니다. 은행에서 다시 다운로드하거나 CSV 파일로 내보내세요.",
+    "ofxInvestmentStatement": "이 OFX 파일에는 투자 계좌 명세서가 들어 있습니다. 현재 OFX에서는 은행 계좌와 신용카드 명세서만 가져올 수 있습니다. 대신 계좌의 활동을 CSV로 내보내세요.",
+    "ofxNoStatement": "이 OFX 파일에는 가져올 은행 계좌나 신용카드 명세서가 없습니다.",
+    "ofxNoTransactions": "이 OFX 명세서에는 거래가 없습니다."
   },
   "image": {
     "title_asset": "자산 로고",

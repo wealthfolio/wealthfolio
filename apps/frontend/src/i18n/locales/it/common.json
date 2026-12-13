@@ -737,7 +737,12 @@
     "alternativeAssetNotInAccount": "Immobili, veicoli, oggetti da collezione, metalli preziosi, passività e altri asset personali contano a parte nel patrimonio netto e non possono essere detenuti in un conto. Per detenere un asset personalizzato in un conto, aggiungilo come investimento.",
     "rateLimited": "Troppe richieste. Attendi un minuto e riprova.",
     "spreadsheetPasswordProtected": "Questo foglio di calcolo è protetto da password. Salvane una copia senza password e importa quella copia.",
-    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova."
+    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova.",
+    "spreadsheetEmpty": "Il primo foglio visibile di questo foglio di calcolo è vuoto. Sposta lì i tuoi dati e riprova.",
+    "ofxNotAStatement": "Questo file non è un estratto conto OFX. Scaricalo di nuovo dalla tua banca oppure esporta un file CSV.",
+    "ofxInvestmentStatement": "Questo file OFX contiene un estratto conto di investimento. Per ora da OFX si possono importare solo estratti conto di conti bancari e carte di credito; esporta invece le attività del conto in formato CSV.",
+    "ofxNoStatement": "Questo file OFX non contiene estratti conto di conti bancari o carte di credito da importare.",
+    "ofxNoTransactions": "Questo estratto conto OFX non contiene transazioni."
   },
   "image": {
     "title_asset": "Logo dell'asset",
