@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "Répartition",
       "lens_accounts": "Comptes",
+      "accounts_not_type_filtered": "Les valeurs des comptes ne suivent pas le filtre de type. Effacez-le pour les afficher.",
       "lens_sectors": "Secteurs",
       "lens_regions": "Régions",
       "lens_risk": "Risque",

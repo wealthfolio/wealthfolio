@@ -190,6 +190,11 @@ export function OverviewPage({
     }
     return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
   }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);
+  // Per-account values cover every holding, and aggregated holdings don't split by account, so
+  // the account views can't follow a type filter.
+  const accountsUnavailableMessage = holdingTypeFilter
+    ? t("insights:insights.explorer.accounts_not_type_filtered")
+    : undefined;
   const valueStripUnavailable = isValueStripUnavailable({
     summaryStatus: currentValuation?.summary.valueStatus,
     isTypeFiltered: holdingTypeFilter !== undefined,
@@ -511,6 +516,7 @@ export function OverviewPage({
             <DrillableAccountChart
               isLoading={isLoading}
               isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              unavailableMessage={accountsUnavailableMessage}
               accountIds={filteredAccountIds}
               accountValuations={currentValuation?.accounts}
             />
@@ -608,6 +614,7 @@ export function OverviewPage({
                 accounts={accounts}
                 accountIds={filteredAccountIds}
                 accountValuations={currentValuation?.accounts}
+                accountsUnavailableMessage={accountsUnavailableMessage}
                 currency={baseCurrency}
                 isLoading={isLoading}
                 onOpenAllocation={openAllocationSheet}
