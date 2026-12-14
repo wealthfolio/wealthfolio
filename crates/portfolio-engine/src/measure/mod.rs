@@ -29,7 +29,7 @@ mod tests;
 use attribution::{finalize_attribution, gate_breakdown, scoped_unrealized_effects};
 use mixed::mixed_scope_performance;
 use money_weighted::{
-    funded_opening, money_weighted_return, opening_capital, opening_money, MoneyWeighted, Opening,
+    funded_opening, money_weighted_return, opening_capital, MoneyWeighted, Opening,
 };
 pub use replay::{
     measure_price_series, measure_price_series_replayed, measure_price_series_unreplayed,
@@ -1010,7 +1010,7 @@ pub(super) fn flows_for_attribution(
 ) -> (Decimal, Decimal) {
     let (mut contributions, mut distributions) = total_flows(flows);
     if baseline == Baseline::Inception {
-        let (money_in, money_out) = opening_money(start_point);
+        let (money_in, money_out) = opening_capital(start_point);
         contributions += money_in;
         distributions += money_out;
     }

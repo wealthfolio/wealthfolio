@@ -212,7 +212,7 @@ pub(super) fn mixed_scope_performance(
             warnings = component_result.data_quality.warnings;
             reasons = component_result.data_quality.not_applicable_reasons;
             (
-                Some(component_result.attribution.pnl()),
+                component_result.summary.amount,
                 component_result.attribution,
                 BasisStatus::NotApplicable,
             )
@@ -433,6 +433,9 @@ fn build_mixed_result(
         SummaryStatus::Unavailable
     };
     refresh_summary(&mut result);
+    if result.summary.amount.is_some() {
+        result.summary.amount = Some(summary_amount.round_dp(STORED_PRECISION));
+    }
     result
 }
 

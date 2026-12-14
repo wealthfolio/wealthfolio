@@ -39,6 +39,9 @@ pub(super) fn finalize_attribution(
     warnings.extend(activity.warnings);
 
     let disposals = period_disposals(inputs, result, scope, baseline);
+    let transfer = transfer_market_movement(inputs, result, scope, baseline, &disposals);
+    let priced_transfer = transfer.is_some();
+    effects.extend(transfer);
     let realized = realized_effects(inputs, &disposals);
     effects.extend(realized.effects);
     warnings.extend(realized.warnings);
@@ -55,6 +58,16 @@ pub(super) fn finalize_attribution(
         recompute_residual(result, history, baseline);
     }
     refresh_summary(result);
+    // For priced deliveries the lot breakdown explains the economic gain.
+    // Keep the diagnostic if it falls short. Pre-funding income precedes
+    // the return breakdown's start date and belongs to the headline only.
+    if priced_transfer
+        && result.summary.amount.is_some()
+        && result.amounts.start_date.is_none()
+        && result.amounts.flows == FlowKnowledge::Confirmed
+    {
+        result.summary.amount = result.amounts.gain.or(result.summary.amount);
+    }
 }
 
 fn cash_fx_attribution(
@@ -249,6 +262,21 @@ fn activity_effects(
             if priced.is_some_and(|amount| amount.is_zero()) {
                 continue;
             }
+            // An internal delivery capitalizes its fee in the lots opened.
+            // A leg used entirely to cover a short opens no lot.
+            if matches!(component, Component::Fee)
+                && event.realizes
+                && event
+                    .flow
+                    .is_some_and(|flow| flow.source == FlowSource::QuoteDerivedMarketValue)
+                && matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
+                && inputs.lots.iter().any(|lot| {
+                    lot.account == event.account
+                        && lot.open_activity.as_ref() == Some(&event.source)
+                })
+            {
+                continue;
+            }
             match priced {
                 Some(amount) => {
                     *slot = amount;
@@ -294,6 +322,113 @@ fn period_disposals<'a>(
         .filter(|d| scope.contains(&d.account) && period.contains(d.date))
         .filter(|d| realizing.contains(d.event.as_str()))
         .collect()
+}
+
+fn priced_delivery(event: &EventEffect, scope: &[AccountId]) -> Option<PricedFlow> {
+    let flow = event.flow?;
+    (flow.source == FlowSource::QuoteDerivedMarketValue && !flow.units.is_zero()
+        && scope.contains(&event.account)
+        && !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty)))
+        .then_some(flow)
+}
+
+/// A quoted security crossing the reporting boundary moves at market for
+/// performance. The lots and their disposals still carry acquisition cost.
+/// Only the account's own leg is needed, even for a single-account read.
+fn transfer_market_movement(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+    disposals: &[&LotDisposal],
+) -> Option<Effect> {
+    if result.is_holdings_mode {
+        return None;
+    }
+    let mut movement = Effect::default();
+    let period = Period::of(result, baseline)?;
+    let mut priced = false;
+    for event in inputs
+        .effects
+        .events
+        .iter()
+        .filter(|e| e.date <= period.end)
+    {
+        let Some(flow) = priced_delivery(event, scope) else {
+            continue;
+        };
+        let in_period = period.contains(event.date);
+        priced |= in_period;
+        // For shorts the flow direction reverses. Only arrivals can
+        // realize P&L (by closing an opposite position).
+        let market = if flow.outflow {
+            -flow.amount
+        } else {
+            flow.amount
+        };
+        let leg = inputs
+            .disposals
+            .iter()
+            .filter(|d| d.account == event.account && d.event == event.id);
+        if !event.realizes {
+            if in_period {
+                let basis: Decimal = leg.map(|d| d.cost_basis_base).sum();
+                movement.unrealized += -market - basis;
+            }
+            continue;
+        }
+
+        // An immediate cover uses the delivery price as its proceeds.
+        let mut opened = market;
+        for cover in leg {
+            let Some(share) = arith::proportional(market, cover.quantity.abs(), flow.units.abs())
+            else {
+                continue;
+            };
+            opened -= share;
+            if in_period {
+                movement.realized_pnl += -share - cover.proceeds_base;
+            }
+        }
+        let lots: Vec<_> = inputs
+            .lots
+            .iter()
+            .filter(|lot| {
+                lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
+            })
+            .filter_map(|lot| {
+                Some((
+                    lot,
+                    arith::mul(lot.original_quantity.abs(), lot.split_ratio)?,
+                ))
+            })
+            .collect();
+        let total: Decimal = lots.iter().map(|(_, units)| *units).sum();
+        for (lot, units) in lots {
+            if lot.fx_rate_to_base.is_zero() && !lot.original_cost_basis.is_zero() {
+                continue;
+            }
+            let Some(value) = arith::proportional(opened, units, total) else {
+                continue;
+            };
+            let gap = lot.original_cost_basis_base - value;
+            if in_period {
+                movement.unrealized += gap;
+            }
+            // A sale reclassifies only its own slice, including when the
+            // shares arrived before the selected period.
+            for sale in disposals
+                .iter()
+                .filter(|d| d.account == lot.account && d.lot_id == lot.id)
+            {
+                if let Some(sold) = arith::proportional(gap, sale.quantity.abs(), units) {
+                    movement.realized_pnl += sold;
+                    movement.unrealized -= sold;
+                }
+            }
+        }
+    }
+    (priced || !movement.realized_pnl.is_zero()).then_some(movement)
 }
 
 fn realized_effects(inputs: &MeasureInputs<'_>, disposals: &[&LotDisposal]) -> EffectSet {
@@ -419,9 +554,10 @@ fn trade_charge_effects(
     // The share of a lot's charges `units` of it carry.
     let charge_share = |lot: &LotRecord, units: Decimal, cost_base: Decimal| {
         let charge = lot.fee_allocated_base + lot.tax_allocated_base;
-        let original_quantity = lot.original_quantity.abs();
-        if original_quantity > Decimal::ZERO {
-            arith::proportional(charge, units.abs(), original_quantity).unwrap_or(Decimal::ZERO)
+        let effective_units =
+            arith::mul(lot.original_quantity.abs(), lot.split_ratio).unwrap_or_default();
+        if effective_units > Decimal::ZERO {
+            arith::proportional(charge, units.abs(), effective_units).unwrap_or(Decimal::ZERO)
         } else if lot.original_cost_basis_base.abs() > Decimal::ZERO {
             arith::proportional(charge, cost_base.abs(), lot.original_cost_basis_base.abs())
                 .unwrap_or(Decimal::ZERO)
@@ -430,49 +566,19 @@ fn trade_charge_effects(
         }
     };
 
-    let mut period_open_charge_by_activity: HashMap<&str, Decimal> = HashMap::new();
+    // A moved lot's charges were counted at the lot its purchase opened.
     let mut saw_period_open_lots = false;
-    let mut remaining_open_from_lots = Decimal::ZERO;
-    for lot in lots.iter().copied() {
-        let Some(open_activity) = lot.open_activity.as_ref() else {
-            continue;
-        };
-        if !charged(lot) {
-            continue;
-        }
-        let moved = moved_in.contains(open_activity.as_str());
-        if !moved {
-            saw_period_open_lots = true;
-        }
-        let full_charge = lot.fee_allocated_base + lot.tax_allocated_base;
-        if full_charge.is_zero() {
+    let mut period_open_charges = Decimal::ZERO;
+    for lot in lots.iter().copied().filter(|lot| charged(lot)) {
+        if lot
+            .open_activity
+            .as_ref()
+            .is_some_and(|id| moved_in.contains(id.as_str()))
+        {
             continue;
         }
-        // A moved lot's charges were counted at the lot its purchase opened.
-        if !moved {
-            *period_open_charge_by_activity
-                .entry(open_activity.as_str())
-                .or_default() += full_charge;
-        }
-        if lot.remaining_quantity.is_zero() {
-            continue;
-        }
-        let original_quantity = lot.original_quantity.abs();
-        // A share outside the kernel range attributes nothing.
-        let remaining_charge = if original_quantity > Decimal::ZERO {
-            arith::proportional(full_charge, lot.remaining_quantity.abs(), original_quantity)
-                .unwrap_or(Decimal::ZERO)
-        } else if lot.original_cost_basis_base.abs() > Decimal::ZERO {
-            arith::proportional(
-                full_charge,
-                lot.remaining_cost_basis_base.abs(),
-                lot.original_cost_basis_base.abs(),
-            )
-            .unwrap_or(Decimal::ZERO)
-        } else {
-            full_charge
-        };
-        remaining_open_from_lots += remaining_charge;
+        saw_period_open_lots = true;
+        period_open_charges += lot.fee_allocated_base + lot.tax_allocated_base;
     }
 
     let mut acquisition_charges_disposed = Decimal::ZERO;
@@ -578,8 +684,7 @@ fn trade_charge_effects(
     let pooled_relieved = pool_charges_relieved.min(pooled_charges);
 
     let r = |v: Decimal| v.round_dp(STORED_PRECISION);
-    let mut period_open_charges = r(period_open_charge_by_activity.values().copied().sum());
-    if period_open_charges.is_zero() && !saw_period_open_lots {
+    if !saw_period_open_lots {
         // The window's purchases, pooled ones included.
         period_open_charges = r(fallback_buy_charge
             .iter()
@@ -588,7 +693,6 @@ fn trade_charge_effects(
             .sum());
     } else {
         period_open_charges = r(period_open_charges + pooled_charges);
-        remaining_open_from_lots += pooled_charges - pooled_relieved;
     }
     acquisition_charges_disposed += pooled_relieved;
     let period_disposal_charges = r(disposed_quantity_by_activity
@@ -604,11 +708,10 @@ fn trade_charge_effects(
         })
         .sum());
     let acquisition_charges_disposed = r(acquisition_charges_disposed.min(period_open_charges));
-    let remaining_period_open = if saw_period_open_lots {
-        r(remaining_open_from_lots.min(period_open_charges))
-    } else {
-        r(period_open_charges - acquisition_charges_disposed)
-    };
+    // Every purchase charge is counted once. The part not relieved by a
+    // realizing disposal stays with price movement, including shares sent
+    // outside this scope and lots sold after this window.
+    let remaining_period_open = r(period_open_charges - acquisition_charges_disposed);
 
     let mut set = EffectSet::default();
     if !period_disposal_charges.is_zero() || !acquisition_charges_disposed.is_zero() {

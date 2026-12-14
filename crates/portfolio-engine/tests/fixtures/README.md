@@ -55,6 +55,21 @@ Moving all 320 to the receiver would still pass an addition check.
    golden. Preserve separate coverage rules for unknown flows, missing
    valuations and holdings accounts.
 
+### Related golden checks
+
+| Fixture | Independent check in base currency |
+| --- | --- |
+| EDGE-CB-08 | A gains 2100 − 1000 = 1100. B sells its newer lot for a gain of 250 and has 650 unrealized, totaling 900. |
+| EDGE-CB-09 | A gains 2850 − 2250 = 600. B covers five at 190 after selling at 180, losing 50. Its other ten arrive at the ending price. |
+| EDGE-POS-05 | A gains 4 on the sale and 2 on the delivered unit. B has no price change. |
+| EDGE-TXF-02 and EDGE-TXF-04 | B shows the delivery fee separately. Net gains stay 200 − 25 = 175 and 0 − 5 = −5. |
+| EDGE-TXF-11 and EDGE-TXF-15 | The cost fallback includes the 5 purchase fee. A ends with 995 and sends 1005 against 2000 deposited, for zero gain. |
+| EDGE-TXF-16 | The same 995 cash doubles in base currency. The gain is 1990 + 1005 − 2000 = 995. |
+| LIFE-CHK-01 and LIFE-CHK-02 | Ten of 40 post-split shares carry 1.25 of the 5 purchase fee. Gross realized gain is 10 × (55 − 50) = 50. A gains 4420 + 800 − 5000 = 220 and B gains 40. |
+| NOM-TXF-02 | A gains 1100 − 1005 = 95. B gains 1150 − 1100 = 50. |
+| NOM-TXF-04 | A gains 1050 − 1005 = 45. B loses 20 on the cover and gains 18 on the remaining six, totaling −2. |
+| REG-1229 | Reinvested income of 100 plus 20 of appreciation earned before delivery gives 120. |
+
 Run these checks before accepting any snapshot changes.
 
 ```bash
