@@ -28,6 +28,45 @@ SCENARIO_FILTER=NOM-,EDGE-CCY cargo test -p wealthfolio-portfolio-engine
 GENERATED_SCENARIOS=500 cargo test -p wealthfolio-core the_app_matches
 ```
 
+## Transfer attribution (#2785)
+
+[EDGE-TXF-25](scenarios/edge/EDGE-TXF-25.yaml) pins a linked, priced transfer.
+The transfer is internal when both accounts are measured. Each account on its
+own has an external flow worth 10 × 126. The purchase cost stays with the lot.
+
+| Measured from inception | In | Out | End | Gain |
+| --- | ---: | ---: | ---: | ---: |
+| Sender | 1000 | 1260 | 0 | 260 |
+| Receiver | 1260 | 0 | 1320 | 60 |
+| Both | 1000 | 0 | 1320 | 320 |
+
+For these fully valued transaction accounts, check each row independently.
+Moving all 320 to the receiver would still pass an addition check.
+
+1. Check `end − start − in + out` against Dashboard, Summary, Full and the
+   return breakdown for the same window. A later window opens at its own
+   starting value and excludes earlier transfers.
+2. Reconcile Full attribution independently. The sender's price movement
+   stays in `unrealized_pnl_change` because a transfer out realizes nothing
+   (R3.5). A sale at 132 with a fee of 5 realizes 60 for the receiver and
+   320 for both together, before the fee. Require the correct components
+   and no `AttributionIncomplete` warning. A zero residual alone proves little.
+3. Keep lot costs, disposal rows and the combined result under the existing
+   golden. Preserve separate coverage rules for unknown flows, missing
+   valuations and holdings accounts.
+
+Run these checks before accepting any snapshot changes.
+
+```bash
+INSTA_UPDATE=no SCENARIO_FILTER=EDGE-TXF-25 cargo test --locked -p wealthfolio-portfolio-engine --test goldens
+cargo test --locked -p wealthfolio-portfolio-engine --test performance_windows transfer_attribution
+```
+
+Portfolio Performance also tests [which accounts are included](https://github.com/portfolio-performance/portfolio/blob/2cfaed56fae8a11e3dcf765421acf4174dfc50d2/name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/filter/PortfolioClientFilterTest.java#L205-L273),
+[the receiving account's gain](https://github.com/portfolio-performance/portfolio/blob/2cfaed56fae8a11e3dcf765421acf4174dfc50d2/name.abuchen.portfolio.tests/src/issues/Issue672CapitalGainsIfSecurityIsTransferredTest.java#L42-L72)
+and [reconciliation to final value](https://github.com/portfolio-performance/portfolio/blob/2cfaed56fae8a11e3dcf765421acf4174dfc50d2/name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshotTest.java#L776-L789).
+The expected amounts above come from Wealthfolio's fixture.
+
 ## Schema
 
 ```yaml

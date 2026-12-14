@@ -1307,3 +1307,240 @@ observed_snapshots:
     let both = scope(&p, &["a", "b"], window(Some("2026-01-01")));
     assert_eq!(both.summary.amount, Some(dec!(200)));
 }
+
+// #2785. Expected flows come from the quantities and quotes in the fixture.
+// Checking only the portfolio or adding the accounts misses a misallocation.
+mod transfer_attribution {
+    use super::*;
+
+    fn fixture() -> Scenario {
+        serde_yaml::from_str(include_str!("fixtures/scenarios/edge/EDGE-TXF-25.yaml")).unwrap()
+    }
+
+    fn check(
+        p: &Pipeline,
+        ids: &[&str],
+        period: Window,
+        money_in: i64,
+        money_out: i64,
+        gain: i64,
+    ) -> PerformanceResult {
+        let [money_in, money_out, gain] = [money_in, money_out, gain].map(Decimal::from);
+        let lots = p.lots();
+        let inputs = p.measure_inputs(&lots);
+        let accounts: Vec<_> = ids.iter().copied().map(AccountId::new).collect();
+        let read =
+            |profile| measure_scope(&inputs, "scope", &accounts, period, profile, false).unwrap();
+        let dashboard = read(MeasureProfile::Dashboard);
+        let summary = read(MeasureProfile::Summary);
+        let full = read(MeasureProfile::Full);
+        for (profile, result) in [
+            ("Dashboard", &dashboard),
+            ("Summary", &summary),
+            ("Full", &full),
+        ] {
+            let amounts = &result.amounts;
+            assert_eq!(amounts.money_in, Some(money_in), "{ids:?} {profile}");
+            assert_eq!(amounts.money_out, Some(money_out), "{ids:?} {profile}");
+            assert_eq!(
+                amounts.end_value.unwrap() - amounts.start_value.unwrap() - money_in + money_out,
+                gain
+            );
+            assert_eq!(amounts.gain, Some(gain), "{ids:?} {profile}");
+        }
+        assert_eq!(
+            [
+                dashboard.summary.amount,
+                summary.summary.amount,
+                full.summary.amount
+            ],
+            [Some(gain); 3],
+            "{ids:?} {period:?} Dashboard, Summary, Full"
+        );
+        assert_gain(&full, gain);
+        assert_eq!(full.attribution.contributions, money_in);
+        assert_eq!(full.attribution.distributions, money_out);
+        if let [id] = ids {
+            let direct = account(p, id, period);
+            assert_gain(&direct, gain);
+            assert_eq!(direct.attribution, full.attribution);
+        }
+        full
+    }
+
+    #[test]
+    fn transfer_inside_the_portfolio_leaves_the_purchase_intact() {
+        let p = Pipeline::from_scenario(&fixture());
+        let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 320);
+        assert_eq!(both.attribution.realized_pnl, dec!(0));
+        assert_eq!(both.attribution.unrealized_pnl_change, dec!(320));
+        let lots = p.lots();
+        let received = lots
+            .iter()
+            .find(|lot| lot.account.as_str() == "acc-b")
+            .unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(1000));
+    }
+
+    #[test]
+    fn sender_keeps_the_move_before_delivery_without_a_sale() {
+        let p = Pipeline::from_scenario(&fixture());
+        let a = check(&p, &["acc-a"], Window::default(), 1000, 1260, 260);
+        assert_eq!(a.attribution.realized_pnl, dec!(0));
+        assert_eq!(a.attribution.unrealized_pnl_change, dec!(260));
+    }
+
+    #[test]
+    fn receiver_starts_at_market_value_even_on_the_transfer_date() {
+        let p = Pipeline::from_scenario(&fixture());
+        for start in [None, Some("2025-01-01"), Some("2025-01-03")] {
+            let period = Window {
+                start: start.map(|d| d.parse().unwrap()),
+                end: None,
+            };
+            let b = check(&p, &["acc-b"], period, 1260, 0, 60);
+            assert_eq!(b.attribution.unrealized_pnl_change, dec!(60));
+        }
+    }
+
+    #[test]
+    fn a_later_window_does_not_count_the_transfer_again() {
+        let p = Pipeline::from_scenario(&fixture());
+        let period = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        check(&p, &["acc-b"], period, 0, 0, 60);
+    }
+
+    #[test]
+    fn a_fall_after_delivery_is_a_loss_even_above_purchase_price() {
+        let mut s = fixture();
+        s.quotes.last_mut().unwrap().close = Dec(dec!(120));
+        let p = Pipeline::from_scenario(&s);
+        check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 200);
+        check(&p, &["acc-b"], Window::default(), 1260, 0, -60);
+    }
+
+    #[test]
+    fn sale_realizes_only_the_receivers_gain_and_charges_the_fee_once() {
+        let mut s = fixture();
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sell, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 132, amount: 1315, fee: 5 }"
+        ).unwrap());
+        let p = Pipeline::from_scenario(&s);
+        let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 315);
+        assert_eq!(both.attribution.realized_pnl, dec!(320));
+        let b = check(&p, &["acc-b"], Window::default(), 1260, 0, 55);
+        assert_eq!(b.attribution.realized_pnl, dec!(60));
+        assert_eq!(b.attribution.unrealized_pnl_change, dec!(0));
+        assert_eq!(b.attribution.fees, dec!(5));
+    }
+
+    #[test]
+    fn a_funded_receiver_counts_a_transfer_day_fee_once() {
+        let mut s = fixture();
+        let extra: Vec<ActivitySpec> = serde_yaml::from_str(
+            r#"
+  - { id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-02T09:00:00Z, amount: 100 }
+  - { id: fee, account: acc-b, type: FEE, date: 2025-01-03T12:00:00Z, amount: 25 }
+"#,
+        )
+        .unwrap();
+        s.activities.extend(extra);
+        let p = Pipeline::from_scenario(&s);
+        check(&p, &["acc-a", "acc-b"], Window::default(), 1100, 0, 295);
+        let b = check(&p, &["acc-b"], Window::default(), 1360, 0, 35);
+        assert_eq!(b.attribution.fees, dec!(25));
+    }
+
+    fn partial_transfer(method: &str) -> Pipeline {
+        let mut s = fixture();
+        let buys: Vec<ActivitySpec> = serde_yaml::from_str(r#"
+  - { id: low, account: acc-a, type: BUY, date: 2025-01-02T11:00:00Z, asset: aapl, quantity: 5, unit_price: 80, amount: 400 }
+  - { id: high, account: acc-a, type: BUY, date: 2025-01-02T12:00:00Z, asset: aapl, quantity: 5, unit_price: 120, amount: 600 }
+"#).unwrap();
+        s.activities.retain(|a| a.id != "buy");
+        for leg in s
+            .activities
+            .iter_mut()
+            .filter(|a| a.source_group_id.is_some())
+        {
+            leg.quantity = Some(Dec(dec!(4)));
+        }
+        s.activities.extend(buys);
+        for account in &mut s.accounts {
+            account.cost_basis_method = Some(method.into());
+        }
+        Pipeline::from_scenario(&s)
+    }
+
+    #[test]
+    fn partial_transfer_carries_the_selected_lots_at_cost() {
+        for (method, cost) in [
+            ("FIFO", dec!(320)),
+            ("LIFO", dec!(480)),
+            ("HIFO", dec!(480)),
+            ("WAC", dec!(400)),
+        ] {
+            let p = partial_transfer(method);
+            let carried: Decimal = p
+                .lots()
+                .iter()
+                .filter(|l| l.account.as_str() == "acc-b")
+                .map(|l| l.remaining_cost_basis_base)
+                .sum();
+            assert_eq!(carried, cost, "{method}");
+        }
+    }
+
+    #[test]
+    fn partial_transfer_gain_is_independent_of_the_lots_selected() {
+        for method in ["FIFO", "LIFO", "HIFO", "WAC"] {
+            let p = partial_transfer(method);
+            // A holds six at 132 and sent four at 126. B gained 4 x (132 - 126).
+            check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 320);
+            check(&p, &["acc-a"], Window::default(), 1000, 504, 296);
+            check(&p, &["acc-b"], Window::default(), 504, 0, 24);
+        }
+    }
+
+    #[test]
+    fn issue_2785_flat_after_transfer_in_ron() {
+        let p = pipeline(
+            r#"
+id: ISSUE-2785
+policy: { base_currency: RON, timezone: UTC, as_of: 2026-01-09 }
+accounts:
+  - { id: a, currency: RON }
+  - { id: b, currency: USD }
+assets:
+  - { id: demo, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-05T09:00:00Z, amount: 100 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-05T10:00:00Z, asset: demo, quantity: 10, unit_price: 1, amount: 10, currency: USD, fx_rate: 5 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-01-07T10:00:00Z, asset: demo, quantity: 10, unit_price: 2, currency: USD, source_group_id: g, metadata: { flow: { is_external: false } } }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-01-07T10:01:00Z, asset: demo, quantity: 10, unit_price: 2, currency: USD, source_group_id: g, metadata: { flow: { is_external: false } } }
+quotes:
+  - { asset: demo, day: 2026-01-05, close: 1 }
+  - { asset: demo, day: 2026-01-06, close: 2 }
+  - { asset: demo, day: 2026-01-07, close: 2 }
+  - { asset: demo, day: 2026-01-08, close: 2 }
+  - { asset: demo, day: 2026-01-09, close: 2 }
+fx_rates:
+  - { from: USD, to: RON, day: 2026-01-05, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-06, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-07, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-08, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-09, rate: 5 }
+"#,
+        );
+        let lots = p.lots();
+        let received = lots.iter().find(|lot| lot.account.as_str() == "b").unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(50));
+        let period = Window::default();
+        check(&p, &["a", "b"], period, 100, 0, 50);
+        check(&p, &["a"], period, 100, 100, 50);
+        check(&p, &["b"], period, 100, 0, 0);
+    }
+}
