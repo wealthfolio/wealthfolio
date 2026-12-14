@@ -49,12 +49,16 @@ export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[
   });
 }
 
-/** The backend form of a type selection; no selection means no filter. */
+/**
+ * The backend form of a type selection; no selection means no filter. Every selected key stays in
+ * `assetTypes`, as local filtering matches it against securities too (a custom category could use
+ * the cash sentinel as its key); cash balances follow `includeCash` alone.
+ */
 export function toHoldingTypeFilter(selectedTypes: string[]): HoldingTypeFilter | undefined {
   if (selectedTypes.length === 0) return undefined;
 
   return {
-    assetTypes: selectedTypes.filter((type) => type !== CASH_HOLDING_TYPE_KEY),
+    assetTypes: selectedTypes,
     includeCash: selectedTypes.includes(CASH_HOLDING_TYPE_KEY),
   };
 }
