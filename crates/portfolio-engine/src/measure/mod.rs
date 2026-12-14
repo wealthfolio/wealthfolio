@@ -15,7 +15,7 @@ use rust_decimal_macros::dec;
 use crate::arith;
 use crate::error::EngineError;
 use crate::model::*;
-use crate::value::{aggregate_scope, day_flow, has_incomplete_internal_pair, has_started, Window};
+use crate::value::{aggregate_scope, day_flow, has_started, Window};
 
 mod attribution;
 mod mixed;
@@ -144,7 +144,7 @@ impl MeasureInputs<'_> {
     /// Recover the opening day's gross flows from its activities. Reconcile
     /// rounding to the stored contribution when they agree within a cent.
     /// A transfer can carry a different cost from its market value. Returns
-    /// `Opening::Close` when an unknown transfer or incomplete internal pair
+    /// `Opening::Close` when an unknown transfer or unpriced shortfall
     /// falls back to opening at the first day's close.
     pub(super) fn stamp_opening_flow(
         &self,
@@ -167,9 +167,7 @@ impl MeasureInputs<'_> {
         };
         let inflow = first.net_contribution_base + flow.outflow_base;
         let known = flow.source.has_known_amount();
-        let incomplete_pair = has_incomplete_internal_pair(&self.effects, scope, first.date);
         if known
-            && !incomplete_pair
             && !inflow.is_sign_negative()
             && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE
         {
@@ -178,13 +176,13 @@ impl MeasureInputs<'_> {
                 ..flow
             };
             Opening::Contribution
-        } else if known && !incomplete_pair && !flow.inflow_base.is_zero() {
+        } else if known && !flow.inflow_base.is_zero() {
             // A priced transfer crossing the scope keeps first-day fees
             // and trading gains, even alongside another account's deposit.
             first.flow = flow;
             Opening::Contribution
         } else if first.total_value_base > Decimal::ZERO {
-            // Unknown transfers or incomplete internal pairs open at the close.
+            // Unknown transfers or unpriced shortfalls open at the close.
             first.flow = DailyFlow {
                 inflow_base: first.total_value_base + flow.outflow_base,
                 outflow_base: flow.outflow_base,

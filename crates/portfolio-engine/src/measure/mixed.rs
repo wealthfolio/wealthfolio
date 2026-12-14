@@ -139,7 +139,7 @@ pub(super) fn mixed_scope_performance(
     // Net linked deliveries before measuring gain, capital and attribution.
     // An account-by-account sum loses the price change between delivery days.
     // Leave excluded accounts separate so they keep their own diagnostics.
-    let mut trading: Vec<_> = components
+    let trading: Vec<_> = components
         .iter()
         .filter(|c| {
             c.tracking != TrackingMode::Holdings
@@ -152,7 +152,7 @@ pub(super) fn mixed_scope_performance(
         .collect();
     // Only linked accounts share a return window. An unrelated account
     // keeps its own opening capital, even when it started later.
-    let mut linked = HashSet::new();
+    let mut groups: Vec<Vec<AccountId>> = Vec::new();
     for pair in &inputs.effects.pairs {
         if !pair.security
             || pair.in_account == pair.out_account
@@ -172,19 +172,30 @@ pub(super) fn mixed_scope_performance(
         if incoming.flow.is_none() || outgoing.flow.is_none() {
             continue;
         }
-        linked.extend([&pair.in_account, &pair.out_account]);
+        // A new pair can join two previously independent groups.
+        let mut group = vec![pair.in_account.clone(), pair.out_account.clone()];
+        groups.retain(|members| {
+            if members.contains(&pair.in_account) || members.contains(&pair.out_account) {
+                group.extend_from_slice(members);
+                false
+            } else {
+                true
+            }
+        });
+        group.sort();
+        group.dedup();
+        groups.push(group);
     }
-    trading.retain(|account| linked.contains(account));
-    if !trading.is_empty() {
-        match super::aggregate_scope(&inputs.effects, inputs.series, &trading, window) {
+    for trading in &groups {
+        match super::aggregate_scope(&inputs.effects, inputs.series, trading, window) {
             Ok(grouped) => {
                 let mut history: Vec<_> = grouped.days.iter().map(DailyValuation::stored).collect();
-                let baseline = inputs.attribution_baseline(false, window.start, &trading);
-                let opening = inputs.stamp_opening_flow(&trading, baseline, &mut history);
+                let baseline = inputs.attribution_baseline(false, window.start, trading);
+                let opening = inputs.stamp_opening_flow(trading, baseline, &mut history);
                 components.retain(|c| !trading.contains(&c.account));
                 components.push(MixedComponent {
                     account: grouped.account,
-                    scope: &trading,
+                    scope: trading,
                     tracking: TrackingMode::Transactions,
                     history,
                     opening,

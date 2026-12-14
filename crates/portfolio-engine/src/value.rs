@@ -2057,20 +2057,12 @@ pub(crate) fn day_flow(
         start: Some(date),
         end: Some(date),
     };
-    scope_flows(effects, scope, day).remove(&date)
-}
-
-/// Whether `scope` has a paired internal security transfer arriving on `date`
-/// whose sender held fewer units than arrived (rules R2.1). Those units
-/// entered the scope without an external boundary leg in [`day_flow`].
-pub(crate) fn has_incomplete_internal_pair(
-    effects: &Effects,
-    scope: &[AccountId],
-    date: NaiveDate,
-) -> bool {
+    let mut flows = scope_flows(effects, scope, day);
     if scope.len() < 2 {
-        return false;
+        return flows.remove(&date);
     }
+    // scope_flows omits both internal legs. At inception, count the same
+    // unmatched units as on subsequent days, but only at a known quote.
     let holdings = |id: &AccountId| {
         effects
             .account(id)
@@ -2083,21 +2075,39 @@ pub(crate) fn has_incomplete_internal_pair(
             .find(|event| event.source == *source)
             .and_then(|event| event.flow.map(|flow| (event, flow)))
     };
-    effects.pairs.iter().any(|pair| {
+    for pair in effects.pairs.iter().filter(|pair| {
         pair.security
             && pair.in_account != pair.out_account
             && scope.contains(&pair.in_account)
             && scope.contains(&pair.out_account)
             && !holdings(&pair.in_account)
             && !holdings(&pair.out_account)
-            && leg(&pair.transfer_in).is_some_and(|(in_event, inflow)| {
-                in_event.date == date && {
-                    let out_units =
-                        leg(&pair.transfer_out).map_or(Decimal::ZERO, |(_, outflow)| outflow.units);
-                    inflow.units - out_units >= QUANTITY_THRESHOLD
-                }
-            })
-    })
+    }) {
+        let Some((event, incoming)) = leg(&pair.transfer_in) else {
+            continue;
+        };
+        if event.date != date {
+            continue;
+        }
+        let Some((_, outgoing)) = leg(&pair.transfer_out) else {
+            add_flow(&mut flows, date, Decimal::ZERO, false, FlowSource::Unknown);
+            continue;
+        };
+        if let Some(extra) = delivery_shortfall(incoming, outgoing) {
+            if extra.source == FlowSource::QuoteDerivedMarketValue {
+                add_flow(
+                    &mut flows,
+                    date,
+                    extra.amount.round_dp(STORED_PRECISION),
+                    extra.outflow,
+                    extra.source,
+                );
+            } else {
+                add_flow(&mut flows, date, Decimal::ZERO, false, FlowSource::Unknown);
+            }
+        }
+    }
+    flows.remove(&date)
 }
 
 /// Only units the sender actually supplied are internal. The remainder
