@@ -29,7 +29,7 @@ mod tests;
 use attribution::{finalize_attribution, gate_breakdown, scoped_unrealized_effects};
 use mixed::mixed_scope_performance;
 use money_weighted::{
-    funded_opening, money_weighted_return, opening_capital, MoneyWeighted, Opening,
+    funded_opening, money_weighted_return, opening_capital, opening_money, MoneyWeighted, Opening,
 };
 pub use replay::{
     measure_price_series, measure_price_series_replayed, measure_price_series_unreplayed,
@@ -64,7 +64,7 @@ pub struct MeasureInputs<'a> {
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
     /// Splits applied by each account's projection, independent of quote adjustment.
-    pub(crate) lot_splits: BTreeMap<AccountId, Vec<crate::SplitEvent>>,
+    pub(crate) lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>>,
     /// What Sharpe and Sortino measure the returns against. Accounts and
     /// scopes are measured in the base currency, so it is the base
     /// currency's rate or none.
@@ -543,11 +543,22 @@ pub fn measure_scope(
         return Ok(result);
     }
 
+    let seed = scope_seed(inputs, &result, scope, baseline);
+    finalize_attribution(inputs, &mut result, scope, &history, baseline, seed);
+    Ok(result)
+}
+
+fn scope_seed(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> Seed {
     let mut seed = Seed::default();
-    let mut unrealized = scoped_unrealized_effects(inputs, &result, scope, baseline);
+    let mut unrealized = scoped_unrealized_effects(inputs, result, scope, baseline);
     if unrealized.complete {
         seed.include_base_market_movement = false;
-        if has_holdings {
+        if result.is_holdings_mode {
             // A holdings scope's gain is its value change less the inferred
             // flows: counting an account that starts mid-period from its cost
             // would add what its shares had gained before. Only the FX part
@@ -562,8 +573,7 @@ pub fn measure_scope(
         seed.effects.extend(unrealized.effects);
     }
     seed.warnings.extend(unrealized.warnings);
-    finalize_attribution(inputs, &mut result, scope, &history, baseline, seed);
-    Ok(result)
+    seed
 }
 
 // ------------------------------------------------------------ core math
@@ -820,7 +830,7 @@ pub(super) fn performance_core(
             )
         } else {
             let (contributions, distributions) =
-                flows_for_attribution(&flows, start_point, baseline);
+                flows_for_attribution(&flows, start_point, baseline, opening);
             let (unrealized_change, fx_effect) =
                 unrealized_components(start_point, end_point, baseline, account_is_base);
             (contributions, distributions, unrealized_change, fx_effect)
@@ -1009,10 +1019,15 @@ pub(super) fn flows_for_attribution(
     flows: &[PeriodFlow],
     start_point: &DailyValuation,
     baseline: Baseline,
+    opening: Opening,
 ) -> (Decimal, Decimal) {
     let (mut contributions, mut distributions) = total_flows(flows);
     if baseline == Baseline::Inception {
-        let (money_in, money_out) = opening_capital(start_point);
+        // A synthetic opening close funds returns, but is not a contribution.
+        let (money_in, money_out) = match opening {
+            Opening::Contribution => opening_capital(start_point),
+            Opening::Close => opening_money(start_point),
+        };
         contributions += money_in;
         distributions += money_out;
     }

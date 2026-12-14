@@ -1409,14 +1409,14 @@ pub fn measure_inputs<'a>(
                 continue;
             };
             if !rejected.contains(&event.source) {
-                lot_splits
-                    .entry(event.account.clone())
-                    .or_default()
-                    .push(crate::SplitEvent {
+                lot_splits.entry(event.account.clone()).or_default().push((
+                    event.id.clone(),
+                    crate::SplitEvent {
                         asset: asset.clone(),
                         split_date: event.date,
                         ratio: *ratio,
-                    });
+                    },
+                ));
             }
         }
     }
