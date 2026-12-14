@@ -86,6 +86,22 @@ final class AddonHost: NSObject {
         webView.load(URLRequest(url: components.url!))
     }
 
+    /// Ends every add-on when its profile closes; `start` runs the next
+    /// profile's.
+    func stop() {
+        guard webView != nil else { return }
+        webView?.stopLoading()
+        webView = nil
+        core = nil
+        isReady = false
+        pages = []
+        routeTitles = [:]
+        shownHref = nil
+        routeStatus = .idle
+        toast = nil
+        externalUrlRequest = nil
+    }
+
     /// The bundled host page, or nil when the build left it out.
     private static var bundleRoot: URL? {
         Bundle.main.url(forResource: "AddonHost", withExtension: nil)

@@ -85,7 +85,7 @@ private struct AddonHostLifecycle: ViewModifier {
             .background { AddonWebViewParking() }
             .overlay(alignment: .top) { AddonToastBanner() }
             .onChange(of: app.phase, initial: true) { _, phase in
-                guard phase == .ready, let core = app.core else { return }
+                guard phase == .ready, let core = app.core else { return addons.stop() }
                 addons.onDataChange = { [app] in app.noteLocalChange() }
                 app.onCoreEvent = { [addons] event in addons.emit(Self.eventName(event)) }
                 addons.start(core: core, theme: theme, language: language)

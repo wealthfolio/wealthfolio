@@ -102,5 +102,6 @@
   "incomplete_valuation": "Some values are missing, so totals are incomplete.",
   "expanded": "Expanded",
   "collapsed": "Collapsed",
-  "chart_summary": "From {{start}} on {{startDate}} to {{end}} on {{endDate}}"
+  "chart_summary": "From {{start}} on {{startDate}} to {{end}} on {{endDate}}",
+  "profile_passwords_elsewhere": "Set a password or delete a profile in the desktop app for now."
 }

@@ -20,6 +20,9 @@ public final class AppModel {
 
     public private(set) var phase: Phase = .launching
     public private(set) var settings: AppSettings?
+    /// The open profile, and how many the data folder holds.
+    public private(set) var profile: ProfileInfo?
+    public private(set) var profileCount = 0
     /// Incremented whenever stored valuations change; screens use it as their
     /// `.task(id:)` so they reload after a recalculation.
     public private(set) var dataVersion = 0
@@ -71,6 +74,8 @@ public final class AppModel {
             let session = try await CoreSession.open(profileId: profile?.id, password: password)
             self.session = session
             listen(to: session.events)
+            self.profile = try session.core.profile()
+            profileCount = Int(try session.core.profileCount())
             let settings = try await session.core.getSettings()
             self.settings = settings
             phase = settings.onboardingCompleted ? .ready : .onboarding
@@ -96,6 +101,44 @@ public final class AppModel {
         } else {
             await start(profile: profile)
         }
+    }
+
+    /// Closes the open profile and shows the others, as the web's menu does.
+    public func switchProfile() async {
+        await closeProfile()
+        await showProfiles()
+    }
+
+    /// Closes the open profile and asks for its password again.
+    public func lock() async {
+        guard let profile, profile.lockEnabled else { return }
+        await closeProfile()
+        phase = .unlock(profile, message: nil)
+    }
+
+    public func updateProfile(name: String, avatarId: String) async throws {
+        guard let core else { return }
+        profile = try await Task.detached { try core.updateProfile(name: name, avatarId: avatarId) }.value
+    }
+
+    /// Adds a profile and opens it in place of this one.
+    public func addProfile(name: String, avatarId: String) async throws {
+        guard let core else { return }
+        let added = try await Task.detached { try core.createProfile(name: name, avatarId: avatarId) }.value
+        await closeProfile()
+        await start(profile: added)
+    }
+
+    /// Closes the open profile's database, so another can open. The theme
+    /// stays until the next profile's settings are read.
+    private func closeProfile() async {
+        guard let session else { return }
+        phase = .launching
+        eventTask?.cancel()
+        self.session = nil
+        profile = nil
+        isUpdating = false
+        await Task.detached(priority: .userInitiated) { session.releaseForExit() }.value
     }
 
     public func showProfiles() async {

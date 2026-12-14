@@ -17,7 +17,8 @@ struct ProfileChooserView: View {
                     Button {
                         Task { await app.choose(profile) }
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
+                            ProfileAvatar(id: profile.avatarId, size: 40).rimmed(3)
                             Text(profile.name)
                             Spacer()
                             if profile.lockEnabled {
@@ -27,11 +28,11 @@ struct ProfileChooserView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        .frame(height: 48)
+                        .frame(height: 64)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
             }
             .frame(maxWidth: 360)
@@ -52,6 +53,7 @@ struct UnlockProfileView: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            ProfileAvatar(id: profile.avatarId, size: 88).rimmed(7)
             Text(L10n.t("common:profiles.unlockLabel", profile.name))
                 .font(Theme.text2XL.weight(.semibold))
             SecureField(L10n.t("common:profiles.enterPassword"), text: $password)

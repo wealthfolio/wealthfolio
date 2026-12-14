@@ -41,6 +41,10 @@ targetTemplates:
       - path: ../frontend/public/ticker-logos
         type: folder
         buildPhase: resources
+      # The web app's profile avatar artwork (see ProfileAvatar.swift).
+      - path: ../frontend/public/avatars
+        type: folder
+        buildPhase: resources
       # The add-on host page (scripts/build-addon-host.sh); see docs/addons.md.
       - path: build/AddonHost
         type: folder

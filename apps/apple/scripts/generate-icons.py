@@ -75,8 +75,25 @@ ICONS = {
     "ph-list-filter": ("lucide", "list-filter"),
     "ph-list-collapse": ("lucide", "list-collapse"),
     "ph-group": ("lucide", "group"),
-    # Profile chooser: a locked profile.
+    "ph-cloud-off": ("web", "CloudOff"),
+    "ph-dots-three": ("lucide", "ellipsis"),
+    "ph-pin": ("lucide", "pin"),
+    "ph-pin-off": ("lucide", "pin-off"),
+    # Profiles: chooser and menu.
     "ph-lock": ("ph", "Lock"),
+    "ph-profile": ("ph", "User"),
+    "ph-user": ("lucide", "user"),
+    "ph-users": ("lucide", "users"),
+    "ph-caret-up-down": ("lucide", "chevrons-up-down"),
+    "ph-lock-outline": ("lucide", "lock"),
+    # Launcher, in the Lucide outlines the web draws it with.
+    "ph-plus-outline": ("lucide", "plus"),
+    "ph-refresh": ("lucide", "refresh-ccw"),
+    "ph-sun": ("lucide", "sun"),
+    "ph-moon": ("lucide", "moon"),
+    "ph-monitor": ("lucide", "monitor"),
+    "ph-clock": ("lucide", "clock"),
+    "ph-bitcoin": ("lucide", "bitcoin"),
     # Dashboards: period arrows and calendar, actions, cards.
     "ph-calendar": ("ph", "CalendarDots"),
     "ph-dots-three-vertical": ("ph", "DotsThreeOutlineVertical"),

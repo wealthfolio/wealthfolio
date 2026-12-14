@@ -35,6 +35,9 @@ enum Theme {
     static let textDisplay = Font.title
     #endif
 
+    /// "Wealthfolio" beside the logo.
+    static let wordmark = Font.system(size: 20, weight: .bold, design: .serif)
+
     static let pageTop = Color(light: 0xFAFAFA, dark: 0x121213)
     static let pageBottom = Color(light: 0xF6F6F6, dark: 0x0D0D0E)
     static let card = Color(light: 0xFDFDFD, dark: 0x1A1A1C)
@@ -42,6 +45,29 @@ enum Theme {
     static let mutedForeground = Color(light: 0x5C5C5C, dark: 0xA3A3A8)
     static let border = Color(light: 0xECECEC, dark: 0x262629)
     static let secondary = Color(light: 0xE8E8E8, dark: 0x28282B)
+    /// Under the pointer, or picked with the keyboard.
+    static let accent = Color(light: 0xEBEBEB, dark: 0x29292C)
+    /// Around a profile's picture under the pointer, or the one picked.
+    static let avatarGlow = Color(light: 0xC09A5B, dark: 0xE2BD75).opacity(0.7)
+    /// The moulded rim around a profile's picture.
+    static let avatarRim = AngularGradient(
+        stops: [
+            .init(color: Color(light: 0xC2BAD3, dark: 0x827891), location: 0),
+            .init(color: Color(light: 0xEDE3D2, dark: 0xC8BDA8), location: 0.18),
+            .init(color: Color(light: 0xAD9772, dark: 0x766246), location: 0.33),
+            .init(color: Color(light: 0xFFF7DF, dark: 0xE5D2A7), location: 0.46),
+            .init(color: Color(light: 0xFFFFFF, dark: 0xF4E9D5), location: 0.53),
+            .init(color: Color(light: 0xD9C9AF, dark: 0x9C8A70), location: 0.66),
+            .init(color: Color(light: 0xC4BDD9, dark: 0x8C829E), location: 0.82),
+            .init(color: Color(light: 0xF1EAF5, dark: 0xD2C9DC), location: 0.94),
+            .init(color: Color(light: 0xC2BAD3, dark: 0x827891), location: 1),
+        ],
+        center: .center,
+        angle: .degrees(55)
+    )
+    static let avatarRimLight = Color(light: 0xFFFFFF, dark: 0xFFF6E8).opacity(0.6)
+    static let avatarRimShade = Color(light: 0x67566B, dark: 0x2D243B).opacity(0.35)
+    static let avatarShadow = Color(light: 0x66513E, dark: 0x000000).opacity(0.25)
     static let primary = Color(light: 0x2A2A2A, dark: 0xF5F5F5)
     static let primaryForeground = Color(light: 0xFFFFFF, dark: 0x0B0B0B)
     static let gain = Color(light: 0x357941, dark: 0x86C09C)
