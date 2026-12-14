@@ -40,7 +40,7 @@ struct SpendingDistribution: View {
                             Text(L10n.t(overview.accountCount == 0
                                 ? "spending:tabContent.noAccountsSelected"
                                 : "spending:hierarchy.noCategorizedSpending"))
-                                .font(.subheadline)
+                                .font(Theme.textSM)
                                 .foregroundStyle(Theme.mutedForeground)
                                 .multilineTextAlignment(.center)
                             if overview.accountCount == 0 {
@@ -159,7 +159,7 @@ private struct CategoryList: View {
         }
         if fold.restCount > 0 {
             Text(verbatim: "\(L10n.plural("spending:tabContent.plusMore", count: fold.restCount)) · \(amount(fold.restAmount))")
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground.opacity(0.8))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
@@ -225,7 +225,7 @@ private struct CategoryList: View {
                 .foregroundStyle(isQuiet ? Theme.mutedForeground : Theme.foreground)
             Spacer(minLength: 4)
             Text(verbatim: self.share(share))
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground.opacity(0.9))
             Text(verbatim: amount(value))
                 .fontWeight(isGroup ? .semibold : .medium)
@@ -233,7 +233,7 @@ private struct CategoryList: View {
                 .minimumScaleFactor(0.7)
                 .frame(minWidth: amountWidth, alignment: .trailing)
         }
-        .font(.footnote)
+        .font(Theme.textXS)
         .monospacedDigit()
         .lineLimit(1)
         .frame(minHeight: isGroup ? 34 : 30)
@@ -295,7 +295,7 @@ private struct CategoryMap: View {
                         if width > 56, height > 32 {
                             Text(verbatim: tile.name)
                                 .textCase(.uppercase)
-                                .font(.caption2.weight(.semibold))
+                                .font(Theme.text2XS.weight(.semibold))
                                 .tracking(0.5)
                                 .opacity(0.75)
                         }
@@ -303,10 +303,10 @@ private struct CategoryMap: View {
                     Spacer(minLength: 0)
                     if showsAmount {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: amount).font(.footnote.weight(.semibold))
+                            Text(verbatim: amount).font(Theme.textXS.weight(.semibold))
                             Spacer(minLength: 0)
                             if height > 70, width > 130 {
-                                Text(verbatim: share).font(.caption2).opacity(0.6)
+                                Text(verbatim: share).font(Theme.text2XS).opacity(0.6)
                             }
                         }
                         .monospacedDigit()

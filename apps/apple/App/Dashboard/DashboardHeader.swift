@@ -25,7 +25,7 @@ struct DashboardHeader<Figure: View, Detail: View>: View {
             }
             if let note {
                 Text(verbatim: note)
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
             HStack(spacing: 6) {
@@ -33,7 +33,7 @@ struct DashboardHeader<Figure: View, Detail: View>: View {
                 InlinePrivacyToggle()
             }
             detail()
-                .font(.subheadline)
+                .font(Theme.textSM.weight(.light))
                 .frame(minHeight: 20)
         }
     }
@@ -57,7 +57,9 @@ struct DashboardHeader<Figure: View, Detail: View>: View {
 /// A page's main figure, its decimals quieter than the rest.
 struct HeroAmount: View {
     @Environment(AppModel.self) private var app
-    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 34
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The web's hero figure: 32, and 30 on a phone.
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 32
     let value: Decimal?
     let currency: String
     /// "$1,124,244" without decimals, or "$1.1M".
@@ -79,7 +81,7 @@ struct HeroAmount: View {
                 ? formatter.wholeAmount(value, currency: currency)
                 : formatter.amount(value, currency: currency))
         text(plain, amount)
-            .font(.system(size: min(size, 52), weight: .regular))
+            .font(.system(size: min(sizeClass == .compact ? size * 30 / 32 : size, 52), weight: .regular))
             .tracking(-0.5)
             .monospacedDigit()
             .lineLimit(1)
@@ -127,18 +129,18 @@ struct PartError: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(Theme.textSM.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 if let message {
                     Text(verbatim: message)
-                        .font(.footnote)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)
             Button(L10n.t("common:retry"), action: retry)
-                .font(.footnote.weight(.semibold))
+                .font(Theme.textXS.weight(.semibold))
                 .buttonStyle(.bordered)
                 .tint(Theme.foreground)
         }
@@ -223,6 +225,23 @@ struct DashboardScroll<Header: View, Body: View>: View {
             isAtTop = top
         }
         .scrollEdgeEffectHidden(isAtTop, for: .top)
+        #if os(macOS)
+        // The window's toolbar has no background, and with none the system
+        // draws no edge effect: the page fades out under it here.
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Theme.pageTop)
+                .mask(LinearGradient(
+                    stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .frame(height: 72)
+                .ignoresSafeArea(edges: .top)
+                .opacity(isAtTop ? 0 : 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        #endif
         .background(PageBackground())
         .refreshable { await app.refresh() }
     }

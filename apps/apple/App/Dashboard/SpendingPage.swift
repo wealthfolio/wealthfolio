@@ -85,7 +85,7 @@ private struct SpendingHeader: View {
                 FigurePlaceholder(width: 190, height: 34)
             } else {
                 Text(L10n.t("performance:not_available"))
-                    .font(.title.weight(.regular))
+                    .font(Theme.textDisplay.weight(.regular))
                     .foregroundStyle(Theme.mutedForeground)
             }
         } detail: {
@@ -97,7 +97,7 @@ private struct SpendingHeader: View {
                             "spending:tabContent.excludedCategoriesHint",
                             count: Int(overview.excludedCategoryCount)
                         ))
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                     }
                 }
@@ -157,10 +157,11 @@ private struct CashFlowStrip: View {
     private func figure(_ key: String, _ value: Decimal, signed: Bool, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(L10n.t("spending:cashFlow.\(key)"))
-                .font(.caption2)
+                .font(Theme.text2XS.weight(.light))
+                .tracking(0.3)
                 .foregroundStyle(Theme.mutedForeground)
             Text(verbatim: app.formatter.compactAmount(value, currency: currency, signed: signed, signsZero: true))
-                .font(.subheadline.weight(.medium))
+                .font(Theme.textSM.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(color)
         }

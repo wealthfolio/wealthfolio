@@ -6,6 +6,7 @@ import WealthfolioKit
 /// securities, each with its value and gain, then the rest as stacked
 /// avatars. The filter menu picks the gain shown, the order and the name.
 struct TopHoldingsCard: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(AppModel.self) private var app
     let model: InvestmentsModel
     @State private var addsTransaction = false
@@ -80,7 +81,7 @@ struct TopHoldingsCard: View {
         if let holdings = model.holdings.value {
             if let notice = holdings.notice {
                 Text(L10n.t(notice == .unavailable ? "holdings:scope_unavailable" : "holdings:scope_updating"))
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
                     .card()
             } else {
@@ -106,10 +107,10 @@ struct TopHoldingsCard: View {
                     .foregroundStyle(Theme.foreground)
                 Button(L10n.t("dashboard:holdings.add_first_transaction")) { addsTransaction = true }
                     .buttonStyle(.plain)
-                    .font(.footnote)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
-            .font(.subheadline)
+            .font(Theme.textSM)
             .frame(maxWidth: .infinity, minHeight: 80)
             .card()
         } else {
@@ -149,27 +150,28 @@ struct TopHoldingsCard: View {
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Text(verbatim: holding.option.map(contract) ?? shares(holding.quantity))
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 4) {
                 AmountText(value: holding.marketValue.base, currency: holding.baseCurrency)
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 HStack(spacing: 8) {
                     GainText(amount: gain.amount, percent: nil, currency: holding.baseCurrency, showsCurrency: false)
                     PercentBadge(value: gain.percent)
                 }
-                .font(.subheadline)
+                .font(Theme.textSM)
             }
             .layoutPriority(1)
         }
+        .frame(minHeight: sizeClass == .compact ? nil : 54)
         .padding(.vertical, 14)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -189,7 +191,7 @@ struct TopHoldingsCard: View {
                 }
             }
             Text(verbatim: L10n.plural(key, count: rest.count))
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground)
             Spacer()
             PhIcon("ph-caret-right", size: 10)
@@ -210,7 +212,7 @@ struct TopHoldingsCard: View {
 
     private func shares(_ quantity: Decimal) -> String {
         if app.hidesAmounts { return L10n.t("native:holding_shares", ValueFormatter.maskedAmount) }
-        let text = quantity.formatted(.number.precision(.fractionLength(0...3)))
+        let text = quantity.formatted(.number.precision(.fractionLength(0...3)).locale(app.formatter.locale))
         return L10n.t(quantity == 1 ? "native:holding_share" : "native:holding_shares", text)
     }
 

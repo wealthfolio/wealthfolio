@@ -97,7 +97,7 @@ struct NetWorthBreakdown: View {
     @ViewBuilder private func content(_ summary: NetWorthSummary) -> some View {
         if summary.assets.isEmpty, summary.liabilities.isEmpty {
             Text(L10n.t("insights:networth.no_assets_found"))
-                .font(.subheadline)
+                .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, minHeight: 80)
                 .card()
@@ -142,11 +142,11 @@ struct NetWorthBreakdown: View {
             HStack(spacing: 10) {
                 caret(isOpen.wrappedValue)
                 Text(verbatim: title)
-                    .font(.headline)
+                    .font(Theme.textSM.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 Spacer(minLength: 12)
                 Text(verbatim: app.formatter.compactAmount(total, currency: currency))
-                    .font(.headline)
+                    .font(Theme.textSM.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
             }
@@ -313,7 +313,7 @@ struct NetWorthBreakdown: View {
             .modifier(figureColumn)
             .opacity(model.period.isStale ? 0.5 : 1)
         }
-        .font(.subheadline)
+        .font(Theme.textSM)
         .monospacedDigit()
         .lineLimit(1)
         .padding(.vertical, 8)
@@ -510,7 +510,7 @@ private struct NetWorthFlow: View {
 
     private func chip(_ text: String, _ color: Color) -> some View {
         Text(verbatim: text)
-            .font(.caption2.weight(.medium))
+            .font(Theme.text2XS.weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .monospacedDigit()
             .foregroundStyle(color)

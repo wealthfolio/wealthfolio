@@ -23,7 +23,7 @@ struct RecentSpendingCard: View {
                 VStack(spacing: 0) {
                     if days.isEmpty {
                         Text(L10n.t("spending:dashboard.noRecentActivity"))
-                            .font(.caption)
+                            .font(Theme.textXS)
                             .foregroundStyle(Theme.mutedForeground)
                             .frame(maxWidth: .infinity, minHeight: 60)
                     }
@@ -79,7 +79,7 @@ struct RecentSpendingCard: View {
             .foregroundStyle(activity.isOutflow ? Theme.foreground : Theme.success)
             .layoutPriority(2)
         }
-        .font(.footnote)
+        .font(Theme.textXS)
         .lineLimit(1)
         .frame(minHeight: 32)
         .accessibilityElement(children: .combine)
@@ -93,7 +93,7 @@ private struct ReviewBadge: View {
             PhIcon("ph-warning-circle", size: 10).accessibilityHidden(true)
             Text(L10n.t("spending:dashboard.uncategorized"))
                 .textCase(.uppercase)
-                .font(.caption2.weight(.semibold))
+                .font(Theme.text2XS.weight(.semibold))
                 .tracking(0.4)
                 .lineLimit(1)
         }
@@ -128,18 +128,18 @@ struct SpendingSignals: View {
                         .foregroundStyle(Theme.spending)
                         .accessibilityHidden(true)
                     Text(L10n.t("spending:tabContent.worthALook"))
-                        .font(.subheadline.weight(.semibold))
+                        .font(Theme.textSM.weight(.semibold))
                         .foregroundStyle(Theme.foreground)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
                     Text(L10n.plural("spending:tabContent.signalCount", count: signals.count))
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 ForEach(signals) { signal in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(verbatim: signal.mark)
-                            .font(.callout.weight(.bold))
+                            .font(Theme.textBase.weight(.bold))
                             .foregroundStyle(signal.color)
                             .frame(width: 16)
                             .accessibilityHidden(true)
@@ -162,7 +162,7 @@ struct SpendingSignals: View {
                             }
                         }
                     }
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .accessibilityElement(children: signal.action == nil ? .combine : .contain)
                 }
                 NotInNativeLink(title: L10n.t("spending:tabContent.stageChangedLabel"), image: "ph-trend-up") {
@@ -229,7 +229,7 @@ struct SpendingEventCard: View {
                     VStack(alignment: .leading, spacing: 12) {
                         heading(L10n.t("spending:eventsCard.title"), L10n.t("spending:eventsCard.noEventsInPeriod"))
                         Text(L10n.t("spending:eventsCard.createPrompt"))
-                            .font(.caption)
+                            .font(Theme.textXS)
                             .foregroundStyle(Theme.mutedForeground)
                         NotInNativeLink(title: L10n.t("spending:events.createEvent"), image: "ph-calendar") {
                             CardLinkText(L10n.t("spending:events.createEvent"), showsCaret: true)
@@ -258,11 +258,11 @@ struct SpendingEventCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(Theme.textSM.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: detail)
-                    .font(.caption2)
+                    .font(Theme.text2XS)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
@@ -276,7 +276,7 @@ struct SpendingEventCard: View {
                 heading(event.name, dates(event), icon: isRecent(event) ? "ph-clock-counter-clockwise" : "ph-calendar")
                 Spacer(minLength: 8)
                 Text(verbatim: tag(event.phase))
-                    .font(.caption2.weight(.bold))
+                    .font(Theme.text2XS.weight(.bold))
                     .foregroundStyle(Theme.spending)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -296,7 +296,7 @@ struct SpendingEventCard: View {
                     HStack(spacing: 12) { comparison(event) }
                     VStack(alignment: .leading, spacing: 4) { comparison(event) }
                 }
-                .font(.caption2)
+                .font(Theme.text2XS)
                 if !event.topCategories.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { categories(event) }
@@ -322,13 +322,13 @@ struct SpendingEventCard: View {
 
     private func headline(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.title2.weight(.bold))
+            .font(Theme.text2XL.weight(.bold))
             .tracking(-0.4)
             .foregroundStyle(Theme.foreground)
     }
 
     private func quiet(_ text: String) -> some View {
-        Text(verbatim: text).font(.caption).foregroundStyle(Theme.mutedForeground)
+        Text(verbatim: text).font(Theme.textXS).foregroundStyle(Theme.mutedForeground)
     }
 
     private func isRecent(_ event: SpendingEvent) -> Bool {
@@ -384,7 +384,7 @@ struct SpendingEventCard: View {
                     .foregroundStyle(Theme.foreground.opacity(0.85))
                 Text(verbatim: app.formatter.amount(category.amount, currency: event.currency)).opacity(0.8)
             }
-            .font(.caption2.weight(.medium))
+            .font(Theme.text2XS.weight(.medium))
             .foregroundStyle(color)
             .lineLimit(1)
             .padding(.horizontal, 8)
@@ -427,10 +427,10 @@ struct SpendingStages: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(.footnote.weight(.medium))
+                    .font(Theme.textSM.weight(.medium))
                     .foregroundStyle(Theme.foreground)
                 Text(L10n.t("spending:tabContent.stage\(stage)Sub"))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
             .multilineTextAlignment(.leading)

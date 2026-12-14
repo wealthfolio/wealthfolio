@@ -9,6 +9,26 @@ import AppKit
 /// a pale grey page, near-white cards lifted by a hairline and soft shadows,
 /// charcoal actions, and green kept to gains.
 enum Theme {
+    // The web's type scale (`globals.css`). iPhone and iPad use the system style
+    // nearest to each step, which follows the text size setting. The Mac's
+    // styles of the same names are 2 to 4 points smaller, so it uses the web's
+    // own sizes.
+    #if os(macOS)
+    static let text2XS = Font.system(size: 11)
+    static let textXS = Font.system(size: 12)
+    static let textSM = Font.system(size: 14)
+    static let textBase = Font.system(size: 16)
+    static let text2XL = Font.system(size: 24)
+    static let textDisplay = Font.system(size: 32)
+    #else
+    static let text2XS = Font.caption2
+    static let textXS = Font.caption
+    static let textSM = Font.subheadline
+    static let textBase = Font.body
+    static let text2XL = Font.title2
+    static let textDisplay = Font.title
+    #endif
+
     static let pageTop = Color(light: 0xFAFAFA, dark: 0x121213)
     static let pageBottom = Color(light: 0xF6F6F6, dark: 0x0D0D0E)
     static let card = Color(light: 0xFDFDFD, dark: 0x1A1A1C)
@@ -164,7 +184,7 @@ struct Eyebrow: View {
     var body: some View {
         Text(verbatim: text)
             .textCase(.uppercase)
-            .font(.caption2.weight(.semibold))
+            .font(Theme.text2XS.weight(.semibold))
             .tracking(1.2)
             .foregroundStyle(Theme.mutedForeground.opacity(0.85))
             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
@@ -250,7 +270,7 @@ struct CardTitle<Trailing: View>: View {
 
     private var title: some View {
         Text(verbatim: text)
-            .font(.subheadline.weight(.semibold))
+            .font(Theme.textSM.weight(.semibold))
             .tracking(-0.3)
             .foregroundStyle(Theme.foreground)
             .lineLimit(1)
@@ -322,7 +342,7 @@ struct ChipPicker<Value: Hashable>: View {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { selection = option.value }
                 } label: {
                     Text(verbatim: option.label)
-                        .font((fit == .small ? Font.caption2 : fit == .fill ? .footnote : .caption).weight(.medium))
+                        .font((fit == .small ? Theme.text2XS : Theme.textXS).weight(.medium))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)

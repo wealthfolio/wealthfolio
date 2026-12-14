@@ -22,7 +22,7 @@ struct NetWorthCategoryView: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: formatter.compactAmount(selection.isLiability ? -row.value : row.value, currency: currency))
-                        .font(.title.weight(.bold))
+                        .font(Theme.text2XL.weight(.bold))
                         .foregroundStyle(Theme.foreground)
                     HStack(spacing: 6) {
                         if let change {
@@ -34,7 +34,7 @@ struct NetWorthCategoryView: View {
                         Text(L10n.t("insights:networth.category_sheet.over_period", name))
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(GainText.color(for: change?.amount))
                 }
                 .monospacedDigit()
@@ -66,7 +66,7 @@ struct NetWorthCategoryView: View {
     @ViewBuilder private var trend: some View {
         if let series = model.trend.value, series.points.count < 2 {
             Text(L10n.t("insights:networth.trend.not_enough_history"))
-                .font(.subheadline)
+                .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -106,7 +106,7 @@ struct NetWorthCategoryView: View {
                 .lineLimit(2)
             Spacer(minLength: 8)
             Text(verbatim: app.formatter.percent(item.share, signed: false, digits: 1))
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground)
             Text(verbatim: app.formatter.compactAmount(item.value, currency: currency))
                 .foregroundStyle(Theme.foreground)
@@ -116,7 +116,7 @@ struct NetWorthCategoryView: View {
                     .accessibilityHidden(true)
             }
         }
-        .font(.subheadline)
+        .font(Theme.textSM)
         .monospacedDigit()
         .padding(.vertical, 12)
         .frame(minHeight: 44)
@@ -140,7 +140,7 @@ struct InvestmentClassesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(verbatim: app.formatter.compactAmount(row.value, currency: currency))
-                    .font(.title.weight(.bold))
+                    .font(Theme.text2XL.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.foreground)
                 if let classes = model.classes.value {
@@ -250,12 +250,12 @@ struct InvestmentClassesView: View {
                 .lineLimit(2)
             Spacer(minLength: 8)
             Text(verbatim: app.formatter.percent(share, signed: false, digits: 1))
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground)
             Text(verbatim: app.formatter.compactAmount(value, currency: currency))
                 .foregroundStyle(Theme.foreground)
         }
-        .font(.subheadline)
+        .font(Theme.textSM)
         .monospacedDigit()
         .padding(.vertical, 10)
         .padding(.trailing, 8)
@@ -304,26 +304,26 @@ private struct ClassHoldingsView: View {
                 size: 32
             ) {
                 Text(verbatim: String(holding.symbol.prefix(1)).uppercased())
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.textXS.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .frame(width: 32, height: 32)
                     .background(Theme.secondary, in: Circle())
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: holding.symbol).font(.headline)
+                Text(verbatim: holding.symbol).font(Theme.textBase.weight(.semibold))
                 if let name = holding.name {
                     Text(verbatim: name)
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                AmountText(value: holding.value, currency: currency).font(.headline)
+                AmountText(value: holding.value, currency: currency).font(Theme.textBase.weight(.semibold))
                 Text(verbatim: app.formatter.percent(holding.share, signed: false, digits: 1))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .monospacedDigit()
                     .foregroundStyle(Theme.mutedForeground)
             }

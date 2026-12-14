@@ -270,7 +270,7 @@ private struct ChartTooltip: View {
                     .foregroundStyle(Theme.foreground)
             }
         }
-        .font(.caption)
+        .font(Theme.textXS)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

@@ -33,7 +33,7 @@ struct CategoryBadge: View {
             CategoryIcon(name: icon, size: 12)
             Text(verbatim: name)
                 .textCase(.uppercase)
-                .font(.caption2.weight(.semibold))
+                .font(Theme.text2XS.weight(.semibold))
                 .tracking(0.4)
                 .lineLimit(1)
         }

@@ -68,14 +68,14 @@ private struct NetWorthHeader: View {
                 FigurePlaceholder(width: 170, height: 34)
             } else {
                 Text(L10n.t("performance:not_available"))
-                    .font(.title.weight(.regular))
+                    .font(Theme.textDisplay.weight(.regular))
                     .foregroundStyle(Theme.mutedForeground)
             }
         } detail: {
             if model.period.isWaiting {
                 FigurePlaceholder(width: 170)
             } else {
-                WrappingRow(spacing: 16) {
+                WrappingRow(spacing: 32) {
                     if let change = model.period.value?.history.change {
                         GainText(amount: change.amount, percent: nil, currency: app.baseCurrency, showsCurrency: false)
                         if let ratio = change.ratio {
@@ -109,15 +109,15 @@ private struct PaceCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(verbatim: formatter.compactAmount(pace.perMonth, currency: currency, signed: true))
-                        .font(.title2.weight(.bold))
+                        .font(Theme.text2XL.weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(GainText.color(for: pace.perMonth))
                     Text(L10n.t("insights:networth.velocity.per_month"))
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 Text(verbatim: summary)
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .monospacedDigit()
                     .foregroundStyle(Theme.mutedForeground)
                 if !pace.drivers.isEmpty {
@@ -152,7 +152,7 @@ private struct PaceCard: View {
                 Spacer()
                 Text(app.formatter.percent(1, signed: false, digits: 0)).foregroundStyle(Theme.mutedForeground)
             }
-            .font(.caption)
+            .font(Theme.textXS)
         } else {
             let largest = pace.drivers.map { abs($0.amount) }.max() ?? 1
             VStack(spacing: 12) {
@@ -160,11 +160,11 @@ private struct PaceCard: View {
                     VStack(spacing: 6) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(name(driver))
-                                .font(.caption)
+                                .font(Theme.textXS)
                                 .foregroundStyle(Theme.foreground.opacity(0.8))
                             Spacer(minLength: 12)
                             Text(verbatim: app.formatter.compactNumber(driver.perMonth, signed: true))
-                                .font(.subheadline.weight(.medium))
+                                .font(Theme.textSM.weight(.medium))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.foreground)
                         }
@@ -203,8 +203,8 @@ struct CardNote: View {
     var body: some View {
         Text(verbatim: text)
             .textCase(.uppercase)
-            .font(.caption2.weight(.medium))
-            .tracking(0.5)
+            .font(Theme.textXS.weight(.medium))
+            .tracking(0.3)
             .foregroundStyle(Theme.mutedForeground)
             .lineLimit(1)
     }
@@ -227,7 +227,7 @@ private struct MomentumCard: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: formatter.compactAmount(momentum.change, currency: currency, signed: true))
-                    .font(.title2.weight(.bold))
+                    .font(Theme.text2XL.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(GainText.color(for: momentum.change))
                 if let aheadBy = momentum.aheadBy {
@@ -237,7 +237,7 @@ private struct MomentumCard: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(GainText.color(for: aheadBy))
                     Text("\(Text(verbatim: lead))\(amount)")
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 if momentum.months.count > 1 {
@@ -249,7 +249,7 @@ private struct MomentumCard: View {
                         Spacer()
                         Text(L10n.t("insights:networth.momentum.now"))
                     }
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground.opacity(0.7))
                     .padding(.top, 4)
                 }
@@ -317,7 +317,7 @@ private struct NetWorthAttention: View {
                             .background(Circle().fill(Theme.warning.opacity(0.15)))
                             .accessibilityHidden(true)
                         Text(L10n.t("insights:networth.attention.title"))
-                            .font(.subheadline.weight(.semibold))
+                            .font(Theme.textSM.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                             .accessibilityAddTraits(.isHeader)
                     }
@@ -334,7 +334,7 @@ private struct NetWorthAttention: View {
                         Text(verbatim: linkError).foregroundStyle(Theme.destructive)
                     }
                 }
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(Theme.foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)

@@ -92,14 +92,14 @@ struct DashboardAccounts: View {
         VStack(spacing: 8) {
             if model.portfolioId == nil {
                 Text(L10n.t("dashboard:no_accounts_found"))
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.foreground)
                 NavigationLink(L10n.t("dashboard:add_first_account")) { AccountsView() }
-                    .font(.footnote)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             } else {
                 Text(L10n.t("dashboard:portfolio_filter.empty"))
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
@@ -248,6 +248,7 @@ private struct AccountList {
 /// Name and detail on the leading side; value and period gain on the trailing
 /// side, then a chevron. The two sides stack when the text is large.
 private struct AccountSummaryRow<Accessory: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let detail: String
@@ -270,7 +271,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(verbatim: name)
-                            .font(.headline)
+                            .font(Theme.textBase.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(isStacked ? 2 : 1)
                         if let warning {
@@ -282,7 +283,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                         }
                     }
                     Text(verbatim: detail)
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }
@@ -290,13 +291,13 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 VStack(alignment: isStacked ? .leading : .trailing, spacing: 4) {
                     if let value {
                         AmountText(value: value, currency: currency)
-                            .font(.headline)
+                            .font(Theme.textBase.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                         period
-                            .font(.subheadline)
+                            .font(Theme.textSM)
                     } else {
                         Text(L10n.t("performance:not_available"))
-                            .font(.headline)
+                            .font(Theme.textBase.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                     }
                 }
@@ -307,7 +308,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 .frame(width: 16)
                 .accessibilityHidden(true)
         }
-        .frame(minHeight: 48)
+        .frame(minHeight: sizeClass == .compact ? 48 : 54)
         .accessibilityElement(children: .combine)
     }
 
@@ -321,7 +322,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 GainText(amount: gain, percent: presented.value, currency: currency, showsCurrency: false)
                 if presented.isFallback {
                     Text(Labels.returnShortName(presented.method))
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                         .accessibilityLabel(Labels.returnName(presented.method))
                 }

@@ -156,7 +156,7 @@ private struct NavigationRail: View {
                     .frame(width: 20, height: 20)
                 if expanded {
                     Text(verbatim: destination.title)
-                        .font(.body)
+                        .font(Theme.textSM.weight(.medium))
                         .lineLimit(1)
                         .transition(.opacity)
                 }

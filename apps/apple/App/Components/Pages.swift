@@ -111,7 +111,8 @@ struct PageSwitcher<Value: Hashable>: View {
                     .foregroundStyle(
                         selected ? Theme.foreground : Theme.mutedForeground
                     )
-                    .padding(.vertical, 7)
+                    .frame(height: labelled ? 32 : nil)
+                    .padding(.vertical, labelled ? 0 : 7)
                     .padding(.horizontal, labelled ? 14 : selected ? 12 : 9)
                     .background {
                         if selected {
@@ -138,7 +139,7 @@ struct PageSwitcher<Value: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(labelled ? 2 : 3)
+        .padding(labelled ? 4 : 3)
         .background(Capsule().fill(Theme.muted.opacity(0.6)))
         // What scrolls under the header blurs behind the pill.
         .background(.ultraThinMaterial, in: .capsule)
@@ -342,7 +343,7 @@ struct CardLinkText: View {
             Text(verbatim: text).lineLimit(1)
             if showsCaret { PhIcon("ph-caret-right", size: 10) }
         }
-        .font(.caption)
+        .font(Theme.textXS)
         .foregroundStyle(Theme.mutedForeground)
         .frame(minHeight: 28)
         .contentShape(Rectangle())

@@ -44,7 +44,7 @@ private struct InvestmentsHeader: View {
         VStack(alignment: .leading, spacing: 2) {
             if let portfolio = model.portfolio {
                 Text(verbatim: portfolio.name)
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
             }
@@ -61,7 +61,7 @@ private struct InvestmentsHeader: View {
                     FigurePlaceholder(width: 190, height: 34)
                 } else {
                     Text(L10n.t("performance:not_available"))
-                        .font(.title.weight(.regular))
+                        .font(Theme.textDisplay.weight(.regular))
                         .foregroundStyle(Theme.mutedForeground)
                 }
             } detail: {
@@ -76,7 +76,7 @@ private struct InvestmentsHeader: View {
             }
             if app.isUpdating {
                 Label(L10n.t("native:syncing"), ph: "ph-arrows-clockwise", size: 14)
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
@@ -84,7 +84,7 @@ private struct InvestmentsHeader: View {
 
     private func warning(_ text: String) -> some View {
         Label(text, ph: "ph-warning-circle", size: 14)
-            .font(.caption)
+            .font(Theme.textXS)
             .foregroundStyle(Theme.warning)
     }
 
@@ -169,7 +169,7 @@ struct DashboardChartView: View {
                 .frame(maxHeight: .infinity)
         } else if series != nil {
             Text(L10n.t("insights:networth.no_history_data"))
-                .font(.subheadline)
+                .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

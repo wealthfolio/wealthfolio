@@ -164,21 +164,21 @@ struct ActivityRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(Labels.activityType(activity.activityType))
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                 Text(verbatim: [activity.assetSymbol.hasPrefix("$CASH") ? nil : activity.assetSymbol, activity.accountName]
                     .compactMap { $0 }
                     .filter { !$0.isEmpty }
                     .joined(separator: " · "))
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 AmountText(value: displayAmount, currency: activity.currency)
-                    .font(.body.weight(.semibold))
+                    .font(Theme.textBase.weight(.semibold))
                 Text(app.formatter.date(CalendarDay(instant: activity.date, in: timeZone)))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }

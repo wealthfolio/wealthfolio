@@ -23,7 +23,7 @@ struct SpendingChart: View {
                             .foregroundStyle(Theme.mutedForeground.opacity(0.3))
                             .accessibilityHidden(true)
                         Text(L10n.t("spending:tabContent.noSpendingInPeriod"))
-                            .font(.subheadline)
+                            .font(Theme.textSM)
                             .foregroundStyle(Theme.mutedForeground)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -84,7 +84,7 @@ struct SpendingChart: View {
             HStack(spacing: 16) { legendItems }
             VStack(alignment: .leading, spacing: 4) { legendItems }
         }
-        .font(.caption2)
+        .font(Theme.text2XS)
         .foregroundStyle(Theme.mutedForeground)
     }
 
@@ -224,7 +224,7 @@ private struct SpendingBars: View {
         ZStack {
             ForEach(shownNames, id: \.self) { index in
                 Text(verbatim: columns[index].name)
-                    .font(.caption2)
+                    .font(Theme.text2XS)
                     .foregroundStyle(Theme.mutedForeground)
                     .fixedSize()
                     .position(x: slot * (CGFloat(index) + 0.5), y: 7)
@@ -307,7 +307,7 @@ private struct SpendingBars: View {
                 }
             }
         }
-        .font(.caption)
+        .font(Theme.textXS)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .monospacedDigit()
         .padding(.horizontal, 10)

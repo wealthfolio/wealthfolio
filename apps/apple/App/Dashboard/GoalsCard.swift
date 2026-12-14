@@ -33,7 +33,7 @@ struct GoalsCard: View {
     @ViewBuilder private func list(_ goals: DashboardGoals) -> some View {
         if goals.goals.isEmpty {
             Text(L10n.t("dashboard:goals.no_goals_set"))
-                .font(.subheadline)
+                .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, minHeight: 60)
                 .card()
@@ -46,7 +46,7 @@ struct GoalsCard: View {
                 if goals.hiddenCount > 0 {
                     Hairline()
                     Text(L10n.plural("dashboard:goals.more_goals", count: Int(goals.hiddenCount)))
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 12)
@@ -67,7 +67,7 @@ struct GoalsCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(verbatim: goal.title)
-                            .font(.headline)
+                            .font(Theme.textBase.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(1)
                         Circle()
@@ -82,7 +82,7 @@ struct GoalsCard: View {
                         }
                     }
                     Text(verbatim: "\(current ?? L10n.t("performance:not_available")) / \(target ?? "–")")
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                         .monospacedDigit()
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
@@ -92,11 +92,11 @@ struct GoalsCard: View {
                     Text(verbatim: goal.currentValue == nil
                         ? L10n.t("performance:not_available")
                         : formatter.percent(Decimal(goal.progress ?? 0), signed: false, digits: 0))
-                        .font(.headline)
+                        .font(Theme.textBase.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(Theme.foreground)
                     Text(Labels.timeLeft(goal.timeLeft))
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }

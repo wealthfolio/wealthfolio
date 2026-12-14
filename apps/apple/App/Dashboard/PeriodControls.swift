@@ -171,7 +171,7 @@ private struct PeriodCalendar: View {
             }
             if let clear {
                 Button(L10n.t("common:clear"), action: clear)
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
                     .buttonStyle(.plain)
             }
@@ -249,7 +249,7 @@ private struct PeriodCalendar: View {
             Button(action: back) { PhIcon("ph-caret-left", size: 14).frame(width: 44, height: 36).contentShape(Rectangle()) }
                 .accessibilityLabel(L10n.t("common:previous"))
             Spacer()
-            Text(verbatim: title).font(.headline).monospacedDigit()
+            Text(verbatim: title).font(Theme.textBase.weight(.semibold)).monospacedDigit()
             Spacer()
             Button { forward?() } label: {
                 PhIcon("ph-caret-right", size: 14).frame(width: 44, height: 36).contentShape(Rectangle())
@@ -276,7 +276,7 @@ private struct PeriodCalendar: View {
     ) -> some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                .font(Theme.textSM.weight(isSelected ? .semibold : .regular))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)

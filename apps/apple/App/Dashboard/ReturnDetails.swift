@@ -21,7 +21,7 @@ struct ReturnButton: View {
                         .underline(pattern: .dot, color: Theme.mutedForeground.opacity(0.5))
                     if presented.isFallback {
                         Text(Labels.returnShortName(presented.method))
-                            .font(.caption)
+                            .font(Theme.textXS)
                             .foregroundStyle(Theme.mutedForeground)
                     }
                 } else {
@@ -74,7 +74,7 @@ private struct ReturnDetails: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(Labels.returnName(shown))
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 Text(Labels.returnExplainer(shown))
                     .foregroundStyle(Theme.mutedForeground)
@@ -102,10 +102,10 @@ private struct ReturnDetails: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if let saveError {
-                Text(verbatim: saveError).font(.caption).foregroundStyle(Theme.destructive)
+                Text(verbatim: saveError).font(Theme.textXS).foregroundStyle(Theme.destructive)
             }
         }
-        .font(.subheadline)
+        .font(Theme.textSM)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -144,7 +144,7 @@ private struct ReturnDetails: View {
                     GainText(amount: nil, percent: value, currency: app.baseCurrency)
                     if let yearly = values?.annualized {
                         Text(L10n.t("performance:return_view.yearly_rate", app.formatter.percent(yearly)))
-                            .font(.caption)
+                            .font(Theme.textXS)
                             .foregroundStyle(Theme.mutedForeground)
                     }
                 } else {
@@ -167,7 +167,7 @@ private struct ReturnDetails: View {
                             .foregroundStyle(Theme.foreground)
                         if let account = accounts.first(where: { $0.id == transfer.accountId }) {
                             Text(verbatim: account.name)
-                                .font(.caption)
+                                .font(Theme.textXS)
                                 .foregroundStyle(Theme.mutedForeground)
                         }
                     }
@@ -180,7 +180,7 @@ private struct ReturnDetails: View {
             }
             if transfers.count > Self.shownTransfers {
                 Text(L10n.plural("account:more_count", count: transfers.count - Self.shownTransfers))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
@@ -209,7 +209,7 @@ private struct ReturnDetails: View {
             }
             if !report.parts.isEmpty { parts(report) }
         }
-        .font(.footnote)
+        .font(Theme.textXS)
     }
 
     @ViewBuilder private func amountRow(

@@ -19,7 +19,7 @@ struct SpendingBudgetCard: View {
                     arrow("ph-caret-left", "previousBudgetMonth", card?.previousMonth)
                     Text(verbatim: app.formatter.monthName(month, short: true))
                         .textCase(.uppercase)
-                        .font(.caption2.weight(.medium))
+                        .font(Theme.text2XS.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(Theme.foreground)
                         .frame(minWidth: 66)
@@ -35,7 +35,7 @@ struct SpendingBudgetCard: View {
                     } else {
                         VStack(spacing: 8) {
                             Text(L10n.t("spending:budgetChart.noTarget"))
-                                .font(.subheadline)
+                                .font(Theme.textSM)
                                 .foregroundStyle(Theme.mutedForeground)
                                 .multilineTextAlignment(.center)
                             BudgetLink("budgetChart.setBudget")
@@ -103,13 +103,13 @@ private struct BudgetFigures: View {
                     .foregroundStyle(color)
                     .accessibilityHidden(true)
                 Text(verbatim: status)
-                    .font(.subheadline.weight(.semibold))
+                    .font(Theme.textSM.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 Spacer(minLength: 8)
                 Text(card.isCurrentMonth
                     ? L10n.t("spending:budgetChart.dayOf", "\(card.day)", "\(card.daysInMonth)")
                     : text("closed"))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
             }
             headline.padding(.top, 12)
@@ -121,7 +121,7 @@ private struct BudgetFigures: View {
                 Spacer()
                 Text(L10n.t("spending:budgetChart.dayN", "\(card.daysInMonth)"))
             }
-            .font(.caption2)
+            .font(Theme.text2XS)
             .foregroundStyle(Theme.mutedForeground)
             .accessibilityHidden(true)
             Hairline().padding(.vertical, 12)
@@ -140,7 +140,7 @@ private struct BudgetFigures: View {
             if card.categories.isEmpty {
                 HStack(spacing: 4) {
                     Text(L10n.t("spending:budgetBars.noBudgets"))
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                     BudgetLink("budgetBars.setOne")
                 }
@@ -197,11 +197,11 @@ private struct BudgetFigures: View {
     private func main(_ value: Decimal, _ word: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: amount(value))
-                .font(.title2.weight(.bold))
+                .font(Theme.text2XL.weight(.bold))
                 .tracking(-0.4)
                 .foregroundStyle(Theme.foreground)
             Text(verbatim: word)
-                .font(.callout.weight(.medium))
+                .font(Theme.textBase.weight(.medium))
                 .foregroundStyle(Theme.mutedForeground.opacity(0.9))
         }
         .lineLimit(1)
@@ -209,21 +209,25 @@ private struct BudgetFigures: View {
     }
 
     private func detail(_ text: String, _ color: Color) -> some View {
-        Text(verbatim: text).font(.caption.weight(.semibold)).foregroundStyle(color)
+        Text(verbatim: text).font(Theme.textXS.weight(.semibold)).foregroundStyle(color)
     }
 
     private func budgeted(_ text: String) -> some View {
-        Text(verbatim: text).font(.caption).foregroundStyle(Theme.mutedForeground)
+        Text(verbatim: text).font(Theme.textXS).foregroundStyle(Theme.mutedForeground)
     }
 
     private func figure(
         _ label: String, _ value: String, _ color: Color, note: String? = nil, alignment: HorizontalAlignment = .leading
     ) -> some View {
         VStack(alignment: alignment, spacing: 2) {
-            CardNote(label)
-            Text(verbatim: value).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+            Text(verbatim: label)
+                .textCase(.uppercase)
+                .font(Theme.text2XS)
+                .tracking(0.3)
+                .foregroundStyle(Theme.mutedForeground)
+            Text(verbatim: value).font(Theme.textSM.weight(.semibold)).foregroundStyle(color)
             if let note {
-                Text(verbatim: note).font(.caption2).foregroundStyle(Theme.mutedForeground)
+                Text(verbatim: note).font(Theme.text2XS).foregroundStyle(Theme.mutedForeground)
             }
         }
         .accessibilityElement(children: .combine)
@@ -296,11 +300,11 @@ private struct BudgetRing: View {
             .frame(width: 52, height: 52)
             .padding(2)
             Text(verbatim: formatter.compactAmount(category.difference, currency: currency))
-                .font(.caption.weight(.semibold))
+                .font(Theme.textXS.weight(.semibold))
                 .foregroundStyle(Theme.foreground)
             Text(L10n.t(isOver ? "spending:budgetChart.overLower" : "spending:budgetChart.leftLower"))
                 .textCase(.uppercase)
-                .font(.caption2)
+                .font(Theme.text2XS)
                 .foregroundStyle(isOver ? Theme.destructive : Theme.mutedForeground)
         }
         .lineLimit(1)
@@ -338,7 +342,7 @@ private struct BudgetPaceChart: View {
                         .frame(width: 10, height: 10)
                         .offset(x: end.x - 5, y: end.y - 5)
                     Text(verbatim: label)
-                        .font(.caption2.weight(.semibold))
+                        .font(Theme.text2XS.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(Theme.card)
                         .lineLimit(1)
