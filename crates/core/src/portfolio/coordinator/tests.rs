@@ -3390,6 +3390,13 @@ impl ValuationRepositoryTrait for GatedValuations {
     ) -> Result<Vec<crate::portfolio::valuation::NegativeBalanceInfo>> {
         self.inner.get_accounts_with_negative_balance(account_ids)
     }
+
+    fn get_accounts_with_negative_cash(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<crate::portfolio::valuation::NegativeBalanceInfo>> {
+        self.inner.get_accounts_with_negative_cash(account_ids)
+    }
 }
 
 /// Releases the gated read once it has started. This task needs the async
