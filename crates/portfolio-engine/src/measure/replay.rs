@@ -226,7 +226,7 @@ pub fn scope_cash_flows(
         return Ok(None);
     }
     let baseline = inputs.attribution_baseline(false, window.start, &started);
-    inputs.stamp_opening_flow(&started, baseline, &mut history);
+    let opening = inputs.stamp_opening_flow(&started, baseline, &mut history);
     // An unvalued endpoint leaves the scope's own money-weighted return
     // unavailable: its partial value is not capital to replay.
     if [history.first(), history.last()]
@@ -238,9 +238,7 @@ pub fn scope_cash_flows(
     }
     let all_flows = period_flows(&history);
     // The replay opens where the scope's own money-weighted return does.
-    let Ok((start_index, opening)) =
-        opening_index(&history, &all_flows, Opening::for_baseline(false, baseline))
-    else {
+    let Ok((start_index, opening)) = opening_index(&history, &all_flows, opening) else {
         return Ok(None);
     };
     let first = &history[start_index];

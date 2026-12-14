@@ -118,6 +118,7 @@ fn an_excluded_day_does_not_change_the_annualisation_around_it() {
             false,
             None,
             Baseline::Inception,
+            Opening::Contribution,
             false,
             MeasureProfile::Full,
             true,
@@ -187,11 +188,16 @@ fn measured_from(
     baseline: Baseline,
 ) -> PerformanceResult {
     let currency = Currency::parse("USD").unwrap();
+    let opening = match baseline {
+        Baseline::Inception => Opening::Contribution,
+        Baseline::PeriodStart => Opening::Close,
+    };
     performance_core(
         history,
         false,
         None,
         baseline,
+        opening,
         true,
         profile,
         true,
@@ -1032,6 +1038,7 @@ fn a_holdings_window_ending_unvalued_has_no_time_weighted_return() {
         true,
         Some("2026-01-01".parse().unwrap()),
         Baseline::PeriodStart,
+        Opening::Close,
         true,
         MeasureProfile::Full,
         true,
@@ -1233,7 +1240,7 @@ fn a_mixed_component_with_an_unvalued_endpoint_adds_no_money_weighted_return() {
             &flows,
             TrackingMode::Transactions,
             false,
-            Baseline::PeriodStart,
+            Opening::Close,
             Some(dec!(-990)),
         ),
         (None, None)
@@ -1247,6 +1254,7 @@ fn holdings_measured(history: &[DailyValuation], start: Option<&str>) -> Perform
         true,
         start.map(|d| d.parse().unwrap()),
         Baseline::PeriodStart,
+        Opening::Close,
         true,
         MeasureProfile::Full,
         true,
@@ -1441,6 +1449,7 @@ fn with_stamped_outflow(source: FlowSource) -> PerformanceResult {
         false,
         None,
         Baseline::Inception,
+        Opening::Contribution,
         false,
         MeasureProfile::Full,
         true,

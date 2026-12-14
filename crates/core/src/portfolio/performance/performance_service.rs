@@ -441,7 +441,7 @@ impl PerformanceService {
             PerformanceSummaryProfile::Dashboard => engine::MeasureProfile::Dashboard,
         };
         let result = self
-            .with_measure_inputs(account_ids, settings, kernel_profile, true, |inputs| {
+            .with_measure_inputs(account_ids, settings, kernel_profile, |inputs| {
                 Ok(match target {
                     MeasureTarget::Account(id) => engine::measure_account(
                         inputs,
@@ -468,14 +468,14 @@ impl PerformanceService {
     }
 
     /// Loads the stored rows of `account_ids` and runs `read` over the
-    /// measure inputs built from them. Lots and disposals feed only the
-    /// attribution, so a read that needs no attribution skips them.
+    /// measure inputs built from them. Lots and disposals are loaded for every
+    /// read because security transfer pairs also need disposals to determine
+    /// transferred-out units.
     async fn with_measure_inputs<T>(
         &self,
         account_ids: &[String],
         settings: &ReadSettings,
         profile: engine::MeasureProfile,
-        load_lots: bool,
         read: impl FnOnce(&engine::MeasureInputs<'_>) -> Result<T>,
     ) -> Result<T> {
         let measured = rows::measure_engine(
@@ -494,10 +494,8 @@ impl PerformanceService {
                 self.valuations
                     .get_historical_valuations(account_id, None, None)?,
             );
-            if load_lots {
-                lot_rows.extend(self.lots.get_all_lots_for_account(account_id).await?);
-                disposal_rows.extend(self.lots.get_lot_disposals_for_account(account_id).await?);
-            }
+            lot_rows.extend(self.lots.get_all_lots_for_account(account_id).await?);
+            disposal_rows.extend(self.lots.get_lot_disposals_for_account(account_id).await?);
         }
         let series = rows::stored_series(&valuation_rows);
         let lots = rows::stored_lots(&lot_rows);
@@ -538,7 +536,6 @@ impl PerformanceService {
                         &account_ids,
                         &settings,
                         engine::MeasureProfile::Full,
-                        false,
                         |inputs| {
                             Ok(engine::scope_cash_flows(
                                 inputs,

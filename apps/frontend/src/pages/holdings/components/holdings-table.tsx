@@ -1,7 +1,7 @@
 import { profilePreferenceKey } from "@/hooks/use-persistent-state";
 import { usesLegacyPreferences } from "@/features/profiles/session";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, ColumnFiltersState } from "@tanstack/react-table";
 import {
   Badge,
   GainPercent,
@@ -45,7 +45,32 @@ import { HoldingsStatusSegmentedControl } from "./holdings-status-control";
 import { isCashHolding, isClosedPosition } from "./holdings-visibility";
 import type { HoldingsVisibilityFilter } from "./holdings-visibility";
 import { CashHoldingsSheet } from "./cash-holdings-sheet";
-import { getHoldingTypeFilterOption, getHoldingTypeFilterValue } from "./holdings-type-filter";
+import {
+  getHoldingTypeFilterOption,
+  getHoldingTypeFilterValue,
+  matchesHoldingTypeFilter,
+  normalizeHoldingTypeFilterValues,
+} from "./holdings-type-filter";
+
+function normalizeHoldingsColumnFilters(filters: ColumnFiltersState): ColumnFiltersState {
+  let changed = false;
+  const next = filters.map((filter) => {
+    if (filter.id !== "holdingType" || !Array.isArray(filter.value)) {
+      return filter;
+    }
+    const raw = filter.value.filter((item): item is string => typeof item === "string");
+    const normalized = normalizeHoldingTypeFilterValues(raw);
+    if (
+      normalized.length === raw.length &&
+      normalized.every((value, index) => value === raw[index])
+    ) {
+      return filter;
+    }
+    changed = true;
+    return { ...filter, value: normalized };
+  });
+  return changed ? next : filters;
+}
 
 // Helper function to get display value and currency based on toggle state
 const getDisplayValueAndCurrency = (
@@ -252,6 +277,7 @@ export const HoldingsTable = ({
         enableColumnReordering={true}
         storageKey={profilePreferenceKey("holdings-table-v4")}
         fallbackStorageKey={usesLegacyPreferences() ? "holdings-table-v4" : undefined}
+        normalizeColumnFilters={normalizeHoldingsColumnFilters}
         defaultColumnVisibility={
           isClosedView
             ? {
@@ -1102,7 +1128,7 @@ const getColumns = (
     cell: ({ row }) => getHoldingTypeFilterOption(row.original, t)?.label ?? null,
     filterFn: (row, id, value: string[]) => {
       const holdingType = row.getValue<string | undefined>(id);
-      return holdingType != null && value.includes(holdingType);
+      return matchesHoldingTypeFilter(holdingType, value);
     },
   },
   {

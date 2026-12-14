@@ -17,6 +17,7 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
+  matchesHoldingTypeFilter,
 } from "./holdings-type-filter";
 
 const i18n = createInstance();
@@ -88,6 +89,10 @@ describe("holdings type filters", () => {
       key: "EQUITY_SECURITY",
       name: "Stocks",
     });
+    const digital = holding("btc", HoldingType.SECURITY, {
+      key: "DIGITAL_ASSET",
+      name: "Digital Assets",
+    });
     const t = i18n.getFixedT("en");
     expect(getHoldingTypeFilterOption(stock, t)).toEqual(getHoldingTypeFilterOption(newStock, t));
     // A table filter saved by 3.13.1 still names the old type.
@@ -95,6 +100,33 @@ describe("holdings type filters", () => {
       stock,
       newStock,
     ]);
+    // Saved selections naming the broader taxonomy key still match grouped holdings.
+    expect(filterHoldingsByType([stock, newStock, etf], ["EQUITY_SECURITY"])).toEqual([
+      stock,
+      newStock,
+    ]);
+    expect(filterHoldingsByType([digital, etf], ["DIGITAL_ASSET"])).toEqual([digital]);
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(digital), ["DIGITAL_ASSET"])).toBe(
+      true,
+    );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(newStock), ["EQUITY_SECURITY"])).toBe(
+      true,
+    );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(stock), ["STOCK_COMMON"])).toBe(true);
+  });
+
+  it("ignores inherited Object properties for custom taxonomy keys", () => {
+    const custom = holding("custom", HoldingType.SECURITY, {
+      key: "constructor",
+      name: "Constructor",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterValue(custom)).toBe("constructor");
+    expect(getHoldingTypeFilterOption(custom, t)).toEqual({
+      value: "constructor",
+      label: "Constructor",
+    });
+    expect(filterHoldingsByType([custom, stock], ["constructor"])).toEqual([custom]);
   });
 
   it("uses existing holdings labels", () => {

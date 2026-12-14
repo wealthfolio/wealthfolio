@@ -12,7 +12,8 @@ use wealthfolio_portfolio_engine::model::{
     QualityNote, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
 };
 use wealthfolio_portfolio_engine::{
-    measure_account, measure_scope, scope_cash_flows, MeasureProfile, Window,
+    measure_account, measure_price_series_replayed, measure_scope, scope_cash_flows,
+    MeasureProfile, RiskFreeRate, Window,
 };
 
 const REPORT: &str = r#"
@@ -1077,13 +1078,179 @@ quotes:
 "#
         ));
         let both = scope(&p, &["a", "b"], window(None));
-        assert_eq!(both.amounts.money_in, Some(money_in));
+        assert_eq!(both.amounts.start_value, Some(money_in));
+        assert_eq!(both.amounts.money_in, Some(dec!(0)));
         assert_eq!(both.amounts.gain, Some(dec!(60)));
         assert_eq!(
             both.returns.money_weighted.period.unwrap().round_dp(4),
             (dec!(60) / money_in).round_dp(4)
         );
     }
+}
+
+#[test]
+fn close_derived_opening_uses_close_timing_in_mwr_and_benchmark_replay() {
+    // Unmarked transfer with book cost 50 and opening value 100 triggers the
+    // close-derived fallback. A Day-2 deposit of 100 ending at 220 must yield
+    // 10% (not 13.48%) and a benchmark flat from Day 1 must yield 0% (not +11.11%).
+    let p = pipeline(
+        r#"
+id: CLOSE-OPENING-TIMING
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-05-30 }
+accounts:
+  - { id: acc, currency: USD }
+  - { id: cash_acc, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities:
+  - { id: txf, account: acc, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 1, unit_price: 50 }
+  - { id: dep, account: acc, type: DEPOSIT, date: 2026-05-30T07:12:00Z, amount: 100 }
+  - { id: dep_cash, account: cash_acc, type: DEPOSIT, date: 2026-05-29T07:12:00Z, amount: 100 }
+quotes:
+  - { asset: vt, day: 2026-05-29, close: 100 }
+  - { asset: vt, day: 2026-05-30, close: 120 }
+"#,
+    );
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let acc_id = AccountId::new("acc");
+    let result = measure_account(
+        &inputs,
+        &acc_id,
+        Window::default(),
+        MeasureProfile::Full,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.returns.twr.period.unwrap().round_dp(4), dec!(0.1000));
+    assert_eq!(
+        result.returns.money_weighted.period.unwrap().round_dp(4),
+        dec!(0.1000)
+    );
+    assert_eq!(result.amounts.start_value, Some(dec!(100)));
+    assert_eq!(result.amounts.money_in, Some(dec!(100)));
+    assert_eq!(result.amounts.gain, Some(dec!(20)));
+
+    let cash = scope_cash_flows(&inputs, std::slice::from_ref(&acc_id), Window::default())
+        .unwrap()
+        .unwrap();
+    assert!(!cash.invested_before_opening);
+    assert_eq!(cash.opening_capital, dec!(100));
+
+    let usd = Currency::parse("USD").unwrap();
+    let d0 = "2026-05-28".parse().unwrap();
+    let d1 = "2026-05-29".parse().unwrap();
+    let d2 = "2026-05-30".parse().unwrap();
+    let benchmark = measure_price_series_replayed(
+        "SPY",
+        &usd,
+        &[(d1, dec!(100)), (d2, dec!(100))],
+        Some((d0, dec!(90))),
+        &cash,
+        RiskFreeRate::Zero,
+    );
+    assert_eq!(
+        benchmark.returns.money_weighted.period.unwrap().round_dp(4),
+        dec!(0.0000)
+    );
+
+    // Reconciled first-day deposits retain contribution timing.
+    let cash_id = AccountId::new("cash_acc");
+    let cash_flows = scope_cash_flows(&inputs, std::slice::from_ref(&cash_id), Window::default())
+        .unwrap()
+        .unwrap();
+    assert!(cash_flows.invested_before_opening);
+}
+
+#[test]
+fn combined_scope_preserves_opening_fee_on_priced_transfer() {
+    let mut scenario: Scenario =
+        serde_yaml::from_str(include_str!("fixtures/scenarios/edge/EDGE-TXF-25.yaml")).unwrap();
+    scenario
+        .accounts
+        .push(serde_yaml::from_str("{ id: acc-d, currency: USD }").unwrap());
+    let extra: Vec<ActivitySpec> = serde_yaml::from_str(
+        r#"
+  - { id: dep-b, account: acc-b, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 1000 }
+  - { id: fee-b, account: acc-b, type: FEE, date: 2025-01-03T11:00:00Z, amount: 25 }
+  - { id: dep-d, account: acc-d, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 1000 }
+"#,
+    )
+    .unwrap();
+    scenario.activities.extend(extra);
+    let p = Pipeline::from_scenario(&scenario);
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let combined = measure_scope(
+        &inputs,
+        "b+d",
+        &[AccountId::new("acc-b"), AccountId::new("acc-d")],
+        Window::default(),
+        MeasureProfile::Dashboard,
+        false,
+    )
+    .unwrap();
+    assert_eq!(combined.amounts.money_in, Some(dec!(3260)));
+    assert_eq!(combined.amounts.gain, Some(dec!(35)));
+    assert_eq!(combined.summary.amount, Some(dec!(35)));
+}
+
+#[test]
+fn incomplete_internal_pair_with_external_transfer_opens_at_close() {
+    // Scope [a, b] opens with an incomplete internal pair (10 VT worth 1260,
+    // sender had no prior lots) AND a same-day external priced transfer (1 AAPL
+    // worth 100). Must open at the Day-1 close (1360) rather than fabricating a
+    // +1260 Day-1 gain.
+    let p = pipeline(
+        r#"
+id: INCOMPLETE-PAIR-WITH-EXTERNAL
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-05-30 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+  - { id: aapl, quote_ccy: USD }
+activities:
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+  - { id: ext, account: b, type: TRANSFER_IN, date: 2026-05-29T08:00:00Z, asset: aapl, quantity: 1, unit_price: 100, metadata: { flow: { is_external: true } } }
+quotes:
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-05-30, close: 132 }
+  - { asset: aapl, day: 2026-05-29, close: 100 }
+  - { asset: aapl, day: 2026-05-30, close: 100 }
+"#,
+    );
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let ids = [AccountId::new("a"), AccountId::new("b")];
+    let full = measure_scope(
+        &inputs,
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Full,
+        false,
+    )
+    .unwrap();
+    assert_eq!(full.amounts.start_value, Some(dec!(1360)));
+    assert_eq!(full.amounts.money_in, Some(dec!(0)));
+    assert_eq!(full.amounts.gain, Some(dec!(60)));
+    assert_eq!(
+        full.returns.money_weighted.period.unwrap().round_dp(4),
+        (dec!(60) / dec!(1360)).round_dp(4)
+    );
+    let dash = measure_scope(
+        &inputs,
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Dashboard,
+        false,
+    )
+    .unwrap();
+    assert_eq!(dash.summary.amount, Some(dec!(60)));
 }
 
 #[test]
