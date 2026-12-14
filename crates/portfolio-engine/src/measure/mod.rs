@@ -15,7 +15,7 @@ use rust_decimal_macros::dec;
 use crate::arith;
 use crate::error::EngineError;
 use crate::model::*;
-use crate::value::{aggregate_scope, day_flow, has_started, Window};
+use crate::value::{aggregate_scope, day_flow, has_incomplete_internal_pair, has_started, Window};
 
 mod attribution;
 mod mixed;
@@ -114,46 +114,52 @@ impl MeasureInputs<'_> {
 
     /// Stored rows of one account inside `window`; a transactions account's
     /// first row carries its opening day's money when the window starts at
-    /// inception ([`Self::stamp_opening_flow`]).
+    /// inception ([`Self::stamp_opening_flow`]), returning how the period opens.
     pub(super) fn measured_history(
         &self,
         account: &AccountId,
         window: Window,
-    ) -> Vec<DailyValuation> {
+    ) -> (Vec<DailyValuation>, Opening) {
         let mut history = self.history(account, window);
-        if self.tracking(account) != TrackingMode::Holdings {
+        let opening = if self.tracking(account) == TrackingMode::Holdings {
+            Opening::Close
+        } else {
             let scope = std::slice::from_ref(account);
             let baseline = self.attribution_baseline(false, window.start, scope);
-            self.stamp_opening_flow(scope, baseline, &mut history);
-        }
-        history
+            self.stamp_opening_flow(scope, baseline, &mut history)
+        };
+        (history, opening)
     }
 
     /// Recover the opening day's gross flows from its activities. Reconcile
     /// rounding to the stored contribution when they agree within a cent.
-    /// A transfer can carry a different cost from its market value.
+    /// A transfer can carry a different cost from its market value. Returns
+    /// `Opening::Close` when an unknown transfer or incomplete internal pair
+    /// falls back to opening at the first day's close.
     pub(super) fn stamp_opening_flow(
         &self,
         scope: &[AccountId],
         baseline: Baseline,
         history: &mut [DailyValuation],
-    ) {
+    ) -> Opening {
         if baseline != Baseline::Inception {
-            return;
+            return Opening::Close;
         }
         let Some(first) = history.first_mut() else {
-            return;
+            return Opening::Contribution;
         };
         let flow = match day_flow(&self.effects, scope, first.date) {
             Some(flow) => flow,
             // A matched pair can be the only activity, with shares the
             // sender acquired before its recorded history.
             None if scope.len() > 1 => DailyFlow::default(),
-            None => return,
+            None => return Opening::Contribution,
         };
         let inflow = first.net_contribution_base + flow.outflow_base;
         let known = flow.source.has_known_amount();
+        let incomplete_pair = has_incomplete_internal_pair(&self.effects, scope, first.date);
         if known
+            && !incomplete_pair
             && !inflow.is_sign_negative()
             && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE
         {
@@ -161,9 +167,12 @@ impl MeasureInputs<'_> {
                 inflow_base: inflow,
                 ..flow
             };
-        } else if scope.len() == 1 && known && !flow.inflow_base.is_zero() {
-            // Keep the priced transfer so first-day fees and trading gains count.
+            Opening::Contribution
+        } else if known && !incomplete_pair && !flow.inflow_base.is_zero() {
+            // A priced transfer crossing the scope keeps first-day fees
+            // and trading gains, even alongside another account's deposit.
             first.flow = flow;
+            Opening::Contribution
         } else if first.total_value_base > Decimal::ZERO {
             // Unknown transfers or incomplete internal pairs open at the close.
             first.flow = DailyFlow {
@@ -171,6 +180,9 @@ impl MeasureInputs<'_> {
                 outflow_base: flow.outflow_base,
                 source: FlowSource::QuoteDerivedMarketValue,
             };
+            Opening::Close
+        } else {
+            Opening::Contribution
         }
     }
 
@@ -388,7 +400,7 @@ pub fn measure_account(
     check_window(window)?;
     check_not_archived(inputs, std::slice::from_ref(account))?;
     check_cash_fx_prepared(inputs, std::slice::from_ref(account), window, profile)?;
-    let history = inputs.measured_history(account, window);
+    let (history, opening) = inputs.measured_history(account, window);
     if history.len() < 2 {
         return Ok(empty_response(
             account.as_str(),
@@ -406,6 +418,7 @@ pub fn measure_account(
         holdings,
         window.start,
         baseline,
+        opening,
         include_series,
         profile,
         inputs.account_is_base(account),
@@ -416,7 +429,7 @@ pub fn measure_account(
     result.unclassified_transfers =
         unclassified_transfers(inputs, std::slice::from_ref(account), &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, holdings, baseline);
+        apply_dashboard_amount(&mut result, &history, holdings, opening);
         return Ok(result);
     }
     finalize_attribution(
@@ -504,14 +517,17 @@ pub fn measure_scope(
     }
 
     let baseline = inputs.attribution_baseline(has_holdings, window.start, scope);
-    if !has_holdings {
-        inputs.stamp_opening_flow(scope, baseline, &mut history);
-    }
+    let opening = if has_holdings {
+        Opening::Close
+    } else {
+        inputs.stamp_opening_flow(scope, baseline, &mut history)
+    };
     let mut result = performance_core(
         &history,
         has_holdings,
         window.start,
         baseline,
+        opening,
         include_series,
         profile,
         true,
@@ -521,7 +537,7 @@ pub fn measure_scope(
     result.scope = scope_id.to_string();
     result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, has_holdings, baseline);
+        apply_dashboard_amount(&mut result, &history, has_holdings, opening);
         return Ok(result);
     }
 
@@ -557,6 +573,7 @@ pub(super) fn performance_core(
     holdings: bool,
     start_opt: Option<NaiveDate>,
     baseline: Baseline,
+    opening: Opening,
     include_series: bool,
     profile: MeasureProfile,
     account_is_base: bool,
@@ -774,12 +791,7 @@ pub(super) fn performance_core(
             metric: Metric::MoneyWeighted,
         })
     } else {
-        money_weighted_return(
-            history,
-            &flows,
-            include_series,
-            Opening::for_baseline(holdings, baseline),
-        )
+        money_weighted_return(history, &flows, include_series, opening)
     };
     let holdings_pnl_reason = holdings_value_return.and_then(|(amount, _)| {
         if amount.is_none() && start_opt.is_none() {
@@ -905,7 +917,7 @@ pub(super) fn performance_core(
         false,
     );
     result.coverage_unavailable = coverage_unavailable;
-    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), baseline);
+    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), opening);
     if holdings {
         result.basis_status = end_point.basis_status;
         result.holdings_flows_unavailable = holdings_flows_unavailable;
@@ -959,13 +971,13 @@ pub(super) fn apply_dashboard_amount(
     result: &mut PerformanceResult,
     history: &[DailyValuation],
     holdings: bool,
-    baseline: Baseline,
+    opening: Opening,
 ) {
     if result.coverage_unavailable {
         gate_breakdown(result);
     } else if !holdings {
         let flows = period_flows(history);
-        let opening_gain = match (Opening::for_baseline(holdings, baseline), history.first()) {
+        let opening_gain = match (opening, history.first()) {
             (Opening::Contribution, Some(first)) => {
                 let (money_in, money_out) = opening_capital(first);
                 first.total_value_base - money_in + money_out
@@ -1174,7 +1186,7 @@ pub(super) fn period_amounts(
     flows: &[PeriodFlow],
     holdings: bool,
     is_all_time: bool,
-    baseline: Baseline,
+    opening: Opening,
 ) -> Amounts {
     let (Some(first), Some(end)) = (history.first(), history.last()) else {
         return Amounts::default();
@@ -1199,8 +1211,7 @@ pub(super) fn period_amounts(
     }
     // The amounts open where the returns do: a history that starts with
     // income and no money put in opens on its funded close.
-    let (start_index, opening) =
-        funded_opening(history, flows, Opening::for_baseline(holdings, baseline));
+    let (start_index, opening) = funded_opening(history, flows, opening);
     let start = &history[start_index];
     let start_value = if opening == Opening::Contribution {
         Some(Decimal::ZERO)

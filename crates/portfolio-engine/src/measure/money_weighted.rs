@@ -6,7 +6,7 @@ use crate::arith;
 use crate::model::*;
 
 use super::twr::{contributed, funded_index};
-use super::{Baseline, PeriodFlow, MIN_RETURN_BASE};
+use super::{PeriodFlow, MIN_RETURN_BASE};
 
 /// Money-weighted return over a history: the internal rate of return, the
 /// one rate at which the opening capital and every deposit, less every
@@ -159,25 +159,13 @@ fn solve_period_return(
 
 /// What the first close of a money-weighted period opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Opening {
+pub(crate) enum Opening {
     /// The period starts after inception: the opening close is the capital
     /// already invested.
     Close,
     /// The period starts at inception: the capital is the money contributed
     /// by the first close, so the first day's gain counts.
     Contribution,
-}
-
-impl Opening {
-    /// Every profile counts the first day's gain from inception, so the
-    /// Dashboard and the account page report the same return and amount.
-    pub(super) fn for_baseline(holdings: bool, baseline: Baseline) -> Self {
-        if !holdings && baseline == Baseline::Inception {
-            Self::Contribution
-        } else {
-            Self::Close
-        }
-    }
 }
 
 /// Where a period measured from inception opens, and with what. A history
