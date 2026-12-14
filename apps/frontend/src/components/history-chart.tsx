@@ -154,6 +154,30 @@ const CustomTooltip = ({
   );
 };
 
+/**
+ * Where y=0 falls in the line's and area's colour gradients (0 = top, 1 = bottom). The
+ * gradients use the shapes' own bounding box, which runs from the highest to the lowest
+ * value (the area's base is 0, inside that range when it crosses zero), not the chart's
+ * padded scale: measured against the scale, the split drifted away from zero and coloured
+ * small values on the wrong side.
+ */
+export function zeroSplit(data: { totalValue: number }[]): {
+  zeroOffset: number;
+  allPositive: boolean;
+  allNegative: boolean;
+} {
+  if (data.length === 0) return { zeroOffset: 0, allPositive: true, allNegative: false };
+  let min = Infinity;
+  let max = -Infinity;
+  for (const d of data) {
+    if (d.totalValue < min) min = d.totalValue;
+    if (d.totalValue > max) max = d.totalValue;
+  }
+  if (min >= 0) return { zeroOffset: 1, allPositive: true, allNegative: false };
+  if (max <= 0) return { zeroOffset: 0, allPositive: false, allNegative: true };
+  return { zeroOffset: max / (max - min), allPositive: false, allNegative: false };
+}
+
 export function HistoryChart({
   data: sourceData,
   isLoading,
@@ -220,22 +244,8 @@ export function HistoryChart({
     },
   } satisfies ChartConfig;
 
-  // Compute where y=0 falls in the gradient (0=top, 1=bottom)
-  // to split green (positive) / red (negative) fill & stroke
-  const { zeroOffset, allPositive, allNegative } = useMemo(() => {
-    if (data.length === 0) return { zeroOffset: 0, allPositive: true, allNegative: false };
-    let min = Infinity;
-    let max = -Infinity;
-    for (const d of data) {
-      if (d.totalValue < min) min = d.totalValue;
-      if (d.totalValue > max) max = d.totalValue;
-    }
-    if (min >= 0) return { zeroOffset: 1, allPositive: true, allNegative: false };
-    if (max <= 0) return { zeroOffset: 0, allPositive: false, allNegative: true };
-    const [domainMin, domainMax] = scaleConfig.domain;
-    const offset = domainMax / (domainMax - domainMin);
-    return { zeroOffset: offset, allPositive: false, allNegative: false };
-  }, [data, scaleConfig.domain]);
+  // Where y=0 falls in the gradients (0=top, 1=bottom), to split the colours.
+  const { zeroOffset, allPositive, allNegative } = useMemo(() => zeroSplit(data), [data]);
 
   // Build a map of date -> index for efficient lookup
   const dateToIndexMap = useMemo(() => {

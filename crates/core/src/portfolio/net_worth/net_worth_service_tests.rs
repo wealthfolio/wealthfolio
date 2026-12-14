@@ -1668,6 +1668,68 @@ async fn test_first_borrowing_date_skips_unavailable_days() {
 }
 
 #[tokio::test]
+async fn test_snapshot_rounds_the_account_cash_total_once() {
+    // EUR -0.1 and GBP +0.1 in a USD account whose rates differ in the eighth decimal:
+    // rounding each row first would leave a borrowing of 0.00000001; the stored
+    // valuation rounds the account total, which is zero.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut fx = MockFxService::new("USD");
+    fx.pair_rates = HashMap::from([
+        (("EUR".to_string(), "USD".to_string()), dec!(1.00000006)),
+        (("GBP".to_string(), "USD".to_string()), dec!(1.00000004)),
+    ]);
+    let cash = HashMap::from([
+        ("EUR".to_string(), dec!(-0.1)),
+        ("GBP".to_string(), dec!(0.1)),
+    ]);
+    let service = create_net_worth_service_with_fx(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_unvalued_position_does_not_confirm_snapshot_borrowing() {
+    // A USD account with cash -100 and a EUR position without a EUR rate: the daily
+    // valuation marks the day unavailable, so the snapshot must not confirm borrowing
+    // either.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let fx = MockFxService::new("USD");
+    *fx.missing_pairs.write().unwrap() = [("EUR".to_string(), "USD".to_string())]
+        .into_iter()
+        .collect();
+    let service = create_net_worth_service_with_fx(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![create_test_asset("SAP", AssetKind::Investment, "EUR")],
+        vec![create_test_snapshot(
+            "acc1",
+            vec![create_test_position(
+                "acc1",
+                "SAP",
+                dec!(1),
+                dec!(50),
+                "EUR",
+            )],
+            HashMap::from([("USD".to_string(), dec!(-100))]),
+        )],
+        vec![create_test_quote("SAP", dec!(50), date, "EUR")],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert!(!result.missing_fx.is_empty());
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+}
+
+#[tokio::test]
 async fn test_missing_account_currency_rate_is_reported_not_complete() {
     // A GBP account holding USD -100, base USD: the USD row values fine, but without a
     // USD->GBP rate the account's netted sign is unknown and must be reported.
