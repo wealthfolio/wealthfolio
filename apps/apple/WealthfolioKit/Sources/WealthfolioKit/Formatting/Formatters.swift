@@ -61,14 +61,17 @@ public struct ValueFormatter: Sendable {
 
     /// Short form ("$12.3K", "$1.56M"), with the web's decimals: none under a
     /// thousand or from 100K, one between them, two from a million.
-    public func compactAmount(_ value: Decimal?, currency: String, signed: Bool = false) -> String {
+    /// `signsZero` writes "+$0" as well, as the cash flow figures do.
+    public func compactAmount(
+        _ value: Decimal?, currency: String, signed: Bool = false, signsZero: Bool = false
+    ) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
         let style = Decimal.FormatStyle.Currency(code: currency, locale: locale)
             .notation(.compactName)
             .precision(.fractionLength(0...Self.compactDigits(value)))
             .rounded(rule: Self.rounding)
-        return value.formatted(signed ? style.sign(strategy: .always(showZero: false)) : style)
+        return value.formatted(signed ? style.sign(strategy: .always(showZero: signsZero)) : style)
     }
 
     /// Short form without the currency, for rows under a total that names it.

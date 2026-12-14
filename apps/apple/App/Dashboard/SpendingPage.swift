@@ -159,7 +159,7 @@ private struct CashFlowStrip: View {
             Text(L10n.t("spending:cashFlow.\(key)"))
                 .font(.caption2)
                 .foregroundStyle(Theme.mutedForeground)
-            Text(verbatim: app.formatter.compactAmount(value, currency: currency, signed: signed))
+            Text(verbatim: app.formatter.compactAmount(value, currency: currency, signed: signed, signsZero: true))
                 .font(.subheadline.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(color)

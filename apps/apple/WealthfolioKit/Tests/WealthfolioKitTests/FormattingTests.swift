@@ -41,6 +41,8 @@ import Testing
         #expect(formatter.compactAmount(1_123_456, currency: "USD") == "$1.12M")
         #expect(formatter.compactAmount(Decimal(string: "39016.3"), currency: "USD") == "$39K")
         #expect(formatter.compactAmount(8_600, currency: "USD", signed: true) == "+$8.6K")
+        #expect(formatter.compactAmount(0, currency: "USD", signed: true) == "$0")
+        #expect(formatter.compactAmount(0, currency: "USD", signed: true, signsZero: true) == "+$0")
         #expect(formatter.compactAmount(-320, currency: "USD") == "-$320")
         let hidden = ValueFormatter(locale: Locale(identifier: "en_US"), hidesAmounts: true)
         #expect(hidden.compactAmount(10, currency: "USD") == ValueFormatter.maskedAmount)
