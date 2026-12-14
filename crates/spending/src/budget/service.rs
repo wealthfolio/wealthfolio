@@ -32,7 +32,7 @@ use crate::settings::SpendingSettingsService;
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
 const SAVINGS_TAXONOMY: &str = "savings_categories";
-const DEFAULT_PERIOD_KEY: &str = "default";
+pub(crate) const DEFAULT_PERIOD_KEY: &str = "default";
 pub const OTHER_GROUP_KEY: &str = "other";
 
 #[derive(Clone, Copy)]

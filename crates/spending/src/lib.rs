@@ -22,6 +22,7 @@
 //! - `events` — first-class event entity (trips, holidays) with event_types.
 //! - `budget` — monthly budget config and per-category allocations.
 //! - `analytics` — aggregations for the Spending overview / reports pages.
+//! - `dashboard` — the dashboard's Spending page, for the native app.
 //! - `insight` — reconciled period payload powering the Spending Insight dashboard.
 
 mod activity_allocations;
@@ -36,6 +37,7 @@ pub mod categories_seed;
 pub mod categorization_rules;
 mod category_exclusions;
 pub mod category_merge;
+pub mod dashboard;
 pub mod error;
 pub mod events;
 pub mod exports;
