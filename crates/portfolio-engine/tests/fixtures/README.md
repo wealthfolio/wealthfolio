@@ -199,3 +199,41 @@ recomputes the account's investment and cash values from the keyframe
 positions, the latest quotes and the FX surface, so a wrong valuation cannot
 hide behind the valuer's own identities. Same-instant activities fold by
 `created_at`, then id; `EDGE-ORD-04` pins it.
+
+## Independent numerical references
+
+Run `cargo test --locked -p wealthfolio-portfolio-engine --test external_references`.
+These tests use the same scenario reader as the goldens. The expected amounts
+come from public examples and independent calculations. No downloads or
+external runtimes are needed. Recheck the original inputs before changing an
+expectation. The transfer and sale cases check each profile using its own
+measurement inputs. Money comparisons round to cents.
+
+### Original portfolios
+
+These scenarios use synthetic trades and prices. The expected amounts below
+are in EUR. Check the arithmetic first. For a second opinion, run the same
+events through a local copy of Portfolio Performance with matching FX rates,
+cash accounts, valuation dates and cost methods. Compare account subsets as
+well as the entire portfolio. The Rust tests run offline.
+
+| Scenario | Calculation |
+| --- | --- |
+| LOCAL-INVENTORY | An independent account sells five shares at 38 with cost 39. The 35 remaining shares are worth 945. Combined gain is 945 + 190 − 1,120 = 15. The receiver's 12 shares enter at a close of 30 and finish at 27, even when the imported amount says 336. |
+| RECOVERY | The sender keeps nine shares at 35. The receiver sells 15 at 37 and pays 5 in charges. Gain is 315 + 550 − 772 = 93. |
+| RESIZE | Sell 15 of 60 at 26. Unit cost is 18 FIFO or 24 weighted average. Gain is 390 + 1,080 − 1,440 = 30 with no split, a three-for-one split or a one-for-four reverse split. |
+| TOP-UP | Three deliveries total 1,366.80. Ten shares leave for 408 before the final delivery. Gain is 25 × 51 × 0.90 + 408 − 1,366.80 = 188.70. The FX observations before both top-ups pin the previous closing values. |
+| RELAY | Two unequal lots enter the hub at 50 and 58. It forwards 16 shares and the recipient sells 11 at 63. For these two accounts the sold units entered at 350 + 232 = 582. The nine unsold units entered at 522. Their closing value is 468. The original portfolio instead sold units costing 422. |
+
+A transfer out preserves book cost under
+[R3.5](../../../../docs/architecture/portfolio-engine-rules.md).
+An external comparison may treat the transfer as a realization or use
+the entered amount instead of the closing price. Check these assumptions
+before comparing components or changing an expectation.
+
+### Other public examples
+
+- [CRA identical properties](https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/personal-income/line-12700-capital-gains/special-rules-other-transactions.html) supplies the STU trades. Keep the order, compress dates and check the unrounded average of 20.625.
+- [CRA stock splits](https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/personal-income/line-12700-capital-gains/completing-schedule-3.html) supplies separate value and cost examples. Combine them and test both raw and adjusted prices.
+- [IBKR FX worksheet](https://www.interactivebrokers.com/en/support/tax-fxpl.php) supplies the first two currency trades. Fund them with USD 10,000 and check USD 2,000 FX gain.
+- [TD Wealth](https://www.td.com/content/dam/wealth/document/pdf/wealth/webbroker/wb-td-whitepaper.pdf) supplies dated balances and flows. Synthetic holdings reproduce those balances. Allow 0.10 percentage points for published rounded returns and independently compound the deposit periods to eight decimal places.
