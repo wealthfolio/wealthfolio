@@ -676,7 +676,16 @@ describe("DeviceSyncSection", () => {
   });
 
   it("omits destructive account reset from the healthy troubleshooting panel", () => {
-    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
 
     renderWithQueryClient(<DeviceSyncSection />);
 
