@@ -387,8 +387,11 @@ impl ValuationRepository {
             .map(|_| "?")
             .collect::<Vec<&str>>()
             .join(", ");
+        // Borrowing counts only on days valued in full: an unavailable day may be missing
+        // cash it could not convert (the codes ValuationStatus reads as unavailable).
         let negative_condition = if cash_only {
-            "CAST(cash_balance AS REAL) < 0"
+            "CAST(cash_balance AS REAL) < 0 AND value_status NOT IN \
+             ('UNAVAILABLE', 'MISSING_QUOTE', 'MISSING_VALUE', 'MISSING_FX')"
         } else {
             "CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0"
         };
