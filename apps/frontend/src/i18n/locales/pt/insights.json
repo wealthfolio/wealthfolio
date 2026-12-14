@@ -97,7 +97,7 @@
       "net_worth_label": "Patrimônio líquido:",
       "assets_label": "Ativos:",
       "liabilities_label": "Passivos:",
-      "select_day_hint": "Clique para ver o detalhe deste dia"
+      "select_day_hint": "Clique para ver o detalhe deste dia · arraste para escolher um período"
     },
     "breakdown_table": {
       "change_over": "Variação em {{period}}",

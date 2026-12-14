@@ -97,7 +97,7 @@
       "net_worth_label": "Patrimonio neto:",
       "assets_label": "Activos:",
       "liabilities_label": "Pasivos:",
-      "select_day_hint": "Haz clic para ver el desglose de este día"
+      "select_day_hint": "Haz clic para ver el desglose de este día · arrastra para elegir un período"
     },
     "breakdown_table": {
       "change_over": "Cambio en {{period}}",

@@ -1,5 +1,6 @@
 import { useHapticFeedback } from "@/hooks";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { useChartRangeSelection } from "@/hooks/use-chart-range-selection";
 import { useIsMobileViewport, useViewportBelow } from "@/hooks/use-platform";
 import type { NetWorthHistoryPoint } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
@@ -11,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import {
   Area,
   AreaChart,
+  ReferenceArea,
   ReferenceDot,
   ReferenceLine,
   Tooltip,
@@ -146,6 +148,8 @@ interface NetWorthChartProps {
   selectedDate?: string | null;
   /** Called with the clicked day so the breakdown can show that day's balance sheet. */
   onSelectDate?: (date: string) => void;
+  /** Click and hold, then drag, to select the period between two days. */
+  onSelectRange?: (from: string, to: string) => void;
 }
 
 export function NetWorthChart({
@@ -153,6 +157,7 @@ export function NetWorthChart({
   isLoading,
   selectedDate,
   onSelectDate,
+  onSelectRange,
 }: NetWorthChartProps) {
   const { t } = useTranslation();
   const { triggerHaptic } = useHapticFeedback();
@@ -168,6 +173,15 @@ export function NetWorthChart({
   const fillGradientId = `nwFill-${id}`;
 
   const chartData = transformData(data);
+  const rangeSelection = useChartRangeSelection(
+    onSelectRange
+      ? (start, end) => {
+          const from = chartData[start]?.date;
+          const to = chartData[end]?.date;
+          if (from && to) onSelectRange(from, to);
+        }
+      : undefined,
+  );
 
   const chartConfig = {
     netWorth: {
@@ -226,14 +240,26 @@ export function NetWorthChart({
           left: 0,
           bottom: 0,
         }}
-        onMouseLeave={resetTouchScrubState}
+        onMouseLeave={() => {
+          resetTouchScrubState();
+          rangeSelection.handlers.onMouseLeave();
+        }}
+        onMouseDown={rangeSelection.handlers.onMouseDown}
+        onMouseMove={rangeSelection.handlers.onMouseMove}
+        onMouseUp={rangeSelection.handlers.onMouseUp}
         onClick={(chartState) => {
-          if (!onSelectDate) return;
+          if (rangeSelection.consumeDrag() || !onSelectDate) return;
           const index = Number(chartState.activeTooltipIndex);
           const point = Number.isInteger(index) ? chartData[index] : undefined;
           if (point && point.netWorth !== null) onSelectDate(point.date);
         }}
-        className={onSelectDate ? "cursor-pointer" : undefined}
+        className={
+          rangeSelection.enabled
+            ? "cursor-crosshair select-none"
+            : onSelectDate
+              ? "cursor-pointer"
+              : undefined
+        }
         onTouchStart={(chartState) => {
           isTouchScrubbingRef.current = true;
           maybeTriggerScrubHaptic(chartState);
@@ -260,6 +286,16 @@ export function NetWorthChart({
           )}
         />
         <XAxis dataKey="date" hide />
+        {rangeSelection.selection && (
+          <ReferenceArea
+            x1={chartData[rangeSelection.selection.start]?.date}
+            x2={chartData[rangeSelection.selection.end]?.date}
+            fill="var(--foreground)"
+            fillOpacity={0.08}
+            stroke="var(--foreground)"
+            strokeOpacity={0.2}
+          />
+        )}
         <YAxis
           hide
           type="number"

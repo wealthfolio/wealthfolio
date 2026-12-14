@@ -165,7 +165,7 @@
       "liabilities_label": "الالتزامات:",
       "net_worth": "صافي الثروة",
       "net_worth_label": "صافي الثروة:",
-      "select_day_hint": "انقر لعرض تفاصيل هذا اليوم"
+      "select_day_hint": "انقر لعرض تفاصيل هذا اليوم · اسحب لتحديد فترة"
     },
     "days_ago": "منذ {{count}} يوم",
     "days_ago_few": "منذ {{count}} أيام",

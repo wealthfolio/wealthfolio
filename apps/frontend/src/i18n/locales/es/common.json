@@ -4,6 +4,7 @@
   "periodReturn": "Rentabilidad {{period}}",
   "currentValue": "Valor actual",
   "valueOnDate": "Valor al {{date}}",
+  "clearSelectedPeriod": "Borrar el período elegido",
   "app_name": "Wealthfolio",
   "welcome": "Bienvenido",
   "loading": "Cargando...",

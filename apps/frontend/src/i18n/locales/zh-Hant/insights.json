@@ -93,7 +93,7 @@
       "net_worth_label": "淨資產：",
       "assets_label": "資產：",
       "liabilities_label": "負債：",
-      "select_day_hint": "點擊查看當天明細"
+      "select_day_hint": "點擊查看當天明細 · 拖動選擇時間段"
     },
     "breakdown_table": {
       "change_over": "{{period}} 內變化",

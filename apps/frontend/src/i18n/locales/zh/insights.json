@@ -92,7 +92,7 @@
       "net_worth_label": "净资产：",
       "assets_label": "资产：",
       "liabilities_label": "负债：",
-      "select_day_hint": "点击查看当天明细"
+      "select_day_hint": "点击查看当天明细 · 拖动选择时间段"
     },
     "breakdown_table": {
       "change_over": "{{period}} 内变化",

@@ -93,7 +93,7 @@
       "net_worth_label": "Net Worth:",
       "assets_label": "Assets:",
       "liabilities_label": "Liabilities:",
-      "select_day_hint": "Click for this day's breakdown"
+      "select_day_hint": "Click for this day's breakdown · drag to select a period"
     },
     "breakdown_table": {
       "change_over": "Change over {{period}}",

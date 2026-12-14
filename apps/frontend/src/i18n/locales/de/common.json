@@ -4,6 +4,7 @@
   "periodReturn": "Rendite {{period}}",
   "currentValue": "Aktueller Wert",
   "valueOnDate": "Wert am {{date}}",
+  "clearSelectedPeriod": "Gewählten Zeitraum löschen",
   "welcome": "Willkommen",
   "success": "Erfolg",
   "filter": "Filter",

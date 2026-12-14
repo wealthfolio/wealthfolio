@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { searchActivities } from "@/adapters";
 import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
 import { PrivacyToggle } from "@/components/privacy-toggle";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import { useLiabilities } from "@/hooks/use-liabilities";
 import { QueryKeys } from "@/lib/query-keys";
 import { formatDateISO } from "@/lib/utils";
@@ -52,16 +53,25 @@ export function LiabilityOverview({
   accountId,
   currency,
   dateFrom,
+  dateTo,
   interval,
   onIntervalSelect,
+  customRange,
+  onSelectRange,
+  onClearRange,
 }: {
   accountId: string;
   currency: string;
   /** Start of the selected period; undefined for all time. */
   dateFrom: Date | undefined;
-  /** The interval button shown as picked. */
-  interval: TimePeriod;
+  /** End of a period dragged out on the chart; undefined runs to today. */
+  dateTo?: Date;
+  /** The interval button shown as picked; null while a dragged period is shown. */
+  interval: TimePeriod | null;
   onIntervalSelect: (code: TimePeriod) => void;
+  customRange?: { from: string; to: string } | null;
+  onSelectRange?: (from: string, to: string) => void;
+  onClearRange?: () => void;
 }) {
   const { t } = useTranslation();
   const { items, isLoading: isLiabilitiesLoading } = useLiabilities();
@@ -92,7 +102,7 @@ export function LiabilityOverview({
   const chartData = useMemo(() => {
     if (!history.length) return history;
     const today = new Date().toISOString().slice(0, 10);
-    const end = today;
+    const end = dateTo ? formatDateISO(dateTo) : today;
     const from = dateFrom ? formatDateISO(dateFrom) : undefined;
     // Carry the balance into the period's first day and out to today, so the line spans
     // the whole period instead of starting and stopping at the first and last purchase.
@@ -102,7 +112,7 @@ export function LiabilityOverview({
     const last = points.at(-1) ?? before;
     if (last && last.date < end) points.push({ ...last, date: end });
     return points;
-  }, [history, dateFrom]);
+  }, [history, dateFrom, dateTo]);
 
   const first = chartData[0];
   const lastPoint = chartData.at(-1);
@@ -141,6 +151,14 @@ export function LiabilityOverview({
       </CardHeader>
       <CardContent className="p-0">
         <div className="relative h-72 w-full">
+          {customRange && onClearRange && (
+            <SelectedRangeChip
+              from={customRange.from}
+              to={customRange.to}
+              onClear={onClearRange}
+              className="absolute end-3 top-2 z-10"
+            />
+          )}
           {/* Owed is drawn red; only a credit balance, below zero, is green. */}
           <HistoryChart
             data={chartData}
@@ -149,6 +167,7 @@ export function LiabilityOverview({
             negativeColor="var(--gain)"
             valueLabel={t("account:liability_overview.owed")}
             hideNetContribution
+            onSelectRange={onSelectRange}
           />
           <IntervalSelector
             className="relative start-0 end-0 bottom-10 z-10"

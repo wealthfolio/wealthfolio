@@ -388,6 +388,9 @@ export function NetWorthContent() {
               isLoading={isHistoryLoading}
               selectedDate={pinnedDate}
               onSelectDate={(date) => setPin(date === periodEndISO ? null : { date, rangeKey })}
+              onSelectRange={(from, to) =>
+                period.selectRange({ from: parseLocalDate(from), to: parseLocalDate(to) })
+              }
             />
           ) : (
             <div className="flex h-full flex-col items-center justify-center">

@@ -92,7 +92,7 @@
       "net_worth_label": "순자산:",
       "assets_label": "자산:",
       "liabilities_label": "부채:",
-      "select_day_hint": "클릭하면 이날의 내역"
+      "select_day_hint": "클릭하면 이날의 내역 · 드래그하여 기간 선택"
     },
     "breakdown_table": {
       "change_over": "{{period}} 동안의 변화",

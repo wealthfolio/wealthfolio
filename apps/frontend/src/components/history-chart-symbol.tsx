@@ -1,4 +1,5 @@
 import { TimePeriod } from "@/lib/types";
+import { useChartRangeSelection } from "@/hooks/use-chart-range-selection";
 import { formatDate } from "@/lib/utils";
 import {
   useAmountFormatting,
@@ -21,6 +22,7 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  ReferenceArea,
 } from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 
@@ -70,6 +72,7 @@ export default function HistoryChart({
   onActivityMarkerClick,
   averageCost,
   height = 350,
+  onSelectRange,
 }: {
   data: HistoryChartData[];
   interval?: TimePeriod;
@@ -77,8 +80,19 @@ export default function HistoryChart({
   activityMarkers?: HistoryChartActivityMarker[];
   onActivityMarkerClick?: (marker: HistoryChartActivityMarker) => void;
   averageCost?: number;
+  /** Click and hold, then drag, to select the period between two points (their timestamps). */
+  onSelectRange?: (from: string, to: string) => void;
 }) {
   const amountFormatting = useAmountFormatting();
+  const rangeSelection = useChartRangeSelection(
+    onSelectRange
+      ? (start, end) => {
+          const from = data[start]?.timestamp;
+          const to = data[end]?.timestamp;
+          if (from && to) onSelectRange(from, to);
+        }
+      : undefined,
+  );
   const [hoveredMarker, setHoveredMarker] = useState(false);
   const markerByTimestamp = useMemo(() => {
     const markers = new Map<string, HistoryChartActivityMarker>();
@@ -105,17 +119,32 @@ export default function HistoryChart({
             data={data}
             stackOffset="sign"
             style={{
-              cursor: onActivityMarkerClick && hoveredMarker ? "pointer" : undefined,
+              cursor:
+                onActivityMarkerClick && hoveredMarker
+                  ? "pointer"
+                  : rangeSelection.enabled
+                    ? "crosshair"
+                    : undefined,
             }}
+            className={rangeSelection.enabled ? "select-none" : undefined}
+            onMouseDown={rangeSelection.handlers.onMouseDown}
+            onMouseUp={rangeSelection.handlers.onMouseUp}
             margin={{
               top: 0,
               right: 0,
               left: 0,
               bottom: 0,
             }}
-            onMouseMove={handleChartMove}
-            onMouseLeave={() => setHoveredMarker(false)}
+            onMouseMove={(chartState) => {
+              handleChartMove(chartState);
+              rangeSelection.handlers.onMouseMove(chartState);
+            }}
+            onMouseLeave={() => {
+              setHoveredMarker(false);
+              rangeSelection.handlers.onMouseLeave();
+            }}
             onClick={(chartState) => {
+              if (rangeSelection.consumeDrag()) return;
               if (!onActivityMarkerClick || chartState?.activeLabel == null) return;
               const marker = markerByTimestamp.get(String(chartState.activeLabel));
               if (marker) {
@@ -138,6 +167,16 @@ export default function HistoryChart({
               <YAxis hide={true} type="number" domain={["auto", "auto"]} />
             ) : null}
             <XAxis hide dataKey="timestamp" type="category" />
+            {rangeSelection.selection && (
+              <ReferenceArea
+                x1={data[rangeSelection.selection.start]?.timestamp}
+                x2={data[rangeSelection.selection.end]?.timestamp}
+                fill="var(--foreground)"
+                fillOpacity={0.08}
+                stroke="var(--foreground)"
+                strokeOpacity={0.2}
+              />
+            )}
             <Area
               animationDuration={300}
               animationEasing="ease-out"
@@ -147,6 +186,8 @@ export default function HistoryChart({
               stroke="var(--gain)"
               fillOpacity={1}
               fill="url(#colorUv)"
+              // Let clicks and drags under the line reach the chart.
+              style={{ pointerEvents: "none" }}
             />
             {averageCost != null && averageCost > 0 && (
               <ReferenceLine

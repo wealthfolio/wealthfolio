@@ -93,7 +93,7 @@
       "net_worth_label": "Nettovermögen:",
       "assets_label": "Vermögenswerte:",
       "liabilities_label": "Verbindlichkeiten:",
-      "select_day_hint": "Klicken für die Aufschlüsselung dieses Tages"
+      "select_day_hint": "Klicken für die Aufschlüsselung dieses Tages · ziehen, um einen Zeitraum zu wählen"
     },
     "breakdown_table": {
       "change_over": "Veränderung über {{period}}",

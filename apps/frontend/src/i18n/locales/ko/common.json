@@ -4,6 +4,7 @@
   "periodReturn": "{{period}} 수익률",
   "currentValue": "현재 가치",
   "valueOnDate": "{{date}} 기준 가치",
+  "clearSelectedPeriod": "선택한 기간 지우기",
   "app_name": "Wealthfolio",
   "welcome": "환영합니다",
   "loading": "로딩 중...",

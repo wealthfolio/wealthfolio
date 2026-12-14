@@ -92,7 +92,7 @@
       "net_worth_label": "純資産:",
       "assets_label": "資産:",
       "liabilities_label": "負債:",
-      "select_day_hint": "クリックでこの日の内訳"
+      "select_day_hint": "クリックでこの日の内訳 · ドラッグで期間を選択"
     },
     "breakdown_table": {
       "change_over": "{{period}}の変化",

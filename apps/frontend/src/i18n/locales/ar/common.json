@@ -4,6 +4,7 @@
   "periodReturn": "عائد {{period}}",
   "currentValue": "القيمة الحالية",
   "valueOnDate": "القيمة في {{date}}",
+  "clearSelectedPeriod": "مسح الفترة المحددة",
   "about": "حول",
   "account": "الحساب",
   "accounts": "الحسابات",

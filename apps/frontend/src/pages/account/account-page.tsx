@@ -60,6 +60,7 @@ import {
   TrackedItem,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { ActivityDeleteModal } from "@/pages/activity/components/activity-delete-modal";
 import { ActivityForm, type AccountSelectOption } from "@/pages/activity/components/activity-form";
@@ -188,10 +189,16 @@ const AccountPage = () => {
     useState<TimePeriod>(INITIAL_INTERVAL_CODE);
   const todayISO = formatZonedDateKey(new Date(), appTimezone);
   const today = useMemo(() => parseLocalDate(todayISO), [todayISO]);
+  // A period dragged out on a chart (YYYY-MM-DD), until an interval button is picked.
+  const [customRange, setCustomRange] = useState<{ from: string; to: string } | null>(null);
   const dateRange = useMemo(
-    () => getInitialIntervalData(selectedIntervalCode, today).range,
-    [selectedIntervalCode, today],
+    () =>
+      customRange
+        ? { from: parseLocalDate(customRange.from), to: parseLocalDate(customRange.to) }
+        : getInitialIntervalData(selectedIntervalCode, today).range,
+    [customRange, selectedIntervalCode, today],
   );
+  const isAllTime = !customRange && selectedIntervalCode === "ALL";
   const [desktopSelectorOpen, setDesktopSelectorOpen] = useState(false);
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
@@ -482,7 +489,10 @@ const AccountPage = () => {
     return undefined;
   }, [account, supportsPerformance]);
 
-  const performanceDateRange = getPerformanceDateRangeForRequest(dateRange, selectedIntervalCode);
+  const performanceDateRange = getPerformanceDateRangeForRequest(
+    dateRange,
+    isAllTime ? "ALL" : selectedIntervalCode,
+  );
 
   // Pass tracking mode to the performance hook for SOTA calculations
   const {
@@ -627,9 +637,7 @@ const AccountPage = () => {
       ? metricsValuation.totalValue - metricsValuation.netContribution
       : null;
   const gainLossAmountToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
-      ? allTimeReturnAmount
-      : frontendGainLossAmount;
+    isAllTime && !isHoldingsMode ? allTimeReturnAmount : frontendGainLossAmount;
   const displayedValueCurrency =
     account?.currency ??
     currentAccountValuation?.accountCurrency ??
@@ -652,9 +660,7 @@ const AccountPage = () => {
       (!currentAccountValuation && Boolean(currentValuationError)));
   const performanceCurrency = accountPerformance?.scope.currency ?? baseCurrency;
   const gainLossCurrencyToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
-      ? displayedValueCurrency
-      : performanceCurrency;
+    isAllTime && !isHoldingsMode ? displayedValueCurrency : performanceCurrency;
   const showGainLossCurrency =
     gainLossCurrencyToDisplay.toUpperCase() !== displayedValueCurrency.toUpperCase();
 
@@ -675,16 +681,16 @@ const AccountPage = () => {
 
   // Callback for IntervalSelector
   const handleIntervalSelect = (code: TimePeriod) => {
+    setCustomRange(null);
     setSelectedIntervalCode(code);
   };
+  const handleRangeSelect = (from: string, to: string) => setCustomRange({ from, to });
 
   // The return in the chosen method, or a labelled stand-in when the account
   // cannot support it, opening the same popover as on the Dashboard. An
   // incomplete all-time valuation has no return, as it has no gain.
   const accountReturnResult =
-    selectedIntervalCode === "ALL" && !isHoldingsMode && isAllTimeIncomplete
-      ? null
-      : accountPerformance;
+    isAllTime && !isHoldingsMode && isAllTimeIncomplete ? null : accountPerformance;
 
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
@@ -1050,8 +1056,12 @@ const AccountPage = () => {
             accountId={id}
             currency={account?.currency ?? baseCurrency}
             dateFrom={dateRange?.from}
-            interval={selectedIntervalCode}
+            dateTo={customRange ? dateRange?.to : undefined}
+            interval={customRange ? null : selectedIntervalCode}
             onIntervalSelect={handleIntervalSelect}
+            customRange={customRange}
+            onSelectRange={handleRangeSelect}
+            onClearRange={() => setCustomRange(null)}
           />
         )}
         {hasHoldings && !isHoldingsLoading ? (
@@ -1152,8 +1162,17 @@ const AccountPage = () => {
                 <CardContent className="p-0">
                   <div className="w-full p-0">
                     <div className="flex w-full flex-col">
-                      <div className="h-120 w-full">
+                      <div className="relative h-120 w-full">
+                        {customRange && (
+                          <SelectedRangeChip
+                            from={customRange.from}
+                            to={customRange.to}
+                            onClear={() => setCustomRange(null)}
+                            className="absolute end-3 top-2 z-10"
+                          />
+                        )}
                         <HistoryChart
+                          onSelectRange={handleRangeSelect}
                           data={chartData}
                           isLoading={false}
                           color="var(--investments)"
@@ -1176,7 +1195,7 @@ const AccountPage = () => {
                           className="relative start-0 end-0 bottom-10 z-10"
                           onIntervalSelect={handleIntervalSelect}
                           isLoading={isValuationHistoryLoading}
-                          defaultValue={INITIAL_INTERVAL_CODE}
+                          value={customRange ? null : selectedIntervalCode}
                         />
                       </div>
                     </div>
@@ -1197,7 +1216,7 @@ const AccountPage = () => {
                   hideBalanceEdit={isHoldingsMode || isLiabilityAccount}
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
-                  isAllTime={selectedIntervalCode === "ALL"}
+                  isAllTime={isAllTime}
                   accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")

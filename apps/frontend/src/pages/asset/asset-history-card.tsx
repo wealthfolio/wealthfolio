@@ -1,5 +1,6 @@
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { searchActivities } from "@/adapters";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import HistoryChart, {
   type HistoryChartActivity,
   type HistoryChartActivityMarker,
@@ -93,6 +94,31 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     from: subMonths(new Date(), 3),
     to: new Date(),
   });
+  // A period dragged out on the chart (the two points' timestamps), with the interval
+  // period to go back to when it is cleared.
+  const [customRange, setCustomRange] = useState<{
+    from: string;
+    to: string;
+    restore: { description: string; range: DateRange | undefined };
+  } | null>(null);
+  const isAllTime = !customRange && selectedIntervalCode === "ALL";
+  const handleRangeSelect = (from: string, to: string) => {
+    setCustomRange({
+      from,
+      to,
+      restore: customRange?.restore ?? { description: selectedIntervalDesc, range: dateRange },
+    });
+    setDateRange({ from: new Date(from), to: new Date(to) });
+    setSelectedIntervalDesc(
+      `${dateFormatting.formatCalendarDate(from.slice(0, 10))} – ${dateFormatting.formatCalendarDate(to.slice(0, 10))}`,
+    );
+  };
+  const clearCustomRange = () => {
+    if (!customRange) return;
+    setSelectedIntervalDesc(customRange.restore.description);
+    setDateRange(customRange.restore.range);
+    setCustomRange(null);
+  };
 
   const filteredData: FilteredData[] = useMemo(() => {
     if (!quoteHistory) return [];
@@ -102,7 +128,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
       (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
     );
 
-    if (!dateRange?.from || !dateRange?.to || selectedIntervalCode === "ALL") {
+    if (!dateRange?.from || !dateRange?.to || isAllTime) {
       return sortedQuotes.map((quote) => ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
@@ -122,7 +148,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         totalValue: quote.close,
         currency: quote.currency || currency,
       }));
-  }, [dateRange, quoteHistory, currency, selectedIntervalCode]);
+  }, [dateRange, quoteHistory, currency, isAllTime]);
 
   const activityDateFrom = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const activityDateTo = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
@@ -148,7 +174,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     const endValue = filteredData.at(-1)?.totalValue;
     const isValidStartValue = typeof startValue === "number" && startValue !== 0;
 
-    if (selectedIntervalCode === "ALL") {
+    if (isAllTime) {
       if (typeof startValue === "number" && typeof endValue === "number") {
         return {
           ganAmount: endValue - startValue,
@@ -175,13 +201,14 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
           : null,
       calculatedAt: lastFilteredDate,
     };
-  }, [filteredData, selectedIntervalCode, quoteHistory, totalGainAmount, totalGainPercent]);
+  }, [filteredData, isAllTime, quoteHistory, totalGainAmount, totalGainPercent]);
 
   const handleIntervalSelect = (
     code: TimePeriod,
     description: string,
     range: DateRange | undefined,
   ) => {
+    setCustomRange(null);
     setSelectedIntervalCode(code);
     setSelectedIntervalDesc(description);
     setDateRange(range);
@@ -279,8 +306,17 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
           </div>
         </CardHeader>
         <CardContent className="relative flex-1 p-0">
+          {customRange && (
+            <SelectedRangeChip
+              from={customRange.from}
+              to={customRange.to}
+              onClear={clearCustomRange}
+              className="absolute end-3 top-2 z-10"
+            />
+          )}
           <HistoryChart
             data={chartData}
+            onSelectRange={handleRangeSelect}
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
@@ -292,7 +328,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
             onIntervalSelect={handleIntervalSelect}
             className="absolute bottom-2 left-1/2 -translate-x-1/2 transform"
             isLoading={syncMarketDataMutation.isPending}
-            defaultValue="3M"
+            value={customRange ? null : selectedIntervalCode}
           />
         </CardContent>
       </Card>
