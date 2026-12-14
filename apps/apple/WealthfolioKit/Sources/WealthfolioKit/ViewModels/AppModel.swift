@@ -142,6 +142,12 @@ public final class AppModel {
         _ = try? await core.refreshPortfolio(syncMarketData: true, forceFull: false)
     }
 
+    /// Works the whole valuation history out again, after a price sync.
+    public func rebuildHistory() async {
+        guard let core else { return }
+        _ = try? await core.refreshPortfolio(syncMarketData: true, forceFull: true)
+    }
+
     public func refreshInBackground() {
         Task { await refresh() }
     }

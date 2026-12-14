@@ -31,4 +31,16 @@ import Testing
         let instant = try #require(CalendarDay(instant: "2025-03-31T20:00:00+00:00", in: tokyo))
         #expect(instant.isoString == "2025-04-01")
     }
+
+    @Test func compactAmountsShortenAsTheWebDoes() {
+        #expect(formatter.compactAmount(1_123_456, currency: "USD") == "$1.12M")
+        #expect(formatter.compactAmount(Decimal(string: "39016.3"), currency: "USD") == "$39K")
+        #expect(formatter.compactAmount(8_600, currency: "USD", signed: true) == "+$8.6K")
+        #expect(formatter.compactAmount(-320, currency: "USD") == "-$320")
+        let hidden = ValueFormatter(locale: Locale(identifier: "en_US"), hidesAmounts: true)
+        #expect(hidden.compactAmount(10, currency: "USD") == ValueFormatter.maskedAmount)
+        #expect(hidden.compactNumber(10) == ValueFormatter.maskedAmount)
+        #expect(hidden.wholeAmount(10, currency: "USD") == ValueFormatter.maskedAmount)
+        #expect(hidden.attributedAmount(10, currency: "USD") == nil)
+    }
 }

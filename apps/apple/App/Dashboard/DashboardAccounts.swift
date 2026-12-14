@@ -2,89 +2,158 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-/// The web dashboard's accounts list (`accounts-summary.tsx`): grouped
-/// accounts as one card each that opens to list them, then accounts without
-/// a group; or every account on its own, switched by the button beside the
-/// title.
-struct DashboardAccountsSection: View {
-    let snapshot: DashboardSnapshot
-    @State private var grouped = true
+/// The accounts list (`accounts-summary.tsx`): grouped accounts as one card
+/// each that opens to list them, then accounts without a group; or every
+/// account on its own, switched by the button beside the title.
+struct DashboardAccounts: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: InvestmentsModel
+    let period: PortfolioPeriod
+    @AppStorage("dashboard-accounts-grouped") private var grouped = true
     @State private var expanded: Set<String> = []
-
-    private var baseCurrency: String { snapshot.valuation.baseCurrency }
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
-                Text(L10n.t("dashboard:accounts"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.foreground)
-                Spacer()
-                Button {
-                    withAnimation(.snappy) { grouped.toggle() }
-                } label: {
-                    PhIcon(grouped ? "ph-list-bullets" : "ph-stack", size: 16)
-                        .foregroundStyle(Theme.mutedForeground)
-                        .frame(width: 32, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(grouped ? L10n.t("dashboard:switch_to_list_view") : L10n.t("dashboard:switch_to_group_view"))
-                .accessibilityLabel(grouped ? L10n.t("dashboard:list_view") : L10n.t("dashboard:group_view"))
+            CardTitle(L10n.t("dashboard:accounts")) {
+                if model.valuation.value != nil { groupToggle }
             }
-            if grouped {
-                ForEach(snapshot.groups) { group in
-                    groupCard(group)
-                }
-                ForEach(snapshot.ungrouped) { row in
-                    accountCard(row)
-                }
+            if let message = model.returns.errorMessage {
+                PartError(
+                    title: L10n.t("dashboard:summary.failed_to_load_performance"),
+                    message: "\(message)\n\(L10n.t("dashboard:summary.values_without_returns"))"
+                ) { app.noteLocalChange() }
+            }
+            if let valuation = model.valuation.value {
+                list(AccountList(valuation))
+            } else if let message = model.valuation.errorMessage {
+                PartError(title: L10n.t("dashboard:summary.failed_to_load"), message: message) { app.noteLocalChange() }
             } else {
-                ForEach(snapshot.accounts) { row in
-                    accountCard(row)
-                }
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 140)
+                    .card()
             }
+        }
+        .opacity(model.valuation.isStale ? 0.5 : 1)
+        .task(id: TaskKey(version: app.dataVersion, period: period, request: request)) {
+            guard let core = app.core, let request else { return }
+            await model.returns.load(request, period: period, version: app.dataVersion, core: core)
         }
     }
 
-    private func groupCard(_ group: DashboardAccountGroup) -> some View {
+    private struct TaskKey: Equatable {
+        let version: Int
+        let period: PortfolioPeriod
+        let request: AccountReturnsModel.Request?
+    }
+
+    /// The returns the rows on screen need: an account inside a closed group
+    /// waits until the group opens.
+    private var request: AccountReturnsModel.Request? {
+        guard let valuation = model.valuation.value else { return nil }
+        let list = AccountList(valuation)
+        guard grouped else {
+            return .init(accountIds: Set(list.all.map(\.id)), groups: [])
+        }
+        let nested = list.groups.filter { expanded.contains($0.name) }.flatMap(\.rows)
+        return .init(
+            accountIds: Set((list.ungrouped + nested).map(\.id)),
+            groups: Set(list.groups.map(\.value.accountIds))
+        )
+    }
+
+    private var groupToggle: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy) { grouped.toggle() }
+        } label: {
+            PhIcon(grouped ? "ph-list-bullets" : "ph-stack", size: 16)
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 36, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(grouped ? L10n.t("dashboard:switch_to_list_view") : L10n.t("dashboard:switch_to_group_view"))
+        .accessibilityLabel(grouped ? L10n.t("dashboard:switch_to_list_view") : L10n.t("dashboard:switch_to_group_view"))
+        .sensoryFeedback(.selection, trigger: grouped)
+    }
+
+    @ViewBuilder private func list(_ list: AccountList) -> some View {
+        if list.all.isEmpty {
+            empty
+        } else if grouped {
+            ForEach(list.groups, id: \.name) { groupCard($0) }
+            ForEach(list.ungrouped) { accountCard($0) }
+        } else {
+            ForEach(list.all) { accountCard($0) }
+        }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 8) {
+            if model.portfolioId == nil {
+                Text(L10n.t("dashboard:no_accounts_found"))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                NavigationLink(L10n.t("dashboard:add_first_account")) { AccountsView() }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            } else {
+                Text(L10n.t("dashboard:portfolio_filter.empty"))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 80)
+        .card()
+    }
+
+    private func groupCard(_ group: AccountList.Group) -> some View {
         let isExpanded = expanded.contains(group.name)
+        let report = model.returns.groups[group.value.accountIds]
         return VStack(spacing: 0) {
             Button {
-                withAnimation(.snappy) {
+                withAnimation(reduceMotion ? nil : .snappy) {
                     if isExpanded { expanded.remove(group.name) } else { expanded.insert(group.name) }
                 }
             } label: {
                 AccountSummaryRow(
                     name: group.name,
-                    detail: L10n.plural("dashboard:accounts_count", count: group.accounts.count),
-                    value: group.value.totalValue,
-                    currency: group.value.baseCurrency,
-                    performance: group.performance
+                    detail: L10n.plural("dashboard:accounts_count", count: group.rows.count),
+                    value: group.value.valueStatus == .complete ? group.value.totalValue : nil,
+                    currency: app.baseCurrency,
+                    gain: report?.gain,
+                    presented: report?.presentedReturn,
+                    isLoading: report == nil && model.returns.errorMessage == nil,
+                    isNested: false,
+                    warning: warning(
+                        report, value: group.value.totalValue,
+                        tracksHoldings: group.rows.allSatisfy { $0.account.trackingMode == .holdings }
+                    )
                 ) {
                     PhIcon("ph-caret-down", size: 13)
                         .foregroundStyle(Theme.mutedForeground)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.vertical, 14)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(isExpanded ? .isSelected : [])
+            .accessibilityValue(L10n.t(isExpanded ? "native:expanded" : "native:collapsed"))
 
             if isExpanded {
-                Divider().overlay(Theme.border)
-                ForEach(group.accounts) { row in
+                Hairline()
+                ForEach(group.rows) { row in
                     NavigationLink {
                         AccountDetailView(accountId: row.account.id)
                     } label: {
-                        accountRow(row)
+                        accountRow(row, isNested: true)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if row.id != group.accounts.last?.id {
-                        Divider().overlay(Theme.border).padding(.leading, 20)
+                    if row.id != group.rows.last?.id {
+                        Hairline().padding(.leading, 20)
                     }
                 }
             }
@@ -92,74 +161,173 @@ struct DashboardAccountsSection: View {
         .card(padding: 0)
     }
 
-    private func accountCard(_ row: DashboardAccountRow) -> some View {
+    private func accountCard(_ row: AccountList.Row) -> some View {
         NavigationLink {
             AccountDetailView(accountId: row.account.id)
         } label: {
-            accountRow(row)
+            accountRow(row, isNested: false)
                 .card(padding: 0)
         }
         .buttonStyle(.plain)
     }
 
-    /// An account in its own currency when that differs from the base, as
-    /// the web shows it.
-    private func accountRow(_ row: DashboardAccountRow) -> some View {
-        let ownCurrency = row.value.map { $0.accountCurrency != baseCurrency } ?? false
+    /// An account in its own currency when that differs from the base.
+    private func accountRow(_ row: AccountList.Row, isNested: Bool) -> some View {
+        let value = row.value
+        let usesOwnCurrency = row.account.currency != app.baseCurrency
+        let report = model.returns.accounts[row.id]
         return AccountSummaryRow(
             name: row.account.name,
-            detail: ownCurrency ? row.account.currency : baseCurrency,
-            value: ownCurrency ? row.value?.totalValue : row.value?.totalValueBase,
-            currency: ownCurrency ? row.account.currency : baseCurrency,
-            performance: row.performance
+            detail: usesOwnCurrency ? row.account.currency : app.baseCurrency,
+            value: usesOwnCurrency
+                ? value.flatMap { $0.accountValueStatus == .complete ? $0.totalValue : nil }
+                : value.flatMap { $0.valueStatus == .complete ? $0.totalValueBase : nil },
+            currency: usesOwnCurrency ? row.account.currency : app.baseCurrency,
+            gain: usesOwnCurrency
+                ? report?.gain.flatMap { gain in value.flatMap { baseAmountInAccountCurrency(amount: gain, value: $0) } }
+                : report?.gain,
+            presented: report?.presentedReturn,
+            isLoading: report == nil && model.returns.errorMessage == nil,
+            isNested: isNested,
+            warning: warning(
+                report, value: value?.totalValueBase ?? 0, tracksHoldings: row.account.trackingMode == .holdings
+            )
         ) {
             PhIcon("ph-caret-right", size: 12)
                 .foregroundStyle(Theme.mutedForeground.opacity(0.6))
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
+    }
+
+    /// There is a gain but no return to go with it.
+    private func warning(_ report: PerformanceReport?, value: Decimal, tracksHoldings: Bool) -> String? {
+        guard let report, value > 0, report.presentedReturn == nil, let gain = report.gain, gain != 0 else { return nil }
+        return L10n.t(
+            tracksHoldings
+                ? "dashboard:summary.return_unavailable_holdings"
+                : "dashboard:summary.return_unavailable_activity"
+        )
     }
 }
 
-/// Name and detail on the leading side; value and period gain on the
-/// trailing side, then a chevron.
+/// The accounts in the order the list shows them, largest first.
+private struct AccountList {
+    struct Row: Identifiable {
+        let account: AccountRecord
+        let value: CurrentAccountValue?
+        var id: String { account.id }
+    }
+
+    struct Group {
+        let name: String
+        let value: AccountGroupValue
+        let rows: [Row]
+    }
+
+    let all: [Row]
+    let groups: [Group]
+    let ungrouped: [Row]
+
+    init(_ dashboard: DashboardValuation) {
+        let values = Dictionary(dashboard.valuation.accounts.map { ($0.accountId, $0) }) { $1 }
+        let rows = dashboard.accounts
+            .filter(\.isActive)
+            .map { Row(account: $0, value: values[$0.id]) }
+            .sorted { ($0.value?.totalValueBase ?? 0) > ($1.value?.totalValueBase ?? 0) }
+        all = rows
+        groups = dashboard.groups.compactMap { group in
+            let members = rows.filter { $0.account.group == group.name }
+            return members.isEmpty ? nil : Group(name: group.name, value: group, rows: members)
+        }
+        let grouped = Set(groups.map(\.name))
+        ungrouped = rows.filter { !grouped.contains($0.account.group ?? "") }
+    }
+}
+
+/// Name and detail on the leading side; value and period gain on the trailing
+/// side, then a chevron. The two sides stack when the text is large.
 private struct AccountSummaryRow<Accessory: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let detail: String
     let value: Decimal?
     let currency: String
-    let performance: PerformanceReport?
+    let gain: Decimal?
+    let presented: PresentedReturn?
+    let isLoading: Bool
+    let isNested: Bool
+    let warning: String?
     @ViewBuilder let accessory: () -> Accessory
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: name)
-                    .font(.headline)
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(1)
-                Text(verbatim: detail)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .lineLimit(1)
+        let isStacked = typeSize.isAccessibilitySize
+        HStack(spacing: 12) {
+            let layout = isStacked
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: name)
+                            .font(.headline)
+                            .foregroundStyle(Theme.foreground)
+                            .lineLimit(isStacked ? 2 : 1)
+                        if let warning {
+                            Circle()
+                                .fill(Theme.warning)
+                                .frame(width: 8, height: 8)
+                                .help(warning)
+                                .accessibilityLabel(warning)
+                        }
+                    }
+                    Text(verbatim: detail)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+                if !isStacked { Spacer(minLength: 8) }
+                VStack(alignment: isStacked ? .leading : .trailing, spacing: 4) {
+                    if let value {
+                        AmountText(value: value, currency: currency)
+                            .font(.headline)
+                            .foregroundStyle(Theme.foreground)
+                        period
+                            .font(.subheadline)
+                    } else {
+                        Text(L10n.t("performance:not_available"))
+                            .font(.headline)
+                            .foregroundStyle(Theme.foreground)
+                    }
+                }
+                .layoutPriority(1)
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                AmountText(value: value, currency: currency)
-                    .font(.headline)
-                    .foregroundStyle(Theme.foreground)
-                GainText(
-                    amount: performance?.gain,
-                    percent: performance?.presentedReturn?.value,
-                    currency: performance?.currency ?? currency,
-                    showsCurrency: false
-                )
-                .font(.subheadline)
-            }
-            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             accessory()
                 .frame(width: 16)
                 .accessibilityHidden(true)
+        }
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var period: some View {
+        // A gain of nothing says nothing on a card of its own.
+        let isZero = (gain ?? 0) == 0 && presented?.value == 0
+        if isLoading {
+            FigurePlaceholder(width: 100, height: 14)
+        } else if let presented, isNested || !isZero {
+            HStack(spacing: 6) {
+                GainText(amount: gain, percent: presented.value, currency: currency, showsCurrency: false)
+                if presented.isFallback {
+                    Text(Labels.returnShortName(presented.method))
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityLabel(Labels.returnName(presented.method))
+                }
+            }
+        } else if isNested {
+            Text(verbatim: "–").foregroundStyle(Theme.mutedForeground)
         }
     }
 }

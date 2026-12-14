@@ -2,214 +2,240 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-enum DashboardPage: Hashable {
-    case investments, netWorth, spending
+/// The raw values are the web's, which remembers the last page the same way.
+enum DashboardPage: String, Hashable {
+    case investments
+    case netWorth = "net-worth"
+    case spending
 }
 
-/// The web phone dashboard: Investments, Net Worth and Spending side by side,
-/// switched by swiping or by the pill in the header.
+/// Investments, Net Worth and, when it is turned on, Spending side by side,
+/// switched by swiping or by the pill in the header. The three share a period.
 struct DashboardView: View {
     @Environment(AppModel.self) private var app
-    @State private var page: DashboardPage = .investments
-    @State private var netWorth = NetWorthModel()
 
     var body: some View {
-        PagedView(selection: $page) {
-            InvestmentsDashboard().tag(DashboardPage.investments)
-            NetWorthDashboard(model: netWorth).tag(DashboardPage.netWorth)
-            NotInNativeView(title: L10n.t("dashboard:tabs.spending"), image: "ph-hand-coins")
-                .tag(DashboardPage.spending)
+        if let core = app.core {
+            DashboardPages(core: core)
+        }
+    }
+}
+
+private struct DashboardPages: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+    let core: any WealthfolioCoreProtocol
+    @AppStorage("dashboard-tab") private var page: DashboardPage = .investments
+    @AppStorage("spending-compare") private var comparesSpending = false
+    @State private var periods: DashboardPeriodModel
+    @State private var investments = InvestmentsModel()
+    @State private var netWorth = NetWorthModel()
+    @State private var spending = SpendingModel()
+    @State private var addsTransaction = false
+
+    init(core: any WealthfolioCoreProtocol) {
+        self.core = core
+        _periods = State(initialValue: DashboardPeriodModel(core: core))
+    }
+
+    private var showsSpending: Bool { spending.isEnabled == true }
+
+    /// The page on screen: Investments when the saved one is turned off.
+    private var selection: Binding<DashboardPage> {
+        Binding {
+            page == .spending && !showsSpending ? .investments : page
+        } set: {
+            page = $0
+        }
+    }
+
+    var body: some View {
+        Group {
+            // Which pages there are comes first, so the last one seen opens
+            // without passing through another.
+            if spending.isEnabled == nil {
+                PageBackground()
+            } else {
+                pagedView
+            }
         }
         .navigationTitle(L10n.t("dashboard:title"))
         .toolbarTitleDisplayMode(.inline)
-        // Net Worth loads with the dashboard, not when its page first shows:
-        // a page that swaps its spinner for content mid-swipe stops the swipe
-        // short of its page.
-        .task(id: TaskKey(version: app.dataVersion, period: netWorth.period)) {
-            guard let core = app.core else { return }
-            await netWorth.load(core: core)
-        }
         .toolbar {
-            PageSwitcherItem(
-                options: [
-                    (DashboardPage.investments, L10n.t("dashboard:tabs.investments"), "ph-trend-up"),
-                    (DashboardPage.netWorth, L10n.t("dashboard:tabs.net_worth"), "ph-wallet"),
-                    (DashboardPage.spending, L10n.t("dashboard:tabs.spending"), "ph-hand-coins"),
-                ],
-                selection: $page
-            )
+            PageSwitcherItem(options: pages, selection: selection)
+            // A Mac's pill is at the leading edge: keep these at the trailing one.
+            #if os(macOS)
+            ToolbarSpacer(.flexible)
+            #endif
+            if selection.wrappedValue == .investments, !(investments.portfolios.value ?? []).isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    PortfolioFilterMenu(model: investments)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { actions }
         }
+        .sheet(isPresented: $addsTransaction) {
+            NavigationStack {
+                ActivityFormView(existing: nil) { app.noteLocalChange() }
+            }
+        }
+        .alert(L10n.t("dashboard:portfolio_filter.unavailable"), isPresented: Bindable(investments).lostPortfolio) {}
+        // Every page loads with the dashboard, not when it first shows: a page
+        // that swaps its spinner for content mid-swipe stops the swipe short.
+        .task(id: app.dataVersion) {
+            periods.refresh()
+            async let portfolios: Void = investments.loadPortfolios(core: core)
+            async let goals: Void = investments.loadGoals(core: core)
+            async let summary: Void = netWorth.loadSummary(core: core)
+            async let setting: Void = spending.loadSetting(core: core)
+            _ = await (portfolios, goals, summary, setting)
+        }
+        .task(id: Scoped(app.dataVersion, investments.portfolioId)) {
+            async let valuation: Void = investments.loadValuation(core: core)
+            async let holdings: Void = investments.loadHoldings(core: core)
+            _ = await (valuation, holdings)
+        }
+        .task(id: Scoped(app.dataVersion, investments.portfolioId, periods.investments)) {
+            await investments.load(period: periods.investments, core: core)
+        }
+        .task(id: Scoped(app.dataVersion, nil, periods.netWorth)) {
+            await netWorth.load(period: periods.netWorth, core: core)
+        }
+        .task(id: SpendingScope(version: app.dataVersion, isEnabled: showsSpending, period: periods.spending)) {
+            guard showsSpending else { return }
+            await spending.load(period: periods.spending, core: core)
+        }
+        .task(id: BudgetScope(
+            version: app.dataVersion,
+            isEnabled: showsSpending,
+            month: spending.budgetMonth(for: periods.spending)
+        )) {
+            guard showsSpending else { return }
+            await spending.loadBudget(month: spending.budgetMonth(for: periods.spending), core: core)
+        }
+        .onChange(of: periods.spending) { spending.pick(month: nil) }
+        // The app may come back on another day.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { periods.refresh() }
+        }
+    }
+
+    private var pagedView: some View {
+        PagedView(selection: selection) {
+            InvestmentsPage(model: investments, periods: periods).tag(DashboardPage.investments)
+            NetWorthPage(model: netWorth, periods: periods).tag(DashboardPage.netWorth)
+            if showsSpending {
+                SpendingPage(model: spending, periods: periods, compares: comparesSpending)
+                    .tag(DashboardPage.spending)
+            }
+        }
+    }
+
+    private var pages: [(value: DashboardPage, label: String, icon: String)] {
+        var pages = [
+            (DashboardPage.investments, L10n.t("dashboard:tabs.investments"), "ph-trend-up"),
+            (DashboardPage.netWorth, L10n.t("dashboard:tabs.net_worth"), "ph-wallet"),
+        ]
+        if showsSpending {
+            pages.append((.spending, L10n.t("dashboard:tabs.spending"), "ph-hand-coins"))
+        }
+        return pages
+    }
+
+    /// The page's actions. Broker and device sync, the health center and adding
+    /// assets are left out until this app has them.
+    private var actions: some View {
+        Menu {
+            if selection.wrappedValue == .spending {
+                Toggle(isOn: $comparesSpending) {
+                    Label(L10n.t("spending:tabContent.comparePriorPeriod"), ph: "ph-chart-bar", size: 18)
+                }
+            }
+            if selection.wrappedValue != .netWorth {
+                Button { addsTransaction = true } label: {
+                    Label(L10n.t("common:component.add_transaction"), ph: "ph-plus", size: 18)
+                }
+            }
+            Section(asOf ?? "") {
+                Button { Task { await app.refresh() } } label: {
+                    Label(
+                        L10n.t(app.isUpdating ? "dashboard:update.updating_quotes" : "dashboard:actions.update_prices"),
+                        ph: "ph-arrows-clockwise",
+                        size: 18
+                    )
+                }
+                if selection.wrappedValue == .investments {
+                    Button { Task { await app.rebuildHistory() } } label: {
+                        Label(L10n.t("dashboard:actions.rebuild_full_history"), ph: "ph-clock-counter-clockwise", size: 18)
+                    }
+                }
+            }
+            .disabled(app.isUpdating)
+        } label: {
+            PhIcon("ph-dots-three-vertical", size: 18)
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(L10n.t("common:layout.more_options"))
+        .help(L10n.t("common:layout.more_options"))
+    }
+
+    /// When the value on screen was last worked out.
+    private var asOf: String? {
+        guard let instant = investments.valuation.value?.valuation.sourceDataAsOf,
+              let text = app.formatter.dateTime(instant: instant, in: app.timeZone)
+        else { return nil }
+        return "\(L10n.t("dashboard:update.as_of")) \(text)"
+    }
+
+    private struct Scoped: Equatable {
+        let version: Int
+        let portfolioId: String?
+        let period: PortfolioPeriod?
+
+        init(_ version: Int, _ portfolioId: String?, _ period: PortfolioPeriod? = nil) {
+            self.version = version
+            self.portfolioId = portfolioId
+            self.period = period
+        }
+    }
+
+    private struct SpendingScope: Equatable {
+        let version: Int
+        let isEnabled: Bool
+        let period: SpendingPeriod
+    }
+
+    private struct BudgetScope: Equatable {
+        let version: Int
+        let isEnabled: Bool
+        let month: String
     }
 }
 
-private struct TaskKey: Equatable {
-    let version: Int
-    let period: ChartPeriod
-}
-
-/// Total value, period gain and return, value history, accounts; with room,
-/// as in the desktop app, accounts and the largest holdings side by side
-/// under the chart.
-struct InvestmentsDashboard: View {
-    @Environment(AppModel.self) private var app
-    @State private var model = DashboardModel()
-    @State private var size: CGSize = .zero
-    @State private var headerHeight: CGFloat = 0
-
-    /// The web switches to two columns once its content area, inside its
-    /// 40-point margins, fits 53rem.
-    private var isWide: Bool { size.width >= 848 + 80 }
-
-    /// The wash runs from the chart to at least the foot of the page.
-    private var washHeight: CGFloat { size.height - headerHeight }
+/// Limits Investments to a saved portfolio.
+private struct PortfolioFilterMenu: View {
+    let model: InvestmentsModel
 
     var body: some View {
-        content
-            .background(PageBackground())
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .refreshable { await app.refresh() }
-            .task(id: TaskKey(version: app.dataVersion, period: model.period)) {
-                guard let core = app.core else { return }
-                await model.load(core: core)
-            }
-    }
-
-    private struct TaskKey: Equatable {
-        let version: Int
-        let period: ChartPeriod
-    }
-
-    @ViewBuilder private var content: some View {
-        @Bindable var model = model
-        LoadStateView(state: model.state, retry: reload) { snapshot in
-            ScrollView {
-                if isWide {
-                    wide(snapshot, period: $model.period)
-                } else {
-                    compact(snapshot, period: $model.period)
+        Menu {
+            Picker(
+                L10n.t("dashboard:portfolio_filter.choose"),
+                selection: Binding { model.portfolioId } set: { model.select(portfolioId: $0) }
+            ) {
+                Text(L10n.t("common:component.all_accounts")).tag(String?.none)
+                ForEach(model.portfolios.value ?? [], id: \.id) { portfolio in
+                    Text(verbatim: portfolio.name).tag(Optional(portfolio.id))
                 }
             }
+            .pickerStyle(.inline)
+        } label: {
+            PhIcon("ph-funnel", size: 18)
+                .foregroundStyle(model.portfolioId == nil ? Theme.foreground : Theme.investments)
         }
-    }
-
-    private func compact(_ snapshot: DashboardSnapshot, period: Binding<ChartPeriod>) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header(snapshot)
-                .padding(.horizontal, Theme.pageInset)
-                .padding(.top, 8)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 12) {
-                    chart(snapshot)
-                        .frame(height: 240)
-                    PeriodPicker(period: period)
-                        .padding(.horizontal, Theme.pageInset)
-                }
-                .padding(.top, 12)
-                .padding(.bottom, 40)
-
-                accounts(snapshot)
-                    .padding(.horizontal, Theme.pageInset)
-                    .padding(.bottom, 24)
-            }
-            .dashboardWash(snapshot.valuation.totalValue < 0 ? Theme.loss : Theme.gain, minHeight: washHeight)
-        }
-    }
-
-    /// The desktop layout: a wider chart, the period chips centred under it,
-    /// then accounts beside holdings, all over a wash rising from the foot.
-    private func wide(_ snapshot: DashboardSnapshot, period: Binding<ChartPeriod>) -> some View {
-        let columns = size.width - 80 - 48
-        let side = max(384, columns / 3)
-        return VStack(alignment: .leading, spacing: 0) {
-            header(snapshot)
-                .padding(.horizontal, 32)
-                .padding(.top, 8)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-
-            VStack(spacing: 0) {
-                chart(snapshot)
-                    .frame(height: 260)
-                PeriodPicker(period: period)
-                    .frame(maxWidth: 560)
-                    .padding(.top, 8)
-
-                HStack(alignment: .top, spacing: 48) {
-                    accounts(snapshot)
-                        .frame(width: columns - side)
-                    TopHoldingsCard()
-                        .frame(width: side)
-                }
-                .padding(.horizontal, 40)
-                .padding(.top, 48)
-                .padding(.bottom, 32)
-            }
-            .padding(.top, 12)
-            .dashboardWash(snapshot.valuation.totalValue < 0 ? Theme.loss : Theme.gain, minHeight: washHeight)
-        }
-    }
-
-    private func chart(_ snapshot: DashboardSnapshot) -> some View {
-        ValueChart(
-            points: snapshot.history.chartPoints,
-            format: { app.formatter.compactAmount($0, currency: snapshot.valuation.baseCurrency) },
-            tooltipFormat: { app.formatter.amount($0, currency: snapshot.valuation.baseCurrency) }
-        )
-    }
-
-    private func header(_ snapshot: DashboardSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Eyebrow("\(L10n.t("dashboard:tabs.investments")) · \(L10n.t("ui:interval.\(Labels.period(model.period))"))")
-            HStack(spacing: 6) {
-                AmountText(value: snapshot.valuation.totalValue, currency: snapshot.valuation.baseCurrency)
-                    .font(.system(size: 36, weight: .regular))
-                    .tracking(-0.5)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                InlinePrivacyToggle()
-            }
-            GainText(
-                amount: snapshot.performance.gain,
-                percent: snapshot.performance.presentedReturn?.value,
-                currency: snapshot.valuation.baseCurrency,
-                showsCurrency: false
-            )
-            .font(.subheadline)
-            if snapshot.valuation.valueStatus != .complete {
-                Label(L10n.t("native:incomplete_accounts"), ph: "ph-warning-circle", size: 14)
-                    .font(.caption)
-                    .foregroundStyle(Theme.warning)
-            }
-            if app.isUpdating {
-                Label(L10n.t("native:syncing"), ph: "ph-arrows-clockwise", size: 14)
-                    .font(.caption)
-                    .foregroundStyle(Theme.mutedForeground)
-            }
-        }
-    }
-
-    @ViewBuilder private func accounts(_ snapshot: DashboardSnapshot) -> some View {
-        if snapshot.accounts.isEmpty {
-            ContentUnavailableView {
-                EmptyStateLabel(L10n.t("native:no_accounts_title"), icon: "ph-bank")
-            } description: {
-                Text(L10n.t("native:no_accounts_message"))
-            } actions: {
-                NavigationLink(L10n.t("native:add_account")) { AccountsView() }
-                    .buttonStyle(.glassProminent)
-                    .foregroundStyle(Theme.primaryForeground)
-            }
-            .card()
-        } else {
-            DashboardAccountsSection(snapshot: snapshot)
-        }
-    }
-
-    private func reload() {
-        Task {
-            guard let core = app.core else { return }
-            await model.load(core: core)
-        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(L10n.t("dashboard:portfolio_filter.choose"))
+        .accessibilityValue(model.portfolio?.name ?? L10n.t("common:component.all_accounts"))
+        .help(L10n.t("dashboard:portfolio_filter.choose"))
+        .sensoryFeedback(.selection, trigger: model.portfolioId)
     }
 }

@@ -20,14 +20,39 @@ enum Theme {
     static let primaryForeground = Color(light: 0xFFFFFF, dark: 0x0B0B0B)
     static let gain = Color(light: 0x357941, dark: 0x86C09C)
     static let loss = Color(light: 0xB3261E, dark: 0xF08A7E)
-    /// The net-worth line and wash: the web Classic theme's `--net-worth`
-    /// gold, neither gain nor loss.
-    static let netWorth = Color(light: 0xAD8301, dark: 0xD0A215)
+    /// The value chart and wash of each dashboard page. Investments turns to
+    /// `loss` below zero.
+    static let investments = Color(light: 0x357941, dark: 0x86C09C)
+    static let netWorth = Color(light: 0xAA8C3E, dark: 0xD4B66A)
+    static let spending = chart1
     static let warning = Color(light: 0x8A5A12, dark: 0xE8B262)
     /// Statuses and errors. Gain and loss share these hues today but are kept
     /// apart, as on the web, so a red-up gain setting can swap only them.
     static let success = Color(light: 0x357941, dark: 0x86C09C)
     static let destructive = Color(light: 0xB3261E, dark: 0xF08A7E)
+    static let muted = Color(light: 0xECECEC, dark: 0x202022)
+    static let info = Color(light: 0x5B3FC4, dark: 0xB3A3F7)
+    /// Tooltips and popovers, over cards.
+    static let popover = Color(light: 0xFFFFFF, dark: 0x212123)
+
+    /// Money moved to savings in Spending's figures.
+    static let saving = Color(light: 0x6B8E54, dark: 0x6B8E54)
+    /// Spending's bars, top to bottom.
+    static let spendingBar = [chart1.opacity(0.95), chart4.opacity(0.7)]
+
+    /// The chart palette, in order.
+    static let chart1 = Color(light: 0x4F6B92, dark: 0x8EA6CF)
+    static let chart2 = Color(light: 0xB89A4C, dark: 0xD4B66A)
+    static let chart3 = Color(light: 0x8E7CB3, dark: 0xB2A3D9)
+    static let chart4 = Color(light: 0x7B96C9, dark: 0xA8BEE8)
+    static let chart5 = Color(light: 0xB74583, dark: 0xDB7FAE)
+    static let chart6 = Color(light: 0x2F4F73, dark: 0x5F80B0)
+    static let chart7 = Color(light: 0xD2B98A, dark: 0xE8D3A6)
+    static let chart8 = Color(light: 0x9C998E, dark: 0xA8A59B)
+    static let chart9 = Color(light: 0xB3A2CC, dark: 0xCDBFE8)
+    static let chartStone = Color(light: 0xCFCCC6, dark: 0x5A5650)
+    static let chart = [chart1, chart2, chart3, chart4, chart5, chart6, chart7, chart8, chart9]
+
     /// The segmented control's glass thumb.
     static let thumb = Color(light: 0xFFFFFF, dark: 0x2C2C30)
 
@@ -36,6 +61,14 @@ enum Theme {
 }
 
 extension Color {
+    /// A colour the user gave a category ("#4385be"); `nil` for other values.
+    init?(stored: String?) {
+        guard let stored, stored.hasPrefix("#"), stored.count == 7,
+              let rgb = UInt32(stored.dropFirst(), radix: 16)
+        else { return nil }
+        self.init(light: rgb, dark: rgb)
+    }
+
     /// A color that follows the light or dark appearance.
     init(light: UInt32, dark: UInt32) {
         #if canImport(UIKit)
@@ -137,6 +170,38 @@ struct Eyebrow: View {
     }
 }
 
+/// A dashboard card's title, with what sits at its trailing edge.
+struct CardTitle<Trailing: View>: View {
+    let text: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(_ text: String, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        self.text = text
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: text)
+                .font(.subheadline.weight(.semibold))
+                .tracking(-0.3)
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .frame(minHeight: 28)
+    }
+}
+
+/// The thin line between a card's rows.
+struct Hairline: View {
+    var body: some View {
+        Rectangle().fill(Theme.border).frame(height: 0.5)
+    }
+}
+
 /// A section title above cards ("Accounts").
 struct SectionTitle: View {
     let text: String
@@ -160,7 +225,13 @@ struct SectionTitle: View {
 struct ChipPicker<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
+    /// Room beside each label; chips that fill a row need little.
+    var inset: CGFloat = 4
+    /// A chip's name for VoiceOver and the large content viewer, where its
+    /// label is an abbreviation.
+    var spoken: ((Value) -> String)?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var thumb
 
     var body: some View {
@@ -168,7 +239,7 @@ struct ChipPicker<Value: Hashable>: View {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { selection = option.value }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { selection = option.value }
                 } label: {
                     Text(verbatim: option.label)
                         .font(.footnote.weight(selected ? .semibold : .medium))
@@ -177,7 +248,7 @@ struct ChipPicker<Value: Hashable>: View {
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(selected ? Theme.foreground : Theme.mutedForeground)
                         .padding(.vertical, 7)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, inset)
                         .frame(maxWidth: .infinity)
                         .background {
                             if selected {
@@ -196,9 +267,13 @@ struct ChipPicker<Value: Hashable>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: spoken?(option.value) ?? option.label))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(verbatim: spoken?(option.value) ?? option.label) }
             }
         }
+        // Nine chips share one row: past this size they would not fit.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

@@ -36,6 +36,8 @@ SOURCE_LANGUAGE = "en"
 DEFAULT_NAMESPACES = [
     "common",
     "dashboard",
+    "spending",
+    "goals",
     "holdings",
     "asset",
     "account",
@@ -43,6 +45,7 @@ DEFAULT_NAMESPACES = [
     "performance",
     "insights",
     "settings",
+    "taxonomies",
     "onboarding",
     "ui",
 ]

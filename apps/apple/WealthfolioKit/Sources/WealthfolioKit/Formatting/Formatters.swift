@@ -37,20 +37,55 @@ public struct ValueFormatter: Sendable {
         )
     }
 
-    /// Short form for chart axes ("$12K").
-    public func compactAmount(_ value: Decimal, currency: String) -> String {
-        if hidesAmounts { return Self.maskedAmount }
+    /// The amount with its parts marked, so a large figure can draw its
+    /// decimals quieter; `nil` when there is nothing to mark.
+    public func attributedAmount(_ value: Decimal?, currency: String) -> AttributedString? {
+        guard let value, !hidesAmounts else { return nil }
         return value.formatted(
-            .currency(code: currency)
-                .notation(.compactName)
-                .precision(.significantDigits(1...3))
-                .rounded(rule: Self.rounding)
-                .locale(locale)
+            Decimal.FormatStyle.Currency(code: currency, locale: locale).rounded(rule: Self.rounding).attributed
         )
     }
 
-    /// `fraction` is 0.05 for 5%. Percentages are not hidden in privacy mode,
-    /// as on the web.
+    /// Short form ("$12.3K", "$1.56M"), with the web's decimals: none under a
+    /// thousand or from 100K, one between them, two from a million.
+    public func compactAmount(_ value: Decimal?, currency: String, signed: Bool = false) -> String {
+        guard let value else { return "–" }
+        if hidesAmounts { return Self.maskedAmount }
+        let style = Decimal.FormatStyle.Currency(code: currency, locale: locale)
+            .notation(.compactName)
+            .precision(.fractionLength(0...Self.compactDigits(value)))
+            .rounded(rule: Self.rounding)
+        return value.formatted(signed ? style.sign(strategy: .always(showZero: false)) : style)
+    }
+
+    /// Short form without the currency, for rows under a total that names it.
+    public func compactNumber(_ value: Decimal, signed: Bool = false) -> String {
+        if hidesAmounts { return Self.maskedAmount }
+        let style = Decimal.FormatStyle(locale: locale)
+            .notation(.compactName)
+            .precision(.fractionLength(0...Self.compactDigits(value)))
+            .rounded(rule: Self.rounding)
+        return value.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style)
+    }
+
+    private static func compactDigits(_ value: Decimal) -> Int {
+        switch abs(value) {
+        case 1_000_000...: 2
+        case 100_000...: 0
+        case 1_000...: 1
+        default: 0
+        }
+    }
+
+    /// Without decimals, for a figure read at a glance ("$1,124,244").
+    public func wholeAmount(_ value: Decimal?, currency: String) -> String {
+        guard let value else { return "–" }
+        if hidesAmounts { return Self.maskedAmount }
+        return value.formatted(
+            .currency(code: currency).precision(.fractionLength(0)).rounded(rule: Self.rounding).locale(locale)
+        )
+    }
+
     /// A signed amount without its currency, as the web shows gains beside
     /// a total that names it.
     public func signedNumber(_ value: Decimal?) -> String {
@@ -65,16 +100,62 @@ public struct ValueFormatter: Sendable {
         )
     }
 
-    public func percent(_ fraction: Decimal?, signed: Bool = true) -> String {
+    /// `fraction` is 0.05 for 5%. Percentages are not hidden in privacy mode,
+    /// as on the web.
+    public func percent(_ fraction: Decimal?, signed: Bool = true, digits: Int = 2) -> String {
         guard let fraction else { return "–" }
         let style = Decimal.FormatStyle.Percent(locale: locale)
-            .precision(.fractionLength(2))
+            .precision(.fractionLength(digits))
             .rounded(rule: Self.rounding)
         return fraction.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style)
     }
 
+    /// A multiple ("1.4"), for "1.4× your average".
+    public func multiple(_ value: Decimal, digits: Int = 1) -> String {
+        value.formatted(
+            .number.precision(.fractionLength(0...digits)).rounded(rule: Self.rounding).locale(locale)
+        )
+    }
+
+    /// The change of a net worth row: past 1,000% it reads as a multiple
+    /// ("12×"), from 100% without decimals.
+    public func changeRatio(_ ratio: Decimal) -> String {
+        let size = abs(ratio)
+        guard size >= 10 else { return percent(size, signed: false, digits: size >= 1 ? 0 : 1) }
+        let times = (1 + size).formatted(
+            .number.notation(.compactName).precision(.fractionLength(0...1)).rounded(rule: Self.rounding)
+                .locale(locale)
+        )
+        return "\(times)×"
+    }
+
     public func quantity(_ value: Decimal) -> String {
         value.formatted(.number.precision(.fractionLength(0...8)).locale(locale))
+    }
+
+    /// "Sep 14 – Dec 14, 2026".
+    public func dates(from: CalendarDay, to: CalendarDay) -> String {
+        guard from < to else { return date(from) }
+        var style = Date.IntervalFormatStyle(date: .abbreviated, time: .omitted, locale: locale)
+        style.timeZone = .gmt
+        return (from.date..<to.date).formatted(style)
+    }
+
+    /// A moment the core reports, in the settings timezone.
+    public func dateTime(instant: String, in timeZone: TimeZone) -> String? {
+        let parsed = (try? Date(instant, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+            ?? (try? Date(instant, strategy: .iso8601))
+        guard let parsed else { return nil }
+        var style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)
+        style.timeZone = timeZone
+        return parsed.formatted(style)
+    }
+
+    /// A day written from a template of its parts, such as month and day.
+    public func date(_ day: CalendarDay, parts: Date.FormatStyle) -> String {
+        var style = parts.locale(locale)
+        style.timeZone = .gmt
+        return day.date.formatted(style)
     }
 
     /// A calendar day in the formatting region's conventions.
@@ -122,6 +203,10 @@ public struct CalendarDay: Hashable, Comparable, Sendable {
         var format = Date.FormatStyle(date: style, time: .omitted).locale(locale)
         format.timeZone = Self.utc.timeZone
         return date.formatted(format)
+    }
+
+    public var previous: CalendarDay {
+        CalendarDay(date: date.addingTimeInterval(-86_400), in: Self.utc.timeZone)
     }
 
     /// Noon of this day in `timeZone`, for date pickers that show that zone.

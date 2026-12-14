@@ -6,12 +6,45 @@ import WealthfolioKit
 struct PagedView<Selection: Hashable, Content: View>: View {
     @Binding var selection: Selection
     @ViewBuilder let content: () -> Content
+    #if os(iOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible: Selection?
+    #endif
 
     var body: some View {
         #if os(iOS)
-        TabView(selection: $selection) { content() }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(PageBackground())
+        // Not a paged TabView: that keeps its pages between the bars, and
+        // these scroll under their glass.
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                Group(subviews: content()) { pages in
+                    ForEach(pages) { page in
+                        if let tag = page.containerValues.tag(for: Selection.self) {
+                            page
+                                .containerRelativeFrame(.horizontal)
+                                .accessibilityHidden(tag != selection)
+                                .id(tag)
+                        }
+                    }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $visible)
+        // Opens on the selected page: a position set before the pages have
+        // a size is dropped.
+        .onGeometryChange(for: Bool.self) { $0.size.width > 0 } action: { if $0 { visible = selection } }
+        .onChange(of: selection) { _, page in
+            guard visible != page else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { visible = page }
+        }
+        .onChange(of: visible) { _, page in
+            if let page { selection = page }
+        }
+        .scrollIndicators(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .background(PageBackground())
         #else
         // A Mac has no page style, and a TabView puts its own bar in the
         // toolbar: show the selected page, which the pill switches.
@@ -94,8 +127,9 @@ struct PageSwitcher<Value: Hashable>: View {
     }
 }
 
-/// The page pill in the toolbar: centred on a phone, leading on a Mac as the
-/// desktop app's header places it, without the toolbar's glass.
+/// The page pill in the toolbar, at the leading edge and without the toolbar's
+/// glass. The web centres it on a phone; here a page with two buttons leaves
+/// no room for that, and the pill would move from page to page.
 struct PageSwitcherItem<Value: Hashable>: ToolbarContent {
     let options: [(value: Value, label: String, icon: String)]
     @Binding var selection: Value
@@ -107,9 +141,12 @@ struct PageSwitcherItem<Value: Hashable>: ToolbarContent {
         }
         .sharedBackgroundVisibility(.hidden)
         #else
-        ToolbarItem(placement: .principal) {
+        ToolbarItem(placement: .topBarLeading) {
             PageSwitcher(options: options, selection: $selection)
         }
+        .sharedBackgroundVisibility(.hidden)
+        // The pill names the page.
+        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
         #endif
     }
 }
@@ -139,7 +176,14 @@ extension View {
     /// `minHeight` tall so the wash reaches the foot of a short page.
     func dashboardWash(_ color: Color, minHeight: CGFloat) -> some View {
         frame(maxWidth: .infinity, minHeight: max(0, minHeight), alignment: .top)
-            .background(DashboardWash(color: color))
+            .background {
+                // Its foot carries on under the tab bar and past the end of
+                // the scroll.
+                DashboardWash(color: color)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(color.opacity(0.3)).frame(height: 600).offset(y: 600)
+                    }
+            }
     }
 }
 

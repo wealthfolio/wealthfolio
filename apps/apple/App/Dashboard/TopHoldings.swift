@@ -7,35 +7,17 @@ import WealthfolioKit
 /// avatars. The filter menu picks the gain shown, the order and the name.
 struct TopHoldingsCard: View {
     @Environment(AppModel.self) private var app
-    @State private var model = HoldingsModel()
-    @AppStorage("dashboard-holdings-widget-performance-mode") private var mode: PerformanceMode = .pnl
-    @AppStorage("holdings-widget-sort-by") private var sortBy: SortBy = .value
+    let model: InvestmentsModel
+    @State private var addsTransaction = false
+    @AppStorage("dashboard-holdings-widget-performance-mode") private var mode: TopHoldings.Gain = .pnl
+    @AppStorage("holdings-widget-sort-by") private var sortBy: TopHoldings.Order = .value
     @AppStorage("holdings-widget-display-mode") private var display: Display = .symbol
 
     private static let maxShown = 7
     private static let maxAvatars = 5
 
-    enum PerformanceMode: String, CaseIterable {
-        case daily, unrealized, pnl, `return`
-    }
-
-    enum SortBy: String, CaseIterable {
-        case value, gain
-    }
-
     enum Display: String, CaseIterable {
         case symbol, name
-    }
-
-    /// Securities only: cash and alternative assets are left out, as on the web.
-    private var holdings: [HoldingRecord] {
-        let securities = (model.state.value?.holdings ?? []).filter { $0.holdingType == .security }
-        switch sortBy {
-        case .value:
-            return securities.sorted { ($0.marketValue.base ?? 0) > ($1.marketValue.base ?? 0) }
-        case .gain:
-            return securities.sorted { (gain(of: $0).amount ?? 0) > (gain(of: $1).amount ?? 0) }
-        }
     }
 
     var body: some View {
@@ -43,18 +25,15 @@ struct TopHoldingsCard: View {
             header
             content
         }
-        .task(id: app.dataVersion) {
-            guard let core = app.core else { return }
-            await model.load(core: core)
+        .sheet(isPresented: $addsTransaction) {
+            NavigationStack {
+                ActivityFormView(existing: nil) { app.noteLocalChange() }
+            }
         }
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Text(L10n.t("dashboard:holdings.title"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.foreground)
-            Spacer()
+        CardTitle(L10n.t("dashboard:holdings.title")) {
             filterMenu
             NavigationLink {
                 HoldingsView()
@@ -76,15 +55,15 @@ struct TopHoldingsCard: View {
     private var filterMenu: some View {
         Menu {
             Picker(L10n.t("dashboard:holdings.filter_show"), selection: $mode) {
-                Text(L10n.t("dashboard:holdings.perf_daily_change")).tag(PerformanceMode.daily)
-                Text(L10n.t("holdings:unrealized_pnl")).tag(PerformanceMode.unrealized)
-                Text(L10n.t("dashboard:holdings.perf_total_pnl")).tag(PerformanceMode.pnl)
-                Text(L10n.t("dashboard:holdings.perf_total_return")).tag(PerformanceMode.return)
+                Text(L10n.t("dashboard:holdings.perf_daily_change")).tag(TopHoldings.Gain.daily)
+                Text(L10n.t("holdings:unrealized_pnl")).tag(TopHoldings.Gain.unrealized)
+                Text(L10n.t("dashboard:holdings.perf_total_pnl")).tag(TopHoldings.Gain.pnl)
+                Text(L10n.t("dashboard:holdings.perf_total_return")).tag(TopHoldings.Gain.return)
             }
             .pickerStyle(.inline)
             Picker(L10n.t("dashboard:holdings.filter_sort_by"), selection: $sortBy) {
-                Text(L10n.t("dashboard:holdings.sort_total_value")).tag(SortBy.value)
-                Text(L10n.t("dashboard:holdings.sort_gain")).tag(SortBy.gain)
+                Text(L10n.t("dashboard:holdings.sort_total_value")).tag(TopHoldings.Order.value)
+                Text(L10n.t("dashboard:holdings.sort_gain")).tag(TopHoldings.Order.gain)
             }
             .pickerStyle(.inline)
             Picker(L10n.t("dashboard:holdings.filter_display"), selection: $display) {
@@ -106,20 +85,41 @@ struct TopHoldingsCard: View {
     }
 
     @ViewBuilder private var content: some View {
-        let all = holdings
-        // Eight fit as well as seven and a "+1 more" row.
-        let shown = all.count == Self.maxShown + 1 ? all : Array(all.prefix(Self.maxShown))
-        let rest = Array(all.dropFirst(shown.count))
-        if model.state.value == nil {
+        if let holdings = model.holdings.value {
+            if let notice = holdings.notice {
+                Text(L10n.t(notice == .unavailable ? "holdings:scope_unavailable" : "holdings:scope_updating"))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .card()
+            } else {
+                list(holdings.ordered(by: sortBy, gain: mode))
+                    .opacity(model.holdings.isStale ? 0.5 : 1)
+            }
+        } else if let message = model.holdings.errorMessage {
+            PartError(title: L10n.t("holdings:scope_unavailable"), message: message) { app.noteLocalChange() }
+        } else {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .card()
-        } else if all.isEmpty {
-            Text(L10n.t("dashboard:holdings.no_holdings"))
-                .font(.subheadline)
-                .foregroundStyle(Theme.mutedForeground)
-                .frame(maxWidth: .infinity, minHeight: 80)
-                .card()
+        }
+    }
+
+    @ViewBuilder private func list(_ all: [HoldingRecord]) -> some View {
+        // Eight fit as well as seven and a "+1 more" row.
+        let shown = all.count == Self.maxShown + 1 ? all : Array(all.prefix(Self.maxShown))
+        let rest = Array(all.dropFirst(shown.count))
+        if all.isEmpty {
+            VStack(spacing: 8) {
+                Text(L10n.t("dashboard:holdings.no_holdings"))
+                    .foregroundStyle(Theme.foreground)
+                Button(L10n.t("dashboard:holdings.add_first_transaction")) { addsTransaction = true }
+                    .buttonStyle(.plain)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 80)
+            .card()
         } else {
             VStack(spacing: 0) {
                 ForEach(shown, id: \.id) { holding in
@@ -129,9 +129,7 @@ struct TopHoldingsCard: View {
                         row(holding)
                     }
                     .buttonStyle(.plain)
-                    if holding.id != shown.last?.id || !rest.isEmpty {
-                        Divider().overlay(Theme.border)
-                    }
+                    if holding.id != shown.last?.id || !rest.isEmpty { Hairline() }
                 }
                 if !rest.isEmpty {
                     NavigationLink {
@@ -150,8 +148,9 @@ struct TopHoldingsCard: View {
 
     private func row(_ holding: HoldingRecord) -> some View {
         let symbol = Self.symbolLabel(holding)
-        let title = display == .name ? (holding.name?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? symbol : symbol
-        let gain = gain(of: holding)
+        let name = holding.name?.trimmingCharacters(in: .whitespaces) ?? ""
+        let title = display == .name && !name.isEmpty ? name : symbol
+        let gain = TopHoldings.gain(mode, of: holding)
         return HStack(spacing: 12) {
             HoldingAvatar(holding: holding)
                 .scaleEffect(0.8)
@@ -161,7 +160,7 @@ struct TopHoldingsCard: View {
                     .font(.headline)
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(1)
-                Text(verbatim: shares(holding.quantity))
+                Text(verbatim: holding.option.map(contract) ?? shares(holding.quantity))
                     .font(.subheadline)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
@@ -181,6 +180,7 @@ struct TopHoldingsCard: View {
         }
         .padding(.vertical, 14)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func moreRow(_ rest: [HoldingRecord]) -> some View {
@@ -207,14 +207,13 @@ struct TopHoldingsCard: View {
         .contentShape(Rectangle())
     }
 
-    /// The gain the filter shows, in the base currency.
-    private func gain(of holding: HoldingRecord) -> (amount: Decimal?, percent: Decimal?) {
-        switch mode {
-        case .daily: (holding.dayChange?.base, holding.dayChangePct)
-        case .unrealized: (holding.unrealizedGain?.base, holding.unrealizedGainPct)
-        case .pnl: (holding.totalGain?.base, holding.totalGainPct)
-        case .return: (holding.totalReturn?.base, holding.totalReturnPct)
-        }
+    /// "Jan 16, 2027 $150 CALL", under the underlying's symbol.
+    private func contract(_ option: OptionContract) -> String {
+        let strike = option.strike.formatted(
+            .number.precision(.fractionLength(0...4)).locale(app.formatter.locale)
+        )
+        return [app.formatter.date(CalendarDay(option.expiration)), strike, option.isCall ? "CALL" : "PUT"]
+            .joined(separator: " ")
     }
 
     private func shares(_ quantity: Decimal) -> String {
@@ -225,6 +224,7 @@ struct TopHoldingsCard: View {
 
     /// The ticker without its exchange suffix, as the web shows it.
     static func symbolLabel(_ holding: HoldingRecord) -> String {
+        if let option = holding.option { return option.underlying }
         guard let symbol = holding.symbol, !symbol.isEmpty else { return holding.name ?? holding.localCurrency }
         return symbol.split(separator: ".").first.map(String.init) ?? symbol
     }
