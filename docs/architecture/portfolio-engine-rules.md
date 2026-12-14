@@ -164,12 +164,12 @@ purchase still determines the gain. A further internal transfer preserves each
 lot's entry value for the measured scope. Units the sender lacked (R2.1) enter
 at the delivery quote even on the first day. If delivery closes an opposite
 position, only the unmatched units used in that cover realize the difference
-between book and delivery value. The lots and disposal records keep their
-book costs throughout. When the lot cost is in the account currency, compare it
-with delivery value in that currency and translate the price change at the
-period-end rate. The remaining base-currency change is FX. A sale releases both
-parts for the shares sold, so realized P&L includes the currency move since
-delivery (R3.3). Fixtures: EDGE-TXF-25, EDGE-CB-08, EDGE-CB-09, REG-1229.
+between book and delivery value. The lots and disposal records keep their book
+costs throughout. When the lot cost is in the account currency, compare it with
+delivery value in that currency and translate the price change at the period-end
+rate. The remaining base-currency change is FX. A sale releases both parts for
+the shares sold, so realized P&L includes the currency move since delivery
+(R3.3). Fixtures: EDGE-TXF-25, EDGE-CB-08, EDGE-CB-09, REG-1229.
 
 ## 4. Dated reads
 
