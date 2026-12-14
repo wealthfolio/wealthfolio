@@ -30,7 +30,9 @@ struct WealthfolioApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        // Named, so the Mac finds the window's saved size again: the name it
+        // makes up otherwise changes with every launch.
+        WindowGroup(id: "main") {
             RootView()
                 .preferredColorScheme(colorScheme)
                 .task { await app.start() }
@@ -46,6 +48,10 @@ struct WealthfolioApp: App {
                 app.refreshInBackground()
             }
         }
+        #if os(macOS)
+        // The desktop app's first size. The system remembers later ones.
+        .defaultSize(width: 1440, height: 960)
+        #endif
     }
 
     private var colorScheme: ColorScheme? {
