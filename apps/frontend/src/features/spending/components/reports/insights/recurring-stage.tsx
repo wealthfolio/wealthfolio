@@ -1091,7 +1091,7 @@ function DecisionRow({ series, note, pending, onConfirm, onDismiss, oneLine }: D
           <p dir="auto" className="truncate text-sm font-medium rtl:text-right">
             {payee.name}
           </p>
-          <p className="text-muted-foreground truncate text-xs">
+          <p className="text-muted-foreground text-xs">
             {[text.schedule({ ...series, nextDate: null }), note].filter(Boolean).join(" · ")}
           </p>
         </div>
