@@ -18,6 +18,7 @@ pub(super) fn finalize_attribution(
     scope: &[AccountId],
     history: &[DailyValuation],
     baseline: Baseline,
+    opening: super::Opening,
     seed: Seed,
 ) {
     let mut effects = base_effects(result, seed.include_base_market_movement);
@@ -61,7 +62,9 @@ pub(super) fn finalize_attribution(
     // For priced deliveries the lot breakdown explains the economic gain.
     // Keep the diagnostic if it falls short. Pre-funding income precedes
     // the return breakdown's start date and belongs to the headline only.
+    // A synthetic opening close also excludes first-day book movement.
     if priced_transfer
+        && !(baseline == Baseline::Inception && opening == super::Opening::Close)
         && result.summary.amount.is_some()
         && result.amounts.start_date.is_none()
         && result.amounts.flows == FlowKnowledge::Confirmed
