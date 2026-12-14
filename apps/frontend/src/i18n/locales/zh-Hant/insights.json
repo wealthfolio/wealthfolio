@@ -153,7 +153,8 @@
       "largest_transactions": "本期最大交易",
       "largest_items": "主要項目",
       "empty": "本期無記錄",
-      "view_all": "查看全部 ({{count}})"
+      "view_all": "查看全部 ({{count}})",
+      "load_error": "無法載入交易。"
     }
   },
   "highlights": {

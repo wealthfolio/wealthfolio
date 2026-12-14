@@ -140,6 +140,7 @@
     "owed": "مستحق",
     "paid_off": "مسدد",
     "total_owed": "إجمالي المستحق",
-    "borrowing": "هامش / خط ائتمان"
+    "borrowing": "هامش / خط ائتمان",
+    "unavailable": "غير متاح"
   }
 }

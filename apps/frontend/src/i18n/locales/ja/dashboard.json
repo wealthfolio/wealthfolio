@@ -118,6 +118,7 @@
     "owed": "未払い",
     "paid_off": "完済",
     "total_owed": "未払い合計",
-    "borrowing": "信用取引 / 与信枠"
+    "borrowing": "信用取引 / 与信枠",
+    "unavailable": "利用不可"
   }
 }

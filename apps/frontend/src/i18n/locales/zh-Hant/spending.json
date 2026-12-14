@@ -1432,6 +1432,8 @@
     "borrowing": "保證金 / 信用額度",
     "owedToday": "今日欠款",
     "owedOn": "{{date}} 欠款",
-    "nothingOwed": "本期末沒有欠款。"
+    "nothingOwed": "本期末沒有欠款。",
+    "unavailable": "無法使用",
+    "loadError": "無法載入餘額。"
   }
 }

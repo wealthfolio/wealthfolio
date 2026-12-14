@@ -1432,6 +1432,8 @@
     "borrowing": "Margin / Kreditlinie",
     "owedToday": "Heute offen",
     "owedOn": "Offen am {{date}}",
-    "nothingOwed": "Am Ende dieses Zeitraums war nichts offen."
+    "nothingOwed": "Am Ende dieses Zeitraums war nichts offen.",
+    "unavailable": "Nicht verfügbar",
+    "loadError": "Salden konnten nicht geladen werden."
   }
 }

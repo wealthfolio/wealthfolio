@@ -34,7 +34,11 @@ export function RowPreview({
 }) {
   const { t } = useTranslation();
   const accountId = selected.isLiability ? cardAccountId(selected.key) : null;
-  const { data: transactions = [], isLoading } = usePeriodTransactions(accountId, dateFrom, dateTo);
+  const {
+    data: transactions = [],
+    isLoading,
+    isError,
+  } = usePeriodTransactions(accountId ? selected.key : null, dateFrom, dateTo);
 
   const children = [...selected.children].sort((a, b) => b.value - a.value);
   const total = accountId ? transactions.length : children.length;
@@ -55,6 +59,10 @@ export function RowPreview({
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-2/3" />
         </div>
+      ) : accountId && isError ? (
+        <p className="text-muted-foreground py-1 text-sm">
+          {t("insights:networth.row_preview.load_error")}
+        </p>
       ) : total === 0 ? (
         <p className="text-muted-foreground py-1 text-sm">
           {t("insights:networth.row_preview.empty")}
@@ -70,7 +78,12 @@ export function RowPreview({
                   key={child.assetId ?? `${child.name}-${index}`}
                   className="flex items-center justify-between gap-3 py-1.5"
                 >
-                  <span className="text-foreground/90 min-w-0 truncate text-sm">{child.name}</span>
+                  <span
+                    dir="auto"
+                    className="text-foreground/90 min-w-0 truncate text-sm rtl:text-right"
+                  >
+                    {child.name}
+                  </span>
                   <span className="text-foreground/90 shrink-0 text-sm tabular-nums">
                     <CompactAmount value={child.value} currency={currency} />
                   </span>
@@ -79,7 +92,8 @@ export function RowPreview({
         </div>
       )}
 
-      {(total > 0 || !accountId) && (
+      {/* An account row keeps "View all" with no transactions: the sheet has its trend. */}
+      {(total > 0 || accountId) && (
         <button
           type="button"
           onClick={onViewAll}

@@ -1523,6 +1523,8 @@
     "borrowing": "Marge / marge de crédit",
     "owedToday": "Dû aujourd'hui",
     "owedOn": "Dû au {{date}}",
-    "nothingOwed": "Rien n'était dû à la fin de cette période."
+    "nothingOwed": "Rien n'était dû à la fin de cette période.",
+    "unavailable": "Indisponible",
+    "loadError": "Impossible de charger les soldes."
   }
 }

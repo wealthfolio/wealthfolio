@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
+import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { liabilityLabelKey, useLiabilities } from "@/hooks/use-liabilities";
-import { formatDateISO } from "@/lib/utils";
+import { useSettingsContext } from "@/lib/settings-provider";
 import { Icons, PrivacyAmount, Skeleton, useDateFormatting } from "@wealthfolio/ui";
 
 import type { Palette } from "../lib/theme";
@@ -33,10 +34,17 @@ export function ObligationsCard({
 }) {
   const { t } = useTranslation();
   const dateFormatting = useDateFormatting();
-  const todayKey = formatDateISO(new Date());
+  const { settings } = useSettingsContext();
+  const todayKey = formatZonedDateKey(new Date(), settings?.timezone?.trim() || undefined);
   const endKey = periodEndDate?.slice(0, 10);
   const asOf = endKey && endKey < todayKey ? endKey : undefined;
-  const { items, totalOwed, currency: netWorthCurrency, isLoading } = useLiabilities({ asOf });
+  const {
+    items,
+    totalOwed,
+    currency: netWorthCurrency,
+    isLoading,
+    isError,
+  } = useLiabilities({ asOf });
   const displayCurrency = netWorthCurrency ?? currency;
 
   const header = (subtitle: string) => (
@@ -48,7 +56,7 @@ export function ObligationsCard({
         </div>
         <div className="text-muted-foreground/70 text-2xs">{subtitle}</div>
       </div>
-      {items.length > 0 && (
+      {items.length > 0 && !isError && (
         <div className="text-end">
           <div className="text-foreground text-sm font-semibold tabular-nums">
             <PrivacyAmount value={totalOwed} currency={displayCurrency} />
@@ -83,6 +91,17 @@ export function ObligationsCard({
     ? t("spending:obligationsCard.owedOn", { date: dateFormatting.formatCalendarDate(asOf) })
     : t("spending:obligationsCard.owedToday");
 
+  if (isError) {
+    return (
+      <div data-testid="obligations-card" className={CARD_CLASS}>
+        {header(subtitle)}
+        <div className="text-muted-foreground/80 mt-3 text-xs leading-snug">
+          {t("spending:obligationsCard.loadError")}
+        </div>
+      </div>
+    );
+  }
+
   if (items.length === 0) {
     // Nothing owed in a past period is worth saying; today it means no liabilities at all.
     if (!asOf) return null;
@@ -107,13 +126,19 @@ export function ObligationsCard({
               className="hover:bg-muted/40 flex items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors"
             >
               <span className="min-w-0 flex-1">
-                <span className="text-foreground block truncate">{item.name}</span>
+                <span dir="auto" className="text-foreground block truncate rtl:text-right">
+                  {item.name}
+                </span>
                 <span className="text-muted-foreground/80 text-2xs block">
                   {t(liabilityLabelKey(item, KIND_LABEL_KEYS))}
                 </span>
               </span>
               <span className="shrink-0 text-end tabular-nums">
-                {item.owed > 0 ? (
+                {item.unavailable ? (
+                  <span className="text-muted-foreground text-xs">
+                    {t("spending:obligationsCard.unavailable")}
+                  </span>
+                ) : item.owed > 0 ? (
                   <PrivacyAmount value={item.owed} currency={displayCurrency} />
                 ) : (
                   <span className="text-muted-foreground text-xs">

@@ -1421,6 +1421,8 @@
     "borrowing": "信用取引 / 与信枠",
     "owedToday": "本日の未払い",
     "owedOn": "{{date}}時点の未払い",
-    "nothingOwed": "この期間の終わりに未払いはありませんでした。"
+    "nothingOwed": "この期間の終わりに未払いはありませんでした。",
+    "unavailable": "利用不可",
+    "loadError": "残高を読み込めませんでした。"
   }
 }

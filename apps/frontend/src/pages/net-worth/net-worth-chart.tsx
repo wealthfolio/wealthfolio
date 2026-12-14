@@ -229,7 +229,9 @@ export function NetWorthChart({
         onMouseLeave={resetTouchScrubState}
         onClick={(chartState) => {
           if (!onSelectDate) return;
-          const index = Number(chartState.activeTooltipIndex);
+          // Over a margin Recharts reports no index, which Number() would turn into 0.
+          const rawIndex = chartState.activeTooltipIndex;
+          const index = rawIndex === null || rawIndex === undefined ? NaN : Number(rawIndex);
           const point = Number.isInteger(index) ? chartData[index] : undefined;
           if (point && point.netWorth !== null) onSelectDate(point.date);
         }}

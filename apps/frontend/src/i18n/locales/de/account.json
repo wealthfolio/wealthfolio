@@ -169,6 +169,7 @@
   "liability_overview": {
     "owed": "Offener Betrag",
     "paid_off": "Bezahlt",
-    "change_in_period": "in diesem Zeitraum"
+    "change_in_period": "in diesem Zeitraum",
+    "unavailable": "Saldo nicht verfügbar"
   }
 }

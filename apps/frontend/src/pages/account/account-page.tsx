@@ -1050,6 +1050,7 @@ const AccountPage = () => {
             accountId={id}
             currency={account?.currency ?? baseCurrency}
             dateFrom={dateRange?.from}
+            timezone={appTimezone}
             interval={selectedIntervalCode}
             onIntervalSelect={handleIntervalSelect}
           />

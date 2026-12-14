@@ -99,6 +99,8 @@ export function NetWorthContent() {
   const rangeKey = historyDates ? `${historyDates.startDate}:${historyDates.endDate}` : "";
   const [pin, setPin] = useState<{ date: string; rangeKey: string } | null>(null);
   const pinnedDate = pin && pin.rangeKey === rangeKey ? pin.date : null;
+  // Drop a pin from another range, so returning to that range does not bring it back.
+  if (pin && pin.rangeKey !== rangeKey) setPin(null);
 
   // Otherwise a past period shows the balance sheet on its last day, so values, breakdown
   // and change all describe the same period; the current period shows today's.
@@ -201,23 +203,23 @@ export function NetWorthContent() {
     );
   }, [longHistory, historyDates, periodCode, period.customYear]);
 
-  // Net worth change over the selected range, on the same baseline rules as the
-  // breakdown rows so the header and the table agree.
+  // Net worth change over the selected range (to the pinned day, when one is pinned), on the
+  // same history and baseline rules as the breakdown rows so the header and the table agree.
   const netWorthChange = useMemo(
     () =>
       deriveChange(
-        parsedHistory.map((point) => point.netWorth),
+        breakdownHistory.map((point) => point.netWorth),
         false,
       ),
-    [parsedHistory],
+    [breakdownHistory],
   );
 
   // Show percentages and multiples for positive starts and nonnegative ends.
   // Keep the shared change calculation unchanged for the breakdown rows.
   const showChangeRatio =
-    parsedHistory.length >= 2 &&
-    parsedHistory[0].netWorth > 0 &&
-    parsedHistory[parsedHistory.length - 1].netWorth >= 0;
+    breakdownHistory.length >= 2 &&
+    breakdownHistory[0].netWorth > 0 &&
+    breakdownHistory[breakdownHistory.length - 1].netWorth >= 0;
 
   const currency = netWorthData?.currency || settings?.baseCurrency || "USD";
   const periodLabel = periodCode ?? period.label;

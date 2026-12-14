@@ -125,6 +125,7 @@
     "owed": "Dû",
     "paid_off": "Remboursé",
     "total_owed": "Total dû",
-    "borrowing": "Marge / marge de crédit"
+    "borrowing": "Marge / marge de crédit",
+    "unavailable": "Indisponible"
   }
 }

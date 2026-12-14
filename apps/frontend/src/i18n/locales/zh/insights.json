@@ -150,7 +150,8 @@
       "largest_transactions": "本期最大交易",
       "largest_items": "主要项目",
       "empty": "本期无记录",
-      "view_all": "查看全部 ({{count}})"
+      "view_all": "查看全部 ({{count}})",
+      "load_error": "无法加载交易。"
     }
   },
   "highlights": {

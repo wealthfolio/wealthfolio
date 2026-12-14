@@ -177,6 +177,7 @@
   "liability_overview": {
     "owed": "المبلغ المستحق",
     "paid_off": "مسدد",
-    "change_in_period": "خلال هذه الفترة"
+    "change_in_period": "خلال هذه الفترة",
+    "unavailable": "الرصيد غير متاح"
   }
 }

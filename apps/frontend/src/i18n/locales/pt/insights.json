@@ -159,7 +159,8 @@
       "largest_transactions": "Maiores transações do período",
       "largest_items": "Principais itens",
       "empty": "Nada neste período",
-      "view_all": "Ver tudo ({{count}})"
+      "view_all": "Ver tudo ({{count}})",
+      "load_error": "Não foi possível carregar as transações."
     }
   },
   "highlights": {

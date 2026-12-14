@@ -125,6 +125,7 @@
     "owed": "Devido",
     "paid_off": "Quitado",
     "total_owed": "Total devido",
-    "borrowing": "Margem / linha de crédito"
+    "borrowing": "Margem / linha de crédito",
+    "unavailable": "Indisponível"
   }
 }

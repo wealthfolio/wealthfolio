@@ -118,6 +118,7 @@
     "owed": "欠款",
     "paid_off": "已还清",
     "total_owed": "欠款总额",
-    "borrowing": "保证金 / 信用额度"
+    "borrowing": "保证金 / 信用额度",
+    "unavailable": "不可用"
   }
 }
