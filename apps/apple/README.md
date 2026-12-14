@@ -55,22 +55,29 @@ Steps, from the repository root:
    python3 apps/apple/scripts/generate-string-catalog.py
    ```
 
-3. Generate the Xcode project and open it:
+3. Build the page that hosts add-ons. It needs the repository's packages
+   (`pnpm install --frozen-lockfile`), and the app doesn't build without it:
+
+   ```sh
+   apps/apple/scripts/build-addon-host.sh
+   ```
+
+4. Generate the Xcode project and open it:
 
    ```sh
    cd apps/apple && xcodegen generate && open Wealthfolio.xcodeproj
    ```
 
-4. Set up signing for each target under Signing & Capabilities:
+5. Set up signing for each target under Signing & Capabilities:
    1. Choose your team.
    2. The bundle identifiers (`com.teymz.wealthfolio.native` and `.mac`) are
       placeholders. The bundle identifier also picks the data folder and the
       keychain namespace, so these builds never touch the desktop app's data.
 
-5. Run the `Wealthfolio-iOS` scheme on an iPhone simulator. `Wealthfolio-macOS`
+6. Run the `Wealthfolio-iOS` scheme on an iPhone simulator. `Wealthfolio-macOS`
    builds the same shell for the Mac.
 
-Package tests (formatting and dates), after step 1:
+Package tests (formatting, dates and the activity form), after step 1:
 
 ```sh
 cd apps/apple/WealthfolioKit && swift test
