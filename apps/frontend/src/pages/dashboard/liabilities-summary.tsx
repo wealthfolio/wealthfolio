@@ -83,7 +83,14 @@ function LiabilityRow({
 export function LiabilitiesSummary({ grouped }: { grouped: boolean }) {
   const { t } = useTranslation();
   const { settings } = useSettingsContext();
-  const { items, totalOwed, currency: netWorthCurrency, isLoading, isError } = useLiabilities();
+  const {
+    items,
+    totalOwed,
+    currency: netWorthCurrency,
+    isLoading,
+    isError,
+    isIncomplete,
+  } = useLiabilities();
   const [isExpanded, setIsExpanded] = useState(false);
 
   // A failed balance read shows nothing rather than every card as paid off.
@@ -124,7 +131,13 @@ export function LiabilitiesSummary({ grouped }: { grouped: boolean }) {
         </div>
         <div className="flex shrink-0 items-center gap-2 md:gap-3">
           <div className="flex min-h-[3rem] flex-col items-end justify-center gap-1 md:gap-1.5">
-            <OwedAmount value={totalOwed} currency={currency} />
+            {isIncomplete ? (
+              <p className="text-muted-foreground text-base font-semibold">
+                {t("dashboard:liabilities.unavailable")}
+              </p>
+            ) : (
+              <OwedAmount value={totalOwed} currency={currency} />
+            )}
             <p className="text-muted-foreground text-sm">{t("dashboard:liabilities.total_owed")}</p>
           </div>
           <Icons.ChevronDown

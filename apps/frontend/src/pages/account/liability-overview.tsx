@@ -46,6 +46,29 @@ function nextDay(day: string): string {
  * one running balance per currency, and they cannot be summed without an exchange rate.
  * Days without activity carry the previous balance, so every day has a point.
  */
+/**
+ * The chart's points for a period (`from` to `end`, YYYY-MM-DD) and the balance it opened
+ * with. The balance is carried into the period's first day and out to its end, so the line
+ * spans the whole period; each day appears once. `startsFromNothing` says a history
+ * beginning inside the period opened at zero (the account had no activity before it).
+ */
+export function periodSeries(
+  history: HistoryChartData[],
+  { from, end, startsFromNothing }: { from?: string; end: string; startsFromNothing: boolean },
+): { points: HistoryChartData[]; opening: number | undefined } {
+  if (!history.length) return { points: history, opening: undefined };
+  const before = from ? history.filter((point) => point.date < from).at(-1) : undefined;
+  const inPeriod = history.filter((point) => (!from || point.date >= from) && point.date <= end);
+  const points = [...inPeriod];
+  const carried =
+    before ?? (startsFromNothing && from ? { ...history[0], totalValue: 0 } : undefined);
+  if (from && carried && points[0]?.date !== from) points.unshift({ ...carried, date: from });
+  const last = points.at(-1);
+  if (last && last.date < end) points.push({ ...last, date: end });
+  const opening = carried ? carried.totalValue : points[0]?.totalValue;
+  return { points, opening };
+}
+
 export function owedByDay(
   activities: ActivityDetails[],
   currency: string,
@@ -135,30 +158,18 @@ export function LiabilityOverview({
     enabled: Boolean(accountId),
   });
 
-  const chartData = useMemo(() => {
-    if (!history.length) return history;
-    const today = formatZonedDateKey(new Date(), timezone);
-    const end = dateTo ? formatDateISO(dateTo) : today;
-    const from = dateFrom ? formatDateISO(dateFrom) : undefined;
-    // Carry the balance into the period's first day and out to today, so the line spans
-    // the whole period instead of starting and stopping at the first and last purchase.
-    // History starts at the account's first activity, so before it nothing was owed.
-    const before = from ? history.filter((point) => point.date < from).at(-1) : undefined;
-    const opening =
-      before ??
-      (from && dateFrom && !isAllTimeStartDate(dateFrom) && history[0].date > from
-        ? { date: from, totalValue: 0, netContribution: 0, currency }
-        : undefined);
-    const inPeriod = history.filter((point) => (!from || point.date >= from) && point.date <= end);
-    const points = [...(opening && from ? [{ ...opening, date: from }] : []), ...inPeriod];
-    const last = points.at(-1) ?? before;
-    if (last && last.date < end) points.push({ ...last, date: end });
-    return points;
-  }, [history, dateFrom, dateTo, timezone, currency]);
+  const { points: chartData, opening } = useMemo(
+    () =>
+      periodSeries(history, {
+        from: dateFrom ? formatDateISO(dateFrom) : undefined,
+        end: dateTo ? formatDateISO(dateTo) : formatZonedDateKey(new Date(), timezone),
+        startsFromNothing: Boolean(dateFrom && !isAllTimeStartDate(dateFrom)),
+      }),
+    [history, dateFrom, dateTo, timezone],
+  );
 
-  const first = chartData[0];
   const lastPoint = chartData.at(-1);
-  const change = first && lastPoint ? lastPoint.totalValue - first.totalValue : 0;
+  const change = opening !== undefined && lastPoint ? lastPoint.totalValue - opening : 0;
   const isLoading = isLiabilitiesLoading || isHistoryLoading;
 
   return (
@@ -181,7 +192,7 @@ export function LiabilityOverview({
               )}
             </p>
           )}
-          {first && Math.abs(change) >= 0.005 && (
+          {lastPoint && Math.abs(change) >= 0.005 && (
             <p className="text-muted-foreground pt-1 text-sm font-normal">
               <span className={change > 0 ? "text-destructive" : "text-success"}>
                 {change > 0 ? "+" : "−"}

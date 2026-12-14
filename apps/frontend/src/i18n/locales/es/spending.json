@@ -1525,6 +1525,7 @@
     "owedOn": "Adeudado al {{date}}",
     "nothingOwed": "No se debía nada al final de este período.",
     "unavailable": "No disponible",
-    "loadError": "No se pudieron cargar los saldos."
+    "loadError": "No se pudieron cargar los saldos.",
+    "incomplete": "No se pudieron valorar algunos saldos, por lo que esta lista puede estar incompleta."
   }
 }

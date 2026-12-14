@@ -118,6 +118,7 @@ describe("useLiabilities", () => {
     expect(result.current.totalOwed).toBeCloseTo(255450);
     expect(result.current.currency).toBe("CAD");
     expect(result.current.isError).toBe(false);
+    expect(result.current.isIncomplete).toBe(false);
   });
 
   it("marks a card missing from an incomplete balance sheet as unavailable, not paid off", () => {
@@ -128,6 +129,19 @@ describe("useLiabilities", () => {
     expect(amex).toMatchObject({ owed: 0, unavailable: true });
     const neo = result.current.items.find((item) => item.key === "CREDIT_CARD:neo");
     expect(neo?.unavailable).toBe(true);
+  });
+
+  it("reports an incomplete balance sheet, so the total is not shown as complete", () => {
+    netWorthState.valueStatus = "unavailable";
+    const { result } = renderHook(() => useLiabilities());
+    expect(result.current.isIncomplete).toBe(true);
+  });
+
+  it("keeps a hidden card as unavailable while the balance sheet is incomplete", () => {
+    netWorthState.valueStatus = "unavailable";
+    const { result } = renderHook(() => useLiabilities());
+    const old = result.current.items.find((item) => item.key === "CREDIT_CARD:old");
+    expect(old).toMatchObject({ owed: 0, unavailable: true });
   });
 
   it("keeps an unavailable card in a past period's list", () => {
