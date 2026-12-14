@@ -334,14 +334,41 @@ fn priced_delivery(event: &EventEffect, scope: &[AccountId]) -> Option<PricedFlo
 
 /// The original lot size in units of the transfer or disposal day. A lot
 /// stops accumulating splits when it closes, even on a historical read.
-fn lot_units_on(inputs: &MeasureInputs<'_>, lot: &LotRecord, day: NaiveDate) -> Option<Decimal> {
-    let mut ratio = lot.split_ratio;
-    if let Some(splits) = inputs.lot_splits.get(&lot.account) {
-        let end = lot.close_date.unwrap_or(inputs.effects.range.end);
-        let later = crate::resolve::split_quantity_factor(splits, &lot.asset, day, end)?;
-        ratio = arith::div(ratio, later)?;
+fn lot_units_on(
+    inputs: &MeasureInputs<'_>,
+    lot: &LotRecord,
+    day: NaiveDate,
+    event: &EventId,
+) -> Option<Decimal> {
+    let mut later = Decimal::ONE;
+    // Effects retain ledger order, including the split-first tie break.
+    // Only events on the same day need an order comparison.
+    let index = |id: &EventId| inputs.effects.events.iter().position(|e| &e.id == id);
+    for (id, split) in inputs.lot_splits.get(&lot.account).into_iter().flatten() {
+        let date = split.split_date;
+        if split.asset != lot.asset
+            || date <= lot.open_date
+            || date < day
+            || date > lot.close_date.unwrap_or(inputs.effects.range.end)
+        {
+            continue;
+        }
+        if date == day && index(id)? <= index(event)? {
+            continue;
+        }
+        if lot.close_date == Some(date) {
+            if let Some(close) = &lot.close_event {
+                if index(id)? > index(close)? {
+                    continue;
+                }
+            }
+        }
+        later = arith::mul(later, split.ratio)?;
     }
-    arith::mul(lot.original_quantity.abs(), ratio)
+    arith::mul(
+        lot.original_quantity.abs(),
+        arith::div(lot.split_ratio, later)?,
+    )
 }
 
 /// Follow a single lot (or part of it) across a matched internal pair.
@@ -369,7 +396,7 @@ fn internal_lot_move<'a>(
     let (from, to) = (sent.next()?, received.next()?);
     (sent.next().is_none()
         && received.next().is_none()
-        && lot_units_on(inputs, to, event.date)? == from.quantity.abs())
+        && lot_units_on(inputs, to, event.date, &event.id)? == from.quantity.abs())
     .then_some((from, to))
 }
 
@@ -425,7 +452,7 @@ fn transfer_market_movement(
     let mut priced = false;
     let mut gaps = HashMap::new();
     let share = |lot: &LotRecord, gap: TransferGap, d: &LotDisposal| {
-        let units = lot_units_on(inputs, lot, d.date)?;
+        let units = lot_units_on(inputs, lot, d.date, &d.event)?;
         Some(TransferGap {
             base: arith::proportional(gap.base, d.quantity.abs(), units)?,
             price: arith::proportional(gap.price, d.quantity.abs(), units)?,
@@ -505,7 +532,7 @@ fn transfer_market_movement(
             .filter(|lot| {
                 lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
             })
-            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date)?)))
+            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
             .collect();
         let total: Decimal = lots.iter().map(|(_, units)| *units).sum();
         for (lot, units) in lots {
@@ -677,7 +704,8 @@ fn trade_charge_effects(
     // The share of a lot's charges this disposal carries.
     let charge_share = |lot: &LotRecord, disposal: &LotDisposal| {
         let charge = lot.fee_allocated_base + lot.tax_allocated_base;
-        let effective_units = lot_units_on(inputs, lot, disposal.date).unwrap_or_default();
+        let effective_units =
+            lot_units_on(inputs, lot, disposal.date, &disposal.event).unwrap_or_default();
         if effective_units > Decimal::ZERO {
             arith::proportional(charge, disposal.quantity.abs(), effective_units)
                 .unwrap_or_default()
