@@ -867,7 +867,7 @@ function ComparedSeriesTable({
             const sharpe = comparable ? row.result?.risk.sharpeRatio : null;
             const sharpeReasonKey =
               comparable && row.result?.risk.sharpeRatio == null
-                ? ratioNoteKey(row.result?.risk.sharpeUnavailableReason)
+                ? ratioNoteKey(row.result?.risk.sharpeUnavailableReason, row.result)
                 : undefined;
             return (
               <tr

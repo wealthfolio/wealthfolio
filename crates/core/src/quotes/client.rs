@@ -905,7 +905,12 @@ impl MarketDataClient {
             asset_type: profile.quote_type, // Maps to AssetKind during enrichment
             symbol: symbol.to_string(),
             quote_symbol: Some(symbol.to_string()),
-            currency: String::new(),
+            // Yahoo names the listing's own unit: in London, pounds for VUSA and
+            // pence for VOD. Others may give the company's reporting currency.
+            currency: profile
+                .currency
+                .filter(|_| profile.source.as_deref() == Some("YAHOO"))
+                .unwrap_or_default(),
             // Use provider source from profile, fallback to YAHOO for backwards compatibility
             data_source: profile.source.unwrap_or_else(|| "YAHOO".to_string()),
             notes: profile.description,
@@ -1196,6 +1201,24 @@ mod tests {
 
         assert_eq!(result.quote_type, "EQUITY");
         assert_eq!(result.canonical_symbol.as_deref(), Some("GOLD"));
+    }
+
+    #[test]
+    fn convert_profile_keeps_only_yahoos_listing_currency() {
+        let currency = |source: &str| {
+            MarketDataClient::convert_profile(
+                MarketAssetProfile {
+                    source: Some(source.to_string()),
+                    currency: Some("GBP".to_string()),
+                    ..Default::default()
+                },
+                "VUSA",
+            )
+            .currency
+        };
+
+        assert_eq!(currency("YAHOO"), "GBP");
+        assert_eq!(currency("FINNHUB"), "");
     }
 
     #[test]

@@ -17,6 +17,7 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
+  matchesHoldingTypeFilter,
   pruneHoldingTypes,
   toHoldingTypeFilter,
 } from "./holdings-type-filter";
@@ -82,7 +83,52 @@ const cash = holding("cash", HoldingType.CASH);
 describe("holdings type filters", () => {
   it("maps holdings to stable system taxonomy keys", () => {
     expect(getHoldingTypeFilterValue(cash)).toBe(CASH_HOLDING_TYPE_KEY);
-    expect(getHoldingTypeFilterValue(stock)).toBe("STOCK_COMMON");
+    expect(getHoldingTypeFilterValue(etf)).toBe("ETF");
+  });
+
+  it("lists stocks added before and after 3.14.0 as one type", () => {
+    const newStock = holding("new", HoldingType.SECURITY, {
+      key: "EQUITY_SECURITY",
+      name: "Stocks",
+    });
+    const digital = holding("btc", HoldingType.SECURITY, {
+      key: "DIGITAL_ASSET",
+      name: "Digital Assets",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterOption(stock, t)).toEqual(getHoldingTypeFilterOption(newStock, t));
+    // A table filter saved by 3.13.1 still names the old type.
+    expect(filterHoldingsByType([stock, newStock, etf], ["STOCK_COMMON"])).toEqual([
+      stock,
+      newStock,
+    ]);
+    // Saved selections naming the broader taxonomy key still match grouped holdings.
+    expect(filterHoldingsByType([stock, newStock, etf], ["EQUITY_SECURITY"])).toEqual([
+      stock,
+      newStock,
+    ]);
+    expect(filterHoldingsByType([digital, etf], ["DIGITAL_ASSET"])).toEqual([digital]);
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(digital), ["DIGITAL_ASSET"])).toBe(
+      true,
+    );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(newStock), ["EQUITY_SECURITY"])).toBe(
+      true,
+    );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(stock), ["STOCK_COMMON"])).toBe(true);
+  });
+
+  it("ignores inherited Object properties for custom taxonomy keys", () => {
+    const custom = holding("custom", HoldingType.SECURITY, {
+      key: "constructor",
+      name: "Constructor",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterValue(custom)).toBe("constructor");
+    expect(getHoldingTypeFilterOption(custom, t)).toEqual({
+      value: "constructor",
+      label: "Constructor",
+    });
+    expect(filterHoldingsByType([custom, stock], ["constructor"])).toEqual([custom]);
   });
 
   it("uses existing holdings labels", () => {
@@ -149,6 +195,18 @@ describe("holdings type filters", () => {
       CASH_HOLDING_TYPE_KEY,
     ]);
     expect(pruneHoldingTypes(["OPTION"], options)).toEqual([]);
+  });
+
+  it("sends every key of a grouped type to the backend", () => {
+    // The backend matches keys exactly, so stocks added before and after 3.14.0 need both keys.
+    expect(toHoldingTypeFilter(["STOCK_COMMON"])).toEqual({
+      assetTypes: ["STOCK_COMMON", "EQUITY_SECURITY"],
+      includeCash: false,
+    });
+    expect(toHoldingTypeFilter(["DIGITAL_ASSET", "ETF"])).toEqual({
+      assetTypes: ["DIGITAL_ASSET", "ETF", "CRYPTO_NATIVE"],
+      includeCash: false,
+    });
   });
 
   it("keeps cash balances distinct from securities classified as Cash Balance", () => {
