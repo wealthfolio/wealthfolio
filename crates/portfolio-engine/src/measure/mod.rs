@@ -129,15 +129,9 @@ impl MeasureInputs<'_> {
         history
     }
 
-    /// A transactions history measured from inception opens with the money
-    /// its first day brought, which the first row holds only as a net
-    /// contribution: 1,000 in and 800 out reads as 200 in. The day's
-    /// deposits and withdrawals come from its activities, as every later
-    /// day's do, and are kept when they add up to that net amount (to within
-    /// a cent of rounding, the withdrawals as priced). Otherwise the day opens
-    /// at its close, as the time-weighted return does: shares moved in
-    /// contribute what they cost, not what they are worth, and a transfer not
-    /// yet matched or marked external has no known value.
+    /// Recover the opening day's gross flows from its activities. Reconcile
+    /// rounding to the stored contribution when they agree within a cent.
+    /// A transfer can carry a different cost from its market value.
     pub(super) fn stamp_opening_flow(
         &self,
         scope: &[AccountId],
@@ -150,11 +144,16 @@ impl MeasureInputs<'_> {
         let Some(first) = history.first_mut() else {
             return;
         };
-        let Some(flow) = day_flow(&self.effects, scope, first.date) else {
-            return;
+        let flow = match day_flow(&self.effects, scope, first.date) {
+            Some(flow) => flow,
+            // A matched pair can be the only activity, with shares the
+            // sender acquired before its recorded history.
+            None if scope.len() > 1 => DailyFlow::default(),
+            None => return,
         };
         let inflow = first.net_contribution_base + flow.outflow_base;
-        if flow.source.has_known_amount()
+        let known = flow.source.has_known_amount();
+        if known
             && !inflow.is_sign_negative()
             && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE
         {
@@ -162,7 +161,11 @@ impl MeasureInputs<'_> {
                 inflow_base: inflow,
                 ..flow
             };
+        } else if scope.len() == 1 && known && !flow.inflow_base.is_zero() {
+            // Keep the priced transfer so first-day fees and trading gains count.
+            first.flow = flow;
         } else if first.total_value_base > Decimal::ZERO {
+            // Unknown transfers or incomplete internal pairs open at the close.
             first.flow = DailyFlow {
                 inflow_base: first.total_value_base + flow.outflow_base,
                 outflow_base: flow.outflow_base,
@@ -950,11 +953,8 @@ fn simple_value_return_amount(history: &[DailyValuation], flows: &[PeriodFlow]) 
     Some(end.total_value_base - start.total_value_base - net)
 }
 
-/// Legacy dashboard profile: the headline is the exact value change net of
-/// external flows, with no attribution (holdings scopes already carry it).
-/// The Dashboard's gain amount: the value change net of flows, measured from
-/// the money contributed by the first close when the period starts at
-/// inception, as its money-weighted return is.
+/// The Dashboard shows the value change net of flows. From inception,
+/// use the same opening capital as the return and its breakdown.
 pub(super) fn apply_dashboard_amount(
     result: &mut PerformanceResult,
     history: &[DailyValuation],
@@ -967,7 +967,8 @@ pub(super) fn apply_dashboard_amount(
         let flows = period_flows(history);
         let opening_gain = match (Opening::for_baseline(holdings, baseline), history.first()) {
             (Opening::Contribution, Some(first)) => {
-                first.total_value_base - first.net_contribution_base
+                let (money_in, money_out) = opening_capital(first);
+                first.total_value_base - money_in + money_out
             }
             _ => Decimal::ZERO,
         };
