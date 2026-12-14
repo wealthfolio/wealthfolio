@@ -185,6 +185,36 @@ pub struct Holding {
     pub source_account_ids: Vec<String>,
 }
 
+/// A holding's gains as fractions of what they were made on, in the base
+/// currency, so each matches the base amount shown beside it. The `_pct`
+/// fields of [`Holding`] are in the asset's own currency.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BaseGainRatios {
+    pub unrealized: Option<Decimal>,
+    pub total_gain: Option<Decimal>,
+    pub total_return: Option<Decimal>,
+}
+
+impl Holding {
+    pub fn base_gain_ratios(&self) -> BaseGainRatios {
+        BaseGainRatios {
+            unrealized: base_ratio(self.unrealized_gain.as_ref(), self.cost_basis.as_ref()),
+            total_gain: base_ratio(self.total_gain.as_ref(), self.return_basis.as_ref()),
+            total_return: base_ratio(self.total_return.as_ref(), self.return_basis.as_ref()),
+        }
+    }
+}
+
+fn base_ratio(gain: Option<&MonetaryValue>, basis: Option<&MonetaryValue>) -> Option<Decimal> {
+    let gain = gain?.base?;
+    let basis = basis?.base?.abs();
+    if basis > Decimal::ZERO {
+        Some(gain / basis)
+    } else {
+        gain.is_zero().then_some(Decimal::ZERO)
+    }
+}
+
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct HoldingListInstrument {
@@ -318,4 +348,32 @@ fn holding_metadata_isin(metadata: Option<&Value>) -> Option<String> {
         .map(str::trim)
         .filter(|isin| !isin.is_empty())
         .map(ToOwned::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn base_ratios_use_base_amounts_and_need_a_basis() {
+        let money = |local, base| MonetaryValue {
+            local: Some(local),
+            base: Some(base),
+        };
+        let ratio = |gain, basis| base_ratio(Some(&gain), Some(&basis));
+        // A gain in the asset's currency can be a loss in the base currency.
+        assert_eq!(
+            ratio(money(dec!(10), dec!(-20)), money(dec!(100), dec!(50))),
+            Some(dec!(-0.4))
+        );
+        assert_eq!(
+            ratio(money(dec!(5), dec!(5)), money(dec!(-20), dec!(-20))),
+            Some(dec!(0.25))
+        );
+        let nothing = MonetaryValue::zero();
+        assert_eq!(ratio(nothing.clone(), nothing.clone()), Some(Decimal::ZERO));
+        assert_eq!(ratio(money(dec!(0), dec!(1)), nothing.clone()), None);
+        assert_eq!(base_ratio(None, Some(&nothing)), None);
+    }
 }

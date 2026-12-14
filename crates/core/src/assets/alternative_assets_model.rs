@@ -148,6 +148,27 @@ pub struct AlternativeHolding {
     pub loan: Option<LoanSummary>,
 }
 
+impl AlternativeHolding {
+    /// A mortgage not linked to the property it paid for. A liability without
+    /// a type counts too: older quick-add records lack one even when the form
+    /// said Mortgage.
+    pub fn lacks_linked_property(&self) -> bool {
+        let sub_type = self
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("sub_type"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.kind == AssetKind::Liability
+            && matches!(sub_type, "" | "mortgage")
+            && self
+                .linked_asset_id
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
+    }
+}
+
 /// Request for updating an alternative asset's details.
 ///
 /// This merges the provided fields with existing values.

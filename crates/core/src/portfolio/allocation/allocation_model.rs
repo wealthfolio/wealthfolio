@@ -53,6 +53,32 @@ impl TaxonomyAllocation {
     }
 }
 
+/// Category of the asset classes taxonomy that holds cash.
+const CASH_CLASS: &str = "CASH";
+
+impl TaxonomyAllocation {
+    /// The asset classes of investments alone: without cash, which the net
+    /// worth breakdown lists on its own, and with the shares of what is left.
+    pub fn without_cash(mut self) -> Self {
+        self.categories
+            .retain(|category| category.category_id != CASH_CLASS);
+        let total: Decimal = self.categories.iter().map(|category| category.value).sum();
+        rescale(&mut self.categories, total);
+        self
+    }
+}
+
+fn rescale(categories: &mut [CategoryAllocation], total: Decimal) {
+    for category in categories {
+        category.percentage = if total > Decimal::ZERO {
+            category.value / total * Decimal::ONE_HUNDRED
+        } else {
+            Decimal::ZERO
+        };
+        rescale(&mut category.children, total);
+    }
+}
+
 /// Complete portfolio allocation breakdown across all taxonomies.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,4 +179,52 @@ pub struct TaxonomyHoldingContributions {
     pub total_value: Decimal,
     pub currency: String,
     pub contributions: Vec<HoldingAllocationContribution>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    fn class(id: &str, value: Decimal, children: Vec<CategoryAllocation>) -> CategoryAllocation {
+        CategoryAllocation {
+            category_id: id.into(),
+            category_name: id.into(),
+            color: String::new(),
+            value,
+            percentage: dec!(1),
+            children,
+            is_residual: false,
+        }
+    }
+
+    #[test]
+    fn investments_by_class_leave_cash_out_and_share_what_is_left() {
+        let allocation = |categories| TaxonomyAllocation {
+            taxonomy_id: "asset_classes".into(),
+            taxonomy_name: String::new(),
+            color: String::new(),
+            categories,
+        };
+        let classes = allocation(vec![
+            class(
+                "EQUITY",
+                dec!(300),
+                vec![class("STOCKS", dec!(100), vec![])],
+            ),
+            class("CASH", dec!(500), vec![]),
+            class("FIXED_INCOME", dec!(100), vec![]),
+        ])
+        .without_cash();
+        let shares: Vec<_> = classes
+            .categories
+            .iter()
+            .map(|category| (category.category_id.as_str(), category.percentage))
+            .collect();
+        assert_eq!(shares, [("EQUITY", dec!(75)), ("FIXED_INCOME", dec!(25))]);
+        assert_eq!(classes.categories[0].children[0].percentage, dec!(25));
+
+        let only_cash = allocation(vec![class("CASH", dec!(500), vec![])]).without_cash();
+        assert!(only_cash.categories.is_empty());
+    }
 }
