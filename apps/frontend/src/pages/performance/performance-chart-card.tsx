@@ -70,7 +70,15 @@ import {
   type StripHelpItem,
 } from "./performance-view-model";
 import { ComparisonPicker } from "./comparison-picker";
-import { RatioInfo, ratioNoteKey, RiskDetailSheet, RiskRatioValue } from "./risk-detail-sheet";
+import {
+  RatioInfo,
+  ratioNoteKey,
+  ratioReference,
+  RiskDetailSheet,
+  RiskRatioValue,
+  sameRiskFreeRate,
+  useRatioTexts,
+} from "./risk-detail-sheet";
 
 // Helper function to sort comparison items (accounts first, then symbols)
 export function sortComparisonItems(items: TrackedItem[]): TrackedItem[] {
@@ -811,6 +819,9 @@ function ComparedSeriesTable({
   const shownRows = canFold && !isExpanded ? rows.slice(0, SERIES_TABLE_FOLDED_ROWS) : rows;
   const headClass = "text-muted-foreground px-2 py-2 text-end text-xs font-medium";
   const cellClass = "px-2 py-2 text-end text-sm tabular-nums";
+  // The column names the rate the lines were measured against.
+  const ratioResult = ratioReference(rows);
+  const ratioTexts = useRatioTexts(ratioResult);
 
   return (
     <div>
@@ -834,7 +845,7 @@ function ComparedSeriesTable({
               <span className="inline-flex items-center gap-1">
                 {t("performance:risk.sharpe")}
                 <RatioInfo label={t("performance:risk.sharpe")}>
-                  <p>{t("performance:metric_info.sharpe")}</p>
+                  <p>{ratioTexts.sharpeInfo}</p>
                   <p className="text-muted-foreground">{t("performance:risk.note")}</p>
                 </RatioInfo>
               </span>
@@ -850,8 +861,12 @@ function ComparedSeriesTable({
               ? (scrubValues.get(row.item.id) ?? null)
               : (rowReturn?.value ?? null);
             const muted = !row.isPlotted || row.isHidden;
+            // A line still showing a result read before the rate changed has
+            // no Sharpe, nor a reason for one, under the rate the column names.
+            const comparable = sameRiskFreeRate(row.result, ratioResult);
+            const sharpe = comparable ? row.result?.risk.sharpeRatio : null;
             const sharpeReasonKey =
-              row.result?.risk.sharpeRatio == null
+              comparable && row.result?.risk.sharpeRatio == null
                 ? ratioNoteKey(row.result?.risk.sharpeUnavailableReason)
                 : undefined;
             return (
@@ -931,7 +946,7 @@ function ComparedSeriesTable({
                   className={cn(cellClass, "hidden md:table-cell", muted && "opacity-60")}
                   title={sharpeReasonKey && t(sharpeReasonKey)}
                 >
-                  <RiskRatioValue value={row.result?.risk.sharpeRatio} className="text-sm" />
+                  <RiskRatioValue value={sharpe} className="text-sm" />
                 </td>
                 <td className="px-1 py-1.5 text-end">
                   {row.isPlotted && !row.isActive && (

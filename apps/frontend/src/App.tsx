@@ -2,6 +2,7 @@ import { ActivitySplitReviewProvider } from "@/features/spending/components/acti
 import { ProfileShell } from "@/features/profiles/profile-shell";
 import { NativeDatabaseGate } from "@/features/database-recovery/native-database-gate";
 import { isWeb } from "@/adapters";
+import { AddonCallbackPage, isAddonCallbackPage } from "@/addons/addon-callback-page";
 import { AddonExternalUrlConfirmDialog } from "@/addons/addon-external-url-confirm-dialog";
 import { AddonRedirectListener } from "@/addons/addon-redirect-listener";
 import { AddonRuntimeLoader } from "@/addons/addon-runtime-loader";
@@ -42,6 +43,17 @@ function App() {
   );
 
   const isWebEnv = isWeb;
+
+  // A sign-in provider sent the user back to an addon in a new tab. This page
+  // only hands the result to the tab where the addon waits: it starts no
+  // second copy of the app, so no sign-in, profile or addon loads here.
+  if (isWebEnv && isAddonCallbackPage(window.location.pathname)) {
+    return (
+      <AppDirectionProvider>
+        <AddonCallbackPage />
+      </AppDirectionProvider>
+    );
+  }
 
   setAddonQueryClient(queryClient as unknown as Parameters<typeof setAddonQueryClient>[0]);
 

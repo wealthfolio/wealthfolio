@@ -27,11 +27,14 @@
 //! - **Options:** a contract is written `XYZ 11/20/2026 15.00 C`, or as an
 //!   OCC symbol padded with spaces. Both are stated as the compact OCC symbol
 //!   with the `OPTION` instrument type, so asset review finds one contract.
-//!   An expired contract is an `OPTION_EXPIRY` adjustment. An assigned or
-//!   exercised one stays in review: its shares come on their own row, and no
-//!   activity type states that the contract ended there. A contract whose
-//!   root carries a digit (`XYZ1`) was adjusted and no longer covers 100
-//!   shares, so its rows stay in review too.
+//!   An expired contract is an `OPTION_EXPIRY` adjustment. So is an assigned
+//!   or exercised one, as the Wealthsimple importer reads an exercise: the
+//!   contract leaves with no cash, and its shares come on their own row, a
+//!   trade at the strike. A contract row that carries cash or a fee, as a
+//!   cash-settled contract's would, stays in review, since the adjustment
+//!   books none, and so does one without units. A contract whose root
+//!   carries a digit (`XYZ1`) was adjusted and no longer covers 100 shares,
+//!   so its rows stay in review too.
 //! - **Bonds:** a security named by its CUSIP is a `BOND`. Schwab quotes a
 //!   bond per $100 of face value; when the row's own numbers show it, the
 //!   price is stated per $1 of face value, the unit its quantity counts.
@@ -131,6 +134,9 @@ enum Rule {
     Transfer { external: bool },
     /// An option contract that expired.
     Expiry,
+    /// An option contract that was assigned or exercised; its shares come on
+    /// their own row.
+    Exercise,
     /// Shares added by a split.
     Split,
     /// Known, but no activity type states what the row does, or a fact is
@@ -209,12 +215,12 @@ fn rule(label: &str) -> Option<Rule> {
         }
         "SECURITYTRANSFER" | "STOCKPLANACTIVITY" => Rule::Transfer { external: true },
         "EXPIRED" => Rule::Expiry,
+        "ASSIGNED" | "EXERCISED" | "EXCHANGEOREXERCISE" => Rule::Exercise,
         "STOCKSPLIT" => Rule::Split,
-        "CANCELBUY" | "CANCELSELL" | "ASSIGNED" | "EXERCISED" | "EXCHANGEOREXERCISE"
-        | "REVERSESPLIT" | "OPTIONSFRWDSPLIT" | "STOCKMERGER" | "NAMECHANGE" | "CONVERSION"
-        | "SPINOFF" | "STOCKDIVDIST" | "CASHINLIEU" | "CASHMERGER" | "CASHMERGERADJ"
-        | "FULLREDEMPTION" | "FULLREDEMPTIONADJ" | "RECEIVED" | "REINVESTMENTADJ"
-        | "ADJUSTMENT" | "SCHWABSUBINCCR" => Rule::Review,
+        "CANCELBUY" | "CANCELSELL" | "REVERSESPLIT" | "OPTIONSFRWDSPLIT" | "STOCKMERGER"
+        | "NAMECHANGE" | "CONVERSION" | "SPINOFF" | "STOCKDIVDIST" | "CASHINLIEU"
+        | "CASHMERGER" | "CASHMERGERADJ" | "FULLREDEMPTION" | "FULLREDEMPTIONADJ" | "RECEIVED"
+        | "REINVESTMENTADJ" | "ADJUSTMENT" | "SCHWABSUBINCCR" => Rule::Review,
         _ => return None,
     })
 }
@@ -365,6 +371,18 @@ impl Columns {
 enum Sign {
     Positive,
     Negative,
+}
+
+/// Whether a cash cell holds anything but zero. Text that doesn't read as a
+/// number counts, since what it moves is unknown.
+fn holds_cash(columns: &Columns, row: &[String], column: &str) -> bool {
+    if columns.text(row, column).is_empty() {
+        return false;
+    }
+    match columns.signed(row, column) {
+        Some(value) => sign(Some(&value)).is_some(),
+        None => true,
+    }
 }
 
 fn sign(value: Option<&str>) -> Option<Sign> {
@@ -574,10 +592,20 @@ fn interpret_row(
                     None => return None,
                 }
             }
-            Rule::Expiry => {
+            Rule::Expiry | Rule::Exercise => {
                 if !security
                     .as_ref()
                     .is_some_and(|security| security.is_option() && !security.is_adjusted_option())
+                {
+                    return None;
+                }
+                // The contract leaves with no cash; an exercise's shares move
+                // on their own row. Cash or a fee here would settle the
+                // contract itself, which the adjustment doesn't book, and
+                // without units it closes nothing.
+                if holds_cash(columns, row, "Amount")
+                    || holds_cash(columns, row, "Fees & Comm")
+                    || sign(signed_quantity.as_deref()).is_none()
                 {
                     return None;
                 }

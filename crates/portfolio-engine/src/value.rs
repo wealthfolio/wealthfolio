@@ -18,7 +18,7 @@ use crate::arith;
 use crate::compile::CompiledLedger;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::error::EngineError;
-use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile};
+use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile, RiskFreeRate};
 use crate::model::*;
 use crate::project::{in_position_currency, lot_records, position_book_cost, QUANTITY_THRESHOLD};
 use crate::resolve::{FxResolver, ResolvedSurfaces};
@@ -1406,6 +1406,7 @@ pub fn measure_inputs<'a>(
         series,
         lots,
         disposals,
+        risk_free: RiskFreeRate::Zero,
     }
 }
 

@@ -563,6 +563,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    sync_pending_broker_patches (entity_id) {
+        entity_id -> Text,
+        event_id -> Text,
+        payload -> Text,
+        client_timestamp -> Text,
+        seq -> BigInt,
+        op -> Text,
+        created_at -> Text,
+    }
+}
+
+diesel::table! {
     sync_table_state (table_name) {
         table_name -> Text,
         enabled -> Integer,
@@ -997,6 +1009,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     sync_engine_state,
     sync_entity_metadata,
     sync_outbox,
+    sync_pending_broker_patches,
     sync_table_state,
     taxonomies,
     taxonomy_categories,

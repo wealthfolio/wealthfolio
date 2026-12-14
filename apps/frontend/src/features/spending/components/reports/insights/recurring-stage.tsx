@@ -979,7 +979,8 @@ function ProposalRow({
   oneLine?: boolean;
 }) {
   const { t } = useTranslation();
-  const { shortDate } = useSubscriptionText();
+  const text = useSubscriptionText();
+  const today = useToday();
   const { decide } = useSubscriptionMutations();
   const { payee, payments, direction, currency, cadence, anchorDate, expectedAmount } = proposal;
   const save = (status: "active" | "dismissed") =>
@@ -1000,7 +1001,13 @@ function ProposalRow({
       series={proposal}
       note={
         last &&
-        t("spending:subscriptions.found", { count: payments.length, date: shortDate(last.date) })
+        t("spending:subscriptions.found", {
+          count: payments.length,
+          // A yearly payment's last one is in another year: name it.
+          date: last.date.startsWith(today.slice(0, 4))
+            ? text.shortDate(last.date)
+            : text.date(last.date),
+        })
       }
       pending={decide.isPending}
       oneLine={oneLine}
@@ -1084,7 +1091,7 @@ function DecisionRow({ series, note, pending, onConfirm, onDismiss, oneLine }: D
           <p dir="auto" className="truncate text-sm font-medium rtl:text-right">
             {payee.name}
           </p>
-          <p className="text-muted-foreground truncate text-xs">
+          <p className="text-muted-foreground text-xs">
             {[text.schedule({ ...series, nextDate: null }), note].filter(Boolean).join(" · ")}
           </p>
         </div>

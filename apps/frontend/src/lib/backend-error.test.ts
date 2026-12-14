@@ -92,6 +92,11 @@ describe("public backend errors", () => {
     ["QUOTE_CURRENCY_REQUIRED", "quoteCurrencyRequired"],
     ["DUPLICATE_ACTIVITY", "duplicateActivity"],
     ["ALTERNATIVE_ASSET_NOT_IN_ACCOUNT", "alternativeAssetNotInAccount"],
+    ["SPREADSHEET_EMPTY", "spreadsheetEmpty"],
+    ["OFX_NOT_A_STATEMENT", "ofxNotAStatement"],
+    ["OFX_INVESTMENT_STATEMENT", "ofxInvestmentStatement"],
+    ["OFX_NO_STATEMENT", "ofxNoStatement"],
+    ["OFX_NO_TRANSACTIONS", "ofxNoTransactions"],
   ] as const)("names the refusal the user can act on (%s)", async (errorCode, key) => {
     const i18n = createInstance();
     await i18n.init({

@@ -1176,7 +1176,8 @@ function computeFilterCounts({
   const allocMap = new Map(budgetRows.map((a) => [a.categoryId, a.target || 0]));
   const totals = rollUpToTopLevel(breakdown, meta);
   const priorTotals = rollUpToTopLevel(priorBreakdown, meta);
-  const all = totals.size;
+  // Every listed category, also one whose refunds exceed its purchases.
+  const all = countTopLevel(breakdown, taxonomyCategories);
   let over = 0;
   let movers = 0;
   let noBudget = 0;

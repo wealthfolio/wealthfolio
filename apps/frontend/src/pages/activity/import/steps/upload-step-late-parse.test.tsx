@@ -39,7 +39,10 @@ vi.mock("@/adapters", () => ({
   linkAccountTemplate: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => accountQuery }));
-vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => ({ isMobile: false }) }));
+vi.mock("@/hooks/use-platform", () => ({
+  usePlatform: () => ({ isMobile: false }),
+  useIsMobileViewport: () => false,
+}));
 vi.mock("@/components/account-selector", () => ({
   AccountSelector: ({ setSelectedAccount }: { setSelectedAccount: (account: Account) => void }) => (
     <button onClick={() => setSelectedAccount(accounts[1])}>Euro account</button>

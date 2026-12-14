@@ -17,11 +17,15 @@ use super::performance_model::*;
 use crate::accounts::{Account, TrackingMode};
 use crate::constants::DECIMAL_PRECISION;
 use crate::errors::{Error, Result, ValidationError};
+use crate::fx::currency::normalize_currency_code;
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::coordinator::{blocking, rows, FactSources};
 use crate::portfolio::economic_events::BasisStatus;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationRepositoryTrait};
 use crate::quotes::QuoteServiceTrait;
+use crate::settings::{
+    risk_free_rate_from_percent, SettingsServiceTrait, RISK_FREE_RATE_PERCENT_KEY,
+};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
 #[allow(clippy::too_many_arguments)]
@@ -274,11 +278,14 @@ enum MeasureTarget {
 }
 
 /// The settings one `measure` uses, read together before it leaves the
-/// caller's thread.
+/// caller's thread; the risk-free rate, a stored setting, is read with the
+/// rows off the async workers.
 struct ReadSettings {
     base_currency: String,
     timezone: String,
     as_of: NaiveDate,
+    /// The base currency's yearly risk-free rate, when one is set.
+    risk_free_rate: Option<Decimal>,
 }
 
 #[derive(Clone)]
@@ -289,6 +296,7 @@ pub struct PerformanceService {
     quotes: Arc<dyn QuoteServiceTrait>,
     valuations: Arc<dyn ValuationRepositoryTrait>,
     lots: Arc<dyn LotRepositoryTrait>,
+    settings: Arc<dyn SettingsServiceTrait>,
 }
 
 impl PerformanceService {
@@ -298,6 +306,7 @@ impl PerformanceService {
         sources: FactSources,
         valuations: Arc<dyn ValuationRepositoryTrait>,
         lots: Arc<dyn LotRepositoryTrait>,
+        settings: Arc<dyn SettingsServiceTrait>,
     ) -> Self {
         let quotes = sources.quotes.clone();
         Self {
@@ -307,6 +316,7 @@ impl PerformanceService {
             quotes,
             valuations,
             lots,
+            settings,
         }
     }
 
@@ -328,6 +338,32 @@ impl PerformanceService {
         user_today(parse_user_timezone_or_default(&self.timezone()))
     }
 
+    /// The yearly risk-free rate set for the base currency, read for each
+    /// measurement so a change applies to the next one. A saved value that
+    /// is not a valid rate reads as none, as the settings show it. A storage
+    /// read: callers make it off the async workers.
+    fn risk_free_rate(&self) -> Result<Option<Decimal>> {
+        Ok(self
+            .settings
+            .get_setting_value(RISK_FREE_RATE_PERCENT_KEY)?
+            .as_deref()
+            .and_then(risk_free_rate_from_percent))
+    }
+
+    /// The rate a price series quoted in `currency` measures its Sharpe and
+    /// Sortino against: the base currency's says nothing about cash in
+    /// another, so there the ratios are withheld. Off the async workers, as
+    /// `risk_free_rate`.
+    fn price_series_risk_free(&self, currency: &Currency) -> Result<engine::RiskFreeRate> {
+        Ok(match self.risk_free_rate()? {
+            None => engine::RiskFreeRate::Zero,
+            Some(rate) if same_currency(currency.as_str(), &self.base_currency()) => {
+                engine::RiskFreeRate::Yearly(rate)
+            }
+            Some(rate) => engine::RiskFreeRate::OtherCurrency(rate),
+        })
+    }
+
     fn validate_window(start: Option<NaiveDate>, end: Option<NaiveDate>) -> Result<()> {
         if let (Some(start), Some(end)) = (start, end) {
             if start > end {
@@ -345,8 +381,9 @@ impl PerformanceService {
     /// transfer pairs keep their attribution).
     ///
     /// The read loads the accounts' whole history, so it runs off the async
-    /// workers. The settings and "today" are read here, together, on the
-    /// caller's thread, where tests pin the clock.
+    /// workers. The base currency, the timezone and "today" are read here,
+    /// together, on the caller's thread, where tests pin the clock; the
+    /// risk-free rate is a settings-table read, so it is read in the dispatch.
     async fn measure(
         &self,
         target: MeasureTarget,
@@ -361,10 +398,17 @@ impl PerformanceService {
             base_currency: self.base_currency(),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
+            risk_free_rate: None,
         };
         let service = self.clone();
         let handle = tokio::runtime::Handle::current();
         blocking(move || {
+            let mut settings = settings;
+            // A settings read, so off the async workers too. Only the full
+            // profile has ratios to measure against a rate.
+            if profile == PerformanceSummaryProfile::Full {
+                settings.risk_free_rate = service.risk_free_rate()?;
+            }
             handle.block_on(service.measure_rows(
                 &target,
                 start,
@@ -459,7 +503,10 @@ impl PerformanceService {
         let lots = rows::stored_lots(&lot_rows);
         let disposals = rows::stored_disposals(&disposal_rows);
         let rejected = rows::stored_rejections(&self.sources, &measured)?;
-        let inputs = measured.measure_inputs(&series, &lots, &disposals, &rejected, profile);
+        let mut inputs = measured.measure_inputs(&series, &lots, &disposals, &rejected, profile);
+        inputs.risk_free = settings
+            .risk_free_rate
+            .map_or(engine::RiskFreeRate::Zero, engine::RiskFreeRate::Yearly);
         read(&inputs)
     }
 
@@ -478,6 +525,8 @@ impl PerformanceService {
             base_currency: self.base_currency(),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
+            // The flows carry no ratio to measure against a rate.
+            risk_free_rate: None,
         };
         let service = self.clone();
         let handle = tokio::runtime::Handle::current();
@@ -562,8 +611,18 @@ impl PerformanceService {
     ) -> Result<PerformanceResult> {
         Ok(
             match self.symbol_price_points(asset_id, start, end).await? {
+                // The rate is a settings read: off the async workers, with
+                // the measure.
                 Ok((currency, points)) => {
-                    from_kernel(engine::measure_price_series(asset_id, &currency, &points))
+                    let service = self.clone();
+                    let asset_id = asset_id.to_string();
+                    blocking(move || {
+                        let risk_free = service.price_series_risk_free(&currency)?;
+                        Ok(from_kernel(engine::measure_price_series(
+                            &asset_id, &currency, &points, risk_free,
+                        )))
+                    })
+                    .await?
                 }
                 Err(unavailable) => unavailable,
             },
@@ -643,6 +702,13 @@ fn notes(notes: Vec<engine::model::QualityNote>) -> Vec<String> {
     notes.iter().map(ToString::to_string).collect()
 }
 
+/// Whether a quote currency is the base currency: a minor unit such as GBp
+/// counts as its major one, and a base saved in lowercase by older versions
+/// still matches.
+fn same_currency(quote: &str, base: &str) -> bool {
+    normalize_currency_code(quote.trim()).eq_ignore_ascii_case(normalize_currency_code(base.trim()))
+}
+
 fn ratio_note(note: engine::model::RatioNote) -> RiskRatioNote {
     match note {
         engine::model::RatioNote::UnderAYear => RiskRatioNote::UnderAYear,
@@ -651,6 +717,8 @@ fn ratio_note(note: engine::model::RatioNote) -> RiskRatioNote {
         engine::model::RatioNote::NoVolatility => RiskRatioNote::NoVolatility,
         engine::model::RatioNote::NoLosses => RiskRatioNote::NoLosses,
         engine::model::RatioNote::TotalLoss => RiskRatioNote::TotalLoss,
+        engine::model::RatioNote::OtherCurrency => RiskRatioNote::OtherCurrency,
+        engine::model::RatioNote::NoneBelowRiskFree => RiskRatioNote::NoneBelowRiskFree,
     }
 }
 
@@ -745,6 +813,7 @@ pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResul
             calmar_ratio: result.risk.calmar_ratio,
             sharpe_ratio: result.risk.sharpe_ratio,
             sortino_ratio: result.risk.sortino_ratio,
+            risk_free_rate: result.risk.risk_free_rate,
             calmar_unavailable_reason: result.risk.calmar_unavailable_reason.map(ratio_note),
             sharpe_unavailable_reason: result.risk.sharpe_unavailable_reason.map(ratio_note),
             sortino_unavailable_reason: result.risk.sortino_unavailable_reason.map(ratio_note),
@@ -835,26 +904,27 @@ impl PerformanceServiceTrait for PerformanceService {
         let earlier = before
             .into_iter()
             .rfind(|(_, price)| *price > Decimal::ZERO);
-        match cash {
-            // The replay solves a rate at every close, so it grows with the
-            // history: off the async workers, like the scope's own measure.
-            Some(cash) => {
-                let symbol = symbol.to_string();
-                blocking(move || {
-                    Ok(from_kernel(engine::measure_price_series_replayed(
-                        &symbol, &currency, &points, earlier, &cash,
-                    )))
-                })
-                .await
-            }
-            // Asked for a replay that cannot be made, including for a scope
-            // that could not be resolved or holds no performance account:
-            // say so, rather than show the price return as what the scope's
-            // money would earn.
-            None => Ok(from_kernel(engine::measure_price_series_unreplayed(
-                symbol, &currency, &points,
-            ))),
-        }
+        // The rate is a settings read, and the replay solves a rate at every
+        // close, so it grows with the history: both run off the async
+        // workers, like the scope's own measure.
+        let service = self.clone();
+        let symbol = symbol.to_string();
+        blocking(move || {
+            let risk_free = service.price_series_risk_free(&currency)?;
+            Ok(from_kernel(match cash {
+                Some(cash) => engine::measure_price_series_replayed(
+                    &symbol, &currency, &points, earlier, &cash, risk_free,
+                ),
+                // Asked for a replay that cannot be made, including for a
+                // scope that could not be resolved or holds no performance
+                // account: say so, rather than show the price return as what
+                // the scope's money would earn.
+                None => {
+                    engine::measure_price_series_unreplayed(&symbol, &currency, &points, risk_free)
+                }
+            }))
+        })
+        .await
     }
 
     async fn calculate_performance_history(
@@ -1058,5 +1128,22 @@ mod tests {
             view.unavailable_reason.as_deref(),
             Some("TWR unavailable for mixed transaction and holdings scopes.")
         );
+    }
+
+    #[test]
+    fn a_benchmark_in_the_base_currency_or_its_minor_unit_uses_the_rate() {
+        for (quote, base) in [
+            ("USD", "USD"),
+            // A base saved in lowercase by an older version.
+            ("USD", "usd"),
+            ("GBp", "GBP"),
+            ("GBX", "GBP"),
+            ("ZAc", "ZAR"),
+        ] {
+            assert!(same_currency(quote, base), "{quote} in {base}");
+        }
+        for (quote, base) in [("USD", "CAD"), ("GBp", "USD"), ("EUR", "GBP")] {
+            assert!(!same_currency(quote, base), "{quote} in {base}");
+        }
     }
 }

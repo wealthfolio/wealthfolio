@@ -16,6 +16,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
   importActivities: mocks.importActivities,
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts: [] }) }));
 
 const draft: DraftActivity = {
   rowIndex: 0,

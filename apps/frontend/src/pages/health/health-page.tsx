@@ -6,7 +6,7 @@ import {
   useRunHealthChecks,
 } from "@/hooks/use-health";
 import { HOVER_SLOT } from "@/lib/hover-slot";
-import type { FixAction, HealthCategory, HealthIssue, HealthSeverity } from "@/lib/types";
+import type { HealthCategory, HealthIssue, HealthSeverity } from "@/lib/types";
 import {
   Badge,
   Button,
@@ -340,31 +340,31 @@ export default function HealthPage() {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
   const [filter, setFilter] = useState<HealthFilter | null>(null);
-  const [selectedIssue, setSelectedIssue] = useState<HealthIssue | null>(null);
+  const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
 
   const { data: status, isLoading, error } = useHealthStatus();
   const runChecksMutation = useRunHealthChecks();
   const dismissMutation = useDismissHealthIssue();
   const restoreMutation = useRestoreHealthIssue();
   const fixMutation = useExecuteHealthFix();
-  // A fix that resolves the open issue removes it from the fresh status, so its
-  // sheet closes with it, as after a dismiss.
-  const runFix = (action: FixAction) =>
-    fixMutation.mutate(action, {
-      onSuccess: ({ status }) => {
-        if (!status) return;
-        setSelectedIssue((current) =>
-          current && !status.issues.some((issue) => issue.id === current.id) ? null : current,
-        );
-      },
-    });
 
   const handleRefresh = () => {
     runChecksMutation.mutate();
   };
 
   const dismissedIssues = status?.dismissedIssues ?? [];
+  const selectedIssue =
+    status?.issues.find((issue) => issue.id === selectedIssueId) ??
+    dismissedIssues.find((issue) => issue.id === selectedIssueId) ??
+    null;
   const hasStatus = Boolean(status);
+  // Forget resolved issues so a later recurrence does not reopen the sheet.
+  useEffect(() => {
+    if (hasStatus && selectedIssueId !== null && selectedIssue === null) {
+      setSelectedIssueId(null);
+    }
+  }, [hasStatus, selectedIssue, selectedIssueId]);
+
   // Restoring the last dismissed issue ends the Dismissed view, and a later
   // dismissal does not bring it back.
   useEffect(() => {
@@ -477,7 +477,7 @@ export default function HealthPage() {
                       key={issue.id}
                       issue={issue}
                       dismissed={showingDismissed}
-                      onClick={() => setSelectedIssue(issue)}
+                      onClick={() => setSelectedIssueId(issue.id)}
                       onDismiss={() =>
                         dismissMutation.mutate({
                           issueId: issue.id,
@@ -507,7 +507,7 @@ export default function HealthPage() {
         issue={selectedIssue}
         open={selectedIssue !== null}
         onOpenChange={(open) => {
-          if (!open) setSelectedIssue(null);
+          if (!open) setSelectedIssueId(null);
         }}
         onDismiss={() => {
           if (selectedIssue) {
@@ -518,17 +518,17 @@ export default function HealthPage() {
               // Another issue's sheet, opened while this one was saving, stays.
               {
                 onSuccess: () =>
-                  setSelectedIssue((current) => (current?.id === dismissedId ? null : current)),
+                  setSelectedIssueId((current) => (current === dismissedId ? null : current)),
               },
             );
           }
         }}
         onFix={() => {
           if (selectedIssue?.fixAction) {
-            runFix(selectedIssue.fixAction);
+            fixMutation.mutate(selectedIssue.fixAction);
           }
         }}
-        onRunFixAction={runFix}
+        onRunFixAction={fixMutation.mutate}
         // A restored issue's sheet stays open; it then offers Dismiss again.
         isDismissed={selectedIssue !== null && isDismissed(selectedIssue)}
         onRestore={() => selectedIssue && restoreMutation.mutate(selectedIssue.id)}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { subYears } from "date-fns";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -549,15 +550,18 @@ function useHistory(payments: SeriesPayment[]): HistoryData {
     return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
   });
   const shown = new Set(months);
+  // The year up to today, so a yearly payment due later this month still counts.
+  const since = formatDateISO(subYears(now, 1));
   const paid = new Map<string, number>();
   let total = 0;
   let count = 0;
   for (const payment of payments) {
+    if (payment.date > since) {
+      total += payment.amount;
+      count += 1;
+    }
     const month = payment.date.slice(0, 7);
-    if (!shown.has(month)) continue;
-    paid.set(month, (paid.get(month) ?? 0) + payment.amount);
-    total += payment.amount;
-    count += 1;
+    if (shown.has(month)) paid.set(month, (paid.get(month) ?? 0) + payment.amount);
   }
   return { months, paid, total, count };
 }
