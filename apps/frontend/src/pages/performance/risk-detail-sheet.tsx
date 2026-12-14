@@ -43,11 +43,8 @@ export function ratioNoteKey(
   note: RiskRatioNote | null | undefined,
   result: PerformanceResult | null | undefined,
 ) {
-  // Nothing is missing here: the return the ratio divides doesn't exist.
-  if (
-    note === "INCOMPLETE_HISTORY" &&
-    result?.returns.twr.unavailableReasonCode === "HOLDINGS_TWR_NOT_APPLICABLE"
-  ) {
+  // The return the ratios divide doesn't exist here, after a year of history either.
+  if (note && result?.returns.twr.unavailableReasonCode === "HOLDINGS_TWR_NOT_APPLICABLE") {
     return "performance:return_view.reason.holdings_full_history";
   }
   return note ? RATIO_NOTE_KEYS[note] : undefined;
