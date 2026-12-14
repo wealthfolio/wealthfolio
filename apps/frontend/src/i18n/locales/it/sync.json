@@ -114,7 +114,7 @@
   },
   "reinit": {
     "title": "Configurare di nuovo la sincronizzazione da questo dispositivo?",
-    "description": "Manterremo i dati su questo dispositivo e li useremo per riavviare la sincronizzazione. Potrebbe essere necessario ricollegare gli altri dispositivi connessi.",
+    "description": "Manterremo i dati su questo dispositivo per riavviare la sincronizzazione. Gli altri dispositivi collegati dovranno essere associati di nuovo e l'accesso ai backup cloud da altri dispositivi richiederà la chiave di ripristino finché non verrà condiviso di nuovo.",
     "notNow": "Non ora",
     "continue": "Continua"
   },
@@ -134,7 +134,7 @@
   "unpairDialog": {
     "titleLast": "Disabbinare il tuo ultimo dispositivo?",
     "title": "Disabbinare il dispositivo?",
-    "descriptionLast": "Questo è il tuo unico dispositivo connesso. Dovrai collegare di nuovo un dispositivo per continuare a sincronizzare i tuoi dati.",
+    "descriptionLast": "Questo è il tuo unico dispositivo collegato. Scollegarlo reimposta la sincronizzazione dell'account e rimuove l'accesso attendibile ai backup cloud (i dati locali e i backup salvati restano al sicuro). Dovrai configurare nuovamente la sincronizzazione per continuare.",
     "description": "Questo rimuoverà \"{{name}}\" dal tuo account. Il dispositivo dovrà essere ricollegato per sincronizzare i dati.",
     "unpairing": "Disabbinamento in corso...",
     "unpair": "Disabbina"
@@ -354,10 +354,7 @@
   },
   "troubleshooting": {
     "heading": "Se la sincronizzazione non si risolve",
-    "description": "Usa queste opzioni se il supporto richiede un report o se devi riavviare la sincronizzazione da capo.",
-    "uploadFreshCopy": "Carica una nuova copia",
-    "resetSync": "Reimposta sincronizzazione su questo account",
-    "resetConfirmTitle": "Reimpostare la sincronizzazione su questo account?",
-    "resetConfirmDescription": "Questo scollega tutti i dispositivi dalla sincronizzazione per ripartire da zero. I tuoi dati locali su questo dispositivo non verranno eliminati."
+    "description": "Usa queste opzioni se l'assistenza richiede un rapporto o se un altro dispositivo ha bisogno di uno snapshot aggiornato.",
+    "uploadFreshCopy": "Carica una nuova copia"
   }
 }

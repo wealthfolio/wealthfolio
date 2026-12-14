@@ -133,7 +133,6 @@ export function DeviceSyncSection() {
   const [showReinitConfirmDialog, setShowReinitConfirmDialog] = useState(false);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
-  const [showResetConfirmDialog, setShowResetConfirmDialog] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isUploadingSnapshot, setIsUploadingSnapshot] = useState(false);
@@ -242,18 +241,6 @@ export function DeviceSyncSection() {
       });
     }
   }, [actions, t]);
-
-  const handleResetSyncConfirm = useCallback(async () => {
-    try {
-      await actions.resetSync.mutateAsync();
-      setShowResetConfirmDialog(false);
-    } catch (err) {
-      logSyncError("Failed to reset sync", err);
-      toast.error(t("sync:errors.fallback"), {
-        description: userFacingSyncErrorMessage(err),
-      });
-    }
-  }, [actions.resetSync, t]);
 
   const startRestore = restore.start.mutateAsync;
   const startRecovery = useCallback(
@@ -936,15 +923,6 @@ export function DeviceSyncSection() {
                               </>
                             )}
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setShowResetConfirmDialog(true)}
-                            disabled={actions.resetSync.isPending}
-                          >
-                            {t("sync:troubleshooting.resetSync")}
-                          </Button>
                         </div>
                       </div>
                     )}
@@ -981,35 +959,6 @@ export function DeviceSyncSection() {
 
         {/* Recovery Dialog */}
         <RecoveryDialog open={showRecoveryDialog} onOpenChange={setShowRecoveryDialog} />
-        <AlertDialog open={showResetConfirmDialog} onOpenChange={setShowResetConfirmDialog}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t("sync:troubleshooting.resetConfirmTitle")}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {t("sync:troubleshooting.resetConfirmDescription")}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={actions.resetSync.isPending}>
-                {t("common:cancel")}
-              </AlertDialogCancel>
-              <Button
-                variant="destructive"
-                onClick={() => void handleResetSyncConfirm()}
-                disabled={actions.resetSync.isPending}
-              >
-                {actions.resetSync.isPending ? (
-                  <>
-                    <Spinner className="me-2 h-4 w-4" />
-                    {t("sync:engine.updating")}
-                  </>
-                ) : (
-                  t("sync:troubleshooting.resetSync")
-                )}
-              </Button>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       </>
     );
   })();

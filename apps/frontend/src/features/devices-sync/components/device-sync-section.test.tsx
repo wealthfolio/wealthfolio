@@ -674,6 +674,18 @@ describe("DeviceSyncSection", () => {
       expect(dismissUnresolved.mutateAsync).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("omits destructive account reset from the healthy troubleshooting panel", () => {
+    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    fireEvent.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+
+    expect(screen.getByRole("button", { name: "Copy sync report" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reset sync/i })).not.toBeInTheDocument();
+  });
 });
 
 function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
