@@ -1831,8 +1831,7 @@ quotes:
         check_nvda_sale(&s, dec!(1164.37), dec!(0));
     }
 
-    #[test]
-    fn nvda_split_preserves_purchase_fee_allocation_without_a_transfer() {
+    fn nvda_purchase_with_fee() -> Scenario {
         let mut s = nvda_split();
         s.activities.retain(|a| a.source_group_id.is_none());
         for activity in &mut s.activities {
@@ -1844,7 +1843,39 @@ quotes:
                 activity.fee = Some(Dec(dec!(10)));
             }
         }
-        check_nvda_sale(&s, dec!(1150), dec!(10));
+        s
+    }
+
+    #[test]
+    fn sale_before_a_later_split_on_the_same_day() {
+        // Four of ten shares at 11:00 are equivalent to forty of a hundred
+        // after the 13:30 split. A lot closed at 11:00 never splits.
+        for (time, units, price, realized, unrealized) in [
+            ("11:00", 4, dec!(1208.88), dec!(235.52), dec!(407.40)),
+            ("13:30", 40, dec!(120.888), dec!(235.52), dec!(407.40)),
+            ("15:00", 40, dec!(120.888), dec!(235.52), dec!(407.40)),
+            ("11:00", 10, dec!(1208.88), dec!(588.80), dec!(0)),
+        ] {
+            let mut s = nvda_purchase_with_fee();
+            let sale = s.activities.iter_mut().find(|a| a.id == "sale").unwrap();
+            sale.date = format!("2024-06-10T{time}:00Z");
+            sale.quantity = Some(Dec(Decimal::from(units)));
+            sale.unit_price = Some(Dec(price));
+            sale.amount = Some(Dec(Decimal::from(units) * price));
+            let r = scope(&Pipeline::from_scenario(&s), &["b"], Window::default());
+            assert_gain(&r, realized + unrealized - dec!(10));
+            let a = r.attribution;
+            assert_eq!(
+                (a.realized_pnl, a.unrealized_pnl_change, a.fees),
+                (realized, unrealized, dec!(10)),
+                "{time} {units}"
+            );
+        }
+    }
+
+    #[test]
+    fn nvda_split_preserves_purchase_fee_allocation_without_a_transfer() {
+        check_nvda_sale(&nvda_purchase_with_fee(), dec!(1150), dec!(10));
     }
 
     #[test]
@@ -2064,8 +2095,7 @@ fx_rates:
         check(&p, &["b"], period, 100, 0, 0);
     }
 
-    #[test]
-    fn sold_transfer_with_flat_holdings_account() {
+    fn with_flat_holdings() -> Scenario {
         let mut s = fixture();
         s.accounts.push(
             serde_yaml::from_str("{ id: h, currency: USD, tracking_mode: HOLDINGS }").unwrap(),
@@ -2077,6 +2107,12 @@ fx_rates:
 "#,
         )
         .unwrap();
+        s
+    }
+
+    #[test]
+    fn sold_transfer_with_flat_holdings_account() {
+        let s = with_flat_holdings();
         for sold in [4, 10] {
             let mut sale = s.clone();
             sale.activities.push(serde_yaml::from_str(&format!(
@@ -2104,6 +2140,103 @@ fx_rates:
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn flat_holdings_preserve_gain_across_delivery_days() {
+        let mut s = with_flat_holdings();
+        s.activities.iter_mut().find(|a| a.id == "in").unwrap().date =
+            "2025-01-04T10:01:00Z".into();
+        s.quotes.insert(
+            2,
+            serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 132 }").unwrap(),
+        );
+        let p = Pipeline::from_scenario(&s);
+        let lots = p.lots();
+        let inputs = p.measure_inputs(&lots);
+        // All 10 units moved internally. The 126 -> 132 gain in transit
+        // belongs to the scope. A flat cash account earns nothing.
+        let ids = ["acc-a", "acc-b", "h"].map(AccountId::new);
+        for scope in [&ids[..2], &ids[..]] {
+            for profile in [
+                MeasureProfile::Dashboard,
+                MeasureProfile::Summary,
+                MeasureProfile::Full,
+            ] {
+                let r = measure_scope(&inputs, "scope", scope, Window::default(), profile, false)
+                    .unwrap();
+                assert_eq!(r.summary.amount, Some(dec!(320)), "{scope:?} {profile:?}");
+                assert_eq!(r.amounts.gain, Some(dec!(320)));
+                if profile != MeasureProfile::Dashboard {
+                    assert_gain(&r, dec!(320));
+                    assert_eq!(r.attribution.contributions, dec!(1000));
+                    assert_eq!(r.attribution.distributions, Decimal::ZERO);
+                }
+            }
+        }
+        // On the delivery close the entire change is already in the price.
+        let after = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        assert_gain(&scope(&p, &["acc-a", "acc-b", "h"], after), Decimal::ZERO);
+    }
+
+    #[test]
+    fn synthetic_opening_close_is_not_a_book_contribution() {
+        let mut s = fixture();
+        s.activities = serde_yaml::from_str(r#"
+  - { id: unlinked, account: acc-a, type: TRANSFER_IN, date: 2025-01-02T10:00:00Z, asset: aapl, quantity: 1, unit_price: 100, amount: 100 }
+"#).unwrap();
+        for q in &mut s.quotes {
+            q.close = Dec(dec!(126));
+        }
+        let p = Pipeline::from_scenario(&s);
+        let r = account(&p, "acc-a", Window::default());
+        assert_eq!(r.amounts.start_value, Some(dec!(126)));
+        assert_eq!(r.amounts.gain, Some(Decimal::ZERO));
+        assert_eq!(r.attribution.contributions, dec!(100));
+        assert_gain(&r, dec!(26));
+    }
+
+    #[test]
+    fn mixed_attribution_warns_only_for_material_differences() {
+        // A sale converted at a slightly different rate from the daily rate.
+        for (rate, warn) in [("1.39996", false), ("1.3999", true)] {
+            let p = pipeline(&format!(
+                r#"
+id: MIXED-ROUNDING
+policy: {{ base_currency: CAD, timezone: UTC, as_of: 2025-01-06 }}
+accounts:
+  - {{ id: a, currency: CAD }}
+  - {{ id: h, currency: CAD, tracking_mode: HOLDINGS }}
+assets:
+  - {{ id: fund, quote_ccy: USD }}
+activities:
+  - {{ id: t, account: a, type: TRANSFER_IN, date: 2025-01-02T10:00:00Z, asset: fund, quantity: 1, unit_price: 100, currency: USD, metadata: {{ flow: {{ is_external: true }} }} }}
+  - {{ id: s, account: a, type: SELL, date: 2025-01-06T10:00:00Z, asset: fund, quantity: 1, unit_price: 100, amount: 100, currency: USD, fx_rate: {rate} }}
+quotes:
+  - {{ asset: fund, day: 2025-01-02, close: 100 }}
+  - {{ asset: fund, day: 2025-01-06, close: 100 }}
+fx_rates:
+  - {{ from: USD, to: CAD, day: 2025-01-02, rate: 1.40 }}
+  - {{ from: USD, to: CAD, day: 2025-01-06, rate: 1.40 }}
+observed_snapshots:
+  - {{ account: h, date: 2025-01-02, positions: [], cash: {{ CAD: 500 }} }}
+  - {{ account: h, date: 2025-01-06, positions: [], cash: {{ CAD: 500 }} }}
+"#
+            ));
+            let r = scope(&p, &["a", "h"], Window::default());
+            assert_eq!(
+                r.data_quality
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w, QualityNote::MixedAttributionUnreconciled { .. })),
+                warn,
+                "{rate}: {:?}",
+                r.data_quality.warnings
+            );
         }
     }
 }
