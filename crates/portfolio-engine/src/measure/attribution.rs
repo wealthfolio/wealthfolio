@@ -542,13 +542,16 @@ fn transfer_market_movement(
     for sale in disposals {
         if let Some(&(lot, gap)) = gaps.get(&(&sale.account, sale.lot_id.as_str())) {
             if let Some(sold) = share(lot, gap, sale) {
+                // Price and FX can cancel in base currency. The sale still
+                // releases both parts of a pre-period delivery.
+                priced = true;
                 movement.realized_pnl += sold.base;
                 movement.unrealized -= sold.price;
                 movement.fx_effect -= sold.base - sold.price;
             }
         }
     }
-    (priced || !movement.realized_pnl.is_zero()).then_some(movement)
+    priced.then_some(movement)
 }
 
 fn realized_effects(inputs: &MeasureInputs<'_>, disposals: &[&LotDisposal]) -> EffectSet {

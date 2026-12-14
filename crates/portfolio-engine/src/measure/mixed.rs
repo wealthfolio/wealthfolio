@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 use crate::arith;
+use crate::error::EngineError;
 use crate::model::*;
 use crate::value::Window;
 
@@ -89,7 +90,7 @@ pub(super) fn mixed_scope_performance(
     window: Window,
     profile: MeasureProfile,
     include_series: bool,
-) -> PerformanceResult {
+) -> Result<PerformanceResult, EngineError> {
     let is_all_time = window.start.is_none();
     // Legacy: dashboard requests measure components with the dashboard
     // profile, everything else with the summary profile.
@@ -248,20 +249,53 @@ pub(super) fn mixed_scope_performance(
             reasons,
         });
     }
-    build_mixed_result(
+    let mut result = build_mixed_result(
         &components,
-        metrics,
+        &metrics,
         skipped,
         base,
         window.start,
         include_series,
         series_unavailable,
-    )
+    );
+
+    // A sale after an internal delivery realizes the gain earned in both
+    // accounts. Summing their standalone breakdowns leaves the sender's
+    // gain unrealized. Keep the mixed scope's per-account ROI and flows.
+    if profile == MeasureProfile::Dashboard || inputs.effects.pairs.is_empty() {
+        return Ok(result);
+    }
+    let trading: Vec<_> = metrics
+        .iter()
+        .filter(|m| !m.holdings && m.amount.is_some())
+        .map(|m| m.account.clone())
+        .collect();
+    if inputs.effects.pairs.iter().any(|p| {
+        p.security
+            && p.in_account != p.out_account
+            && trading.contains(&p.in_account)
+            && trading.contains(&p.out_account)
+    }) {
+        // Only transaction accounts, so this uses the ordinary scope path.
+        let group =
+            super::measure_scope(inputs, "", &trading, window, MeasureProfile::Summary, false)?;
+        let mut grouped = group.attribution;
+        for holding in metrics.iter().filter(|m| m.holdings && m.amount.is_some()) {
+            add_attribution(&mut grouped, &holding.attribution);
+        }
+        // Different coverage can change the gain. Only reclassify the same P&L.
+        if group.summary.amount.is_some() && grouped.pnl() == result.attribution.pnl() {
+            grouped.contributions = result.attribution.contributions;
+            grouped.distributions = result.attribution.distributions;
+            result.attribution = grouped;
+        }
+    }
+    Ok(result)
 }
 
 fn build_mixed_result(
     components: &[MixedComponent],
-    metrics: Vec<ComponentMetrics>,
+    metrics: &[ComponentMetrics],
     skipped: Vec<QualityNote>,
     currency: &Currency,
     start_opt: Option<NaiveDate>,
@@ -312,7 +346,7 @@ fn build_mixed_result(
 
     let mut actual_start = metrics[0].start_date;
     let mut actual_end = metrics[0].end_date;
-    for component in &metrics {
+    for component in metrics {
         actual_start = actual_start.min(component.start_date);
         actual_end = actual_end.max(component.end_date);
         warnings.extend(component.warnings.iter().cloned());
