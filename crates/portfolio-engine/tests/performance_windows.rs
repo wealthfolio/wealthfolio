@@ -1932,6 +1932,84 @@ quotes:
         assert_eq!(received.remaining_cost_basis_base, dec!(12000));
     }
 
+    fn usd_transfer_in_cad() -> Scenario {
+        let mut s = fixture();
+        s.policy.base_currency = "CAD".into();
+        for quote in &mut s.quotes {
+            quote.close = Dec(dec!(100));
+        }
+        s.fx_rates = serde_yaml::from_str(
+            r#"
+  - { from: USD, to: CAD, day: 2025-01-02, rate: 1.4 }
+  - { from: USD, to: CAD, day: 2025-01-03, rate: 1.5 }
+  - { from: USD, to: CAD, day: 2025-01-06, rate: 1.5 }
+"#,
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn transfer_fx_before_delivery_belongs_to_sender_only() {
+        let p = Pipeline::from_scenario(&usd_transfer_in_cad());
+        let period = Window::default();
+        let sender = check(&p, &["acc-a"], period, 1400, 1500, 100);
+        let receiver = check(&p, &["acc-b"], period, 1500, 0, 0);
+        let both = check(&p, &["acc-a", "acc-b"], period, 1400, 0, 100);
+        for (result, fx) in [(sender, dec!(100)), (receiver, dec!(0)), (both, dec!(100))] {
+            assert_eq!(result.attribution.unrealized_pnl_change, Decimal::ZERO);
+            assert_eq!(result.attribution.fx_effect, fx);
+        }
+    }
+
+    #[test]
+    fn transfer_fx_and_price_can_cancel_at_delivery() {
+        let mut s = usd_transfer_in_cad();
+        for q in s.quotes.iter_mut().skip(1) {
+            q.close = Dec(dec!(112));
+        }
+        for fx in s.fx_rates.iter_mut().skip(1) {
+            fx.rate = Dec(dec!(1.25));
+        }
+        // The CAD value stayed at 1400, but the stock gained USD 120.
+        let p = Pipeline::from_scenario(&s);
+        let a = check(&p, &["acc-a"], Window::default(), 1400, 1400, 0);
+        let b = check(&p, &["acc-b"], Window::default(), 1400, 0, 0);
+        assert_eq!(a.attribution.unrealized_pnl_change, dec!(150));
+        assert_eq!(a.attribution.fx_effect, dec!(-150));
+        assert_eq!(b.attribution.unrealized_pnl_change, Decimal::ZERO);
+        assert_eq!(b.attribution.fx_effect, Decimal::ZERO);
+    }
+
+    #[test]
+    fn transfer_fx_sale_releases_only_the_sold_shares_adjustment() {
+        let mut s = usd_transfer_in_cad();
+        s.quotes.last_mut().unwrap().close = Dec(dec!(110));
+        s.fx_rates.last_mut().unwrap().rate = Dec(dec!(1.6));
+        for (sold, realized, unrealized, fx) in [(4, 104, 96, 60), (10, 260, 0, 0)] {
+            let mut sale = s.clone();
+            sale.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: {sold}, unit_price: 110, amount: {} }}", sold * 110
+            )).unwrap());
+            let p = Pipeline::from_scenario(&sale);
+            // Per share: CAD 26 since delivery. For unsold shares this is
+            // USD 10 at 1.6 plus CAD 10 of FX on the USD 100 entry price.
+            for (start, inflow) in [(None, 1500), (Some("2025-01-04"), 0)] {
+                let period = Window {
+                    start: start.map(|d| d.parse().unwrap()),
+                    end: None,
+                };
+                let b = check(&p, &["acc-b"], period, inflow, 0, 260);
+                assert_eq!(b.attribution.realized_pnl, Decimal::from(realized));
+                assert_eq!(
+                    b.attribution.unrealized_pnl_change,
+                    Decimal::from(unrealized)
+                );
+                assert_eq!(b.attribution.fx_effect, Decimal::from(fx));
+            }
+        }
+    }
+
     #[test]
     fn issue_2785_flat_after_transfer_in_ron() {
         let p = pipeline(
