@@ -1,6 +1,7 @@
 pub mod allocation;
 pub mod allocation_targets;
 pub mod coordinator;
+pub mod dashboard_period;
 pub mod economic_events;
 pub mod fire;
 pub mod holdings;
