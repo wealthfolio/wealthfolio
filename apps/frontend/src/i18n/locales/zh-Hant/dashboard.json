@@ -112,5 +112,14 @@
     "unavailable": "所選投資組合已無法使用。正在顯示所有帳戶。",
     "load_error": "無法載入所選投資組合。",
     "empty": "此投資組合中沒有可顯示的帳戶。"
+  },
+  "liabilities": {
+    "title": "負債",
+    "credit_card": "信用卡",
+    "loan": "貸款",
+    "owed": "欠款",
+    "paid_off": "已還清",
+    "total_owed": "欠款總額",
+    "borrowing": "保證金 / 信用額度"
   }
 }

@@ -92,6 +92,7 @@ import {
 import { BudgetLineChartCard } from "./budget-line-chart-card";
 import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
+import { ObligationsCard } from "./obligations-card";
 import { RecentActivityCard } from "./recent-activity-card";
 import { SpendingCategoryRow } from "./spending-category-row";
 import { SpendingDeltaLine } from "./spending-delta-line";
@@ -1614,6 +1615,14 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     dateRange?.from ? formatDateISO(dateRange.from) : reportReq.startDate
                   }
                   theme={theme}
+                />
+              </div>
+
+              <div className="order-6 @min-[53rem]:order-none">
+                <ObligationsCard
+                  theme={theme}
+                  currency={currency}
+                  periodEndDate={dateRange?.to ? formatDateISO(dateRange.to) : reportReq.endDate}
                 />
               </div>
             </div>

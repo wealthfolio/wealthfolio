@@ -1411,5 +1411,16 @@
     "howOften": "빈도",
     "from": "이 거래일인 {{date}}부터.",
     "save": "정기 결제로 추적"
+  },
+  "obligationsCard": {
+    "title": "지급 의무",
+    "totalOwed": "총 미지급액",
+    "creditCard": "신용카드",
+    "loan": "대출",
+    "paidOff": "상환 완료",
+    "borrowing": "증거금 / 신용한도",
+    "owedToday": "오늘 기준 미결제",
+    "owedOn": "{{date}} 기준 미결제",
+    "nothingOwed": "이 기간 말에는 미결제 금액이 없었습니다."
   }
 }

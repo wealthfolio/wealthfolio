@@ -110,5 +110,14 @@
     "unavailable": "선택한 포트폴리오를 더 이상 사용할 수 없습니다. 모든 계좌를 표시합니다.",
     "load_error": "선택한 포트폴리오를 불러올 수 없습니다.",
     "empty": "이 포트폴리오에 표시할 계좌가 없습니다."
+  },
+  "liabilities": {
+    "title": "부채",
+    "credit_card": "신용카드",
+    "loan": "대출",
+    "owed": "미지급",
+    "paid_off": "상환 완료",
+    "total_owed": "총 미지급액",
+    "borrowing": "증거금 / 신용한도"
   }
 }

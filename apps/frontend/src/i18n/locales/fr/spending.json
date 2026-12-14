@@ -1513,5 +1513,16 @@
     "howOften": "Fréquence",
     "from": "À partir du {{date}}, jour de cette transaction.",
     "save": "Suivre comme récurrent"
+  },
+  "obligationsCard": {
+    "title": "Obligations",
+    "totalOwed": "Total dû",
+    "creditCard": "Carte de crédit",
+    "loan": "Prêt",
+    "paidOff": "Remboursé",
+    "borrowing": "Marge / marge de crédit",
+    "owedToday": "Dû aujourd'hui",
+    "owedOn": "Dû au {{date}}",
+    "nothingOwed": "Rien n'était dû à la fin de cette période."
   }
 }

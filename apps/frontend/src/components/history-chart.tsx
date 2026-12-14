@@ -47,6 +47,12 @@ interface HistoryChartProps {
   minDomainSpanRatio?: number;
   /** The line's colour at or above zero, e.g. `var(--investments)`; below zero it is --loss. */
   color?: string;
+  /** Tooltip label for the plotted value; defaults to "Total value". */
+  valueLabel?: string;
+  /** Leaves out the net deposits line and its tooltip row, e.g. for a balance owed. */
+  hideNetContribution?: boolean;
+  /** The line's colour below zero; defaults to --loss. */
+  negativeColor?: string;
 }
 
 interface TooltipEntry {
@@ -63,6 +69,9 @@ interface CustomTooltipProps extends TooltipBaseProps {
   isBalanceHidden: boolean;
   isChartHovered: boolean;
   color: string;
+  negativeColor: string;
+  valueLabel?: string;
+  hideNetContribution?: boolean;
 }
 
 const CustomTooltip = ({
@@ -71,6 +80,9 @@ const CustomTooltip = ({
   isBalanceHidden,
   isChartHovered,
   color,
+  negativeColor,
+  valueLabel,
+  hideNetContribution,
 }: CustomTooltipProps) => {
   const dateFormatting = useDateFormatting();
 
@@ -96,7 +108,7 @@ const CustomTooltip = ({
   }
 
   const netContributionPayload = ncPayload ?? tvPayload;
-  const tooltipColor = lineColorAt(tvPayload.totalValue, color);
+  const tooltipColor = lineColorAt(tvPayload.totalValue, color, negativeColor);
 
   return (
     <div className="bg-popover pointer-events-none grid grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md">
@@ -106,7 +118,7 @@ const CustomTooltip = ({
         <div className="flex items-center space-x-1.5">
           <span className="block h-0.5 w-3" style={{ backgroundColor: tooltipColor }} />
           <span className="text-muted-foreground text-xs">
-            {t("common:component.total_value_label")}
+            {valueLabel ?? t("common:component.total_value_label")}
           </span>
         </div>
         <AmountDisplay
@@ -116,7 +128,7 @@ const CustomTooltip = ({
           className="text-xs font-semibold"
         />
       </div>
-      {isChartHovered && netContributionPayload && (
+      {isChartHovered && !hideNetContribution && netContributionPayload && (
         <div className="flex items-center justify-between space-x-2">
           <div className="flex items-center space-x-1.5">
             <span
@@ -150,6 +162,9 @@ export function HistoryChart({
   netContributionMaxDomainSpanRatio,
   minDomainSpanRatio,
   color = "var(--gain)",
+  valueLabel,
+  hideNetContribution,
+  negativeColor = "var(--loss)",
 }: HistoryChartProps) {
   const { t } = useTranslation();
   const scrubHaptic = useChartScrubHaptic();
@@ -319,9 +334,9 @@ export function HistoryChart({
           <linearGradient id={fillGradientId} x1="0" y1="0" x2="0" y2="1">
             {allNegative ? (
               <>
-                <stop offset="5%" stopColor="var(--loss)" stopOpacity={0.2} />
-                <stop offset="70%" stopColor="var(--loss)" stopOpacity={0.12} />
-                <stop offset="100%" stopColor="var(--loss)" stopOpacity={0} />
+                <stop offset="5%" stopColor={negativeColor} stopOpacity={0.2} />
+                <stop offset="70%" stopColor={negativeColor} stopOpacity={0.12} />
+                <stop offset="100%" stopColor={negativeColor} stopOpacity={0} />
               </>
             ) : allPositive ? (
               <>
@@ -333,20 +348,20 @@ export function HistoryChart({
               <>
                 <stop offset="0%" stopColor={color} stopOpacity={0.2} />
                 <stop offset={zeroPercent} stopColor={color} stopOpacity={0.05} />
-                <stop offset={zeroPercent} stopColor="var(--loss)" stopOpacity={0.05} />
-                <stop offset="100%" stopColor="var(--loss)" stopOpacity={0.2} />
+                <stop offset={zeroPercent} stopColor={negativeColor} stopOpacity={0.05} />
+                <stop offset="100%" stopColor={negativeColor} stopOpacity={0.2} />
               </>
             )}
           </linearGradient>
           <linearGradient id={strokeGradientId} x1="0" y1="0" x2="0" y2="1">
             {allNegative ? (
-              <stop offset="0%" stopColor="var(--loss)" />
+              <stop offset="0%" stopColor={negativeColor} />
             ) : allPositive ? (
               <stop offset="0%" stopColor={color} />
             ) : (
               <>
                 <stop offset={zeroPercent} stopColor={color} />
-                <stop offset={zeroPercent} stopColor="var(--loss)" />
+                <stop offset={zeroPercent} stopColor={negativeColor} />
               </>
             )}
           </linearGradient>
@@ -361,6 +376,9 @@ export function HistoryChart({
               isBalanceHidden={isBalanceHidden}
               isChartHovered={isChartHovered}
               color={color}
+              negativeColor={negativeColor}
+              valueLabel={valueLabel}
+              hideNetContribution={hideNetContribution}
             />
           )}
         />
@@ -382,7 +400,7 @@ export function HistoryChart({
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (
               <HistoryChartActiveDot
                 {...props}
-                stroke={lineColorAt(props.payload?.totalValue ?? 0, color)}
+                stroke={lineColorAt(props.payload?.totalValue ?? 0, color, negativeColor)}
               />
             )
           }
@@ -390,7 +408,7 @@ export function HistoryChart({
           fill={`url(#${fillGradientId})`}
           style={{ pointerEvents: "none" }}
         />
-        {scaleConfig.showNetContribution && (
+        {scaleConfig.showNetContribution && !hideNetContribution && (
           <Area
             animationDuration={300}
             animationEasing="ease-out"
@@ -431,7 +449,7 @@ export function HistoryChart({
             x={singleDataPoint.date}
             y={singleDataPoint.totalValue}
             r={4}
-            fill={lineColorAt(singleDataPoint.totalValue, color)}
+            fill={lineColorAt(singleDataPoint.totalValue, color, negativeColor)}
             stroke="var(--background)"
             strokeWidth={2}
           />

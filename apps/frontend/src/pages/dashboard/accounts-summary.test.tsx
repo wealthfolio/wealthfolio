@@ -29,6 +29,7 @@ vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: vi.fn(),
 }));
 
+vi.mock("./liabilities-summary", () => ({ LiabilitiesSummary: () => null }));
 vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentAccountValuations: vi.fn(),
 }));

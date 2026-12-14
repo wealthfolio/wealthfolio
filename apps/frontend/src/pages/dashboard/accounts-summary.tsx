@@ -34,6 +34,7 @@ import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { cn } from "@/lib/utils";
+import { LiabilitiesSummary } from "./liabilities-summary";
 
 interface AccountSummaryDisplayData {
   isBaseUnavailable?: boolean;
@@ -830,7 +831,10 @@ export const AccountsSummary = React.memo(
             </AlertDescription>
           </Alert>
         )}
-        <div className="space-y-2 md:space-y-3">{renderedContent}</div>
+        <div className="space-y-2 md:space-y-3">
+          {renderedContent}
+          {selectedAccountIds === undefined && <LiabilitiesSummary grouped={accountsGrouped} />}
+        </div>
       </div>
     );
   },

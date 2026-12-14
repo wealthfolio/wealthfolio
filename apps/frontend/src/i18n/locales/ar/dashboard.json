@@ -132,5 +132,14 @@
     "updating_quotes": "جارٍ تحديث الأسعار..."
   },
   "view_all": "عرض الكل",
-  "welcome_message": "مرحبًا بك في Wealthfolio"
+  "welcome_message": "مرحبًا بك في Wealthfolio",
+  "liabilities": {
+    "title": "الالتزامات",
+    "credit_card": "بطاقة ائتمان",
+    "loan": "قرض",
+    "owed": "مستحق",
+    "paid_off": "مسدد",
+    "total_owed": "إجمالي المستحق",
+    "borrowing": "هامش / خط ائتمان"
+  }
 }

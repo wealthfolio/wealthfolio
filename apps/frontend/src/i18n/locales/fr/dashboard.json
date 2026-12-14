@@ -117,5 +117,14 @@
     "unavailable": "Le portefeuille sélectionné n’est plus disponible. Tous les comptes sont affichés.",
     "load_error": "Impossible de charger le portefeuille sélectionné.",
     "empty": "Aucun compte à afficher dans ce portefeuille."
+  },
+  "liabilities": {
+    "title": "Passifs",
+    "credit_card": "Carte de crédit",
+    "loan": "Prêt",
+    "owed": "Dû",
+    "paid_off": "Remboursé",
+    "total_owed": "Total dû",
+    "borrowing": "Marge / marge de crédit"
   }
 }
