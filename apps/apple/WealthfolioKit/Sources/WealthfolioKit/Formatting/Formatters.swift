@@ -9,10 +9,23 @@ public struct ValueFormatter: Sendable {
 
     public var locale: Locale
     public var hidesAmounts: Bool
+    /// On while the app reads right to left: figures keep their own left to
+    /// right order, so a sign stays in front ("+1.44%", not "1.44%+"). As the
+    /// web's `isolateFormatting` does.
+    public var isolatesFigures: Bool
 
-    public init(locale: Locale = .current, hidesAmounts: Bool = false) {
+    public init(locale: Locale = .current, hidesAmounts: Bool = false, isolatesFigures: Bool = false) {
         self.locale = locale
         self.hidesAmounts = hidesAmounts
+        self.isolatesFigures = isolatesFigures
+    }
+
+    private func isolated(_ text: String) -> String {
+        isolatesFigures ? "\u{2066}\(text)\u{2069}" : text
+    }
+
+    private func isolated(_ text: AttributedString) -> AttributedString {
+        isolatesFigures ? AttributedString("\u{2066}") + text + AttributedString("\u{2069}") : text
     }
 
     /// Halves round away from zero, as `Intl.NumberFormat` does on the web
@@ -22,41 +35,41 @@ public struct ValueFormatter: Sendable {
     public func amount(_ value: Decimal?, currency: String) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
-        return value.formatted(.currency(code: currency).rounded(rule: Self.rounding).locale(locale))
+        return isolated(value.formatted(.currency(code: currency).rounded(rule: Self.rounding).locale(locale)))
     }
 
     /// A gain or change: always signed, except zero.
     public func signedAmount(_ value: Decimal?, currency: String) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
-        return value.formatted(
+        return isolated(value.formatted(
             .currency(code: currency)
                 .rounded(rule: Self.rounding)
                 .sign(strategy: .always(showZero: false))
                 .locale(locale)
-        )
+        ))
     }
 
     /// The amount with its parts marked, so a large figure can draw its
     /// decimals quieter; `nil` when there is nothing to mark.
     public func attributedAmount(_ value: Decimal?, currency: String) -> AttributedString? {
         guard let value, !hidesAmounts else { return nil }
-        return value.formatted(
+        return isolated(value.formatted(
             Decimal.FormatStyle.Currency(code: currency, locale: locale).rounded(rule: Self.rounding).attributed
-        )
+        ))
     }
 
     /// A headline in short form with at most one decimal ("$1.1M"), marked up
     /// like `attributedAmount`.
     public func attributedCompactAmount(_ value: Decimal?, currency: String) -> AttributedString? {
         guard let value, !hidesAmounts else { return nil }
-        return value.formatted(
+        return isolated(value.formatted(
             Decimal.FormatStyle.Currency(code: currency, locale: locale)
                 .notation(.compactName)
                 .precision(.fractionLength(0...1))
                 .rounded(rule: Self.rounding)
                 .attributed
-        )
+        ))
     }
 
     /// Short form ("$12.3K", "$1.56M"), with the web's decimals: none under a
@@ -71,7 +84,7 @@ public struct ValueFormatter: Sendable {
             .notation(.compactName)
             .precision(.fractionLength(0...Self.compactDigits(value)))
             .rounded(rule: Self.rounding)
-        return value.formatted(signed ? style.sign(strategy: .always(showZero: signsZero)) : style)
+        return isolated(value.formatted(signed ? style.sign(strategy: .always(showZero: signsZero)) : style))
     }
 
     /// Short form without the currency, for rows under a total that names it.
@@ -81,7 +94,7 @@ public struct ValueFormatter: Sendable {
             .notation(.compactName)
             .precision(.fractionLength(0...Self.compactDigits(value)))
             .rounded(rule: Self.rounding)
-        return value.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style)
+        return isolated(value.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style))
     }
 
     private static func compactDigits(_ value: Decimal) -> Int {
@@ -97,9 +110,9 @@ public struct ValueFormatter: Sendable {
     public func wholeAmount(_ value: Decimal?, currency: String) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
-        return value.formatted(
+        return isolated(value.formatted(
             .currency(code: currency).precision(.fractionLength(0)).rounded(rule: Self.rounding).locale(locale)
-        )
+        ))
     }
 
     /// A signed amount without its currency, as the web shows gains beside
@@ -107,13 +120,13 @@ public struct ValueFormatter: Sendable {
     public func signedNumber(_ value: Decimal?) -> String {
         guard let value else { return "–" }
         if hidesAmounts { return Self.maskedAmount }
-        return value.formatted(
+        return isolated(value.formatted(
             .number
                 .precision(.fractionLength(2))
                 .rounded(rule: Self.rounding)
                 .sign(strategy: .always(includingZero: false))
                 .locale(locale)
-        )
+        ))
     }
 
     /// `fraction` is 0.05 for 5%. Percentages are not hidden in privacy mode,
@@ -123,14 +136,14 @@ public struct ValueFormatter: Sendable {
         let style = Decimal.FormatStyle.Percent(locale: locale)
             .precision(.fractionLength(digits))
             .rounded(rule: Self.rounding)
-        return fraction.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style)
+        return isolated(fraction.formatted(signed ? style.sign(strategy: .always(includingZero: false)) : style))
     }
 
     /// A multiple ("1.4"), for "1.4× your average".
     public func multiple(_ value: Decimal, digits: Int = 1) -> String {
-        value.formatted(
+        isolated(value.formatted(
             .number.precision(.fractionLength(0...digits)).rounded(rule: Self.rounding).locale(locale)
-        )
+        ))
     }
 
     /// The change of a net worth row: past 1,000% it reads as a multiple
@@ -142,11 +155,11 @@ public struct ValueFormatter: Sendable {
             .number.notation(.compactName).precision(.fractionLength(0...1)).rounded(rule: Self.rounding)
                 .locale(locale)
         )
-        return "\(times)×"
+        return isolated("\(times)×")
     }
 
     public func quantity(_ value: Decimal) -> String {
-        value.formatted(.number.precision(.fractionLength(0...8)).locale(locale))
+        isolated(value.formatted(.number.precision(.fractionLength(0...8)).locale(locale)))
     }
 
     /// "Sep 14 – Dec 14, 2026".
@@ -154,7 +167,7 @@ public struct ValueFormatter: Sendable {
         guard from < to else { return date(from) }
         var style = Date.IntervalFormatStyle(date: .abbreviated, time: .omitted, locale: locale)
         style.timeZone = .gmt
-        return (from.date..<to.date).formatted(style)
+        return isolated((from.date..<to.date).formatted(style))
     }
 
     /// Two days without their year, the month once when they share it
@@ -162,7 +175,7 @@ public struct ValueFormatter: Sendable {
     public func shortDates(from: CalendarDay, to: CalendarDay) -> String {
         let day = Date.FormatStyle.dateTime.month(.abbreviated).day()
         let sameMonth = from.isoString.prefix(7) == to.isoString.prefix(7)
-        return "\(date(from, parts: day)) — \(date(to, parts: sameMonth ? .dateTime.day() : day))"
+        return isolated("\(date(from, parts: day)) — \(date(to, parts: sameMonth ? .dateTime.day() : day))")
     }
 
     /// A moment the core reports, in the settings timezone.
@@ -172,7 +185,7 @@ public struct ValueFormatter: Sendable {
         guard let parsed else { return nil }
         var style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)
         style.timeZone = timeZone
-        return parsed.formatted(style)
+        return isolated(parsed.formatted(style))
     }
 
     /// A day written from a template of its parts, such as month and day.

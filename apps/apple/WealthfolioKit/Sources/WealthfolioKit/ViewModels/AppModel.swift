@@ -48,8 +48,16 @@ public final class AppModel {
         self.hidesAmounts = defaults.bool(forKey: Self.privacyKey)
     }
 
+    /// Whether the language the app is shown in reads right to left.
+    private static let readsRightToLeft = Bundle.main.preferredLocalizations.first
+        .map { Locale.Language(identifier: $0).characterDirection == .rightToLeft } ?? false
+
     public var formatter: ValueFormatter {
-        ValueFormatter(locale: FormattingRegion.locale(for: settings?.formattingRegion), hidesAmounts: hidesAmounts)
+        ValueFormatter(
+            locale: FormattingRegion.locale(for: settings?.formattingRegion),
+            hidesAmounts: hidesAmounts,
+            isolatesFigures: Self.readsRightToLeft
+        )
     }
 
     public var baseCurrency: String { settings?.baseCurrency ?? "USD" }

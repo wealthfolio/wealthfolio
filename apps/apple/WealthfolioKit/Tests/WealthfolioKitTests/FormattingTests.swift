@@ -24,6 +24,14 @@ import Testing
         #expect(hidden.percent(Decimal(string: "0.1")) == "+10.00%")
     }
 
+    @Test func figuresKeepTheirSignInFrontWhereTheAppReadsRightToLeft() {
+        let arabic = ValueFormatter(locale: Locale(identifier: "en_US"), isolatesFigures: true)
+        #expect(arabic.signedNumber(Decimal(string: "12.3")) == "\u{2066}+12.30\u{2069}")
+        #expect(arabic.percent(Decimal(string: "-0.0512")) == "\u{2066}-5.12%\u{2069}")
+        #expect(arabic.attributedAmount(-5, currency: "USD").map { String($0.characters) } == "\u{2066}-$5.00\u{2069}")
+        #expect(formatter.signedNumber(Decimal(string: "12.3")) == "+12.30")
+    }
+
     @Test func calendarDaysRoundTripWithoutTimezoneShift() throws {
         let day = try #require(CalendarDay("2025-03-31"))
         #expect(day.isoString == "2025-03-31")
