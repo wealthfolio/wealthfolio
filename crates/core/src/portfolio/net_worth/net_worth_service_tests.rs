@@ -749,6 +749,34 @@ impl MockValuationRepository {
     }
 }
 
+/// Per account, the first stored valuation with negative cash (`cash_only`), or with
+/// negative cash or total value, as the SQLite repository answers both queries.
+fn first_negative_valuations(
+    valuations: &[DailyAccountValuation],
+    account_ids: &[String],
+    cash_only: bool,
+) -> Vec<NegativeBalanceInfo> {
+    account_ids
+        .iter()
+        .filter_map(|account_id| {
+            let first = valuations
+                .iter()
+                .filter(|v| &v.account_id == account_id)
+                .filter(|v| {
+                    v.cash_balance < Decimal::ZERO || (!cash_only && v.total_value < Decimal::ZERO)
+                })
+                .min_by_key(|v| v.valuation_date)?;
+            Some(NegativeBalanceInfo {
+                account_id: account_id.clone(),
+                first_negative_date: first.valuation_date,
+                cash_balance: first.cash_balance,
+                total_value: first.total_value,
+                account_currency: first.account_currency.clone(),
+            })
+        })
+        .collect()
+}
+
 #[async_trait]
 impl ValuationRepositoryTrait for MockValuationRepository {
     async fn replace_valuations_for_account(
@@ -843,24 +871,22 @@ impl ValuationRepositoryTrait for MockValuationRepository {
         &self,
         account_ids: &[String],
     ) -> Result<Vec<NegativeBalanceInfo>> {
-        Ok(account_ids
-            .iter()
-            .filter_map(|account_id| {
-                let first = self
-                    .valuations
-                    .iter()
-                    .filter(|v| &v.account_id == account_id)
-                    .filter(|v| v.cash_balance < Decimal::ZERO || v.total_value < Decimal::ZERO)
-                    .min_by_key(|v| v.valuation_date)?;
-                Some(NegativeBalanceInfo {
-                    account_id: account_id.clone(),
-                    first_negative_date: first.valuation_date,
-                    cash_balance: first.cash_balance,
-                    total_value: first.total_value,
-                    account_currency: first.account_currency.clone(),
-                })
-            })
-            .collect())
+        Ok(first_negative_valuations(
+            &self.valuations,
+            account_ids,
+            false,
+        ))
+    }
+
+    fn get_accounts_with_negative_cash(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<NegativeBalanceInfo>> {
+        Ok(first_negative_valuations(
+            &self.valuations,
+            account_ids,
+            true,
+        ))
     }
 }
 
@@ -1572,6 +1598,37 @@ async fn test_mixed_currency_borrowing_is_one_row_per_account() {
         Some("BORROWING:acc1")
     );
     assert_eq!(get_category_value(&result, "cash"), Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_cash_with_a_missing_rate_is_not_classified_as_borrowing() {
+    // USD -100 and EUR +200 with no EUR rate: the account's net sign is unknown.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let account = create_test_account("acc1", "SECURITIES", "USD");
+    let mut cash = HashMap::new();
+    cash.insert("USD".to_string(), dec!(-100));
+    cash.insert("EUR".to_string(), dec!(200));
+    let fx = MockFxService::new("USD");
+    *fx.missing_pairs.write().unwrap() = [("EUR".to_string(), "USD".to_string())]
+        .into_iter()
+        .collect();
+    let service = create_net_worth_service_with_fx(
+        vec![account],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+    assert!(result.liabilities.breakdown.iter().all(|item| !item
+        .asset_id
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("BORROWING:")));
+    assert!(!result.missing_fx.is_empty());
 }
 
 #[tokio::test]

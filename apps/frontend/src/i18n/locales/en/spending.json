@@ -1434,6 +1434,7 @@
     "owedOn": "Owed on {{date}}",
     "nothingOwed": "Nothing was owed at the end of this period.",
     "unavailable": "Unavailable",
-    "loadError": "Balances could not be loaded."
+    "loadError": "Balances could not be loaded.",
+    "incomplete": "Some balances could not be valued, so this list may be incomplete."
   }
 }

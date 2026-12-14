@@ -99,11 +99,9 @@ pub trait ValuationRepositoryTrait: Send + Sync {
 
     /// Returns, per account, the first day its cash balance was negative: when money was
     /// first borrowed against it. A negative total value alone (a short position) does not
-    /// count. Defaults to `get_accounts_with_negative_balance` for stores without the split.
+    /// count.
     fn get_accounts_with_negative_cash(
         &self,
         account_ids: &[String],
-    ) -> Result<Vec<NegativeBalanceInfo>> {
-        self.get_accounts_with_negative_balance(account_ids)
-    }
+    ) -> Result<Vec<NegativeBalanceInfo>>;
 }

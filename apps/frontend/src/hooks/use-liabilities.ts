@@ -100,8 +100,13 @@ export function useLiabilities(options: { asOf?: string } = {}) {
     const isComplete = !netWorth?.valueStatus || netWorth.valueStatus === "complete";
     const cards: LiabilityItem[] = accounts
       .filter((account) => isLiabilityAccountType(account.accountType))
+      // Hidden cards are listed while they carry a balance, and while an incomplete
+      // balance sheet cannot rule one out.
       .filter(
-        (account) => account.isActive || owedByKey.has(`${CREDIT_CARD_KEY_PREFIX}${account.id}`),
+        (account) =>
+          account.isActive ||
+          !isComplete ||
+          owedByKey.has(`${CREDIT_CARD_KEY_PREFIX}${account.id}`),
       )
       .map((account) => {
         const key = `${CREDIT_CARD_KEY_PREFIX}${account.id}`;
@@ -141,5 +146,10 @@ export function useLiabilities(options: { asOf?: string } = {}) {
     isLoading: isLoadingAccounts || isLoadingNetWorth,
     /** The balances could not be read: show them as unavailable, not as nothing owed. */
     isError: isAccountsError || isNetWorthError,
+    /**
+     * Some balance could not be valued (a missing exchange rate, say): `totalOwed` and an
+     * empty list are then not the whole picture.
+     */
+    isIncomplete: Boolean(netWorth?.valueStatus && netWorth.valueStatus !== "complete"),
   };
 }
