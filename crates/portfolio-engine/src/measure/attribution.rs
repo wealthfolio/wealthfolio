@@ -373,6 +373,40 @@ fn internal_lot_move<'a>(
     .then_some((from, to))
 }
 
+/// Carry both parts across sales, even if price and FX offset in base.
+#[derive(Clone, Copy)]
+struct TransferGap {
+    base: Decimal,
+    price: Decimal,
+}
+
+/// Match unrealized_components: compare the cost and delivery value in
+/// account currency, then translate that price change at the period end.
+/// A basis in another currency cannot be used as an account-currency cost.
+fn transfer_price_change(
+    inputs: &MeasureInputs<'_>,
+    event: &EventEffect,
+    end: NaiveDate,
+    market: Decimal,
+    basis: Decimal,
+    currency: &Currency,
+) -> Option<Decimal> {
+    let series = inputs.series.get(&event.account)?;
+    if inputs.account_is_base(&event.account) || &series.currency != currency {
+        return None;
+    }
+    let days = &series.days;
+    let delivery = days.binary_search_by_key(&event.date, |d| d.date).ok()?;
+    let last = days[..days.partition_point(|d| d.date <= end)].last()?;
+    let delivery_fx = days[delivery].fx_rate_to_base.round_dp(STORED_PRECISION);
+    let end_fx = last.fx_rate_to_base.round_dp(STORED_PRECISION);
+    if delivery_fx <= Decimal::ZERO || end_fx <= Decimal::ZERO {
+        return None;
+    }
+    let local = arith::div(market, delivery_fx)?;
+    arith::mul(local - basis, end_fx)
+}
+
 /// A quoted security crossing the reporting boundary moves at market for
 /// performance. The lots and their disposals still carry acquisition cost.
 /// Only the account's own leg is needed, even for a single-account read.
@@ -390,8 +424,12 @@ fn transfer_market_movement(
     let period = Period::of(result, baseline)?;
     let mut priced = false;
     let mut gaps = HashMap::new();
-    let share = |lot: &LotRecord, gap, d: &LotDisposal| {
-        arith::proportional(gap, d.quantity.abs(), lot_units_on(inputs, lot, d.date)?)
+    let share = |lot: &LotRecord, gap: TransferGap, d: &LotDisposal| {
+        let units = lot_units_on(inputs, lot, d.date)?;
+        Some(TransferGap {
+            base: arith::proportional(gap.base, d.quantity.abs(), units)?,
+            price: arith::proportional(gap.price, d.quantity.abs(), units)?,
+        })
     };
     for event in inputs
         .effects
@@ -429,8 +467,22 @@ fn transfer_market_movement(
             .filter(|d| d.account == event.account && d.event == event.id);
         if !event.realizes {
             if in_period {
-                let basis: Decimal = leg.map(|d| d.cost_basis_base).sum();
-                movement.unrealized += -market - basis;
+                // All slices of the outgoing leg belong to the same position.
+                let mut base = -market;
+                let mut cost = Decimal::ZERO;
+                let mut currency = None;
+                for d in leg {
+                    base -= d.cost_basis_base;
+                    cost += d.cost_basis;
+                    currency = Some(&d.currency);
+                }
+                let price = currency
+                    .and_then(|ccy| {
+                        transfer_price_change(inputs, event, period.end, -market, cost, ccy)
+                    })
+                    .unwrap_or(base);
+                movement.unrealized += price;
+                movement.fx_effect += base - price;
             }
             continue;
         }
@@ -463,12 +515,25 @@ fn transfer_market_movement(
             let Some(value) = arith::proportional(opened, units, total) else {
                 continue;
             };
-            let gap = lot.original_cost_basis_base - value;
+            let base = lot.original_cost_basis_base - value;
+            let price = transfer_price_change(
+                inputs,
+                event,
+                period.end,
+                value,
+                lot.original_cost_basis,
+                &lot.currency,
+            )
+            .map_or(base, |gain| -gain);
             if in_period {
-                movement.unrealized += gap;
+                movement.unrealized += price;
+                movement.fx_effect += base - price;
             }
-            if !gap.is_zero() {
-                gaps.insert((&lot.account, lot.id.as_str()), (lot, gap));
+            if !base.is_zero() || !price.is_zero() {
+                gaps.insert(
+                    (&lot.account, lot.id.as_str()),
+                    (lot, TransferGap { base, price }),
+                );
             }
         }
     }
@@ -477,8 +542,9 @@ fn transfer_market_movement(
     for sale in disposals {
         if let Some(&(lot, gap)) = gaps.get(&(&sale.account, sale.lot_id.as_str())) {
             if let Some(sold) = share(lot, gap, sale) {
-                movement.realized_pnl += sold;
-                movement.unrealized -= sold;
+                movement.realized_pnl += sold.base;
+                movement.unrealized -= sold.price;
+                movement.fx_effect -= sold.base - sold.price;
             }
         }
     }
