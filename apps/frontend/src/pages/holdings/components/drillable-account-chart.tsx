@@ -223,13 +223,7 @@ export function DrillableAccountChart({
         )}
       </CardHeader>
       <CardContent className="px-5 pt-0 pb-5">
-        {unavailableMessage ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyDescription>{unavailableMessage}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : !isUnavailable && data.length > 0 ? (
+        {!unavailableMessage && !isUnavailable && data.length > 0 ? (
           <DonutChart
             data={data}
             activeIndex={activeIndex}
@@ -241,7 +235,8 @@ export function DrillableAccountChart({
           <Empty>
             <EmptyHeader>
               <EmptyDescription className="flex items-center justify-center">
-                {t(isUnavailable ? "performance:not_available" : "holdings:no_account_data")}
+                {unavailableMessage ??
+                  t(isUnavailable ? "performance:not_available" : "holdings:no_account_data")}
                 {isUnavailable && (
                   <TooltipProvider>
                     <Tooltip>
