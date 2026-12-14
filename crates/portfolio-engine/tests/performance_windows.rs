@@ -2239,21 +2239,146 @@ fx_rates:
     }
 
     #[test]
-    fn mixed_gain_keeps_the_unmatched_delivery_external() {
+    fn wac_split_does_not_move_fees_between_disposals() {
+        let mut s: Scenario = serde_yaml::from_str(r#"
+id: WAC-RESET
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-09 }
+accounts:
+  - { id: a, currency: USD, cost_basis_method: WAC }
+assets:
+  - { id: x, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2025-01-02T09:00:00Z, amount: 4000 }
+  - { id: buy1, account: a, type: BUY, date: 2025-01-02T10:00:00Z, asset: x, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: buy2, account: a, type: BUY, date: 2025-01-03T10:00:00Z, asset: x, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: sale, account: a, type: SELL, date: 2025-01-04T10:00:00Z, asset: x, quantity: 5, unit_price: 100, amount: 500 }
+  - { id: split, account: a, type: SPLIT, date: 2025-01-05T10:00:00Z, asset: x, amount: 2 }
+  - { id: later, account: a, type: BUY, date: 2025-01-06T10:00:00Z, asset: x, quantity: 10, unit_price: 50, amount: 540, fee: 40 }
+quotes:
+  - { asset: x, day: 2025-01-02, close: 50 }
+  - { asset: x, day: 2025-01-04, close: 50 }
+  - { asset: x, day: 2025-01-05, close: 50 }
+  - { asset: x, day: 2025-01-09, close: 50 }
+"#).unwrap();
+        let later_sale = serde_yaml::from_str("{ id: sale2, account: a, type: SELL, date: 2025-01-07T10:00:00Z, asset: x, quantity: 1, unit_price: 50, amount: 50 }").unwrap();
+        // The second sale re-pools the split shares and the new purchase.
+        // Neither sale has a price gain. The only loss is the purchase fee.
+        let before_sale = Window {
+            start: None,
+            end: Some("2025-01-06".parse().unwrap()),
+        };
+        for early_fee in [false, true] {
+            let mut scenario = s.clone();
+            if early_fee {
+                scenario.activities[1].fee = Some(Dec(dec!(40)));
+                scenario.activities[1].amount = Some(Dec(dec!(1040)));
+                scenario.activities.pop();
+            }
+            for period in [before_sale, Window::default()] {
+                let r = account(&Pipeline::from_scenario(&scenario), "a", period);
+                assert_gain(&r, dec!(-40));
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change,
+                        r.attribution.fees
+                    ),
+                    (dec!(0), dec!(0), dec!(40))
+                );
+            }
+        }
+        s.activities.push(later_sale);
+        let p = Pipeline::from_scenario(&s);
+        for period in [before_sale, Window::default()] {
+            let r = account(&p, "a", period);
+            assert_gain(&r, dec!(-40));
+            assert_eq!(
+                (
+                    r.attribution.realized_pnl,
+                    r.attribution.unrealized_pnl_change,
+                    r.attribution.fees
+                ),
+                (dec!(0), dec!(0), dec!(40))
+            );
+        }
+    }
+
+    fn incomplete_delivery(cross_day: bool) -> Scenario {
         let mut s = with_flat_holdings();
-        // Only ten of the twenty shares arrived from the other account.
+        // Only ten of twenty incoming shares have a matching outgoing lot.
         for a in &mut s.activities[2..] {
             a.quantity = Some(Dec(dec!(20)));
             a.unit_price = Some(Dec(dec!(100)));
         }
-        s.quotes.last_mut().unwrap().close = Dec(dec!(126));
-        let r = scope(
-            &Pipeline::from_scenario(&s),
-            &["acc-a", "acc-b", "h"],
-            Window::default(),
-        );
-        assert_eq!(r.amounts.gain, Some(dec!(260)));
-        assert_gain(&r, dec!(260));
+        if cross_day {
+            s.activities[3].date = "2025-01-04T10:01:00Z".into();
+            s.quotes.insert(
+                2,
+                serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 132 }").unwrap(),
+            );
+        } else {
+            s.quotes.last_mut().unwrap().close = Dec(dec!(126));
+        }
+        s
+    }
+
+    #[test]
+    fn mixed_gain_keeps_the_unmatched_delivery_external() {
+        for (cross_day, gain) in [(true, dec!(320)), (false, dec!(260))] {
+            let p = Pipeline::from_scenario(&incomplete_delivery(cross_day));
+            let lots = p.lots();
+            let inputs = p.measure_inputs(&lots);
+            let ids = ["acc-a", "acc-b", "h"].map(AccountId::new);
+            for profile in [
+                MeasureProfile::Dashboard,
+                MeasureProfile::Summary,
+                MeasureProfile::Full,
+            ] {
+                let r = measure_scope(&inputs, "mixed", &ids, Window::default(), profile, false)
+                    .unwrap();
+                assert_eq!(r.amounts.gain, Some(gain));
+                assert_eq!(r.summary.amount, Some(gain));
+                if profile != MeasureProfile::Dashboard {
+                    assert_gain(&r, gain);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_unmatched_units_enter_at_the_delivery_quote() {
+        for (cross_day, price) in [(false, 126), (true, 132)] {
+            let mut s = incomplete_delivery(cross_day);
+            let ids = ["acc-a", "acc-b"];
+            let invested = 1000 + 10 * price;
+            let gain = 10 * (price - 100);
+            check(
+                &Pipeline::from_scenario(&s),
+                &ids,
+                Window::default(),
+                invested,
+                0,
+                gain,
+            );
+            // FIFO sells the ten carried shares and half the unrecorded ones.
+            // Only the carried shares earned a gain before delivery.
+            s.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T10:00:00Z, asset: aapl, quantity: 15, unit_price: {price}, amount: {} }}", 15 * price
+            )).unwrap());
+            let p = Pipeline::from_scenario(&s);
+            let r = check(&p, &ids, Window::default(), invested, 0, gain);
+            assert_eq!(r.attribution.realized_pnl, Decimal::from(gain));
+            assert_eq!(r.attribution.unrealized_pnl_change, Decimal::ZERO);
+            let after = Window {
+                start: Some("2025-01-05".parse().unwrap()),
+                end: None,
+            };
+            let r = scope(&p, &ids, after);
+            assert_gain(&r, Decimal::ZERO);
+            // The sale realizes the pre-window gain on the carried shares.
+            assert_eq!(r.attribution.realized_pnl, Decimal::from(gain));
+            assert_eq!(r.attribution.unrealized_pnl_change, -Decimal::from(gain));
+        }
     }
 
     #[test]
