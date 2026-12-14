@@ -6,6 +6,26 @@ import { CategoryDetailSheet } from "./category-detail-sheet";
 import { liabilityDetailPath, type ParsedHistoryPoint, type SelectedCategory } from "./utils";
 
 vi.mock("./category-trend-chart", () => ({ CategoryTrendChart: () => null }));
+const periodTransactions = vi.hoisted(() => ({
+  calls: [] as (string | null)[],
+  data: [] as {
+    id: string;
+    date: string;
+    description: string;
+    owedChange: number;
+    currency: string;
+  }[],
+}));
+vi.mock("./period-transactions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./period-transactions")>()),
+  usePeriodTransactions: (accountId: string | null) => {
+    periodTransactions.calls.push(accountId);
+    return { data: accountId ? periodTransactions.data : [], isLoading: false };
+  },
+  TransactionRow: ({ transaction }: { transaction: { description: string } }) => (
+    <div data-testid="period-transaction">{transaction.description}</div>
+  ),
+}));
 vi.mock("@/components/financial/compact-amount", () => ({
   CompactAmount: ({ value }: { value: number }) => <span>{value}</span>,
 }));
@@ -157,4 +177,32 @@ it("leaves net-worth cash items without usable account keys non-interactive", ()
     ],
   });
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+it("lists a credit card's transactions in the period, newest first", () => {
+  periodTransactions.data = [
+    {
+      id: "3",
+      date: "2026-05-27",
+      description: "STORE refund",
+      owedChange: -500,
+      currency: "CAD",
+    },
+    {
+      id: "2",
+      date: "2026-04-29",
+      description: "STORE order",
+      owedChange: 1200,
+      currency: "CAD",
+    },
+    { id: "1", date: "2026-04-20", description: "STREAMING", owedChange: 9.99, currency: "CAD" },
+  ];
+  renderSheet(liability("CREDIT_CARD:amex"));
+
+  expect(periodTransactions.calls.at(-1)).toBe("amex");
+  expect(screen.getAllByTestId("period-transaction").map((row) => row.textContent)).toEqual([
+    "STORE refund",
+    "STORE order",
+    "STREAMING",
+  ]);
 });

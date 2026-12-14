@@ -5,6 +5,13 @@ import type { ParsedHistoryPoint, ParsedNetWorth } from "./utils";
 
 vi.mock("./composition-bar", () => ({ CompositionBar: () => null }));
 vi.mock("./net-worth-flow-diagram", () => ({ NetWorthFlow: () => <div>flow-diagram</div> }));
+vi.mock("./row-preview", () => ({
+  RowPreview: ({ selected, onViewAll }: { selected: { name: string }; onViewAll: () => void }) => (
+    <button type="button" onClick={onViewAll}>
+      preview:{selected.name}
+    </button>
+  ),
+}));
 vi.mock("@/components/financial/compact-amount", () => ({
   CompactAmount: ({ value }: { value: number }) => <span>amount:{value}</span>,
 }));
@@ -103,4 +110,24 @@ it("keeps the flow diagram collapsed until the composition bar is expanded", () 
   fireEvent.click(screen.getByRole("button", { name: "Show flow" }));
   expect(screen.getByText("flow-diagram")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Hide flow" })).toBeVisible();
+});
+
+it("expands a clicked row in place and opens the full list from View all", () => {
+  const onSelect = vi.fn();
+  render(
+    <BreakdownTable data={data} history={[]} currency="USD" periodLabel="1M" onSelect={onSelect} />,
+  );
+  const mortgage = screen.getByText("Mortgage").closest("[role=button]")!;
+
+  fireEvent.click(mortgage);
+  expect(mortgage).toHaveAttribute("aria-expanded", "true");
+  expect(onSelect).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText("preview:Mortgage"));
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ key: "loan", isLiability: true }),
+  );
+
+  fireEvent.click(mortgage);
+  expect(screen.queryByText("preview:Mortgage")).not.toBeInTheDocument();
 });
