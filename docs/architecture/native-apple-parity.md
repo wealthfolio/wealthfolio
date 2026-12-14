@@ -45,7 +45,7 @@ An edit keeps their stored values.
 **Getting around**
 
 - [x] Sidebar on iPad and Mac, with expand and collapse
-- [ ] Search button and profile menu in the sidebar
+- [x] Search button and profile menu in the sidebar
 - [x] iPhone tabs, each with its own page stack
 - [x] Swipe between dashboard pages, and pick one from the header
 - [x] Add-on pages in the sidebar and in More
@@ -54,7 +54,8 @@ An edit keeps their stored values.
       shows only when it is turned on
 - [ ] Search in the iPhone tab bar
 - [ ] Pin and unpin add-ons. A single add-on pins itself, and on iPhone the
-      first pin takes the Holdings tab
+      first pin takes the Holdings tab. Partly: in the sidebar, not yet checked
+      with a real add-on; nothing on iPhone
 - [ ] Floating navigation bar instead of the sidebar (wide)
 - [ ] Focus mode, which hides all navigation (wide)
 - [x] Reopen on the last dashboard page
@@ -64,14 +65,18 @@ An edit keeps their stored values.
 
 **Launcher (⌘K, ⌘P, or Search on iPhone)**
 
-- [ ] Go to any page, add-on pages included
-- [ ] Search holdings and accounts, and open one
-- [ ] Recent items
+On iPad and Mac; not on iPhone yet.
+
+- [ ] Go to any page, add-on pages included. Partly: iPad and Mac only
+- [ ] Search holdings and accounts, and open one. Partly: iPad and Mac only
+- [ ] Recent items. Partly: iPad and Mac only
 - [ ] Add a transaction, holding, expense or income. Typing finds buy, sell,
-      dividend, deposit, withdrawal and interest
+      dividend, deposit, withdrawal and interest. Partly: a transaction only,
+      and those words open the form without picking the type
 - [ ] Fill in the account or asset of the page it was opened from, then return
 - [ ] Update prices, rebuild history, show or hide balances, change light or
-      dark mode, switch navigation, focus mode
+      dark mode, switch navigation, focus mode. Partly: no navigation switch or
+      focus mode
 
 **Mac menus**
 
@@ -626,13 +631,15 @@ An edit keeps their stored values.
 ## Profiles and locking
 
 - [x] Unlock with a password or recovery code
-- [ ] Choose a profile at launch. Partly: no avatars
-- [ ] Create, rename, change the avatar
+- [x] Choose a profile at launch
+- [ ] Create, rename, change the avatar. Partly: a new profile has no password,
+      and iPhone has no way in yet
 - [ ] Set, change or remove a password
 - [ ] Show a recovery code, and reset a forgotten password with it
-- [ ] Switch profile while the app is open
+- [ ] Switch profile while the app is open. Partly: not on iPhone
 - [ ] Delete, with a backup first, and retry an incomplete deletion
-- [ ] Lock now, and after 5 minutes idle
+- [ ] Lock now, and after 5 minutes idle. Partly: lock now on iPad and Mac, not
+      yet tried with a locked profile; no idle lock
 - [ ] Lock on sleep, screen lock and user switch (Mac)
 - [ ] Recover when the database or the profile list won't open: details,
       restore, start fresh. Partly: an error and the way back to profiles

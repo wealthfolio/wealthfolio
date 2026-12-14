@@ -307,18 +307,18 @@ All period took about three times as long in a debug build.
 
 This part carries the most risk: it touches people's real data.
 
-| Step                          | State                                                                                                                                           |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Same profiles and databases   | Built, through the core's `ProfileRegistry` and the shared encryption code                                                                      |
-| Same app identity             | Not done. The app uses placeholder IDs so it can't touch real data. The release must use `com.teymz.wealthfolio`.                               |
-| Reading Tauri's keychain keys | **Untested.** If macOS or iOS refuses, encrypted databases won't open. Test with the real signing identity before building anything else on it. |
-| The data folder on iPhone     | **Untested.** The native app looks in Application Support under its bundle ID. Confirm on a device that Tauri uses the same folder.             |
-| Locking while the app is open | Not built. The app asks for a password at launch only. The desktop app also locks when idle and on sleep.                                       |
-| Managing profiles             | Not built. Creating, renaming, deleting and changing a password need the desktop app, so they must exist before it is retired.                  |
-| Updates on the Mac            | Not built. The app has to check for an update, verify it with the existing key, replace itself and relaunch.                                    |
-| The last Tauri update         | **Untested.** Check that Tauri's updater installs a native `.app` as an ordinary update.                                                        |
-| Older macOS and iOS versions  | See below                                                                                                                                       |
-| Permissions on iPhone         | Not done. Pairing by QR code needs the camera text, and sign-in links need the associated domains. Both are in the Tauri app and can be copied. |
+| Step                          | State                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Same profiles and databases   | Built, through the core's `ProfileRegistry` and the shared encryption code                                                                                         |
+| Same app identity             | Not done. The app uses placeholder IDs so it can't touch real data. The release must use `com.teymz.wealthfolio`.                                                  |
+| Reading Tauri's keychain keys | **Untested.** If macOS or iOS refuses, encrypted databases won't open. Test with the real signing identity before building anything else on it.                    |
+| The data folder on iPhone     | **Untested.** The native app looks in Application Support under its bundle ID. Confirm on a device that Tauri uses the same folder.                                |
+| Locking while the app is open | Partly. The profile menu on iPad and Mac locks and switches profiles. The desktop app also locks when idle and on sleep.                                           |
+| Managing profiles             | Partly. Creating without a password, renaming and the avatar work. Passwords, recovery and deleting need the desktop app, so they must exist before it is retired. |
+| Updates on the Mac            | Not built. The app has to check for an update, verify it with the existing key, replace itself and relaunch.                                                       |
+| The last Tauri update         | **Untested.** Check that Tauri's updater installs a native `.app` as an ordinary update.                                                                           |
+| Older macOS and iOS versions  | See below                                                                                                                                                          |
+| Permissions on iPhone         | Not done. Pairing by QR code needs the camera text, and sign-in links need the associated domains. Both are in the Tauri app and can be copied.                    |
 
 **Older systems.** The native app needs iOS 26 and macOS 26. The Tauri app
 supports iOS 16 and macOS 12.
