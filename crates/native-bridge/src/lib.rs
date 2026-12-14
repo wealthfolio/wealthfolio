@@ -10,22 +10,30 @@
 
 mod api;
 mod context;
+mod dashboard;
 mod error;
 mod events;
 mod host_commands;
 mod host_data_commands;
+mod net_worth;
 mod presentation;
 mod profiles;
 mod secrets;
+mod spending;
 mod types;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod dashboard_tests;
 
 pub use api::{CoreConfig, WealthfolioCore};
+pub use dashboard::*;
 pub use error::BridgeError;
 pub use events::{CoreEvent, CoreEventListener};
+pub use net_worth::*;
 pub use profiles::ProfileInfo;
+pub use spending::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();

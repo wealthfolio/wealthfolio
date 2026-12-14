@@ -9338,6 +9338,7 @@ dependencies = [
 name = "wealthfolio-native-bridge"
 version = "3.13.1"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -9353,6 +9354,7 @@ dependencies = [
  "uuid",
  "wealthfolio-core",
  "wealthfolio-keyring-store",
+ "wealthfolio-spending",
  "wealthfolio-storage-sqlite",
 ]
 

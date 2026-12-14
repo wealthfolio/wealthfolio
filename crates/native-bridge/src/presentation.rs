@@ -96,6 +96,11 @@ pub fn presented_return(
         .is_none()
         .then(|| chosen_view.unavailable_reason.clone())
         .flatten();
+    let chosen_unavailable_reason_code = chosen_view
+        .period
+        .is_none()
+        .then(|| chosen_view.unavailable_reason_code.clone())
+        .flatten();
     let annualized_shown = shows_annualized(result);
     [chosen, ReturnMethod::ReturnOnCost, other]
         .into_iter()
@@ -107,6 +112,7 @@ pub fn presented_return(
                 annualized: candidate.annualized.filter(|_| annualized_shown),
                 is_fallback: method != chosen,
                 chosen_unavailable_reason: chosen_unavailable_reason.clone(),
+                chosen_unavailable_reason_code: chosen_unavailable_reason_code.clone(),
             })
         })
 }
@@ -146,6 +152,12 @@ pub fn performance_report(result: &PerformanceResult, chosen: ReturnMethod) -> P
         end_value: result.amounts.end_value,
         money_in: result.amounts.money_in,
         money_out: result.amounts.money_out,
+        amounts_start_date: result.amounts.start_date,
+        amounts_gain: result.amounts.gain,
+        capital: result.amounts.capital,
+        flows: result.amounts.flows,
+        parts: result.amounts.parts.clone(),
+        unclassified_transfers: result.unclassified_transfers.clone(),
         volatility: result.risk.volatility,
         max_drawdown: result.risk.max_drawdown,
         data_quality: result.data_quality.status.clone(),
@@ -153,48 +165,8 @@ pub fn performance_report(result: &PerformanceResult, chosen: ReturnMethod) -> P
     }
 }
 
-/// Net worth change over a series, as the web's net worth tab derives it
-/// (`deriveChange` + `showChangeRatio` in `pages/net-worth`): the amount is
-/// last minus first; the ratio needs a first value of at least 1 and is shown
-/// only when the period starts above zero and ends at or above zero.
-pub fn net_worth_change(series: &[Decimal]) -> (Decimal, Option<Decimal>) {
-    let (Some(first), Some(last)) = (series.first(), series.last()) else {
-        return (Decimal::ZERO, None);
-    };
-    if series.len() < 2 {
-        return (Decimal::ZERO, None);
-    }
-    let amount = *last - *first;
-    let shows_ratio = *first >= Decimal::ONE && *last >= Decimal::ZERO;
-    (amount, shows_ratio.then(|| amount / *first))
-}
-
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn net_worth_change_follows_the_web_baseline_rules() {
-        let dec = |value: &str| -> Decimal { value.parse().unwrap() };
-        assert_eq!(net_worth_change(&[]), (Decimal::ZERO, None));
-        assert_eq!(net_worth_change(&[dec("5")]), (Decimal::ZERO, None));
-        assert_eq!(
-            net_worth_change(&[dec("100"), dec("150")]),
-            (dec("50"), Some(dec("0.5")))
-        );
-        // Below the floor of 1, or starting/ending negative: amount only.
-        assert_eq!(
-            net_worth_change(&[dec("0.5"), dec("10")]),
-            (dec("9.5"), None)
-        );
-        assert_eq!(
-            net_worth_change(&[dec("-100"), dec("50")]),
-            (dec("150"), None)
-        );
-        assert_eq!(
-            net_worth_change(&[dec("100"), dec("-20")]),
-            (dec("-120"), None)
-        );
-    }
     use super::*;
     use wealthfolio_core::performance::empty_performance_metrics;
 

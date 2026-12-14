@@ -5,8 +5,8 @@
 //! services the first native screens use. The desktop and server apps each
 //! keep their own copy of that construction inside their app crates; see the
 //! crate README for the proposed extraction that would let all three share it.
-//! Not built here (deferred with their screens): AI, spending, limits,
-//! health, broker/device sync, exports.
+//! Not built here (deferred with their screens): AI, limits, health,
+//! broker/device sync, exports, and Spending beyond its dashboard page.
 
 use std::sync::{Arc, RwLock};
 
@@ -20,6 +20,7 @@ use wealthfolio_core::{
     fx::{FxService, FxServiceTrait},
     goals::{GoalService, GoalServiceTrait, GoalValuationServices},
     portfolio::{
+        allocation::AllocationService,
         coordinator::{CoordinatorDeps, FactSources, PortfolioCoordinator, WindowCadence},
         holdings::{HoldingsService, HoldingsValuationService},
         income::IncomeService,
@@ -35,6 +36,12 @@ use wealthfolio_core::{
     secrets::SecretStore,
     settings::{SettingsService, SettingsServiceTrait},
     taxonomies::TaxonomyService,
+};
+use wealthfolio_spending::{
+    activity_assignments::ActivityTaxonomyAssignmentService, analytics::AnalyticsService,
+    budget::BudgetService, cash_activities::CashActivityService,
+    categorization_rules::CategorizationRulesService, dashboard::SpendingDashboardService,
+    events::EventsService, settings::SpendingSettingsService,
 };
 use wealthfolio_storage_sqlite::{
     accounts::AccountRepository,
@@ -52,6 +59,7 @@ use wealthfolio_storage_sqlite::{
     },
     portfolios::PortfolioRepository,
     settings::SettingsRepository,
+    spending,
     sync::AppSyncRepository,
     taxonomies::TaxonomyRepository,
 };
@@ -88,6 +96,8 @@ pub(crate) struct CoreContext {
     pub income_service: Arc<IncomeService>,
     pub alternative_asset_service: Arc<AlternativeAssetService>,
     pub goal_service: Arc<dyn GoalServiceTrait>,
+    pub allocation_service: Arc<AllocationService>,
+    pub spending_dashboard: SpendingDashboardService,
     pub domain_event_sink: Arc<dyn DomainEventSink>,
     pub addon_service: Arc<AddonService>,
     pub secret_store: Arc<dyn SecretStore>,
@@ -414,6 +424,19 @@ async fn build(
             }),
     );
 
+    let allocation_service = Arc::new(
+        AllocationService::new(holdings_service.clone(), taxonomy_service.clone())
+            .with_account_service(account_service.clone()),
+    );
+    let spending_dashboard = build_spending_dashboard(
+        &pool,
+        &writer,
+        activity_repository,
+        account_repository,
+        taxonomy_service.clone(),
+        fx_service.clone(),
+    );
+
     let now = chrono::Utc::now();
     if let Err(err) = app_sync_repository
         .prune_sync_outbox(
@@ -446,6 +469,8 @@ async fn build(
             income_service,
             alternative_asset_service,
             goal_service,
+            allocation_service,
+            spending_dashboard,
             domain_event_sink,
             addon_service,
             secret_store,
@@ -453,6 +478,98 @@ async fn build(
         }),
         events,
     ))
+}
+
+/// The Spending services its dashboard page reads, wired as on desktop.
+fn build_spending_dashboard(
+    pool: &Arc<db::DbPool>,
+    writer: &WriteHandle,
+    activities: Arc<ActivityRepository>,
+    accounts: Arc<AccountRepository>,
+    taxonomies: Arc<TaxonomyService>,
+    fx: Arc<FxService>,
+) -> SpendingDashboardService {
+    let settings = Arc::new(SpendingSettingsService::new(Arc::new(
+        spending::settings::SpendingSettingsRepository::new(pool.clone(), writer.clone()),
+    )));
+    let assignments = Arc::new(
+        spending::activity_assignments::ActivityTaxonomyAssignmentRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ),
+    );
+    let assignment_service = Arc::new(ActivityTaxonomyAssignmentService::new(assignments.clone()));
+    let event_tags = Arc::new(spending::activity_events::ActivityEventsRepository::new(
+        pool.clone(),
+        writer.clone(),
+    ));
+    let splits = Arc::new(spending::activity_splits::ActivitySplitRepository::new(
+        pool.clone(),
+        writer.clone(),
+    ));
+    let events = Arc::new(EventsService::new(
+        Arc::new(spending::events::EventTypesRepository::new(
+            pool.clone(),
+            writer.clone(),
+        )),
+        Arc::new(spending::events::EventsRepository::new(
+            pool.clone(),
+            writer.clone(),
+        )),
+        activities.clone(),
+        event_tags.clone(),
+    ));
+    let cash_activities = Arc::new(CashActivityService::new(
+        activities.clone(),
+        accounts.clone(),
+        settings.clone(),
+        assignment_service.clone(),
+        splits.clone(),
+        event_tags.clone(),
+        events.clone(),
+        fx.clone(),
+        taxonomies.clone(),
+    ));
+    SpendingDashboardService {
+        analytics: Arc::new(AnalyticsService::new(
+            activities.clone(),
+            accounts.clone(),
+            assignments.clone(),
+            splits.clone(),
+            settings.clone(),
+            taxonomies.clone(),
+            events,
+            fx.clone(),
+            event_tags,
+        )),
+        budget: Arc::new(BudgetService::new(
+            Arc::new(spending::budget::BudgetRepository::new(
+                pool.clone(),
+                writer.clone(),
+            )),
+            activities,
+            accounts.clone(),
+            assignments,
+            splits,
+            settings.clone(),
+            taxonomies.clone(),
+            fx,
+        )),
+        rules: Arc::new(CategorizationRulesService::new(
+            Arc::new(
+                spending::categorization_rules::CategorizationRulesRepository::new(
+                    pool.clone(),
+                    writer.clone(),
+                ),
+            ),
+            cash_activities.clone(),
+            assignment_service,
+        )),
+        cash_activities,
+        settings,
+        taxonomies,
+        accounts,
+    }
 }
 
 /// Mirrors the desktop `update_settings` command: a base-currency change

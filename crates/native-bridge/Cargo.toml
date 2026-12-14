@@ -25,6 +25,7 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 uniffi = { version = "0.33", features = ["tokio"] }
 wealthfolio-core = { workspace = true }
+wealthfolio-spending = { workspace = true }
 wealthfolio-storage-sqlite = { workspace = true }
 wealthfolio-keyring-store = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
@@ -32,6 +33,7 @@ chrono = { workspace = true }
 rust_decimal = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
+anyhow = { workspace = true }
 uuid = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }

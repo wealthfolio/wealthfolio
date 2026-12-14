@@ -20,13 +20,13 @@ use crate::events::{CoreEvent, CoreEventListener};
 use crate::secrets::memory::MemorySecretStore;
 use crate::types::*;
 
-struct Fixture {
-    core: Arc<WealthfolioCore>,
+pub(crate) struct Fixture {
+    pub(crate) core: Arc<WealthfolioCore>,
     _dir: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let core = WealthfolioCore::open_with_secret_store(
             CoreConfig {
@@ -44,11 +44,11 @@ impl Fixture {
     }
 
     /// Drives a future on the core's runtime from this test thread.
-    fn block_on<T>(&self, future: impl std::future::Future<Output = T>) -> T {
+    pub(crate) fn block_on<T>(&self, future: impl std::future::Future<Output = T>) -> T {
         self.core.handle.block_on(future)
     }
 
-    fn set_up_usd(&self) {
+    pub(crate) fn set_up_usd(&self) {
         self.block_on(self.core.update_settings(SettingsPatch {
             base_currency: Some("USD".into()),
             timezone: Some("UTC".into()),
@@ -58,7 +58,7 @@ impl Fixture {
         .expect("settings saved");
     }
 
-    fn account(&self, name: &str) -> AccountRecord {
+    pub(crate) fn account(&self, name: &str) -> AccountRecord {
         self.block_on(self.core.create_account(AccountInput {
             name: name.into(),
             account_type: "SECURITIES".into(),
@@ -73,7 +73,7 @@ impl Fixture {
         .expect("account created")
     }
 
-    fn deposit(&self, account_id: &str, date: &str, amount: i64) -> String {
+    pub(crate) fn deposit(&self, account_id: &str, date: &str, amount: i64) -> String {
         self.block_on(self.core.create_activity(ActivityInput {
             account_id: account_id.into(),
             activity_type: "DEPOSIT".into(),
@@ -92,7 +92,7 @@ impl Fixture {
         .expect("deposit created")
     }
 
-    fn refresh(&self) -> PortfolioJobSummary {
+    pub(crate) fn refresh(&self) -> PortfolioJobSummary {
         self.block_on(self.core.refresh_portfolio(false, false))
             .expect("portfolio job runs")
     }

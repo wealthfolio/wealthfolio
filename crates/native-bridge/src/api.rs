@@ -30,7 +30,6 @@ use wealthfolio_core::{
     },
     portfolio::coordinator::{PortfolioJobRequest, RetryPolicy},
     portfolio::holdings::HoldingsServiceTrait,
-    portfolio::net_worth::{BreakdownItem, NetWorthServiceTrait},
     portfolio::valuation::{CurrentAccountValuationService, ValuationServiceTrait},
     portfolios::{AccountScope, PortfolioServiceTrait, ResolvedAccountScope},
     quotes::MarketSyncMode,
@@ -152,7 +151,7 @@ fn activity_update(activity_id: String, input: ActivityInput) -> ActivityUpdate 
 }
 
 /// The start the web's interval selector gives the ALL period.
-const ALL_TIME_START: NaiveDate = match NaiveDate::from_ymd_opt(1970, 1, 1) {
+pub(crate) const ALL_TIME_START: NaiveDate = match NaiveDate::from_ymd_opt(1970, 1, 1) {
     Some(date) => date,
     None => NaiveDate::MIN,
 };
@@ -177,7 +176,7 @@ fn settings_record(settings: wealthfolio_core::settings::Settings) -> AppSetting
 }
 
 /// `resolve_holdings_scope` in the desktop portfolio commands.
-fn resolve_holdings_scope(
+pub(crate) fn resolve_holdings_scope(
     context: &CoreContext,
     scope: &AccountScope,
 ) -> BridgeResult<ResolvedAccountScope> {
@@ -188,6 +187,72 @@ fn resolve_holdings_scope(
             &context.base_currency(),
             AccountPurpose::Holdings,
         )?)
+}
+
+/// `get_current_valuation` with `includeAccounts`.
+pub(crate) async fn current_valuation(
+    context: &CoreContext,
+    scope: PortfolioScope,
+) -> BridgeResult<CurrentValuation> {
+    let base_currency = context.base_currency();
+    let cutoff = context.today();
+    let filter: AccountScope = scope.into();
+    let resolved = context
+        .portfolio_service
+        .resolve_account_scope(&filter, &base_currency)?;
+    let account_ids = match &filter {
+        AccountScope::Account { account_id } => vec![account_id.clone()],
+        AccountScope::Accounts { account_ids } => unique_account_ids(account_ids.clone()),
+        AccountScope::Portfolio { portfolio_id } => {
+            context
+                .portfolio_service
+                .get_portfolio(portfolio_id)?
+                .account_ids
+        }
+        AccountScope::All => resolved.account_ids.clone(),
+    };
+    let service = CurrentAccountValuationService::new(
+        context.account_service.as_ref(),
+        context.snapshot_service.as_ref(),
+        context.asset_service.as_ref(),
+        context.quote_service.clone(),
+        context.fx_service.as_ref(),
+    );
+    let response = service
+        .get_current_valuation_for_scope(
+            &resolved.scope_id,
+            &account_ids,
+            &base_currency,
+            cutoff,
+            true,
+        )
+        .await?;
+    let summary = response.summary;
+    Ok(CurrentValuation {
+        base_currency: summary.base_currency,
+        total_value: summary.total_value_base,
+        cash_balance: summary.cash_balance_base,
+        investment_market_value: summary.investment_market_value_base,
+        holdings_count: u32::try_from(summary.holdings_count).unwrap_or(u32::MAX),
+        account_count: u32::try_from(summary.account_count).unwrap_or(u32::MAX),
+        value_status: summary.value_status,
+        source_data_as_of: summary.source_data_as_of.map(|at| at.to_rfc3339()),
+        notices: summary.warnings,
+        accounts: response
+            .accounts
+            .into_iter()
+            .map(|account| CurrentAccountValue {
+                account_id: account.account_id,
+                account_currency: account.account_currency,
+                total_value: account.total_value,
+                total_value_base: account.total_value_base,
+                fx_rate_to_base: account.fx_rate_to_base,
+                value_status: account.value_status,
+                account_value_status: account.account_value_status,
+                investment_market_value_base: account.investment_market_value_base,
+            })
+            .collect(),
+    })
 }
 
 /// The performance branch of `calculate_performance_summary` /
@@ -339,7 +404,7 @@ impl WealthfolioCore {
     }
 
     /// Runs `job` on the core's runtime and awaits it from any executor.
-    async fn run<T, F, Fut>(&self, job: F) -> BridgeResult<T>
+    pub(crate) async fn run<T, F, Fut>(&self, job: F) -> BridgeResult<T>
     where
         T: Send + 'static,
         F: FnOnce(Arc<CoreContext>) -> Fut,
@@ -624,65 +689,8 @@ impl WealthfolioCore {
         &self,
         scope: PortfolioScope,
     ) -> BridgeResult<CurrentValuation> {
-        self.run(move |context| async move {
-            let base_currency = context.base_currency();
-            let cutoff = user_today(parse_user_timezone_or_default(&context.timezone()));
-            let filter: AccountScope = scope.into();
-            let resolved = context
-                .portfolio_service
-                .resolve_account_scope(&filter, &base_currency)?;
-            let account_ids = match &filter {
-                AccountScope::Account { account_id } => vec![account_id.clone()],
-                AccountScope::Accounts { account_ids } => unique_account_ids(account_ids.clone()),
-                AccountScope::Portfolio { portfolio_id } => {
-                    context
-                        .portfolio_service
-                        .get_portfolio(portfolio_id)?
-                        .account_ids
-                }
-                AccountScope::All => resolved.account_ids.clone(),
-            };
-            let service = CurrentAccountValuationService::new(
-                context.account_service.as_ref(),
-                context.snapshot_service.as_ref(),
-                context.asset_service.as_ref(),
-                context.quote_service.clone(),
-                context.fx_service.as_ref(),
-            );
-            let response = service
-                .get_current_valuation_for_scope(
-                    &resolved.scope_id,
-                    &account_ids,
-                    &base_currency,
-                    cutoff,
-                    true,
-                )
-                .await?;
-            let summary = response.summary;
-            Ok(CurrentValuation {
-                base_currency: summary.base_currency,
-                total_value: summary.total_value_base,
-                cash_balance: summary.cash_balance_base,
-                investment_market_value: summary.investment_market_value_base,
-                holdings_count: u32::try_from(summary.holdings_count).unwrap_or(u32::MAX),
-                account_count: u32::try_from(summary.account_count).unwrap_or(u32::MAX),
-                value_status: summary.value_status,
-                source_data_as_of: summary.source_data_as_of.map(|at| at.to_rfc3339()),
-                accounts: response
-                    .accounts
-                    .into_iter()
-                    .map(|account| CurrentAccountValue {
-                        account_id: account.account_id,
-                        account_currency: account.account_currency,
-                        total_value: account.total_value,
-                        total_value_base: account.total_value_base,
-                        fx_rate_to_base: account.fx_rate_to_base,
-                        value_status: account.value_status,
-                    })
-                    .collect(),
-            })
-        })
-        .await
+        self.run(move |context| async move { current_valuation(&context, scope).await })
+            .await
     }
 
     /// `get_historical_valuations` with a filter, in the base currency.
@@ -724,72 +732,6 @@ impl WealthfolioCore {
                     value_status: row.value_status,
                 })
                 .collect())
-        })
-        .await
-    }
-
-    // ── Net worth (`commands/alternative_assets.rs`) ───────────────────────
-
-    /// `get_net_worth` as of today in the settings timezone.
-    pub async fn get_net_worth(&self) -> BridgeResult<NetWorthSummary> {
-        self.run(move |context| async move {
-            let today = user_today(parse_user_timezone_or_default(&context.timezone()));
-            let response = context.net_worth_service.get_net_worth(today).await?;
-            let lines = |items: Vec<BreakdownItem>| {
-                items
-                    .into_iter()
-                    .map(|item| NetWorthLine {
-                        category: item.category,
-                        name: item.name,
-                        value: item.value,
-                    })
-                    .collect()
-            };
-            Ok(NetWorthSummary {
-                date: response.date.to_string(),
-                currency: response.currency,
-                net_worth: response.net_worth,
-                total_assets: response.assets.total,
-                total_liabilities: response.liabilities.total,
-                assets: lines(response.assets.breakdown),
-                liabilities: lines(response.liabilities.breakdown),
-                value_status: response.value_status,
-                stale_asset_count: u32::try_from(response.stale_assets.len()).unwrap_or(u32::MAX),
-            })
-        })
-        .await
-    }
-
-    /// `get_net_worth_history` over a range, with the period's change. A range
-    /// without a start is all time, which the web asks for from 1970-01-01.
-    pub async fn get_net_worth_history(&self, range: DateRange) -> BridgeResult<NetWorthHistory> {
-        self.run(move |context| async move {
-            let (start, end) = parse_range(&range)?;
-            let end = match end {
-                Some(end) => end,
-                None => user_today(parse_user_timezone_or_default(&context.timezone())),
-            };
-            let start = start.unwrap_or(ALL_TIME_START);
-            let history = context
-                .net_worth_service
-                .get_net_worth_history(start, end)
-                .await?;
-            let series: Vec<_> = history.iter().map(|point| point.net_worth).collect();
-            let (change, change_percent) = presentation::net_worth_change(&series);
-            Ok(NetWorthHistory {
-                points: history
-                    .into_iter()
-                    .map(|point| NetWorthPoint {
-                        date: point.date.to_string(),
-                        net_worth: point.net_worth,
-                        total_assets: point.total_assets,
-                        total_liabilities: point.total_liabilities,
-                        value_status: point.value_status,
-                    })
-                    .collect(),
-                change,
-                change_percent,
-            })
         })
         .await
     }

@@ -8,11 +8,16 @@
 
 use std::str::FromStr;
 
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use wealthfolio_core::accounts::TrackingMode;
 use wealthfolio_core::activities::ActivityStatus;
-use wealthfolio_core::holdings::{HoldingType, MonetaryValue};
-use wealthfolio_core::performance::DataQualityStatus;
+use wealthfolio_core::holdings::{BaseGainRatios, HoldingType, MonetaryValue};
+use wealthfolio_core::performance::{
+    DataQualityStatus, PerformanceAmountsPart, PerformanceFlowKnowledge,
+    PerformanceUnclassifiedTransfer,
+};
+use wealthfolio_core::utils::occ_symbol::{parse_occ_symbol, OptionType};
 use wealthfolio_core::valuation::ValuationStatus;
 
 uniffi::custom_type!(Decimal, String, {
@@ -76,6 +81,10 @@ pub enum PortfolioScope {
     Accounts {
         account_ids: Vec<String>,
     },
+    /// A saved portfolio's accounts.
+    Portfolio {
+        portfolio_id: String,
+    },
 }
 
 impl From<PortfolioScope> for wealthfolio_core::portfolios::AccountScope {
@@ -84,6 +93,7 @@ impl From<PortfolioScope> for wealthfolio_core::portfolios::AccountScope {
             PortfolioScope::All => Self::All,
             PortfolioScope::Account { account_id } => Self::Account { account_id },
             PortfolioScope::Accounts { account_ids } => Self::Accounts { account_ids },
+            PortfolioScope::Portfolio { portfolio_id } => Self::Portfolio { portfolio_id },
         }
     }
 }
@@ -189,6 +199,8 @@ pub struct CurrentValuation {
     /// Amounts are known subtotals unless this is `Complete`.
     pub value_status: ValuationStatus,
     pub source_data_as_of: Option<String>,
+    /// What the value is missing, in the core's words.
+    pub notices: Vec<String>,
     pub accounts: Vec<CurrentAccountValue>,
 }
 
@@ -198,8 +210,12 @@ pub struct CurrentAccountValue {
     pub account_currency: String,
     pub total_value: Decimal,
     pub total_value_base: Decimal,
+    pub investment_market_value_base: Decimal,
     pub fx_rate_to_base: Option<Decimal>,
+    /// Of the base amounts.
     pub value_status: ValuationStatus,
+    /// Of `total_value`, in the account's own currency.
+    pub account_value_status: ValuationStatus,
 }
 
 /// One day of a scope's stored valuation, in the base currency.
@@ -213,52 +229,6 @@ pub struct ValuationPoint {
     pub investment_market_value: Decimal,
     /// Charts draw a gap where this is not `Complete`.
     pub value_status: ValuationStatus,
-}
-
-// ── Net worth ───────────────────────────────────────────────────────────────
-
-/// One row of the net worth breakdown. `category` is the core's key
-/// (`investments`, `cash`, `properties`, ...); `name` its fallback label.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct NetWorthLine {
-    pub category: String,
-    pub name: String,
-    pub value: Decimal,
-}
-
-/// `get_net_worth` as of today, in the base currency.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct NetWorthSummary {
-    pub date: String,
-    pub currency: String,
-    pub net_worth: Decimal,
-    pub total_assets: Decimal,
-    pub total_liabilities: Decimal,
-    pub assets: Vec<NetWorthLine>,
-    pub liabilities: Vec<NetWorthLine>,
-    /// Charts and totals read as incomplete where this is not `Complete`.
-    pub value_status: ValuationStatus,
-    pub stale_asset_count: u32,
-}
-
-/// One day of net worth history, in the base currency.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct NetWorthPoint {
-    pub date: String,
-    pub net_worth: Decimal,
-    pub total_assets: Decimal,
-    pub total_liabilities: Decimal,
-    pub value_status: ValuationStatus,
-}
-
-/// Net worth over a period with its change, on the web's baseline rules.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct NetWorthHistory {
-    pub points: Vec<NetWorthPoint>,
-    pub change: Decimal,
-    /// None when the first value is too small to divide by, or when the
-    /// period starts or ends below zero (the web shows no ratio then).
-    pub change_percent: Option<Decimal>,
 }
 
 // ── Performance ─────────────────────────────────────────────────────────────
@@ -296,6 +266,31 @@ pub struct PresentedReturn {
     pub annualized: Option<Decimal>,
     pub is_fallback: bool,
     pub chosen_unavailable_reason: Option<String>,
+    pub chosen_unavailable_reason_code: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PerformanceFlowKnowledge {
+    Confirmed,
+    Inferred,
+    Missing,
+}
+
+#[uniffi::remote(Record)]
+pub struct PerformanceAmountsPart {
+    pub tracking: TrackingMode,
+    pub gain: Decimal,
+    pub capital: Decimal,
+}
+
+#[uniffi::remote(Record)]
+pub struct PerformanceUnclassifiedTransfer {
+    pub activity_id: String,
+    pub account_id: String,
+    pub date: NaiveDate,
+    pub amount: Option<Decimal>,
+    pub currency: String,
+    pub outflow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -314,6 +309,16 @@ pub struct PerformanceReport {
     pub end_value: Option<Decimal>,
     pub money_in: Option<Decimal>,
     pub money_out: Option<Decimal>,
+    /// The day the amounts open on, when later than the period's start.
+    pub amounts_start_date: Option<NaiveDate>,
+    pub amounts_gain: Option<Decimal>,
+    /// What return on cost divides the gain by.
+    pub capital: Option<Decimal>,
+    pub flows: PerformanceFlowKnowledge,
+    /// A mixed scope's transactions accounts and its holdings accounts.
+    pub parts: Vec<PerformanceAmountsPart>,
+    /// Transfers that withhold the period's returns until classified.
+    pub unclassified_transfers: Vec<PerformanceUnclassifiedTransfer>,
     pub volatility: Option<Decimal>,
     pub max_drawdown: Option<Decimal>,
     pub data_quality: DataQualityStatus,
@@ -355,6 +360,22 @@ pub struct DateRange {
 
 // ── Holdings ────────────────────────────────────────────────────────────────
 
+/// The contract an option's symbol names.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OptionContract {
+    pub underlying: String,
+    pub expiration: NaiveDate,
+    pub strike: Decimal,
+    pub is_call: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct BaseGainRatios {
+    pub unrealized: Option<Decimal>,
+    pub total_gain: Option<Decimal>,
+    pub total_return: Option<Decimal>,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct HoldingRecord {
     pub id: String,
@@ -387,12 +408,33 @@ pub struct HoldingRecord {
     pub weight: Option<Decimal>,
     pub as_of_date: String,
     pub source_account_ids: Vec<String>,
+    /// Match the base amounts; the `_pct` fields match the local ones.
+    pub base_ratios: BaseGainRatios,
+    pub option: Option<OptionContract>,
+    /// A property, vehicle or other asset the investment screens leave out.
+    pub is_alternative: bool,
 }
 
 impl From<wealthfolio_core::holdings::Holding> for HoldingRecord {
     fn from(holding: wealthfolio_core::holdings::Holding) -> Self {
+        let base_ratios = holding.base_gain_ratios();
         let instrument = holding.instrument;
+        let option = instrument
+            .as_ref()
+            .and_then(|i| parse_occ_symbol(&i.symbol).ok())
+            .map(|contract| OptionContract {
+                is_call: contract.option_type == OptionType::Call,
+                underlying: contract.underlying,
+                expiration: contract.expiration,
+                strike: contract.strike_price,
+            });
         Self {
+            base_ratios,
+            option,
+            is_alternative: holding
+                .asset_kind
+                .as_ref()
+                .is_some_and(|kind| kind.is_alternative()),
             id: holding.id,
             account_id: holding.account_id,
             holding_type: holding.holding_type,
