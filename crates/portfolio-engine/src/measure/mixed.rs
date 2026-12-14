@@ -139,7 +139,7 @@ pub(super) fn mixed_scope_performance(
     // Net linked deliveries before measuring gain, capital and attribution.
     // An account-by-account sum loses the price change between delivery days.
     // Leave excluded accounts separate so they keep their own diagnostics.
-    let trading: Vec<_> = components
+    let mut trading: Vec<_> = components
         .iter()
         .filter(|c| {
             c.tracking != TrackingMode::Holdings
@@ -150,38 +150,55 @@ pub(super) fn mixed_scope_performance(
         })
         .map(|c| c.account.clone())
         .collect();
-    if inputs.effects.pairs.iter().any(|p| {
-        p.security
-            && p.in_account != p.out_account
-            && trading.contains(&p.in_account)
-            && trading.contains(&p.out_account)
-    }) {
-        let grouped = match super::aggregate_scope(&inputs.effects, inputs.series, &trading, window)
+    // Only linked accounts share a return window. An unrelated account
+    // keeps its own opening capital, even when it started later.
+    let mut linked = HashSet::new();
+    for pair in &inputs.effects.pairs {
+        if !pair.security
+            || pair.in_account == pair.out_account
+            || !trading.contains(&pair.in_account)
+            || !trading.contains(&pair.out_account)
         {
-            Ok(grouped) => grouped,
-            Err(error) => {
-                return Ok(super::partial_response(
-                    "",
-                    base,
-                    window.start,
-                    window.end,
-                    QualityNote::ScopeHistoryIncomplete {
-                        detail: error.to_string(),
-                    },
-                ))
-            }
+            continue;
+        }
+        let leg = |source: &ActivityId| inputs.effects.events.iter().find(|e| e.source == *source);
+        let (Some(incoming), Some(outgoing)) = (leg(&pair.transfer_in), leg(&pair.transfer_out))
+        else {
+            continue;
         };
-        let mut history: Vec<_> = grouped.days.iter().map(DailyValuation::stored).collect();
-        let baseline = inputs.attribution_baseline(false, window.start, &trading);
-        let opening = inputs.stamp_opening_flow(&trading, baseline, &mut history);
-        components.retain(|c| !trading.contains(&c.account));
-        components.push(MixedComponent {
-            account: grouped.account,
-            scope: &trading,
-            tracking: TrackingMode::Transactions,
-            history,
-            opening,
-        });
+        if !window.contains(incoming.date) && !window.contains(outgoing.date) {
+            continue;
+        }
+        // A shortfall includes external units. Keep the two independently
+        // priced sides instead of treating the whole delivery as internal.
+        let (Some(received), Some(sent)) = (incoming.flow, outgoing.flow) else {
+            continue;
+        };
+        if received.units - sent.units >= crate::project::QUANTITY_THRESHOLD {
+            continue;
+        }
+        linked.extend([&pair.in_account, &pair.out_account]);
+    }
+    trading.retain(|account| linked.contains(account));
+    if !trading.is_empty() {
+        match super::aggregate_scope(&inputs.effects, inputs.series, &trading, window) {
+            Ok(grouped) => {
+                let mut history: Vec<_> = grouped.days.iter().map(DailyValuation::stored).collect();
+                let baseline = inputs.attribution_baseline(false, window.start, &trading);
+                let opening = inputs.stamp_opening_flow(&trading, baseline, &mut history);
+                components.retain(|c| !trading.contains(&c.account));
+                components.push(MixedComponent {
+                    account: grouped.account,
+                    scope: &trading,
+                    tracking: TrackingMode::Transactions,
+                    history,
+                    opening,
+                });
+            }
+            Err(error) => skipped.push(QualityNote::ScopeHistoryIncomplete {
+                detail: error.to_string(),
+            }),
+        }
     }
 
     let mut metrics = Vec::new();
@@ -263,6 +280,7 @@ pub(super) fn mixed_scope_performance(
                     component.scope,
                     history,
                     baseline,
+                    component.opening,
                     seed,
                 );
             }

@@ -440,6 +440,7 @@ pub fn measure_account(
         std::slice::from_ref(account),
         &history,
         baseline,
+        opening,
         Seed::default(),
     );
     Ok(result)
@@ -544,7 +545,15 @@ pub fn measure_scope(
     }
 
     let seed = scope_seed(inputs, &result, scope, baseline);
-    finalize_attribution(inputs, &mut result, scope, &history, baseline, seed);
+    finalize_attribution(
+        inputs,
+        &mut result,
+        scope,
+        &history,
+        baseline,
+        opening,
+        seed,
+    );
     Ok(result)
 }
 

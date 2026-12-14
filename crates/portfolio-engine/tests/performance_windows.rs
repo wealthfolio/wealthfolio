@@ -2184,6 +2184,79 @@ fx_rates:
     }
 
     #[test]
+    fn mixed_return_keeps_unrelated_capital_separate() {
+        let mut s = with_flat_holdings();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: c, currency: USD }").unwrap());
+        s.assets
+            .push(serde_yaml::from_str("{ id: fund, quote_ccy: USD }").unwrap());
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: cash, account: c, type: DEPOSIT, date: 2025-01-05T10:00:00Z, amount: 1000 }
+  - { id: investment, account: c, type: BUY, date: 2025-01-05T11:00:00Z, asset: fund, quantity: 10, unit_price: 100, amount: 1000 }
+"#).unwrap());
+        for q in &mut s.quotes {
+            q.close = Dec(dec!(100));
+        }
+        s.quotes.extend(
+            serde_yaml::from_str::<Vec<_>>(
+                r#"
+  - { asset: fund, day: 2025-01-05, close: 100 }
+  - { asset: fund, day: 2025-01-06, close: 110 }
+"#,
+            )
+            .unwrap(),
+        );
+        // C earns 100 on its own opening capital of 1000. Whether the A-to-B
+        // delivery falls inside the window cannot change C's denominator.
+        let p = Pipeline::from_scenario(&s);
+        for day in ["2025-01-02", "2025-01-04"] {
+            let period = Window {
+                start: Some(day.parse().unwrap()),
+                end: None,
+            };
+            let r = scope(&p, &["acc-a", "acc-b", "c", "h"], period);
+            assert_gain(&r, dec!(100));
+            assert_eq!(r.amounts.capital, Some(dec!(2500)));
+            assert_eq!(r.returns.return_on_cost.period, Some(dec!(0.04)));
+        }
+    }
+
+    #[test]
+    fn mixed_scope_keeps_results_when_a_linked_history_ends_early() {
+        let mut p = Pipeline::from_scenario(&with_flat_holdings());
+        p.series
+            .get_mut(&AccountId::new("acc-b"))
+            .unwrap()
+            .days
+            .pop();
+        let r = scope(&p, &["acc-a", "acc-b", "h"], Window::default());
+        assert_eq!(r.summary.amount, Some(dec!(260)));
+        assert!(r
+            .data_quality
+            .warnings
+            .iter()
+            .any(|w| matches!(w, QualityNote::ScopeHistoryIncomplete { .. })));
+    }
+
+    #[test]
+    fn mixed_gain_keeps_the_unmatched_delivery_external() {
+        let mut s = with_flat_holdings();
+        // Only ten of the twenty shares arrived from the other account.
+        for a in &mut s.activities[2..] {
+            a.quantity = Some(Dec(dec!(20)));
+            a.unit_price = Some(Dec(dec!(100)));
+        }
+        s.quotes.last_mut().unwrap().close = Dec(dec!(126));
+        let r = scope(
+            &Pipeline::from_scenario(&s),
+            &["acc-a", "acc-b", "h"],
+            Window::default(),
+        );
+        assert_eq!(r.amounts.gain, Some(dec!(260)));
+        assert_gain(&r, dec!(260));
+    }
+
+    #[test]
     fn synthetic_opening_close_is_not_a_book_contribution() {
         let mut s = fixture();
         s.activities = serde_yaml::from_str(r#"
@@ -2197,6 +2270,15 @@ fx_rates:
         assert_eq!(r.amounts.start_value, Some(dec!(126)));
         assert_eq!(r.amounts.gain, Some(Decimal::ZERO));
         assert_eq!(r.attribution.contributions, dec!(100));
+        assert_gain(&r, dec!(26));
+
+        // A later delivery at its market price adds no gain and cannot
+        // turn the synthetic opening close into an actual contribution.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: later, account: acc-a, type: TRANSFER_IN, date: 2025-01-03T10:00:00Z, asset: aapl, quantity: 1, unit_price: 126, amount: 126, metadata: { flow: { is_external: true } } }",
+        ).unwrap());
+        let r = account(&Pipeline::from_scenario(&s), "acc-a", Window::default());
+        assert_eq!(r.amounts.gain, Some(Decimal::ZERO));
         assert_gain(&r, dec!(26));
     }
 
