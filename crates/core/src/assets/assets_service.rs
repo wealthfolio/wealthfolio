@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use crate::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use crate::fx::{get_normalization_rule, normalize_amount, normalize_currency_code};
-use crate::quotes::{search_result_matches_query, QuoteServiceTrait, SymbolSearchResult};
+use crate::quotes::{
+    search_result_matches_query, QuoteServiceTrait, SymbolSearchResult, DATA_SOURCE_YAHOO,
+};
 use crate::taxonomies::TaxonomyServiceTrait;
 use crate::utils::isin::looks_like_isin;
 use futures::stream::{self, StreamExt};
@@ -1724,14 +1726,19 @@ impl AssetService {
         );
         // `canonical` holds the listing's currency when Yahoo gave it, else the
         // exchange's. It only fixes the unit (GBP to GBp, never back): CSPX on XLON
-        // trades in USD and stays USD.
+        // trades in USD and stays USD. Yahoo's search fallback names no currency, so
+        // the unit stays as it is; Yahoo's quotes carry their own.
+        let unit_unknown = provider_profile.currency.is_empty()
+            && provider_profile.data_source == DATA_SOURCE_YAHOO;
         let resolved_quote_ccy = canonical
             .quote_ccy
             .filter(|_| get_normalization_rule(&existing_asset.quote_ccy).is_none())
             .filter(|ccy| {
                 existing_asset.quote_ccy.trim().is_empty()
-                    || normalize_currency_code(ccy)
-                        .eq_ignore_ascii_case(normalize_currency_code(&existing_asset.quote_ccy))
+                    || !unit_unknown
+                        && normalize_currency_code(ccy).eq_ignore_ascii_case(
+                            normalize_currency_code(&existing_asset.quote_ccy),
+                        )
             })
             .unwrap_or_else(|| existing_asset.quote_ccy.clone());
 
@@ -7119,21 +7126,23 @@ mod tests {
             listing("lloy", "LLOY", "gbp"),
             listing("vusa", "VUSA", "GBP"),
             listing("vuke", "VUKE", "GBp"),
+            listing("vmid", "VMID", "GBP"),
         ]));
         let quotes = TestQuoteService::default();
-        for (symbol, currency) in [
-            ("CSPX", ""),
-            ("VOD", ""),
-            ("LLOY", "GBp"),
-            ("VUSA", "GBP"),
-            ("VUKE", "GBP"),
+        for (symbol, source, currency) in [
+            ("CSPX", "YAHOO", ""),
+            ("VOD", "ALPHA_VANTAGE", ""),
+            ("LLOY", "YAHOO", "GBp"),
+            ("VUSA", "YAHOO", "GBP"),
+            ("VUKE", "YAHOO", "GBP"),
+            ("VMID", "YAHOO", ""),
         ] {
             quotes.profiles.lock().unwrap().insert(
                 symbol.to_string(),
                 ProviderProfile {
                     symbol: symbol.to_string(),
                     currency: currency.to_string(),
-                    data_source: "YAHOO".to_string(),
+                    data_source: source.to_string(),
                     ..Default::default()
                 },
             );
@@ -7145,6 +7154,7 @@ mod tests {
         service.enrich_asset_profile("lloy").await.unwrap();
         service.enrich_asset_profile("vusa").await.unwrap();
         service.enrich_asset_profile("vuke").await.unwrap();
+        service.enrich_asset_profile("vmid").await.unwrap();
 
         assert_eq!(repo.get_by_id("cspx").unwrap().quote_ccy, "USD");
         assert_eq!(repo.get_by_id("vod").unwrap().quote_ccy, "GBp");
@@ -7152,6 +7162,8 @@ mod tests {
         assert_eq!(repo.get_by_id("vusa").unwrap().quote_ccy, "GBP");
         // A unit already in pence stays.
         assert_eq!(repo.get_by_id("vuke").unwrap().quote_ccy, "GBp");
+        // Yahoo's search fallback names no currency: pounds stay pounds.
+        assert_eq!(repo.get_by_id("vmid").unwrap().quote_ccy, "GBP");
     }
 
     /// #2265: a profile without a name (Yahoo has none for some funds, AMFI never
