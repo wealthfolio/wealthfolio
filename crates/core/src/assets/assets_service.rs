@@ -1725,14 +1725,18 @@ impl AssetService {
             Some(provider_profile.currency.as_str()),
         );
         // `canonical` holds the listing's currency when Yahoo gave it, else the
-        // exchange's. It only fixes the unit (GBP to GBp, never back): CSPX on XLON
-        // trades in USD and stays USD. Yahoo's search fallback names no currency, so
-        // the unit stays as it is; Yahoo's quotes carry their own.
+        // exchange's. It only fixes the unit, and takes pence back to pounds only
+        // when Yahoo says so: CSPX on XLON trades in USD and stays USD. Yahoo's
+        // search fallback names no currency, so the unit stays as it is; Yahoo's
+        // quotes carry their own.
         let unit_unknown = provider_profile.currency.is_empty()
             && provider_profile.data_source == DATA_SOURCE_YAHOO;
         let resolved_quote_ccy = canonical
             .quote_ccy
-            .filter(|_| get_normalization_rule(&existing_asset.quote_ccy).is_none())
+            .filter(|_| {
+                !provider_profile.currency.is_empty()
+                    || get_normalization_rule(&existing_asset.quote_ccy).is_none()
+            })
             .filter(|ccy| {
                 existing_asset.quote_ccy.trim().is_empty()
                     || !unit_unknown
@@ -7160,8 +7164,8 @@ mod tests {
         assert_eq!(repo.get_by_id("vod").unwrap().quote_ccy, "GBp");
         assert_eq!(repo.get_by_id("lloy").unwrap().quote_ccy, "GBp");
         assert_eq!(repo.get_by_id("vusa").unwrap().quote_ccy, "GBP");
-        // A unit already in pence stays.
-        assert_eq!(repo.get_by_id("vuke").unwrap().quote_ccy, "GBp");
+        // Import saves London's pence; Yahoo says this one trades in pounds.
+        assert_eq!(repo.get_by_id("vuke").unwrap().quote_ccy, "GBP");
         // Yahoo's search fallback names no currency: pounds stay pounds.
         assert_eq!(repo.get_by_id("vmid").unwrap().quote_ccy, "GBP");
     }
