@@ -28,4 +28,6 @@ expected_notes: >
   01-06) counts the same 40 as contributions. Before the fix the dated read
   lost the outgoing leg, netted all 10 incoming units and counted none. (The
   window's return is not 0: the 6 units acc-a gave left the portfolio's
-  value on 01-03, before the window, and return on 01-05.)
+  value on 01-03, before the window, and return on 01-05.) The dated
+  headline is 60 (100 arriving less 40 external). The unchanged quote
+  explains no market gain, so the attribution warning remains.

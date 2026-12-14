@@ -327,12 +327,37 @@ fn period_disposals<'a>(
         .collect()
 }
 
-fn priced_delivery(event: &EventEffect, scope: &[AccountId]) -> Option<PricedFlow> {
+fn priced_delivery(
+    inputs: &MeasureInputs<'_>,
+    event: &EventEffect,
+    scope: &[AccountId],
+) -> Option<PricedFlow> {
     let flow = event.flow?;
-    (flow.source == FlowSource::QuoteDerivedMarketValue && !flow.units.is_zero()
-        && scope.contains(&event.account)
-        && !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty)))
-        .then_some(flow)
+    if flow.source != FlowSource::QuoteDerivedMarketValue
+        || flow.units.is_zero()
+        || !scope.contains(&event.account)
+    {
+        return None;
+    }
+    if !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
+    {
+        return Some(flow);
+    }
+    if !event.realizes {
+        return None;
+    }
+    let pair = inputs
+        .effects
+        .pairs
+        .iter()
+        .find(|p| p.security && p.transfer_in == event.source)?;
+    let sent = inputs
+        .effects
+        .events
+        .iter()
+        .find(|e| e.source == pair.transfer_out)?
+        .flow?;
+    crate::value::delivery_shortfall(flow, sent)
 }
 
 /// The original lot size in units of the transfer or disposal day. A lot
@@ -467,7 +492,7 @@ fn transfer_market_movement(
         .iter()
         .filter(|e| e.date <= period.end)
     {
-        let Some(flow) = priced_delivery(event, scope) else {
+        let Some(flow) = priced_delivery(inputs, event, scope) else {
             if gaps.is_empty() || scope.len() == 1 {
                 continue;
             }
@@ -529,7 +554,7 @@ fn transfer_market_movement(
                 movement.realized_pnl += -share - cover.proceeds_base;
             }
         }
-        let lots: Vec<_> = inputs
+        let mut lots: Vec<_> = inputs
             .lots
             .iter()
             .filter(|lot| {
@@ -537,6 +562,16 @@ fn transfer_market_movement(
             })
             .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
             .collect();
+        // For an internal delivery only the last lot was added to make
+        // up missing units. Carried lots keep their original basis on sale.
+        if matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
+        {
+            let Some(index) = lots.len().checked_sub(1) else {
+                continue;
+            };
+            let id = crate::project::transferred_lot_id(event.id.as_str(), index, lots.len());
+            lots.retain(|(lot, _)| lot.id == id);
+        }
         let total: Decimal = lots.iter().map(|(_, units)| *units).sum();
         for (lot, units) in lots {
             if lot.fx_rate_to_base.is_zero() && !lot.original_cost_basis.is_zero() {
@@ -629,6 +664,68 @@ fn realized_effects(inputs: &MeasureInputs<'_>, disposals: &[&LotDisposal]) -> E
         });
     }
     set
+}
+
+/// Count only charges incurred in this window. Older units still dilute
+/// each sale's share. A later purchase cannot affect an earlier sale.
+fn pool_charges(
+    inputs: &MeasureInputs<'_>,
+    scope: &[AccountId],
+    period: Period,
+) -> (Decimal, Decimal) {
+    use super::PoolChange;
+    let mut total = Decimal::ZERO;
+    let mut realized = Decimal::ZERO;
+    for ((account, _), changes) in &inputs.pools {
+        if !scope.contains(account) {
+            continue;
+        }
+        let mut units = Decimal::ZERO;
+        let mut charges = Decimal::ZERO;
+        let mut today = Decimal::ZERO;
+        let mut last = None;
+        for &(date, ref change) in changes {
+            if date > period.end {
+                break;
+            }
+            if last != Some(date) {
+                today = Decimal::ZERO;
+                last = Some(date);
+            }
+            match *change {
+                PoolChange::Buy {
+                    units: bought,
+                    charge,
+                } => {
+                    units += bought;
+                    today += bought;
+                    if period.contains(date) {
+                        total += charge;
+                        charges += charge;
+                    }
+                }
+                PoolChange::Split(ratio) => {
+                    // Splits apply only to units acquired before the split day.
+                    units = arith::mul(units - today, ratio).unwrap_or_default() + today;
+                }
+                PoolChange::Remove {
+                    units: sold,
+                    realizes,
+                } if units > Decimal::ZERO => {
+                    let sold = sold.min(units);
+                    let share = arith::proportional(charges, sold, units).unwrap_or_default();
+                    today -= arith::proportional(today, sold, units).unwrap_or_default();
+                    units -= sold;
+                    charges -= share;
+                    if realizes {
+                        realized += share;
+                    }
+                }
+                PoolChange::Remove { .. } => {}
+            }
+        }
+    }
+    (total, realized)
 }
 
 /// Legacy `collect_trade_charge_pnl_gross_up_event_effects`: trade charges
@@ -784,51 +881,7 @@ fn trade_charge_effects(
         acquisition_charges_disposed += (sent - arrived).max(Decimal::ZERO);
     }
 
-    // A WAC account's purchases pool (rules R7.2): a pooled purchase has no
-    // lot of its own, so its charge (what of it opened units) counts here,
-    // and a sale from a pool relieves the pool's charge per unit, of these
-    // charges at most.
-    let wac = |account: &AccountId| {
-        inputs
-            .effects
-            .account(account)
-            .is_some_and(|profile| profile.cost_basis_method == CostBasisMethod::Wac)
-    };
-    let lot_activities: HashSet<&str> = lots
-        .iter()
-        .filter_map(|lot| lot.open_activity.as_ref().map(ActivityId::as_str))
-        .collect();
-    let mut pooled_charges = Decimal::ZERO;
-    for (event, trade) in inputs
-        .effects
-        .events
-        .iter()
-        .filter(|e| scope.contains(&e.account) && period.contains(e.date) && wac(&e.account))
-        .filter_map(|e| e.trade_charge.map(|trade| (e, trade)))
-        .filter(|(e, trade)| trade.buy && !lot_activities.contains(e.source.as_str()))
-    {
-        let covered = disposed_quantity_by_activity
-            .get(event.source.as_str())
-            .copied()
-            .unwrap_or_default();
-        pooled_charges += if trade.quantity > Decimal::ZERO {
-            let opened = (trade.quantity - covered).max(Decimal::ZERO);
-            arith::proportional(trade.charge, opened, trade.quantity).unwrap_or(Decimal::ZERO)
-        } else {
-            trade.charge
-        };
-    }
-    let mut pool_charges_relieved = Decimal::ZERO;
-    for disposal in disposals.iter().filter(|d| wac(&d.account)) {
-        let Some(pool) = lot_by_id.get(&(&disposal.account, disposal.lot_id.as_str())) else {
-            continue;
-        };
-        if pool.open_activity.is_some() {
-            continue;
-        }
-        pool_charges_relieved += charge_share(pool, disposal);
-    }
-    let pooled_relieved = pool_charges_relieved.min(pooled_charges);
+    let (pooled_charges, pooled_relieved) = pool_charges(inputs, scope, period);
 
     let r = |v: Decimal| v.round_dp(STORED_PRECISION);
     if !saw_period_open_lots {

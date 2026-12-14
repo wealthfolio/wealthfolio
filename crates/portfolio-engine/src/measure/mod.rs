@@ -65,10 +65,18 @@ pub struct MeasureInputs<'a> {
     pub disposals: &'a [LotDisposal],
     /// Splits applied by each account's projection, independent of quote adjustment.
     pub(crate) lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>>,
+    /// Ordered changes for WAC purchases that no longer have individual lots.
+    pub(crate) pools: BTreeMap<(AccountId, AssetId), Vec<(NaiveDate, PoolChange)>>,
     /// What Sharpe and Sortino measure the returns against. Accounts and
     /// scopes are measured in the base currency, so it is the base
     /// currency's rate or none.
     pub risk_free: RiskFreeRate,
+}
+
+pub(crate) enum PoolChange {
+    Buy { units: Decimal, charge: Decimal },
+    Split(Decimal),
+    Remove { units: Decimal, realizes: bool },
 }
 
 /// The rate Sharpe and Sortino measure a series' returns against.

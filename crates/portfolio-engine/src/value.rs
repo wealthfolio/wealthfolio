@@ -18,7 +18,7 @@ use crate::arith;
 use crate::compile::CompiledLedger;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::error::EngineError;
-use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile, RiskFreeRate};
+use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile, PoolChange, RiskFreeRate};
 use crate::model::*;
 use crate::project::{in_position_currency, lot_records, position_book_cost, QUANTITY_THRESHOLD};
 use crate::resolve::{FxResolver, ResolvedSurfaces};
@@ -1420,7 +1420,13 @@ pub fn measure_inputs<'a>(
             }
         }
     }
+    let pools = if profile == MeasureProfile::Dashboard {
+        BTreeMap::new()
+    } else {
+        pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
+    };
     MeasureInputs {
+        pools,
         effects,
         cash_fx,
         lot_splits,
@@ -1429,6 +1435,91 @@ pub fn measure_inputs<'a>(
         disposals,
         risk_free: RiskFreeRate::Zero,
     }
+}
+
+/// A WAC pool keeps its id across later purchases, but resets its original
+/// quantity and charges. Reconstruct only its unit changes from the same
+/// ledger and disposal rows on projected and stored-history reads.
+fn pool_changes(
+    ledger: &CompiledLedger,
+    effects: &Effects,
+    lots: &[LotRecord],
+    disposals: &[LotDisposal],
+    rejected: &BTreeSet<ActivityId>,
+) -> BTreeMap<(AccountId, AssetId), Vec<(NaiveDate, PoolChange)>> {
+    let mut pools = BTreeMap::new();
+    let mut anonymous = BTreeSet::new();
+    for lot in lots.iter().filter(|l| l.open_activity.is_none()) {
+        if effects
+            .account(&lot.account)
+            .is_some_and(|a| a.cost_basis_method == CostBasisMethod::Wac)
+        {
+            anonymous.insert((&lot.account, lot.id.as_str()));
+            pools.insert((lot.account.clone(), lot.asset.clone()), Vec::new());
+        }
+    }
+    if pools.is_empty() {
+        return pools;
+    }
+    let separate: BTreeSet<_> = lots
+        .iter()
+        .filter_map(|l| l.open_activity.as_ref())
+        .collect();
+    let mut removed = BTreeMap::new();
+    for d in disposals {
+        let (_, all, pooled) =
+            removed
+                .entry(&d.event)
+                .or_insert((&d.asset, Decimal::ZERO, Decimal::ZERO));
+        *all += d.quantity.abs();
+        if anonymous.contains(&(&d.account, d.lot_id.as_str())) {
+            *pooled += d.quantity.abs();
+        }
+    }
+    // priced_events preserves ledger order and excludes rejected rows.
+    let events = ledger
+        .events
+        .iter()
+        .filter(|e| !rejected.contains(&e.source));
+    for (event, priced) in events.zip(&effects.events) {
+        debug_assert_eq!(event.id, priced.id);
+        let mut covered = Decimal::ZERO;
+        if let Some(&(asset, disposed, relieved)) = removed.get(&event.id) {
+            covered = disposed;
+            if !relieved.is_zero() {
+                if let Some(pool) = pools.get_mut(&(event.account.clone(), asset.clone())) {
+                    pool.push((
+                        event.date,
+                        PoolChange::Remove {
+                            units: relieved,
+                            realizes: priced.realizes,
+                        },
+                    ));
+                }
+            }
+        }
+        let (asset, change) = match &event.action {
+            Action::Split { asset, ratio } => (asset, PoolChange::Split(*ratio)),
+            Action::Trade {
+                asset,
+                side: Side::Buy,
+                quantity,
+                ..
+            } if !separate.contains(&event.source) && quantity.abs() > covered => {
+                let units = quantity.abs() - covered;
+                let charge = priced
+                    .trade_charge
+                    .and_then(|t| arith::proportional(t.charge, units, t.quantity))
+                    .unwrap_or_default();
+                (asset, PoolChange::Buy { units, charge })
+            }
+            _ => continue,
+        };
+        if let Some(pool) = pools.get_mut(&(event.account.clone(), asset.clone())) {
+            pool.push((event.date, change));
+        }
+    }
+    pools
 }
 
 /// Price actual cash exposure before account/scope totals collapse its
@@ -2009,6 +2100,25 @@ pub(crate) fn has_incomplete_internal_pair(
     })
 }
 
+/// Only units the sender actually supplied are internal. The remainder
+/// enters the scope at the receiving day's price (R2.1).
+pub(crate) fn delivery_shortfall(inflow: PricedFlow, outflow: PricedFlow) -> Option<PricedFlow> {
+    let units = inflow.units - outflow.units;
+    if units < QUANTITY_THRESHOLD {
+        return None;
+    }
+    let internal = if inflow.source == FlowSource::QuoteDerivedMarketValue {
+        arith::mul(inflow.amount, arith::div(outflow.units, inflow.units)?)?
+    } else {
+        outflow.amount.min(inflow.amount)
+    };
+    Some(PricedFlow {
+        units,
+        amount: inflow.amount - internal,
+        ..inflow
+    })
+}
+
 /// Legacy `internal_transfer_adjustments_from_scoped_inputs`: both legs of
 /// pairs fully inside the scope, priced as external flows. A same-account
 /// pair (a cash FX conversion) is internal at every scope, so its legs never
@@ -2062,15 +2172,9 @@ fn internal_adjustments<'a>(
         // sum of the slices it relieved, which can fall short of what it sent
         // by a rounding.
         let incoming_netted = match (incoming, outgoing) {
-            (Some((_, inflow)), Some((_, outflow)))
-                if pair.security && inflow.units - outflow.units >= QUANTITY_THRESHOLD =>
-            {
-                if inflow.source == FlowSource::QuoteDerivedMarketValue {
-                    arith::div(outflow.units, inflow.units)
-                        .and_then(|share| arith::mul(inflow.amount, share))
-                } else {
-                    Some(outflow.amount.min(inflow.amount))
-                }
+            (Some((_, inflow)), Some((_, outflow))) if pair.security => {
+                let external = delivery_shortfall(inflow, outflow);
+                Some(inflow.amount - external.map_or(Decimal::ZERO, |flow| flow.amount))
             }
             _ => incoming.map(|(_, inflow)| inflow.amount),
         };
