@@ -22,24 +22,37 @@ struct SpendingDistribution: View {
                         (.map, L10n.t("spending:tabContent.mapView")),
                     ],
                     selection: $layout,
-                    inset: 12
+                    fit: .small
                 )
                 .padding(2)
-                .background(Capsule().fill(Theme.muted.opacity(0.7)))
+                .background(Capsule().fill(Theme.card.opacity(0.4)).strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5))
                 .fixedSize()
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(L10n.t("spending:tabContent.whereItWentView"))
+                NotInNativeLink(title: L10n.t("spending:tabContent.stageWhereLabel"), image: "ph-chart-pie") {
+                    CardLinkText(L10n.t("spending:tabContent.viewAll"))
+                }
             }
             if let overview = part.value {
                 Group {
                     if overview.categories.isEmpty || overview.distributionTotal <= 0 {
-                        Text(L10n.t(overview.accountCount == 0
-                            ? "spending:tabContent.noAccountsSelected"
-                            : "spending:hierarchy.noCategorizedSpending"))
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.mutedForeground)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, minHeight: 80)
+                        VStack(spacing: 8) {
+                            Text(L10n.t(overview.accountCount == 0
+                                ? "spending:tabContent.noAccountsSelected"
+                                : "spending:hierarchy.noCategorizedSpending"))
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.mutedForeground)
+                                .multilineTextAlignment(.center)
+                            if overview.accountCount == 0 {
+                                NavigationLink {
+                                    MoreDestination.settings.screen
+                                } label: {
+                                    CardLinkText(L10n.t("spending:tabContent.openSpendingSettings"))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 80)
                     } else if layout == .map {
                         CategoryMap(overview: overview).frame(height: 220)
                     } else {

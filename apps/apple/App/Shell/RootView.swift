@@ -24,7 +24,11 @@ struct RootView: View {
             #if os(macOS)
             DesktopShell()
             #else
-            MainTabView()
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                DesktopShell()
+            } else {
+                MainTabView()
+            }
             #endif
         }
     }
@@ -65,12 +69,12 @@ struct MainTabView: View {
             Tab(value: AppTab.dashboard) {
                 NavigationStack { DashboardView() }
             } label: {
-                TabLabel(L10n.t("common:dashboard"), image: "ph-dashboard")
+                TabLabel(L10n.t("common:dashboard"), image: "ph-insights")
             }
             Tab(value: AppTab.insights) {
                 NavigationStack { InsightsView() }
             } label: {
-                TabLabel(L10n.t("common:insights"), image: "ph-insights")
+                TabLabel(L10n.t("common:insights"), image: "ph-dashboard")
             }
             Tab(value: AppTab.holdings) {
                 NavigationStack { HoldingsView() }
@@ -174,17 +178,15 @@ struct InsightsView: View {
         }
         .navigationTitle(L10n.t("common:insights"))
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            PageSwitcherItem(
-                options: [
-                    (InsightsPage.overview, L10n.t("insights:insights.tab_overview"), "ph-chart-pie"),
-                    (InsightsPage.performance, L10n.t("insights:insights.tab_performance"), "ph-trend-up"),
-                    (InsightsPage.income, L10n.t("insights:insights.tab_income"), "ph-hand-coins"),
-                    (InsightsPage.spending, L10n.t("dashboard:tabs.spending"), "ph-wallet"),
-                ],
-                selection: $page
-            )
-        }
+        .pageHeader(
+            [
+                (InsightsPage.overview, L10n.t("insights:insights.tab_overview"), "ph-chart-pie"),
+                (InsightsPage.performance, L10n.t("insights:insights.tab_performance"), "ph-trend-up"),
+                (InsightsPage.income, L10n.t("insights:insights.tab_income"), "ph-hand-coins"),
+                (InsightsPage.spending, L10n.t("dashboard:tabs.spending"), "ph-wallet"),
+            ],
+            selection: $page
+        )
     }
 }
 

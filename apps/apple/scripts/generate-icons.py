@@ -70,10 +70,11 @@ ICONS = {
     "ph-tray": ("ph", "Tray"),
     "ph-info": ("ph", "Info"),
     # Desktop layout: sidebar toggle, account groups, holdings filter.
-    "ph-sidebar": ("ph", "SidebarSimple"),
+    "ph-sidebar": ("lucide", "panel-left-open"),
     "ph-caret-down": ("ph", "CaretDown", "bold"),
-    "ph-funnel": ("ph", "FunnelSimple"),
-    "ph-stack": ("ph", "Stack"),
+    "ph-list-filter": ("lucide", "list-filter"),
+    "ph-list-collapse": ("lucide", "list-collapse"),
+    "ph-group": ("lucide", "group"),
     # Profile chooser: a locked profile.
     "ph-lock": ("ph", "Lock"),
     # Dashboards: period arrows and calendar, actions, cards.

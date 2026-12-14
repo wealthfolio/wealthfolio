@@ -44,6 +44,8 @@ struct PagedView<Selection: Hashable, Content: View>: View {
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        // The page beside this one would show through an iPad's sidebar.
+        .clipShape(SideClip())
         .background(PageBackground())
         #else
         // A Mac has no page style, and a TabView puts its own bar in the
@@ -61,6 +63,15 @@ struct PagedView<Selection: Hashable, Content: View>: View {
     }
 }
 
+#if os(iOS)
+/// Cuts at the sides and lets the top and foot run on under the bars.
+private struct SideClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -400))
+    }
+}
+#endif
+
 /// The web phone app's page pill: the current page shows its icon and name,
 /// the others their icon only, on a grey track. `labelled` gives every page
 /// its name, as the desktop app's toggle does. Every page keeps its name for
@@ -70,6 +81,7 @@ struct PageSwitcher<Value: Hashable>: View {
     @Binding var selection: Value
     var labelled = false
     @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 14
     @Namespace private var thumb
 
     var body: some View {
@@ -85,14 +97,14 @@ struct PageSwitcher<Value: Hashable>: View {
                             .frame(width: 16, height: 16)
                         if selected || labelled {
                             Text(verbatim: option.label)
-                                .font(labelled ? .system(size: 13, weight: .medium) : .footnote.weight(.semibold))
+                                .font(.system(size: labelSize, weight: .medium))
                                 .lineLimit(1)
                                 .fixedSize()
                                 .transition(.opacity)
                         }
                     }
                     .foregroundStyle(
-                        selected ? Theme.foreground : labelled ? Theme.foreground.opacity(0.75) : Theme.mutedForeground
+                        selected ? Theme.foreground : Theme.mutedForeground
                     )
                     .padding(.vertical, 7)
                     .padding(.horizontal, labelled ? 14 : selected ? 12 : 9)
@@ -122,32 +134,120 @@ struct PageSwitcher<Value: Hashable>: View {
             }
         }
         .padding(labelled ? 2 : 3)
-        .background(Capsule().fill(Theme.secondary))
+        .background(Capsule().fill(Theme.muted.opacity(0.6)))
         .sensoryFeedback(.selection, trigger: selection)
     }
 }
 
-/// The page pill in the toolbar, at the leading edge and without the toolbar's
-/// glass. The web centres it on a phone; here a page with two buttons leaves
-/// no room for that, and the pill would move from page to page.
-struct PageSwitcherItem<Value: Hashable>: ToolbarContent {
+extension View {
+    /// The header over a set of pages: their pill, then the page's round
+    /// buttons (`swipable-page.tsx`).
+    func pageHeader<Value: Hashable, Actions: View>(
+        _ options: [(value: Value, label: String, icon: String)],
+        selection: Binding<Value>,
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) -> some View {
+        modifier(PageHeader(options: options, selection: selection, actions: actions()))
+    }
+}
+
+/// On a phone the pill is centred and the buttons keep to the trailing edge;
+/// wider, the pill names every page and starts at the leading edge. A
+/// navigation bar would join the buttons and push the pill off centre, so
+/// the iPhone and iPad header is a bar of its own.
+private struct PageHeader<Value: Hashable, Actions: View>: ViewModifier {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     let options: [(value: Value, label: String, icon: String)]
     @Binding var selection: Value
+    let actions: Actions
 
-    var body: some ToolbarContent {
+    /// The header keeps to one row however large the text.
+    private func pill(labelled: Bool) -> some View {
+        PageSwitcher(options: options, selection: $selection, labelled: labelled)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    func body(content: Content) -> some View {
         #if os(macOS)
-        ToolbarItem(placement: .navigation) {
-            PageSwitcher(options: options, selection: $selection, labelled: true)
+        content.toolbar {
+            ToolbarItem(placement: .navigation) {
+                pill(labelled: true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            // Keeps the buttons at the trailing edge.
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 8) { actions }
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
-        .sharedBackgroundVisibility(.hidden)
         #else
-        ToolbarItem(placement: .topBarLeading) {
-            PageSwitcher(options: options, selection: $selection)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        // The pill names the page.
-        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        content
+            .safeAreaBar(edge: .top) {
+                if sizeClass == .regular {
+                    HStack(spacing: 8) {
+                        pill(labelled: true)
+                        Spacer()
+                        actions
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                } else {
+                    CentredHeaderLayout(spacing: 8) {
+                        pill(labelled: false)
+                        HStack(spacing: 8) { actions }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                }
+            }
+            .toolbarVisibility(.hidden, for: .navigationBar)
         #endif
+    }
+}
+
+#if os(iOS)
+/// Centres its first view and puts the second at the trailing edge; where
+/// they would meet, the first gives way.
+private struct CentredHeaderLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(
+            width: proposal.width ?? sizes.reduce(0) { $0 + $1.width },
+            height: sizes.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let pill = subviews.first else { return }
+        let pillSize = pill.sizeThatFits(.unspecified)
+        var x = bounds.midX - pillSize.width / 2
+        if let actions = subviews.dropFirst().first {
+            let size = actions.sizeThatFits(.unspecified)
+            if size.width > 0 { x = min(x, bounds.maxX - size.width - spacing - pillSize.width) }
+            actions.place(
+                at: CGPoint(x: bounds.maxX - size.width, y: bounds.midY - size.height / 2), proposal: .unspecified
+            )
+        }
+        pill.place(
+            at: CGPoint(x: max(bounds.minX, x), y: bounds.midY - pillSize.height / 2), proposal: .unspecified
+        )
+    }
+}
+#endif
+
+extension View {
+    /// A page header's round button: the icon of a button or menu on its own
+    /// disc.
+    func headerButtonLabel() -> some View {
+        frame(width: 36, height: 36)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .contentShape(Circle().inset(by: -4))
     }
 }
 
@@ -200,5 +300,44 @@ struct NotInNativeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PageBackground())
+    }
+}
+
+/// A link to a screen this app does not have yet: it opens a page that says
+/// so and where to do it for now.
+struct NotInNativeLink<Label: View>: View {
+    let title: String
+    let image: String
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        NavigationLink {
+            NotInNativeView(title: title, image: image).navigationTitle(title)
+        } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The quiet text of a card's link.
+struct CardLinkText: View {
+    let text: String
+    var showsCaret = false
+
+    init(_ text: String, showsCaret: Bool = false) {
+        self.text = text
+        self.showsCaret = showsCaret
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: text).lineLimit(1)
+            if showsCaret { PhIcon("ph-caret-right", size: 10) }
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.mutedForeground)
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
     }
 }

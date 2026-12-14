@@ -2,8 +2,7 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-/// The period's latest transactions by day (`recent-activity-card.tsx`). The
-/// full list they come from has no screen in this app yet.
+/// The period's latest transactions by day (`recent-activity-card.tsx`).
 struct RecentSpendingCard: View {
     @Environment(AppModel.self) private var app
     let part: LoadablePart<RecentSpending>
@@ -12,8 +11,11 @@ struct RecentSpendingCard: View {
     var body: some View {
         VStack(spacing: 10) {
             CardTitle(L10n.t("spending:dashboard.recentActivity")) {
-                if let count = part.value?.uncategorizedCount, count > 0 {
-                    CardNote("\(L10n.t("spending:dashboard.uncategorized")) · \(count)")
+                let count = Int(part.value?.uncategorizedCount ?? 0)
+                NotInNativeLink(title: L10n.t("common:activities"), image: "ph-activities") {
+                    CardLinkText(count > 0
+                        ? L10n.plural("spending:dashboard.viewAllToTag", count: count)
+                        : L10n.t("spending:dashboard.viewAll"))
                 }
             }
             if let recent = part.value {
@@ -103,8 +105,7 @@ private struct ReviewBadge: View {
 }
 
 /// What stands out in the period: spending well above the one before,
-/// transactions without a category, and no rules to give them one. Acting on
-/// them needs the Transactions and rules screens.
+/// transactions without a category, and no rules to give them one.
 struct SpendingSignals: View {
     @Environment(AppModel.self) private var app
     let overview: SpendingOverview?
@@ -115,6 +116,7 @@ struct SpendingSignals: View {
         let color: Color
         let title: Text
         let detail: String
+        var action: (label: String, icon: String, opens: MoreDestination)?
     }
 
     var body: some View {
@@ -144,11 +146,29 @@ struct SpendingSignals: View {
                         VStack(alignment: .leading, spacing: 2) {
                             signal.title.foregroundStyle(Theme.foreground)
                             Text(verbatim: signal.detail).foregroundStyle(Theme.mutedForeground)
+                            if let action = signal.action {
+                                NavigationLink {
+                                    action.opens.screen
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        PhIcon(action.icon, size: 12)
+                                        Text(verbatim: action.label).fontWeight(.medium)
+                                    }
+                                    .foregroundStyle(Theme.spending)
+                                    .frame(minHeight: 28)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .font(.caption)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: signal.action == nil ? .combine : .contain)
                 }
+                NotInNativeLink(title: L10n.t("spending:tabContent.stageChangedLabel"), image: "ph-trend-up") {
+                    CardLinkText(L10n.t("spending:tabContent.seeTrends"), showsCaret: true)
+                }
+                .padding(.leading, 24)
             }
             .quietCard()
         }
@@ -180,7 +200,8 @@ struct SpendingSignals: View {
             signals.append(Signal(
                 id: 1, mark: "+", color: Theme.spending,
                 title: Text("\(count) \(Text(verbatim: "\(text("totaling")) \(total)."))"),
-                detail: text("categorizeToImprove")
+                detail: text("categorizeToImprove"),
+                action: (text("askAiCategorize"), "ph-assistant", .assistant)
             ))
         }
         if overview.hasNoRules {
@@ -194,8 +215,7 @@ struct SpendingSignals: View {
 }
 
 /// The event that matters most in the period and what it cost
-/// (`events-card.tsx`). Events are made and opened in screens this app does
-/// not have yet.
+/// (`events-card.tsx`).
 struct SpendingEventCard: View {
     @Environment(AppModel.self) private var app
     let part: LoadablePart<SpendingEvent?>
@@ -211,6 +231,9 @@ struct SpendingEventCard: View {
                         Text(L10n.t("spending:eventsCard.createPrompt"))
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
+                        NotInNativeLink(title: L10n.t("spending:events.createEvent"), image: "ph-calendar") {
+                            CardLinkText(L10n.t("spending:events.createEvent"), showsCaret: true)
+                        }
                     }
                 }
             }
@@ -290,6 +313,9 @@ struct SpendingEventCard: View {
             } else {
                 quiet(progress(event))
             }
+            NotInNativeLink(title: event.name, image: "ph-calendar") {
+                CardLinkText(text("openEvent"), showsCaret: true)
+            }
         }
         .monospacedDigit()
     }
@@ -320,7 +346,7 @@ struct SpendingEventCard: View {
 
     private func dates(_ event: SpendingEvent) -> String {
         guard let start = CalendarDay(event.start), let end = CalendarDay(event.end) else { return "" }
-        return app.formatter.dates(from: start, to: end)
+        return app.formatter.shortDates(from: start, to: end)
     }
 
     private func progress(_ event: SpendingEvent) -> String {
@@ -365,6 +391,56 @@ struct SpendingEventCard: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.12)))
             .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The ways into the spending insights (`INSIGHT_STAGES`).
+struct SpendingStages: View {
+    let isWide: Bool
+
+    private static let stages = [("Where", "ph-chart-pie"), ("Changed", "ph-trend-up"), ("When", "ph-calendar")]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            CardTitle(L10n.t("spending:tabContent.digDeeper"))
+            let layout = isWide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+                : AnyLayout(VStackLayout(spacing: 10))
+            layout {
+                ForEach(Self.stages, id: \.0) { stage, icon in
+                    let title = L10n.t("spending:tabContent.stage\(stage)Label")
+                    NotInNativeLink(title: title, image: icon) { card(stage, title, icon) }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func card(_ stage: String, _ title: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                PhIcon(icon, size: 16).foregroundStyle(Theme.spending)
+                Spacer()
+                PhIcon("ph-arrow-right", size: 14).foregroundStyle(Theme.mutedForeground.opacity(0.5))
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.foreground)
+                Text(L10n.t("spending:tabContent.stage\(stage)Sub"))
+                    .font(.caption)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            .multilineTextAlignment(.leading)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: isWide ? .infinity : nil, alignment: .topLeading)
+        .background {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.pageTop.opacity(0.3))
+                .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
         }
     }
 }

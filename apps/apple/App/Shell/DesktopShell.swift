@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import WealthfolioKit
 
@@ -45,7 +44,7 @@ enum DesktopDestination: Hashable {
     }
 }
 
-/// The desktop app's layout (`app-sidebar.tsx`): a narrow icon rail with the
+/// The desktop and iPad layout (`app-sidebar.tsx`): a narrow icon rail with the
 /// logo on top, the main pages, add-on pages, then Connect and Settings at
 /// the foot, and a toggle that widens it to show names.
 struct DesktopShell: View {
@@ -66,9 +65,11 @@ struct DesktopShell: View {
                 .id(selection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.pageBottom)
+        .background(PageBackground())
+        #if os(macOS)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        #endif
         .onChange(of: addons.appRouteRequest) { _, route in
             guard let route else { return }
             addons.appRouteRequest = nil
@@ -135,11 +136,11 @@ private struct NavigationRail: View {
             .accessibilityLabel(expanded ? L10n.t("common:layout.collapse_sidebar") : L10n.t("common:layout.expand_sidebar"))
         }
         .padding(.horizontal, 8)
-        // Below the window controls whether or not the page has a toolbar,
-        // so the rail keeps its place from page to page.
-        .padding(.top, 52)
+        // Below the window controls or status bar whether or not the page has
+        // a toolbar, so the rail keeps its place from page to page.
+        .padding(.top, 56)
         .padding(.bottom, 12)
-        .frame(width: expanded ? 216 : 72)
+        .frame(width: expanded ? 220 : 70)
         .frame(maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: .top)
     }
@@ -152,7 +153,7 @@ private struct NavigationRail: View {
             HStack(spacing: 10) {
                 Image(destination.image)
                     .resizable()
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
                 if expanded {
                     Text(verbatim: destination.title)
                         .font(.body)
@@ -163,7 +164,7 @@ private struct NavigationRail: View {
             .foregroundStyle(Theme.foreground)
             .frame(maxWidth: .infinity, alignment: expanded ? .leading : .center)
             .padding(.horizontal, expanded ? 12 : 0)
-            .frame(height: 44)
+            .frame(height: 48)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Theme.secondary : .clear)
@@ -176,4 +177,3 @@ private struct NavigationRail: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
-#endif

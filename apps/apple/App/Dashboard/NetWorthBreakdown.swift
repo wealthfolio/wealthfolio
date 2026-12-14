@@ -196,18 +196,34 @@ struct NetWorthBreakdown: View {
     }
 
     private var columnHeader: some View {
-        HStack(spacing: 12) {
+        columns {
             CardNote(L10n.t("insights:networth.breakdown_table.category"))
-            Spacer(minLength: 8)
+        } figures: {
             if !isCompact { CardNote("%").frame(width: column * 0.8, alignment: .trailing) }
-            CardNote(L10n.t("insights:networth.breakdown_table.value")).frame(width: column, alignment: .trailing)
+            CardNote(L10n.t("insights:networth.breakdown_table.value")).modifier(figureColumn)
             CardNote(L10n.t("insights:networth.breakdown_table.delta_period", app.formatter.periodCode(period.label)))
                 .minimumScaleFactor(0.6)
-                .frame(width: column, alignment: .trailing)
+                .modifier(figureColumn)
         }
         .padding(.vertical, 4)
         .accessibilityHidden(true)
     }
+
+    /// A row of the table: on a phone the figures go under the name, in two
+    /// halves; wider, beside it.
+    private func columns(
+        @ViewBuilder name: () -> some View, @ViewBuilder figures: () -> some View
+    ) -> some View {
+        let layout = isCompact
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            name().frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 12) { figures() }
+        }
+    }
+
+    private var figureColumn: FigureColumn { FigureColumn(width: isCompact ? nil : column) }
 
     private func rows(_ rows: [NetWorthRow], isLiability: Bool) -> some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -253,7 +269,7 @@ struct NetWorthBreakdown: View {
     private func figures(name: String, dot: Color?, share: Decimal?, value: Decimal, change: ValueChange?) -> some View {
         let formatter = app.formatter
         let isTotal = dot == nil
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return columns {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if let dot {
                     Circle()
@@ -272,7 +288,7 @@ struct NetWorthBreakdown: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
-            Spacer(minLength: 4)
+        } figures: {
             if !isCompact, let share {
                 Text(verbatim: formatter.percent(share, signed: false, digits: 1))
                     .foregroundStyle(Theme.mutedForeground)
@@ -282,7 +298,7 @@ struct NetWorthBreakdown: View {
                 .fontWeight(isTotal ? .bold : .regular)
                 .foregroundStyle(Theme.foreground)
                 .minimumScaleFactor(0.7)
-                .frame(width: column, alignment: .trailing)
+                .modifier(figureColumn)
             VStack(alignment: .trailing, spacing: 2) {
                 if let change {
                     Text(verbatim: formatter.compactAmount(change.amount, currency: currency, signed: true))
@@ -294,7 +310,7 @@ struct NetWorthBreakdown: View {
                 }
             }
             .minimumScaleFactor(0.7)
-            .frame(width: column, alignment: .trailing)
+            .modifier(figureColumn)
             .opacity(model.period.isStale ? 0.5 : 1)
         }
         .font(.subheadline)
@@ -308,6 +324,19 @@ struct NetWorthBreakdown: View {
     static func size(_ change: ValueChange, _ formatter: ValueFormatter) -> String {
         if change.isNew { return L10n.t("insights:networth.breakdown_table.new") }
         return change.ratio.map(formatter.changeRatio) ?? "—"
+    }
+}
+
+/// A figure at the end of its column: `width` wide, or an equal share.
+private struct FigureColumn: ViewModifier {
+    let width: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let width {
+            content.frame(width: width, alignment: .trailing)
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 

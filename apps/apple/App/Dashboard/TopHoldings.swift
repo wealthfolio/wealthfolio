@@ -38,15 +38,7 @@ struct TopHoldingsCard: View {
             NavigationLink {
                 HoldingsView()
             } label: {
-                HStack(spacing: 6) {
-                    Text(L10n.t("dashboard:view_all"))
-                    PhIcon("ph-caret-right", size: 10)
-                }
-                .font(.footnote)
-                .foregroundStyle(Theme.mutedForeground)
-                .padding(.horizontal, 8)
-                .frame(height: 28)
-                .contentShape(Rectangle())
+                CardLinkText(L10n.t("dashboard:view_all"), showsCaret: true)
             }
             .buttonStyle(.plain)
         }
@@ -72,7 +64,7 @@ struct TopHoldingsCard: View {
             }
             .pickerStyle(.inline)
         } label: {
-            PhIcon("ph-funnel", size: 16)
+            PhIcon("ph-list-filter", size: 16)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(width: 32, height: 28)
                 .contentShape(Rectangle())

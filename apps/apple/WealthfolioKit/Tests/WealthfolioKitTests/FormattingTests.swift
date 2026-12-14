@@ -32,6 +32,11 @@ import Testing
         #expect(instant.isoString == "2025-04-01")
     }
 
+    @Test func compactHeadlineKeepsOneDecimal() {
+        let headline = formatter.attributedCompactAmount(1_123_456, currency: "USD")
+        #expect(headline.map { String($0.characters) } == "$1.1M")
+    }
+
     @Test func compactAmountsShortenAsTheWebDoes() {
         #expect(formatter.compactAmount(1_123_456, currency: "USD") == "$1.12M")
         #expect(formatter.compactAmount(Decimal(string: "39016.3"), currency: "USD") == "$39K")

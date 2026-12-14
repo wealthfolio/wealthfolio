@@ -15,7 +15,7 @@ struct InvestmentsPage: View {
             DashboardBody(color: color, layout: layout) {
                 InvestmentsChart(model: model, color: color)
             } periods: {
-                PortfolioPeriodBar(periods: periods, period: periods.investments)
+                PortfolioPeriodBar(periods: periods, period: periods.investments, isWide: layout.isWide)
             } content: {
                 DashboardColumns(layout: layout) {
                     DashboardAccounts(model: model, period: periods.investments)

@@ -220,13 +220,30 @@ struct SectionTitle: View {
     }
 }
 
+/// How chips take their room (`animated-toggle-group.tsx`): stretched over
+/// the row, as wide as their labels on a phone or on a wide page, or small
+/// beside a card's title.
+enum ChipFit {
+    case fill, phone, wide, small
+
+    fileprivate var inset: CGFloat {
+        switch self {
+        case .fill: 4
+        case .phone: 7
+        case .wide: 14
+        case .small: 10
+        }
+    }
+
+    fileprivate var spacing: CGFloat { self == .phone ? 1 : 2 }
+}
+
 /// Pill chips with a glass thumb on the selected one, as the web's
 /// segmented controls and period selector draw them.
 struct ChipPicker<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
-    /// Room beside each label; chips that fill a row need little.
-    var inset: CGFloat = 4
+    var fit: ChipFit = .fill
     /// A chip's name for VoiceOver and the large content viewer, where its
     /// label is an abbreviation.
     var spoken: ((Value) -> String)?
@@ -235,21 +252,24 @@ struct ChipPicker<Value: Hashable>: View {
     @Namespace private var thumb
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: fit.spacing) {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { selection = option.value }
                 } label: {
                     Text(verbatim: option.label)
-                        .font(.footnote.weight(selected ? .semibold : .medium))
+                        .font((fit == .small ? Font.caption2 : fit == .fill ? .footnote : .caption).weight(.medium))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(selected ? Theme.foreground : Theme.mutedForeground)
-                        .padding(.vertical, 7)
-                        .padding(.horizontal, inset)
-                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(
+                            selected ? Theme.foreground
+                                : fit == .small ? Theme.mutedForeground : Theme.foreground.opacity(0.9)
+                        )
+                        .padding(.horizontal, fit.inset)
+                        .frame(minWidth: fit == .small ? nil : 32, maxWidth: fit == .fill ? .infinity : nil)
+                        .frame(height: fit == .small ? 22 : 32)
                         .background {
                             if selected {
                                 Capsule()

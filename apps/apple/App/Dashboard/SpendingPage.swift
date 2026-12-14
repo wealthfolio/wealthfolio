@@ -15,17 +15,18 @@ struct SpendingPage: View {
         DashboardScroll { layout in
             SpendingHeader(model: model, periods: periods, isWide: layout.isWide)
         } content: { layout in
-            DashboardBody(color: Theme.spending, layout: layout, chartHeight: 280) {
+            DashboardBody(color: Theme.spending, layout: layout, chartHeight: 280, gap: 20) {
                 SpendingChart(model: model, periods: periods, compares: compares)
                     .padding(.horizontal, layout.isWide ? 24 : Theme.pageInset)
             } periods: {
-                SpendingPeriodBar(periods: periods)
+                SpendingPeriodBar(periods: periods, isWide: layout.isWide)
             } content: {
                 let period = periods.spending
                 if layout.isWide {
                     DashboardColumns(layout: layout) {
                         SpendingDistribution(part: model.overview)
                         RecentSpendingCard(part: model.recent, today: periods.today)
+                        SpendingStages(isWide: true)
                     } trailing: {
                         SpendingBudgetCard(model: model, period: period)
                         SpendingSignals(overview: model.overview.value)
@@ -38,6 +39,7 @@ struct SpendingPage: View {
                         RecentSpendingCard(part: model.recent, today: periods.today)
                         SpendingSignals(overview: model.overview.value)
                         SpendingEventCard(part: model.event)
+                        SpendingStages(isWide: false)
                     }
                 }
             }

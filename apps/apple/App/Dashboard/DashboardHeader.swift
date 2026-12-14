@@ -60,7 +60,7 @@ struct HeroAmount: View {
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 34
     let value: Decimal?
     let currency: String
-    /// "$1,124,244" without decimals, or "$1.12M".
+    /// "$1,124,244" without decimals, or "$1.1M".
     var style: Style = .full
 
     enum Style {
@@ -69,12 +69,16 @@ struct HeroAmount: View {
 
     var body: some View {
         let formatter = app.formatter
-        let plain = switch style {
-        case .full: formatter.amount(value, currency: currency)
-        case .whole: formatter.wholeAmount(value, currency: currency)
-        case .compact: formatter.compactAmount(value, currency: currency)
+        let amount = switch style {
+        case .full: formatter.attributedAmount(value, currency: currency)
+        case .whole: AttributedString?.none
+        case .compact: formatter.attributedCompactAmount(value, currency: currency)
         }
-        text(plain, formatter: formatter)
+        let plain = amount.map { String($0.characters) }
+            ?? (style == .whole
+                ? formatter.wholeAmount(value, currency: currency)
+                : formatter.amount(value, currency: currency))
+        text(plain, amount)
             .font(.system(size: min(size, 52), weight: .regular))
             .tracking(-0.5)
             .monospacedDigit()
@@ -85,8 +89,8 @@ struct HeroAmount: View {
             .accessibilityLabel(app.hidesAmounts ? L10n.t("native:hidden_amount") : plain)
     }
 
-    private func text(_ plain: String, formatter: ValueFormatter) -> Text {
-        guard style == .full, var amount = formatter.attributedAmount(value, currency: currency) else {
+    private func text(_ plain: String, _ amount: AttributedString?) -> Text {
+        guard var amount else {
             return Text(verbatim: plain).foregroundStyle(Theme.foreground)
         }
         amount.foregroundColor = Theme.foreground
@@ -148,6 +152,8 @@ struct DashboardBody<Chart: View, Periods: View, Content: View>: View {
     let color: Color
     let layout: DashboardLayout
     var chartHeight: CGFloat = 240
+    /// Between the period chips and the cards.
+    var gap: CGFloat = 30
     @ViewBuilder let chart: () -> Chart
     @ViewBuilder let periods: () -> Periods
     @ViewBuilder let content: () -> Content
@@ -163,7 +169,7 @@ struct DashboardBody<Chart: View, Periods: View, Content: View>: View {
                 .padding(.top, 8)
             content()
                 .padding(.horizontal, layout.contentInset)
-                .padding(.top, layout.isWide ? 48 : 36)
+                .padding(.top, gap)
                 .padding(.bottom, 32)
         }
         .padding(.top, 12)

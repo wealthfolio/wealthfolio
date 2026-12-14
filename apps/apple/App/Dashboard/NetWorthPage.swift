@@ -15,7 +15,7 @@ struct NetWorthPage: View {
         DashboardScroll { layout in
             NetWorthHeader(model: model, periods: periods, isWide: layout.size.width >= 600)
         } content: { layout in
-            DashboardBody(color: Theme.netWorth, layout: layout) {
+            DashboardBody(color: Theme.netWorth, layout: layout, gap: 22) {
                 DashboardChartView(
                     series: model.period.value?.series,
                     isStale: model.period.isStale,
@@ -24,7 +24,7 @@ struct NetWorthPage: View {
                     color: Theme.netWorth
                 ) { app.formatter.amount($0, currency: currency) }
             } periods: {
-                PortfolioPeriodBar(periods: periods, period: period)
+                PortfolioPeriodBar(periods: periods, period: period, isWide: layout.isWide)
             } content: {
                 DashboardColumns(layout: layout) {
                     NetWorthBreakdown(model: model, period: period)

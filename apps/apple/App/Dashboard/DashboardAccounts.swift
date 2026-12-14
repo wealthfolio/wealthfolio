@@ -66,7 +66,7 @@ struct DashboardAccounts: View {
         Button {
             withAnimation(reduceMotion ? nil : .snappy) { grouped.toggle() }
         } label: {
-            PhIcon(grouped ? "ph-list-bullets" : "ph-stack", size: 16)
+            PhIcon(grouped ? "ph-list-collapse" : "ph-group", size: 16)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(width: 36, height: 28)
                 .contentShape(Rectangle())

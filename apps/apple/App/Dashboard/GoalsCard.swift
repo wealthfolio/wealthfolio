@@ -10,7 +10,14 @@ struct GoalsCard: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            CardTitle(L10n.t("common:goals"))
+            CardTitle(L10n.t("common:goals")) {
+                NavigationLink {
+                    MoreDestination.goals.screen
+                } label: {
+                    CardLinkText(L10n.t("dashboard:view_all"), showsCaret: true)
+                }
+                .buttonStyle(.plain)
+            }
             if let goals = goals.value {
                 list(goals)
             } else if let message = goals.errorMessage {

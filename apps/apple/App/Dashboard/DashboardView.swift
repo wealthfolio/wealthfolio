@@ -61,18 +61,11 @@ private struct DashboardPages: View {
         }
         .navigationTitle(L10n.t("dashboard:title"))
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            PageSwitcherItem(options: pages, selection: selection)
-            // A Mac's pill is at the leading edge: keep these at the trailing one.
-            #if os(macOS)
-            ToolbarSpacer(.flexible)
-            #endif
+        .pageHeader(pages, selection: selection) {
             if selection.wrappedValue == .investments, !(investments.portfolios.value ?? []).isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    PortfolioFilterMenu(model: investments)
-                }
+                PortfolioFilterMenu(model: investments)
             }
-            ToolbarItem(placement: .primaryAction) { actions }
+            actions
         }
         .sheet(isPresented: $addsTransaction) {
             NavigationStack {
@@ -173,7 +166,11 @@ private struct DashboardPages: View {
             .disabled(app.isUpdating)
         } label: {
             PhIcon("ph-dots-three-vertical", size: 18)
+                .foregroundStyle(Theme.foreground)
+                .headerButtonLabel()
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel(L10n.t("common:layout.more_options"))
         .help(L10n.t("common:layout.more_options"))
@@ -229,9 +226,12 @@ private struct PortfolioFilterMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            PhIcon("ph-funnel", size: 18)
+            PhIcon("ph-list-filter", size: 18)
                 .foregroundStyle(model.portfolioId == nil ? Theme.foreground : Theme.investments)
+                .headerButtonLabel()
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel(L10n.t("dashboard:portfolio_filter.choose"))
         .accessibilityValue(model.portfolio?.name ?? L10n.t("common:component.all_accounts"))

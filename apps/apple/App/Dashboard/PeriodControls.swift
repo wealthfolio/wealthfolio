@@ -6,14 +6,16 @@ import WealthfolioKit
 struct PortfolioPeriodBar: View {
     let periods: DashboardPeriodModel
     let period: PortfolioPeriod
+    let isWide: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: isWide ? 8 : 6) {
             ChipPicker(
                 options: Labels.portfolioPresets.map { (value: Optional($0.value), label: $0.label) },
                 selection: Binding { period.selectedPreset } set: { preset in
                     if let preset { periods.select(preset) }
                 },
+                fit: isWide ? .wide : .phone,
                 spoken: { preset in
                     Labels.portfolioPresets.first { $0.value == preset }
                         .map { L10n.t("ui:interval.\($0.label)") } ?? ""
@@ -33,15 +35,17 @@ struct PortfolioPeriodBar: View {
 
 struct SpendingPeriodBar: View {
     let periods: DashboardPeriodModel
+    let isWide: Bool
 
     var body: some View {
         let period = periods.spending
-        HStack(spacing: 6) {
+        HStack(spacing: isWide ? 8 : 6) {
             ChipPicker(
-                options: Labels.spendingPresets.map { (value: Optional($0.value), label: $0.label) },
+                options: Labels.spendingPresets(short: !isWide).map { (value: Optional($0.value), label: $0.label) },
                 selection: Binding { period.selectedPreset } set: { preset in
                     if let preset { periods.select(preset) }
                 },
+                fit: isWide ? .wide : .phone,
                 spoken: { preset in
                     preset.map { ValueFormatter().periodName(.spending($0)) } ?? ""
                 }
@@ -72,11 +76,11 @@ private struct PeriodCalendarButton: View {
         Button {
             isOpen = true
         } label: {
-            PhIcon("ph-calendar", size: 17)
+            PhIcon("ph-calendar", size: 16)
                 .foregroundStyle(isCustom ? Theme.primaryForeground : Theme.foreground)
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
                 .background(Circle().fill(isCustom ? Theme.primary : Theme.muted))
-                .contentShape(Circle())
+                .contentShape(Circle().inset(by: -6))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L10n.t("spending:period.selectDates"))

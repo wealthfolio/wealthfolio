@@ -4,8 +4,7 @@ import WealthfolioKit
 
 /// A month's spending against its budget: the state in words, the spending so
 /// far over the usual pace, where it is heading, and a ring per category
-/// (`budget-line-chart-card.tsx`). Editing a budget needs a page this app does
-/// not have yet.
+/// (`budget-line-chart-card.tsx`).
 struct SpendingBudgetCard: View {
     @Environment(AppModel.self) private var app
     let model: SpendingModel
@@ -20,22 +19,28 @@ struct SpendingBudgetCard: View {
                     arrow("ph-caret-left", "previousBudgetMonth", card?.previousMonth)
                     Text(verbatim: app.formatter.monthName(month, short: true))
                         .textCase(.uppercase)
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(Theme.foreground)
+                        .frame(minWidth: 66)
                     arrow("ph-caret-right", "nextBudgetMonth", card?.nextMonth)
                 }
+                .background(Capsule().fill(Theme.muted.opacity(0.6)))
+                BudgetLink("budgetChart.manage")
             }
             if let card = model.budget.value {
                 Group {
                     if card.target > 0 {
                         BudgetFigures(card: card)
                     } else {
-                        Text(L10n.t("spending:budgetChart.noTarget"))
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.mutedForeground)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, minHeight: 60)
+                        VStack(spacing: 8) {
+                            Text(L10n.t("spending:budgetChart.noTarget"))
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.mutedForeground)
+                                .multilineTextAlignment(.center)
+                            BudgetLink("budgetChart.setBudget")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 60)
                     }
                 }
                 .card()
@@ -61,6 +66,19 @@ struct SpendingBudgetCard: View {
         .disabled(month == nil)
         .accessibilityLabel(L10n.t("spending:budgetChart.\(key)"))
         .help(L10n.t("spending:budgetChart.\(key)"))
+    }
+}
+
+/// Opens the budget, where it is set and changed.
+private struct BudgetLink: View {
+    let key: String
+
+    init(_ key: String) { self.key = key }
+
+    var body: some View {
+        NotInNativeLink(title: L10n.t("spending:budgetChart.monthlyBudget"), image: "ph-wallet") {
+            CardLinkText(L10n.t("spending:\(key)"))
+        }
     }
 }
 
@@ -113,11 +131,19 @@ private struct BudgetFigures: View {
                 outlook
             }
             Hairline().padding(.vertical, 14)
-            CardNote(text("byCategory")).padding(.bottom, 10)
+            HStack {
+                CardNote(text("byCategory"))
+                Spacer(minLength: 8)
+                BudgetLink("budgetChart.manage")
+            }
+            .padding(.bottom, 6)
             if card.categories.isEmpty {
-                Text(L10n.t("spending:budgetBars.noBudgets"))
-                    .font(.caption)
-                    .foregroundStyle(Theme.mutedForeground)
+                HStack(spacing: 4) {
+                    Text(L10n.t("spending:budgetBars.noBudgets"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                    BudgetLink("budgetBars.setOne")
+                }
             } else {
                 rings
             }

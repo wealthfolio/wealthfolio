@@ -81,8 +81,10 @@ public enum Labels {
     ]
 
     /// Spending's chips; last month is reached by stepping back.
-    public static var spendingPresets: [(value: SpendingPreset, label: String)] {
-        [(.oneWeek, "1W"), (.monthToDate, "MTD"), (.threeMonths, "3M"), (.sixMonths, "6M"), (.yearToDate, "YTD"), (.oneYear, "1Y")]
+    /// `short` is the phone's "MTD" for "This month".
+    public static func spendingPresets(short: Bool) -> [(value: SpendingPreset, label: String)] {
+        let month = L10n.t(short ? "spending:period.mtdShort" : "spending:period.thisMonth")
+        return [(.oneWeek, "1W"), (.monthToDate, month), (.threeMonths, "3M"), (.sixMonths, "6M"), (.yearToDate, "YTD"), (.oneYear, "1Y")]
     }
 
     /// Why a return cannot be given, for the codes the core names; `nil` for

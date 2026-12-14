@@ -46,6 +46,19 @@ public struct ValueFormatter: Sendable {
         )
     }
 
+    /// A headline in short form with at most one decimal ("$1.1M"), marked up
+    /// like `attributedAmount`.
+    public func attributedCompactAmount(_ value: Decimal?, currency: String) -> AttributedString? {
+        guard let value, !hidesAmounts else { return nil }
+        return value.formatted(
+            Decimal.FormatStyle.Currency(code: currency, locale: locale)
+                .notation(.compactName)
+                .precision(.fractionLength(0...1))
+                .rounded(rule: Self.rounding)
+                .attributed
+        )
+    }
+
     /// Short form ("$12.3K", "$1.56M"), with the web's decimals: none under a
     /// thousand or from 100K, one between them, two from a million.
     public func compactAmount(_ value: Decimal?, currency: String, signed: Bool = false) -> String {
@@ -139,6 +152,14 @@ public struct ValueFormatter: Sendable {
         var style = Date.IntervalFormatStyle(date: .abbreviated, time: .omitted, locale: locale)
         style.timeZone = .gmt
         return (from.date..<to.date).formatted(style)
+    }
+
+    /// Two days without their year, the month once when they share it
+    /// ("Sep 24 — 28"), as the web's event card writes them.
+    public func shortDates(from: CalendarDay, to: CalendarDay) -> String {
+        let day = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        let sameMonth = from.isoString.prefix(7) == to.isoString.prefix(7)
+        return "\(date(from, parts: day)) — \(date(to, parts: sameMonth ? .dateTime.day() : day))"
     }
 
     /// A moment the core reports, in the settings timezone.
