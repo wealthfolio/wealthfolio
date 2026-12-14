@@ -86,4 +86,29 @@ describe("LiabilitiesSummary", () => {
     expect(rows[2]).toHaveTextContent("Loan");
     expect(rows[3]).toHaveTextContent("Mortgage");
   });
+
+  it("shows an incomplete empty balance sheet as unavailable, in both views", () => {
+    const saved = { ...liabilities };
+    Object.assign(liabilities, { items: [], totalOwed: 0, isIncomplete: true });
+    try {
+      for (const grouped of [true, false]) {
+        const { unmount } = renderSummary(grouped);
+        expect(screen.getByTestId("liabilities-group")).toHaveTextContent("Unavailable");
+        unmount();
+      }
+    } finally {
+      Object.assign(liabilities, saved);
+    }
+  });
+
+  it("hides a complete empty balance sheet", () => {
+    const saved = { ...liabilities };
+    Object.assign(liabilities, { items: [], totalOwed: 0, isIncomplete: false });
+    try {
+      const { container } = renderSummary(true);
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      Object.assign(liabilities, saved);
+    }
+  });
 });
