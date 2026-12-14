@@ -686,6 +686,17 @@ pub struct ActivityUpdatePreview {
     pub linked: Option<PreviewedActivityUpdate>,
 }
 
+/// A trade's total as its edit form shows it, computed without writing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeTotal {
+    /// The total the edited numbers calculate to; `None` while they are
+    /// incomplete.
+    pub calculated: Option<Decimal>,
+    /// The stored total differs from the one its own numbers calculate to, so
+    /// an edit must keep it until the user drops it.
+    pub stored_is_custom: bool,
+}
+
 /// Transient review of the existing financial writer's split invalidation.
 /// The fingerprint is opaque: it contains no category or financial details.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -43,7 +43,7 @@ pub use activities_model::{
     ImportedActivityIdentity, IncomeData, InternalTransferPairRequest,
     InternalTransferPairResponse, LinkTransferPairsResult, LinkedTransfer, LinkedTransferPair,
     NewActivity, PrepareActivitiesResult, PreviewedActivityUpdate,
-    SaveBrokerSyncProfileRulesRequest, Sort, TemplateKind, TransferMatchCandidate,
+    SaveBrokerSyncProfileRulesRequest, Sort, TemplateKind, TradeTotal, TransferMatchCandidate,
     TransferMatchCandidateRequest, TransferMatchReason, TransferMatchReview, TransferMatchWarning,
     TransferPairLinkError, TransferPairLinkRequest, UnlinkedTransfer, UnlinkedTransfers,
     UnlinkedTransfersRequest,

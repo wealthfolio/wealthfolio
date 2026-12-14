@@ -142,6 +142,31 @@ pub fn calendar_day_instant(date: NaiveDate, tz: Tz) -> DateTime<Utc> {
     local_date_start_utc(date, tz).map_or(utc_midnight, |start| start.max(utc_midnight))
 }
 
+/// The instant an activity stored at `stored` moves to when its form only
+/// picks a day. The same day keeps the instant and another day keeps the local
+/// time, except that a bare date stays one (see [`calendar_day_instant`]).
+pub fn move_activity_to_day(stored: DateTime<Utc>, day: NaiveDate, tz: Tz) -> DateTime<Utc> {
+    let local = stored.with_timezone(&tz);
+    if local.date_naive() == day {
+        return stored;
+    }
+    if stored == calendar_day_instant(local.date_naive(), tz) {
+        return calendar_day_instant(day, tz);
+    }
+    let moved = day.and_time(local.time());
+    // A time the clocks skip that day moves past the gap.
+    tz.from_local_datetime(&moved)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(moved + Duration::hours(1)))
+                .earliest()
+        })
+        .map_or_else(
+            || calendar_day_instant(day, tz),
+            |instant| instant.with_timezone(&Utc),
+        )
+}
+
 fn resolve_local_datetime(
     result: LocalResult<chrono::DateTime<Tz>>,
     year: i32,
@@ -282,6 +307,17 @@ pub fn market_calendar_date(
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn moving_an_activity_past_a_skipped_hour_keeps_the_day() {
+        // New York has no 02:30 on 2025-03-09.
+        let tz: Tz = "America/New_York".parse().expect("timezone");
+        let stored = Utc.with_ymd_and_hms(2025, 1, 3, 7, 30, 0).unwrap();
+        let day = NaiveDate::from_ymd_opt(2025, 3, 9).unwrap();
+        let moved = move_activity_to_day(stored, day, tz);
+        assert_eq!(moved, Utc.with_ymd_and_hms(2025, 3, 9, 7, 30, 0).unwrap());
+        assert_eq!(moved.with_timezone(&tz).date_naive(), day);
+    }
 
     #[test]
     fn parse_user_timezone_rejects_empty() {

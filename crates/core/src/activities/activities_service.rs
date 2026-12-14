@@ -906,6 +906,60 @@ impl ActivityService {
         }
     }
 
+    /// The total the stored row's own numbers calculate to.
+    fn calculated_stored_amount(existing: &Activity, facts: &UpdateTradeFacts) -> Option<Decimal> {
+        Self::calculated_missing_final_amount(
+            existing.effective_type(),
+            existing.subtype.as_deref(),
+            existing.quantity,
+            existing.unit_price,
+            existing.fee,
+            existing.tax,
+            facts.existing_unit_multiplier,
+            Self::derived_cash_scale(&existing.currency, facts.existing_is_crypto),
+        )
+    }
+
+    /// What an edit form shows as a trade's total: the one saving `update`
+    /// without an amount would store, and whether the stored one is the user's
+    /// own. Mirrors `useTradeTotal` in the web form. Writes nothing.
+    pub fn trade_total(&self, update: &ActivityUpdate) -> Result<TradeTotal> {
+        let existing = self.activity_repository.get_activity(&update.id)?;
+        let facts = self.update_trade_facts(update, &existing);
+        let magnitude = |patch: Option<Option<Decimal>>, stored: Option<Decimal>| {
+            patch.unwrap_or(stored).map(|value| value.abs())
+        };
+        let calculated = Self::calculated_missing_final_amount(
+            &update.activity_type,
+            None,
+            magnitude(update.quantity, existing.quantity),
+            magnitude(update.unit_price, existing.unit_price),
+            magnitude(update.fee, existing.fee),
+            magnitude(update.tax, existing.tax),
+            facts.unit_multiplier,
+            Self::derived_cash_scale(
+                &Self::update_cash_currency(update, &existing, &facts),
+                facts.is_crypto,
+            ),
+        );
+        // A calculated crypto total is exact, so any other one is the user's,
+        // even when it is less than a cent away.
+        let tolerance = if facts.existing_is_crypto {
+            Decimal::new(1, 8)
+        } else {
+            Self::half_minor_unit(&existing.currency)
+        };
+        let stored_is_custom = Self::is_trade_type(existing.effective_type())
+            && existing.amount.is_some_and(|stored| {
+                Self::calculated_stored_amount(&existing, &facts)
+                    .is_none_or(|expected| (stored.abs() - expected).abs() > tolerance)
+            });
+        Ok(TradeTotal {
+            calculated,
+            stored_is_custom,
+        })
+    }
+
     /// Whether a symbol and instrument type name the stored asset's
     /// instrument on any listing, so moving to that asset - another exchange
     /// or crypto quote currency - is a correction, not a different trade.
@@ -1252,22 +1306,12 @@ impl ActivityService {
                     // calculation and stays quiet.
                     let replaces_custom_total = !explicit_clear
                         && existing_amount.is_some_and(|stored| {
-                            Self::calculated_missing_final_amount(
-                                existing.effective_type(),
-                                existing.subtype.as_deref(),
-                                existing.quantity,
-                                existing.unit_price,
-                                existing.fee,
-                                existing.tax,
-                                trade_facts.existing_unit_multiplier,
-                                Self::derived_cash_scale(
-                                    &existing.currency,
-                                    trade_facts.existing_is_crypto,
-                                ),
+                            Self::calculated_stored_amount(existing, &trade_facts).is_none_or(
+                                |expected| {
+                                    (stored - expected).abs()
+                                        > Self::half_minor_unit(&cash_currency)
+                                },
                             )
-                            .is_none_or(|expected| {
-                                (stored - expected).abs() > Self::half_minor_unit(&cash_currency)
-                            })
                         });
                     if replaces_custom_total && activity.needs_review != Some(false) {
                         activity.needs_review = Some(true);

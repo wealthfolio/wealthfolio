@@ -4861,6 +4861,82 @@ pub(crate) mod tests {
         assert!(updated.needs_review);
     }
 
+    #[test]
+    fn trade_total_tells_a_custom_total_from_a_calculated_one() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        asset_service.add_asset(create_test_asset("AAPL", "USD"));
+        let mut option = create_test_asset("OPT", "USD");
+        option.instrument_type = Some(InstrumentType::Option);
+        asset_service.add_asset(option);
+        let mut coin = create_test_asset("COIN", "USD");
+        coin.instrument_type = Some(InstrumentType::Crypto);
+        asset_service.add_asset(coin);
+        let store = |id: &str, asset: &str, price: Decimal, amount: Option<Decimal>| {
+            let mut row = create_stored_activity(id, "acc-usd", Some(asset));
+            row.quantity = Some(dec!(2));
+            row.unit_price = Some(price);
+            row.fee = Some(dec!(1));
+            row.amount = amount;
+            activity_repository.add_activity(row);
+        };
+        store("calculated", "AAPL", dec!(10), Some(dec!(21)));
+        // Saved before totals were rounded to the cent.
+        store("unrounded", "AAPL", dec!(10.002), Some(dec!(21.004)));
+        store("custom", "AAPL", dec!(10), Some(dec!(25)));
+        store("missing", "AAPL", dec!(10), None);
+        store("option", "OPT", dec!(10), Some(dec!(2001)));
+        // An exchange's own sub-cent total, which a cent's tolerance would hide.
+        store("crypto", "COIN", dec!(10), Some(dec!(21.003)));
+
+        let service = ActivityService::new(
+            activity_repository,
+            Arc::new(MockAccountService::new()),
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        let total = |id: &str, quantity: Decimal| {
+            service
+                .trade_total(&ActivityUpdate {
+                    unlink_transfer_pair_id: None,
+                    split_review: None,
+                    id: id.to_string(),
+                    account_id: "acc-usd".to_string(),
+                    asset: None,
+                    activity_type: "BUY".to_string(),
+                    subtype: None,
+                    activity_date: "2024-01-15".to_string(),
+                    quantity: Some(Some(quantity)),
+                    unit_price: None,
+                    currency: "USD".to_string(),
+                    fee: None,
+                    tax: None,
+                    amount: None,
+                    status: None,
+                    needs_review: None,
+                    notes: None,
+                    fx_rate: None,
+                    metadata: None,
+                })
+                .expect("total")
+        };
+        let expected = |calculated: Decimal, stored_is_custom: bool| TradeTotal {
+            calculated: Some(calculated),
+            stored_is_custom,
+        };
+        assert_eq!(total("calculated", dec!(2)), expected(dec!(21), false));
+        assert_eq!(total("unrounded", dec!(2)), expected(dec!(21.00), false));
+        // The edited numbers price the total; the stored ones say whether it
+        // was custom.
+        assert_eq!(total("calculated", dec!(3)), expected(dec!(31), false));
+        assert_eq!(total("custom", dec!(3)), expected(dec!(31), true));
+        assert_eq!(total("missing", dec!(2)), expected(dec!(21), false));
+        assert_eq!(total("option", dec!(2)), expected(dec!(2001), false));
+        assert_eq!(total("crypto", dec!(2)), expected(dec!(21), true));
+        assert_eq!(total("calculated", dec!(0)).calculated, None);
+    }
+
     #[tokio::test]
     async fn economics_edit_replacing_calculated_total_stays_unflagged() {
         let account_service = Arc::new(MockAccountService::new());
