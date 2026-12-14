@@ -1489,14 +1489,14 @@ describe("PerformancePage comparisons", () => {
   });
 
   it("says a holdings account has no ratios over its full history, not that values are missing", async () => {
-    const risk = {
+    const risk = (note: string) => ({
       volatility: 0.2,
       maxDrawdown: -0.1,
-      sharpeUnavailableReason: "INCOMPLETE_HISTORY",
-      sortinoUnavailableReason: "INCOMPLETE_HISTORY",
-      calmarUnavailableReason: "INCOMPLETE_HISTORY",
-    };
-    const line = (id: string, name: string, twrReason: string) => ({
+      sharpeUnavailableReason: note,
+      sortinoUnavailableReason: note,
+      calmarUnavailableReason: note,
+    });
+    const line = (id: string, name: string, twrReason: string, note: string) => ({
       ...resultWithWarning,
       id,
       name,
@@ -1506,13 +1506,19 @@ describe("PerformancePage comparisons", () => {
         moneyWeighted: {},
         returnOnCost: { period: 0.3 },
       },
-      risk,
+      risk: risk(note),
     });
     mocks.performance.mockReturnValue({
       data: [
-        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, "HOLDINGS_TWR_NOT_APPLICABLE"),
+        // Its first year too: waiting would not bring the ratios.
+        line(
+          ALL_PORTFOLIO_ITEM.id,
+          ALL_PORTFOLIO_ITEM.name,
+          "HOLDINGS_TWR_NOT_APPLICABLE",
+          "UNDER_A_YEAR",
+        ),
         // This one does lack values.
-        line("a", "Brokerage", "TWR_COVERAGE_UNAVAILABLE"),
+        line("a", "Brokerage", "TWR_COVERAGE_UNAVAILABLE", "INCOMPLETE_HISTORY"),
       ],
       isLoading: false,
       hasErrors: false,
