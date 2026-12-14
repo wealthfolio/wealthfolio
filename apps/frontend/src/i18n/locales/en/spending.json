@@ -1432,6 +1432,8 @@
     "borrowing": "Margin / credit line",
     "owedToday": "Owed today",
     "owedOn": "Owed on {{date}}",
-    "nothingOwed": "Nothing was owed at the end of this period."
+    "nothingOwed": "Nothing was owed at the end of this period.",
+    "unavailable": "Unavailable",
+    "loadError": "Balances could not be loaded."
   }
 }

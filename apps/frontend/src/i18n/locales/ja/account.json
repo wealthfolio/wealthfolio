@@ -168,6 +168,7 @@
   "liability_overview": {
     "owed": "未払い残高",
     "paid_off": "完済",
-    "change_in_period": "この期間"
+    "change_in_period": "この期間",
+    "unavailable": "残高を取得できません"
   }
 }

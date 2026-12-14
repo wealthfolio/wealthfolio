@@ -22,7 +22,7 @@ use crate::fx::{FxConversionIssue, FxError, FxServiceTrait};
 use crate::portfolio::coordinator::blocking;
 use crate::portfolio::snapshot::SnapshotServiceTrait;
 use crate::portfolio::valuation::{
-    DailyAccountValuation, ValuationRepositoryTrait, ValuationStatus,
+    DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait, ValuationStatus,
 };
 use crate::quotes::QuoteServiceTrait;
 use crate::utils::time_utils::{
@@ -370,29 +370,60 @@ impl NetWorthService {
     /// balance. The history omits a card or a margin loan on days nothing is owed, so
     /// without this one paid off before a range looks the same as one opened during it.
     fn date_credit_card_first_balances(&self, liabilities: &mut LiabilitiesSection) -> Result<()> {
+        // (account id, is borrowing) for each card or borrowing row.
         let card_account_id = |item: &BreakdownItem| {
             let key = item.asset_id.as_deref()?;
-            key.strip_prefix(CREDIT_CARD_KEY_PREFIX)
-                .or_else(|| key.strip_prefix(BORROWING_KEY_PREFIX))
-                .map(|rest| rest.split(':').next().unwrap_or(rest).to_string())
+            let (rest, is_borrowing) = match key.strip_prefix(CREDIT_CARD_KEY_PREFIX) {
+                Some(rest) => (rest, false),
+                None => (key.strip_prefix(BORROWING_KEY_PREFIX)?, true),
+            };
+            Some((
+                rest.split(':').next().unwrap_or(rest).to_string(),
+                is_borrowing,
+            ))
         };
-        let account_ids: Vec<String> = liabilities
+        let (borrowing, cards): (Vec<_>, Vec<_>) = liabilities
             .breakdown
             .iter()
             .filter_map(card_account_id)
-            .collect();
-        if account_ids.is_empty() {
+            .partition(|(_, is_borrowing)| *is_borrowing);
+        let card_ids: Vec<String> = cards.into_iter().map(|(id, _)| id).collect();
+        let borrowing_ids: Vec<String> = borrowing.into_iter().map(|(id, _)| id).collect();
+        if card_ids.is_empty() && borrowing_ids.is_empty() {
             return Ok(());
         }
-        let first_balance_dates: HashMap<String, NaiveDate> = self
-            .valuation_repository
-            .get_accounts_with_negative_balance(&account_ids)?
-            .into_iter()
-            .map(|info| (info.account_id, info.first_negative_date))
-            .collect();
+        let first_dates = |infos: Vec<NegativeBalanceInfo>| -> HashMap<String, NaiveDate> {
+            infos
+                .into_iter()
+                .map(|info| (info.account_id, info.first_negative_date))
+                .collect()
+        };
+        let card_dates = if card_ids.is_empty() {
+            HashMap::new()
+        } else {
+            first_dates(
+                self.valuation_repository
+                    .get_accounts_with_negative_balance(&card_ids)?,
+            )
+        };
+        // Borrowing starts when cash first went below zero, not when a short position
+        // first made the account's value negative.
+        let borrowing_dates = if borrowing_ids.is_empty() {
+            HashMap::new()
+        } else {
+            first_dates(
+                self.valuation_repository
+                    .get_accounts_with_negative_cash(&borrowing_ids)?,
+            )
+        };
         for item in &mut liabilities.breakdown {
-            if let Some(account_id) = card_account_id(item) {
-                item.first_value_date = first_balance_dates.get(&account_id).copied();
+            if let Some((account_id, is_borrowing)) = card_account_id(item) {
+                let dates = if is_borrowing {
+                    &borrowing_dates
+                } else {
+                    &card_dates
+                };
+                item.first_value_date = dates.get(&account_id).copied();
             }
         }
         Ok(())
@@ -770,6 +801,10 @@ impl NetWorthService {
             if stored_account_valuation.is_some() {
                 continue;
             }
+            // Convert each currency's cash first: the account is classified by its netted
+            // cash, as a stored valuation is, so saving a valuation never moves money between
+            // Cash and Borrowing.
+            let mut cash_rows: Vec<(String, Decimal)> = Vec::new();
             for (currency, &amount) in &snapshot.cash_balances {
                 if amount.is_zero() {
                     continue;
@@ -793,32 +828,33 @@ impl NetWorthService {
                 if cash_base.is_zero() {
                     continue;
                 }
+                cash_rows.push((currency.clone(), cash_base));
+            }
 
-                // Name by account (with currency suffix) so the Cash drill-down
-                // lists each account distinctly instead of repeating "Cash (USD)".
-                let (asset_id, name, market_value_base, category) = if cash_base < Decimal::ZERO {
-                    // Cash below zero is money borrowed against the account.
-                    (
-                        format!("{BORROWING_KEY_PREFIX}{}:{}", account.id, currency),
-                        Some(format!("{} ({})", account.name, currency)),
-                        cash_base.abs(),
-                        AssetCategory::Liability,
-                    )
-                } else {
-                    (
-                        format!("CASH:{}:{}", account.id, currency),
-                        Some(format!("{} ({})", account.name, currency)),
-                        cash_base,
-                        AssetCategory::Cash,
-                    )
-                };
-
+            let net_cash_base: Decimal = cash_rows.iter().map(|(_, value)| *value).sum();
+            if net_cash_base < Decimal::ZERO {
+                // Cash below zero is money borrowed against the account: one row per
+                // account, keyed like the history so its trend lines up.
                 valuations.push(ValuationInfo {
-                    asset_id,
-                    name,
-                    market_value_base,
+                    asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
+                    name: Some(account.name.clone()),
+                    market_value_base: net_cash_base.abs(),
                     valuation_date: snapshot.snapshot_date,
-                    category,
+                    category: AssetCategory::Liability,
+                    is_cash_like: true,
+                });
+                continue;
+            }
+
+            // Name by account (with currency suffix) so the Cash drill-down
+            // lists each account distinctly instead of repeating "Cash (USD)".
+            for (currency, cash_base) in cash_rows {
+                valuations.push(ValuationInfo {
+                    asset_id: format!("CASH:{}:{}", account.id, currency),
+                    name: Some(format!("{} ({})", account.name, currency)),
+                    market_value_base: cash_base,
+                    valuation_date: snapshot.snapshot_date,
+                    category: AssetCategory::Cash,
                     is_cash_like: true,
                 });
             }

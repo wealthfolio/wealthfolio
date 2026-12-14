@@ -333,6 +333,51 @@ impl ValuationRepositoryTrait for ValuationRepository {
         &self,
         input_account_ids: &[String],
     ) -> Result<Vec<NegativeBalanceInfo>> {
+        self.first_negative_dates(input_account_ids, false)
+    }
+
+    fn get_accounts_with_negative_cash(
+        &self,
+        input_account_ids: &[String],
+    ) -> Result<Vec<NegativeBalanceInfo>> {
+        self.first_negative_dates(input_account_ids, true)
+    }
+
+    fn get_valuations_on_date(
+        &self,
+        input_account_ids: &[String],
+        input_date: NaiveDate,
+    ) -> Result<Vec<DailyAccountValuation>> {
+        if input_account_ids.is_empty() {
+            return Ok(Vec::new()); // No need to query if the list is empty
+        }
+
+        let mut conn = get_connection(&self.pool)?;
+
+        let history_dbs = daily_account_valuation::table
+            .filter(account_id.eq_any(input_account_ids)) // Use eq_any for multiple IDs
+            .filter(valuation_date.eq(input_date)) // Filter by the specific date
+            .load::<DailyAccountValuationDB>(&mut conn)
+            .map_err(StorageError::from)?;
+
+        // Convert Vec<DailyAccountValuationDB> to Vec<DailyAccountValuation>
+        let history_records: Vec<DailyAccountValuation> = history_dbs
+            .into_iter()
+            .map(DailyAccountValuation::from)
+            .collect();
+
+        Ok(history_records)
+    }
+}
+
+impl ValuationRepository {
+    /// Per account, the first valuation day with negative cash (`cash_only`) or with
+    /// negative cash or total value.
+    fn first_negative_dates(
+        &self,
+        input_account_ids: &[String],
+        cash_only: bool,
+    ) -> Result<Vec<NegativeBalanceInfo>> {
         if input_account_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -342,15 +387,20 @@ impl ValuationRepositoryTrait for ValuationRepository {
             .map(|_| "?")
             .collect::<Vec<&str>>()
             .join(", ");
+        let negative_condition = if cash_only {
+            "CAST(cash_balance AS REAL) < 0"
+        } else {
+            "CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0"
+        };
         // SQLite returns non-aggregated columns from the row that determines MIN().
         let sql = format!(
             "SELECT account_id, MIN(valuation_date) AS first_negative_date, \
              cash_balance, total_value, account_currency \
              FROM daily_account_valuation \
-             WHERE (CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0) \
+             WHERE ({}) \
              AND account_id IN ({}) \
              GROUP BY account_id",
-            placeholders
+            negative_condition, placeholders
         );
         let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
         for acc_id in input_account_ids {
@@ -388,32 +438,6 @@ impl ValuationRepositoryTrait for ValuationRepository {
             })
             .collect();
         Ok(result)
-    }
-
-    fn get_valuations_on_date(
-        &self,
-        input_account_ids: &[String],
-        input_date: NaiveDate,
-    ) -> Result<Vec<DailyAccountValuation>> {
-        if input_account_ids.is_empty() {
-            return Ok(Vec::new()); // No need to query if the list is empty
-        }
-
-        let mut conn = get_connection(&self.pool)?;
-
-        let history_dbs = daily_account_valuation::table
-            .filter(account_id.eq_any(input_account_ids)) // Use eq_any for multiple IDs
-            .filter(valuation_date.eq(input_date)) // Filter by the specific date
-            .load::<DailyAccountValuationDB>(&mut conn)
-            .map_err(StorageError::from)?;
-
-        // Convert Vec<DailyAccountValuationDB> to Vec<DailyAccountValuation>
-        let history_records: Vec<DailyAccountValuation> = history_dbs
-            .into_iter()
-            .map(DailyAccountValuation::from)
-            .collect();
-
-        Ok(history_records)
     }
 }
 

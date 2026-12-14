@@ -120,6 +120,7 @@
     "owed": "Geschuldet",
     "paid_off": "Abbezahlt",
     "total_owed": "Gesamt geschuldet",
-    "borrowing": "Margin / Kreditlinie"
+    "borrowing": "Margin / Kreditlinie",
+    "unavailable": "Nicht verfügbar"
   }
 }

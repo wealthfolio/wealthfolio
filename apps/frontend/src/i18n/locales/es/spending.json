@@ -1523,6 +1523,8 @@
     "borrowing": "Margen / línea de crédito",
     "owedToday": "Adeudado hoy",
     "owedOn": "Adeudado al {{date}}",
-    "nothingOwed": "No se debía nada al final de este período."
+    "nothingOwed": "No se debía nada al final de este período.",
+    "unavailable": "No disponible",
+    "loadError": "No se pudieron cargar los saldos."
   }
 }

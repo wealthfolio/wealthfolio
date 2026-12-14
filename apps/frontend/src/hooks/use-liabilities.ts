@@ -38,8 +38,13 @@ export interface LiabilityItem {
   key: string;
   name: string;
   kind: LiabilityKind;
-  /** Amount owed in the base currency, as a positive magnitude. Zero when paid off. */
+  /**
+   * Amount owed in the base currency, as a positive magnitude. Zero when paid off, and also
+   * zero when `unavailable`: then the balance is not known, not paid off.
+   */
   owed: number;
+  /** True when the balance could not be valued (for example a missing exchange rate). */
+  unavailable?: boolean;
   /** Page that lists the liability's transactions or valuations. */
   path: string;
   /** Subtype of a liability asset, such as `mortgage` or `heloc`, when it has a label. */
@@ -56,13 +61,23 @@ export interface LiabilityItem {
  * With `asOf` (YYYY-MM-DD, a past day) the amounts are those owed at the end of that day,
  * and only what was owed then is listed: a card paid off or not yet opened on that day is
  * left out.
+ *
+ * Hidden cards count like they do in net worth: listed while they carry a balance. A card
+ * missing from an incomplete balance sheet is marked `unavailable` rather than paid off, and
+ * `isError` reports a failed balance request, so callers never show it as nothing owed.
  */
 export function useLiabilities(options: { asOf?: string } = {}) {
   const { asOf } = options;
-  const { accounts, isLoading: isLoadingAccounts } = useAccounts({ filterActive: true });
-  const { data: netWorth, isLoading: isLoadingNetWorth } = useNetWorth(
-    asOf ? { date: asOf } : undefined,
-  );
+  const {
+    accounts,
+    isLoading: isLoadingAccounts,
+    isError: isAccountsError,
+  } = useAccounts({ filterActive: false });
+  const {
+    data: netWorth,
+    isLoading: isLoadingNetWorth,
+    isError: isNetWorthError,
+  } = useNetWorth(asOf ? { date: asOf } : undefined);
 
   const { data: holdings } = useAlternativeHoldings();
 
@@ -82,16 +97,22 @@ export function useLiabilities(options: { asOf?: string } = {}) {
         .map((item) => [item.assetId!, Number(item.value)] as const),
     );
 
+    const isComplete = !netWorth?.valueStatus || netWorth.valueStatus === "complete";
     const cards: LiabilityItem[] = accounts
       .filter((account) => isLiabilityAccountType(account.accountType))
+      .filter(
+        (account) => account.isActive || owedByKey.has(`${CREDIT_CARD_KEY_PREFIX}${account.id}`),
+      )
       .map((account) => {
         const key = `${CREDIT_CARD_KEY_PREFIX}${account.id}`;
+        const owed = owedByKey.get(key);
         return {
           key,
           name: account.name,
           kind: "creditCard",
-          owed: owedByKey.get(key) ?? 0,
+          owed: owed ?? 0,
           path: liabilityDetailPath(key),
+          ...(owed === undefined && !isComplete ? { unavailable: true } : {}),
         };
       });
 
@@ -107,7 +128,7 @@ export function useLiabilities(options: { asOf?: string } = {}) {
       }));
 
     return [...cards, ...others]
-      .filter((item) => !asOf || item.owed > 0)
+      .filter((item) => !asOf || item.owed > 0 || item.unavailable)
       .sort((a, b) => b.owed - a.owed || a.name.localeCompare(b.name));
   }, [accounts, netWorth, holdings, asOf]);
 
@@ -118,5 +139,7 @@ export function useLiabilities(options: { asOf?: string } = {}) {
     totalOwed,
     currency: netWorth?.currency,
     isLoading: isLoadingAccounts || isLoadingNetWorth,
+    /** The balances could not be read: show them as unavailable, not as nothing owed. */
+    isError: isAccountsError || isNetWorthError,
   };
 }

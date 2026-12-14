@@ -271,6 +271,15 @@ export interface Velocity {
   startDate: string;
 }
 
+/** Money borrowed in accounts (margin, credit lines) at a history point. */
+function borrowingTotal(point: ParsedHistoryPoint): number {
+  let total = 0;
+  for (const [key, value] of Object.entries(point.breakdown)) {
+    if (key.startsWith(BORROWING_KEY_PREFIX)) total += value;
+  }
+  return total;
+}
+
 /**
  * Separate contribution-adjusted portfolio gains from other asset balance
  * changes, contributions, and equity built (liability reduction). Other asset
@@ -285,7 +294,10 @@ export function computeVelocity(history: ParsedHistoryPoint[]): Velocity | null 
     last.portfolioValue - last.netContribution - (first.portfolioValue - first.netContribution);
   const altGain = last.alternativeAssetsValue - first.alternativeAssetsValue;
   const contributions = last.netContribution - first.netContribution;
-  const equityBuilt = first.totalLiabilities - last.totalLiabilities;
+  // Borrowing (cash below zero) is already inside the portfolio value, so repaying it shows up
+  // as portfolio change or contributions; count only the other liabilities as equity built.
+  const equityBuilt =
+    first.totalLiabilities - borrowingTotal(first) - (last.totalLiabilities - borrowingTotal(last));
   const netChange = last.netWorth - first.netWorth;
 
   const months = daysBetween(first.date, last.date) / DAYS_PER_MONTH;

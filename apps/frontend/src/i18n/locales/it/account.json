@@ -171,6 +171,7 @@
   "liability_overview": {
     "owed": "Importo dovuto",
     "paid_off": "Saldato",
-    "change_in_period": "in questo periodo"
+    "change_in_period": "in questo periodo",
+    "unavailable": "Saldo non disponibile"
   }
 }
