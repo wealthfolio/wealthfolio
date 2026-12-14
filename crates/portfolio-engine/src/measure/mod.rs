@@ -63,6 +63,8 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
+    /// Splits applied by each account's projection, independent of quote adjustment.
+    pub(crate) lot_splits: BTreeMap<AccountId, Vec<crate::SplitEvent>>,
     /// What Sharpe and Sortino measure the returns against. Accounts and
     /// scopes are measured in the base currency, so it is the base
     /// currency's rate or none.

@@ -1400,9 +1400,30 @@ pub fn measure_inputs<'a>(
     let effects = effects(resolved, disposals, lots, rejected);
     let cash_fx =
         (profile != MeasureProfile::Dashboard).then(|| cash_fx_effects(resolved, series, rejected));
+    // Transaction lots split only in the account recording the activity.
+    // The quote surface groups splits across accounts for pricing instead.
+    let mut lot_splits = BTreeMap::<_, Vec<_>>::new();
+    if profile != MeasureProfile::Dashboard && !resolved.surfaces.recorded_splits.is_empty() {
+        for event in &resolved.ledger.events {
+            let Action::Split { asset, ratio } = &event.action else {
+                continue;
+            };
+            if !rejected.contains(&event.source) {
+                lot_splits
+                    .entry(event.account.clone())
+                    .or_default()
+                    .push(crate::SplitEvent {
+                        asset: asset.clone(),
+                        split_date: event.date,
+                        ratio: *ratio,
+                    });
+            }
+        }
+    }
     MeasureInputs {
         effects,
         cash_fx,
+        lot_splits,
         series,
         lots,
         disposals,
