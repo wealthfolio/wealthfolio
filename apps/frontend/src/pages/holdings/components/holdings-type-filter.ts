@@ -81,7 +81,8 @@ export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[
  * The backend form of a type selection; no selection means no filter. Every selected key stays in
  * `assetTypes`, as local filtering matches it against securities too (a custom category could use
  * the cash sentinel as its key); cash balances follow `includeCash` alone. The backend matches keys
- * exactly, so a grouped type also sends the keys grouped with it.
+ * exactly, so a grouped type also sends the keys grouped with it. An empty key never matches locally,
+ * so it isn't sent; a selection of only that key still filters, matching nothing.
  */
 export function toHoldingTypeFilter(selectedTypes: string[]): HoldingTypeFilter | undefined {
   if (selectedTypes.length === 0) return undefined;
@@ -92,7 +93,7 @@ export function toHoldingTypeFilter(selectedTypes: string[]): HoldingTypeFilter 
     .flatMap((entry) => entry);
 
   return {
-    assetTypes: Array.from(new Set([...selectedTypes, ...groupedKeys])),
+    assetTypes: Array.from(new Set([...selectedTypes, ...groupedKeys])).filter(Boolean),
     includeCash: selectedTypes.includes(CASH_HOLDING_TYPE_KEY),
   };
 }

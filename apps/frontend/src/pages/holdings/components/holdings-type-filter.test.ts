@@ -209,6 +209,13 @@ describe("holdings type filters", () => {
     });
   });
 
+  it("matches nothing for an empty type key, as local filtering does", () => {
+    const unnamed = holding("unnamed", HoldingType.SECURITY, { key: "", name: "Unnamed" });
+    expect(filterHoldingsByType([unnamed, etf], [""])).toEqual([]);
+    expect(toHoldingTypeFilter([""])).toEqual({ assetTypes: [], includeCash: false });
+    expect(toHoldingTypeFilter(["ETF", ""])).toEqual({ assetTypes: ["ETF"], includeCash: false });
+  });
+
   it("keeps cash balances distinct from securities classified as Cash Balance", () => {
     // "CASH" is a real instrument_type taxonomy key (the "Cash Balance" category), so
     // the synthetic cash pseudo-type must not reuse it.
