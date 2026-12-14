@@ -94,7 +94,22 @@ export function LiabilitiesSummary({ grouped }: { grouped: boolean }) {
   const [isExpanded, setIsExpanded] = useState(false);
 
   // A failed balance read shows nothing rather than every card as paid off.
-  if (isLoading || isError || items.length === 0) return null;
+  if (isLoading || isError) return null;
+  if (items.length === 0) {
+    // No liabilities is only certain when every balance was valued.
+    if (!isIncomplete) return null;
+    return (
+      <div
+        data-testid="liabilities-group"
+        className={cn(cardSurfaceClassName, "flex items-center justify-between gap-3 p-3 md:p-4")}
+      >
+        <h3 className="truncate text-base leading-tight font-semibold">
+          {t("dashboard:liabilities.title")}
+        </h3>
+        <p className="text-muted-foreground text-sm">{t("dashboard:liabilities.unavailable")}</p>
+      </div>
+    );
+  }
   const currency = netWorthCurrency ?? settings?.baseCurrency ?? "USD";
 
   if (!grouped) {

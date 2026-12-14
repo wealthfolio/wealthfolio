@@ -614,8 +614,12 @@ impl NetWorthService {
                 let cash_base = account_valuation
                     .cash_balance_base
                     .round_dp(DECIMAL_PRECISION);
-                if cash_base < Decimal::ZERO {
-                    // Cash below zero is money borrowed against the account.
+                // Cash below zero is money borrowed against the account, unless the day's
+                // valuation is unavailable: the engine then leaves out cash it could not
+                // convert, so the sign of what remains is not confirmed.
+                if cash_base < Decimal::ZERO
+                    && account_valuation.value_status != ValuationStatus::Unavailable
+                {
                     valuations.push(ValuationInfo {
                         asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
                         name: Some(account.name.clone()),
@@ -827,47 +831,51 @@ impl NetWorthService {
                 cash_rows.push((currency.clone(), amount));
             }
 
-            // Only a fully converted balance can be confirmed as borrowed: with a currency
-            // missing its rate, the sign of the account's cash is unknown.
-            if cash_complete && net_cash < Decimal::ZERO {
-                if let Some(net_cash_base) = self.convert_value_to_base(
-                    net_cash,
-                    &account.currency,
-                    &base_currency,
-                    date,
-                    &format!("{BORROWING_KEY_PREFIX}{}", account.id),
-                    &mut missing_fx,
-                ) {
-                    let borrowed = net_cash_base.round_dp(DECIMAL_PRECISION).abs();
-                    if !borrowed.is_zero() {
-                        // One row per account, keyed like the history so its trend lines up.
-                        valuations.push(ValuationInfo {
-                            asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
-                            name: Some(account.name.clone()),
-                            market_value_base: borrowed,
-                            valuation_date: snapshot.snapshot_date,
-                            category: AssetCategory::Liability,
-                            is_cash_like: true,
-                        });
-                    }
-                }
-                continue;
-            }
-
-            // Name by account (with currency suffix) so the Cash drill-down
-            // lists each account distinctly instead of repeating "Cash (USD)".
+            // Value each row straight in the base currency; both classifications below use
+            // these same values, so deciding Cash or Borrowing never changes net worth.
+            let mut base_rows: Vec<(String, Decimal)> = Vec::new();
+            let mut rows_complete = true;
             for (currency, amount) in cash_rows {
-                let Some(cash_base) = self.convert_value_to_base(
+                match self.convert_value_to_base(
                     amount,
                     &currency,
                     &base_currency,
                     date,
                     &format!("CASH:{}:{}", account.id, currency),
                     &mut missing_fx,
-                ) else {
-                    continue;
-                };
-                let cash_base = cash_base.round_dp(DECIMAL_PRECISION);
+                ) {
+                    Some(value) => base_rows.push((currency, value.round_dp(DECIMAL_PRECISION))),
+                    None => rows_complete = false,
+                }
+            }
+            // A rate missing for the sign leaves the account's classification unknown: report
+            // it, so the balance sheet is not taken as complete.
+            if !cash_complete {
+                missing_fx.extend(classification_fx);
+            }
+
+            // Only a fully converted balance can be confirmed as borrowed.
+            let total_base: Decimal = base_rows.iter().map(|(_, value)| *value).sum();
+            if cash_complete
+                && rows_complete
+                && net_cash < Decimal::ZERO
+                && total_base < Decimal::ZERO
+            {
+                // One row per account, keyed like the history so its trend lines up.
+                valuations.push(ValuationInfo {
+                    asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
+                    name: Some(account.name.clone()),
+                    market_value_base: total_base.abs(),
+                    valuation_date: snapshot.snapshot_date,
+                    category: AssetCategory::Liability,
+                    is_cash_like: true,
+                });
+                continue;
+            }
+
+            // Name by account (with currency suffix) so the Cash drill-down
+            // lists each account distinctly instead of repeating "Cash (USD)".
+            for (currency, cash_base) in base_rows {
                 // Long-closed accounts keep residual balances around 1e-15 that
                 // are non-zero yet round to nothing; skip them so the Cash
                 // drill-down does not fill up with $0 rows.
@@ -1095,7 +1103,9 @@ impl NetWorthService {
                 entry.net_contribution += val.net_contribution_base;
                 // Cash below zero is a liability, as in the point-in-time breakdown.
                 let cash = val.cash_balance_base.round_dp(DECIMAL_PRECISION);
-                if cash < Decimal::ZERO {
+                // An unavailable day may be missing cash it could not convert, so its
+                // sign is not confirmed: borrowing only on days valued in full.
+                if cash < Decimal::ZERO && val.value_status != ValuationStatus::Unavailable {
                     entry.borrowing.insert(account.id.clone(), cash.abs());
                 } else {
                     entry.cash += cash;
