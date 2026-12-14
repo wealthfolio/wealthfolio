@@ -7,7 +7,7 @@ import {
   METADATA_CONTRACT_MULTIPLIER,
   QuoteMode,
 } from "@/lib/constants";
-import { isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
+import { editableNote, isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
 import { chargeLineDefaults, chargeLinesMetadata } from "@/lib/activity-charges";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import type { ActivityDetails } from "@/lib/types";
@@ -104,7 +104,8 @@ function getBaseDefaults(
   return {
     accountId: activity?.accountId ?? (accounts.length === 1 ? accounts[0].value : ""),
     activityDate: activity?.date ? new Date(activity.date) : currentMinute(),
-    comment: activity?.comment ?? null,
+    comment: editableNote(activity?.comment, activity) ?? null,
+    description: activity?.description ?? undefined,
   };
 }
 
@@ -205,6 +206,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         tax: d.tax,
         subtype: d.subtype ?? undefined,
         comment: d.comment,
+        description: d.description,
         quoteMode: d.quoteMode,
         exchangeMic: d.exchangeMic ?? undefined,
         symbolQuoteCcy: d.symbolQuoteCcy ?? undefined,
@@ -309,6 +311,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         tax: d.tax,
         subtype: d.subtype ?? undefined,
         comment: d.comment,
+        description: d.description,
         quoteMode: d.quoteMode,
         exchangeMic: d.exchangeMic ?? undefined,
         symbolQuoteCcy: d.symbolQuoteCcy ?? undefined,
@@ -358,6 +361,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
       };
@@ -381,6 +385,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
       };
@@ -418,6 +423,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         unitPrice: isAssetBackedDividend ? d.unitPrice : null,
         quantity: isAssetBackedDividend ? d.quantity : null,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -492,7 +498,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
         assetId: transferIsSecurity ? (activity?.assetSymbol ?? activity?.assetId ?? null) : null,
         quantity: transferIsSecurity ? (absNum(activity?.quantity) ?? null) : null,
         unitPrice: transferIsSecurity ? (absNum(activity?.unitPrice) ?? null) : null,
-        comment: activity?.comment ?? null,
+        comment: editableNote(activity?.comment, activity) ?? null,
+        description: activity?.description ?? undefined,
         // Advanced options
         currency: activity?.currency,
         transferRate: getTransferRate(sourceAmount, destinationAmount),
@@ -523,6 +530,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         quantity: d.quantity ?? undefined,
         unitPrice: d.unitPrice ?? undefined,
         comment: d.comment ?? undefined,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -566,6 +574,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         amount: d.splitRatio,
         fxRate: d.fxRate,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         exchangeMic: d.exchangeMic ?? undefined,
@@ -610,6 +619,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         // the backend's charge precedence (fee → amount) books the edited amount.
         fee: 0,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
       };
@@ -646,6 +656,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         unitPrice: isStakingReward ? d.unitPrice : null,
         quantity: isStakingReward ? d.quantity : null,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -683,6 +694,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
         subtype: d.subtype,
@@ -743,6 +755,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         quantity: d.fromQuantity,
         subtype: ACTIVITY_SUBTYPES.CONVERSION_OUT,
         comment: d.comment,
+        description: d.description,
       };
     },
   },
@@ -781,6 +794,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         quantity: isSecurity ? (d.quantity ?? null) : null,
         unitPrice: isSecurity ? (d.unitPrice ?? null) : null,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
         subtype: d.subtype ?? null,
@@ -829,6 +843,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         fee: 0,
         tax: 0,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
       };

@@ -40,6 +40,7 @@ export async function buildSameAccountFxDuplicate(activity: ActivityDetails) {
         tax: leg.tax,
         fxRate: leg.fxRate,
         comment: leg.notes,
+        description: leg.description,
         // Each leg keeps its fee and tax lines while they still add up to its totals.
         metadata: { flow: { is_external: false }, ...chargeLinesForCopy(leg) },
       }) satisfies ActivityCreate,

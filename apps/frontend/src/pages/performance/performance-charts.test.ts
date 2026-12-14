@@ -53,6 +53,16 @@ describe("performance charts", () => {
     });
   });
 
+  it("adds a realized gains card with one account", () => {
+    const next = addPerformanceChart(charts, [account("d"), account("e")], "four", "realized");
+    expect(next.at(-1)).toEqual({
+      id: "four",
+      kind: "realized",
+      items: [account("d")],
+      selectedItemId: null,
+    });
+  });
+
   it("duplicates a chart right after itself", () => {
     const next = duplicatePerformanceChart(charts, 0, "copy");
     expect(ids(next)).toEqual(["one", "copy", "two", "three"]);

@@ -63,7 +63,7 @@ class ChangeDetectionTests(unittest.TestCase):
     def test_shared_sandbox_inputs_require_browsers(self):
         for path in [
             "apps/frontend/src/lib/id.ts", "apps/frontend/src/lib/utils.ts",
-            "apps/frontend/src/lib/asset-logo-registry.ts", "apps/frontend/src/lib/types.ts",
+            "apps/frontend/src/lib/entity-image-registry.ts", "apps/frontend/src/lib/types.ts",
             "apps/frontend/src/i18n/interpolation.ts", "apps/frontend/src/i18n/locales/ar/ui.json",
             "apps/frontend/src/globals.css", "apps/frontend/src/themes/definitions/classic.css",
             "apps/frontend/vite.config.ts", "apps/frontend/vite.addon-sandbox.config.ts",

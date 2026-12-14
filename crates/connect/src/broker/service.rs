@@ -15,7 +15,7 @@ use crate::broker_ingest::{
     BrokerSyncState, BrokerSyncStateRepositoryTrait, ImportRun, ImportRunMode,
     ImportRunRepositoryTrait, ImportRunStatus, ImportRunSummary, ImportRunType, ReviewMode,
 };
-use crate::platform::Platform;
+use crate::platform::{Platform, USER_INSTITUTION_KIND};
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
@@ -30,7 +30,7 @@ use wealthfolio_core::assets::{
     build_option_metadata, Asset, AssetServiceTrait, AssetSpec, BrokerInstrumentSubtype,
     InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{DatabaseError, Error, Result};
 use wealthfolio_core::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use wealthfolio_core::fx::currency::{normalize_amount, normalize_currency_code};
 use wealthfolio_core::portfolio::snapshot::{
@@ -40,6 +40,7 @@ use wealthfolio_core::quotes::constants::DATA_SOURCE_BROKER;
 use wealthfolio_core::quotes::model::Quote;
 use wealthfolio_core::quotes::store::QuoteStore;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
+use wealthfolio_spending::settings::SpendingSettingsService;
 
 const DEFAULT_BROKERAGE_PROVIDER: &str = "snaptrade";
 /// Precision used for holdings normalization/diff comparisons.
@@ -316,6 +317,7 @@ pub struct BrokerSyncService {
     quote_store: Option<Arc<dyn QuoteStore>>,
     event_sink: Arc<dyn DomainEventSink>,
     timezone: Arc<RwLock<String>>,
+    spending_settings: Option<Arc<SpendingSettingsService>>,
 }
 
 impl BrokerSyncService {
@@ -343,6 +345,7 @@ impl BrokerSyncService {
             quote_store: None,
             event_sink: Arc::new(NoOpDomainEventSink),
             timezone: Arc::new(RwLock::new(String::new())),
+            spending_settings: None,
         }
     }
 
@@ -369,6 +372,15 @@ impl BrokerSyncService {
 
     pub fn with_timezone(mut self, timezone: Arc<RwLock<String>>) -> Self {
         self.timezone = timezone;
+        self
+    }
+
+    /// Sets the Spending settings, so a credit card sync creates joins Spending.
+    pub fn with_spending_settings(
+        mut self,
+        spending_settings: Arc<SpendingSettingsService>,
+    ) -> Self {
+        self.spending_settings = Some(spending_settings);
         self
     }
 
@@ -518,7 +530,27 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             };
 
             // Create the account via AccountService (handles FX rate registration)
-            let account = self.account_service.create_account(new_account).await?;
+            // Another device's edit can add this account after the check above.
+            let account = match self.account_service.create_account(new_account).await {
+                Err(Error::Database(DatabaseError::UniqueViolation(_))) => {
+                    debug!(
+                        "Account arrived from another device, skipping: {}",
+                        provider_account_id
+                    );
+                    skipped += 1;
+                    continue;
+                }
+                result => result?,
+            };
+
+            // A new card is a spending account; Spending adds it only while it is turned on.
+            if joins_spending_when_synced(&account.account_type) {
+                if let Some(spending_settings) = &self.spending_settings {
+                    if let Err(err) = spending_settings.auto_include_account(&account.id).await {
+                        warn!("Could not add a synced credit card to Spending: {}", err);
+                    }
+                }
+            }
 
             // Collect info for NewAccountInfo
             new_accounts_info.push(NewAccountInfo {
@@ -571,6 +603,10 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
     /// Get all platforms
     fn get_platforms(&self) -> Result<Vec<Platform>> {
         self.platform_repository.list()
+    }
+
+    async fn create_platform(&self, name: &str) -> Result<Platform> {
+        crate::platform::create_user_platform(self.platform_repository.as_ref(), name).await
     }
 
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>> {
@@ -1620,7 +1656,18 @@ impl BrokerSyncService {
 
     /// Find the platform ID for a broker account using institution/broker metadata.
     fn find_platform_for_account(&self, broker_account: &BrokerAccount) -> Result<Option<String>> {
-        let platforms = self.platform_repository.list()?;
+        Self::match_platform(self.platform_repository.list()?, broker_account)
+    }
+
+    /// Institutions the user created are never a broker account's platform.
+    fn match_platform(
+        platforms: Vec<Platform>,
+        broker_account: &BrokerAccount,
+    ) -> Result<Option<String>> {
+        let platforms: Vec<Platform> = platforms
+            .into_iter()
+            .filter(|platform| platform.kind != USER_INSTITUTION_KIND)
+            .collect();
         const MIN_PARTIAL_MATCH_LEN: usize = 6;
         let is_confident_partial_match = |left: &str, right: &str| -> bool {
             let (shorter, longer) = if left.len() <= right.len() {
@@ -1789,6 +1836,12 @@ fn map_broker_symbol_type(code: Option<&str>, is_crypto_fallback: bool) -> Instr
     }
 }
 
+/// Whether an account broker sync creates is added to Spending. Only credit cards:
+/// a broker's "cash" account is often a brokerage account without margin.
+fn joins_spending_when_synced(account_type: &str) -> bool {
+    account_type == account_types::CREDIT_CARD
+}
+
 fn default_tracking_mode_for_broker_account_type(account_type: &str) -> TrackingMode {
     if account_type == account_types::CREDIT_CARD {
         TrackingMode::Transactions
@@ -1809,8 +1862,9 @@ mod tests {
     use super::{
         broker_cash_balances, contract_multiplier_metadata_update,
         default_tracking_mode_for_broker_account_type, holdings_option_metadata,
-        normalize_holdings_money, normalize_regular_average_cost, option_contract_multiplier,
-        positive_contract_multiplier, regular_contract_multiplier_metadata, BrokerSyncService,
+        joins_spending_when_synced, normalize_holdings_money, normalize_regular_average_cost,
+        option_contract_multiplier, positive_contract_multiplier,
+        regular_contract_multiplier_metadata, BrokerSyncService,
     };
     use crate::broker::models::{
         HoldingsBalance, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
@@ -1841,6 +1895,39 @@ mod tests {
             rescale_average_cost_with_multiplier: rescale,
             multiplier_from_broker: false,
         }
+    }
+
+    #[test]
+    fn broker_accounts_never_match_an_institution_the_user_created() {
+        let platform = |id: &str, name: &str, kind: &str| crate::platform::Platform {
+            id: id.to_string(),
+            name: Some(name.to_string()),
+            kind: kind.to_string(),
+            ..Default::default()
+        };
+        let broker_account = crate::broker::models::BrokerAccount {
+            institution_name: Some("Interactive Brokers".to_string()),
+            ..Default::default()
+        };
+        let user_institution = platform(
+            "5f0c3a52-9d1e-4a7b-8c2d-0e6f1b2a3c4d",
+            "Interactive",
+            crate::platform::USER_INSTITUTION_KIND,
+        );
+
+        let matched = BrokerSyncService::match_platform(
+            vec![
+                user_institution.clone(),
+                platform("IBKR", "Interactive Brokers", "BROKERAGE"),
+            ],
+            &broker_account,
+        )
+        .unwrap();
+        assert_eq!(matched.as_deref(), Some("IBKR"));
+
+        let matched =
+            BrokerSyncService::match_platform(vec![user_institution], &broker_account).unwrap();
+        assert_eq!(matched, None);
     }
 
     #[test]
@@ -2333,6 +2420,14 @@ mod tests {
             default_tracking_mode_for_broker_account_type(account_types::SECURITIES),
             TrackingMode::Holdings
         );
+    }
+
+    #[test]
+    fn only_synced_credit_cards_join_spending() {
+        assert!(joins_spending_when_synced(account_types::CREDIT_CARD));
+        // A broker's "cash" account is often a brokerage account without margin.
+        assert!(!joins_spending_when_synced(account_types::CASH));
+        assert!(!joins_spending_when_synced(account_types::SECURITIES));
     }
 
     #[test]

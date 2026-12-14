@@ -6,7 +6,7 @@ use super::models::{
     AccountUniversalActivity, BrokerAccount, BrokerBrokerage, BrokerConnection,
     BrokerHoldingsResponse, HoldingsBalance, HoldingsDiff, HoldingsOptionPosition,
     HoldingsPosition, PaginatedUniversalActivity, SyncAccountsResponse, SyncConnectionsResponse,
-    RAW_TYPE_META_KEY,
+    BROKERAGE_AUTHORIZATION_META_KEY, RAW_TYPE_META_KEY,
 };
 use crate::broker_ingest::BrokerSyncState;
 use crate::broker_ingest::{ImportRun, ImportRunMode, ImportRunStatus, ImportRunSummary};
@@ -30,27 +30,34 @@ impl BrokerTrackingMode {
     }
 }
 
-/// Local account classification and the original provider label, used for diagnostics only.
+/// Local account classification, the original provider label and the provider connection
+/// the account belongs to. Hints for Connect's mapping and diagnostics, never access.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrokerAccountContext {
     pub account_type: Option<String>,
     pub raw_type: Option<String>,
+    /// The provider connection (SnapTrade brokerage authorization) the account was synced from.
+    pub authorization_id: Option<String>,
 }
 
 impl BrokerAccountContext {
     pub fn from_account(account: &Account) -> Self {
-        // Broker sync has always stored the provider label under `raw_type`.
-        let raw_type = account
+        let meta = account
             .meta
             .as_deref()
-            .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
-            .and_then(|meta| {
-                meta.get(RAW_TYPE_META_KEY)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(String::from)
-            });
+            .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok());
+        let meta_string = |key: &str| {
+            meta.as_ref()?
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(String::from)
+        };
+        // Broker sync has always stored the provider label under `raw_type`, and the
+        // connection under `brokerage_authorization`, when it created the account.
+        let raw_type = meta_string(RAW_TYPE_META_KEY);
+        let authorization_id = meta_string(BROKERAGE_AUTHORIZATION_META_KEY);
         let account_type = match account.account_type.as_str() {
             account_types::SECURITIES
             | account_types::CASH
@@ -61,6 +68,7 @@ impl BrokerAccountContext {
         Self {
             account_type,
             raw_type,
+            authorization_id,
         }
     }
 }
@@ -149,6 +157,11 @@ pub trait BrokerSyncServiceTrait: Send + Sync {
     /// Get all platforms
     fn get_platforms(&self) -> Result<Vec<Platform>>;
 
+    /// Creates an institution of the user's own, or returns the one they
+    /// already have with that name. It has a UUID id and no broker id, so
+    /// device sync carries it; Connect platforms stay per device.
+    async fn create_platform(&self, name: &str) -> Result<Platform>;
+
     /// Get the stored activity sync state for an account, if any.
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>>;
 
@@ -234,6 +247,7 @@ mod account_context_tests {
             meta: BrokerAccount {
                 account_type: Some("SECURITIES".into()),
                 raw_type: Some("TFSA".into()),
+                brokerage_authorization: Some("8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f".into()),
                 ..BrokerAccount::default()
             }
             .to_meta_json(),
@@ -242,6 +256,34 @@ mod account_context_tests {
         let context = BrokerAccountContext::from_account(&account);
         assert_eq!(context.account_type.as_deref(), Some("CASH"));
         assert_eq!(context.raw_type.as_deref(), Some("TFSA"));
+        assert_eq!(
+            context.authorization_id.as_deref(),
+            Some("8f0c2a4e-1b2c-4d3e-9f40-5a6b7c8d9e0f")
+        );
+    }
+
+    #[test]
+    fn account_context_reads_authorization_id_and_omits_missing_or_malformed_metadata() {
+        for (meta, expected) in [
+            (
+                Some(r#"{"brokerage_authorization":" auth-1 "}"#),
+                Some("auth-1"),
+            ),
+            (Some(r#"{"brokerage_authorization":"  "}"#), None),
+            (Some(r#"{"brokerage_authorization":null}"#), None),
+            (Some(r#"{"brokerage_authorization":42}"#), None),
+            // A brokerage (platform) ID is not a connection.
+            (Some(r#"{"brokerage_id":"brokerage-1"}"#), None),
+            (Some("invalid json"), None),
+            (None, None),
+        ] {
+            let account = Account {
+                meta: meta.map(str::to_owned),
+                ..Account::default()
+            };
+            let context = BrokerAccountContext::from_account(&account);
+            assert_eq!(context.authorization_id.as_deref(), expected, "{meta:?}");
+        }
     }
 
     #[test]

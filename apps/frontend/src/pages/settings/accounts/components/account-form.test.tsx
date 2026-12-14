@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render";
 import { Dialog, DialogContent } from "@wealthfolio/ui/components/ui/dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +6,18 @@ import { AccountForm } from "./account-form";
 import enCommon from "@/i18n/locales/en/common.json";
 
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock("@/adapters", () => ({ openUrlInBrowser: openUrl }));
+const platformAdapters = vi.hoisted(() => ({
+  getInstitutions: vi.fn(),
+  createInstitution: vi.fn(),
+}));
+vi.mock("@/adapters", () => ({
+  openUrlInBrowser: openUrl,
+  getEntityImage: vi.fn().mockResolvedValue(null),
+  ...platformAdapters,
+}));
+
+const BANK = { id: "bank-1", name: "Credit Union", url: "", kind: "INSTITUTION" };
+const BROKER = { id: "QUESTRADE", name: "Questrade", url: "", kind: "BROKERAGE" };
 
 const mutations = vi.hoisted(() => ({
   create: vi.fn(),
@@ -31,16 +43,19 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     value,
     onValueChange,
     options,
+    disabled,
     "aria-label": label,
   }: {
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
+    disabled?: boolean;
     "aria-label"?: string;
   }) => (
     <select
       aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(event) => onValueChange(event.target.value)}
     >
       {options.map((option) => (
@@ -64,7 +79,10 @@ const METHOD_LABEL = "settings:accounts.form_cost_basis_method_label";
 
 function renderForm(
   overrides: Partial<Parameters<typeof AccountForm>[0]["defaultValues"]> = {},
-  { isSynced = false }: { isSynced?: boolean } = {},
+  {
+    isSynced = false,
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  }: { isSynced?: boolean; client?: QueryClient } = {},
 ) {
   const defaultValues = {
     id: "8f14e45f-ceea-4e7a-9b5e-3c1d2a6b7f90",
@@ -76,12 +94,14 @@ function renderForm(
     trackingMode: "TRANSACTIONS" as const,
     ...overrides,
   };
-  render(
-    <Dialog open>
-      <DialogContent>
-        <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
-      </DialogContent>
-    </Dialog>,
+  return render(
+    <QueryClientProvider client={client}>
+      <Dialog open>
+        <DialogContent>
+          <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
+        </DialogContent>
+      </Dialog>
+    </QueryClientProvider>,
   );
 }
 
@@ -245,6 +265,185 @@ describe("AccountForm group", () => {
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ group: null });
+  });
+});
+
+describe("AccountForm institution", () => {
+  const INSTITUTION = "account:institution";
+  const institutionSelect = () => screen.getByLabelText(INSTITUTION, { selector: "select" });
+  const submit = () => fireEvent.click(screen.getByTestId("account-submit-button"));
+
+  beforeEach(() => {
+    mutations.create.mockClear();
+    mutations.update.mockClear();
+    platformAdapters.getInstitutions.mockReset().mockResolvedValue([BANK, BROKER]);
+    platformAdapters.createInstitution.mockReset();
+  });
+
+  it("links a manual account to a chosen institution, Connect ones included", async () => {
+    renderForm();
+    await waitFor(() =>
+      expect(within(institutionSelect()).getByRole("option", { name: "Questrade" })).toBeTruthy(),
+    );
+    fireEvent.change(institutionSelect(), { target: { value: "QUESTRADE" } });
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "QUESTRADE" });
+  });
+
+  it("sends null when the institution is removed", async () => {
+    renderForm({ platformId: "bank-1" });
+    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+    fireEvent.change(institutionSelect(), { target: { value: "__none__" } });
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: null });
+  });
+
+  it("creates a new institution inline and links it", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    platformAdapters.createInstitution.mockResolvedValue(created);
+    renderForm();
+    await waitFor(() => expect(platformAdapters.getInstitutions).toHaveBeenCalled());
+
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), {
+      target: { value: "My Bank" },
+    });
+    // The refetch after creating lists the new institution.
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(platformAdapters.createInstitution).toHaveBeenCalledWith("My Bank"));
+    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+
+    submit();
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("locks the picker and logo button, and adds once, while a new institution is being created", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    let finish: (platform: typeof created) => void = () => undefined;
+    platformAdapters.createInstitution.mockReturnValue(
+      new Promise<typeof created>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderForm({ platformId: "bank-1" });
+    const logoButton = await screen.findByTestId("institution-logo-button");
+    expect(logoButton).toBeEnabled();
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    const name = screen.getByTestId("institution-new-name");
+    fireEvent.change(name, { target: { value: "My Bank" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(institutionSelect()).toBeDisabled());
+    // A name edited now would be lost when the request finishes.
+    expect(name).toHaveAttribute("readonly");
+    // Opening the dialog now would let the new institution replace its target.
+    expect(logoButton).toBeDisabled();
+    fireEvent.keyDown(name, { key: "Enter" });
+
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
+    finish(created);
+    await waitFor(() => expect(institutionSelect()).toBeEnabled());
+    expect(screen.getByTestId("institution-logo-button")).toBeEnabled();
+    expect(platformAdapters.createInstitution).toHaveBeenCalledTimes(1);
+    expect(institutionSelect()).toHaveValue("bank-new");
+  });
+
+  it("can't be saved until the new institution is added, then saves with it", async () => {
+    const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
+    let finish: (platform: typeof created) => void = () => undefined;
+    platformAdapters.createInstitution.mockReturnValue(
+      new Promise<typeof created>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderForm({ platformId: "bank-1" });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    expect(screen.getByTestId("account-submit-button")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+    submit();
+
+    platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
+    finish(created);
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeEnabled());
+    expect(mutations.update).not.toHaveBeenCalled();
+
+    submit();
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
+  });
+
+  it("can be saved while another form's new institution is still being added", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    platformAdapters.createInstitution.mockReturnValue(new Promise(() => undefined));
+    const first = renderForm({ platformId: "bank-1" }, { client });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+    first.unmount();
+
+    renderForm({ id: "another-account" }, { client });
+    expect(client.isMutating()).toBe(1);
+    expect(screen.getByTestId("account-submit-button")).toBeEnabled();
+  });
+
+  it("can be saved again if adding the institution fails", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    platformAdapters.createInstitution.mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    renderForm({ platformId: "bank-1" });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByTestId("institution-new-add"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeDisabled());
+
+    fail(new Error("failed"));
+    await waitFor(() => expect(screen.getByTestId("account-submit-button")).toBeEnabled());
+  });
+
+  it.each([
+    ["composing", { isComposing: true }],
+    ["WebKit key code 229", { keyCode: 229 }],
+  ])("does not add an institution while its name is being composed (%s)", async (_, composing) => {
+    platformAdapters.createInstitution.mockResolvedValue({ id: "new", name: "日本", url: "" });
+    renderForm();
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    const name = screen.getByTestId("institution-new-name");
+    fireEvent.change(name, { target: { value: "日本" } });
+
+    fireEvent.keyDown(name, { key: "Enter", ...composing });
+    // The mutation would start after this tick.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(platformAdapters.createInstitution).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(platformAdapters.createInstitution).toHaveBeenCalledWith("日本"));
+  });
+
+  it("shows a synced account's institution read-only and never sends it", async () => {
+    renderForm({ platformId: "QUESTRADE" }, { isSynced: true });
+    await waitFor(() => expect(screen.getByDisplayValue("Questrade")).toHaveAttribute("readonly"));
+    expect(screen.queryByLabelText(INSTITUTION, { selector: "select" })).toBeNull();
+    submit();
+
+    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
+    // Undefined is left out of the request, so the backend keeps the broker's.
+    expect(mutations.update.mock.calls[0][0].platformId).toBeUndefined();
+  });
+
+  it("offers the account logo upload for a saved account only", () => {
+    renderForm();
+    expect(screen.getByTestId("account-logo-button")).toBeTruthy();
   });
 });
 

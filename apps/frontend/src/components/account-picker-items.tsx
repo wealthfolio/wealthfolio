@@ -9,7 +9,13 @@ export function accountPickerItems(accounts: Account[], ungroupedLabel: string) 
   const toItem = (acc: Account) => ({
     value: acc.id,
     label: acc.name,
-    icon: <AccountTypeIconTile accountType={acc.accountType} />,
+    icon: (
+      <AccountTypeIconTile
+        accountType={acc.accountType}
+        accountId={acc.id}
+        platformId={acc.platformId}
+      />
+    ),
     meta: acc.currency,
   });
   const groups = new Map<string, Account[]>();

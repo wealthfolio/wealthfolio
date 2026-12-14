@@ -4,7 +4,7 @@
  * TypeScript SDK for building Wealthfolio addons with enhanced functionality,
  * type safety, and comprehensive permission management.
  *
- * @version 3.13.1
+ * @version 3.14.0
  * @author Wealthfolio Team
  * @license MIT
  */
@@ -28,6 +28,7 @@ export type {
 
 // Host API interface
 export type {
+  AccountScope,
   ActivitySearchFilters,
   ActivitySort,
   HostAPI,
@@ -35,6 +36,9 @@ export type {
   NetworkAPI,
   NetworkRequest,
   NetworkResponse,
+  PerformanceQuery,
+  RedirectFlowOptions,
+  RedirectFlowResult,
   SnapshotsAPI,
   StorageAPI,
   ToastAPI,

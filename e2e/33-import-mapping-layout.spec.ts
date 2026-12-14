@@ -7,12 +7,18 @@ const SYMBOLS = (
   "ADBE CRM INTC AMD QQQ SPY VTI BND"
 ).split(" ");
 
-function buildCsv() {
-  const header =
-    "date,symbol,instrumentType,quantity,activityType,unitPrice,currency,fee,amount,fxRate,subtype";
+// Extra columns match no field, so the import leaves them out.
+function buildCsv(extraColumns: string[] = []) {
+  const header = [
+    "date,symbol,instrumentType,quantity,activityType,unitPrice,currency,fee,amount,fxRate,subtype",
+    ...extraColumns,
+  ].join(",");
   const rows = SYMBOLS.map((symbol, index) => {
     const day = String(index + 1).padStart(2, "0");
-    return `2024-01-${day},${symbol},EQUITY,${index + 1},BUY,${100 + index}.25,USD,4.95,,,`;
+    return [
+      `2024-01-${day},${symbol},EQUITY,${index + 1},BUY,${100 + index}.25,USD,4.95,,,`,
+      ...extraColumns.map((column) => `${column}-${index}`),
+    ].join(",");
   });
   return [header, ...rows].join("\n") + "\n";
 }
@@ -35,7 +41,10 @@ async function clippingAncestors(element: Locator) {
 
 // Without an account, the Mapping step asks for one in an extra alert. `dir=rtl` is the
 // development-only direction override (i18n/direction.tsx).
-async function openMapping(page: Page, { withAccount = true, dir = "ltr" } = {}) {
+async function openMapping(
+  page: Page,
+  { withAccount = true, dir = "ltr", extraColumns = [] as string[] } = {},
+) {
   await completeOnboardingIfNeeded(page);
 
   const params = new URLSearchParams();
@@ -62,7 +71,7 @@ async function openMapping(page: Page, { withAccount = true, dir = "ltr" } = {})
   await page.locator('input[type="file"]').setInputFiles({
     name: "mapping-layout.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from(buildCsv()),
+    buffer: Buffer.from(buildCsv(extraColumns)),
   });
   const configureMapping = page.getByRole("button", { name: /Configure Mapping/i });
   await expect(configureMapping).toBeEnabled({ timeout: 10_000 });
@@ -117,10 +126,11 @@ test("mapping previews fit the visible step area", async ({ page }) => {
 });
 
 // Up to 1024px wide, globals.css clips every .flex and .grid and lets it shrink to
-// nothing in a flex parent. The step doesn't fit on a phone, so it scrolls.
-test("mapping step keeps its blocks whole on a phone", async ({ page }) => {
+// nothing in a flex parent. Phones map by field (56-phone-import); a tablet still shows
+// this table, which doesn't fit, so the step scrolls.
+test("mapping step keeps its blocks whole on a tablet", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 820, height: 1180 });
   const { table, openFilePreview } = await openMapping(page);
 
   const fieldsCard = page.getByRole("alert").filter({ hasText: "Fields" });
@@ -139,9 +149,9 @@ test("mapping step keeps its blocks whole on a phone", async ({ page }) => {
 // The "Account assignment required" alert is a .grid too, so the same rule could let the step
 // squeeze it until its own text is cut.
 for (const dir of ["ltr", "rtl"]) {
-  test(`account warning keeps its text whole on a phone (${dir})`, async ({ page }) => {
+  test(`account warning keeps its text whole on a tablet (${dir})`, async ({ page }) => {
     test.setTimeout(120_000);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 820, height: 1180 });
     await openMapping(page, { withAccount: false, dir });
 
     const warning = page.getByRole("alert").filter({ hasText: "Account assignment required" });
@@ -195,11 +205,11 @@ test("empty mapping alert keeps its text whole on a landscape phone", async ({ p
   await expect.poll(() => clippingAncestors(text), { message: "empty-state text" }).toEqual([]);
 });
 
-// Filtering adds a Reset button, which wraps the toolbar on a narrow phone and leaves little
-// room for the CSV lines between it and the stacked pagination.
-test("filtered file preview keeps a whole line on a narrow phone", async ({ page }) => {
+// Filtering adds a Reset button, which wraps the toolbar on the narrowest tablet and leaves
+// little room for the CSV lines between it and the stacked pagination.
+test("filtered file preview keeps a whole line on a narrow tablet", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 320, height: 844 });
+  await page.setViewportSize({ width: 768, height: 1024 });
   const { openFilePreview } = await openMapping(page);
 
   const { panel, search, lines } = await openFilePreview();
@@ -210,3 +220,20 @@ test("filtered file preview keeps a whole line on a narrow phone", async ({ page
   await panel.scrollIntoViewIfNeeded();
   await expect.poll(() => clippingAncestors(line), { message: "matching line" }).toEqual([]);
 });
+
+// Issue #2266: the step names the CSV columns no field reads. The notice is a .grid alert too,
+// so it must keep its text whole on a phone.
+for (const dir of ["ltr", "rtl"]) {
+  test(`unused-columns notice keeps its text whole on a tablet (${dir})`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 820, height: 1180 });
+    const extraColumns = ["exchange", "segment", "series", "auction", "trade_id", "order_id"];
+    await openMapping(page, { dir, extraColumns });
+
+    const notice = page.getByRole("alert").filter({ hasText: "6 of 17 columns not imported" });
+    await notice.scrollIntoViewIfNeeded();
+    const text = notice.locator('[data-slot="alert-description"]');
+    await expect(text).toHaveText(/exchange, segment, series, auction, trade_id, and order_id/);
+    await expect.poll(() => clippingAncestors(text), { message: "notice text" }).toEqual([]);
+  });
+}

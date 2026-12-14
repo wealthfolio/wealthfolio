@@ -375,9 +375,19 @@ export function getDefaultDetailsFormValues(
   }
 }
 
-// Helper function to convert form values to metadata for API
-export function formValuesToMetadata(values: AssetDetailsFormValues): Record<string, string> {
+// Helper function to convert form values to metadata for API.
+// `saved` is the asset's stored metadata: a blank description or address is sent
+// as "" (which removes the stored key) only when it had a value, so saving never
+// clears a value this form didn't show.
+export function formValuesToMetadata(
+  values: AssetDetailsFormValues,
+  saved?: Record<string, unknown>,
+): Record<string, string> {
   const metadata: Record<string, string> = {};
+  const setText = (key: "description" | "address", value: string | null | undefined) => {
+    if (value) metadata[key] = value;
+    else if (saved?.[key]) metadata[key] = "";
+  };
 
   // Common fields
   if (values.purchasePrice != null) {
@@ -398,25 +408,25 @@ export function formValuesToMetadata(values: AssetDetailsFormValues): Record<str
   // Type-specific fields (all use unified 'sub_type' for the type field)
   switch (values.kind) {
     case AlternativeAssetKind.PROPERTY:
-      if (values.address) metadata.address = values.address;
+      setText("address", values.address);
       if (values.propertyType) metadata.sub_type = values.propertyType;
       break;
 
     case AlternativeAssetKind.VEHICLE:
       if (values.vehicleType) metadata.sub_type = values.vehicleType;
-      if (values.description) metadata.description = values.description;
+      setText("description", values.description);
       break;
 
     case AlternativeAssetKind.COLLECTIBLE:
       if (values.collectibleType) metadata.sub_type = values.collectibleType;
-      if (values.description) metadata.description = values.description;
+      setText("description", values.description);
       break;
 
     case AlternativeAssetKind.PRECIOUS_METAL:
       if (values.metalType) metadata.sub_type = values.metalType;
       if (values.quantity != null) metadata.quantity = values.quantity.toString();
       if (values.unit) metadata.unit = values.unit;
-      if (values.description) metadata.description = values.description;
+      setText("description", values.description);
       break;
 
     case AlternativeAssetKind.LIABILITY: {
@@ -427,7 +437,7 @@ export function formValuesToMetadata(values: AssetDetailsFormValues): Record<str
     }
 
     case AlternativeAssetKind.OTHER:
-      if (values.description) metadata.description = values.description;
+      setText("description", values.description);
       break;
   }
 

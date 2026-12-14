@@ -33,16 +33,14 @@ import {
   toCalendarDateTime,
 } from "@internationalized/date";
 import { NumberParser } from "@internationalized/number";
-import {
-  Button as RacButton,
-  DateInput as DateInputRac,
-  DatePicker as RacDatePicker,
-  Dialog as RacDialog,
-  Group as RacGroup,
-  I18nProvider,
-  Popover as RacPopover,
-  useLocale,
-} from "react-aria-components";
+// Per-component entry points: the react-aria-components index loads every component.
+import { Button as RacButton } from "react-aria-components/Button";
+import { DateInput as DateInputRac } from "react-aria-components/DateField";
+import { DatePicker as RacDatePicker } from "react-aria-components/DatePicker";
+import { Dialog as RacDialog } from "react-aria-components/Dialog";
+import { Group as RacGroup } from "react-aria-components/Group";
+import { I18nProvider, useLocale } from "react-aria-components/I18nProvider";
+import { Popover as RacPopover } from "react-aria-components/Popover";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -53,8 +51,8 @@ import { generateId } from "../../lib/id";
 import { localizeDecimalString, parseDateTimeInTimezone, parseLocalizedDecimalString } from "../../lib/formatting";
 import { cn, isKeyboardEventComposing } from "../../lib/utils";
 import { DataGridCellWrapper } from "./data-grid-cell-wrapper";
-import type { DataGridCellProps, FileCellData, SymbolSearchResult } from "./data-grid-types";
-import { getCellKey, getLineCount } from "./data-grid-utils";
+import type { CustomCellContext, DataGridCellProps, FileCellData, SymbolSearchResult } from "./data-grid-types";
+import { flexRender, getCellKey, getLineCount } from "./data-grid-utils";
 import { useDateFormatting, useLocalizationSettings, useNumberFormatting } from "../formatting-provider";
 
 export function ShortTextCell<TData>({
@@ -3163,6 +3161,83 @@ export function CurrencyCell<TData>({
           </PopoverContent>
         )}
       </Popover>
+    </DataGridCellWrapper>
+  );
+}
+
+/**
+ * A cell the column draws itself. The grid keeps its focus, selection, copy
+ * and clear; the column's `cell` shows the value and, while the cell is
+ * edited, its own editor.
+ */
+export function CustomCell<TData>({
+  cell,
+  tableMeta,
+  rowIndex,
+  columnId,
+  rowHeight,
+  isFocused,
+  isEditing,
+  isSelected,
+  isSearchMatch,
+  isActiveSearchMatch,
+  readOnly,
+  cellState,
+}: DataGridCellProps<TData>) {
+  const cellOpts = cell.column.columnDef.meta?.cell;
+  const isDisabled = cellOpts?.variant === "custom" && !!cellOpts.isDisabled?.(cell.row.original);
+  const effectiveReadOnly = readOnly || isDisabled;
+
+  const onEditingChange = React.useCallback(
+    (editing: boolean) => {
+      if (editing && !effectiveReadOnly) {
+        tableMeta?.onCellEditingStart?.(rowIndex, columnId);
+      } else {
+        tableMeta?.onCellEditingStop?.();
+      }
+    },
+    [tableMeta, rowIndex, columnId, effectiveReadOnly],
+  );
+
+  const onWrapperKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (isEditing && event.key === "Escape") {
+        event.preventDefault();
+        tableMeta?.onCellEditingStop?.();
+      } else if (!isEditing && isFocused && event.key === "Tab") {
+        event.preventDefault();
+        tableMeta?.onCellEditingStop?.({
+          direction: event.shiftKey ? "previous" : "next",
+        });
+      }
+    },
+    [isEditing, isFocused, tableMeta],
+  );
+
+  const context: CustomCellContext<TData> = {
+    ...cell.getContext(),
+    isEditing: isEditing && !effectiveReadOnly,
+    onEditingChange,
+  };
+
+  return (
+    <DataGridCellWrapper<TData>
+      cell={cell}
+      tableMeta={tableMeta}
+      rowIndex={rowIndex}
+      columnId={columnId}
+      rowHeight={rowHeight}
+      isEditing={isEditing}
+      isFocused={isFocused}
+      isSelected={isSelected}
+      isSearchMatch={isSearchMatch}
+      isActiveSearchMatch={isActiveSearchMatch}
+      readOnly={effectiveReadOnly}
+      cellState={cellState}
+      onKeyDown={onWrapperKeyDown}
+      className="relative"
+    >
+      {flexRender(cell.column.columnDef.cell, context)}
     </DataGridCellWrapper>
   );
 }

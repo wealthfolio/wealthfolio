@@ -32,6 +32,14 @@ describe("toLocalTransaction", () => {
     expect(toLocalTransaction(activityWithBoundary(isExternal)).isExternal).toBe(isExternal);
   });
 
+  it("leaves out a note that repeats the description, except on a grouped row", () => {
+    const text = "CARD TESCO 3021";
+    const row = { ...activityWithBoundary(), description: text, comment: text };
+    expect(toLocalTransaction(row)).toMatchObject({ description: text, comment: undefined });
+    expect(toLocalTransaction({ ...row, comment: "Weekly shop" }).comment).toBe("Weekly shop");
+    expect(toLocalTransaction({ ...row, sourceGroupId: "pair" }).comment).toBe(text);
+  });
+
   it("keeps a missing boundary distinct from explicit false", () => {
     expect(toLocalTransaction(activityWithBoundary()).isExternal).toBeUndefined();
   });

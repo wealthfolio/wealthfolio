@@ -55,6 +55,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
           actionButton: isMobile
             ? "!bg-transparent !text-inherit !border-none !p-0 !font-semibold !text-sm !underline !underline-offset-2"
             : undefined,
+          cancelButton: isMobile
+            ? "!bg-transparent !text-inherit !border-none !p-0 !text-sm !underline !underline-offset-2"
+            : undefined,
           closeButton:
             "!absolute !top-2 !end-2 !start-auto !transform-none !border-none" +
             (isMobile ? " !bg-transparent" : ""),

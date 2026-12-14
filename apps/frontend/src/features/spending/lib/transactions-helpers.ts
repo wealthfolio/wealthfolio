@@ -1,3 +1,4 @@
+import { activityTexts } from "@/lib/activity-utils";
 import type { TaxonomyCategory } from "@/lib/types";
 
 import {
@@ -8,10 +9,12 @@ import {
 import type {
   ActivityTaxonomyAssignment,
   CashActivity,
+  CashFlowBucket,
   CurrencyNet,
   NetSummary,
   TransferLinkStatus,
 } from "../types/cash-activity";
+import type { PayeeSummary } from "../types/payee";
 import { formatZonedDateKey } from "./timezone";
 import type { DayGroup } from "@/lib/day-groups";
 
@@ -19,6 +22,16 @@ import type { DayGroup } from "@/lib/day-groups";
 export function stableArr(s: Set<string>): string[] | undefined {
   if (s.size === 0) return undefined;
   return [...s].sort();
+}
+
+/** The buckets the transactions can be filtered by. */
+export const CASH_FLOW_FILTERS = ["spending", "income", "saving"] as const;
+
+/** The known buckets of a `flows` filter; others are ignored. */
+export function cashFlowBuckets(flows: Set<string>): CashFlowBucket[] | undefined {
+  return stableArr(flows)?.filter((flow): flow is CashFlowBucket =>
+    (CASH_FLOW_FILTERS as readonly string[]).includes(flow),
+  );
 }
 
 /** "transaction" / "transactions" given a count. */
@@ -91,11 +104,40 @@ export function isTransferCashActivity(activity: {
   return activityType === "TRANSFER_IN" || activityType === "TRANSFER_OUT";
 }
 
-export function getTransferLinkStatus(activity: CashActivity): TransferLinkStatus | null {
+export function getTransferLinkStatus(
+  activity: Pick<
+    CashActivity,
+    "activityType" | "activityTypeOverride" | "sourceGroupId" | "transferLinkStatus"
+  >,
+): TransferLinkStatus | null {
   if (!isTransferCashActivity(activity)) {
     return null;
   }
   return activity.transferLinkStatus ?? (activity.sourceGroupId ? "linked" : "unlinked");
+}
+
+/**
+ * The texts under a transaction's title: both of them under a payee, else the
+ * user's note when the statement's text is the title and the two differ.
+ */
+export function secondaryTexts(
+  activity: Pick<CashActivity, "description" | "notes">,
+  payee: PayeeSummary | null | undefined,
+): string | null {
+  const { description, note } = activityTexts(activity.description, activity.notes);
+  const texts = payee || description ? [payee && description, note] : [];
+  return texts.filter(Boolean).join(" · ") || null;
+}
+
+/**
+ * A transfer between the user's own accounts has no payee to show or set,
+ * also one into savings.
+ */
+export function hasPayee(
+  activity: Pick<CashActivity, "activityType" | "activityTypeOverride" | "sourceGroupId"> &
+    Partial<Pick<CashActivity, "transferLinkStatus">>,
+): boolean {
+  return getTransferLinkStatus(activity) !== "linked";
 }
 
 export function getTransactionDisplay(

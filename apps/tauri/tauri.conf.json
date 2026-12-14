@@ -41,7 +41,7 @@
   },
   "productName": "Wealthfolio",
   "mainBinaryName": "Wealthfolio",
-  "version": "3.13.1",
+  "version": "3.14.0",
   "identifier": "com.teymz.wealthfolio",
   "plugins": {
     "updater": {

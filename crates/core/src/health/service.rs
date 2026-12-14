@@ -8,7 +8,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use log::{debug, info, warn};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use wealthfolio_portfolio_engine::{activity_same_instant_rank, is_usable_close};
 
@@ -33,7 +33,7 @@ use crate::portfolio::holdings::{HoldingType, HoldingsServiceTrait, IncompleteHo
 use crate::portfolio::net_worth::{NetWorthServiceTrait, StaleAssetInfo};
 use crate::portfolio::snapshot::{
     max_snapshot_read_date, min_supported_snapshot_date, validate_snapshot_read_date,
-    AccountStateSnapshot, HoldingsTimeline, Position, SnapshotServiceTrait,
+    AccountStateSnapshot, HoldingsTimeline, SnapshotServiceTrait,
 };
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationServiceTrait};
 use crate::quotes::QuoteServiceTrait;
@@ -58,6 +58,12 @@ struct CachedStatus {
     cached_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[derive(Default)]
+struct HealthCache {
+    generation: u64,
+    entry: Option<CachedStatus>,
+}
+
 /// Service for running health checks and managing health status.
 pub struct HealthService {
     /// Storage for dismissals
@@ -67,7 +73,7 @@ pub struct HealthService {
     config: RwLock<HealthConfig>,
 
     /// Cached health status
-    cached_status: RwLock<Option<CachedStatus>>,
+    cache: RwLock<HealthCache>,
 
     /// Individual check implementations
     price_check: PriceStalenessCheck,
@@ -118,7 +124,7 @@ impl HealthService {
         Self {
             dismissal_store,
             config: RwLock::new(HealthConfig::default()),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -162,7 +168,7 @@ impl HealthService {
         Self {
             dismissal_store,
             config: RwLock::new(config),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -199,7 +205,9 @@ impl HealthService {
         client_timezone: Option<&str>,
         invalid_transfer_groups: &[InvalidTransferGroupInfo],
     ) -> Result<HealthStatus> {
+        let generation = self.cache.read().await.generation;
         self.run_checks_with_stale_valuations(
+            generation,
             base_currency,
             Some(total_portfolio_value),
             holdings,
@@ -225,6 +233,7 @@ impl HealthService {
     #[allow(clippy::too_many_arguments)]
     async fn run_checks_with_stale_valuations(
         &self,
+        generation: u64,
         base_currency: &str,
         total_portfolio_value: Option<f64>,
         holdings: &[AssetHoldingInfo],
@@ -357,12 +366,15 @@ impl HealthService {
         let mut status = HealthStatus::from_issues(filtered_issues);
         status.dismissed_issues = dismissed_issues;
 
-        // Cache the result
-        let cached = CachedStatus {
-            status: status.clone(),
-            cached_at: Utc::now(),
-        };
-        *self.cached_status.write().await = Some(cached);
+        {
+            let mut cache = self.cache.write().await;
+            if cache.generation == generation {
+                cache.entry = Some(CachedStatus {
+                    status: status.clone(),
+                    cached_at: Utc::now(),
+                });
+            }
+        }
 
         info!(
             "Health check complete: {} issues found (overall severity: {:?})",
@@ -379,7 +391,7 @@ impl HealthService {
     #[allow(clippy::too_many_arguments)]
     pub async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -389,9 +401,14 @@ impl HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
+        // Capture the generation before any reads whose results could be invalidated.
+        let generation = self.cache.read().await.generation;
+        let (base_currency, configured_timezone) = read_settings();
+        let base_currency = base_currency.as_str();
+        let configured_timezone = configured_timezone.as_deref();
+
         // Gather holdings data from all accounts
         let accounts = account_service.get_active_non_archived_accounts()?;
 
@@ -872,6 +889,7 @@ impl HealthService {
 
         // Run checks with gathered data
         self.run_checks_with_stale_valuations(
+            generation,
             base_currency,
             total_portfolio_value,
             &all_holdings,
@@ -2316,8 +2334,11 @@ struct BasisSourceIssue {
     asset_id: String,
     /// The acquiring activity to fix (transactions-tracked only).
     activity_id: Option<String>,
-    /// Date the incomplete basis is observed.
+    /// Date the incomplete basis is observed. For a holdings snapshot position,
+    /// the first holdings entry of the latest stretch that lacks it.
     observed_date: NaiveDate,
+    /// The last holdings entry of that stretch, when it has more than one.
+    last_observed_date: Option<NaiveDate>,
     reason: ValuationIssueReason,
 }
 
@@ -2371,6 +2392,17 @@ async fn valuation_basis_issues_from_snapshots<S: SnapshotHistoryView>(
 /// position with no cost basis. Transaction-tracked accounts are handled at the
 /// source by [`gather_incomplete_basis_trade_activities`], which points at the
 /// exact acquiring activity that lacks a price.
+///
+/// One issue per holding (account and asset), not one per holdings entry: a
+/// holding with no cost in fifty entries is one thing to fix. The issue covers
+/// the holding's latest stretch of entries that lack a cost and carries that
+/// stretch's first and last entry.
+///
+/// The first entry of the stretch is the issue's identity. Adding another entry
+/// to the same stretch keeps it, so a dismissal holds. Losing the cost again
+/// after an entry that had one starts a new stretch, a new identity, and an
+/// issue the earlier dismissal does not cover. An old stretch still counts
+/// after later entries were given a cost.
 fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
     snapshots_by_account: &HashMap<String, S>,
     account_name_map: &HashMap<String, String>,
@@ -2392,9 +2424,11 @@ fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
             .get(account_id)
             .cloned()
             .unwrap_or_else(|| account_id.clone());
+        // Each holdings entry with the assets whose position lacks a cost in it.
+        let mut entries: Vec<(NaiveDate, BTreeSet<String>)> = Vec::new();
         snapshots_by_account[account_id].for_each_source_snapshot(
             &mut |snapshot_date, snapshot| {
-                let mut positions: Vec<&Position> = snapshot
+                let lacking_cost = snapshot
                     .positions
                     .values()
                     .filter(|position| !position.is_alternative && !position.quantity.is_zero())
@@ -2404,21 +2438,42 @@ fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
                             BasisStatus::Unknown | BasisStatus::PartialUnknown
                         )
                     })
+                    .map(|position| position.asset_id.clone())
                     .collect();
-                positions.sort_by(|a, b| a.asset_id.cmp(&b.asset_id));
-
-                for position in positions {
-                    raws.push(BasisSourceIssue {
-                        account_id: account_id.clone(),
-                        account_name: account_name.clone(),
-                        asset_id: position.asset_id.clone(),
-                        activity_id: None,
-                        observed_date: snapshot_date,
-                        reason: ValuationIssueReason::IncompleteBasisSnapshot,
-                    });
-                }
+                entries.push((snapshot_date, lacking_cost));
             },
         );
+        entries.sort_by_key(|(snapshot_date, _)| *snapshot_date);
+
+        // Asset -> first and last entry of its latest stretch. A stretch ends at
+        // an entry where the holding has a cost or is not held, so the next
+        // entry that lacks one starts a new stretch.
+        let mut latest_stretches: BTreeMap<String, (NaiveDate, NaiveDate)> = BTreeMap::new();
+        let mut previous_lacking_cost: Option<&BTreeSet<String>> = None;
+        for (snapshot_date, lacking_cost) in &entries {
+            for asset_id in lacking_cost {
+                let continues = previous_lacking_cost.is_some_and(|prev| prev.contains(asset_id));
+                match latest_stretches.get_mut(asset_id) {
+                    Some((_, last)) if continues => *last = *snapshot_date,
+                    _ => {
+                        latest_stretches.insert(asset_id.clone(), (*snapshot_date, *snapshot_date));
+                    }
+                }
+            }
+            previous_lacking_cost = Some(lacking_cost);
+        }
+
+        for (asset_id, (first, last)) in latest_stretches {
+            raws.push(BasisSourceIssue {
+                account_id: account_id.clone(),
+                account_name: account_name.clone(),
+                asset_id,
+                activity_id: None,
+                observed_date: first,
+                last_observed_date: (last > first).then_some(last),
+                reason: ValuationIssueReason::IncompleteBasisSnapshot,
+            });
+        }
     }
 
     raws
@@ -2464,7 +2519,7 @@ fn basis_source_consistency_issue(
         snapshot_source: None,
         snapshot_min_date: None,
         snapshot_max_date: None,
-        end_date: None,
+        end_date: raw.last_observed_date,
         engine_issue: None,
     }
 }
@@ -2539,7 +2594,7 @@ impl HealthServiceTrait for HealthService {
         // This method requires external data gathering
         // In practice, the caller should use run_checks_with_data instead
         // Return cached status or empty status
-        if let Some(cached) = self.cached_status.read().await.as_ref() {
+        if let Some(cached) = self.cache.read().await.entry.as_ref() {
             return Ok(cached.status.clone());
         }
         Ok(HealthStatus::healthy())
@@ -2584,8 +2639,8 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn get_cached_status(&self) -> Option<HealthStatus> {
-        let cache = self.cached_status.read().await;
-        cache.as_ref().map(|c| {
+        let cache = self.cache.read().await;
+        cache.entry.as_ref().map(|c| {
             let mut status = c.status.clone();
             // Mark as stale if older than 5 minutes
             if Utc::now() - c.cached_at > Duration::minutes(5) {
@@ -2638,7 +2693,9 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn clear_cache(&self) {
-        *self.cached_status.write().await = None;
+        let mut cache = self.cache.write().await;
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.entry = None;
         debug!("Health status cache cleared");
     }
 
@@ -2680,7 +2737,7 @@ impl HealthServiceTrait for HealthService {
 
     async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -2690,12 +2747,11 @@ impl HealthServiceTrait for HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
         HealthService::run_full_checks(
             self,
-            base_currency,
+            read_settings,
             account_service,
             holdings_service,
             quote_service,
@@ -2705,7 +2761,6 @@ impl HealthServiceTrait for HealthService {
             snapshot_service,
             activity_service,
             lot_repository,
-            configured_timezone,
             client_timezone,
         )
         .await
@@ -2826,6 +2881,7 @@ mod tests {
     ) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 8, 12, 0, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -2945,6 +3001,7 @@ mod tests {
     fn sell_activity(id: &str, account_id: &str, asset_id: &str) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 2, 2, 30, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: Some(asset_id.to_string()),
@@ -2984,6 +3041,7 @@ mod tests {
     ) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 1, 2, 30, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: Some(asset_id.to_string()),
@@ -3579,7 +3637,131 @@ mod tests {
         assert_eq!(raws.len(), 1);
         assert_eq!(raws[0].asset_id, "asset_xyz");
         assert_eq!(raws[0].observed_date, first_date);
+        assert!(raws[0].last_observed_date.is_none());
         assert!(raws[0].activity_id.is_none());
+    }
+
+    #[test]
+    fn incomplete_basis_holdings_reports_each_holding_once_with_its_entry_range() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 6, d).unwrap();
+        // `asset_abc` lacks a cost in three holdings entries, `asset_xyz` in one.
+        let entry = |d, with_xyz: bool| {
+            let mut positions = HashMap::from([(
+                "asset_abc".to_string(),
+                position_with_basis_status("acc_hold", "asset_abc", false),
+            )]);
+            if with_xyz {
+                positions.insert(
+                    "asset_xyz".to_string(),
+                    position_with_basis_status("acc_hold", "asset_xyz", false),
+                );
+            }
+            snapshot_with_positions("acc_hold", day(d), positions)
+        };
+        let snapshots_by_account = HashMap::from([(
+            "acc_hold".to_string(),
+            vec![entry(1, false), entry(8, true), entry(15, false)],
+        )]);
+        let account_names = HashMap::from([("acc_hold".to_string(), "Manual".to_string())]);
+        let account_tracking = HashMap::from([("acc_hold".to_string(), TrackingMode::Holdings)]);
+
+        let raws = basis_source_issues_from_snapshots(
+            &snapshots_by_account,
+            &account_names,
+            &account_tracking,
+        );
+
+        assert_eq!(raws.len(), 2);
+        assert_eq!(raws[0].asset_id, "asset_abc");
+        assert_eq!(raws[0].observed_date, day(1));
+        assert_eq!(raws[0].last_observed_date, Some(day(15)));
+        assert_eq!(raws[1].asset_id, "asset_xyz");
+        assert_eq!(raws[1].observed_date, day(8));
+        assert_eq!(raws[1].last_observed_date, None);
+
+        // The range reaches the issue, and so its diagnostic; the record id
+        // keeps the stretch's first entry, so it stays put as entries are added.
+        let issues: Vec<_> = raws
+            .into_iter()
+            .map(|raw| basis_source_consistency_issue(raw, &HashMap::new()))
+            .collect();
+        assert_eq!(issues[0].record_id, "basis:acc_hold:asset_abc:2026-06-01");
+        assert_eq!(issues[0].activity_date, Some(day(1)));
+        assert_eq!(issues[0].end_date, Some(day(15)));
+        assert_eq!(issues[1].end_date, None);
+    }
+
+    #[test]
+    fn incomplete_basis_holdings_reopens_when_cost_goes_missing_again() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 6, d).unwrap();
+        let entry = |d, has_cost: bool| {
+            snapshot_with_positions(
+                "acc_hold",
+                day(d),
+                HashMap::from([(
+                    "asset_xyz".to_string(),
+                    position_with_basis_status("acc_hold", "asset_xyz", has_cost),
+                )]),
+            )
+        };
+        // The Health issue a set of holdings entries produces, as dismissals see it.
+        let health_issue = |entries: Vec<AccountStateSnapshot>| {
+            let raws = basis_source_issues_from_snapshots(
+                &HashMap::from([("acc_hold".to_string(), entries)]),
+                &HashMap::from([("acc_hold".to_string(), "Manual".to_string())]),
+                &HashMap::from([("acc_hold".to_string(), TrackingMode::Holdings)]),
+            );
+            assert_eq!(raws.len(), 1, "one issue per holding");
+            let issue =
+                basis_source_consistency_issue(raws.into_iter().next().unwrap(), &HashMap::new());
+            let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+            DataConsistencyCheck::new()
+                .analyze(&[issue], &ctx)
+                .remove(0)
+        };
+        let identity = |issue: &HealthIssue| (issue.id.clone(), issue.data_hash.clone());
+        let range = |issue: &HealthIssue| {
+            let diagnostic = &issue.diagnostics.as_ref().expect("diagnostics")[0];
+            (diagnostic.date.clone(), diagnostic.date_range.clone())
+        };
+
+        // An old entry lacks a cost; a later one has it. This is what gets dismissed.
+        let dismissed = health_issue(vec![entry(1, false), entry(8, true)]);
+        assert_eq!(range(&dismissed), (Some("2026-06-01".to_string()), None));
+
+        // A newer entry lacks a cost again: a new stretch, so the dismissal no
+        // longer covers it and the issue points at the entry that started it.
+        let recurred = health_issue(vec![entry(1, false), entry(8, true), entry(15, false)]);
+        assert_ne!(identity(&recurred), identity(&dismissed));
+        assert_eq!(range(&recurred), (Some("2026-06-15".to_string()), None));
+
+        // The same stretch growing by an entry is still the same issue.
+        let grown = health_issue(vec![
+            entry(1, false),
+            entry(8, true),
+            entry(15, false),
+            entry(22, false),
+        ]);
+        assert_eq!(identity(&grown), identity(&recurred));
+        assert_eq!(
+            range(&grown),
+            (
+                Some("2026-06-15".to_string()),
+                Some(crate::health::HealthDateRange::new(
+                    "2026-06-15",
+                    "2026-06-22"
+                ))
+            )
+        );
+
+        // Once the newer entries are given a cost, the old stretch is what is
+        // left, under the identity that was dismissed.
+        let old_only = health_issue(vec![entry(1, false), entry(8, true), entry(15, true)]);
+        assert_eq!(identity(&old_only), identity(&dismissed));
+
+        // The entries are read in date order whatever order they arrive in.
+        let shuffled = health_issue(vec![entry(15, false), entry(1, false), entry(8, true)]);
+        assert_eq!(identity(&shuffled), identity(&recurred));
     }
 
     #[test]
@@ -4533,6 +4715,7 @@ mod tests {
                     last_error: None,
                     market_value: 100_000.0,
                     has_synced_before: true,
+                    turned_off_provider: None,
                 }],
                 &ctx,
             ));
@@ -4838,8 +5021,10 @@ mod tests {
         service: &HealthService,
         stale_valuations: &[StaleAssetInfo],
     ) -> Vec<HealthIssue> {
+        let generation = service.cache.read().await.generation;
         service
             .run_checks_with_stale_valuations(
+                generation,
                 "USD",
                 Some(0.0),
                 &[],

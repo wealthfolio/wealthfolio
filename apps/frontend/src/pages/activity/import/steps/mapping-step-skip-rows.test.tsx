@@ -15,6 +15,7 @@ import {
   useImportContext,
 } from "../context";
 import { createDefaultActivityMapping } from "../utils/default-activity-template";
+import { ACTIVITY_SKIP } from "../utils/draft-utils";
 import { MappingStepUnified } from "./mapping-step-unified";
 
 vi.mock("@/adapters", () => ({
@@ -23,7 +24,10 @@ vi.mock("@/adapters", () => ({
   saveImportTemplate: vi.fn(),
   saveAccountImportMapping: vi.fn(),
   deleteImportTemplate: vi.fn(),
-  parseCsv: vi.fn(),
+  parseStatement: vi.fn(),
+  isTauri: false,
+  isWeb: true,
+  getPlatform: vi.fn(),
 }));
 vi.mock("@/components/account-selector", () => ({
   AccountSelector: () => <div data-testid="account-selector" />,
@@ -55,8 +59,16 @@ function Harness({ csvHeaders, csvRows }: { csvHeaders: string[]; csvRows: strin
           [ImportFormat.SYMBOL]: "Security",
           [ImportFormat.QUANTITY]: "Quantity",
           [ImportFormat.UNIT_PRICE]: "Price",
+          ...(csvHeaders.includes("Fallback Account")
+            ? { [ImportFormat.ACCOUNT]: ["Account", "Fallback Account"] }
+            : {}),
         },
-        activityMappings: { [ActivityType.BUY]: ["BUY"], [ActivityType.SELL]: ["SELL"] },
+        activityMappings: {
+          [ActivityType.BUY]: ["BUY"],
+          [ActivityType.SELL]: ["SELL"],
+          [ACTIVITY_SKIP]: ["NOTE"],
+        },
+        accountMappings: { Known: "account-1" },
         symbolMappings: { "FUND A DIRECT GROWTH": "0P0000TEST" },
       }),
     );
@@ -77,11 +89,11 @@ function Harness({ csvHeaders, csvRows }: { csvHeaders: string[]; csvRows: strin
   ) : null;
 }
 
-function renderMapping(csvHeaders = headers, csvRows = rows) {
+function renderMapping(csvHeaders = headers, csvRows = rows, accountId = "account-1") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <ImportProvider initialAccountId="account-1">
+      <ImportProvider initialAccountId={accountId}>
         <Harness csvHeaders={csvHeaders} csvRows={csvRows} />
       </ImportProvider>
     </QueryClientProvider>,
@@ -118,6 +130,39 @@ describe("skipping rows in the mapping step", { timeout: 15_000 }, () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("omits accounts from rows whose activity type is mapped to Skip", async () => {
+    renderMapping(
+      [...headers, "Account", "Fallback Account"],
+      [
+        ["2026-10-01", "BUY", "AAPL", "1", "10", "", "Known"],
+        ["2026-10-02", "NOTE", "", "", "", "", "Old Brokerage"],
+      ],
+    );
+
+    const accountsLabel = await screen.findByText("Accounts");
+    const accountsCard = within(accountsLabel.closest<HTMLElement>('[role="alert"]')!);
+    expect(accountsCard.getByText("1 of 1 mapped")).toBeInTheDocument();
+  });
+
+  it("omits blank accounts from ignored rows in the phone account picker", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    const user = renderMapping(
+      [...headers, "Account", "Fallback Account"],
+      [
+        ["2026-10-01", "BUY", "AAPL", "1", "10", "", "Known"],
+        ["2026-10-02", "NOTE", "", "", "", "", ""],
+      ],
+      "",
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^Accounts/ }));
+    const accountsSheet = await screen.findByRole("dialog", { name: "Accounts" });
+    expect(within(accountsSheet).getByRole("combobox", { name: "Known" })).toBeInTheDocument();
+    expect(
+      within(accountsSheet).queryByRole("combobox", { name: "Rows without an account" }),
+    ).not.toBeInTheDocument();
   });
 
   it("unticks every row matching a filter, so the unmapped symbol no longer blocks", async () => {

@@ -158,6 +158,12 @@
       "title_many": "Problèmes de synchronisation pour {{count}} actifs",
       "message": "Certains actifs ont des difficultés à synchroniser leurs cours. Cela peut se résoudre automatiquement."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} est désactivé pour {{symbol}}",
+      "title_other": "{{provider}} est désactivé pour {{count}} actifs",
+      "title_many": "{{provider}} est désactivé pour {{count}} actifs",
+      "message": "La synchronisation des cours a échoué. Le fournisseur préféré, {{provider}}, est actuellement désactivé. Activez-le via « Ajouter un fournisseur » dans les paramètres Données de marché, puis réessayez."
+    },
     "transfer_incomplete": {
       "title_one": "Transfert incomplet détecté",
       "title_other": "{{count}} transferts incomplets détectés",

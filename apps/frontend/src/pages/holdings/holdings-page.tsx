@@ -207,6 +207,7 @@ export const HoldingsPage = () => {
       kind: apiKindToAlternativeAssetKind(holding.kind),
       currency: holding.currency,
       metadata: holding.metadata,
+      notes: holding.notes,
     };
     setEditAsset(assetForSheet);
   }, []);
@@ -555,6 +556,7 @@ export const HoldingsPage = () => {
               visibilityFilters={effectiveVisibilityFilters}
               setVisibilityFilters={handleVisibilityFiltersChange}
               showClosedPositions={showClosedPositions}
+              showRealizedPnl
               hasHiddenPositions={hasHiddenInvestmentPositions}
               toolbarActions={
                 isMobileViewport && currentTab === "investments" ? (

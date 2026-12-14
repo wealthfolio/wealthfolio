@@ -133,6 +133,11 @@
       "title_other": "資産{{count}}件の同期に問題があります",
       "message": "一部の資産で価格の同期に問題が発生しています。自動的に解消される場合があります。"
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{symbol}}の優先プロバイダー{{provider}}がオフです",
+      "title_other": "資産{{count}}件の優先プロバイダー{{provider}}がオフです",
+      "message": "価格の同期に失敗しました。優先プロバイダーの{{provider}}は現在オフになっています。市場データ設定の「プロバイダーを追加」からオンにして、もう一度お試しください。"
+    },
     "transfer_incomplete": {
       "title_one": "不完全な振替が見つかりました",
       "title_other": "不完全な振替が{{count}}件見つかりました",

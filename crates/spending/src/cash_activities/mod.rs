@@ -7,11 +7,12 @@ pub mod service;
 pub mod traits;
 
 pub use model::{
-    CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-    CashActivitySortField, CashActivityStatusFilter, SortDirection, SpendingContext,
+    AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+    CashActivitySearchRequest, CashActivitySearchResponse, CashActivitySortField,
+    CashActivityStatusFilter, PayeeSuggestion, PayeeUsage, SortDirection, SpendingContext,
 };
 pub use service::CashActivityService;
-pub use traits::CashActivityServiceTrait;
+pub use traits::{set_activity_payees, CashActivityServiceTrait};
 
 /// The activity_type values considered spending activities by the spending module.
 pub const CASH_ACTIVITY_TYPES: &[&str] = &[

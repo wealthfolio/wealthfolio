@@ -1,11 +1,12 @@
 /**
- * "When & where" stage of the insights page. Composes the heatmap, the events
- * timeline (desktop) / calendar (phone), and the rich event detail panel.
+ * "When & where" stage of the insights page. Composes the heatmap, the top
+ * payees, the events timeline (desktop) / calendar (phone), and the rich event
+ * detail panel.
  *
  * All math lives in hooks (`useEventChartData`, `useEventsAggregate`,
  * `useBaselinePace`, `useMonthCalendar`). This file is orchestration only.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button, Icons } from "@wealthfolio/ui";
@@ -46,6 +47,8 @@ export interface WhenWhereStageProps {
   onNextWindow: () => void;
   /** Fired when a heatmap cell is clicked. Weekday is Mon=0..Sun=6, hours are [start, end). */
   onHeatmapCellClick?: (weekday: number, startHour: number, endHour: number) => void;
+  /** Where the money went, between when and the events: most people tag no events. */
+  payees?: ReactNode;
 }
 
 export function WhenWhereStage({
@@ -66,6 +69,7 @@ export function WhenWhereStage({
   onPrevWindow,
   onNextWindow,
   onHeatmapCellClick,
+  payees,
 }: WhenWhereStageProps) {
   // Derived: user's pick wins if it's still in the list; otherwise fall back to
   // the first event. Avoids the prop-mirror useEffect pattern.
@@ -95,6 +99,7 @@ export function WhenWhereStage({
         timezone={timezone}
         onCellClick={onHeatmapCellClick}
       />
+      {payees}
       <div className="flex flex-col gap-4">
         {/* Error: backend query failed — surface explicitly. Without this branch,
             the empty CTA below would mask the failure. */}

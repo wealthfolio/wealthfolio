@@ -7,7 +7,6 @@ pub mod ai_providers;
 pub mod allocation_targets;
 pub mod alternative_assets;
 pub mod asset;
-pub mod asset_logo;
 #[cfg(feature = "connect-sync")]
 pub mod brokers_sync;
 pub mod cloud_backups;
@@ -17,10 +16,12 @@ pub mod database;
 pub mod device_enroll_service;
 #[cfg(feature = "device-sync")]
 pub mod device_sync;
+pub mod entity_image;
 pub mod error;
 pub mod fire;
 pub mod goal;
 pub mod health;
+pub mod institutions;
 pub mod limits;
 pub mod market_data;
 pub mod mcp;

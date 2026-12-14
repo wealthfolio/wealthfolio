@@ -1,4 +1,4 @@
-import { assetLogoRegistry, type AssetLogoRegistry } from "@/lib/asset-logo-registry";
+import { entityImageRegistry, type EntityImageRegistry } from "@/lib/entity-image-registry";
 import { normalizeTickerLogoSymbol, resolveTickerLogoFilenames } from "@wealthfolio/ui";
 
 export {
@@ -26,7 +26,7 @@ export class TickerLogoAssetBridge {
   constructor(
     private readonly fetchAsset: typeof fetch = fetch,
     private readonly maxEntries = DEFAULT_CACHE_SIZE,
-    private readonly registry: AssetLogoRegistry = assetLogoRegistry,
+    private readonly registry: EntityImageRegistry = entityImageRegistry,
   ) {}
 
   load(symbol: unknown, exchangeMic?: unknown, instrumentType?: unknown): Promise<Blob | null> {

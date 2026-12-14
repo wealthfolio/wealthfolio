@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   refetchCurrent: vi.fn(),
   reportQuery: vi.fn(),
   chartRows: [] as Record<string, unknown>[],
+  toReviewPeriod: {},
+  recentProps: {} as Record<string, unknown>,
 }));
 
 function report(year: number, outflow: number): MonthlyReport {
@@ -52,7 +54,10 @@ vi.mock("../hooks/use-spending-report", () => ({
 vi.mock("../hooks/use-budget", () => ({ useBudget: () => ({ data: undefined }) }));
 vi.mock("../hooks/use-cash-activities", () => ({
   useCashActivities: () => ({ data: [] }),
-  useUncategorizedCount: () => ({ data: 0 }),
+  useToReviewCount: (startDate: string, endDate: string) => {
+    mocks.toReviewPeriod = { startDate, endDate };
+    return { data: 3 };
+  },
 }));
 vi.mock("../hooks/use-categorization-rules", () => ({
   useCategorizationRules: () => ({ data: [], isLoading: false }),
@@ -61,7 +66,12 @@ vi.mock("@/pages/dashboard/balance", () => ({ default: () => null }));
 vi.mock("./budget-line-chart-card", () => ({ BudgetLineChartCard: () => null }));
 vi.mock("./cash-flow-strip", () => ({ CashFlowStrip: () => null }));
 vi.mock("./events-card", () => ({ EventsCard: () => null }));
-vi.mock("./recent-activity-card", () => ({ RecentActivityCard: () => null }));
+vi.mock("./recent-activity-card", () => ({
+  RecentActivityCard: (props: Record<string, unknown>) => {
+    mocks.recentProps = props;
+    return null;
+  },
+}));
 vi.mock("./spending-delta-line", () => ({ SpendingDeltaLine: () => null }));
 vi.mock("./spending-period-toggle", () => ({ SpendingPeriodSelector: () => null }));
 vi.mock("recharts", async (importOriginal) => ({
@@ -133,6 +143,21 @@ it("shows both amounts and their difference, and opens the prior bucket's exact 
   expect(screen.getByTestId("location")).toHaveTextContent(
     "/activities?tab=spending&from=2024-01-01&to=2024-01-31",
   );
+});
+
+it("counts and links what to review in the period shown", () => {
+  setup();
+  expect(mocks.reportQuery.mock.calls.map(([request]) => request)).toContainEqual(
+    expect.objectContaining(mocks.toReviewPeriod),
+  );
+  expect(mocks.toReviewPeriod).toMatchObject({
+    startDate: expect.stringMatching(/^2025-01-01/),
+    endDate: expect.stringMatching(/^2025-12-31/),
+  });
+  expect(mocks.recentProps).toMatchObject({
+    toReviewCount: 3,
+    toReviewHref: "/activities?tab=spending&status=to_review&from=2025-01-01&to=2025-12-31",
+  });
 });
 
 it("masks selected, prior and difference amounts when balances are hidden", () => {

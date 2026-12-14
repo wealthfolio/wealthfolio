@@ -29,6 +29,7 @@ vi.mock("../fields", async () => {
   return {
     AccountSelect: () => null,
     DatePicker: () => null,
+    DescriptionInput: () => null,
     NotesInput: () => null,
     AdvancedOptionsSection: () => null,
     FormSection: ({

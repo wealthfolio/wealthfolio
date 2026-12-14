@@ -21,6 +21,7 @@ struct MixedComponent {
     account: AccountId,
     tracking: TrackingMode,
     history: Vec<DailyValuation>,
+    opening: Opening,
 }
 
 struct ComponentMetrics {
@@ -52,7 +53,7 @@ pub(super) fn component_gain_and_capital(
     flows: &[PeriodFlow],
     tracking: TrackingMode,
     is_all_time: bool,
-    baseline: Baseline,
+    opening: Opening,
     amount: Option<Decimal>,
 ) -> (Option<Decimal>, Option<Decimal>) {
     // Like a single account's return, a component's gain needs both endpoints
@@ -72,7 +73,6 @@ pub(super) fn component_gain_and_capital(
         return (amount.filter(|_| capital.is_some()), capital);
     }
     let holdings = tracking == TrackingMode::Holdings;
-    let opening = Opening::for_baseline(holdings, baseline);
     match dietz_points(history, flows, holdings, opening)
         .ok()
         .and_then(|points| points.last().copied())
@@ -101,10 +101,14 @@ pub(super) fn mixed_scope_performance(
     let base = inputs.base();
     let components: Vec<MixedComponent> = scope
         .iter()
-        .map(|account| MixedComponent {
-            account: account.clone(),
-            tracking: inputs.tracking(account),
-            history: inputs.measured_history(account, window),
+        .map(|account| {
+            let (history, opening) = inputs.measured_history(account, window);
+            MixedComponent {
+                account: account.clone(),
+                tracking: inputs.tracking(account),
+                history,
+                opening,
+            }
         })
         .collect();
 
@@ -182,17 +186,19 @@ pub(super) fn mixed_scope_performance(
                 false,
                 window.start,
                 baseline,
+                component.opening,
                 false,
                 component_profile,
                 inputs.account_is_base(&component.account),
                 base,
+                inputs.risk_free,
             );
             component_result.scope = component.account.as_str().to_string();
             // The bounded series measures changes from the opening close; it
             // cannot represent a gain measured from inception.
             series_unavailable |= baseline == Baseline::Inception;
             if component_profile == MeasureProfile::Dashboard {
-                apply_dashboard_amount(&mut component_result, history, false, baseline);
+                apply_dashboard_amount(&mut component_result, history, false, component.opening);
             } else {
                 finalize_attribution(
                     inputs,
@@ -214,18 +220,13 @@ pub(super) fn mixed_scope_performance(
 
         let holdings = component.tracking == TrackingMode::Holdings;
         let flows = period_flows(history);
-        let baseline = inputs.attribution_baseline(
-            holdings,
-            window.start,
-            std::slice::from_ref(&component.account),
-        );
         let (gain, capital) = if amount.is_some() {
             component_gain_and_capital(
                 history,
                 &flows,
                 component.tracking,
                 is_all_time,
-                baseline,
+                component.opening,
                 amount,
             )
         } else {
@@ -239,7 +240,7 @@ pub(super) fn mixed_scope_performance(
             gain,
             capital,
             holdings,
-            amounts: period_amounts(history, &flows, holdings, is_all_time, baseline),
+            amounts: period_amounts(history, &flows, holdings, is_all_time, component.opening),
             contributes_to_scope,
             basis_status,
             attribution,

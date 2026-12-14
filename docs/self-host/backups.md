@@ -29,9 +29,9 @@ manager, separately from the exported file.
 
 When an existing database has pending Diesel migrations, Wealthfolio saves one
 verified snapshot before running the whole batch. A release with several
-migrations still creates one snapshot per attempt. Fresh installations and
-databases already up to date do not create an automatic backup. Backup failure
-stops the upgrade before any migration runs.
+migrations still creates one snapshot. Fresh installations and databases already
+up to date do not create an automatic backup. Backup failure stops the upgrade
+before any migration runs.
 
 These snapshots appear as **Before database upgrade** in the backup list. Native
 desktop and mobile store them under the app data directory's `backups/`, even
@@ -40,11 +40,12 @@ each profile's database; a bare `app.db` uses the current directory. Backups are
 kept until manually deleted.
 
 Failed upgrades retain their snapshot and report its location. Relaunch retries
-the remaining migrations using Diesel's normal history tracking and can create
-another snapshot. Earlier successful migrations can already be committed. Stop a
-failing supervisor restart loop: repeated attempts can accumulate snapshots
-until free space prevents another backup. There is no automatic rollback or
-additional upgrade-state file.
+the remaining migrations using Diesel's normal history tracking. Earlier
+successful migrations can already be committed. A retry of the same batch on the
+same database reuses the first snapshot, so the reported location stays the
+pre-upgrade copy; a new snapshot is made only if that file no longer opens. A
+later release with new migrations gets its own snapshot. There is no automatic
+rollback or additional upgrade-state file.
 
 Snapshots retain the encryption they had when created. In particular, an
 automatic snapshot created before `db encrypt` remains **unencrypted** after

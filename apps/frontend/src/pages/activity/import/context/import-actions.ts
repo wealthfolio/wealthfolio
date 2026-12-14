@@ -1,4 +1,9 @@
-import type { ImportMappingData, ImportTemplateScope } from "@/lib/types";
+import type {
+  ImportMappingData,
+  ImportTemplateScope,
+  ParsedStatement,
+  StatementFormat,
+} from "@/lib/types";
 import type {
   DraftActivity,
   ImportAction,
@@ -19,6 +24,13 @@ export function setFile(file: File): ImportAction {
 }
 
 /**
+ * Record the typed format the parse reported for the file (null for CSV).
+ */
+export function setStatementFormat(format: StatementFormat | null): ImportAction {
+  return { type: "SET_STATEMENT_FORMAT", payload: format };
+}
+
+/**
  * Set the target account ID for the import.
  */
 export function setAccountId(accountId: string): ImportAction {
@@ -34,10 +46,33 @@ export function setParseConfig(config: Partial<ParseConfig>): ImportAction {
 }
 
 /**
- * Set parsed CSV data (headers and rows).
+ * Set parsed CSV data (headers and rows), and the built-in importers that
+ * recognize the file.
  */
-export function setParsedData(headers: string[], rows: string[][]): ImportAction {
-  return { type: "SET_PARSED_DATA", payload: { headers, rows } };
+export function setParsedData(
+  headers: string[],
+  rows: string[][],
+  detectedImporters: string[] = [],
+): ImportAction {
+  return { type: "SET_PARSED_DATA", payload: { headers, rows, detectedImporters } };
+}
+
+/**
+ * Set what parsing the file returned: its table, the built-in importers that
+ * recognize it, the importer source's other export it is, if any, and a typed
+ * statement's accounts.
+ */
+export function setParsedResult(
+  result: Pick<
+    ParsedStatement,
+    "headers" | "rows" | "detectedImporters" | "unsupportedStatement" | "statementAccounts"
+  >,
+): ImportAction {
+  const { headers, rows, detectedImporters, unsupportedStatement, statementAccounts } = result;
+  return {
+    type: "SET_PARSED_DATA",
+    payload: { headers, rows, detectedImporters, unsupportedStatement, statementAccounts },
+  };
 }
 
 /**
@@ -223,13 +258,15 @@ export function setIsValidating(value: boolean): ImportAction {
 }
 
 /**
- * Track the template currently applied in the mapping step.
+ * Track the template currently applied in the mapping step. `automatic` marks
+ * an importer picked for the file rather than by the user.
  */
 export function setSelectedTemplate(
   id: string | null,
   scope: ImportTemplateScope | null,
+  automatic = false,
 ): ImportAction {
-  return { type: "SET_SELECTED_TEMPLATE", payload: { id, scope } };
+  return { type: "SET_SELECTED_TEMPLATE", payload: { id, scope, automatic } };
 }
 
 /**

@@ -100,6 +100,28 @@ fn normalize_expands_accounts_group_to_cash_balances() {
 }
 
 #[test]
+fn normalize_expands_allocation_group_to_allocation_drift() {
+    let tools = normalize_tools_allowlist(Some(vec!["get_asset_allocation".to_string()])).unwrap();
+    assert!(tools.contains(&"get_allocation_drift".to_string()));
+}
+
+#[test]
+fn normalize_expands_allocation_group_to_allocation_targets() {
+    let tools = normalize_tools_allowlist(Some(vec!["get_asset_allocation".to_string()])).unwrap();
+    assert!(tools.contains(&"get_allocation_targets".to_string()));
+}
+
+#[test]
+fn default_allowlist_includes_allocation_target_tools() {
+    for tool in ["get_allocation_drift", "get_allocation_targets"] {
+        assert!(
+            DEFAULT_TOOLS_ALLOWLIST.contains(&tool),
+            "DEFAULT_TOOLS_ALLOWLIST missing read-only tool {tool}",
+        );
+    }
+}
+
+#[test]
 fn normalize_expands_full_data_set_to_health_status() {
     let tools = normalize_tools_allowlist(Some(vec![
         "get_accounts".to_string(),
@@ -128,10 +150,15 @@ fn default_allowlist_includes_spending_read_tools() {
         "get_spending_report",
         "get_spending_insight",
         "get_event_spending_summaries",
+        "list_payees",
+        "get_recurring_payments",
+        "prepare_payee_change",
+        "prepare_transaction_payees",
+        "prepare_recurring_payment_change",
     ] {
         assert!(
             DEFAULT_TOOLS_ALLOWLIST.contains(&tool),
-            "DEFAULT_TOOLS_ALLOWLIST missing Spending read tool {tool}",
+            "DEFAULT_TOOLS_ALLOWLIST missing Spending tool {tool}",
         );
     }
 }
@@ -152,11 +179,73 @@ fn normalize_never_grants_spending_to_a_saved_allowlist() {
     ]))
     .unwrap();
     assert!(
-        !tools
-            .iter()
-            .any(|tool| tool.contains("spending") || tool == "get_budget"),
+        !tools.iter().any(|tool| tool.contains("spending")
+            || tool == "get_budget"
+            || tool == "list_payees"
+            || tool == "get_recurring_payments"
+            || tool.starts_with("prepare_payee")
+            || tool == "prepare_transaction_payees"
+            || tool == "prepare_recurring_payment_change"),
         "{tools:?}",
     );
+}
+
+#[test]
+fn normalize_adds_payee_tools_only_to_the_whole_spending_group() {
+    let group: Vec<String> = [
+        "get_spending_context",
+        "search_spending_transactions",
+        "get_budget",
+        "list_spending_events",
+        "get_spending_report",
+        "get_spending_insight",
+        "get_event_spending_summaries",
+    ]
+    .map(String::from)
+    .to_vec();
+    let tools = normalize_tools_allowlist(Some(group.clone())).unwrap();
+    assert!(tools.contains(&"list_payees".to_string()));
+    assert!(tools.contains(&"get_recurring_payments".to_string()));
+    // Settings saved before the payee reads gain the reviews too.
+    assert!(tools.contains(&"prepare_payee_change".to_string()));
+
+    let partial =
+        normalize_tools_allowlist(Some(vec!["get_spending_insight".to_string()])).unwrap();
+    assert_eq!(partial, ["get_spending_insight"]);
+}
+
+#[test]
+fn normalize_adds_spending_reviews_only_to_the_whole_spending_group() {
+    let group: Vec<String> = [
+        "get_spending_context",
+        "search_spending_transactions",
+        "get_budget",
+        "list_spending_events",
+        "get_spending_report",
+        "get_spending_insight",
+        "get_event_spending_summaries",
+        "list_payees",
+        "get_recurring_payments",
+    ]
+    .map(String::from)
+    .to_vec();
+    let tools = normalize_tools_allowlist(Some(group)).unwrap();
+    for tool in [
+        "prepare_payee_change",
+        "prepare_transaction_payees",
+        "prepare_recurring_payment_change",
+    ] {
+        assert!(tools.contains(&tool.to_string()), "{tool}");
+    }
+
+    // The payee reads without the rest of the group were picked by hand: the
+    // list gains nothing.
+    let partial = normalize_tools_allowlist(Some(vec![
+        "list_payees".to_string(),
+        "get_recurring_payments".to_string(),
+    ]))
+    .unwrap();
+    assert_eq!(partial, ["list_payees", "get_recurring_payments"]);
 }
 
 #[test]

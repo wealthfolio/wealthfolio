@@ -37,7 +37,8 @@ use wealthfolio_core::taxonomies::{
 };
 use wealthfolio_spending::activity_splits::ActivitySplit;
 use wealthfolio_spending::cash_activities::model::CashFlowBucket;
-use wealthfolio_spending::cash_activities::CashActivity;
+use wealthfolio_spending::cash_activities::{CashActivity, SpendingContext};
+use wealthfolio_spending::payees::{Payee, PayeeDirectory, PayeeSummary};
 
 /// A JSON snapshot with sorted keys. wealthfolio-ai enables serde_json's
 /// `preserve_order`, so keys would otherwise follow insertion order.
@@ -675,6 +676,7 @@ fn fixture_cash_activity(
         .unwrap_or_default();
     CashActivity {
         activity: Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -708,6 +710,11 @@ fn fixture_cash_activity(
         assignments,
         splits: Vec::new(),
         event_id: None,
+        payee: None,
+        imported_payee: None,
+        payee_by_hand: false,
+        payee_link: None,
+        suggested_payee_name: None,
         transfer_link_status: None,
         // Matches the -12.50 posted withdrawal above. Unused by the parity
         // assertions, but the fixture should not claim a movement the activity
@@ -740,6 +747,9 @@ fn categorization_env() -> Arc<MockEnvironment> {
         assignments: vec![],
     });
     env.cash_activity_service = Arc::new(MockCashActivityService {
+        payees: Default::default(),
+        context: Default::default(),
+        usage: Vec::new(),
         items: vec![
             fixture_cash_activity(
                 "cash-a",
@@ -789,6 +799,8 @@ async fn incompatible_savings_rule_does_not_hide_compatible_rule_proposals() {
             priority,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
@@ -813,6 +825,135 @@ async fn incompatible_savings_rule_does_not_hide_compatible_rule_proposals() {
     assert_eq!(state.proposals[0].category_id, "cat-coffee");
     assert_eq!(state.proposals[0].source, "rule");
     assert!(state.unproposed.is_empty());
+}
+
+/// The assistant picks rules as a run does: one that only sets a payee hides
+/// no category rule, and one that matches a payee compares the payees shown,
+/// so a merged one matches and one that is gone matches nothing.
+#[tokio::test]
+async fn rule_proposals_follow_the_payees_shown() {
+    use wealthfolio_agent_tools::tools::categorization_context::{
+        compute_categorization_state, CategorizationFilters,
+    };
+    use wealthfolio_spending::categorization_rules::{CategorizationRule, RuleMatchType};
+    use wealthfolio_spending::payees::{Payee, PayeeDirectory, PayeeMerge, PayeeSummary};
+
+    let payee = |id: &str| Payee {
+        id: id.to_string(),
+        name: id.to_string(),
+        normalized_name: id.to_string(),
+        brand_key: None,
+        icon: None,
+        color: None,
+        created_at: Default::default(),
+        updated_at: Default::default(),
+    };
+    let directory = PayeeDirectory::new(
+        vec![payee("cafe"), payee("old-cafe")],
+        &[PayeeMerge {
+            source_id: "old-cafe".to_string(),
+            target_id: "cafe".to_string(),
+        }],
+    );
+    let rule = |id: &str, priority: i32| -> CategorizationRule {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "pattern": "COFFEE", "matchType": "contains",
+            "taxonomyId": "spending_categories", "categoryId": "cat-coffee",
+            "priority": priority, "isGlobal": true, "presetModified": false,
+            "createdAt": "2026-01-01T00:00:00", "updatedAt": "2026-01-01T00:00:00"
+        }))
+        .expect("rule fixture")
+    };
+
+    for tested in ["cafe", "old-cafe", "gone"] {
+        for only_sets in ["cafe", "old-cafe", "gone"] {
+            let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
+            let mut row =
+                fixture_cash_activity("cash-a", "acc-1", "2024-06-15T00:00:00Z", "COFFEE", None);
+            row.payee = Some(PayeeSummary::from(&payee("cafe")));
+            env.cash_activity_service = Arc::new(MockCashActivityService {
+                context: Default::default(),
+                items: vec![row],
+                payees: directory.clone(),
+                usage: Vec::new(),
+            });
+            let mut sets = rule("sets", 50);
+            sets.taxonomy_id = None;
+            sets.category_id = None;
+            sets.payee_id = Some(only_sets.to_string());
+            let mut matches = rule("matches", 10);
+            matches.match_type = RuleMatchType::Payee;
+            matches.match_payee_id = Some(tested.to_string());
+            env.categorization_rules_service = Arc::new(MockCategorizationRulesService {
+                rules: vec![sets, matches, rule("text", 1)],
+            });
+
+            let filters = CategorizationFilters {
+                activity_ids: Some(vec!["cash-a".to_string()]),
+                ..Default::default()
+            };
+            let state = compute_categorization_state(&env, filters).await.unwrap();
+            let winner = if tested == "gone" { "text" } else { "matches" };
+            assert_eq!(state.proposals.len(), 1);
+            assert_eq!(
+                state.proposals[0].explanation,
+                format!("Matched rule \"{winner}\"."),
+                "matches {tested}, sets {only_sets}"
+            );
+        }
+    }
+}
+
+/// While Spending is off, the rule list names no payees.
+#[tokio::test]
+async fn rule_list_names_payees_only_while_spending_is_on() {
+    use wealthfolio_agent_tools::tools::categorization_rules::ListCategorizationRules;
+    use wealthfolio_spending::categorization_rules::CategorizationRule;
+
+    let cafe = Payee {
+        id: "cafe".to_string(),
+        name: "Corner Cafe".to_string(),
+        normalized_name: "corner cafe".to_string(),
+        brand_key: None,
+        icon: None,
+        color: None,
+        created_at: Default::default(),
+        updated_at: Default::default(),
+    };
+    let rule: CategorizationRule = serde_json::from_value(serde_json::json!({
+        "id": "r-1", "name": "Coffee", "pattern": "COFFEE", "matchType": "contains",
+        "payeeId": "cafe", "priority": 10, "isGlobal": true, "presetModified": false,
+        "createdAt": "2026-01-01T00:00:00", "updatedAt": "2026-01-01T00:00:00"
+    }))
+    .expect("rule fixture");
+
+    for enabled in [true, false] {
+        let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
+        env.cash_activity_service = Arc::new(MockCashActivityService {
+            context: SpendingContext {
+                enabled,
+                ..Default::default()
+            },
+            items: vec![],
+            usage: Vec::new(),
+            payees: PayeeDirectory::new(vec![cafe.clone()], &[]),
+        });
+        env.categorization_rules_service = Arc::new(MockCategorizationRulesService {
+            rules: vec![rule.clone()],
+        });
+        let listed = call_json_dyn(
+            ListCategorizationRules,
+            Arc::new(env),
+            serde_json::json!({}),
+        )
+        .await;
+        let name = &listed["ok"]["rules"][0]["payeeName"];
+        if enabled {
+            assert_eq!(name, "Corner Cafe");
+        } else {
+            assert!(name.is_null(), "payee name while Spending is off: {name}");
+        }
+    }
 }
 
 output_test_dyn_env!(
@@ -843,6 +984,9 @@ enum Row {
 fn categorization_env_with(rows: &[(&str, Row)]) -> Arc<MockEnvironment> {
     let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
     env.cash_activity_service = Arc::new(MockCashActivityService {
+        payees: Default::default(),
+        context: Default::default(),
+        usage: Vec::new(),
         items: rows
             .iter()
             .map(|(id, kind)| {
@@ -1015,7 +1159,7 @@ async fn full_batch_of_split_rows_is_not_called_empty() {
 #[tokio::test]
 async fn no_matching_rows_still_return_the_configured_categories() {
     let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
-    env.cash_activity_service = Arc::new(MockCashActivityService { items: Vec::new() });
+    env.cash_activity_service = Arc::new(MockCashActivityService::default());
     let env = Arc::new(env);
     for result in [
         call_json_dyn(
@@ -1031,6 +1175,87 @@ async fn no_matching_rows_still_return_the_configured_categories() {
             result["ok"]["taxonomies"][0]["taxonomyId"], "spending_categories",
             "{result}"
         );
+    }
+}
+
+fn corner_cafe() -> Payee {
+    Payee {
+        id: "p-cafe".into(),
+        name: "Corner Cafe".into(),
+        normalized_name: "corner cafe".into(),
+        brand_key: None,
+        icon: None,
+        color: None,
+        created_at: Default::default(),
+        updated_at: Default::default(),
+    }
+}
+
+/// A name its source gave is not the payee: the user may have cleared it, or
+/// deleted the payee. The model still gets the name, as what it is.
+#[tokio::test]
+async fn an_imported_name_is_not_given_as_the_payee() {
+    for (payee, shown) in [
+        (
+            Some(PayeeSummary::from(&corner_cafe())),
+            Some("Corner Cafe"),
+        ),
+        (None, None),
+    ] {
+        let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
+        // The names differ, so the second row does not categorize the first.
+        let items = [
+            ("ALPHA SHOP", None),
+            ("BETA STORE", Some(("spending_categories", "cat-food"))),
+        ]
+        .map(|(name, category)| {
+            let day = "2024-06-15T00:00:00Z";
+            let mut row = fixture_cash_activity(name, "acc-1", day, "", category);
+            row.payee = payee.clone();
+            row.imported_payee = Some(name.to_string());
+            row
+        });
+        env.cash_activity_service = Arc::new(MockCashActivityService {
+            items: items.to_vec(),
+            ..Default::default()
+        });
+        let args = serde_json::json!({});
+        let result = call_json_dyn(ListCategorizationContext, Arc::new(env), args).await;
+        for (row, name) in [
+            (&result["ok"]["unproposed"][0], "ALPHA SHOP"),
+            (&result["ok"]["examples"][0], "BETA STORE"),
+        ] {
+            let imported = shown.is_none().then_some(name);
+            assert_eq!(
+                (row["payee"].as_str(), row["importedPayee"].as_str()),
+                (shown, imported),
+                "{result}"
+            );
+        }
+    }
+}
+
+/// The payees are part of Spending, so none is listed while it is off.
+#[tokio::test]
+async fn payees_are_listed_only_while_spending_is_on() {
+    for enabled in [true, false] {
+        let mut env = Arc::into_inner(categorization_env()).expect("only fixture owner");
+        env.cash_activity_service = Arc::new(MockCashActivityService {
+            payees: PayeeDirectory::new(vec![corner_cafe()], &[]),
+            context: SpendingContext {
+                enabled,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let args = serde_json::json!({});
+        let result = call_json_dyn(ListCategorizationContext, Arc::new(env), args).await;
+        let expected = match enabled {
+            true => serde_json::json!([{ "id": "p-cafe", "name": "Corner Cafe" }]),
+            false => serde_json::json!([]),
+        };
+        assert_eq!(result["ok"]["payees"], expected, "{result}");
+        assert_eq!(result["ok"]["payeeCount"], usize::from(enabled));
     }
 }
 

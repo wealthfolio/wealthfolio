@@ -133,6 +133,11 @@
       "title_other": "자산 {{count}}개의 동기화 문제",
       "message": "일부 자산에서 가격 동기화에 문제가 있습니다. 자동으로 해결될 수 있습니다."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{symbol}}의 우선 제공자 {{provider}}이(가) 꺼져 있습니다",
+      "title_other": "자산 {{count}}개의 우선 제공자 {{provider}}이(가) 꺼져 있습니다",
+      "message": "가격 동기화에 실패했습니다. 우선 제공자 {{provider}}이(가) 현재 꺼져 있습니다. 시세 데이터 설정의 '제공자 추가'에서 켠 후 다시 시도하세요."
+    },
     "transfer_incomplete": {
       "title_one": "불완전한 이체 발견",
       "title_other": "불완전한 이체 {{count}}건 발견",

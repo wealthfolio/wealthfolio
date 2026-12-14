@@ -88,14 +88,14 @@
   },
   "empty": {
     "no_activity_title": "아직 거래 내역이 없습니다",
-    "no_activity_desc": "첫 거래를 추가하거나 CSV 파일에서 거래 내역을 가져와 시작하세요.",
+    "no_activity_desc": "첫 거래를 추가하거나 CSV 또는 Excel 파일에서 거래 내역을 가져와 시작하세요.",
     "no_holdings_title": "아직 보유 종목이 없습니다",
-    "no_holdings_manual_desc": "현재 보유 종목의 스냅샷을 추가하거나 CSV 파일에서 가져와 시작하세요.",
+    "no_holdings_manual_desc": "현재 보유 종목의 스냅샷을 추가하거나 CSV 또는 Excel 파일에서 가져와 시작하세요.",
     "no_holdings_synced_desc": "연결된 계좌에서 보유 종목이 동기화됩니다.",
-    "no_holdings_default_desc": "첫 거래를 추가하거나 CSV 파일에서 기존 보유 종목을 빠르게 가져와 시작하세요."
+    "no_holdings_default_desc": "첫 거래를 추가하거나 CSV 또는 Excel 파일에서 기존 보유 종목을 빠르게 가져와 시작하세요."
   },
   "actions_add_transaction": "거래 추가",
-  "actions_import_csv": "CSV에서 가져오기",
+  "actions_import_csv": "파일에서 가져오기",
   "actions_add_holdings": "보유 종목 추가",
   "actions_update_holdings": "보유 종목 수정",
   "balance_label": "잔액",
@@ -148,7 +148,7 @@
   "action_group_manage": "관리",
   "action_group_transactions": "거래",
   "action_group_activity": "활동",
-  "action_import_csv": "CSV 가져오기",
+  "action_import_csv": "파일에서 가져오기",
   "action_recalculate_history": "기록 재계산",
   "action_record_transaction": "거래 기록",
   "action_transfer_holdings": "보유 종목 이전",

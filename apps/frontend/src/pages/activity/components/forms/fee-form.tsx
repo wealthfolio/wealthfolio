@@ -18,6 +18,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   type AccountSelectOption,
 } from "./fields";
@@ -47,6 +48,7 @@ export const createFeeFormSchema = (t?: TFunction) =>
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     // Advanced options
     currency: z
       .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
@@ -164,6 +166,7 @@ export function FeeForm({
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

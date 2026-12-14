@@ -1,7 +1,5 @@
-import { PORTFOLIO_SCOPE_ID } from "@/lib/constants";
+import { LEGACY_PORTFOLIO_ACCOUNT_ID, PORTFOLIO_SCOPE_ID } from "@/lib/constants";
 import type { TrackedItem } from "@/lib/types";
-
-const LEGACY_PORTFOLIO_ACCOUNT_ID = "TOTAL";
 
 export const ALL_PORTFOLIO_ITEM: TrackedItem = {
   id: PORTFOLIO_SCOPE_ID,

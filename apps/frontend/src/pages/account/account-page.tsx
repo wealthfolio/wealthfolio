@@ -4,7 +4,6 @@ import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { getContributionLimit, getSnapshots, searchActivities } from "@/adapters";
 import { HistoryChart } from "@/components/history-chart";
 import { ReturnPercent } from "@/components/return-percent";
-import type { HistoryChartMarkerTone } from "@/components/history-chart-marker";
 import { activityMarkerLabel, activityMarkerTone } from "@/pages/asset/asset-history-markers";
 import type { ActivityDetails } from "@/lib/types";
 import {
@@ -26,6 +25,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
   buttonVariants,
+  type HistoryChartMarkerTone,
 } from "@wealthfolio/ui";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -371,6 +371,7 @@ const AccountPage = () => {
           label: acc.name,
           currency: acc.currency,
           accountType: acc.accountType,
+          platformId: acc.platformId,
           restrictionLevel: getActivityRestrictionLevel(acc),
         })),
     [accounts],
@@ -703,6 +704,7 @@ const AccountPage = () => {
         handleDelete={handleActivityDelete}
         onDuplicate={handleActivityDuplicate}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}
@@ -726,6 +728,7 @@ const AccountPage = () => {
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}

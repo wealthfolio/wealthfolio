@@ -12,6 +12,7 @@ use wealthfolio_core::{
         AccountServiceTrait, TrackingMode,
     },
     portfolio::{
+        holdings::RealizedSales,
         income::IncomeSummary,
         performance::{
             calculate_performance_summary_batch_for_accounts, empty_performance_metrics,
@@ -557,6 +558,35 @@ async fn get_income_summary(
     Ok(Json(items))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RealizedSalesBody {
+    filter: AccountScope,
+    start_date: Option<String>,
+    end_date: Option<String>,
+}
+
+/// The sales in an account scope after `startDate` up to and including
+/// `endDate`, the convention performance periods use.
+async fn get_realized_sales(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<RealizedSalesBody>,
+) -> ApiResult<Json<RealizedSales>> {
+    let start = parse_date_optional(body.start_date, "startDate")?;
+    let end = parse_date_optional(body.end_date, "endDate")?;
+    let scope = resolve_performance_scope_accounts(&state, &body.filter)?;
+    let sales = state
+        .holdings_service
+        .get_realized_sales(
+            &scope.account_ids,
+            &scope.resolved.base_currency,
+            start,
+            end,
+        )
+        .await?;
+    Ok(Json(sales))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
@@ -566,6 +596,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/performance/history", post(calculate_performance_history))
         .route("/performance/summary", post(calculate_performance_summary))
         .route("/performance/summaries", post(get_performance_summaries))
+        .route("/performance/realized-sales", post(get_realized_sales))
         .route("/income/summary", get(get_income_summary_for_account))
         .route("/income/summary/query", post(get_income_summary))
 }

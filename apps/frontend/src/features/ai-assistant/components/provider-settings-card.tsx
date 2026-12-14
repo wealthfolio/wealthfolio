@@ -1,5 +1,6 @@
 import { ExternalLink } from "@/components/external-link";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
+import { getAiProviderDescription } from "@/lib/provider-labels";
 import type { ConnectionField } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -112,6 +113,11 @@ const DATA_ACCESS_OPTIONS = [
       "get_spending_report",
       "get_spending_insight",
       "get_event_spending_summaries",
+      "list_payees",
+      "get_recurring_payments",
+      "prepare_payee_change",
+      "prepare_transaction_payees",
+      "prepare_recurring_payment_change",
     ],
     labelKey: "ai:providerSettings.dataAccess.spendingLabel",
     descriptionKey: "ai:providerSettings.dataAccess.spendingDescription",
@@ -132,7 +138,7 @@ const DATA_ACCESS_OPTIONS = [
     descriptionKey: "ai:providerSettings.dataAccess.goalsDescription",
   },
   {
-    toolIds: ["get_asset_allocation"],
+    toolIds: ["get_asset_allocation", "get_allocation_drift", "get_allocation_targets"],
     labelKey: "ai:providerSettings.dataAccess.allocationLabel",
     descriptionKey: "ai:providerSettings.dataAccess.allocationDescription",
   },
@@ -397,7 +403,7 @@ export function ProviderSettingsCard({
               )}
             </>
           }
-          meta={provider.description}
+          meta={getAiProviderDescription(t, provider.id, provider.description)}
           actions={
             <>
               <CollapsibleTrigger

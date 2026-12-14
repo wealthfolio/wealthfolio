@@ -405,6 +405,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         label: account.name,
         currency: account.currency,
         accountType: account.accountType,
+        platformId: account.platformId,
         group: account.group,
         restrictionLevel: getActivityRestrictionLevel(account),
       }));
@@ -423,6 +424,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
@@ -806,6 +808,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -845,6 +848,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}

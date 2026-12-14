@@ -679,14 +679,16 @@ const TickerSearchInput = forwardRef<HTMLButtonElement, SearchProps>(
           </Popover>
         )}
 
-        {/* Custom Asset Creation Dialog */}
-        <CreateCustomAssetDialog
-          open={customAssetDialogOpen}
-          onOpenChange={setCustomAssetDialogOpen}
-          onAssetCreated={handleCustomAssetCreated}
-          defaultSymbol={searchQuery.trim()}
-          defaultCurrency={defaultCurrency}
-        />
+        {/* Mounted only while open: import steps render a search on every row. */}
+        {customAssetDialogOpen && (
+          <CreateCustomAssetDialog
+            open={customAssetDialogOpen}
+            onOpenChange={setCustomAssetDialogOpen}
+            onAssetCreated={handleCustomAssetCreated}
+            defaultSymbol={searchQuery.trim()}
+            defaultCurrency={defaultCurrency}
+          />
+        )}
       </>
     );
   },

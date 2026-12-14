@@ -25,6 +25,18 @@ describe("validateTickerSymbol", () => {
     expect(validateTickerSymbol("bad symbol")).toBe(false);
     expect(validateTickerSymbol("Some Company Inc.")).toBe(false);
   });
+
+  it("accepts Yahoo futures and FX pairs", () => {
+    for (const symbol of ["GC=F", "CL=F", "EURUSD=X", "BRL=X"]) {
+      expect(validateTickerSymbol(symbol)).toBe(true);
+    }
+  });
+
+  it("rejects other uses of =", () => {
+    for (const symbol of ["=SUM(A1)", "A=B=C", "GC=", "=F"]) {
+      expect(validateTickerSymbol(symbol)).toBe(false);
+    }
+  });
 });
 
 describe("isinFallbackSymbol", () => {
@@ -37,6 +49,7 @@ describe("isinFallbackSymbol", () => {
 
   it("keeps a symbol that passes the symbol check", () => {
     expect(isinFallbackSymbol("AAPL", "US0378331005")).toBeUndefined();
+    expect(isinFallbackSymbol("GC=F", "US0378331005")).toBeUndefined();
     expect(isinFallbackSymbol("US0378331005", "US0378331005")).toBeUndefined();
   });
 

@@ -51,6 +51,8 @@ export interface BrokerConnection {
   updated_at?: string;
   status?: string;
   name?: string;
+  /** What the cloud knows this brokerage cannot provide, as short phrases. */
+  known_limitations?: string[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

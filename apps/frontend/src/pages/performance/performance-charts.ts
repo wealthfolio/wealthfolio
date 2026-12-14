@@ -7,21 +7,30 @@ export const MAX_PERFORMANCE_CHARTS = 5;
 /** The first chart keeps the page's original saved selection. */
 export const PRIMARY_CHART_ID = "primary";
 
-/** A comparison chart, or one account's or portfolio's monthly returns. */
-export type PerformanceCardKind = "comparison" | "monthly";
+/** A comparison chart, or one account's or portfolio's monthly returns or realized gains. */
+export type PerformanceCardKind = "comparison" | "monthly" | "realized";
+
+/** The kinds that show one account or portfolio. */
+export function isSingleItemKind(kind: PerformanceCardKind | undefined): boolean {
+  return kind === "monthly" || kind === "realized";
+}
 
 export interface PerformanceChartConfig {
   id: string;
-  /** A monthly card has one account or portfolio. */
+  /** A monthly or realized gains card has one account or portfolio. */
   items: TrackedItem[];
   selectedItemId: string | null;
   /** Missing means a comparison chart. */
   kind?: PerformanceCardKind;
 }
 
-/** The cards after the first on a page that has none saved: All Portfolio's monthly returns. */
+/**
+ * The cards after the first on a page that has none saved: All Portfolio's
+ * monthly returns and realized gains.
+ */
 export const DEFAULT_EXTRA_CHARTS: PerformanceChartConfig[] = [
   { id: "monthly-returns", kind: "monthly", items: [ALL_PORTFOLIO_ITEM], selectedItemId: null },
+  { id: "realized-gains", kind: "realized", items: [ALL_PORTFOLIO_ITEM], selectedItemId: null },
 ];
 
 export function newPerformanceChartId(): string {
@@ -35,8 +44,9 @@ export function addPerformanceChart(
   kind: PerformanceCardKind = "comparison",
 ): PerformanceChartConfig[] {
   if (charts.length >= MAX_PERFORMANCE_CHARTS || items.length === 0) return charts;
-  const card = { id, items: kind === "monthly" ? items.slice(0, 1) : items, selectedItemId: null };
-  return [...charts, kind === "monthly" ? { ...card, kind } : card];
+  const single = isSingleItemKind(kind);
+  const card = { id, items: single ? items.slice(0, 1) : items, selectedItemId: null };
+  return [...charts, single ? { ...card, kind } : card];
 }
 
 export function duplicatePerformanceChart(

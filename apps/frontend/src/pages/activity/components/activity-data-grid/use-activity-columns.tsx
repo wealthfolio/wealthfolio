@@ -460,7 +460,15 @@ export function useActivityColumns({
       },
 
       // === Notes + actions ===
-      // 14. Comment
+      // 14. The statement's text
+      {
+        accessorKey: "description",
+        header: t("activity:datagrid.column.description"),
+        size: 220,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
+      // 15. Comment
       {
         accessorKey: "comment",
         header: t("activity:datagrid.column.comment"),

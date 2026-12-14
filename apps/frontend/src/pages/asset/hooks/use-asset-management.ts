@@ -52,7 +52,7 @@ export const useAssetManagement = () => {
     },
     onSuccess: (asset) => {
       invalidateCaches(asset.id);
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_LOGO_INDEX] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ENTITY_IMAGE_INDEX] });
       toast({
         title: i18n.t("common:notifications.security_updated"),
         description: i18n.t("common:notifications.changes_saved_successfully"),
@@ -73,7 +73,7 @@ export const useAssetManagement = () => {
     mutationFn: (assetId: string) => deleteAsset(assetId),
     onSuccess: (_, assetId) => {
       invalidateCaches(assetId);
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_LOGO_INDEX] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ENTITY_IMAGE_INDEX] });
       toast({
         title: i18n.t("common:notifications.security_deleted"),
         description: i18n.t("common:notifications.the_security_has_been_removed"),

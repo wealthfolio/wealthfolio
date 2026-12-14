@@ -28,10 +28,11 @@ async fn late_startup_failure_releases_database_users() {
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch(
-            "DROP TABLE asset_logos;
-         DELETE FROM __diesel_schema_migrations WHERE version='20260902000001';",
-        )
+        .execute_batch(&format!(
+            "{}
+             DELETE FROM __diesel_schema_migrations WHERE version='20261129000002';",
+            include_str!("../../../crates/storage-sqlite/migrations/2026-11-29-000002_entity_images/down.sql")
+        ))
         .unwrap();
 
     let error = match build_state(&config).await {
@@ -49,7 +50,7 @@ async fn late_startup_failure_releases_database_users() {
     access
         .connect_rusqlite()
         .unwrap()
-        .prepare("SELECT * FROM asset_logos")
+        .prepare("SELECT * FROM entity_images")
         .unwrap();
     assert!(build_state(&config).await.is_err());
     assert_eq!(

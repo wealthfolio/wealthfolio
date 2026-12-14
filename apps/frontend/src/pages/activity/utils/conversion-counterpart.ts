@@ -92,6 +92,7 @@ export async function buildConversionDuplicate(
         quantity: row.quantity,
         currency: row.currency,
         comment: row.notes,
+        description: row.description,
         asset: row.assetId ? { id: row.assetId } : undefined,
       }) satisfies ActivityCreate,
   );

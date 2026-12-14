@@ -40,8 +40,8 @@ import {
 } from "@wealthfolio/ui";
 
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
+import { activityTexts } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Activity } from "@/lib/types";
 import { formatDateISO, parseLocalDate } from "@/lib/utils";
 import { requiredError } from "@/lib/zod-errors";
 
@@ -51,6 +51,8 @@ import {
   useEventTypes,
   useSpendingEventMutations,
 } from "../hooks/use-spending-events";
+import { hasPayee } from "../lib/transactions-helpers";
+import type { CashActivity } from "../types/cash-activity";
 import type { NewSpendingEvent, SpendingEvent } from "../types/event";
 import type { EventDialogPrefill } from "./event-dialog-provider";
 
@@ -201,7 +203,7 @@ export function EventFormDialog({
   });
   const activeOverrides = overrides.key === rangeKey ? overrides.map : {};
 
-  const isCandidateSelected = (c: Activity): boolean =>
+  const isCandidateSelected = (c: CashActivity): boolean =>
     Object.prototype.hasOwnProperty.call(activeOverrides, c.id)
       ? activeOverrides[c.id]
       : !c.eventId; // default ON for untagged, OFF for already-tagged
@@ -622,9 +624,9 @@ export function EventFormDialog({
 }
 
 interface SuggestedTransactionsProps {
-  candidates: Activity[];
+  candidates: CashActivity[];
   isFetching: boolean;
-  isSelected: (c: Activity) => boolean;
+  isSelected: (c: CashActivity) => boolean;
   onToggle: (id: string, value: boolean) => void;
   onSelectAll: () => void;
   onClearAll: () => void;
@@ -693,6 +695,8 @@ function SuggestedTransactions({
       <ul className="max-h-52 divide-y overflow-y-auto">
         {candidates.map((c) => {
           const checked = isSelected(c);
+          const payee = hasPayee(c) ? c.payee : null;
+          const texts = activityTexts(c.description, c.notes);
           const amt = c.amount ? Number(c.amount) : 0;
           const date = new Date(c.activityDate);
           const dateLabel = isNaN(date.getTime())
@@ -713,7 +717,7 @@ function SuggestedTransactions({
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="text-foreground min-w-0 truncate text-xs">
-                      {c.notes || c.activityType}
+                      {payee?.name ?? texts.description ?? texts.note ?? c.activityType}
                     </span>
                     {c.eventId && checked && (
                       <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground shrink-0 rounded border px-1 py-px tracking-wide uppercase">

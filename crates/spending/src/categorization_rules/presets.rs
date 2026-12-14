@@ -185,6 +185,8 @@ mod tests {
                 priority: rule.priority,
                 is_global: true,
                 account_id: None,
+                payee_id: None,
+                match_payee_id: None,
                 preset_id: Some(preset_id.to_string()),
                 preset_rule_key: None,
                 preset_version: None,

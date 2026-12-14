@@ -18,16 +18,18 @@ import type {
   PlansResponse,
   UserInfo,
 } from "@/features/wealthfolio-connect/types";
-import type { Account, Platform } from "@/lib/types";
+import type { Account } from "@/lib/types";
 import type {
   BackendEnableSyncResult,
   BackendRestoreOperation,
   BackendSyncBackgroundEngineResult,
   BackendSyncCycleResult,
+  BackendSyncDiagnosticReport,
   BackendSyncEngineStatusResult,
   BackendSyncPairingSourceStatusResult,
   BackendSyncSnapshotUploadResult,
   BackendSyncStateResult,
+  BackendSyncUnresolvedActionResult,
   ImportRunsRequest,
   PostLoginBootstrapResult,
 } from "../types";
@@ -48,10 +50,6 @@ export async function postLoginBootstrap(): Promise<PostLoginBootstrapResult> {
 
 export async function getSyncedAccounts(): Promise<Account[]> {
   return invoke<Account[]>("get_synced_accounts");
-}
-
-export async function getPlatforms(): Promise<Platform[]> {
-  return invoke<Platform[]>("get_platforms");
 }
 
 export async function listBrokerConnections(): Promise<BrokerConnection[]> {
@@ -136,6 +134,24 @@ export const deviceSyncCancelSnapshotUpload =
   async (): Promise<BackendSyncBackgroundEngineResult> => {
     return invoke<BackendSyncBackgroundEngineResult>("device_sync_cancel_snapshot_upload");
   };
+
+export const setDeviceSyncPaused = async (
+  paused: boolean,
+): Promise<BackendSyncEngineStatusResult> => {
+  return invoke<BackendSyncEngineStatusResult>("device_sync_set_paused", { paused });
+};
+
+export const retryDeviceSyncUnresolved = async (): Promise<BackendSyncUnresolvedActionResult> => {
+  return invoke<BackendSyncUnresolvedActionResult>("device_sync_retry_unresolved");
+};
+
+export const dismissDeviceSyncUnresolved = async (): Promise<number> => {
+  return invoke<number>("device_sync_dismiss_unresolved");
+};
+
+export const getDeviceSyncReport = async (): Promise<BackendSyncDiagnosticReport> => {
+  return invoke<BackendSyncDiagnosticReport>("device_sync_get_report");
+};
 
 // Device Management Commands
 export const getDevice = async (deviceId?: string): Promise<Device> => {

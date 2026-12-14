@@ -32,10 +32,13 @@ impl AssetRepository {
     pub fn get_by_id_impl(&self, asset_id: &str) -> Result<Asset> {
         let mut conn = get_connection(&self.pool)?;
 
+        // `get_result`, not `first`: the id is the primary key, and `first`
+        // adds a bound `LIMIT ?` that makes SQLite re-prepare the cached
+        // statement on every call. Import checks call this once per row.
         let result = assets::table
             .select(AssetDB::as_select())
             .find(asset_id)
-            .first::<AssetDB>(&mut conn)
+            .get_result::<AssetDB>(&mut conn)
             .map_err(StorageError::from)?;
 
         Ok(result.into())
@@ -664,6 +667,22 @@ mod tests {
             .select(assets::is_active)
             .first(conn)
             .expect("asset active flag")
+    }
+
+    /// Callers tell a missing asset from a failed read by the error kind.
+    #[tokio::test]
+    async fn get_by_id_loads_an_asset_and_reports_a_missing_one_as_not_found() {
+        let (pool, writer, _dir) = setup_db();
+        insert_asset(&mut get_connection(&pool).expect("conn"), "asset-1");
+        let repo = AssetRepository::new(pool, writer);
+
+        assert_eq!(repo.get_by_id("asset-1").expect("load asset").id, "asset-1");
+        assert!(matches!(
+            repo.get_by_id("missing"),
+            Err(Error::Database(
+                wealthfolio_core::errors::DatabaseError::NotFound(_)
+            ))
+        ));
     }
 
     #[tokio::test]

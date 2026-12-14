@@ -276,9 +276,10 @@ impl AgentHook for WealthfolioStreamHook {
             let hits = *count;
 
             if hits > MAX_DUPLICATE_CALLS {
+                // Arguments carry payees, ids and amounts: never log them.
                 warn!(
-                    "Duplicate tool-call guard tripped: {}({}) called {} times",
-                    tool_name, args, hits
+                    "Duplicate tool-call guard tripped: {} called {} times",
+                    tool_name, hits
                 );
                 let reason = match state.tool_result_cache.get(&key) {
                     Some(cached) => format!(
@@ -296,8 +297,8 @@ impl AgentHook for WealthfolioStreamHook {
             }
 
             debug!(
-                "Tool call allowed: {}({}) [hit {}/{}]",
-                tool_name, args, hits, MAX_DUPLICATE_CALLS
+                "Tool call allowed: {} [hit {}/{}]",
+                tool_name, hits, MAX_DUPLICATE_CALLS
             );
             DispatchAction::Proceed
         }

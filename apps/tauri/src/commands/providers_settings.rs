@@ -1,4 +1,5 @@
 use crate::profiles::ProfileAccess;
+use wealthfolio_core::health::HealthServiceTrait;
 use wealthfolio_core::quotes::service::ProviderInfo;
 
 use super::error::CommandResult;
@@ -23,5 +24,7 @@ pub async fn update_market_data_provider_settings(
         .quote_service
         .update_provider_settings(&provider_id, priority, enabled)
         .await?;
+    // Health names turned-off preferred providers.
+    context.health_service().clear_cache().await;
     Ok(())
 }

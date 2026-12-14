@@ -42,6 +42,10 @@ pub trait CategorizationRulesServiceTrait: Send + Sync {
         category_resolver: &std::collections::HashMap<String, (String, String)>,
     ) -> Result<super::presets::ImportPresetResult>;
     async fn remove_preset(&self, preset_id: &str) -> Result<super::presets::RemovePresetResult>;
+
+    /// Categorizes transactions whose payee the user just changed. A failure
+    /// is logged and the payee change stands. The default does nothing.
+    async fn categorize_by_payee(&self, _activity_ids: &[String]) {}
 }
 
 #[async_trait]
@@ -95,6 +99,10 @@ impl CategorizationRulesServiceTrait for CategorizationRulesService {
 
     async fn rerun_all(&self, account_ids: &[String], only_uncategorized: bool) -> Result<usize> {
         CategorizationRulesService::rerun_all(self, account_ids, only_uncategorized).await
+    }
+
+    async fn categorize_by_payee(&self, activity_ids: &[String]) {
+        CategorizationRulesService::categorize_by_payee(self, activity_ids).await
     }
 }
 

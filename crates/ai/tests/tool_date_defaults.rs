@@ -409,3 +409,73 @@ async fn performance_settings_errors_reach_assistant_and_mcp() {
     assert!(assistant_error.to_string().contains("settings unavailable"));
     assert_eq!(settings.reads.load(Ordering::SeqCst), 2);
 }
+
+/// A period outside the schema's enum, such as the app's 5Y preset, must not
+/// come back as an all-time return the model would label with that period.
+#[tokio::test]
+async fn unknown_performance_periods_are_rejected_before_reading_settings() {
+    let (mut env, settings) = fixture("UTC", false);
+    let services = Arc::get_mut(&mut env).unwrap();
+    services.performance_service = Arc::new(DateEchoPerformanceService);
+    services.account_service = Arc::new(MockAccountService {
+        accounts: vec![Account {
+            id: "investment".into(),
+            account_type: "SECURITIES".into(),
+            currency: "USD".into(),
+            is_active: true,
+            ..Account::default()
+        }],
+    });
+    for period in ["5Y", "1D", "1W", "QTD", "last year", ""] {
+        let args = serde_json::json!({ "period": period });
+        let error = GetPerformance
+            .call(env.clone(), args.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, AgentToolError::InvalidInput(message)
+                if message.contains("1M, 3M, 6M, YTD, 1Y or ALL")),
+            "{period:?}: {error}"
+        );
+        let assistant_error = RigAgentTool::new(Arc::new(GetPerformance), env.clone())
+            .call(args)
+            .await
+            .unwrap_err();
+        assert!(
+            assistant_error
+                .to_string()
+                .contains("1M, 3M, 6M, YTD, 1Y or ALL"),
+            "{period:?}: {assistant_error}"
+        );
+    }
+    assert_eq!(settings.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn performance_periods_ignore_case() {
+    let (mut env, _) = fixture("UTC", false);
+    let services = Arc::get_mut(&mut env).unwrap();
+    services.performance_service = Arc::new(DateEchoPerformanceService);
+    services.account_service = Arc::new(MockAccountService {
+        accounts: vec![Account {
+            id: "investment".into(),
+            account_type: "SECURITIES".into(),
+            currency: "USD".into(),
+            is_active: true,
+            ..Account::default()
+        }],
+    });
+    let output = GetPerformance
+        .call(env, serde_json::json!({ "period": "ytd" }))
+        .await
+        .unwrap()
+        .content;
+    let end =
+        NaiveDate::parse_from_str(output["periodEndDate"].as_str().unwrap(), "%Y-%m-%d").unwrap();
+    assert_eq!(
+        output["periodStartDate"],
+        NaiveDate::from_ymd_opt(end.year(), 1, 1)
+            .unwrap()
+            .to_string()
+    );
+}

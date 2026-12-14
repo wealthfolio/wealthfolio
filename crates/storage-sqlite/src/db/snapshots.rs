@@ -3,6 +3,7 @@
 use super::{DbAccess, DbEncryptionKey};
 use anyhow::{ensure, Context};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
@@ -63,6 +64,10 @@ pub(super) fn is_current_filename(name: &str) -> bool {
 }
 
 pub fn new_path(root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
+    path_with_id(root, reason, uuid::Uuid::new_v4().simple().to_string())
+}
+
+fn path_with_id(root: &str, reason: SnapshotReason, id: String) -> anyhow::Result<PathBuf> {
     let directory = Path::new(root).join("backups");
     fs::create_dir_all(&directory)?;
     #[cfg(unix)]
@@ -71,8 +76,98 @@ pub fn new_path(root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
         "wealthfolio_backup_{}_{}_{}.db",
         chrono::Local::now().format("%Y%m%d_%H%M%S"),
         reason.label(),
-        uuid::Uuid::new_v4().simple()
+        id
     )))
+}
+
+// A before-migration snapshot's id starts with the newest migration of its
+// batch and a tag of the database path, so a retry of that batch on that
+// database can find it. The name keeps the format that earlier releases list
+// and restore.
+fn migration_id_prefix(access: &DbAccess, batch: &str) -> anyhow::Result<String> {
+    ensure!(
+        !batch.is_empty() && batch.len() <= 16 && batch.bytes().all(|b| b.is_ascii_digit()),
+        "Unexpected migration version"
+    );
+    // The resolved path: one spelling can name different files, and the same
+    // file can be named in several ways.
+    let database = fs::canonicalize(access.path())?;
+    let database = Sha256::digest(database.as_os_str().as_encoded_bytes());
+    Ok(format!("{batch}{}", hex::encode(&database[..4])))
+}
+
+/// The oldest before-migration snapshot of this database's pending batch that
+/// opens with this database's key, if any.
+pub fn find_before_migration(
+    access: &DbAccess,
+    root: &str,
+    batch: &str,
+) -> anyhow::Result<Option<PathBuf>> {
+    let marker = format!(
+        "_{}_{}",
+        SnapshotReason::BeforeMigration.label(),
+        migration_id_prefix(access, batch)?
+    );
+    let directory = Path::new(root).join("backups");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut names = vec![];
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if super::is_valid_backup_filename(&name)
+            && name.contains(&marker)
+            && entry.file_type()?.is_file()
+        {
+            names.push(name);
+        }
+    }
+    names.sort();
+    for name in names {
+        let path = directory.join(name);
+        // A pre-migration copy has migration history; an empty file opens
+        // as an empty database but has none. Reuse gets the checks a new
+        // snapshot gets before publication; a failure writes a fresh one.
+        let readable = path.to_str().is_some_and(|path| {
+            DbAccess::new(path, access.key().cloned())
+                .connect_rusqlite()
+                .is_ok_and(|conn| {
+                    conn.query_row(
+                        "SELECT count(*) FROM __diesel_schema_migrations",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .is_ok_and(|applied| applied > 0)
+                        && super::maintenance::integrity_check(&conn).is_ok()
+                        && (!access.is_encrypted()
+                            || super::maintenance::cipher_integrity_check(&conn).is_ok())
+                })
+        });
+        if readable {
+            // Publication may have failed at this sync; finish it before relying on it.
+            #[cfg(unix)]
+            fs::File::open(&directory)?.sync_all()?;
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+pub fn create_before_migration(
+    access: &DbAccess,
+    root: &str,
+    batch: &str,
+) -> anyhow::Result<PathBuf> {
+    let mut id = migration_id_prefix(access, batch)?;
+    id.push_str(&uuid::Uuid::new_v4().simple().to_string());
+    id.truncate(32);
+    publish(
+        access,
+        path_with_id(root, SnapshotReason::BeforeMigration, id)?,
+    )
 }
 
 // Leases are owned values, so blocking jobs and streaming response bodies can
@@ -138,7 +233,10 @@ pub fn delete(root: &str, filename: &str) -> anyhow::Result<()> {
 }
 
 pub fn create(access: &DbAccess, root: &str, reason: SnapshotReason) -> anyhow::Result<PathBuf> {
-    let destination = new_path(root, reason)?;
+    publish(access, new_path(root, reason)?)
+}
+
+fn publish(access: &DbAccess, destination: PathBuf) -> anyhow::Result<PathBuf> {
     let directory = destination.parent().context("Missing backup directory")?;
     // Partial copies are private and never match a listed filename. Publishing
     // with persist_noclobber cannot overwrite an earlier backup.

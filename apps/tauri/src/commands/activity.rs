@@ -5,9 +5,10 @@ use log::debug;
 use wealthfolio_core::activities::{
     Activity, ActivityBulkMutationRequest, ActivityBulkMutationResult, ActivityImport,
     ActivitySearchResponse, ActivitySplitEffect, ActivityUpdate, ConvertToTransferRequest,
-    ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem, ImportMappingData,
-    ImportTemplateData, InternalTransferPairRequest, InternalTransferPairResponse,
-    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedCsvResult, Sort,
+    GenericMapperConfig, ImportActivitiesResult, ImportAssetCandidate, ImportAssetPreviewItem,
+    ImportMappingData, ImportTemplateData, InternalTransferPairRequest,
+    InternalTransferPairResponse, InterpretStatementRequest, InterpretedStatement,
+    LinkTransferPairsResult, NewActivity, ParseConfig, ParsedStatement, Sort,
     TransferMatchCandidate, TransferMatchCandidateRequest, TransferMatchReview,
     TransferPairLinkRequest,
 };
@@ -451,23 +452,54 @@ pub async fn check_existing_duplicates(
         .map_err(|e| e.to_string())
 }
 
+/// Interprets a statement file with the import template's mapping, or with
+/// the named built-in importer. Reads nothing from the profile and writes
+/// nothing.
 #[tauri::command]
-pub async fn parse_csv(
+pub async fn interpret_statement(
+    content: Vec<u8>,
+    parse_config: ParseConfig,
+    mapping: GenericMapperConfig,
+    importer: Option<String>,
+    timezone: Option<String>,
+) -> Result<InterpretedStatement, String> {
+    // Parsing a large file would hold an async worker and stall other commands.
+    tauri::async_runtime::spawn_blocking(move || {
+        wealthfolio_core::activities::interpret_statement(
+            &content,
+            InterpretStatementRequest {
+                parse_config,
+                mapping,
+                importer,
+                timezone,
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Statement interpret task failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn parse_statement(
     content: Vec<u8>,
     config: ParseConfig,
     state: ProfileAccess,
-) -> Result<ParsedCsvResult, String> {
+) -> Result<ParsedStatement, String> {
     let context = state.context()?;
     debug!(
         "Parsing CSV with {} bytes, config: {:?}",
         content.len(),
         config
     );
-    context
-        .activity_service()
-        .parse_csv(&content, &config)
-        .map_err(|e| {
-            debug!("CSV parse error: {}", e);
-            e.to_string()
-        })
+    let activity_service = context.activity_service();
+    tauri::async_runtime::spawn_blocking(move || {
+        activity_service.parse_statement(&content, &config)
+    })
+    .await
+    .map_err(|e| format!("Statement parse task failed: {e}"))?
+    .map_err(|e| {
+        debug!("CSV parse error: {}", e);
+        String::from(e)
+    })
 }

@@ -1,6 +1,7 @@
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { parseLocalDate } from "@/lib/utils";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { useEntityImage } from "@/lib/entity-image-registry";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { Goal } from "@/lib/types";
 import {
@@ -12,6 +13,7 @@ import {
   useDateFormatting,
   useNumberFormatting,
 } from "@wealthfolio/ui";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -31,6 +33,43 @@ function defaultQuote(goalType: string, t: TFn): string {
 
 function coverImageSrc(goalType: string): string {
   return `/goals/${goalType}.png`;
+}
+
+/**
+ * A goal's cover: its uploaded cover, else the bundled cover it was created
+ * with, else its type's default. Hidden when every candidate fails to load.
+ */
+export function GoalCoverImage({
+  goal,
+  src,
+  className,
+  style,
+}: {
+  goal: Pick<Goal, "id" | "goalType" | "coverImageKey">;
+  /** Shown first, e.g. a cover not yet saved. */
+  src?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const uploaded = useEntityImage({ entityType: "goal", entityId: goal.id, role: "cover" }).dataUri;
+  const candidates = [
+    src,
+    uploaded,
+    goal.coverImageKey ? coverImageSrc(goal.coverImageKey) : undefined,
+    coverImageSrc(goal.goalType),
+  ].filter((url, index, all): url is string => !!url && all.indexOf(url) === index);
+  const [failed, setFailed] = useState<string[]>([]);
+  const current = candidates.find((url) => !failed.includes(url));
+  if (!current) return null;
+  return (
+    <img
+      src={current}
+      alt=""
+      className={className}
+      style={style}
+      onError={() => setFailed((previous) => [...previous, current])}
+    />
+  );
 }
 
 function formatTimeLeft(t: TFn, targetDate?: string, timezone?: string): string {
@@ -93,7 +132,6 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const progress = goal.summaryProgress ?? 0;
   const rawQuote = goal.description?.trim() || defaultQuote(goal.goalType, t) || "";
   const quote = rawQuote.length > 58 ? `${rawQuote.slice(0, 55).trimEnd()}…` : rawQuote;
-  const coverImage = coverImageSrc(goal.coverImageKey ?? goal.goalType);
 
   const isOnTrack = goal.statusHealth === "on_track";
   const isAtRisk = goal.statusHealth === "at_risk";
@@ -170,14 +208,10 @@ export function GoalCard({ goal }: { goal: Goal }) {
       <Card className="overflow-hidden p-0 transition-shadow hover:shadow-md">
         {/* Top cover image panel */}
         <div className="bg-secondary/50 relative h-24 overflow-hidden">
-          <img
-            src={coverImage}
-            alt=""
+          <GoalCoverImage
+            goal={goal}
             className="h-full w-full object-cover transition-all duration-500 group-hover:scale-[1.06] dark:brightness-[0.78] dark:contrast-[1.08] dark:saturate-[0.9]"
             style={{ objectPosition: "70% 50%" }}
-            onError={(e) => {
-              e.currentTarget.style.display = "none";
-            }}
           />
 
           {/* Dark-mode blend: softens bright image bg against the dark card */}

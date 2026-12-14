@@ -286,7 +286,8 @@ jobs:
 
   rust-tests-workspace:
     name: Rust Tests (Workspace & Doctests)
-    timeout-minutes: 15
+    # Good runs take 11–15 min; the rest is room for a slow apt mirror.
+    timeout-minutes: 25
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest

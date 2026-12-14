@@ -392,7 +392,8 @@ pub async fn match_option_expiry_contracts(
                 amount: None,
                 status: None,
                 needs_review: Some(false),
-                notes: Some(activity.notes.clone()),
+                notes: None,
+                description: None,
                 fx_rate: None,
                 metadata: None,
             })
@@ -549,6 +550,7 @@ pub(crate) mod tests {
     fn expiry(id: &str, account_id: &str, asset_id: &str, at: &str) -> Activity {
         let at: DateTime<Utc> = at.parse().expect("valid test instant");
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: Some(asset_id.to_string()),

@@ -54,6 +54,7 @@ interface HoldingsTableMobileProps {
   visibilityFilters?: HoldingsVisibilityFilter[];
   setVisibilityFilters?: (value: HoldingsVisibilityFilter[]) => void;
   showClosedPositions?: boolean;
+  showRealizedPnl?: boolean;
   hasHiddenPositions?: boolean;
   toolbarActions?: ReactNode;
 }
@@ -78,6 +79,7 @@ export const HoldingsTableMobile = ({
   visibilityFilters = DEFAULT_HOLDINGS_VISIBILITY,
   setVisibilityFilters,
   showClosedPositions = true,
+  showRealizedPnl = false,
   hasHiddenPositions = false,
   toolbarActions,
 }: HoldingsTableMobileProps) => {
@@ -293,6 +295,17 @@ export const HoldingsTableMobile = ({
                         />
                       </div>
                     ))}
+                  {showRealizedPnl && !isCash && !isClosed && performanceMode === "pnl" && (
+                    <p className="text-muted-foreground text-xs">
+                      {t("holdings:realized_pnl")}{" "}
+                      <AmountDisplay
+                        value={holding.realizedGain?.local}
+                        currency={holding.localCurrency}
+                        isHidden={isBalanceHidden}
+                        colorFormat
+                      />
+                    </p>
+                  )}
                 </div>
               </div>
             );

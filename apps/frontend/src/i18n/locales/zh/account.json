@@ -88,14 +88,14 @@
   },
   "empty": {
     "no_activity_title": "尚无活动",
-    "no_activity_desc": "通过添加您的第一笔交易或从 CSV 文件导入活动来开始。",
+    "no_activity_desc": "通过添加您的第一笔交易或从 CSV 或 Excel 文件导入活动来开始。",
     "no_holdings_title": "尚无持仓",
-    "no_holdings_manual_desc": "添加您当前的持仓快照或从 CSV 文件导入以开始。",
+    "no_holdings_manual_desc": "添加您当前的持仓快照或从 CSV 或 Excel 文件导入以开始。",
     "no_holdings_synced_desc": "持仓将从您连接的账户同步。",
-    "no_holdings_default_desc": "通过添加您的第一笔交易或从 CSV 文件快速导入现有持仓来开始。"
+    "no_holdings_default_desc": "通过添加您的第一笔交易或从 CSV 或 Excel 文件快速导入现有持仓来开始。"
   },
   "actions_add_transaction": "添加交易",
-  "actions_import_csv": "从 CSV 导入",
+  "actions_import_csv": "从文件导入",
   "actions_add_holdings": "添加持仓",
   "actions_update_holdings": "更新持仓",
   "balance_label": "余额",
@@ -148,7 +148,7 @@
   "action_group_manage": "管理",
   "action_group_transactions": "交易",
   "action_group_activity": "活动",
-  "action_import_csv": "导入 CSV",
+  "action_import_csv": "从文件导入",
   "action_recalculate_history": "重新计算历史",
   "action_record_transaction": "记录交易",
   "action_transfer_holdings": "转移持仓",

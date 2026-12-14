@@ -74,3 +74,18 @@ pub struct RuleAssignmentResult {
     pub incompatible: usize,
     pub without_target: usize,
 }
+
+impl RuleAssignmentResult {
+    /// Adds another write of the same run.
+    pub fn add(&mut self, other: Self) {
+        self.assignments.extend(other.assignments);
+        self.eligible += other.eligible;
+        self.changed += other.changed;
+        self.protected_splits += other.protected_splits;
+        self.protected_manual += other.protected_manual;
+        self.skipped_existing += other.skipped_existing;
+        self.unchanged += other.unchanged;
+        self.incompatible += other.incompatible;
+        self.without_target += other.without_target;
+    }
+}

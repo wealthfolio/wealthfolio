@@ -340,6 +340,12 @@ class AddonDevManager {
           name: manifest?.name ?? addonId,
           version: manifest?.version ?? "0.0.0-dev",
           ...manifest,
+          // Dev addons are never installed: the backend treats their declared
+          // hosts as approved (`register_dev_addon_manifest`), and so does
+          // `navigation.openExternal`.
+          ...(manifest?.network && {
+            network: { ...manifest.network, approvedHosts: manifest.network.allowedHosts },
+          }),
         },
         permissions: manifest?.permissions,
         onStopped: async () => {

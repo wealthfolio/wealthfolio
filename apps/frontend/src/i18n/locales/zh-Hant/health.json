@@ -133,6 +133,11 @@
       "title_other": "{{count}} 項資產有同步問題",
       "message": "部分資產同步價格時發生問題，稍後可能會自行恢復。"
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{symbol}} 的首選資料來源 {{provider}} 已關閉",
+      "title_other": "{{count}} 項資產的首選資料來源 {{provider}} 已關閉",
+      "message": "價格同步失敗。首選資料來源 {{provider}} 目前已關閉。請在市場資料設定中透過「新增資料來源」將其開啟，然後再試一次。"
+    },
     "transfer_incomplete": {
       "title_one": "偵測到不完整的轉帳",
       "title_other": "偵測到 {{count}} 筆不完整的轉帳",

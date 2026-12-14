@@ -53,7 +53,8 @@ async fn connect_test_app() -> (
     let app = Router::new()
         .merge(crate::api::holdings::router())
         .merge(crate::api::settings::router())
-        .merge(crate::api::accounts::router());
+        .merge(crate::api::accounts::router())
+        .merge(crate::api::institutions::router());
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
     let app = app.merge(crate::api::connect::router());
     #[cfg(feature = "device-sync")]
@@ -166,6 +167,58 @@ async fn connect_lock_blocks_connect_routes_and_mixed_writes_but_not_local_data(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::LOCKED);
+}
+
+/// Runs in every build, so it also covers one with both sync features off.
+#[tokio::test]
+async fn institutions_are_created_and_listed_behind_the_connect_guard() {
+    use tower::ServiceExt;
+    let (_directory, _root, state, grant, app) = connect_test_app().await;
+    let send = |method: &'static str, body: Value| {
+        app.clone()
+            .oneshot(profile_request(&grant, "/institutions", method, body))
+    };
+
+    let transition = state.connect_transition.clone().write_owned().await;
+    let response = send("GET", json!({})).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(transition);
+
+    // A broker can send a slug without an external id.
+    state
+        .connect_sync_service
+        .sync_connections(vec![serde_json::from_value(json!({
+            "id": "connection", "disabled": false,
+            "brokerage": {"slug": "SLUG_ONLY", "name": "Slug Only"}
+        }))
+        .unwrap()])
+        .await
+        .unwrap();
+
+    let mut bodies = Vec::new();
+    for (method, body) in [("POST", json!({"name": "My Bank"})), ("GET", json!({}))] {
+        let response = send(method, body).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{method}");
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        bodies.push(serde_json::from_slice::<Value>(&bytes).unwrap());
+    }
+    assert_eq!(bodies[0]["name"], "My Bank");
+    assert!(bodies[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|platform| platform["id"] == bodies[0]["id"]));
+    // Connect's platforms are listed only where Connect is built in.
+    assert_eq!(
+        bodies[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|platform| platform["id"] == "SLUG_ONLY"),
+        crate::features::connect_sync_enabled()
+    );
 }
 
 #[tokio::test]

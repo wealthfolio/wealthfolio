@@ -116,30 +116,27 @@ export const useActivityGridState = <TRow extends LocalTransaction = LocalTransa
         return serverTransactions;
       }
 
-      // Merge: preserve local changes, update non-dirty items from server
-      const merged: TRow[] = [];
-
-      // First, add all local transactions that need preserving (dirty, new, or pending delete)
-      const preservedIds = new Set<string>();
+      // Merge: preserve local changes, update non-dirty items from server.
+      // An edited row keeps its place among the server's rows, so a refetch
+      // (a payee saved apart from the grid's edits) does not move it.
+      const edited = new Map<string, TRow>();
       for (const local of currentLocal) {
-        if (local.isNew || currentDirtyIds.has(local.id)) {
-          merged.push(local);
-          preservedIds.add(local.id);
-        }
+        if (!local.isNew && currentDirtyIds.has(local.id)) edited.set(local.id, local);
       }
+      const onServer = new Set(serverTransactions.map((server) => server.id));
 
-      // Then, add/update non-dirty items from server (excluding pending deletes)
+      // First the rows only the grid has: new ones, and edited ones the
+      // server no longer returns.
+      const merged: TRow[] = currentLocal.filter(
+        (local) => local.isNew || (edited.has(local.id) && !onServer.has(local.id)),
+      );
+
+      // Then the server's rows in its order (excluding pending deletes), an
+      // edited one as the grid has it.
+      const kept = new Set(merged.map((local) => local.id));
       for (const server of serverTransactions) {
-        if (currentPendingDeleteIds.has(server.id)) {
-          // Skip - marked for deletion
-          continue;
-        }
-        if (preservedIds.has(server.id)) {
-          // Already preserved from local - skip
-          continue;
-        }
-        // This is a non-dirty item - use server version
-        merged.push(server);
+        if (currentPendingDeleteIds.has(server.id) || kept.has(server.id)) continue;
+        merged.push(edited.get(server.id) ?? server);
       }
 
       return merged;
