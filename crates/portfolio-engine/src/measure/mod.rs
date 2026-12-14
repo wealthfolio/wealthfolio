@@ -133,11 +133,11 @@ impl MeasureInputs<'_> {
     /// its first day brought, which the first row holds only as a net
     /// contribution: 1,000 in and 800 out reads as 200 in. The day's
     /// deposits and withdrawals come from its activities, as every later
-    /// day's do. When they add up to that net amount (to within a cent of
-    /// rounding, the withdrawals as priced), the deposits take what is left
-    /// of it; otherwise they stay as priced, as for shares moved in, which
-    /// contribute their cost and not their value. A day with a flow of
-    /// unknown amount keeps the net contribution.
+    /// day's do, and are kept when they add up to that net amount (to within
+    /// a cent of rounding, the withdrawals as priced). Otherwise the day opens
+    /// at its close, as the time-weighted return does: shares moved in
+    /// contribute what they cost, not what they are worth, and a transfer not
+    /// yet matched or marked external has no known value.
     pub(super) fn stamp_opening_flow(
         &self,
         scope: &[AccountId],
@@ -153,16 +153,22 @@ impl MeasureInputs<'_> {
         let Some(flow) = day_flow(&self.effects, scope, first.date) else {
             return;
         };
-        if flow.source.is_unavailable_for_returns() {
-            return;
-        }
         let inflow = first.net_contribution_base + flow.outflow_base;
-        let matches = !inflow.is_sign_negative()
-            && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE;
-        first.flow = DailyFlow {
-            inflow_base: if matches { inflow } else { flow.inflow_base },
-            ..flow
-        };
+        if flow.source.has_known_amount()
+            && !inflow.is_sign_negative()
+            && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE
+        {
+            first.flow = DailyFlow {
+                inflow_base: inflow,
+                ..flow
+            };
+        } else if first.total_value_base > Decimal::ZERO {
+            first.flow = DailyFlow {
+                inflow_base: first.total_value_base + flow.outflow_base,
+                outflow_base: flow.outflow_base,
+                source: FlowSource::QuoteDerivedMarketValue,
+            };
+        }
     }
 
     /// Use the full stored history, not the first row left by the window:
