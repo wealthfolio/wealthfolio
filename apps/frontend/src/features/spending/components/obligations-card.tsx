@@ -44,6 +44,7 @@ export function ObligationsCard({
     currency: netWorthCurrency,
     isLoading,
     isError,
+    isIncomplete,
   } = useLiabilities({ asOf });
   const displayCurrency = netWorthCurrency ?? currency;
 
@@ -59,7 +60,11 @@ export function ObligationsCard({
       {items.length > 0 && !isError && (
         <div className="text-end">
           <div className="text-foreground text-sm font-semibold tabular-nums">
-            <PrivacyAmount value={totalOwed} currency={displayCurrency} />
+            {isIncomplete ? (
+              t("spending:obligationsCard.unavailable")
+            ) : (
+              <PrivacyAmount value={totalOwed} currency={displayCurrency} />
+            )}
           </div>
           <div className="text-muted-foreground/70 text-2xs">
             {t("spending:obligationsCard.totalOwed")}
@@ -97,6 +102,18 @@ export function ObligationsCard({
         {header(subtitle)}
         <div className="text-muted-foreground/80 mt-3 text-xs leading-snug">
           {t("spending:obligationsCard.loadError")}
+        </div>
+      </div>
+    );
+  }
+
+  if (items.length === 0 && isIncomplete) {
+    // An incomplete balance sheet cannot show that nothing was owed.
+    return (
+      <div data-testid="obligations-card" className={CARD_CLASS}>
+        {header(subtitle)}
+        <div className="text-muted-foreground/80 mt-3 text-xs leading-snug">
+          {t("spending:obligationsCard.incomplete")}
         </div>
       </div>
     );

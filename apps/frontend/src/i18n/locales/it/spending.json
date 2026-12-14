@@ -1525,6 +1525,7 @@
     "owedOn": "Dovuto al {{date}}",
     "nothingOwed": "Alla fine di questo periodo non era dovuto nulla.",
     "unavailable": "Non disponibile",
-    "loadError": "Impossibile caricare i saldi."
+    "loadError": "Impossibile caricare i saldi.",
+    "incomplete": "Alcuni saldi non sono stati valutati, quindi questo elenco potrebbe essere incompleto."
   }
 }

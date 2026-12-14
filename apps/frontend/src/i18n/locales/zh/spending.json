@@ -1423,6 +1423,7 @@
     "owedOn": "{{date}} 欠款",
     "nothingOwed": "本期末没有欠款。",
     "unavailable": "不可用",
-    "loadError": "无法加载余额。"
+    "loadError": "无法加载余额。",
+    "incomplete": "部分余额无法估值，此列表可能不完整。"
   }
 }
